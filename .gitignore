@@ -1,0 +1,16 @@
+# Local agent tooling state
+.agentkit/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# OS
+.DS_Store
