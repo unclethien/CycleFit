@@ -124,6 +124,13 @@ additive table/column, never a rewrite. HNSW (`vector_cosine_ops`) only if
 N ≤ 2000 (HNSW hard cap); at ~3,240 rows exact cosine scan is milliseconds,
 so HNSW is optional — skip it rather than fight the cap (halfvec if ever
 needed). Never compare across models.
+**Resolved 2026-08-25: N = 4096**, probed from the configured endpoint
+(`qwen3-embedding:8b`, deterministic and L2-normalized). No index, and none is
+possible: HNSW and IVFFlat both refuse above 2000 dimensions. Measured on the
+real 3,240 rows — exact cosine scan 12-16 ms, table 54 MB. Truncating to 1024
+via the model's Matryoshka support was measured too (88% top-5 neighbour
+agreement, sub-ms with HNSW) and rejected: it buys ~19% disk because the index
+eats the saving, and the scan is already fast enough.
 
 ## Domain: imports (M1)
 
