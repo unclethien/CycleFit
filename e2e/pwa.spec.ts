@@ -107,6 +107,45 @@ test.describe("progressive web app shell", () => {
     expect(cachedApiEntries).toEqual([]);
   });
 
+  test("serves an /api request through the worker, uncached", async ({ page }) => {
+    /**
+     * The sibling test above uses `page.request`, which bypasses the service
+     * worker entirely — so it says nothing about what the worker does. This one
+     * fetches from inside the page, which is the path a real API call takes.
+     *
+     * It does NOT discriminate the double-listener bug this route replaced:
+     * that bug threw inside the worker while still returning the right
+     * response, and Playwright surfaces no service-worker exception event to
+     * assert on. The ordering invariant is guarded structurally instead, in
+     * tests/unit/service-worker-routes.test.ts.
+     */
+    await page.goto("/today");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    const status = await page.evaluate(async () => {
+      const response = await fetch("/api/health");
+      return response.status;
+    });
+
+    expect(status).toBe(200);
+
+    const cachedApiEntries = await page.evaluate(async () => {
+      const names = await caches.keys();
+      const found: string[] = [];
+
+      for (const name of names) {
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          if (new URL(request.url).pathname.startsWith("/api/")) found.push(request.url);
+        }
+      }
+
+      return found;
+    });
+
+    expect(cachedApiEntries).toEqual([]);
+  });
+
   test("shows install guidance when not running standalone", async ({ page }) => {
     await page.goto("/today");
 

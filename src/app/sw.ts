@@ -1,6 +1,6 @@
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { Serwist } from "serwist";
+import { NetworkOnly, Serwist } from "serwist";
 
 /**
  * Service worker (PWA.md §2).
@@ -28,7 +28,39 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
-  runtimeCaching: defaultCache,
+  runtimeCaching: [
+    /**
+     * PWA.md §2 "What is NOT cached": `/api/*` is never served from the SW
+     * cache.
+     *
+     * Offline reads come from Dexie (Phase 3), so there is exactly one offline
+     * data source to reason about. A stale SW-cached JSON body would be a
+     * second, silent one — and for auth endpoints it would be a security
+     * problem outright.
+     *
+     * This is a route rather than a separate `fetch` listener because routes
+     * are ordered and listeners are not. The previous shape registered its own
+     * listener ahead of Serwist's and assumed registration order excluded the
+     * second one; it does not — both listeners receive every `FetchEvent`, so
+     * `defaultCache`'s NetworkFirst rule for same-origin `/api/` GETs called
+     * `respondWith` on an already-answered event and threw `InvalidStateError`
+     * on every API request. First matching route wins, so being first here is
+     * an exclusion that actually excludes.
+     *
+     * Serwist routes match GET unless a method is named, which is all this
+     * needs: no default strategy caches a non-GET request, so a POST to an auth
+     * endpoint matches no route at all and reaches the network unhandled. Adding
+     * a `runtimeCaching` entry that caches non-GET `/api/*` would break that
+     * reasoning and would need a matching method here.
+     */
+    {
+      matcher({ url }) {
+        return url.origin === self.location.origin && url.pathname.startsWith("/api/");
+      },
+      handler: new NetworkOnly(),
+    },
+    ...defaultCache,
+  ],
   fallbacks: {
     entries: [
       {
@@ -39,23 +71,6 @@ const serwist = new Serwist({
       },
     ],
   },
-});
-
-/**
- * PWA.md §2 "What is NOT cached": `/api/*` is never served from the SW cache.
- *
- * Offline reads come from Dexie (Phase 3), so there is exactly one offline data
- * source to reason about. A stale SW-cached JSON body would be a second, silent
- * one — and for auth endpoints it would be a security problem outright.
- *
- * This runs before Serwist's own listeners are registered below, so returning
- * without calling `respondWith` hands the request to the network, unhandled.
- */
-self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
-    event.respondWith(fetch(event.request));
-  }
 });
 
 serwist.addEventListeners();
