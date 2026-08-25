@@ -35,12 +35,17 @@ export function TodayScreen() {
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
       <header className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">Today</h1>
-        <Link
-          href="/settings/security"
-          className="text-sm text-[var(--color-ink-muted)] underline"
-        >
-          Settings
-        </Link>
+        <nav className="flex items-center gap-4 text-sm">
+          <Link href="/library" className="underline" data-testid="library-link">
+            Library
+          </Link>
+          <Link
+            href="/settings/security"
+            className="text-[var(--color-ink-muted)] underline"
+          >
+            Settings
+          </Link>
+        </nav>
       </header>
 
       {offline ? (
@@ -80,8 +85,8 @@ export function TodayScreen() {
       >
         <h2 className="text-lg font-medium">No cycle yet</h2>
         <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Your first 14-day cycle is generated during onboarding, which arrives
-          in Phase 3. This screen is the offline-capable shell it will fill.
+          Your first 14-day cycle is generated during onboarding, which arrives in Phase
+          3. This screen is the offline-capable shell it will fill.
         </p>
       </section>
     </main>
