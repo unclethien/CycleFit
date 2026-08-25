@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
+import { eq, sql } from "drizzle-orm";
+
 import { db, pool } from "@/server/db/client";
-import { userCredentials, users } from "@/server/db/schema";
+import { sessions, userCredentials, users } from "@/server/db/schema";
 import {
   listPasskeys,
   removePasskey,
@@ -19,8 +21,45 @@ import {
  */
 
 async function resetTables(): Promise<void> {
+  await db.delete(sessions);
   await db.delete(userCredentials);
   await db.delete(users);
+}
+
+/**
+ * Inserts a session row directly.
+ *
+ * `createSession` from the session module cannot be used here: it writes a
+ * cookie, which needs a request context this suite has none of. The row is what
+ * matters — revocation is a DELETE against it.
+ */
+async function addSession(userId: string): Promise<void> {
+  await db.insert(sessions).values({
+    userId,
+    tokenHash: `hash-${String(Math.abs(sessionCounter += 1))}`,
+    expiresAt: new Date(Date.now() + 60_000),
+    lastSeenAt: new Date(),
+  });
+}
+
+let sessionCounter = 0;
+
+async function countSessions(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(sessions)
+    .where(eq(sessions.userId, userId));
+
+  return row?.count ?? 0;
+}
+
+async function countPasskeys(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(userCredentials)
+    .where(eq(userCredentials.userId, userId));
+
+  return row?.count ?? 0;
 }
 
 async function createUser(displayName: string): Promise<string> {
@@ -120,7 +159,12 @@ describe("removal", () => {
     const first = await addPasskey(userId, "iPhone");
     await addPasskey(userId, "Laptop");
 
-    expect(await removePasskey(userId, first)).toEqual({ ok: true });
+    // `sessionsRevoked` is part of the result now: removing a credential also
+    // ends the sessions it could have created.
+    expect(await removePasskey(userId, first)).toEqual({
+      ok: true,
+      sessionsRevoked: 0,
+    });
     expect(await listPasskeys(userId)).toHaveLength(1);
   });
 
@@ -154,5 +198,78 @@ describe("removal", () => {
     });
 
     expect(await listPasskeys(ownerId)).toHaveLength(2);
+  });
+});
+
+describe("removing a passkey revokes sessions", () => {
+  it("ends every other session for the user", async () => {
+    const userId = await createUser("session revoker");
+    await addPasskey(userId, "keep-me");
+    const target = await addPasskey(userId, "remove-me");
+
+    await addSession(userId);
+    await addSession(userId);
+    await addSession(userId);
+
+    expect(await countSessions(userId)).toBe(3);
+
+    const result = await removePasskey(userId, target);
+
+    expect(result).toMatchObject({ ok: true });
+    // Without this, a lost device's cookie stays valid for the rest of
+    // SESSION_TTL_DAYS despite a revocation the settings UI calls effective.
+    // Nothing is preserved here because this runs with no request cookie.
+    expect(await countSessions(userId)).toBe(0);
+    expect(result).toMatchObject({ sessionsRevoked: 3 });
+  });
+
+  it("leaves another user's sessions alone", async () => {
+    const owner = await createUser("owner");
+    await addPasskey(owner, "owner-a");
+    const target = await addPasskey(owner, "owner-b");
+
+    const bystander = await createUser("bystander");
+    await addSession(bystander);
+    await addSession(owner);
+
+    await removePasskey(owner, target);
+
+    expect(await countSessions(owner)).toBe(0);
+    expect(await countSessions(bystander)).toBe(1);
+  });
+
+  it("revokes nothing when the removal is refused", async () => {
+    const userId = await createUser("single key");
+    const target = await addPasskey(userId, "only-one");
+    await addSession(userId);
+
+    const result = await removePasskey(userId, target);
+
+    expect(result).toEqual({ ok: false, reason: "last_passkey" });
+    // The guard returns before any delete, so the session must survive.
+    expect(await countSessions(userId)).toBe(1);
+  });
+
+  it("never leaves an account with zero passkeys under concurrent removals", async () => {
+    const userId = await createUser("racer");
+
+    // More contenders than a pair: the race needs every transaction to SELECT
+    // before any of them DELETEs, and a wider fan-out makes that interleaving
+    // far likelier to actually occur rather than being serialized by chance.
+    const passkeyIds = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        addPasskey(userId, `key-${String(index)}`),
+      ),
+    );
+
+    const results = await Promise.all(
+      passkeyIds.map((id) => removePasskey(userId, id)),
+    );
+
+    // The invariant, not the arithmetic: whatever the interleaving, the account
+    // must never be left with nothing to sign in with.
+    expect(await countPasskeys(userId)).toBeGreaterThanOrEqual(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(passkeyIds.length - 1);
+    expect(results.some((r) => !r.ok && r.reason === "last_passkey")).toBe(true);
   });
 });
