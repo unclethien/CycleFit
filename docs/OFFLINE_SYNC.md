@@ -165,19 +165,30 @@ memory only, reset on any trigger event (§5) or explicit retry tap.
 ### Three refinements the implementation makes
 
 `src/lib/offline/sync-engine.ts` follows the algorithm above with three
-departures, each closing a hole a literal reading leaves open.
+departures, each closing a hole a literal reading leaves open, plus one
+substitution for the snapshot merge.
 
 **Every `sending` op is reclaimed to `pending` at the start of a drain.** The
 status is persisted, so a tab closed or a phone killed with a request open
 leaves one behind — and "skip anything already sending" would then step over
 that op, and everything queued behind it in its group, on every future drain
 forever. The engine coalesces drains behind one in-memory guard, so at the
-moment a drain begins nothing it sent is genuinely in flight and every
-`sending` row is a leftover. Re-sending is safe by construction: a request
-that did reach the server meets its own ledger row and is answered from it
-(§7). A `sending` row encountered _after_ that reclaim therefore belongs to
-another runtime — a browser tab beside the installed app — and halts its
-group rather than being skipped, because skipping is what breaks order.
+moment a drain begins nothing _this runtime_ sent is still in flight.
+
+That reclaim is deliberately table-wide, so it also resets a row that a second
+runtime — a browser tab open beside the installed app — has a request genuinely
+open for. Both then send it. Accepted rather than worked around, because the
+alternatives are worse: an owner stamp is precisely what a killed app never gets
+to clear, and a staleness timeout means guessing how long a request may
+legitimately take, where guessing short strands the work this mechanism exists
+to rescue. The duplicate is harmless by construction — the second delivery meets
+its own ledger row and is answered from the stored result rather than applied
+again (§7) — and `tests/integration/offline-drain.test.ts` proves that against
+real Postgres.
+
+A `sending` row encountered _after_ that reclaim was therefore claimed by
+another runtime during this very drain, and halts its group rather than being
+skipped, because skipping is what breaks order.
 
 **408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
 failure, which is right for what the appliers actually return: a 404 or a 409
