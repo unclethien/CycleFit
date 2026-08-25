@@ -81,18 +81,22 @@ documented requirement).
 ```ts
 const ExerciseMediaAnalysisSchema = z.object({
   schemaVersion: z.number(),
-  exercises: z.array(z.object({
-    proposedName: z.string(),
-    movementPatternRaw: z.string().nullable(),
-    primaryMusclesRaw: z.array(z.string()),
-    secondaryMusclesRaw: z.array(z.string()),
-    equipmentRaw: z.array(z.string()),
-    benefits: z.array(z.string()),
-    suggestedRepMin: z.number().int().nullable(),
-    suggestedRepMax: z.number().int().nullable(),
-    confidence: z.number().min(0).max(1),
-    segment: z.object({ startSeconds: z.number(), endSeconds: z.number() }).nullable(),
-  })),
+  exercises: z.array(
+    z.object({
+      proposedName: z.string(),
+      movementPatternRaw: z.string().nullable(),
+      primaryMusclesRaw: z.array(z.string()),
+      secondaryMusclesRaw: z.array(z.string()),
+      equipmentRaw: z.array(z.string()),
+      benefits: z.array(z.string()),
+      suggestedRepMin: z.number().int().nullable(),
+      suggestedRepMax: z.number().int().nullable(),
+      confidence: z.number().min(0).max(1),
+      segment: z
+        .object({ startSeconds: z.number(), endSeconds: z.number() })
+        .nullable(),
+    }),
+  ),
 });
 ```
 
@@ -115,12 +119,12 @@ for review-UI transparency:
 2. **Exact match** — normalized proposed name equals an existing
    `exercises.name` or `slug`.
 3. **Alias match** — normalized name matches an `exercise_aliases
-   .normalized_alias`.
+.normalized_alias`.
 4. **Fuzzy match** — trigram/edit-distance over exercise names/aliases above
    a confidence floor.
 5. **Structured similarity** — score over movement pattern + primary muscles
-   + equipment overlap against KB exercises (non-vector, deterministic
-   scoring).
+   - equipment overlap against KB exercises (non-vector, deterministic
+     scoring).
 6. **pgvector similarity** — `createEmbeddings` on the candidate's
    normalized description → cosine search against `exercise_embeddings`
    filtered to `embedding_model = AI_EMBEDDING_MODEL` (never cross-model,
@@ -138,12 +142,12 @@ canonical exercise table.
 User acts on a candidate in `/inspiration` review UI, each mapping to a
 `exercise_candidates.status` + effect:
 
-| Outcome | status | Effect |
-|---|---|---|
-| Link existing | `linked` | `resolved_exercise_id` set to chosen existing exercise; no new row |
-| Create variant | `created_variant` | New `exercises` row + `exercise_variants` relationship to the base exercise the user selected |
-| Create new | `created_new` | New standalone `exercises` row, `source_id` referencing an `exercise_sources` row of kind `inspiration`, provenance fields filled (name/URL/attribution per DATA_SOURCES pattern) |
-| Reject | `rejected` | No exercise row; candidate kept for audit, never resurfaced |
+| Outcome        | status            | Effect                                                                                                                                                                            |
+| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Link existing  | `linked`          | `resolved_exercise_id` set to chosen existing exercise; no new row                                                                                                                |
+| Create variant | `created_variant` | New `exercises` row + `exercise_variants` relationship to the base exercise the user selected                                                                                     |
+| Create new     | `created_new`     | New standalone `exercises` row, `source_id` referencing an `exercise_sources` row of kind `inspiration`, provenance fields filled (name/URL/attribution per DATA_SOURCES pattern) |
+| Reject         | `rejected`        | No exercise row; candidate kept for audit, never resurfaced                                                                                                                       |
 
 All four are direct user-triggered writes through normal repository code —
 never something AI or the matching ladder performs on its own.
@@ -172,7 +176,7 @@ three approve outcomes), that exercise is usable by the deterministic engine
 and planner exactly like any KB exercise, with one traceability difference:
 the planner allowed-action `introduce_inspiration_exercise` (PRODUCT_SPEC
 §16, DATA_MODEL `allowed_actions.action` enum) is what the deterministic
-review step emits to make a *recently-approved* inspiration exercise eligible
+review step emits to make a _recently-approved_ inspiration exercise eligible
 for the next cycle — plain KB presence isn't enough for AI to pull it in as
 "inspiration flavored" variety.
 
@@ -211,5 +215,5 @@ corresponding approved `exercise_candidates` row exists for this user.
 - Planning integration: approved inspiration exercise appears as an eligible
   `introduce_inspiration_exercise` allowed-action in the next cycle review,
   and a plan draft using it sets `planned_exercises.source_type =
-  "inspiration"`; a plan draft referencing an inspiration exercise WITHOUT an
+"inspiration"`; a plan draft referencing an inspiration exercise WITHOUT an
   approved candidate fails AI_SAFETY gate 13.

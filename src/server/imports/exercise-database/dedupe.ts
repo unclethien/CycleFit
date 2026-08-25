@@ -131,10 +131,7 @@ export function findDivergentFields(first: ParsedRow, second: ParsedRow): string
  * An identical repeat says so plainly; a divergent one names the exact fields,
  * which is the whole point of not just dropping it.
  */
-export function duplicateWarning(
-  first: ParsedRow,
-  second: ParsedRow,
-): ImportWarning {
+export function duplicateWarning(first: ParsedRow, second: ParsedRow): ImportWarning {
   const divergent = findDivergentFields(first, second);
 
   if (divergent.length === 0) {

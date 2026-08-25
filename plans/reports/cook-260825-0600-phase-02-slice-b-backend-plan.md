@@ -49,15 +49,15 @@ separately by a read-only probe (see Outcome).
 
 ## Decisions taken at the gate
 
-| Decision | Why |
-|---|---|
-| Semantic search reports **503 `unavailable`** when the capability is off, rather than silently falling back to structured matching | User's call. A transparent fallback would return plausible name matches under a "smart search" affordance and give no way to tell degraded results from real ones. e2e pins `ENABLE_EMBEDDINGS=false`, so 503 is the path e2e exercises. |
-| Muscle/equipment/pattern filters match on **slug**, not id | Slugs are stable and readable, so a filtered library URL is shareable; ids are UUIDv7. |
-| Muscle filter needs **no parent expansion** | Verified against live data: all 3,240 exercises link to both their group muscle (`parent_id is null`, role `target`) and their specific muscles, so a plain slug match already covers either granularity. |
-| Page rows fetched in **two queries** (page of base rows, then aggregate taxonomy for exactly those ids) rather than aggregating before `LIMIT` | Keeps the pagination provably real and the aggregation bounded to one page; the same aggregate helper serves the detail query. |
-| `totalCount` from a **separate count query**, not `count(*) over()` | A window count returns no row at all for an out-of-range page, which would report `0` instead of the true total. |
-| Sorts carry an **`id` tiebreak** | `LIMIT`/`OFFSET` over a non-unique sort key (difficulty, modality) can otherwise repeat or drop rows across pages. |
-| Param schema lives in **`src/lib/exercises/list-params.ts`** (no `server-only`) | FRONTEND_DATA_ARCHITECTURE §6's "single source of schema truth": the query-key factory, the future table, and the Route Handler all parse with the same schema, which is what makes the server-ops regression guard meaningful. |
+| Decision                                                                                                                                       | Why                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Semantic search reports **503 `unavailable`** when the capability is off, rather than silently falling back to structured matching             | User's call. A transparent fallback would return plausible name matches under a "smart search" affordance and give no way to tell degraded results from real ones. e2e pins `ENABLE_EMBEDDINGS=false`, so 503 is the path e2e exercises. |
+| Muscle/equipment/pattern filters match on **slug**, not id                                                                                     | Slugs are stable and readable, so a filtered library URL is shareable; ids are UUIDv7.                                                                                                                                                   |
+| Muscle filter needs **no parent expansion**                                                                                                    | Verified against live data: all 3,240 exercises link to both their group muscle (`parent_id is null`, role `target`) and their specific muscles, so a plain slug match already covers either granularity.                                |
+| Page rows fetched in **two queries** (page of base rows, then aggregate taxonomy for exactly those ids) rather than aggregating before `LIMIT` | Keeps the pagination provably real and the aggregation bounded to one page; the same aggregate helper serves the detail query.                                                                                                           |
+| `totalCount` from a **separate count query**, not `count(*) over()`                                                                            | A window count returns no row at all for an out-of-range page, which would report `0` instead of the true total.                                                                                                                         |
+| Sorts carry an **`id` tiebreak**                                                                                                               | `LIMIT`/`OFFSET` over a non-unique sort key (difficulty, modality) can otherwise repeat or drop rows across pages.                                                                                                                       |
+| Param schema lives in **`src/lib/exercises/list-params.ts`** (no `server-only`)                                                                | FRONTEND_DATA_ARCHITECTURE §6's "single source of schema truth": the query-key factory, the future table, and the Route Handler all parse with the same schema, which is what makes the server-ops regression guard meaningful.          |
 
 ## Files
 
@@ -168,7 +168,7 @@ afterwards (3,240 exercises, 3,240 embeddings).
 fingerprint. Tester reproduced all counts and independently confirmed all seven
 mutations red in its own repo copy; found no vacuous tests. One of its findings
 was wrong — it claimed the taxonomy-slug pre-check covers only the semantic
-path, but `searchExercises` *is* the structured path and returns 400 for an
+path, but `searchExercises` _is_ the structured path and returns 400 for an
 unknown slug.
 
 Two confirmed findings from the reviewer, both fixed:

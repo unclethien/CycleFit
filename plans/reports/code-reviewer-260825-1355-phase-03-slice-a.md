@@ -21,6 +21,7 @@ not re-verified here. Everything else below is marked NOT CHECKED rather than
 guessed at.
 
 ### Scope
+
 - Files reviewed: none re-read independently in this compiled pass (see above)
 - Review focus: compiling the one surviving verifier finding + honest gap report
 - Updated plans: none (advisory only; no files modified)
@@ -32,6 +33,7 @@ guessed at.
 ### Medium Priority
 
 **1. Possible duplicated column/select list in the previous-performance "ranked" query**
+
 - File: `src/server/services/previous-performance.ts` (exact line not confirmed — see note)
 - Status: **REPRODUCED** (partially, by a verifier subagent, empirically)
 - What the verifier established: the shipped query builds a `ranked` subquery/CTE
@@ -43,7 +45,7 @@ guessed at.
   required by the type system.
 - Failure scenario: not established. This is a DRY/maintainability finding as
   reported, not a demonstrated correctness bug — the verifier confirmed the
-  *simpler form compiles*, not that the *current form produces wrong results*.
+  _simpler form compiles_, not that the _current form produces wrong results_.
   Do not read this as "previous performance returns wrong data" — that was not
   what was checked.
 - Risk if left as-is: two column lists (inner `ranked` select and outer select)
@@ -78,25 +80,30 @@ None of the eight targets can be reported CLEAN from this pass — "not checked"
 Not independently checked in this pass. Coordinator-supplied mutation-proof evidence (already validated by the coordinator, not re-verified here) covers parts of criteria 2 (partial unique indexes: dropping both → 2 tests red), 3/4 (ledger replay: disabling the replay branch → 4 tests red; a rejected op keeping its ledger row instead of rolling back → 1 test red), 5 (ownership 404s, see adversarial target 2 above), and 6 (startSession active-session/ownership checks, see above). Criteria 1, 7, 8, 9, 10 have no evidence either way from this pass.
 
 ## Known accepted gaps (per coordinator — do not re-raise)
+
 - No HTTP-level test of the two route handlers (`/api/workouts/ops`, `/api/workouts/snapshot`) — already identified by a separate audit, coordinator is fixing.
 - The `Promise.all` race in the ledger-replay test does not deterministically force lock contention — already identified, coordinator is fixing.
 - The two known no-phase-number violations (`src/lib/exercises/list-params.ts:99`, `src/server/db/schema/exercises.ts:34`) — excluded per instruction.
 - The 41 pre-existing `prettier --check` failures at HEAD — excluded per instruction.
 
 ## Positive Observations
+
 None independently observed in this pass — no source was read directly.
 
 ## Recommended Actions
+
 1. Re-run the four missing verifiers (single-transaction ledger interleaving, checkin/flag_pain data-loss questions, numeric overflow bounds, snapshot timezone arithmetic, dense_rank tiebreak correctness, mocked-test pattern audit) once the coordinator's own edits land — this review does not clear those targets, it just failed to reach them.
 2. Confirm and fix the previous-performance duplicated select list (`src/server/services/previous-performance.ts`) if the coordinator's edits don't already touch it — cheap to fix, low risk, but currently unverified whether it's cosmetic or a real drift hazard.
 3. Treat the ten acceptance criteria as unverified except where the coordinator's own mutation testing already covers them (noted above); re-check the remainder in a follow-up pass.
 
 ## Metrics
+
 - Type Coverage: not measured this pass
 - Test Coverage: not measured this pass
 - Linting Issues: not measured this pass
 
 ## Unresolved questions
+
 1. What exactly did the "duplicated select list" verifier see — is the `ranked` CTE's column list literally repeated in the outer select (safe redundancy) or is there a mismatch between the two (real bug)? Needs a direct read of `previous-performance.ts`.
 2. Were the four missing verifiers ever dispatched, or did the fork orchestrator crash/stop before spawning them? Worth checking the harness/task history if this recurs — it affects how much to trust "background verifier" reviews going forward.
 3. Should this review be re-run in full once the coordinator's current edit pass is done, given ~7 of 8 adversarial targets and most acceptance criteria have zero coverage from this attempt?

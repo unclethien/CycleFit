@@ -4,9 +4,9 @@ A browser error that named React turned out to have nothing to do with React.
 
 ## The chain
 
-`Minified React error #441` decodes to: *"An error occurred in the Server
+`Minified React error #441` decodes to: _"An error occurred in the Server
 Components render. The specific message is omitted in production builds… A
-digest property is included."* It is not a bug — it is React declining to leak
+digest property is included."_ It is not a bug — it is React declining to leak
 server details to the browser. The real error was one `docker compose logs web`
 away:
 
@@ -23,7 +23,7 @@ away:
 Both `docker-compose.yml` and `docker-compose.dev.yml` live in the repository
 root, so Compose derived the **same project name** for both. Both also declare a
 service literally named `postgres`. To Compose they were therefore the same
-service in the same project — so starting the dev database *replaced* the
+service in the same project — so starting the dev database _replaced_ the
 production container, joined its network, and took over the `postgres` DNS name.
 
 Evidence, not inference:
@@ -58,7 +58,7 @@ still resolves to `cyclefit-postgres-1`.
 
 The healthcheck worked: `web` reported `unhealthy` the whole time. The
 fail-fast env validation was irrelevant here because the credentials were
-*valid-looking*, just pointed at the wrong server — a reminder that config
+_valid-looking_, just pointed at the wrong server — a reminder that config
 validation cannot catch "correct value, wrong target."
 
 The regression test is a unit test that parses both compose files and asserts

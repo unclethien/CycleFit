@@ -85,8 +85,7 @@ function params(overrides: Partial<ExerciseListParams> = {}): ExerciseListParams
 
 describe("searchExercises", () => {
   it("hands the validated params to the repository unchanged", async () => {
-    const { searchExercises, listExercises, countKnownSlugs } =
-      await loadService();
+    const { searchExercises, listExercises, countKnownSlugs } = await loadService();
 
     countKnownSlugs.mockResolvedValue(1);
     listExercises.mockResolvedValue({
@@ -117,8 +116,7 @@ describe("searchExercises", () => {
   });
 
   it("rejects an unknown taxonomy slug instead of returning an empty page", async () => {
-    const { searchExercises, listExercises, countKnownSlugs } =
-      await loadService();
+    const { searchExercises, listExercises, countKnownSlugs } = await loadService();
 
     // One slug requested, none found.
     countKnownSlugs.mockResolvedValue(0);
@@ -135,8 +133,7 @@ describe("searchExercises", () => {
   });
 
   it("rejects when only some of the requested slugs exist", async () => {
-    const { searchExercises, listExercises, countKnownSlugs } =
-      await loadService();
+    const { searchExercises, listExercises, countKnownSlugs } = await loadService();
 
     countKnownSlugs.mockResolvedValue(1);
 
@@ -150,8 +147,7 @@ describe("searchExercises", () => {
   });
 
   it("skips the slug check entirely when no taxonomy filter is set", async () => {
-    const { searchExercises, listExercises, countKnownSlugs } =
-      await loadService();
+    const { searchExercises, listExercises, countKnownSlugs } = await loadService();
 
     listExercises.mockResolvedValue({
       rows: [],

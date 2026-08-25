@@ -86,7 +86,9 @@ export async function removePasskey(
   return db.transaction(async (tx) => {
     // Held until commit or rollback; a concurrent removal for this user queues
     // here instead of racing the count below.
-    await tx.execute(sql`select pg_advisory_xact_lock(${PASSKEY_REMOVAL_LOCK_KEY}, hashtext(${userId}))`);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(${PASSKEY_REMOVAL_LOCK_KEY}, hashtext(${userId}))`,
+    );
 
     const [counted] = await tx
       .select({ count: sql<number>`count(*)::int` })

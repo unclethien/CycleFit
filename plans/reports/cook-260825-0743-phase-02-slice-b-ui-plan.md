@@ -35,31 +35,32 @@ distance / cardio logging will have something to log.
 
 - No schema migration. The UI half needs none.
 - No design pass — Phase 1 screens' styling and tokens (standing user decision).
-- No exercise *editing*; step 7b says create-only.
+- No exercise _editing_; step 7b says create-only.
 - No TanStack Virtual (§7: server pagination already bounds render size).
 - No rate limit added to `GET /api/exercises` (open question 12, unclaimed).
 
 ## Decisions taken with the user, this session
 
-| Decision | Rationale | Rejected |
-|---|---|---|
+| Decision                                                                                                                          | Rationale                                                                                                                                                                                                                                                     | Rejected                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Add `jsdom` + `@testing-library/react` + `@testing-library/user-event`, plus a third vitest project `dom` folded into `pnpm test` | §8's guard is "changing table state ⇒ the mocked Route Handler receives the expected params". A pure-function test of the state→params mapping stays green when the component refilters client-side, which is the exact regression the guard exists to catch. | Extracting `tableStateToListParams()` and testing it in the node project |
-| Include the minimal semantic-search UI | Phase step 8 is "endpoint + minimal UI" and the endpoint alone leaves the step half-done. | Deferring it; it is absent from the handoff's remaining list |
-| `tester` + `code-reviewer` at the review gate, read-only, sha256 tree fingerprint before and after | An agent wrote to the tree in each of the last two sessions; the fingerprint is what made that verifiable. | Reviewing solo |
+| Include the minimal semantic-search UI                                                                                            | Phase step 8 is "endpoint + minimal UI" and the endpoint alone leaves the step half-done.                                                                                                                                                                     | Deferring it; it is absent from the handoff's remaining list             |
+| `tester` + `code-reviewer` at the review gate, read-only, sha256 tree fingerprint before and after                                | An agent wrote to the tree in each of the last two sessions; the fingerprint is what made that verifiable.                                                                                                                                                    | Reviewing solo                                                           |
 
 ## Decisions taken from evidence
 
-| Decision | Rationale | Rejected |
-|---|---|---|
-| Routes are flat: `src/app/library/{page.tsx,[slug]/page.tsx,new/page.tsx}` | The phase file's `src/app/(app)/library/...` predates the built convention; the repo has no `(app)` group and both existing screens are flat. The URL is `/library` either way, and a route group for one route with no shared layout adds a directory and nothing else. | Creating an `(app)` group to match the phase file's path literally |
-| `ExerciseListParams` is the screen's single state object; table state is derived from it, not mirrored beside it | Two stores of "what is being shown" is how a client-side filter layer gets reintroduced by accident. The query key takes the whole object (§2), so the object had better be the truth. | Holding `sorting`/`pagination`/`columnFilters` in the table and mapping both ways |
-| The e2e database gets its own seeded catalog | `cyclefit_e2e` holds 0 exercises and 0 muscles today, so journeys 4 and 5 have nothing to browse. Seeded with raw `pg` in `globalSetup`, matching `reset-database.ts` — which uses the driver directly precisely to avoid loading `env.ts`. | Pointing e2e at `cyclefit` (a reset would destroy the reference catalog) |
-| A duplicate slug is a 409, not a silently suffixed `-2` | The user typed a name that already exists; renaming it behind their back produces a row they did not ask for and cannot find. | Auto-suffixing to satisfy the unique index |
-| One shared `kind='user'` source row, created on demand | Provenance is satisfied by "a person typed this in"; a row per user adds no attribution information. | A source row per user, or per exercise |
+| Decision                                                                                                         | Rationale                                                                                                                                                                                                                                                                | Rejected                                                                          |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Routes are flat: `src/app/library/{page.tsx,[slug]/page.tsx,new/page.tsx}`                                       | The phase file's `src/app/(app)/library/...` predates the built convention; the repo has no `(app)` group and both existing screens are flat. The URL is `/library` either way, and a route group for one route with no shared layout adds a directory and nothing else. | Creating an `(app)` group to match the phase file's path literally                |
+| `ExerciseListParams` is the screen's single state object; table state is derived from it, not mirrored beside it | Two stores of "what is being shown" is how a client-side filter layer gets reintroduced by accident. The query key takes the whole object (§2), so the object had better be the truth.                                                                                   | Holding `sorting`/`pagination`/`columnFilters` in the table and mapping both ways |
+| The e2e database gets its own seeded catalog                                                                     | `cyclefit_e2e` holds 0 exercises and 0 muscles today, so journeys 4 and 5 have nothing to browse. Seeded with raw `pg` in `globalSetup`, matching `reset-database.ts` — which uses the driver directly precisely to avoid loading `env.ts`.                              | Pointing e2e at `cyclefit` (a reset would destroy the reference catalog)          |
+| A duplicate slug is a 409, not a silently suffixed `-2`                                                          | The user typed a name that already exists; renaming it behind their back produces a row they did not ask for and cannot find.                                                                                                                                            | Auto-suffixing to satisfy the unique index                                        |
+| One shared `kind='user'` source row, created on demand                                                           | Provenance is satisfied by "a person typed this in"; a row per user adds no attribution information.                                                                                                                                                                     | A source row per user, or per exercise                                            |
 
 ## Files
 
 **Create**
+
 - `src/lib/exercises/custom-exercise.ts` — shared Zod schema (client + Route Handler), no `server-only`, no Drizzle import. §6's single source of schema truth.
 - `src/app/library/page.tsx` — Server Component shell: `requirePageUser()`, `listExerciseTaxonomy()`, props into the client screen. Avoids a second endpoint for filter options.
 - `src/app/library/[slug]/page.tsx` — Server Component detail, `notFound()` on null (§1: "Exercise library detail (non-search) → Server Component").
@@ -78,6 +79,7 @@ distance / cardio logging will have something to log.
 - `e2e/library.spec.ts` — PRODUCT_SPEC §27 journeys 4 and 5.
 
 **Modify (additive)**
+
 - `package.json` — deps `@tanstack/react-table`, `react-hook-form`, `@hookform/resolvers`; devDeps `jsdom`, `@testing-library/react`, `@testing-library/user-event`; `test` script runs the `dom` project too.
 - `vitest.config.ts` — third project `dom` (jsdom, hermetic, no database).
 - `src/server/repositories/exercises.ts` — `createCustomExercise()`.
@@ -102,14 +104,14 @@ distance / cardio logging will have something to log.
 
 ## Mutation proofs to run
 
-| Guard | Mutation | Expected |
-|---|---|---|
-| §8 server-ops | Table sorts/filters its own rows instead of sending params | red |
-| §8 server-ops | Drop `pageIndex` from the query key | red |
-| `created_by` | Omit it in `createCustomExercise` | red |
-| Unknown slug on POST | Skip the `countKnownSlugs` pre-check | red |
-| Semantic 503 | Render the affordance regardless of status | red |
-| Provenance | Remove the source block from the detail page | red |
+| Guard                | Mutation                                                   | Expected |
+| -------------------- | ---------------------------------------------------------- | -------- |
+| §8 server-ops        | Table sorts/filters its own rows instead of sending params | red      |
+| §8 server-ops        | Drop `pageIndex` from the query key                        | red      |
+| `created_by`         | Omit it in `createCustomExercise`                          | red      |
+| Unknown slug on POST | Skip the `countKnownSlugs` pre-check                       | red      |
+| Semantic 503         | Render the affordance regardless of status                 | red      |
+| Provenance           | Remove the source block from the detail page               | red      |
 
 Every mutation is confirmed applied (grep count) before its result is believed —
 two silently failed to apply last session.
@@ -130,13 +132,13 @@ phase file with evidence in the Revision Log.
 
 ## Verification
 
-| Check | Command | Before | After |
-|---|---|---|---|
-| Full gate | `pnpm verify` | exit 0 | **exit 0** |
-| Unit + component | `pnpm test` | 137 | **159** |
-| Integration | `pnpm test:integration` | 111 | **125** |
-| e2e | `pnpm test:e2e` | 16 | **23** |
-| Reference catalog | `psql -tAc "select count(*) from exercises"` | 3,240 | **3,240** |
+| Check             | Command                                      | Before | After      |
+| ----------------- | -------------------------------------------- | ------ | ---------- |
+| Full gate         | `pnpm verify`                                | exit 0 | **exit 0** |
+| Unit + component  | `pnpm test`                                  | 137    | **159**    |
+| Integration       | `pnpm test:integration`                      | 111    | **125**    |
+| e2e               | `pnpm test:e2e`                              | 16     | **23**     |
+| Reference catalog | `psql -tAc "select count(*) from exercises"` | 3,240  | **3,240**  |
 
 Real-catalog read-only probe of the fixed filter path, matching direct SQL
 exactly: `muscle=abdominals` 432, `equipment=barbell` 279,
@@ -148,20 +150,20 @@ Each confirmed applied by grep count before its result was believed, then
 reverted. Two mutations silently failed to apply last session, and one failed to
 apply here too — caught by the count, not by the green result.
 
-| Mutation | Red |
-|---|---|
-| Table sorts client-side (`createSortedRowModel`, no `manualSorting`, local state) | 3 dom |
-| Screen fetches unfiltered and filters rows in the browser | 2 dom |
-| `pageIndex` stripped from `exerciseKeys.list` | 2 dom |
-| Phone card list stops writing sort/page into params | 1 dom |
-| `created_by` omitted from the insert | 1 integration |
-| Transaction replaced with a plain async call | 1 integration |
-| Semantic search hides on any error, not only 503 | 1 dom |
-| Broken `= any(${slugs})` binding restored | 6 integration |
-| Unique-violation catch removed | 1 integration |
-| Empty page rendered instead of `notFound()` | 1 e2e |
-| POST auth guard bypassed | 1 e2e |
-| (harness) `dom` project proven before anything depended on it | — |
+| Mutation                                                                          | Red           |
+| --------------------------------------------------------------------------------- | ------------- |
+| Table sorts client-side (`createSortedRowModel`, no `manualSorting`, local state) | 3 dom         |
+| Screen fetches unfiltered and filters rows in the browser                         | 2 dom         |
+| `pageIndex` stripped from `exerciseKeys.list`                                     | 2 dom         |
+| Phone card list stops writing sort/page into params                               | 1 dom         |
+| `created_by` omitted from the insert                                              | 1 integration |
+| Transaction replaced with a plain async call                                      | 1 integration |
+| Semantic search hides on any error, not only 503                                  | 1 dom         |
+| Broken `= any(${slugs})` binding restored                                         | 6 integration |
+| Unique-violation catch removed                                                    | 1 integration |
+| Empty page rendered instead of `notFound()`                                       | 1 e2e         |
+| POST auth guard bypassed                                                          | 1 e2e         |
+| (harness) `dom` project proven before anything depended on it                     | —             |
 
 ## The defect this slice uncovered
 
@@ -188,31 +190,33 @@ the SQL, that is most of the risk.
 that matched afterwards — no agent wrote to the tree this time.
 
 **Accepted and fixed:**
-1. *(code-reviewer)* TOCTOU race in `createCustomExercise`: read-then-insert
+
+1. _(code-reviewer)_ TOCTOU race in `createCustomExercise`: read-then-insert
    under READ COMMITTED lets two concurrent creates of the same name both pass
    the check, and the loser surfaced the unique-index violation as a 500 where
    the caller expects 409. Now catches `isUniqueViolation` around the
    transaction, matching the passkey registration path. A concurrent test goes
    red without it — the race reproduces deterministically.
-2. *(tester)* The detail page's `notFound()` was untested. Now an e2e assertion.
-3. *(tester)* The phone card list was never proven to drive the same server
+2. _(tester)_ The detail page's `notFound()` was untested. Now an e2e assertion.
+3. _(tester)_ The phone card list was never proven to drive the same server
    params as the desktop table, despite that being acceptance criterion 1. Now a
    dom test.
-4. *(tester)* The POST endpoint's auth guard was only exercised by the signed-in
+4. _(tester)_ The POST endpoint's auth guard was only exercised by the signed-in
    happy path. Now an anonymous e2e POST asserting 401.
-5. *(code-reviewer, minor)* Commented why the form's `.catch(() => undefined)`
+5. _(code-reviewer, minor)_ Commented why the form's `.catch(() => undefined)`
    is not lost error handling.
 
 **Declined, with reasons:**
-- *Route-level rate-limit wiring is untested.* True, and true for every route in
+
+- _Route-level rate-limit wiring is untested._ True, and true for every route in
   the repo — auth, invites, passkeys. The limiter itself is unit-tested and the
   wiring is uniform. This slice did not introduce the gap and fixing it here
   would be a repo-wide change nobody asked for.
-- *The e2e seed's counts could drift from the spec assertions.* They cannot:
+- _The e2e seed's counts could drift from the spec assertions._ They cannot:
   `spec()` partitions on `CHEST_COUNT` and `E2E_SEED_SUMMARY` derives from the
   same constant. A test would be the fixture checking itself.
-- *dom tests mock `next/navigation` and `next/link`, so they could pass while
-  the real build is broken.* True in isolation, which is why e2e runs against
+- _dom tests mock `next/navigation` and `next/link`, so they could pass while
+  the real build is broken._ True in isolation, which is why e2e runs against
   the real standalone artifact — and it is what caught the `any()` defect.
 
 ## Deviations from the plan

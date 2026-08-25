@@ -49,12 +49,7 @@ export type NormalizedExercise = {
   normalizedAlias: string;
   modality: "strength" | "bodyweight" | "timed" | "distance" | "cardio" | "isometric";
   laterality:
-    | "bilateral"
-    | "unilateral"
-    | "contralateral"
-    | "ipsilateral"
-    | "none"
-    | null;
+    "bilateral" | "unilateral" | "contralateral" | "ipsilateral" | "none" | null;
   difficulty: "beginner" | "intermediate" | "advanced" | "expert" | null;
   mechanics: "compound" | "isolation" | null;
   category: string | null;
@@ -176,7 +171,10 @@ function mapPlane(
   const cleaned = cleanValue(raw);
   if (cleaned === null) return null;
 
-  const key = cleaned.replace(/\s*plane\s*$/i, "").trim().toLowerCase();
+  const key = cleaned
+    .replace(/\s*plane\s*$/i, "")
+    .trim()
+    .toLowerCase();
   const mapped = PLANE_MAP[key];
 
   if (mapped === undefined) {
@@ -191,10 +189,7 @@ function mapPlane(
   return mapped;
 }
 
-function collectMuscles(
-  row: ParsedRow,
-  warnings: ImportWarning[],
-): NormalizedMuscle[] {
+function collectMuscles(row: ParsedRow, warnings: ImportWarning[]): NormalizedMuscle[] {
   const region = cleanValue(row.values.targetMuscleGroup);
   const muscles: NormalizedMuscle[] = [];
   const seen = new Set<string>();
@@ -286,10 +281,7 @@ function collectMovementPatterns(row: ParsedRow): NormalizedMovementPattern[] {
   return patterns;
 }
 
-function collectPlanes(
-  row: ParsedRow,
-  warnings: ImportWarning[],
-): NormalizedPlane[] {
+function collectPlanes(row: ParsedRow, warnings: ImportWarning[]): NormalizedPlane[] {
   const sources = [
     row.values.planeOfMotion1,
     row.values.planeOfMotion2,

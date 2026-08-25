@@ -12,12 +12,7 @@ import type { ParsedRow } from "./parser.ts";
  */
 
 export type Modality =
-  | "strength"
-  | "bodyweight"
-  | "timed"
-  | "distance"
-  | "cardio"
-  | "isometric";
+  "strength" | "bodyweight" | "timed" | "distance" | "cardio" | "isometric";
 
 export const BODYWEIGHT_EQUIPMENT = "Bodyweight";
 export const ISOMETRIC_MOVEMENT_PATTERN = "Isometric Hold";
@@ -52,8 +47,7 @@ export function deriveModality(row: ParsedRow): Modality {
 
   const isIsometric = patterns.some(
     (pattern) =>
-      cleanValue(pattern)?.toLowerCase() ===
-      ISOMETRIC_MOVEMENT_PATTERN.toLowerCase(),
+      cleanValue(pattern)?.toLowerCase() === ISOMETRIC_MOVEMENT_PATTERN.toLowerCase(),
   );
 
   if (isIsometric) return "isometric";

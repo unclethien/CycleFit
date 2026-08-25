@@ -17,9 +17,9 @@ export default function OfflinePage() {
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 px-6 text-center">
       <h1 className="text-2xl font-semibold">You&rsquo;re offline</h1>
       <p className="text-[var(--color-ink-muted)]">
-        This screen needs a connection. Your workout logging doesn&rsquo;t —
-        open Today and keep training; everything you log is saved on your phone
-        and syncs when you&rsquo;re back online.
+        This screen needs a connection. Your workout logging doesn&rsquo;t — open Today
+        and keep training; everything you log is saved on your phone and syncs when
+        you&rsquo;re back online.
       </p>
       <a
         href="/today"

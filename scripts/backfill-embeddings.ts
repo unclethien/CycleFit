@@ -31,8 +31,7 @@ type CliOptions = {
   dryRun: boolean;
 };
 
-const USAGE =
-  "Usage: pnpm backfill:embeddings [--all] [--limit N] [--dry-run]";
+const USAGE = "Usage: pnpm backfill:embeddings [--all] [--limit N] [--dry-run]";
 
 function parseArgs(argv: string[]): CliOptions {
   let all = false;
@@ -98,7 +97,9 @@ try {
       id: schema.exercises.id,
       name: schema.exercises.name,
       description: schema.exercises.description,
-      muscles: sql<string[]>`coalesce(array_agg(distinct ${schema.muscles.name}) filter (where ${schema.muscles.name} is not null), '{}')`,
+      muscles: sql<
+        string[]
+      >`coalesce(array_agg(distinct ${schema.muscles.name}) filter (where ${schema.muscles.name} is not null), '{}')`,
       equipment: sql<string[]>`coalesce((
         select array_agg(distinct q.name)
         from exercise_equipment ee join equipment q on q.id = ee.equipment_id

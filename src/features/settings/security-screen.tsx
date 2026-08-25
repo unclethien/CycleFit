@@ -70,16 +70,14 @@ export function SecurityScreen({
         method: "PATCH",
         body: JSON.stringify({ label: input.label }),
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() }),
     onError: (error: Error) => setActionError(error.message),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) =>
       fetchJson<{ ok: true }>(`/api/settings/passkeys/${id}`, { method: "DELETE" }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() }),
     onError: (error: Error) => setActionError(error.message),
   });
 
@@ -153,7 +151,10 @@ export function SecurityScreen({
                   <button
                     type="button"
                     onClick={() => {
-                      const label = window.prompt("Name this passkey", passkey.label ?? "");
+                      const label = window.prompt(
+                        "Name this passkey",
+                        passkey.label ?? "",
+                      );
                       if (label?.trim()) {
                         rename.mutate({ id: passkey.id, label: label.trim() });
                       }
@@ -186,9 +187,8 @@ export function SecurityScreen({
         </button>
 
         <p className="text-xs text-[var(--color-ink-muted)]">
-          Your last passkey can&rsquo;t be removed — without it you&rsquo;d be
-          locked out and would need the break-glass recovery path in the
-          deployment guide.
+          Your last passkey can&rsquo;t be removed — without it you&rsquo;d be locked
+          out and would need the break-glass recovery path in the deployment guide.
         </p>
       </section>
 
@@ -204,7 +204,9 @@ export function SecurityScreen({
               className="rounded-lg border border-[var(--color-accent)] px-4 py-3"
               data-testid="fresh-invite"
             >
-              <p className="text-sm font-medium">Copy this now — it isn&rsquo;t shown again:</p>
+              <p className="text-sm font-medium">
+                Copy this now — it isn&rsquo;t shown again:
+              </p>
               <code className="mt-2 block break-all font-mono text-xs">
                 {freshInviteUrl}
               </code>

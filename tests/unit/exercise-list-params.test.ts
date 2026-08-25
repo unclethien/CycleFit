@@ -25,8 +25,7 @@ import {
  * what it accepts is exactly what reaches SQL.
  */
 
-const parse = (query: string) =>
-  parseExerciseListParams(new URLSearchParams(query));
+const parse = (query: string) => parseExerciseListParams(new URLSearchParams(query));
 
 function expectOk(query: string) {
   const result = parse(query);
@@ -46,13 +45,9 @@ describe("exercise enum values", () => {
    */
   it("match the Postgres enums exactly", () => {
     expect([...EXERCISE_MODALITIES]).toEqual([...exerciseModality.enumValues]);
-    expect([...EXERCISE_DIFFICULTIES]).toEqual([
-      ...exerciseDifficulty.enumValues,
-    ]);
+    expect([...EXERCISE_DIFFICULTIES]).toEqual([...exerciseDifficulty.enumValues]);
     expect([...EXERCISE_MECHANICS]).toEqual([...exerciseMechanics.enumValues]);
-    expect([...EXERCISE_LATERALITIES]).toEqual([
-      ...exerciseLaterality.enumValues,
-    ]);
+    expect([...EXERCISE_LATERALITIES]).toEqual([...exerciseLaterality.enumValues]);
   });
 });
 
@@ -117,9 +112,7 @@ describe("parseExerciseListParams", () => {
    * page looks like a short catalog.
    */
   it("rejects a page size above the ceiling", () => {
-    expect(expectOk(`pageSize=${String(MAX_PAGE_SIZE)}`).pageSize).toBe(
-      MAX_PAGE_SIZE,
-    );
+    expect(expectOk(`pageSize=${String(MAX_PAGE_SIZE)}`).pageSize).toBe(MAX_PAGE_SIZE);
     expect(parse(`pageSize=${String(MAX_PAGE_SIZE + 1)}`).ok).toBe(false);
     expect(parse("pageSize=3240").ok).toBe(false);
   });
@@ -132,9 +125,7 @@ describe("parseExerciseListParams", () => {
   it("rejects a slug that is not slug-shaped", () => {
     expect(parse("muscle=Rectus Abdominis").ok).toBe(false);
     expect(parse("equipment=barbell%25").ok).toBe(false);
-    expect(expectOk("muscle=rectus-abdominis").muscle).toEqual([
-      "rectus-abdominis",
-    ]);
+    expect(expectOk("muscle=rectus-abdominis").muscle).toEqual(["rectus-abdominis"]);
   });
 
   it("trims a free-text query and rejects an over-long one", () => {

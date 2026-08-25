@@ -49,20 +49,20 @@ valid Relying Party ID.
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `pnpm dev` | Development server. No service worker (Serwist is disabled in dev). |
-| `pnpm build` | `next build` then `serwist build` — the service worker is a separate step. |
-| `pnpm start:standalone` | Runs the production standalone server locally, as the container does. |
-| `pnpm verify` | Lint, typecheck, unit tests, build. The gate. |
-| `pnpm test` | Unit and component tests (pure, no database). |
-| `pnpm test:integration` | Integration tests. Needs a real Postgres — see below. |
-| `pnpm test:e2e` | Playwright journeys against a production build. |
-| `pnpm db:generate` | Generate a migration from schema changes. Never `drizzle-kit push`. |
-| `pnpm db:migrate` | Apply pending migrations. |
-| `pnpm db:seed` | Development seed (nothing to seed in Phase 1). |
-| `pnpm sweep:ledger` | Delete idempotency-ledger rows past the 90-day window. `--dry-run` to preview. |
-| `pnpm format` | Prettier. |
+| Command                 | What it does                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `pnpm dev`              | Development server. No service worker (Serwist is disabled in dev).            |
+| `pnpm build`            | `next build` then `serwist build` — the service worker is a separate step.     |
+| `pnpm start:standalone` | Runs the production standalone server locally, as the container does.          |
+| `pnpm verify`           | Format check, lint, typecheck, unit tests, build. The gate.                    |
+| `pnpm test`             | Unit and component tests (pure, no database).                                  |
+| `pnpm test:integration` | Integration tests. Needs a real Postgres — see below.                          |
+| `pnpm test:e2e`         | Playwright journeys against a production build.                                |
+| `pnpm db:generate`      | Generate a migration from schema changes. Never `drizzle-kit push`.            |
+| `pnpm db:migrate`       | Apply pending migrations.                                                      |
+| `pnpm db:seed`          | Development seed (nothing to seed in Phase 1).                                 |
+| `pnpm sweep:ledger`     | Delete idempotency-ledger rows past the 90-day window. `--dry-run` to preview. |
+| `pnpm format`           | Prettier.                                                                      |
 
 ### Running the test suites
 
@@ -139,7 +139,7 @@ deterministic `FakeGateway` and stays fully usable — CI never calls a model.
 
 Real calls go to **OmniRouter**, an external multi-provider router you run
 yourself. This repo never deploys or configures it and holds exactly one secret
-for it (`AI_GATEWAY_API_KEY`). Model env vars name a *role*
+for it (`AI_GATEWAY_API_KEY`). Model env vars name a _role_
 (`AI_PLANNER_MODEL`, …), never a provider's model string. The real gateway
 ships in Phase 5.
 

@@ -11,19 +11,19 @@ interactive-state layer above it.
 
 Per ARCHITECTURE.md "Data-flow patterns" and PRODUCT_SPEC §13:
 
-| Screen/data | Mechanism | Why |
-|---|---|---|
-| Today (`/today`) | **Client route** (TanStack Query + Dexie snapshot first, network second) | MVP-critical offline cold-start: a force-quit → airplane-mode → cold-open must render today's workout from the Dexie snapshot; an RSC-rendered Today cannot produce HTML without the server. SW precaches this route's client shell (PWA.md §2). |
-| Active workout (`/workout/[sessionId]`) shell | **Client route**, SW-precached shell, hydrates from Dexie | same cold-start requirement as Today |
-| Cycle summaries, history list/detail | Server Component | read-only, DB-authoritative, no offline requirement |
-| Profile, settings display | Server Component | read-only |
-| Exercise library detail (non-search) | Server Component | read-only |
-| Active workout / logger interactions | TanStack Query (+ Dexie op queue for writes, OFFLINE_SYNC.md) | must survive offline, needs client mutation + optimistic UI |
-| Workout mutations (complete/edit/add/remove set, finish, substitute, flag pain) | Route Handler via Dexie queue, TanStack Query invalidates read cache after confirm | durability requirement exceeds React state; see OFFLINE_SYNC.md §1 |
-| Exercise search / library filtering | TanStack Query | client-driven filters, frequent refetch, no offline requirement |
-| Inspiration processing status (post-MVP) | TanStack Query (polling) | long-running async status, needs background refetch |
-| AI plan-draft interaction / AI status | TanStack Query | async AI run status + draft edit/approve interaction |
-| Plan review diff screen | TanStack Query | user edits before commit; needs local mutable draft state synced to server on save |
+| Screen/data                                                                     | Mechanism                                                                          | Why                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Today (`/today`)                                                                | **Client route** (TanStack Query + Dexie snapshot first, network second)           | MVP-critical offline cold-start: a force-quit → airplane-mode → cold-open must render today's workout from the Dexie snapshot; an RSC-rendered Today cannot produce HTML without the server. SW precaches this route's client shell (PWA.md §2). |
+| Active workout (`/workout/[sessionId]`) shell                                   | **Client route**, SW-precached shell, hydrates from Dexie                          | same cold-start requirement as Today                                                                                                                                                                                                             |
+| Cycle summaries, history list/detail                                            | Server Component                                                                   | read-only, DB-authoritative, no offline requirement                                                                                                                                                                                              |
+| Profile, settings display                                                       | Server Component                                                                   | read-only                                                                                                                                                                                                                                        |
+| Exercise library detail (non-search)                                            | Server Component                                                                   | read-only                                                                                                                                                                                                                                        |
+| Active workout / logger interactions                                            | TanStack Query (+ Dexie op queue for writes, OFFLINE_SYNC.md)                      | must survive offline, needs client mutation + optimistic UI                                                                                                                                                                                      |
+| Workout mutations (complete/edit/add/remove set, finish, substitute, flag pain) | Route Handler via Dexie queue, TanStack Query invalidates read cache after confirm | durability requirement exceeds React state; see OFFLINE_SYNC.md §1                                                                                                                                                                               |
+| Exercise search / library filtering                                             | TanStack Query                                                                     | client-driven filters, frequent refetch, no offline requirement                                                                                                                                                                                  |
+| Inspiration processing status (post-MVP)                                        | TanStack Query (polling)                                                           | long-running async status, needs background refetch                                                                                                                                                                                              |
+| AI plan-draft interaction / AI status                                           | TanStack Query                                                                     | async AI run status + draft edit/approve interaction                                                                                                                                                                                             |
+| Plan review diff screen                                                         | TanStack Query                                                                     | user edits before commit; needs local mutable draft state synced to server on save                                                                                                                                                               |
 
 Rule of thumb: if the route must work in an offline cold start (`/today`, the
 logger), it is a client route with a SW-precached shell hydrating
@@ -42,10 +42,10 @@ invalidation can target any level:
 
 ```ts
 export const exerciseKeys = {
-  all: ['exercises'] as const,
-  lists: () => [...exerciseKeys.all, 'list'] as const,
+  all: ["exercises"] as const,
+  lists: () => [...exerciseKeys.all, "list"] as const,
   list: (filters: ExerciseFilters) => [...exerciseKeys.lists(), filters] as const,
-  details: () => [...exerciseKeys.all, 'detail'] as const,
+  details: () => [...exerciseKeys.all, "detail"] as const,
   detail: (id: string) => [...exerciseKeys.details(), id] as const,
 };
 ```
@@ -138,16 +138,16 @@ rows from the Excel import (PRODUCT_SPEC §11).
 
 ### Screens: table vs custom UI
 
-| Screen | Pattern |
-|---|---|
-| Exercise library (desktop) | TanStack Table, server-side ops |
-| Exercise library (phone) | Custom list/card UI (search + filter chips), not a table — matches PRODUCT_SPEC's phone-optimized logger philosophy even outside the logger itself |
-| Import preview/errors | TanStack Table |
-| Inspiration candidate matching (M5) | TanStack Table |
-| AI run history | TanStack Table |
-| History (desktop) | TanStack Table (admin table per PRODUCT_SPEC §13) |
-| History (phone) | Cards, not a table (PRODUCT_SPEC §13: "cards on phone; admin tables on desktop") |
-| Today, Logger, Plan review, Calendar, Onboarding | Custom UI always, any viewport — never TanStack Table (PRODUCT_SPEC §13) |
+| Screen                                           | Pattern                                                                                                                                            |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exercise library (desktop)                       | TanStack Table, server-side ops                                                                                                                    |
+| Exercise library (phone)                         | Custom list/card UI (search + filter chips), not a table — matches PRODUCT_SPEC's phone-optimized logger philosophy even outside the logger itself |
+| Import preview/errors                            | TanStack Table                                                                                                                                     |
+| Inspiration candidate matching (M5)              | TanStack Table                                                                                                                                     |
+| AI run history                                   | TanStack Table                                                                                                                                     |
+| History (desktop)                                | TanStack Table (admin table per PRODUCT_SPEC §13)                                                                                                  |
+| History (phone)                                  | Cards, not a table (PRODUCT_SPEC §13: "cards on phone; admin tables on desktop")                                                                   |
+| Today, Logger, Plan review, Calendar, Onboarding | Custom UI always, any viewport — never TanStack Table (PRODUCT_SPEC §13)                                                                           |
 
 ## 6. React Hook Form + Zod
 

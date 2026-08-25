@@ -136,7 +136,8 @@ test.describe("progressive web app shell", () => {
       for (const name of names) {
         const cache = await caches.open(name);
         for (const request of await cache.keys()) {
-          if (new URL(request.url).pathname.startsWith("/api/")) found.push(request.url);
+          if (new URL(request.url).pathname.startsWith("/api/"))
+            found.push(request.url);
         }
       }
 

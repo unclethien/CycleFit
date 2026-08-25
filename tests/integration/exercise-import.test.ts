@@ -317,15 +317,11 @@ describe("rows that cannot become an exercise", () => {
         warnings: exerciseImportRecords.warnings,
       })
       .from(exerciseImportRecords)
-      .where(
-        eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.blankName),
-      );
+      .where(eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.blankName));
 
     expect(record?.status).toBe("failed");
     expect(record?.exerciseId).toBeNull();
-    expect(record?.warnings).toEqual([
-      expect.objectContaining({ field: "name" }),
-    ]);
+    expect(record?.warnings).toEqual([expect.objectContaining({ field: "name" })]);
 
     // Raw data survives so the row can be reprocessed by hand.
     const raw = record?.rawData as Record<string, string | null>;
@@ -389,10 +385,7 @@ describe("duplicate handling", () => {
       .select({ status: exerciseImportRecords.status })
       .from(exerciseImportRecords)
       .where(
-        eq(
-          exerciseImportRecords.sourceRowNumber,
-          FIXTURE_ROW_NUMBERS.casingDuplicate,
-        ),
+        eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.casingDuplicate),
       );
 
     expect(record?.status).toBe("skipped_duplicate");
@@ -409,9 +402,17 @@ describe("duplicate handling", () => {
     await runImport({ db: importerDb, filePath: fixtureFile() });
 
     const [record] = await db
-      .select({ status: exerciseImportRecords.status, warnings: exerciseImportRecords.warnings })
+      .select({
+        status: exerciseImportRecords.status,
+        warnings: exerciseImportRecords.warnings,
+      })
       .from(exerciseImportRecords)
-      .where(eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.identicalDuplicate));
+      .where(
+        eq(
+          exerciseImportRecords.sourceRowNumber,
+          FIXTURE_ROW_NUMBERS.identicalDuplicate,
+        ),
+      );
 
     expect(record?.status).toBe("skipped_duplicate");
     expect(JSON.stringify(record?.warnings)).toContain("Identical duplicate");
@@ -429,12 +430,22 @@ describe("duplicate handling", () => {
     expect(kept?.category).toBeNull();
 
     const [record] = await db
-      .select({ status: exerciseImportRecords.status, warnings: exerciseImportRecords.warnings })
+      .select({
+        status: exerciseImportRecords.status,
+        warnings: exerciseImportRecords.warnings,
+      })
       .from(exerciseImportRecords)
-      .where(eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.divergentDuplicate));
+      .where(
+        eq(
+          exerciseImportRecords.sourceRowNumber,
+          FIXTURE_ROW_NUMBERS.divergentDuplicate,
+        ),
+      );
 
     expect(record?.status).toBe("skipped_duplicate");
-    expect(JSON.stringify(record?.warnings)).toContain("Primary Exercise Classification");
+    expect(JSON.stringify(record?.warnings)).toContain(
+      "Primary Exercise Classification",
+    );
   });
 });
 
@@ -523,7 +534,9 @@ describe("idempotency", () => {
       .set({ slug: "renamed-by-a-user", name: "Renamed By A User" })
       .where(eq(exercises.id, row?.id ?? ""));
 
-    await db.delete(exerciseAliases).where(eq(exerciseAliases.exerciseId, row?.id ?? ""));
+    await db
+      .delete(exerciseAliases)
+      .where(eq(exerciseAliases.exerciseId, row?.id ?? ""));
 
     const forced = await runImport({ db: importerDb, filePath: path, force: true });
 
@@ -641,7 +654,9 @@ describe("dry run", () => {
           .where(eq(exerciseImportRecords.importRunId, runId))
       ).sort((a, b) => a.sourceRowNumber - b.sourceRowNumber);
 
-    expect(await rowsFor(real.importRunId ?? "")).toEqual(await rowsFor(dry.importRunId ?? ""));
+    expect(await rowsFor(real.importRunId ?? "")).toEqual(
+      await rowsFor(dry.importRunId ?? ""),
+    );
   });
 
   it("is not blocked by a prior completed run of the same file", async () => {
@@ -752,9 +767,7 @@ describe("collision with a hand-authored exercise", () => {
     const [record] = await db
       .select({ status: exerciseImportRecords.status })
       .from(exerciseImportRecords)
-      .where(
-        eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.benchPress),
-      );
+      .where(eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.benchPress));
 
     expect(record?.status).toBe("failed");
     expect(outcome.report.countsByStatus.failed).toBe(FIXTURE_EXPECTED.failed + 1);

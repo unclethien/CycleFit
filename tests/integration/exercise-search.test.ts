@@ -64,9 +64,7 @@ describe("searchByEmbedding", () => {
     expect(matches[0]?.exerciseId).toBe(seeded.idByIndex[3]);
     expect(matches[0]?.score).toBeCloseTo(1, 5);
     // Orthogonal to everything else in the corpus.
-    expect(matches.slice(1).every((match) => Math.abs(match.score) < 1e-6)).toBe(
-      true,
-    );
+    expect(matches.slice(1).every((match) => Math.abs(match.score) < 1e-6)).toBe(true);
   });
 
   it("honours the limit", async () => {

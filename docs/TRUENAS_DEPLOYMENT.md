@@ -75,33 +75,33 @@ Deployment) — `web` does not auto-migrate at startup.
 
 All values are placeholders. Never commit a real `.env`.
 
-| Variable | Purpose | Example / default |
-|---|---|---|
-| `APP_URL` | Public origin the app is served at; also the passkey/session origin. | `https://cyclefit.example.com` |
-| `CYCLEFIT_PORT` | Host port mapped to `web`'s container port. | `3000` |
-| `AUTH_SECRET` | Session/cookie signing secret. | `CHANGE_ME` (32-byte base64) |
-| `PASSKEY_RP_ID` | WebAuthn Relying Party ID — must be the bare domain, no scheme/port. | `cyclefit.example.com` |
-| `PASSKEY_RP_NAME` | Human-readable name shown in the OS passkey prompt. | `CycleFit` |
-| `PASSKEY_ORIGIN` | Exact origin passkey ceremonies must match — scheme + domain (+port if non-443). | `https://cyclefit.example.com` |
-| `POSTGRES_USER` | Postgres role for the app. | `cyclefit` |
-| `POSTGRES_PASSWORD` | Postgres role password. | `CHANGE_ME` |
-| `POSTGRES_DB` | Database name. | `cyclefit` |
-| `DATABASE_URL` | Full connection string; hostname is the compose service name `postgres`, not `localhost`. | `postgres://cyclefit:CHANGE_ME@postgres:5432/cyclefit` |
-| `AI_GATEWAY_BASE_URL` | Your external OmniRouter endpoint (LAN IP, hostname, or reverse-proxied URL — never hardcode a specific IP in compose/code). | `https://omnirouter.internal.example.com` |
-| `AI_GATEWAY_API_KEY` | OmniRouter API key. | `CHANGE_ME` |
-| `AI_PLANNER_MODEL` / `AI_VIDEO_MODEL` / `AI_FAST_MODEL` / `AI_EMBEDDING_MODEL` | Logical model-role names resolved by OmniRouter, never a hardcoded provider model string (spec §5). | provider-specific |
-| `ENABLE_AI` | `false` routes AiGateway to the Fake implementation and hides AI UI (ARCHITECTURE.md Env & config). | `true` / `false` |
-| `ENABLE_EMBEDDINGS` | `false` hides semantic exercise search. Independent of `ENABLE_AI` — embeddings are a separate boundary (docs/DECISIONS/0007). | `true` / `false` |
-| `AI_EMBEDDING_BASE_URL` | OpenAI-compatible `/v1` embeddings endpoint. Required when `ENABLE_EMBEDDINGS=true`. Ollama exposes one; it need not be OmniRouter. | `http://10.0.0.5:11434/v1` |
-| `AI_EMBEDDING_FALLBACK_BASE_URL` | Optional second endpoint, tried only when the primary is unreachable. | `https://ollama.example.com/v1` |
-| `AI_EMBEDDING_API_KEY` | Optional. A self-hosted endpoint on a trusted network may need no key. | `CHANGE_ME` |
-| `DEFAULT_TIMEZONE` | Default user timezone (spec §7). | `America/Chicago` |
-| `TRUSTED_PROXY_HOPS` | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below. | `1` |
-| `MEDIA_STORAGE_PATH` | In-container path media is written to (fixed app-side path, not a host path). | `/app/data/media` |
-| `CYCLEFIT_DATA_PATH` | Host bind-mount path for Postgres data (compose-file variable, used only by `docker-compose.yml` volume interpolation). | `/mnt/<pool>/apps/cyclefit/postgres` |
-| `CYCLEFIT_MEDIA_PATH` | Host bind-mount path for media, mounted into `web` at `MEDIA_STORAGE_PATH`. | `/mnt/<pool>/apps/cyclefit/media` |
-| `CYCLEFIT_BACKUP_PATH` | Host bind-mount path for backup output. | `/mnt/<pool>/apps/cyclefit/backups` |
-| `WGER_BASE_URL` / `WGER_API_TOKEN` | Reserved for a future wger import source (spec §4, §26) — unused until that importer ships. | unset |
+| Variable                                                                       | Purpose                                                                                                                                                                                                  | Example / default                                      |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `APP_URL`                                                                      | Public origin the app is served at; also the passkey/session origin.                                                                                                                                     | `https://cyclefit.example.com`                         |
+| `CYCLEFIT_PORT`                                                                | Host port mapped to `web`'s container port.                                                                                                                                                              | `3000`                                                 |
+| `AUTH_SECRET`                                                                  | Session/cookie signing secret.                                                                                                                                                                           | `CHANGE_ME` (32-byte base64)                           |
+| `PASSKEY_RP_ID`                                                                | WebAuthn Relying Party ID — must be the bare domain, no scheme/port.                                                                                                                                     | `cyclefit.example.com`                                 |
+| `PASSKEY_RP_NAME`                                                              | Human-readable name shown in the OS passkey prompt.                                                                                                                                                      | `CycleFit`                                             |
+| `PASSKEY_ORIGIN`                                                               | Exact origin passkey ceremonies must match — scheme + domain (+port if non-443).                                                                                                                         | `https://cyclefit.example.com`                         |
+| `POSTGRES_USER`                                                                | Postgres role for the app.                                                                                                                                                                               | `cyclefit`                                             |
+| `POSTGRES_PASSWORD`                                                            | Postgres role password.                                                                                                                                                                                  | `CHANGE_ME`                                            |
+| `POSTGRES_DB`                                                                  | Database name.                                                                                                                                                                                           | `cyclefit`                                             |
+| `DATABASE_URL`                                                                 | Full connection string; hostname is the compose service name `postgres`, not `localhost`.                                                                                                                | `postgres://cyclefit:CHANGE_ME@postgres:5432/cyclefit` |
+| `AI_GATEWAY_BASE_URL`                                                          | Your external OmniRouter endpoint (LAN IP, hostname, or reverse-proxied URL — never hardcode a specific IP in compose/code).                                                                             | `https://omnirouter.internal.example.com`              |
+| `AI_GATEWAY_API_KEY`                                                           | OmniRouter API key.                                                                                                                                                                                      | `CHANGE_ME`                                            |
+| `AI_PLANNER_MODEL` / `AI_VIDEO_MODEL` / `AI_FAST_MODEL` / `AI_EMBEDDING_MODEL` | Logical model-role names resolved by OmniRouter, never a hardcoded provider model string (spec §5).                                                                                                      | provider-specific                                      |
+| `ENABLE_AI`                                                                    | `false` routes AiGateway to the Fake implementation and hides AI UI (ARCHITECTURE.md Env & config).                                                                                                      | `true` / `false`                                       |
+| `ENABLE_EMBEDDINGS`                                                            | `false` hides semantic exercise search. Independent of `ENABLE_AI` — embeddings are a separate boundary (docs/DECISIONS/0007).                                                                           | `true` / `false`                                       |
+| `AI_EMBEDDING_BASE_URL`                                                        | OpenAI-compatible `/v1` embeddings endpoint. Required when `ENABLE_EMBEDDINGS=true`. Ollama exposes one; it need not be OmniRouter.                                                                      | `http://10.0.0.5:11434/v1`                             |
+| `AI_EMBEDDING_FALLBACK_BASE_URL`                                               | Optional second endpoint, tried only when the primary is unreachable.                                                                                                                                    | `https://ollama.example.com/v1`                        |
+| `AI_EMBEDDING_API_KEY`                                                         | Optional. A self-hosted endpoint on a trusted network may need no key.                                                                                                                                   | `CHANGE_ME`                                            |
+| `DEFAULT_TIMEZONE`                                                             | Default user timezone (spec §7).                                                                                                                                                                         | `America/Chicago`                                      |
+| `TRUSTED_PROXY_HOPS`                                                           | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below. | `1`                                                    |
+| `MEDIA_STORAGE_PATH`                                                           | In-container path media is written to (fixed app-side path, not a host path).                                                                                                                            | `/app/data/media`                                      |
+| `CYCLEFIT_DATA_PATH`                                                           | Host bind-mount path for Postgres data (compose-file variable, used only by `docker-compose.yml` volume interpolation).                                                                                  | `/mnt/<pool>/apps/cyclefit/postgres`                   |
+| `CYCLEFIT_MEDIA_PATH`                                                          | Host bind-mount path for media, mounted into `web` at `MEDIA_STORAGE_PATH`.                                                                                                                              | `/mnt/<pool>/apps/cyclefit/media`                      |
+| `CYCLEFIT_BACKUP_PATH`                                                         | Host bind-mount path for backup output.                                                                                                                                                                  | `/mnt/<pool>/apps/cyclefit/backups`                    |
+| `WGER_BASE_URL` / `WGER_API_TOKEN`                                             | Reserved for a future wger import source (spec §4, §26) — unused until that importer ships.                                                                                                              | unset                                                  |
 
 ## Named volumes vs TrueNAS bind mounts
 
@@ -175,15 +175,15 @@ but cannot append any.
 
 `TRUSTED_PROXY_HOPS` says how many entries to count back from the right:
 
-| Topology | Value |
-|---|---|
-| One proxy in front of the app | `1` (default) |
-| Two, e.g. Cloudflare → your proxy | `2` |
-| No proxy; app directly exposed | `0` |
+| Topology                          | Value         |
+| --------------------------------- | ------------- |
+| One proxy in front of the app     | `1` (default) |
+| Two, e.g. Cloudflare → your proxy | `2`           |
+| No proxy; app directly exposed    | `0`           |
 
 Two failure modes worth knowing, because neither is loud:
 
-- **Too high**, or a proxy that *overwrites* rather than appends: the limiter
+- **Too high**, or a proxy that _overwrites_ rather than appends: the limiter
   reads a caller-supplied value, and rotating it mints a fresh window per
   request. The limit stops existing.
 - **Too low**: the limiter reads a proxy's own address, so every visitor shares
@@ -249,7 +249,7 @@ Then re-enter registration. Two options:
 
 - **Keep the account and its data** — mint an invite directly. The app hashes
   invite tokens with `AUTH_SECRET`, so a raw SQL row cannot produce a usable
-  link; instead delete the orphaned user row *only if it has no workout data*,
+  link; instead delete the orphaned user row _only if it has no workout data_,
   which returns the instance to first-user bootstrap:
 
   ```bash
@@ -270,27 +270,27 @@ manual `INSERT` must supply one — `gen_random_uuid()` works for a recovery row
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| `docker compose up` fails: port already in use | Something else bound to `CYCLEFIT_PORT` (or a stale CycleFit container from a prior run). | `docker compose ps -a` / `lsof -i :${CYCLEFIT_PORT}`; stop the stale owner rather than picking a new port. |
-| `web` exits at boot: `Invalid environment configuration` | A required variable is missing or empty in `.env`. This is deliberate fail-fast, not a crash. | Read the listed variable names (values are never echoed) and fix `.env`. Note that variables left blank are treated as unset. |
-| Passkey prompt fails with `<host> is an invalid domain` | `PASSKEY_RP_ID` is an IP address. WebAuthn requires a registrable domain; a bare IP is rejected outright. | Use a real domain (or `localhost` for local testing) — never `192.168.x.x` or `127.0.0.1`. |
-| `next start` warns it "does not work with output: standalone" | `next start` is not the production entrypoint for this build. | The image runs `node server.js` from the standalone output. Locally, use `pnpm start:standalone`. |
+| Symptom                                                                                                                              | Likely cause                                                                                                                                                | Fix                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker compose up` fails: port already in use                                                                                       | Something else bound to `CYCLEFIT_PORT` (or a stale CycleFit container from a prior run).                                                                   | `docker compose ps -a` / `lsof -i :${CYCLEFIT_PORT}`; stop the stale owner rather than picking a new port.                                                                                                                                                                            |
+| `web` exits at boot: `Invalid environment configuration`                                                                             | A required variable is missing or empty in `.env`. This is deliberate fail-fast, not a crash.                                                               | Read the listed variable names (values are never echoed) and fix `.env`. Note that variables left blank are treated as unset.                                                                                                                                                         |
+| Passkey prompt fails with `<host> is an invalid domain`                                                                              | `PASSKEY_RP_ID` is an IP address. WebAuthn requires a registrable domain; a bare IP is rejected outright.                                                   | Use a real domain (or `localhost` for local testing) — never `192.168.x.x` or `127.0.0.1`.                                                                                                                                                                                            |
+| `next start` warns it "does not work with output: standalone"                                                                        | `next start` is not the production entrypoint for this build.                                                                                               | The image runs `node server.js` from the standalone output. Locally, use `pnpm start:standalone`.                                                                                                                                                                                     |
 | `web` unhealthy; logs show `password authentication failed for user "cyclefit"`; browser shows an opaque `Minified React error #441` | `web` is talking to the **wrong** Postgres. React 441 just means "a Server Component render threw" — the real error is always in `docker compose logs web`. | Both compose files now declare explicit project names (`cyclefit` / `cyclefit-dev`) so they can never collide. Confirm with `docker network inspect cyclefit_default` that only `cyclefit-postgres-1` and `cyclefit-web-1` are attached. Never remove those `name:` keys — see below. |
 
 > **Why the compose files declare `name:`.** Compose derives a project name from
 > the directory, and both `docker-compose.yml` and `docker-compose.dev.yml`
 > define a service called `postgres`. Without explicit project names they
 > resolve to the same project and the same service, so starting the dev
-> database *replaces* the production container, joins its network, and takes
+> database _replaces_ the production container, joins its network, and takes
 > over the `postgres` DNS name — pointing production at a throwaway database
 > whose password is a fixed public value. The loud version is the error above;
 > the dangerous version is silent. Guarded by
 > `tests/unit/compose-project-isolation.test.ts`.
-| Passkey registration/login fails with an origin error | `PASSKEY_RP_ID` / `PASSKEY_ORIGIN` / `APP_URL` don't match the domain actually used in the browser, or you're on plain HTTP. | Align all three to the exact HTTPS origin end users hit; re-check after any domain/proxy change. |
-| `docker compose run --rm web pnpm db:migrate` fails partway | Bad migration SQL, or schema drift from a manual change. | Do not force `up -d` on a half-migrated DB. Restore the pre-migration dump per `docs/BACKUP_RESTORE.md`, then fix and re-run migrate. |
-| `web` healthy but 502/504 through the proxy | Proxy pointed at the wrong port, or `web` not actually listening on `CYCLEFIT_PORT` inside the container. | Confirm the compose port mapping and proxy upstream match; check `docker compose logs web`. |
-| Media uploads 500 | `MEDIA_STORAGE_PATH` bind mount missing or wrong ownership. | Verify `CYCLEFIT_MEDIA_PATH` dataset exists and is owned by the `web` container's UID. |
+> | Passkey registration/login fails with an origin error | `PASSKEY_RP_ID` / `PASSKEY_ORIGIN` / `APP_URL` don't match the domain actually used in the browser, or you're on plain HTTP. | Align all three to the exact HTTPS origin end users hit; re-check after any domain/proxy change. |
+> | `docker compose run --rm web pnpm db:migrate` fails partway | Bad migration SQL, or schema drift from a manual change. | Do not force `up -d` on a half-migrated DB. Restore the pre-migration dump per `docs/BACKUP_RESTORE.md`, then fix and re-run migrate. |
+> | `web` healthy but 502/504 through the proxy | Proxy pointed at the wrong port, or `web` not actually listening on `CYCLEFIT_PORT` inside the container. | Confirm the compose port mapping and proxy upstream match; check `docker compose logs web`. |
+> | Media uploads 500 | `MEDIA_STORAGE_PATH` bind mount missing or wrong ownership. | Verify `CYCLEFIT_MEDIA_PATH` dataset exists and is owned by the `web` container's UID. |
 
 ## Verification checklist
 

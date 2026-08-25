@@ -35,7 +35,9 @@ describe("findExisting", () => {
   it("matches a previously imported exercise by slug", () => {
     const index = indexWith({ bySlug: new Map([["bench-press", IMPORTED]]) });
 
-    expect(findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" })).toEqual({
+    expect(
+      findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" }),
+    ).toEqual({
       outcome: "match",
       exerciseId: IMPORTED,
       kind: "slug",
@@ -48,7 +50,9 @@ describe("findExisting", () => {
       userAuthored: new Set([AUTHORED]),
     });
 
-    expect(findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" })).toEqual({
+    expect(
+      findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" }),
+    ).toEqual({
       outcome: "conflict",
       exerciseId: AUTHORED,
       kind: "slug",
@@ -61,7 +65,9 @@ describe("findExisting", () => {
       userAuthored: new Set([AUTHORED]),
     });
 
-    expect(findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" })).toEqual({
+    expect(
+      findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" }),
+    ).toEqual({
       outcome: "conflict",
       exerciseId: AUTHORED,
       kind: "alias",
@@ -76,7 +82,9 @@ describe("findExisting", () => {
       bySlug: new Map([["bench-press", IMPORTED]]),
     });
 
-    expect(findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" })).toEqual({
+    expect(
+      findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" }),
+    ).toEqual({
       outcome: "match",
       exerciseId: IMPORTED,
       kind: "external_reference",
@@ -92,7 +100,9 @@ describe("findExisting", () => {
       userAuthored: new Set([AUTHORED]),
     });
 
-    expect(findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" })).toEqual({
+    expect(
+      findExisting(index, { normalizedAlias: "bench press", slug: "bench-press" }),
+    ).toEqual({
       outcome: "match",
       exerciseId: IMPORTED,
       kind: "external_reference",

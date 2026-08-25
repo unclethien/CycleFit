@@ -80,10 +80,12 @@ export const exercisePlane = pgEnum("exercise_plane", [
   "transverse",
 ]);
 
-export const exerciseVariantRelationship = pgEnum(
-  "exercise_variant_relationship",
-  ["variation", "progression", "regression", "equipment_swap"],
-);
+export const exerciseVariantRelationship = pgEnum("exercise_variant_relationship", [
+  "variation",
+  "progression",
+  "regression",
+  "equipment_swap",
+]);
 
 export const exerciseSourceKind = pgEnum("exercise_source_kind", [
   "dataset",
@@ -247,9 +249,7 @@ export const exerciseMovementPatterns = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.exerciseId, table.movementPatternId] }),
-    index("exercise_movement_patterns_pattern_id_idx").on(
-      table.movementPatternId,
-    ),
+    index("exercise_movement_patterns_pattern_id_idx").on(table.movementPatternId),
   ],
 );
 
@@ -314,9 +314,7 @@ export const exerciseVariants = pgTable(
       table.baseExerciseId,
       table.variantExerciseId,
     ),
-    index("exercise_variants_variant_exercise_id_idx").on(
-      table.variantExerciseId,
-    ),
+    index("exercise_variants_variant_exercise_id_idx").on(table.variantExerciseId),
   ],
 );
 
@@ -388,33 +386,27 @@ export const exercisesRelations = relations(exercises, ({ many, one }) => ({
   }),
 }));
 
-export const exerciseMusclesRelations = relations(
-  exerciseMuscles,
-  ({ one }) => ({
-    exercise: one(exercises, {
-      fields: [exerciseMuscles.exerciseId],
-      references: [exercises.id],
-    }),
-    muscle: one(muscles, {
-      fields: [exerciseMuscles.muscleId],
-      references: [muscles.id],
-    }),
+export const exerciseMusclesRelations = relations(exerciseMuscles, ({ one }) => ({
+  exercise: one(exercises, {
+    fields: [exerciseMuscles.exerciseId],
+    references: [exercises.id],
   }),
-);
+  muscle: one(muscles, {
+    fields: [exerciseMuscles.muscleId],
+    references: [muscles.id],
+  }),
+}));
 
-export const exerciseEquipmentRelations = relations(
-  exerciseEquipment,
-  ({ one }) => ({
-    exercise: one(exercises, {
-      fields: [exerciseEquipment.exerciseId],
-      references: [exercises.id],
-    }),
-    equipment: one(equipment, {
-      fields: [exerciseEquipment.equipmentId],
-      references: [equipment.id],
-    }),
+export const exerciseEquipmentRelations = relations(exerciseEquipment, ({ one }) => ({
+  exercise: one(exercises, {
+    fields: [exerciseEquipment.exerciseId],
+    references: [exercises.id],
   }),
-);
+  equipment: one(equipment, {
+    fields: [exerciseEquipment.equipmentId],
+    references: [equipment.id],
+  }),
+}));
 
 export const exerciseMovementPatternsRelations = relations(
   exerciseMovementPatterns,
@@ -437,15 +429,12 @@ export const exerciseMediaRelations = relations(exerciseMedia, ({ one }) => ({
   }),
 }));
 
-export const exerciseAliasesRelations = relations(
-  exerciseAliases,
-  ({ one }) => ({
-    exercise: one(exercises, {
-      fields: [exerciseAliases.exerciseId],
-      references: [exercises.id],
-    }),
+export const exerciseAliasesRelations = relations(exerciseAliases, ({ one }) => ({
+  exercise: one(exercises, {
+    fields: [exerciseAliases.exerciseId],
+    references: [exercises.id],
   }),
-);
+}));
 
 /**
  * Vector width of the configured embedding model, probed live before this
@@ -497,12 +486,9 @@ export const exerciseEmbeddings = pgTable(
   ],
 );
 
-export const exerciseEmbeddingsRelations = relations(
-  exerciseEmbeddings,
-  ({ one }) => ({
-    exercise: one(exercises, {
-      fields: [exerciseEmbeddings.exerciseId],
-      references: [exercises.id],
-    }),
+export const exerciseEmbeddingsRelations = relations(exerciseEmbeddings, ({ one }) => ({
+  exercise: one(exercises, {
+    fields: [exerciseEmbeddings.exerciseId],
+    references: [exercises.id],
   }),
-);
+}));

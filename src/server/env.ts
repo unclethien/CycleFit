@@ -89,9 +89,7 @@ const envSchema = z
       .default(1),
 
     DATABASE_URL: nonEmpty("DATABASE_URL").pipe(
-      z
-        .string()
-        .regex(/^postgres(ql)?:\/\//, "DATABASE_URL must be a postgres:// URL"),
+      z.string().regex(/^postgres(ql)?:\/\//, "DATABASE_URL must be a postgres:// URL"),
     ),
 
     /**

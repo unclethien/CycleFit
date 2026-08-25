@@ -27,14 +27,16 @@ crash (PRODUCT_SPEC §1 "app remains fully useful when AI is unavailable").
 ```ts
 interface AiGateway {
   generateWorkoutPlan(input: PlanGenerationInput): Promise<AiResult<PlanDraftPayload>>;
-  analyzeExerciseMedia(input: MediaAnalysisInput): Promise<AiResult<ExerciseMediaAnalysis>>;
+  analyzeExerciseMedia(
+    input: MediaAnalysisInput,
+  ): Promise<AiResult<ExerciseMediaAnalysis>>;
   summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>>;
   createEmbeddings(input: EmbeddingInput): Promise<AiResult<EmbeddingResult>>;
 }
 
 type AiResult<T> = {
   data: T;
-  runId: string;          // ai_runs.id, always recorded, success or failure
+  runId: string; // ai_runs.id, always recorded, success or failure
   resolvedModel: string | null;
   repaired: boolean;
 };
@@ -56,12 +58,12 @@ a conditional scattered through call sites.
 
 Env vars name a **role**, never a provider's model string:
 
-| Env var | Role | Used by |
-|---|---|---|
-| `AI_PLANNER_MODEL` | planner | `generateWorkoutPlan` |
-| `AI_VIDEO_MODEL` | video | `analyzeExerciseMedia` |
-| `AI_FAST_MODEL` | fast | `summarizeWorkout`, categorization, text cleanup |
-| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings` |
+| Env var              | Role      | Used by                                          |
+| -------------------- | --------- | ------------------------------------------------ |
+| `AI_PLANNER_MODEL`   | planner   | `generateWorkoutPlan`                            |
+| `AI_VIDEO_MODEL`     | video     | `analyzeExerciseMedia`                           |
+| `AI_FAST_MODEL`      | fast      | `summarizeWorkout`, categorization, text cleanup |
+| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings`                               |
 
 `OmniRouterGateway` sends the role's configured value as the `model` field of
 the OpenAI-compatible request; OmniRouter resolves it to an actual
@@ -92,6 +94,7 @@ deterministic explanations for tone.
 matching (exercise KB semantic search, inspiration candidate matching against
 `exercise_embeddings`). Rules (DATA_MODEL `exercise_embeddings`, PRODUCT_SPEC
 §5):
+
 - never compare vectors produced by different embedding models;
 - every stored vector carries `embedding_model` + `embedding_dimensions`
   metadata; queries always filter `WHERE embedding_model = $1`;
@@ -143,6 +146,7 @@ keys, see below), `user_approved`, `cost_metadata`.
 
 Not built in MVP but the schema anticipates future model-evaluation queries
 without a migration:
+
 - schema success rate per (task, requested_model);
 - user approval rate per model (`plan_drafts.status = 'approved'` joined via
   `ai_run_id`);

@@ -39,9 +39,11 @@ function documentedVariables(): string[] {
 /** Names assigned anywhere in the compose file's `environment:` blocks. */
 function forwardedVariables(): Set<string> {
   return new Set(
-    [...readFileSync("docker-compose.yml", "utf8").matchAll(/^\s+([A-Z][A-Z0-9_]*):/gm)].map(
-      (match) => match[1] as string,
-    ),
+    [
+      ...readFileSync("docker-compose.yml", "utf8").matchAll(
+        /^\s+([A-Z][A-Z0-9_]*):/gm,
+      ),
+    ].map((match) => match[1] as string),
   );
 }
 

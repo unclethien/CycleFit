@@ -35,7 +35,7 @@ should drop every session or every session except the caller's.
 
 `src/server/auth/passkeys.ts:66-74`. Inside the transaction, a plain
 `select count(*)` decides whether this is the last passkey. Under READ
-COMMITTED, two concurrent deletes of two *different* passkeys both read 2, both
+COMMITTED, two concurrent deletes of two _different_ passkeys both read 2, both
 pass `<= 1`, both delete, and the account is left with zero credentials — the
 lockout the guard's own comment says it exists to make unreachable.
 
@@ -184,7 +184,7 @@ starts writing real workout data. Item 3 matters the moment the instance is
 reachable from the internet. Item 7 is worth doing before the Slice B e2e
 journeys are written, so they start from a clean state rather than inheriting
 this. Item 8 is a one-paragraph doc change. Items 4-6 are cleanups. The `findExisting` scoping
-item above should be resolved *within Slice B*, since that is the slice that
+item above should be resolved _within Slice B_, since that is the slice that
 introduces a second writer to `exercises`.
 
 ## Resolved 2026-08-25
@@ -196,7 +196,7 @@ suite red:
   user's other sessions in the same transaction as the credential delete, so a
   revocation cannot be lost while the delete commits. The current request's
   session is preserved, because sessions carry no reference to the credential
-  that created them — revoking all *except* the caller's ends access on every
+  that created them — revoking all _except_ the caller's ends access on every
   other device without signing the owner out of the one they are using. The
   cookie is read in the route and passed in, not read inside `removePasskey`:
   `cookies()` throws outside a request scope, which would make the function
@@ -264,7 +264,7 @@ could not be made to discriminate, that is stated rather than papered over.
 ### Previously unverified — four of five confirmed and fixed
 
 - **`findExisting` scoping — confirmed, and worse than logged.** `byExternalId`
-  *is* source-scoped; `bySlug` and `byNormalizedAlias` were not, and a match
+  _is_ source-scoped; `bySlug` and `byNormalizedAlias` were not, and a match
   yields `status: "updated"`, so an import would have rewritten a hand-authored
   exercise whose name collided. `exercises.slug` is unique catalog-wide, so
   excluding authored rows from the index would merely have traded the overwrite

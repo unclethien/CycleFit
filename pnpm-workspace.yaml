@@ -10,5 +10,5 @@ allowBuilds:
 # Packages allowed past pnpm 11's minimum-release-age gate. These are the exact
 # versions verified against the live registry on 2026-08-24 for this stack.
 minimumReleaseAgeExclude:
-  - '@tanstack/query-core@5.102.3'
-  - '@tanstack/react-query@5.102.3'
+  - "@tanstack/query-core@5.102.3"
+  - "@tanstack/react-query@5.102.3"

@@ -26,7 +26,9 @@ describe("opportunistic sweeps", () => {
   it("still exists to be called", () => {
     // Deleting it and dropping the claim from the docstring is a legitimate
     // resolution too — but then this guard should go with it, deliberately.
-    expect(source(SESSION_MODULE)).toContain("export async function sweepExpiredSessions");
+    expect(source(SESSION_MODULE)).toContain(
+      "export async function sweepExpiredSessions",
+    );
   });
 
   it("is called from the auth options route", () => {

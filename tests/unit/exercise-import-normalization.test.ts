@@ -7,10 +7,7 @@ import {
   parseQuantity,
   slugify,
 } from "@/server/imports/exercise-database/normalize";
-import {
-  parseRows,
-  type ParsedRow,
-} from "@/server/imports/exercise-database/parser";
+import { parseRows, type ParsedRow } from "@/server/imports/exercise-database/parser";
 import { findDivergentFields } from "@/server/imports/exercise-database/dedupe";
 
 /**
@@ -21,7 +18,10 @@ import { findDivergentFields } from "@/server/imports/exercise-database/dedupe";
  * a filter dropdown, would look like real data rather than a bug.
  */
 
-function row(values: Partial<ParsedRow["values"]>, extra: Partial<ParsedRow> = {}): ParsedRow {
+function row(
+  values: Partial<ParsedRow["values"]>,
+  extra: Partial<ParsedRow> = {},
+): ParsedRow {
   const base = {
     name: "Test Exercise",
     shortDemo: null,
@@ -238,7 +238,9 @@ describe("muscles", () => {
 describe("deriveModality", () => {
   it("returns bodyweight only when there is no secondary equipment either", () => {
     expect(
-      deriveModality(row({ primaryEquipment: "Bodyweight", secondaryEquipment: "None" })),
+      deriveModality(
+        row({ primaryEquipment: "Bodyweight", secondaryEquipment: "None" }),
+      ),
     ).toBe("bodyweight");
 
     expect(
@@ -249,7 +251,9 @@ describe("deriveModality", () => {
   });
 
   it("returns isometric for an Isometric Hold in any of the three pattern columns", () => {
-    expect(deriveModality(row({ movementPattern3: "Isometric Hold" }))).toBe("isometric");
+    expect(deriveModality(row({ movementPattern3: "Isometric Hold" }))).toBe(
+      "isometric",
+    );
   });
 
   it("prefers bodyweight over isometric, matching the documented rule order", () => {
@@ -277,8 +281,14 @@ describe("deriveModality", () => {
 
 describe("findDivergentFields", () => {
   it("names the exact source columns two same-named rows disagree on", () => {
-    const first = row({}, { raw: { Exercise: "Row", Mechanics: "Compound", "Force Type": "Push" } });
-    const second = row({}, { raw: { Exercise: "Row", Mechanics: "Isolation", "Force Type": "Push" } });
+    const first = row(
+      {},
+      { raw: { Exercise: "Row", Mechanics: "Compound", "Force Type": "Push" } },
+    );
+    const second = row(
+      {},
+      { raw: { Exercise: "Row", Mechanics: "Isolation", "Force Type": "Push" } },
+    );
 
     expect(findDivergentFields(first, second)).toEqual(["Mechanics"]);
   });

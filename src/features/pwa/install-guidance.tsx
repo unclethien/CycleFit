@@ -110,15 +110,15 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
 
       {isIos() ? (
         <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Tap the Share button, then <strong>Add to Home Screen</strong>. Running
-          from the Home Screen is what lets your workouts survive with no signal
-          at the gym — a Safari tab doesn&rsquo;t get the same guarantees.
+          Tap the Share button, then <strong>Add to Home Screen</strong>. Running from
+          the Home Screen is what lets your workouts survive with no signal at the gym —
+          a Safari tab doesn&rsquo;t get the same guarantees.
         </p>
       ) : (
         <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
           Install CycleFit from your browser&rsquo;s menu (look for
-          &ldquo;Install&rdquo; or &ldquo;Add to Home Screen&rdquo;) so it opens
-          like an app and works offline.
+          &ldquo;Install&rdquo; or &ldquo;Add to Home Screen&rdquo;) so it opens like an
+          app and works offline.
         </p>
       )}
 

@@ -36,7 +36,7 @@ actual error was only in `docker compose logs web`:
 
 ## The risk this actually removes
 
-The error was the *lucky* outcome. Hit in a different order the same collision
+The error was the _lucky_ outcome. Hit in a different order the same collision
 is silent: a production `web` connected to a throwaway database with a public
 password — reporting zero users and writing real data somewhere disposable.
 

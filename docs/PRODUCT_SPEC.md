@@ -305,12 +305,12 @@ lower priority than Excel.
 ## 27. E2E journey list (canonical — referenced by tests and plan criteria)
 
 1. First-user setup · 2. Passkey auth · 3. Onboarding · 4. Exercise browsing ·
-5. Exercise filtering · 6. Manual plan creation · 7. Start workout ·
-8. Log strength sets · 9. Log bodyweight set · 10. Log timed exercise ·
-11. Rest timer · 12. Resume partial workout · 13. Finish workout ·
-14. View history · 15. Progression calculation · 16. Cycle review ·
-17. Fake-AI plan generation · 18. Plan approval · 19. Inspiration submission ·
-20. Candidate review · 21. Exercise matching · 22. Offline workout recovery
-(incl. cold-start: force-quit → airplane mode → open → log).
+2. Exercise filtering · 6. Manual plan creation · 7. Start workout ·
+3. Log strength sets · 9. Log bodyweight set · 10. Log timed exercise ·
+4. Rest timer · 12. Resume partial workout · 13. Finish workout ·
+5. View history · 15. Progression calculation · 16. Cycle review ·
+6. Fake-AI plan generation · 18. Plan approval · 19. Inspiration submission ·
+7. Candidate review · 21. Exercise matching · 22. Offline workout recovery
+   (incl. cold-start: force-quit → airplane mode → open → log).
 
 Journeys 1-15 + 22 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.

@@ -298,7 +298,10 @@ function toAoa(rows: FixtureRow[]): CellValue[][] {
   return aoa;
 }
 
-function buildWorkbook(rows: FixtureRow[], mutateHeader?: (headers: string[]) => void): Buffer {
+function buildWorkbook(
+  rows: FixtureRow[],
+  mutateHeader?: (headers: string[]) => void,
+): Buffer {
   const aoa = toAoa(rows);
 
   if (mutateHeader) {

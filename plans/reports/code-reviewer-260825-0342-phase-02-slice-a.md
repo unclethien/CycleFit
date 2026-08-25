@@ -44,7 +44,7 @@ capture) and `:374-386` (second-pass re-parenting, guarded by
 Per `docs/EXERCISE_IMPORT.md`'s column mapping (G/H/I): "set `muscles.region` =
 this row's column-F value **when the muscle is first created**." The code does
 exactly this. The problem: column F ("Target Muscle Group") describes the
-*exercise's* primary focus, not the anatomical category of every muscle listed
+_exercise's_ primary focus, not the anatomical category of every muscle listed
 as a secondary/tertiary mover in that same row. A muscle that is the prime
 mover in 1,000+ rows under its correct group can still get permanently parented
 to the wrong group if a single row lists it as a secondary/tertiary mover under
@@ -53,17 +53,17 @@ a different group and that row happens to sort earlier in the sheet.
 **Verified against the live `cyclefit` DB** (not a fixture) — 9 of 41 parented
 muscles (22%) disagree with their own majority target-group:
 
-| muscle | assigned parent | majority group (by occurrence count) |
-|---|---|---|
-| Gluteus Maximus | Glutes | Quadriceps (3,801) |
-| Biceps Femoris | Glutes | Quadriceps (1,416) |
-| Adductor Magnus | Adductors | Quadriceps (1,299) |
-| Anterior Deltoids | **Abdominals** | Shoulders (1,083) |
-| Triceps Brachii | **Chest** | Shoulders (663) |
-| Latissimus Dorsi | **Abdominals** | Back (525) |
-| Gluteus Medius | Glutes | Hip Flexors (135) |
-| Gluteus Minimus | Glutes | Shoulders (78) |
-| Rhomboids | Trapezius | Back (63) |
+| muscle            | assigned parent | majority group (by occurrence count) |
+| ----------------- | --------------- | ------------------------------------ |
+| Gluteus Maximus   | Glutes          | Quadriceps (3,801)                   |
+| Biceps Femoris    | Glutes          | Quadriceps (1,416)                   |
+| Adductor Magnus   | Adductors       | Quadriceps (1,299)                   |
+| Anterior Deltoids | **Abdominals**  | Shoulders (1,083)                    |
+| Triceps Brachii   | **Chest**       | Shoulders (663)                      |
+| Latissimus Dorsi  | **Abdominals**  | Back (525)                           |
+| Gluteus Medius    | Glutes          | Hip Flexors (135)                    |
+| Gluteus Minimus   | Glutes          | Shoulders (78)                       |
+| Rhomboids         | Trapezius       | Back (63)                            |
 
 `Anterior Deltoids` and `Latissimus Dorsi` under `Abdominals`, and
 `Triceps Brachii` under `Chest`, are not defensible groupings by any reading —
@@ -86,6 +86,7 @@ first-occurrence one.
 **This is a documented decision, not an implementation bug** — flagging per
 the project's own rule that a user decision needs options, not a unilateral
 reversal. Options:
+
 1. Change the derivation to majority-vote (count target-group occurrences per
    muscle name across the whole file before assigning `region`, instead of
    first-occurrence) — fixable purely in `upsertTaxonomies` before the next
@@ -127,7 +128,7 @@ uniqueness constraint beyond `id`. If `clearJoinRows`'s media-deletion
 Bench Press row on the "revised" run would silently **double** its media rows
 (4 instead of 2) — and no test would fail, because
 `tests/integration/exercise-import.test.ts:156-187` ("stores hyperlink
-targets as media...") only checks media state after the *first* import, never
+targets as media...") only checks media state after the _first_ import, never
 after the update run.
 
 Separately, `muscles.parentId` is asserted nowhere in either test file (only
@@ -148,7 +149,7 @@ one `muscles.parentId` value after a real (non-dry) import.
 (movement patterns). Each table has two independent unique constraints
 (`name`, `slug` — see `drizzle/0002_m1_exercise_knowledge_base.sql:20-21`,
 `128-129`, `139-140`). `ON CONFLICT DO NOTHING` with no target arbitrates
-against *any* unique/exclusion violation on the table, so a future two
+against _any_ unique/exclusion violation on the table, so a future two
 different names that happen to `slugify()` to the same string (verified
 absent in v2.9 per the phase revision log, but not structurally prevented)
 would: (a) fail to insert the second name at all, and (b) since
@@ -179,7 +180,7 @@ which is the same trade-off the pipeline already makes everywhere else
   `delete`) that both types share — every write goes through this same `tx`
   object, so nothing escapes the transaction. Still, prefer a shared
   structural type (e.g. `Pick<NodePgDatabase<typeof schema>, "select" |
-  "insert" | "update" | "delete">`) over `as unknown as` so a real future
+"insert" | "update" | "delete">`) over `as unknown as` so a real future
   incompatibility (e.g. someone calling `.transaction()` on it) would be a
   type error instead of a runtime surprise.
 - `importer.ts:698-706` — the "Already imported from this source... and
@@ -256,7 +257,7 @@ which is the same trade-off the pipeline already makes everywhere else
 - **No M0 regression**: `auth.ts`/`profile.ts` diffs are exclusively `.ts`
   import-extension additions (`git diff` confirms zero behavioral change);
   migration `0002` is 100% `CREATE TYPE`/`CREATE TABLE`/`ALTER TABLE ... ADD
-  CONSTRAINT`/`CREATE INDEX` — no `ALTER`/`DROP` touching any M0 table.
+CONSTRAINT`/`CREATE INDEX` — no `ALTER`/`DROP` touching any M0 table.
 - **`ENABLE_AI=false`**: none of `parser.ts`/`normalize.ts`/`modality.ts`/
   `dedupe.ts`/`importer.ts`/`report.ts` import anything AI/embedding-related —
   structurally impossible for this pipeline to touch the AI gateway.

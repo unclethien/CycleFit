@@ -29,7 +29,7 @@ be the right answer.
 **Nothing about the container was free.** Corepack downloading pnpm at runtime
 into a non-writable home; pnpm 11 trying to `pnpm install` before running any
 script (and reading that setting from `pnpm-workspace.yaml`, not `.npmrc`);
-`drizzle-orm` needing a *whole-package* trace include because a partial copy
+`drizzle-orm` needing a _whole-package_ trace include because a partial copy
 loses the `exports` map. Every one of these was found by running the thing, not
 by reading it. The Dockerfile would have looked correct in review and failed on
 first deploy.
@@ -65,7 +65,7 @@ only proof was a test that would have passed without the fix.
 - **TypeScript 5.9, not 7.0.** TS 7 is `latest` and unvalidated against Next 16.
   A compiler swap during a foundation phase buys confusing failures.
 - **Documented an honest gap** rather than papering it: the break-glass recovery
-  path cannot re-attach a passkey to an existing *populated* account without the
+  path cannot re-attach a passkey to an existing _populated_ account without the
   post-MVP admin-reset UI. Restore-from-backup is the answer until then. Better
   written down than discovered during an actual lockout.
 

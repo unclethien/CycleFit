@@ -96,26 +96,26 @@ Route Handler with manual table modes per docs/FRONTEND_DATA_ARCHITECTURE.md.
    unreachable: defer the exercise_embeddings table to the backfill command's
    own additive migration and proceed.
 2. Remaining schema files + migration (generate/migrate; never `push`).
-2. Parser: SheetJS read, header-row-16 validation, column-index map,
+3. Parser: SheetJS read, header-row-16 validation, column-index map,
    hyperlink extraction (`cell.l.Target`).
-3. Normalizers: muscle/equipment/movement upserts into controlled taxonomy;
+4. Normalizers: muscle/equipment/movement upserts into controlled taxonomy;
    sentinel→null; laterality/difficulty/mechanics enum mapping.
-4. Modality derivation + confidence flag; dedupe by slug then alias.
-5. Importer: dry-run (report only) and transactional modes; import_runs +
+5. Modality derivation + confidence flag; dedupe by slug then alias.
+6. Importer: dry-run (report only) and transactional modes; import_runs +
    raw-row records; summary report (created/updated/skipped/failed + warnings).
-6. Run REAL import; hand-verify 20 random exercises against workbook; record
+7. Run REAL import; hand-verify 20 random exercises against workbook; record
    file hash + source entry in docs/DATA_SOURCES.md.
-7. Library UI: server-side table, filters, detail page (media links, muscles,
+8. Library UI: server-side table, filters, detail page (media links, muscles,
    equipment, variants); mobile-friendly list view.
-7b. **Minimal create-custom-exercise form** (name, modality, muscles,
+   7b. **Minimal create-custom-exercise form** (name, modality, muscles,
    equipment; `exercise_sources.kind='user'`, `created_by` set) — required
    because the workbook derives only strength/bodyweight/isometric; without
    this, Phase 3's timed/distance/cardio logging UIs would have no exercises
    to log (red-team defect 6).
-8. Embeddings: text template (name + muscles + equipment + pattern +
+9. Embeddings: text template (name + muscles + equipment + pattern +
    description), backfill command, semantic search endpoint + minimal UI.
-9. Tests: parser fixtures, normalization, dedupe, idempotent re-run, dry-run
-   parity, raw-row preservation, search endpoint params, e2e browse+filter.
+10. Tests: parser fixtures, normalization, dedupe, idempotent re-run, dry-run
+    parity, raw-row preservation, search endpoint params, e2e browse+filter.
 
 ## Success Criteria
 
@@ -214,7 +214,7 @@ always failed. Restored. Treat agent findings as claims to verify, not facts,
 and check the working tree afterwards.
 
 **Muscle taxonomy: first-occurrence replaced by majority vote.** Column F is the
-*exercise's* target group, not the anatomy of every muscle the row lists, and
+_exercise's_ target group, not the anatomy of every muscle the row lists, and
 v2.9 is inconsistent: 9 of 42 specific muscles had a first-occurrence group that
 disagreed with their own majority, which put Anterior Deltoids and Latissimus
 Dorsi under Abdominals and Triceps Brachii under Chest. The
@@ -224,7 +224,7 @@ file, ties broken alphabetically so runs are reproducible. All 9 now match their
 majority. Note this is still an exercise-centric taxonomy, not an anatomical one
 (Gluteus Minimus lands under Shoulders because that genuinely is the sheet's
 majority) — majority vote removes row-order artifacts, not the source's own
-opinions. `docs/EXERCISE_IMPORT.md` specifies *when* `region` is set, not which
+opinions. `docs/EXERCISE_IMPORT.md` specifies _when_ `region` is set, not which
 occurrence wins among conflicting rows, so this fills a gap rather than
 reversing a rule. Only `Trapezius` appears both as a group (19x) and as a
 specific muscle (6x); a name ever used as a target group stays a root.
