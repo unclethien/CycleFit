@@ -28,6 +28,7 @@ exemptions in §4). Minimum fields:
 Router successor and the only tool used here.
 
 Pattern (per [research], Serwist docs):
+
 - `next.config` wrapped with `withSerwist`.
 - SW source `app/sw.ts` compiles to `public/sw.js`.
 - Manifest injection via `self.__SW_MANIFEST`.
@@ -108,6 +109,7 @@ install status.
 Screen Wake Lock supported Safari 16.4+, but [research] identifies a specific
 bug: Wake Lock did **not** work inside installed standalone PWAs until fixed
 in **iOS 18.4**. CycleFit:
+
 - Feature-detects `navigator.wakeLock` before use.
 - Exposes it as a user setting (`user_profiles.wake_lock_enabled`, default
   true per DATA_MODEL.md).
@@ -126,7 +128,7 @@ the **timestamp-recompute pattern**, never tick-counting:
 - Store `startTime = Date.now()` when a timer starts.
 - On every UI redraw tick (250ms-1s, display only) AND on `visibilitychange`/
   `pageshow`/`focus`, recompute `remaining = duration - (Date.now() -
-  startTime)`.
+startTime)`.
 - Never decrement a counter — a recomputation from absolute timestamps is
   correct regardless of how many ticks were dropped while backgrounded
   [research].

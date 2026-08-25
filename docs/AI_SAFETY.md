@@ -45,7 +45,7 @@ approval):
 
 1. Exactly 14 unique day offsets (0-13, `workout_days.day_offset` domain).
 2. Days scheduled only on the user's available days (`user_profiles
-   .available_days`).
+.available_days`).
 3. Every referenced exercise ID exists and is `active` in `exercises`.
 4. Required equipment is in the user's `user_equipment`.
 5. No exercise conflicts with an active `movement_restrictions` row.
@@ -107,7 +107,7 @@ AI behavior:
   stall/progression math (PROGRESSION_ENGINE.md guard #3); absence never
   produces a punitive or deload allowed-action.
 - **Novelty never overrides safety.** `novelty_preference` (PRODUCT_SPEC §8)
-  only influences which *safe* exercises AI picks for variety; it is not part
+  only influences which _safe_ exercises AI picks for variety; it is not part
   of the allowed-action generation and cannot unlock a blocked action.
 - **History is immutable.** Completed sessions/cycles are never UPDATEd by
   app code (DATA_MODEL "Immutability" convention); AI has no write path to
@@ -184,7 +184,7 @@ Defense layers:
 - Insufficient-history guard: same pattern — allowed-action absence, not an
   AI-level filter.
 - Novelty cannot unlock blocked action: fixture with `experimental` novelty
-  + a pain-blocked exercise → still no progression action offered.
+  - a pain-blocked exercise → still no progression action offered.
 - Immutability: attempt (in a test double / direct repository call) to write
   to a completed session/cycle row from an AI-triggered code path — path
   doesn't exist / is rejected by repository-layer guard.

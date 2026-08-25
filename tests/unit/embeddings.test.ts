@@ -96,9 +96,9 @@ describe("buildEmbeddingText", () => {
   });
 
   it("omits facets that are empty rather than emitting empty labels", () => {
-    expect(
-      buildEmbeddingText({ name: "Plank", muscles: [], equipment: ["  "] }),
-    ).toBe("Plank.");
+    expect(buildEmbeddingText({ name: "Plank", muscles: [], equipment: ["  "] })).toBe(
+      "Plank.",
+    );
   });
 
   it("is stable, because the content hash is taken over it", () => {
@@ -209,9 +209,7 @@ describe("createEmbeddings", () => {
 
     // The column width is fixed, so the fallback would return the same wrong
     // answer — this is a misconfiguration, not a transport problem.
-    await expect(createEmbeddings(config, ["a"])).rejects.toThrow(
-      /1024-dimension/,
-    );
+    await expect(createEmbeddings(config, ["a"])).rejects.toThrow(/1024-dimension/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -231,9 +229,7 @@ describe("createEmbeddings", () => {
       .mockResolvedValue(new Response(JSON.stringify({ oops: true }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(createEmbeddings(config, ["a"])).rejects.toThrow(
-      /OpenAI-compatible/,
-    );
+    await expect(createEmbeddings(config, ["a"])).rejects.toThrow(/OpenAI-compatible/);
   });
 
   it("works with no fallback configured", async () => {

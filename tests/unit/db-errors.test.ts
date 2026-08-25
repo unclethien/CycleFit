@@ -24,7 +24,9 @@ describe("isUniqueViolation", () => {
   });
 
   it("matches a bare driver error too", () => {
-    expect(isUniqueViolation(Object.assign(new Error("dup"), { code: "23505" }))).toBe(true);
+    expect(isUniqueViolation(Object.assign(new Error("dup"), { code: "23505" }))).toBe(
+      true,
+    );
   });
 
   it("does not match a different constraint failure", () => {

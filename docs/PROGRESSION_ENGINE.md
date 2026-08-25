@@ -13,23 +13,31 @@ interface ProgressionStrategy {
 }
 
 type ProgressionContext = {
-  exercise: ExerciseSnapshot;            // modality, laterality
-  plan: PlannedTargets;                  // sets, repMin/Max, targetLoadKg, targetRir/Rpe, durations
-  config: ProgressionConfig;             // strategy-specific, from planned_exercises.progression_config
-  history: CompletedExerciseLog[];       // relevant sessions, newest first (completed only)
-  painFlagged: boolean;                  // any pain flag on this exercise (recent window)
+  exercise: ExerciseSnapshot; // modality, laterality
+  plan: PlannedTargets; // sets, repMin/Max, targetLoadKg, targetRir/Rpe, durations
+  config: ProgressionConfig; // strategy-specific, from planned_exercises.progression_config
+  history: CompletedExerciseLog[]; // relevant sessions, newest first (completed only)
+  painFlagged: boolean; // any pain flag on this exercise (recent window)
   bodyweightKg?: number;
   unitSystem: "imperial" | "metric";
 };
 
 type ProgressionDecision = {
-  decision: "increase_weight" | "increase_repetitions" | "increase_sets" | "increase_duration"
-          | "hold" | "deload_weight" | "deload_volume" | "change_rep_range"
-          | "blocked_pain" | "insufficient_history";  // vocabulary = allowed_actions.action (spec §56)
+  decision:
+    | "increase_weight"
+    | "increase_repetitions"
+    | "increase_sets"
+    | "increase_duration"
+    | "hold"
+    | "deload_weight"
+    | "deload_volume"
+    | "change_rep_range"
+    | "blocked_pain"
+    | "insufficient_history"; // vocabulary = allowed_actions.action (spec §56)
   previous: TargetsSnapshot;
   proposed: TargetsSnapshot;
-  reasonCode: string;                    // stable, machine-readable
-  explanation: string;                   // human sentence, deterministic template
+  reasonCode: string; // stable, machine-readable
+  explanation: string; // human sentence, deterministic template
 };
 ```
 
@@ -49,9 +57,11 @@ Persisted to `progression_decisions` (append-only). Registry maps
 ## Strategies (MVP set)
 
 ### manual
+
 Never changes targets. Decision `hold`, reason `MANUAL_STRATEGY`.
 
 ### linear
+
 Success = all prescribed sets hit target reps within target RIR/RPE tolerance
 (`config.rirTolerance`, default 0). On success: load += increment.
 `config.incrementKg` OR `config.incrementLb` (unit-aware; NEVER hardcoded +5;
@@ -59,6 +69,7 @@ defaults: upper 2.5 kg / 5 lb, lower 5 kg / 10 lb via config only).
 Failure: see stall counting. Reason `LINEAR_ALL_SETS_COMPLETED`.
 
 ### double_progression
+
 Rep range repMin–repMax at fixed load. All sets at repMax (within RIR
 tolerance) → load += increment, targets restart at
 `config.restartRep` (default repMin). Else if any set below repMin → counts
@@ -66,6 +77,7 @@ toward stall. Else hold and progress reps. Reasons
 `DOUBLE_TOP_OF_RANGE` / `DOUBLE_PROGRESS_WITHIN_RANGE`.
 
 ### bodyweight_progression
+
 Ladder (config-ordered, default): increase reps → increase sets (to
 `config.maxSets`) → add external load (`added_load_kg` step) → suggest harder
 variation (from `exercise_variants` relationship `progression`; emitted as
@@ -74,15 +86,18 @@ uses bodyweight_kg × `config.bwFactor` (per-exercise, default 1.0) + added −
 assistance. Reason `BW_LADDER_<STEP>`.
 
 ### time_progression
+
 duration += `config.incrementSeconds` (default 5 s) on completing target
 duration. Never converts duration to fake reps. Cap `config.maxSeconds` → then
 allowed-action `harder variation`. Reason `TIME_TARGET_MET`.
 
 ### amrap_based
+
 Last set AMRAP; reps ≥ `config.amrapThreshold` → load increment, else hold.
 Reason `AMRAP_THRESHOLD_MET` / `AMRAP_BELOW_THRESHOLD`.
 
 ### repetition_progression
+
 Fixed load forever, reps climb by `config.repStep`; used for accessories where
 load is impractical. Reason `REP_PROGRESSION`.
 

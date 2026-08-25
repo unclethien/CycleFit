@@ -45,7 +45,9 @@ async function registerUnderLock(
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${REGISTRATION_LOCK_KEY})`);
 
-    const [counted] = await tx.select({ count: sql<number>`count(*)::int` }).from(users);
+    const [counted] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(users);
     const isFirstUser = (counted?.count ?? 0) === 0;
 
     if (settleMs > 0) {

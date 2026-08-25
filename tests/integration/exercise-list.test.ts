@@ -61,11 +61,7 @@ describe("listExercises pagination", () => {
     const seen: string[] = [];
     const total = expectedActiveCount();
 
-    for (
-      let pageIndex = 0;
-      pageIndex * pageSize < total;
-      pageIndex += 1
-    ) {
+    for (let pageIndex = 0; pageIndex * pageSize < total; pageIndex += 1) {
       const page = await listExercises(params({ pageIndex, pageSize }));
       seen.push(...page.rows.map((row) => row.slug));
     }
@@ -387,9 +383,7 @@ describe("listExerciseTaxonomy", () => {
     const taxonomy = await listExerciseTaxonomy();
 
     const group = taxonomy.muscles.find((muscle) => muscle.slug === "legs");
-    const specific = taxonomy.muscles.find(
-      (muscle) => muscle.slug === "quadriceps",
-    );
+    const specific = taxonomy.muscles.find((muscle) => muscle.slug === "quadriceps");
 
     expect(group?.parentId).toBeNull();
     expect(specific?.parentId).toBe(group?.id);

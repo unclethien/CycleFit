@@ -88,8 +88,7 @@ export function enforceRateLimit(
 }
 
 export type ParsedBody<T> =
-  | { ok: true; data: T }
-  | { ok: false; response: NextResponse };
+  { ok: true; data: T } | { ok: false; response: NextResponse };
 
 /**
  * Reads a JSON body under a size cap and validates it with a Zod schema.

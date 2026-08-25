@@ -44,5 +44,4 @@ export const updatedAt = () =>
     .$onUpdate(() => new Date());
 
 /** Nullable point-in-time column (`last_used_at`, `expires_at`, …). */
-export const timestampTz = (name: string) =>
-  timestamp(name, { withTimezone: true });
+export const timestampTz = (name: string) => timestamp(name, { withTimezone: true });

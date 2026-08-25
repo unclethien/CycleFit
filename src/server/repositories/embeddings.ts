@@ -42,9 +42,7 @@ function toVectorLiteral(embedding: number[]): string {
   }
 
   if (embedding.some((value) => !Number.isFinite(value))) {
-    throw new EmbeddingDimensionError(
-      "Query vector contains a non-finite value.",
-    );
+    throw new EmbeddingDimensionError("Query vector contains a non-finite value.");
   }
 
   return `[${embedding.join(",")}]`;

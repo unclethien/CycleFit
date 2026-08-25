@@ -21,11 +21,7 @@ import {
   type ImportWarning,
   type NormalizedExercise,
 } from "./normalize.ts";
-import {
-  HeaderMismatchError,
-  parseWorkbookBuffer,
-  type ParsedRow,
-} from "./parser.ts";
+import { HeaderMismatchError, parseWorkbookBuffer, type ParsedRow } from "./parser.ts";
 import {
   emptyReport,
   headerFailureReport,
@@ -67,10 +63,7 @@ export type ImporterDatabase = NodePgDatabase<typeof schema>;
  * a single transaction; a future call to something outside this set becomes a
  * type error rather than a runtime surprise.
  */
-type QueryRunner = Pick<
-  ImporterDatabase,
-  "select" | "insert" | "update" | "delete"
->;
+type QueryRunner = Pick<ImporterDatabase, "select" | "insert" | "update" | "delete">;
 
 /** Provenance constants for this workbook (docs/DATA_SOURCES.md). */
 export const SOURCE_NAME = "Functional Fitness Exercise Database";
@@ -210,9 +203,7 @@ async function loadExistingIndex(
  * the exercise they produced. Lets a re-import tell "unchanged" from "changed"
  * exactly, rather than re-writing every matched row on every run.
  */
-async function loadPreviousSignatures(
-  tx: QueryRunner,
-): Promise<Map<string, string>> {
+async function loadPreviousSignatures(tx: QueryRunner): Promise<Map<string, string>> {
   const signatures = new Map<string, string>();
 
   const [latestRun] = await tx
@@ -372,9 +363,7 @@ async function upsertTaxonomies(
     let best: string | null = null;
     let bestCount = -1;
 
-    for (const [region, count] of [...tally].sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    )) {
+    for (const [region, count] of [...tally].sort((a, b) => a[0].localeCompare(b[0]))) {
       if (count > bestCount) {
         best = region;
         bestCount = count;
@@ -674,10 +663,7 @@ async function writeExerciseRows(
 
   for (const batch of chunk(equipmentRows, JOIN_CHUNK)) {
     if (batch.length > 0) {
-      await tx
-        .insert(schema.exerciseEquipment)
-        .values(batch)
-        .onConflictDoNothing();
+      await tx.insert(schema.exerciseEquipment).values(batch).onConflictDoNothing();
     }
   }
 
@@ -708,10 +694,7 @@ async function writeExerciseRows(
 
   for (const batch of chunk(referenceRows, JOIN_CHUNK)) {
     if (batch.length > 0) {
-      await tx
-        .insert(schema.externalReferences)
-        .values(batch)
-        .onConflictDoNothing();
+      await tx.insert(schema.externalReferences).values(batch).onConflictDoNothing();
     }
   }
 }
@@ -761,10 +744,7 @@ function planRows(
         normalized,
         status: "skipped_duplicate",
         exerciseId: null,
-        warnings: [
-          ...normalized.warnings,
-          duplicateWarning(firstOccurrence, parsed),
-        ],
+        warnings: [...normalized.warnings, duplicateWarning(firstOccurrence, parsed)],
       });
       continue;
     }
@@ -949,7 +929,9 @@ export async function runImport(options: ImportOptions): Promise<ImportOutcome> 
     // A dry run must not create the source row — it would be a write to the
     // knowledge base, and it would make the next real run see a different
     // starting state, breaking dry-run parity.
-    const sourceId = dryRun ? await findSource(transaction) : await ensureSource(transaction);
+    const sourceId = dryRun
+      ? await findSource(transaction)
+      : await ensureSource(transaction);
 
     const index = await loadExistingIndex(transaction, sourceId);
     const previousSignatures = await loadPreviousSignatures(transaction);

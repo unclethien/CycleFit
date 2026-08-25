@@ -14,14 +14,14 @@ The two public endpoints (`POST /api/workouts/ops`, `GET /api/workouts/snapshot`
 
 ### Missing Coverage
 
-| Handler Concern | Impact | Test Gap |
-|---|---|---|
-| **Auth guard (401)** | Anonymous POST returns 401 instead of 500 | No test of `requireApiUser()` on these endpoints |
-| **Body size cap (413)** | 65 KiB payload is rejected; 64 KiB is accepted | `MAX_JSON_BODY_BYTES` never exercised at route level |
-| **Invalid JSON (400)** | Malformed JSON is parsed correctly | `parseJsonBody` has no route handler test |
-| **Validation failure (400)** | Schema violations return 400 + details | Zod validation tested in unit suite only; route handler mapping untested |
-| **HTTP status mapping** | 409 for conflict, 404 for not_found returned as-is | `apiError()` never called from these handlers in tests |
-| **NextResponse.json** | Result serialization | No route-level test of response shape |
+| Handler Concern              | Impact                                             | Test Gap                                                                 |
+| ---------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Auth guard (401)**         | Anonymous POST returns 401 instead of 500          | No test of `requireApiUser()` on these endpoints                         |
+| **Body size cap (413)**      | 65 KiB payload is rejected; 64 KiB is accepted     | `MAX_JSON_BODY_BYTES` never exercised at route level                     |
+| **Invalid JSON (400)**       | Malformed JSON is parsed correctly                 | `parseJsonBody` has no route handler test                                |
+| **Validation failure (400)** | Schema violations return 400 + details             | Zod validation tested in unit suite only; route handler mapping untested |
+| **HTTP status mapping**      | 409 for conflict, 404 for not_found returned as-is | `apiError()` never called from these handlers in tests                   |
+| **NextResponse.json**        | Result serialization                               | No route-level test of response shape                                    |
 
 **User-visible consequence:** A client draining a queue receives HTTP status and response shape nobody has validated. If `NextResponse.json()` behavior changes or middleware is inserted, the queue drain may silently receive wrong status codes without either the service or the tests catching it.
 
@@ -53,7 +53,7 @@ BUT: Both could serialize at the **JavaScript layer** before either reaches the 
 
 **User-visible consequence:** If the ledger claim mechanism broke (e.g., the code in `claimOperation` was disabled), the test would still pass, and two simultaneous queue drains on different devices could both write the same operation and create duplicate session rows.
 
-**How to fix:** Explicitly serialize the two requests *after* both have started, using database-level synchronization (e.g., `WAIT` in Postgres, or a second query that forces a lock after both are in-flight).
+**How to fix:** Explicitly serialize the two requests _after_ both have started, using database-level synchronization (e.g., `WAIT` in Postgres, or a second query that forces a lock after both are in-flight).
 
 ---
 
@@ -70,6 +70,7 @@ expect(second.result).toEqual(first.result);
 **Mutation that passes:** Remove lines 78–95 (the entire `replay()` function body). Replace with `throw new Error("not implemented")`. The test still passes because the second call rejects, and the guard at line 163 returns early.
 
 **A stronger assertion:** Explicitly verify that the ledger contains exactly one row with `appliedAt` not null.
+
 ```typescript
 const ledger = await db.select(...).from(clientOperations);
 expect(ledger).toHaveLength(1);
@@ -109,7 +110,7 @@ function todayIn(timeZone: string): string {
 
 **Risk level:** LOW in practice (would require test to run exactly at midnight) but REAL across DST transitions (2x per year, exact times vary by zone).
 
-**The Pacific/Kiritimati test (line 389)** makes this explicit: it tests extreme timezone differences. If that test runs at 23:59 UTC, `todayIn("America/Chicago")` might return a different date than `todayIn("Pacific/Kiritimati")` for the *same instant*.
+**The Pacific/Kiritimati test (line 389)** makes this explicit: it tests extreme timezone differences. If that test runs at 23:59 UTC, `todayIn("America/Chicago")` might return a different date than `todayIn("Pacific/Kiritimati")` for the _same instant_.
 
 **Evidence it's untested:** The fixture derives the cycle start from one instant, but the service reads from a second instant. They use the same algorithm (Intl.DateTimeFormat), so small time deltas are forgiving, but a midnight crossing would fail.
 
@@ -131,7 +132,7 @@ function dispatch(tx: TransactionRunner, userId: string, operation: WorkoutOpera
 }
 ```
 
-**Coverage:** Each case is tested *indirectly* — every applier is tested once. But the switch statement is never exercised as a whole at the route-handler level. If a new operation kind is added to the Zod schema but not to this switch, the applier would throw an unhandled error (because the switch falls through).
+**Coverage:** Each case is tested _indirectly_ — every applier is tested once. But the switch statement is never exercised as a whole at the route-handler level. If a new operation kind is added to the Zod schema but not to this switch, the applier would throw an unhandled error (because the switch falls through).
 
 **Current safety:** The Zod union and the enum have unit tests pinning them to the Postgres enum, so a mismatch would fail at validation. BUT a missing case in the switch would not be caught until runtime.
 
@@ -145,11 +146,12 @@ function dispatch(tx: TransactionRunner, userId: string, operation: WorkoutOpera
 
 **Not tested:** What happens when two `complete_set` operations for different sets in the same session race?
 
-The set applier (`completeSet`) is tested once; two simultaneous calls are not. The operation is idempotent (same operationId), so that's covered. But two *different* operationIds, same entityId (different sets) — ordering is not validated.
+The set applier (`completeSet`) is tested once; two simultaneous calls are not. The operation is idempotent (same operationId), so that's covered. But two _different_ operationIds, same entityId (different sets) — ordering is not validated.
 
 **Plausible bad outcome:** If the set applier had a bug where it read the exercise log once and then assumed it was unchanged, two racing updates to the same exercise log could interfere (though the current code doesn't do this).
 
 **Smallest test:**
+
 ```typescript
 const [result1, result2] = await Promise.all([
   applyWorkoutOperation({ userId, operation: complete(set1) }),
@@ -168,6 +170,7 @@ The partial unique index on `(user_id, status='active')` enforces only one activ
 **Actual risk:** LOW (the operations would serialize on the session id lock if any), but UNTESTED.
 
 **Smallest test:**
+
 ```typescript
 const sessionId = uuidv7();
 const [started, finished] = await Promise.all([
@@ -191,7 +194,7 @@ const entry = previous.get(exerciseId);
 expect(entry?.sets).toHaveLength(3);
 ```
 
-**Potential circularity:** The fixture (`logDay`) calls `applyWorkoutOperation`, which calls the applier, which writes to the database. The test then queries the same database and compares against the same applier's output. If the applier *and* the test derive the expected value from the same source (e.g., both hard-code "3 sets" from the fixture), the test passes even if the derivation is wrong.
+**Potential circularity:** The fixture (`logDay`) calls `applyWorkoutOperation`, which calls the applier, which writes to the database. The test then queries the same database and compares against the same applier's output. If the applier _and_ the test derive the expected value from the same source (e.g., both hard-code "3 sets" from the fixture), the test passes even if the derivation is wrong.
 
 **Current status:** The fixture does derive the count from `operation.payload.exerciseLogs`, but the query uses a window function (`DENSE_RANK() OVER ...`). These are independent, so the risk is LOW. But if a future change made both read from the same code path, it would be unvalidated.
 
@@ -201,15 +204,15 @@ expect(entry?.sets).toHaveLength(3);
 
 ## Findings Summary
 
-| Rank | Issue | File:Line | Consequence | Status |
-|------|-------|-----------|-------------|--------|
-| **1** | Route handlers never tested at HTTP level | `src/app/api/workouts/{ops,snapshot}/route.ts` | Client receives untested status codes and response shape | **INFERRED** |
-| **2** | Promise.all race may not produce real contention | `tests/.../workout-ops-ledger.test.ts:154` | Duplicate ledger entries could ship if mechanism broke | **INFERRED** |
-| **3** | Weak assertions in replay test | `tests/.../workout-ops-ledger.test.ts:70` | Would pass if replay mechanism was removed | **INFERRED** |
-| **4** | Date computation spans midnight risk | `tests/.../workout-snapshot.test.ts:46` | Test flakes during DST transitions or midnight test runs | **INFERRED** |
-| **5** | Dispatch switch never exercised as whole | `src/server/services/workout-ops.ts:152` | Missing case would silently error at runtime | **INFERRED** |
-| **6** | Concurrent set completions unordered | (no test) | Race outcome in concurrent updates unknown | **INFERRED** |
-| **7** | Session lifecycle racing untested | (no test) | Start+finish race outcome unknown | **INFERRED** |
+| Rank  | Issue                                            | File:Line                                      | Consequence                                              | Status       |
+| ----- | ------------------------------------------------ | ---------------------------------------------- | -------------------------------------------------------- | ------------ |
+| **1** | Route handlers never tested at HTTP level        | `src/app/api/workouts/{ops,snapshot}/route.ts` | Client receives untested status codes and response shape | **INFERRED** |
+| **2** | Promise.all race may not produce real contention | `tests/.../workout-ops-ledger.test.ts:154`     | Duplicate ledger entries could ship if mechanism broke   | **INFERRED** |
+| **3** | Weak assertions in replay test                   | `tests/.../workout-ops-ledger.test.ts:70`      | Would pass if replay mechanism was removed               | **INFERRED** |
+| **4** | Date computation spans midnight risk             | `tests/.../workout-snapshot.test.ts:46`        | Test flakes during DST transitions or midnight test runs | **INFERRED** |
+| **5** | Dispatch switch never exercised as whole         | `src/server/services/workout-ops.ts:152`       | Missing case would silently error at runtime             | **INFERRED** |
+| **6** | Concurrent set completions unordered             | (no test)                                      | Race outcome in concurrent updates unknown               | **INFERRED** |
+| **7** | Session lifecycle racing untested                | (no test)                                      | Start+finish race outcome unknown                        | **INFERRED** |
 
 ---
 

@@ -50,9 +50,7 @@ export const userProfiles = pgTable("user_profiles", {
    * timers recompute from absolute timestamps regardless of this setting.
    */
   wakeLockEnabled: boolean("wake_lock_enabled").notNull().default(true),
-  restTimerDefaultSeconds: integer("rest_timer_default_seconds")
-    .notNull()
-    .default(120),
+  restTimerDefaultSeconds: integer("rest_timer_default_seconds").notNull().default(120),
   notes: text("notes"),
   updatedAt: updatedAt(),
 });

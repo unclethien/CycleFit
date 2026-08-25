@@ -33,12 +33,12 @@ actively maintained (`dexie@4.4.5`, Aug 2026) vs idb's ~15-month-stale release
 
 ```ts
 class CycleFitDB extends Dexie {
-  pendingOps!: Table<PendingOp, string>;      // pk: opId
-  snapshot!: Table<SnapshotRow, string>;      // pk: key
+  pendingOps!: Table<PendingOp, string>; // pk: opId
+  snapshot!: Table<SnapshotRow, string>; // pk: key
 }
 db.version(1).stores({
-  pendingOps: '++seq, &opId, createdAt, status, sessionId',
-  snapshot: 'key',
+  pendingOps: "++seq, &opId, createdAt, status, sessionId",
+  snapshot: "key",
 });
 ```
 
@@ -48,10 +48,11 @@ stays the unique idempotency identity sent to the server; it is never used for
 ordering.
 
 **pendingOps** (the durable write queue):
+
 - `opId` (uuidv7, string) — PK, also the idempotency key sent to the server.
 - `kind` — matches `client_operations.kind` enum in DATA_MODEL.md
   (`start_session|complete_set|edit_set|add_set|remove_set|
-  substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
+substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
 - `sessionId` — groups ops for FIFO-per-session draining.
 - `payload` — JSON body for the Route Handler.
 - `createdAt` — ms epoch; also embedded in the uuidv7 opId itself.
@@ -60,6 +61,7 @@ ordering.
   backoff state; not authoritative — the ledger row `client_operations` is).
 
 **snapshot** (minimal read cache for offline app-shell, NOT a DB replica):
+
 - `key = 'activeSession'` — current `workout_sessions` + nested
   `exercise_logs`/`set_logs`, refreshed on every successful read while online.
 - `key = 'todayPlan'` — today's `workout_day` + `planned_exercises` (from
@@ -100,7 +102,7 @@ loses nothing — drain resumes on next app open (§5).
 
 - `window.addEventListener('online', drain)`
 - `document.addEventListener('visibilitychange', () => !document.hidden &&
-  drain())`
+drain())`
 - App open / route mount of `/today` and the logger.
 - Manual "Retry sync" tap (surfaced when status = Sync Failed).
 
@@ -154,7 +156,8 @@ memory only, reset on any trigger event (§5) or explicit retry tap.
 Every mutation Route Handler (`POST /api/sessions/[id]/sets`, etc.):
 
 ```ts
-const existing = await db.insert(clientOperations)
+const existing = await db
+  .insert(clientOperations)
   .values({ operationId, userId, kind, entityId, payloadHash })
   .onConflictDoNothing({ target: clientOperations.operationId })
   .returning();
@@ -165,7 +168,8 @@ if (existing.length === 0) {
   return Response.json(prior.result); // replay-safe: same response, no re-apply
 }
 // apply the mutation, then:
-await db.update(clientOperations)
+await db
+  .update(clientOperations)
   .set({ appliedAt: new Date(), result })
   .where(eq(clientOperations.operationId, operationId));
 return Response.json(result);
@@ -236,16 +240,16 @@ display purposes beyond that window.
 
 ## 11. Failure modes
 
-| Scenario | Behavior |
-|---|---|
-| Duplicate tap (double-submit same action) | Two distinct `opId`s if the client debounces incorrectly — mitigated by disabling the control immediately after enqueue (step 2, §4) before the async Dexie write even resolves for a second tap. If a genuine duplicate opId reaches the server, `ON CONFLICT DO NOTHING` returns the stored result — no double-apply. |
-| Redeploy mid-queue | Route Handlers are stable URLs (§7) — queued ops drain normally post-deploy. DB migrations between enqueue and drain must stay additive (DATA_MODEL.md migration policy) so old payload shapes still validate. |
-| Partial drain (network drops mid-session) | Completed ops already removed from `pendingOps`; remaining ops stay queued with `status='pending'`; next trigger resumes from the first unsent op — FIFO order preserved. |
-| Clock skew (client clock wrong) | uuidv7 timestamp portion may misorder relative to server wall-clock, but ordering only matters relative to other ops from the SAME device/queue (monotonic device clock during a session is enough); server does not use client timestamp for authorization or business logic — `completed_at`/`started_at` compared only in relative terms within a session. Server records its own `applied_at`. |
-| App closed before any drain ever runs | Queue persists (§9); drains on next open via app-open trigger. |
-| Op fails permanently (4xx) | Session queue halts (§6); status = Sync Failed; user sees retry action; manual retry re-attempts the same op (never regenerates a new opId for the same logical action). |
-| Auth expired mid-queue (401/403) | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts passkey login; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare. |
-| Genuinely unresolvable op (e.g. conflict that retry can never fix) | Escape hatch: per-op **Discard** action (op removed from queue; its payload is shown to the user and copyable/exportable first — nothing silently lost) and **Abandon session locally** (discards the session's remaining queue the same way). Ops behind the discarded one then drain normally. |
+| Scenario                                                           | Behavior                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Duplicate tap (double-submit same action)                          | Two distinct `opId`s if the client debounces incorrectly — mitigated by disabling the control immediately after enqueue (step 2, §4) before the async Dexie write even resolves for a second tap. If a genuine duplicate opId reaches the server, `ON CONFLICT DO NOTHING` returns the stored result — no double-apply.                                                                            |
+| Redeploy mid-queue                                                 | Route Handlers are stable URLs (§7) — queued ops drain normally post-deploy. DB migrations between enqueue and drain must stay additive (DATA_MODEL.md migration policy) so old payload shapes still validate.                                                                                                                                                                                     |
+| Partial drain (network drops mid-session)                          | Completed ops already removed from `pendingOps`; remaining ops stay queued with `status='pending'`; next trigger resumes from the first unsent op — FIFO order preserved.                                                                                                                                                                                                                          |
+| Clock skew (client clock wrong)                                    | uuidv7 timestamp portion may misorder relative to server wall-clock, but ordering only matters relative to other ops from the SAME device/queue (monotonic device clock during a session is enough); server does not use client timestamp for authorization or business logic — `completed_at`/`started_at` compared only in relative terms within a session. Server records its own `applied_at`. |
+| App closed before any drain ever runs                              | Queue persists (§9); drains on next open via app-open trigger.                                                                                                                                                                                                                                                                                                                                     |
+| Op fails permanently (4xx)                                         | Session queue halts (§6); status = Sync Failed; user sees retry action; manual retry re-attempts the same op (never regenerates a new opId for the same logical action).                                                                                                                                                                                                                           |
+| Auth expired mid-queue (401/403)                                   | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts passkey login; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare.                                                                                                                                                        |
+| Genuinely unresolvable op (e.g. conflict that retry can never fix) | Escape hatch: per-op **Discard** action (op removed from queue; its payload is shown to the user and copyable/exportable first — nothing silently lost) and **Abandon session locally** (discards the session's remaining queue the same way). Ops behind the discarded one then drain normally.                                                                                                   |
 
 ## 12. Test list
 

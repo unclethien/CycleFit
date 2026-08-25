@@ -134,9 +134,7 @@ export type EmbeddingResult = {
 // --- gateway ---------------------------------------------------------------
 
 export interface AiGateway {
-  generateWorkoutPlan(
-    input: PlanGenerationInput,
-  ): Promise<AiResult<PlanDraftPayload>>;
+  generateWorkoutPlan(input: PlanGenerationInput): Promise<AiResult<PlanDraftPayload>>;
   analyzeExerciseMedia(
     input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>>;

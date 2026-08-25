@@ -95,7 +95,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     if (!inviteToken) return apiError("forbidden", "Registration requires an invite.");
 
     const found = await findUsableInvite(inviteToken);
-    if (!found) return apiError("forbidden", "This invite is invalid, used, or expired.");
+    if (!found)
+      return apiError("forbidden", "This invite is invalid, used, or expired.");
     inviteId = found;
   }
 

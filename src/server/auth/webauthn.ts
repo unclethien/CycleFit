@@ -143,8 +143,7 @@ export async function buildRegistrationOptions(params: {
 }
 
 export type RegistrationOutcome =
-  | { ok: true; userId: string; isFirstUser: boolean }
-  | { ok: false; reason: string };
+  { ok: true; userId: string; isFirstUser: boolean } | { ok: false; reason: string };
 
 /**
  * Advisory-lock key serialising account creation. Arbitrary but fixed; it only
@@ -178,7 +177,8 @@ export async function verifyRegistration(params: {
       response: params.response,
       // The challenge is checked against what we stored, via the callback form
       // so the lookup is part of verification rather than a separate step.
-      expectedChallenge: (challenge) => consumeChallenge(challenge, "registration", null),
+      expectedChallenge: (challenge) =>
+        consumeChallenge(challenge, "registration", null),
       expectedOrigin: env.PASSKEY_ORIGIN,
       expectedRPID: env.PASSKEY_RP_ID,
       requireUserVerification: true,
@@ -348,8 +348,7 @@ export async function buildAuthenticationOptions(): Promise<PublicKeyCredentialR
 }
 
 export type AuthenticationOutcome =
-  | { ok: true; userId: string }
-  | { ok: false; reason: string };
+  { ok: true; userId: string } | { ok: false; reason: string };
 
 export async function verifyAuthentication(
   response: AuthenticationResponseJSON,

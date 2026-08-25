@@ -2,11 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
-import {
-  exerciseMedia,
-  exercisePlanes,
-  exerciseVariants,
-} from "@/server/db/schema";
+import { exerciseMedia, exercisePlanes, exerciseVariants } from "@/server/db/schema";
 import { findExerciseBySlug } from "@/server/repositories/exercises";
 import {
   CATALOG,

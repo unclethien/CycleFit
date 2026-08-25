@@ -21,11 +21,11 @@ ERROR: This build is using Turbopack, with a `webpack` config and no `turbopack`
 
 Three options existed:
 
-| Option | Verdict |
-|---|---|
-| `next build --webpack` | Works, but opts the whole app out of the default (and future) bundler to accommodate one build step. |
-| `@serwist/turbopack` | Explicitly experimental, and changes the SW URL and app wiring (`SerwistProvider`, a route handler). The offline guarantee is the product thesis — not the place for an experimental integration. |
-| **Configurator mode** | Bundler-agnostic by design, ships in the installed `@serwist/next@9.5.12` (`./config` export), and runs *after* prerendering. Chosen. |
+| Option                 | Verdict                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `next build --webpack` | Works, but opts the whole app out of the default (and future) bundler to accommodate one build step.                                                                                              |
+| `@serwist/turbopack`   | Explicitly experimental, and changes the SW URL and app wiring (`SerwistProvider`, a route handler). The offline guarantee is the product thesis — not the place for an experimental integration. |
+| **Configurator mode**  | Bundler-agnostic by design, ships in the installed `@serwist/next@9.5.12` (`./config` export), and runs _after_ prerendering. Chosen.                                                             |
 
 Configurator mode also removes the original webpack-lifecycle limitation: because
 it runs after `next build`, it can see prerendered routes.

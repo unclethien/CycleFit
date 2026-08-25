@@ -4,11 +4,7 @@ import { eq, sql } from "drizzle-orm";
 
 import { db, pool } from "@/server/db/client";
 import { sessions, userCredentials, users } from "@/server/db/schema";
-import {
-  listPasskeys,
-  removePasskey,
-  renamePasskey,
-} from "@/server/auth/passkeys";
+import { listPasskeys, removePasskey, renamePasskey } from "@/server/auth/passkeys";
 
 /**
  * Passkey management against a real Postgres.
@@ -36,7 +32,7 @@ async function resetTables(): Promise<void> {
 async function addSession(userId: string): Promise<void> {
   await db.insert(sessions).values({
     userId,
-    tokenHash: `hash-${String(Math.abs(sessionCounter += 1))}`,
+    tokenHash: `hash-${String(Math.abs((sessionCounter += 1)))}`,
     expiresAt: new Date(Date.now() + 60_000),
     lastSeenAt: new Date(),
   });

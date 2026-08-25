@@ -24,26 +24,26 @@ evidence: `plans/reports/researcher-260824-1805-foundation-stack.md`,
 
 ## Goals
 
-| # | Goal | Priority |
-|---|------|----------|
-| 1 | Log real workouts offline at a no-internet gym on iPhone (installed PWA), zero lost sets, no duplicates on sync | P1 |
-| 2 | Deterministic engine produces a real cycle review + allowed actions from ≥14 days of the user's own logs | P1 |
-| 3 | AI planner (via external OmniRouter): generates the FIRST cycle from onboarding (Phase 3) and adapts later cycles from reviews (Phase 5); every draft validated + user-approved; app fully functional with ENABLE_AI=false | P1 |
-| 4 | ~3,240-exercise Knowledge Base imported from the Excel workbook with provenance + embeddings | P1 |
-| 5 | Deployable on TrueNAS SCALE via docker compose from a git clone | P1 |
-| 6 | Inspiration Inbox: video/URL → AI analysis → matched candidate → user-approved KB entry → future plans | P2 (post-MVP) |
+| #   | Goal                                                                                                                                                                                                                       | Priority      |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 1   | Log real workouts offline at a no-internet gym on iPhone (installed PWA), zero lost sets, no duplicates on sync                                                                                                            | P1            |
+| 2   | Deterministic engine produces a real cycle review + allowed actions from ≥14 days of the user's own logs                                                                                                                   | P1            |
+| 3   | AI planner (via external OmniRouter): generates the FIRST cycle from onboarding (Phase 3) and adapts later cycles from reviews (Phase 5); every draft validated + user-approved; app fully functional with ENABLE_AI=false | P1            |
+| 4   | ~3,240-exercise Knowledge Base imported from the Excel workbook with provenance + embeddings                                                                                                                               | P1            |
+| 5   | Deployable on TrueNAS SCALE via docker compose from a git clone                                                                                                                                                            | P1            |
+| 6   | Inspiration Inbox: video/URL → AI analysis → matched candidate → user-approved KB entry → future plans                                                                                                                     | P2 (post-MVP) |
 
 ## Phases
 
-| # | Phase | Status |
-|---|-------|--------|
-| 1 | [Phase 1: Foundation (M0)](./phase-01-start.md) | **Completed 2026-08-24** |
-| 2 | [Phase 2: Excel Import and Exercise Knowledge Base (M1)](./phase-02-excel-import-and-exercise-knowledge-base.md) | **Completed 2026-08-25** |
-| 3 | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md) | In progress — backend slice done 2026-08-25 |
-| 4 | [Phase 4: Deterministic Engine and Cycle Review (M3)](./phase-04-deterministic-engine-and-cycle-review.md) | Pending |
-| 5 | [Phase 5: AI Planner (M4 — MVP complete)](./phase-05-ai-planner.md) | Pending |
-| 6 | [Phase 6: Inspiration Inbox (M5)](./phase-06-inspiration-inbox.md) | Pending |
-| 7 | [Phase 7: Workout Refresh and Enhancements (M6)](./phase-07-workout-refresh-and-enhancements.md) | Pending |
+| #   | Phase                                                                                                            | Status                                      |
+| --- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1   | [Phase 1: Foundation (M0)](./phase-01-start.md)                                                                  | **Completed 2026-08-24**                    |
+| 2   | [Phase 2: Excel Import and Exercise Knowledge Base (M1)](./phase-02-excel-import-and-exercise-knowledge-base.md) | **Completed 2026-08-25**                    |
+| 3   | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md)                 | In progress — backend slice done 2026-08-25 |
+| 4   | [Phase 4: Deterministic Engine and Cycle Review (M3)](./phase-04-deterministic-engine-and-cycle-review.md)       | Pending                                     |
+| 5   | [Phase 5: AI Planner (M4 — MVP complete)](./phase-05-ai-planner.md)                                              | Pending                                     |
+| 6   | [Phase 6: Inspiration Inbox (M5)](./phase-06-inspiration-inbox.md)                                               | Pending                                     |
+| 7   | [Phase 7: Workout Refresh and Enhancements (M6)](./phase-07-workout-refresh-and-enhancements.md)                 | Pending                                     |
 
 Dependencies: strictly sequential 1→2→3→4→5; 6 depends on 2+5; 7 depends on 6.
 Real-world gate: Phase 4 review needs ≥14 days of logs — build Phase 4 code
@@ -100,6 +100,7 @@ cross-file sweep clean (3 stale refs fixed). Claims checked: cross-doc
 consistency full pass. Failed: 0.
 
 Decisions (user, via interview):
+
 1. **Registration**: invite-only after first user → user_invites table,
    admin invite links (Phase 1).
 2. **Exposure**: PUBLIC domain (e.g. Cloudflare Tunnel) → rate limiting +

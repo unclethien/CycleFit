@@ -90,10 +90,10 @@ Per docs/ARCHITECTURE.md. This phase creates the skeleton of every directory
    **Document the break-glass recovery path** (lost passkey on a single-user
    instance: SQL bootstrap to re-enter registration) in TRUENAS_DEPLOYMENT.md
    troubleshooting.
-4b. **Invite-only registration** (validation decision): user_invites table;
+   4b. **Invite-only registration** (validation decision): user_invites table;
    admin generates invite links under /settings/security; register route
    requires valid token after first user.
-4c. **Public-exposure hardening** (validation decision — deployment is a
+   4c. **Public-exposure hardening** (validation decision — deployment is a
    public domain, e.g. Cloudflare Tunnel): in-process rate limiter on auth +
    mutation Route Handlers (no Redis), request body-size caps, PASSKEY_RP_ID
    = public domain documented in TRUENAS_DEPLOYMENT.md reverse-proxy section.
@@ -211,7 +211,7 @@ the lock it reliably produces 3 admins instead of 1.
   (the e2e suite runs the real production artifact, since `next start` does not
   work with `output: "standalone"`), and the A2HS guidance component.
 - Break-glass recovery documented in TRUENAS_DEPLOYMENT.md. It notes an honest
-  gap: re-attaching a passkey to an existing *populated* account without the
+  gap: re-attaching a passkey to an existing _populated_ account without the
   admin-reset UI is not solved — restore-from-backup is the answer until that
   UI ships.
 

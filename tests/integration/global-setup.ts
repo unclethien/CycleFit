@@ -29,7 +29,7 @@ export default async function globalSetup(): Promise<void> {
         "",
         "Set it up with:",
         "  docker compose -f docker-compose.dev.yml up -d",
-        '  docker compose -f docker-compose.dev.yml exec postgres \\',
+        "  docker compose -f docker-compose.dev.yml exec postgres \\",
         '    psql -U cyclefit -d cyclefit -c "CREATE DATABASE cyclefit_test;"',
         "  DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_test pnpm db:migrate",
         "",

@@ -28,7 +28,9 @@ test.describe("passkey authentication", () => {
       // A fresh instance sends its first visitor straight to registration.
       await page.goto("/");
       await expect(page).toHaveURL(/\/register/);
-      await expect(page.getByRole("heading", { name: "Set up CycleFit" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Set up CycleFit" }),
+      ).toBeVisible();
 
       // No invite field during bootstrap — the first user needs no invite.
       await expect(page.getByTestId("invite-input")).toHaveCount(0);

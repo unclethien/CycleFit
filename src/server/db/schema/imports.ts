@@ -35,10 +35,12 @@ export const importRunStatus = pgEnum("import_run_status", [
   "failed",
 ]);
 
-export const exerciseImportRecordStatus = pgEnum(
-  "exercise_import_record_status",
-  ["created", "updated", "skipped_duplicate", "failed"],
-);
+export const exerciseImportRecordStatus = pgEnum("exercise_import_record_status", [
+  "created",
+  "updated",
+  "skipped_duplicate",
+  "failed",
+]);
 
 export const importRuns = pgTable(
   "import_runs",
@@ -63,10 +65,7 @@ export const importRuns = pgTable(
   },
   (table) => [
     // The idempotency check reads exactly this pair.
-    index("import_runs_source_name_file_hash_idx").on(
-      table.sourceName,
-      table.fileHash,
-    ),
+    index("import_runs_source_name_file_hash_idx").on(table.sourceName, table.fileHash),
   ],
 );
 

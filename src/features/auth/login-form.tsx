@@ -44,7 +44,11 @@ export function LoginForm() {
       </button>
 
       {ceremony.error ? (
-        <p role="alert" data-testid="auth-error" className="text-sm text-[var(--color-danger)]">
+        <p
+          role="alert"
+          data-testid="auth-error"
+          className="text-sm text-[var(--color-danger)]"
+        >
           {ceremony.error}
         </p>
       ) : null}

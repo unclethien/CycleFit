@@ -7,10 +7,7 @@ import { HttpError } from "./client";
  * retry policy and the Phase 3 sync engine branch on — particularly 401, which
  * means "reauthenticate", not "retry later".
  */
-export async function fetchJson<T>(
-  input: string,
-  init?: RequestInit,
-): Promise<T> {
+export async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
     ...init,
     headers: {

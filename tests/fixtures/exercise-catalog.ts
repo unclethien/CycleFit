@@ -56,8 +56,16 @@ const BODY_REGIONS = ["Upper Body", "Lower Body", "Core", "Full Body"] as const;
  * which is why the repository's slug filter needs no parent expansion.
  */
 export const MUSCLE_GROUPS = [
-  { slug: "chest", name: "Chest", child: { slug: "pectoralis-major", name: "Pectoralis Major" } },
-  { slug: "back", name: "Back", child: { slug: "latissimus-dorsi", name: "Latissimus Dorsi" } },
+  {
+    slug: "chest",
+    name: "Chest",
+    child: { slug: "pectoralis-major", name: "Pectoralis Major" },
+  },
+  {
+    slug: "back",
+    name: "Back",
+    child: { slug: "latissimus-dorsi", name: "Latissimus Dorsi" },
+  },
   { slug: "legs", name: "Legs", child: { slug: "quadriceps", name: "Quadriceps" } },
 ] as const;
 
@@ -98,8 +106,12 @@ export type CatalogSpec = {
  * AND across two facets would be indistinguishable from either one alone.
  */
 function buildSpec(index: number): CatalogSpec {
-  const group = MUSCLE_GROUPS[Math.floor(index / 5) % 3] as (typeof MUSCLE_GROUPS)[number];
-  const kit = EQUIPMENT_ITEMS[Math.floor(index / 11) % 3] as (typeof EQUIPMENT_ITEMS)[number];
+  const group = MUSCLE_GROUPS[
+    Math.floor(index / 5) % 3
+  ] as (typeof MUSCLE_GROUPS)[number];
+  const kit = EQUIPMENT_ITEMS[
+    Math.floor(index / 11) % 3
+  ] as (typeof EQUIPMENT_ITEMS)[number];
   const pattern = MOVEMENT_PATTERNS[
     Math.floor(index / 13) % 3
   ] as (typeof MOVEMENT_PATTERNS)[number];
@@ -137,9 +149,7 @@ export const CATALOG: CatalogSpec[] = Array.from(
 );
 
 /** Expected row count for a predicate, computed independently of SQL. */
-export function expectedCount(
-  predicate: (spec: CatalogSpec) => boolean,
-): number {
+export function expectedCount(predicate: (spec: CatalogSpec) => boolean): number {
   return CATALOG.filter(predicate).length;
 }
 

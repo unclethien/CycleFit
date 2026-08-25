@@ -126,6 +126,7 @@ phase file's `/api/sessions/*` read handlers turn out not to be needed.
 ## Files
 
 **Create**
+
 - `src/server/db/schema/workouts.ts` — cycles, days, groups, planned exercises,
   sessions, exercise logs, set logs, check-ins, bodyweight, user equipment,
   movement restrictions
@@ -148,6 +149,7 @@ phase file's `/api/sessions/*` read handlers turn out not to be needed.
   `ledger-sweep}.test.ts`
 
 **Modify (additive)**
+
 - `src/server/db/schema/index.ts` — export the three new schema files
 - `package.json` — `sweep:ledger` script
 - `README.md` command table, `docs/ARCHITECTURE.md` if a contract shifts
@@ -188,7 +190,6 @@ Every change is additive and nothing writes these tables yet. Rolling back is
 dropping the migration file, the new modules and their tests; no data migration
 is required because no data exists.
 
-
 ---
 
 ## Outcome — 2026-08-25
@@ -196,20 +197,21 @@ is required because no data exists.
 **Delivered in full.** All ten acceptance criteria met. No scope cut, nothing
 deferred that the plan claimed.
 
-| # | Criterion | Evidence |
-|---|---|---|
-| 1 | One migration, all tables, fresh + dev DB | `drizzle/0004_workout_logs_and_op_ledger.sql`; applied to `cyclefit_test`, `cyclefit_e2e`, `cyclefit`, and to a scratch database from zero (37 tables, both partial uniques present with their enum-cast predicates) |
-| 2 | Partial uniques enforce one active cycle/session | proven by inserts that must fail; mutation: both indexes dropped → 2 red |
-| 3 | Same `operationId` twice → identical body, one write | mutation: replay branch disabled → 4 red |
-| 4 | Conflicting replay returns the first result | stored row still describes the first payload; warning logged, not refused |
-| 5 | Ten kinds apply; another user's entity → 404 | 8-case cross-user table; mutation: ownership scoping removed → all 8 red; the 404 *status* proven at the HTTP boundary |
-| 6 | Second active session → 409 | via the partial index, not a pre-read; proven at the HTTP boundary |
-| 7 | Previous performance: last completed session only | abandoned, active, unticked sets and other users' history all excluded; mutation: id tiebreak removed → 1 red |
-| 8 | Snapshot returns exactly the three §2 keys | previous performance embedded per planned exercise; mutation: UTC-naive local date → 2 red |
-| 9 | 90-day sweep | functions tested against real rows, and the script itself run end to end |
-| 10 | `pnpm verify` exit 0; integration green | verify exit 0; unit+component 174 (from 159); integration 231 (from 125); e2e 26 (from 23) |
+| #   | Criterion                                            | Evidence                                                                                                                                                                                                             |
+| --- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | One migration, all tables, fresh + dev DB            | `drizzle/0004_workout_logs_and_op_ledger.sql`; applied to `cyclefit_test`, `cyclefit_e2e`, `cyclefit`, and to a scratch database from zero (37 tables, both partial uniques present with their enum-cast predicates) |
+| 2   | Partial uniques enforce one active cycle/session     | proven by inserts that must fail; mutation: both indexes dropped → 2 red                                                                                                                                             |
+| 3   | Same `operationId` twice → identical body, one write | mutation: replay branch disabled → 4 red                                                                                                                                                                             |
+| 4   | Conflicting replay returns the first result          | stored row still describes the first payload; warning logged, not refused                                                                                                                                            |
+| 5   | Ten kinds apply; another user's entity → 404         | 8-case cross-user table; mutation: ownership scoping removed → all 8 red; the 404 _status_ proven at the HTTP boundary                                                                                               |
+| 6   | Second active session → 409                          | via the partial index, not a pre-read; proven at the HTTP boundary                                                                                                                                                   |
+| 7   | Previous performance: last completed session only    | abandoned, active, unticked sets and other users' history all excluded; mutation: id tiebreak removed → 1 red                                                                                                        |
+| 8   | Snapshot returns exactly the three §2 keys           | previous performance embedded per planned exercise; mutation: UTC-naive local date → 2 red                                                                                                                           |
+| 9   | 90-day sweep                                         | functions tested against real rows, and the script itself run end to end                                                                                                                                             |
+| 10  | `pnpm verify` exit 0; integration green              | verify exit 0; unit+component 174 (from 159); integration 231 (from 125); e2e 26 (from 23)                                                                                                                           |
 
 **Files beyond the plan's list**, each with a reason:
+
 - `src/server/workouts/payload-hash.ts` — hashing needs `node:crypto`, so it
   cannot live in the browser-bundled schema module, and a unit test of a hash
   should not have to mock a database to run.

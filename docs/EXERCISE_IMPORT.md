@@ -95,9 +95,9 @@ error.
 Header row 16 cannot be trusted as a lookup key:
 
 - Trailing whitespace is inconsistent: `"Target Muscle Group "`, `"Primary
-  Equipment "` have a trailing space; most others don't.
+Equipment "` have a trailing space; most others don't.
 - Two headers are near-duplicates: column P is `"Continuous or Alternating
-  Arms "` and column S is `"Continuous or Alternating Legs "` — same prefix,
+Arms "` and column S is `"Continuous or Alternating Legs "` — same prefix,
   different (and inconsistently-spaced) suffix. Naive substring/trim matching
   would collide them.
 - The sheet is externally authored (see DATA_SOURCES.md) — a future version
@@ -119,35 +119,35 @@ header hard-fail; one `import_runs` row is still written with
 where the source has no matching `exercises` column, it is called out as a
 **gap** (raw-data-only, see "Unmapped columns" below) rather than added.
 
-| Col | Header (verbatim) | Target | Notes |
-|---|---|---|---|
-| B | Exercise | `exercises.name`, derived `exercises.slug` | slug = kebab-case(name), unique. Also seeds `exercise_aliases` if a later row's name normalizes to an existing exercise's alias. |
-| C | Short YouTube Demonstration | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=1`) | Cell text is a static label, ignored. Skip row creation if no `.l` hyperlink present. |
-| D | In-Depth YouTube Explanation | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=2`) | Same `kind` as C — DATA_MODEL's `exercise_media.kind` enum has one external-video kind, not separate demo/explanation kinds; `position` is the only disambiguator. `source_id` on both rows = the workbook's `exercise_sources` row (see DATA_SOURCES.md), `license`/`attribution` = "third-party YouTube content, reference only" (never downloaded/rehosted). |
-| E | Difficulty Level | `exercises.difficulty` enum | See "Difficulty mapping" below — source has 8 distinct values, enum has 4. |
-| F | Target Muscle Group | `exercise_muscles` (`role='target'`) | Upsert into `muscles` by name. These are broad-region values (Abdominals, Chest, Glutes, ...) — become `muscles` rows in their own right, not just a `region` string on the specific muscle. |
-| G | Prime Mover Muscle | `exercise_muscles` (`role='primary'`) | Upsert into `muscles` by name; set `muscles.region` = this row's column-F value when the muscle is first created (taxonomy per DATA_MODEL: e.g. Rectus Abdominis → region Abdominals). |
-| H | Secondary Muscle | `exercise_muscles` (`role='secondary'`) | Same upsert rule as G. Nullable — many rows have no secondary muscle. |
-| I | Tertiary Muscle | `exercise_muscles` (`role='tertiary'`) | Same upsert rule as G. Nullable. |
-| J | Primary Equipment | `exercise_equipment` (`role='primary'`) | Upsert into `equipment` by name. `equipment.category` has no source column — left null at import (manual curation later). |
-| K | # Primary Items | `exercise_equipment.quantity` (row from J) | Cast to int; default 1 if blank. |
-| L | Secondary Equipment | `exercise_equipment` (`role='secondary'`) | Literal value `"None"` → **skip row entirely** (no secondary equipment), do not create an `equipment` row named "None". |
-| M | # Secondary Items | `exercise_equipment.quantity` (row from L) | Cast to int; irrelevant when L = "None" (row not created). |
-| N | Posture | `exercises.posture` | Trim; free text, no enum. |
-| O | Single or Double Arm | **unmapped — raw_data only** | No matching `exercises` column in DATA_MODEL. See "Unmapped columns". |
-| P | Continuous or Alternating Arms | **unmapped — raw_data only** | Same. |
-| Q | Grip | **unmapped — raw_data only** | Same — DATA_MODEL has no `exercises.grip` column. |
-| R | Load Position (Ending) | `exercises.load_type` | Best-fit existing free-text column (values: Back Rack, Front Rack, Overhead, Zercher, Suitcase, No Load, Other, ...). |
-| S | Continuous or Alternating Legs | **unmapped — raw_data only** | Same as O/P. |
-| T | Foot Elevation | **unmapped — raw_data only** | Same. |
-| U | Combination Exercises | **unmapped — raw_data only** | `"Combo Exercise"` / `"Single Exercise"` flag; no DATA_MODEL column. Not used for `exercise_variants` — that table models explicit relationships between two exercise rows, not a boolean flag; do not infer `exercise_variants` rows from this column. |
-| V/W/X | Movement Pattern #1/#2/#3 | `exercise_movement_patterns` (`rank=1/2/3`) | Upsert into `movement_patterns` by name. Blank #2/#3 → no row (rank is 1-3 exactly per DATA_MODEL, matching the 3 source columns). |
-| Y/Z/AA | Plane Of Motion #1/#2/#3 | `exercise_planes` (`rank=1/2/3`) | Normalize `"Sagittal Plane"` → `sagittal`, `"Frontal Plane"` → `frontal`, `"Transverse Plane"` → `transverse` (strip `" Plane"` suffix, lowercase) to match the `exercise_planes.plane` enum exactly. |
-| AB | Body Region | `exercises.body_region` | Free text (Core / Lower Body / Upper Body / Full Body observed). |
-| AC | Force Type | `exercises.force_type` | Free text. `"Unsorted*"` → null (sentinel, see Normalization). |
-| AD | Mechanics | `exercises.mechanics` enum (`compound`/`isolation`) | **Enum violation exists in source**: some rows contain `"Pull"` (not a valid mechanics value — force-type value leaked into this column upstream). Values outside `{Compound, Isolation}` → column left null, row-level warning recorded, raw value preserved in `raw_data`. Do not hard-fail the row. |
-| AE | Laterality | `exercises.laterality` enum | `Bilateral→bilateral`, `Unilateral→unilateral`, `Contralateral→contralateral`, `Ipsilateral→ipsilateral` (lowercase, 1:1 match with source values observed). Enum also allows `none`; not observed in v2.9 but valid. |
-| AF | Primary Exercise Classification | `exercises.category` | Free text. `"Unsorted*"` → null (~18% of rows in v2.9 — expected, not an error). |
+| Col    | Header (verbatim)               | Target                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                           |
+| ------ | ------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B      | Exercise                        | `exercises.name`, derived `exercises.slug`                                                    | slug = kebab-case(name), unique. Also seeds `exercise_aliases` if a later row's name normalizes to an existing exercise's alias.                                                                                                                                                                                                                                |
+| C      | Short YouTube Demonstration     | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=1`) | Cell text is a static label, ignored. Skip row creation if no `.l` hyperlink present.                                                                                                                                                                                                                                                                           |
+| D      | In-Depth YouTube Explanation    | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=2`) | Same `kind` as C — DATA_MODEL's `exercise_media.kind` enum has one external-video kind, not separate demo/explanation kinds; `position` is the only disambiguator. `source_id` on both rows = the workbook's `exercise_sources` row (see DATA_SOURCES.md), `license`/`attribution` = "third-party YouTube content, reference only" (never downloaded/rehosted). |
+| E      | Difficulty Level                | `exercises.difficulty` enum                                                                   | See "Difficulty mapping" below — source has 8 distinct values, enum has 4.                                                                                                                                                                                                                                                                                      |
+| F      | Target Muscle Group             | `exercise_muscles` (`role='target'`)                                                          | Upsert into `muscles` by name. These are broad-region values (Abdominals, Chest, Glutes, ...) — become `muscles` rows in their own right, not just a `region` string on the specific muscle.                                                                                                                                                                    |
+| G      | Prime Mover Muscle              | `exercise_muscles` (`role='primary'`)                                                         | Upsert into `muscles` by name; set `muscles.region` = this row's column-F value when the muscle is first created (taxonomy per DATA_MODEL: e.g. Rectus Abdominis → region Abdominals).                                                                                                                                                                          |
+| H      | Secondary Muscle                | `exercise_muscles` (`role='secondary'`)                                                       | Same upsert rule as G. Nullable — many rows have no secondary muscle.                                                                                                                                                                                                                                                                                           |
+| I      | Tertiary Muscle                 | `exercise_muscles` (`role='tertiary'`)                                                        | Same upsert rule as G. Nullable.                                                                                                                                                                                                                                                                                                                                |
+| J      | Primary Equipment               | `exercise_equipment` (`role='primary'`)                                                       | Upsert into `equipment` by name. `equipment.category` has no source column — left null at import (manual curation later).                                                                                                                                                                                                                                       |
+| K      | # Primary Items                 | `exercise_equipment.quantity` (row from J)                                                    | Cast to int; default 1 if blank.                                                                                                                                                                                                                                                                                                                                |
+| L      | Secondary Equipment             | `exercise_equipment` (`role='secondary'`)                                                     | Literal value `"None"` → **skip row entirely** (no secondary equipment), do not create an `equipment` row named "None".                                                                                                                                                                                                                                         |
+| M      | # Secondary Items               | `exercise_equipment.quantity` (row from L)                                                    | Cast to int; irrelevant when L = "None" (row not created).                                                                                                                                                                                                                                                                                                      |
+| N      | Posture                         | `exercises.posture`                                                                           | Trim; free text, no enum.                                                                                                                                                                                                                                                                                                                                       |
+| O      | Single or Double Arm            | **unmapped — raw_data only**                                                                  | No matching `exercises` column in DATA_MODEL. See "Unmapped columns".                                                                                                                                                                                                                                                                                           |
+| P      | Continuous or Alternating Arms  | **unmapped — raw_data only**                                                                  | Same.                                                                                                                                                                                                                                                                                                                                                           |
+| Q      | Grip                            | **unmapped — raw_data only**                                                                  | Same — DATA_MODEL has no `exercises.grip` column.                                                                                                                                                                                                                                                                                                               |
+| R      | Load Position (Ending)          | `exercises.load_type`                                                                         | Best-fit existing free-text column (values: Back Rack, Front Rack, Overhead, Zercher, Suitcase, No Load, Other, ...).                                                                                                                                                                                                                                           |
+| S      | Continuous or Alternating Legs  | **unmapped — raw_data only**                                                                  | Same as O/P.                                                                                                                                                                                                                                                                                                                                                    |
+| T      | Foot Elevation                  | **unmapped — raw_data only**                                                                  | Same.                                                                                                                                                                                                                                                                                                                                                           |
+| U      | Combination Exercises           | **unmapped — raw_data only**                                                                  | `"Combo Exercise"` / `"Single Exercise"` flag; no DATA_MODEL column. Not used for `exercise_variants` — that table models explicit relationships between two exercise rows, not a boolean flag; do not infer `exercise_variants` rows from this column.                                                                                                         |
+| V/W/X  | Movement Pattern #1/#2/#3       | `exercise_movement_patterns` (`rank=1/2/3`)                                                   | Upsert into `movement_patterns` by name. Blank #2/#3 → no row (rank is 1-3 exactly per DATA_MODEL, matching the 3 source columns).                                                                                                                                                                                                                              |
+| Y/Z/AA | Plane Of Motion #1/#2/#3        | `exercise_planes` (`rank=1/2/3`)                                                              | Normalize `"Sagittal Plane"` → `sagittal`, `"Frontal Plane"` → `frontal`, `"Transverse Plane"` → `transverse` (strip `" Plane"` suffix, lowercase) to match the `exercise_planes.plane` enum exactly.                                                                                                                                                           |
+| AB     | Body Region                     | `exercises.body_region`                                                                       | Free text (Core / Lower Body / Upper Body / Full Body observed).                                                                                                                                                                                                                                                                                                |
+| AC     | Force Type                      | `exercises.force_type`                                                                        | Free text. `"Unsorted*"` → null (sentinel, see Normalization).                                                                                                                                                                                                                                                                                                  |
+| AD     | Mechanics                       | `exercises.mechanics` enum (`compound`/`isolation`)                                           | **Enum violation exists in source**: some rows contain `"Pull"` (not a valid mechanics value — force-type value leaked into this column upstream). Values outside `{Compound, Isolation}` → column left null, row-level warning recorded, raw value preserved in `raw_data`. Do not hard-fail the row.                                                          |
+| AE     | Laterality                      | `exercises.laterality` enum                                                                   | `Bilateral→bilateral`, `Unilateral→unilateral`, `Contralateral→contralateral`, `Ipsilateral→ipsilateral` (lowercase, 1:1 match with source values observed). Enum also allows `none`; not observed in v2.9 but valid.                                                                                                                                           |
+| AF     | Primary Exercise Classification | `exercises.category`                                                                          | Free text. `"Unsorted*"` → null (~18% of rows in v2.9 — expected, not an error).                                                                                                                                                                                                                                                                                |
 
 `exercises.description` has no source column — stays null on import.
 
@@ -170,15 +170,15 @@ Source column E has 8 distinct values observed; `exercises.difficulty` enum
 has 4 (`beginner`, `intermediate`, `advanced`, `expert`). Collapse:
 
 | Source value | `difficulty` |
-|---|---|
-| Novice | beginner |
-| Beginner | beginner |
+| ------------ | ------------ |
+| Novice       | beginner     |
+| Beginner     | beginner     |
 | Intermediate | intermediate |
-| Advanced | advanced |
-| Expert | expert |
-| Master | expert |
-| Grand Master | expert |
-| Legendary | expert |
+| Advanced     | advanced     |
+| Expert       | expert       |
+| Master       | expert       |
+| Grand Master | expert       |
+| Legendary    | expert       |
 
 Rationale: the DB enum is a closed set (Postgres enum, per DATA_MODEL
 conventions) and app UI only distinguishes 4 tiers; source's fitness-gamified
@@ -204,7 +204,7 @@ Derivation rules, in order:
 
 Rules 1 and 2 are deterministic (both observed as reliable, high-count
 signals in v2.9), so there is no "low confidence" tier for modality itself —
-rows only need review flagging when an *upstream* field used elsewhere is
+rows only need review flagging when an _upstream_ field used elsewhere is
 already dirty (see "Row-level warnings" below), not for modality choice
 itself. Do not add `timed`/`distance`/`cardio` heuristics against this
 source; that would be guessing without a supporting column.
@@ -252,7 +252,7 @@ Matching order for "does this exercise already exist" (applies both within
 one run and across re-imports):
 
 1. `external_references` hit: `(source_id = <this source>, entity_type =
-   'exercise', external_id = normalized_name)` — see DATA_SOURCES.md for
+'exercise', external_id = normalized_name)` — see DATA_SOURCES.md for
    `external_id` convention (this workbook has no native row ID, so
    `external_id` = the same normalized string used for
    `exercise_aliases.normalized_alias`).
@@ -270,7 +270,7 @@ wrote. A collision with one of those is a **conflict**, not a match:
   warning naming the collision, and `raw_data` is still stored for audit.
 - The existing exercise is left exactly as its author wrote it — no field
   update, no `external_references` row, no provenance rewrite. An external
-  reference in particular would make the *next* run treat it as this source's
+  reference in particular would make the _next_ run treat it as this source's
   own and reintroduce the overwrite through step 1.
 - Nothing is created alongside it either: `exercises.slug` is unique catalog-
   wide, so there is no second row to create without renaming one of them, and
@@ -352,7 +352,7 @@ no user data at stake yet (Knowledge Base import, not workout logs).
 
 `--dry-run` runs the full parse → normalize → dedupe → validate pipeline and
 persists `import_runs` (`dry_run=true`) and `exercise_import_records` (with
-the `status` and `warnings` the row *would* receive) so the run is
+the `status` and `warnings` the row _would_ receive) so the run is
 inspectable — but performs **zero** writes to `exercises` or any
 `exercise_*` normalized table, and `exercise_import_records.exercise_id`
 stays null. **Dry-run parity**: running `--dry-run` then immediately running
@@ -382,13 +382,13 @@ and `rows_seen = 0`.
 
 ## Error handling summary
 
-| Condition | Handling |
-|---|---|
-| Header row (B16:AF16) doesn't match expected 31 headers exactly | Hard fail, no writes, `import_runs.status='failed'` with diff in `report`. |
-| Enum-mapped column has a value outside the target enum (e.g. Mechanics = "Pull") | Row-level warning, field set null, row still created/updated. |
-| Blank required field (Exercise name) | Not observed in v2.9 (0 blank names); if it occurs, row-level `failed` status, no `exercises` row, `raw_data` preserved. |
-| Duplicate exercise name | See "Dedupe strategy" above. |
-| Missing YouTube hyperlink on C or D | Skip that `exercise_media` row silently (not a warning — many rows legitimately lack the in-depth explanation video). |
+| Condition                                                                        | Handling                                                                                                                 |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Header row (B16:AF16) doesn't match expected 31 headers exactly                  | Hard fail, no writes, `import_runs.status='failed'` with diff in `report`.                                               |
+| Enum-mapped column has a value outside the target enum (e.g. Mechanics = "Pull") | Row-level warning, field set null, row still created/updated.                                                            |
+| Blank required field (Exercise name)                                             | Not observed in v2.9 (0 blank names); if it occurs, row-level `failed` status, no `exercises` row, `raw_data` preserved. |
+| Duplicate exercise name                                                          | See "Dedupe strategy" above.                                                                                             |
+| Missing YouTube hyperlink on C or D                                              | Skip that `exercise_media` row silently (not a warning — many rows legitimately lack the in-depth explanation video).    |
 
 ## Tests
 

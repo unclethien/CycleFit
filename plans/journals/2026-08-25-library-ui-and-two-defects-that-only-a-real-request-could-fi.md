@@ -21,7 +21,7 @@ Gates moved 137 → 159 unit+component, 111 → 125 integration, 16 → 23 e2e.
 ## The defect worth remembering
 
 `countKnownSlugs` interpolated a JS array into a raw `sql` template.
-Drizzle expands that as a parameter *list*, so a single slug rendered
+Drizzle expands that as a parameter _list_, so a single slug rendered
 `= any(($1))` with `$1` bound to the bare string `'quadriceps'`. Postgres
 tried to parse it as an array literal and raised 22P02. Every muscle,
 equipment and movement-pattern filter on `/api/exercises` answered **500 in a
@@ -36,7 +36,7 @@ The e2e journey did, on its first run — and only because it goes through the
 real standalone build.
 
 A mocked collaborator proves the caller's logic and nothing about the
-collaborator. Where the collaborator *is* the SQL, that is most of the risk.
+collaborator. Where the collaborator _is_ the SQL, that is most of the risk.
 
 Second-order lesson: the "verified" claim from the previous session was
 narrower than it read. Filters had been probed by calling `listExercises`

@@ -15,7 +15,7 @@ currently a self-hosted Ollama running `qwen3-embedding:8b`, not OmniRouter.
 
 ## Why
 
-`docs/AI_ARCHITECTURE.md` says OmniRouter is *the* AI boundary and the app holds
+`docs/AI_ARCHITECTURE.md` says OmniRouter is _the_ AI boundary and the app holds
 exactly one secret for it. This deviates from that, deliberately, for three
 reasons.
 

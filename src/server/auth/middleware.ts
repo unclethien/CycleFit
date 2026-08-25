@@ -15,8 +15,7 @@ import { getSessionUser, type SessionUser } from "@/server/auth/session";
  */
 
 export type ApiAuth =
-  | { ok: true; user: SessionUser }
-  | { ok: false; response: NextResponse };
+  { ok: true; user: SessionUser } | { ok: false; response: NextResponse };
 
 /** Route Handler guard: 401 JSON when signed out. */
 export async function requireApiUser(): Promise<ApiAuth> {

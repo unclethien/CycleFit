@@ -5,6 +5,7 @@
 > stack: back up → delete all rows → restore → confirm the rows returned.
 >
 > Two details the scripts add beyond the commands below:
+>
 > - `backup.sh` verifies each dump with `pg_restore --list` before reporting
 >   success, so a corrupt dump fails loudly instead of looking fine.
 > - `restore.sh` is confirmation-gated against a non-empty database. For

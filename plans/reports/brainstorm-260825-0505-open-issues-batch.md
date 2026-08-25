@@ -11,6 +11,7 @@ five previously-unverified entries), plus the `findExisting` scoping risk from
 any Slice B implementation resumes.
 
 **Constraints.**
+
 - `pnpm verify` green throughout; every new guard proven red-then-green by
   mutation (several tests in this repo were vacuous until mutated).
 - Additive schema only. `generate` + `migrate`, never `drizzle-kit push`.
@@ -31,17 +32,17 @@ reason.
 Each claim below was checked against source this session, not taken from the
 report. Four of the five "not yet verified" entries are real.
 
-| Item | Status | Evidence |
-|---|---|---|
-| #3 rate limit spoofable | confirmed | `rate-limit.ts:91-97` — `split(",")[0]`, no allowlist, no IP validation |
-| #4 SW double `respondWith` | confirmed | `sw.ts:54-61` custom listener + `serwist.addEventListeners()` both receive every `FetchEvent` |
-| #5 `refetchOnReconnect` | confirmed | `query/client.ts:30-32`, verbatim, under a comment forbidding it |
-| #6 `sweepExpiredSessions` | confirmed | `session.ts:173` is the only occurrence; sibling `sweepExpiredChallenges` *is* called from the options route |
-| `findExisting` scoping | confirmed, worse than logged | `byExternalId` **is** source-scoped; `bySlug`/`byNormalizedAlias` (`importer.ts:154-172`) load every exercise. A match yields `status: "updated"` (`importer.ts:781-789`) → overwrite. `exercises.slug` is `.unique()` (`schema/exercises.ts:128`), so merely excluding custom rows trades the overwrite for a constraint violation |
-| unguarded insert | confirmed | `webauthn.ts:276` bare `db.insert`, no try/catch, unlike `verifyRegistration` above it. Duplicate `credentialId` escapes as a raw 500 instead of `apiError` |
-| challenge binding | confirmed | `authChallenges.userId` stored (`webauthn.ts:44-55`) but `consumeChallenge` never reads it; credential binds to `getSessionUser()` at verify time (`verify/route.ts:76-80`). Column exists and is unused |
-| iPadOS detection | confirmed | `install-guidance.tsx:69-72` UA regex; iPadOS 13+ Safari reports a Mac UA, so iPads get generic browser-menu copy |
-| migration milestone labels | present | `0001_m0_identity_auth_profile.sql`, `0002_m1_exercise_knowledge_base.sql` |
+| Item                       | Status                       | Evidence                                                                                                                                                                                                                                                                                                                            |
+| -------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #3 rate limit spoofable    | confirmed                    | `rate-limit.ts:91-97` — `split(",")[0]`, no allowlist, no IP validation                                                                                                                                                                                                                                                             |
+| #4 SW double `respondWith` | confirmed                    | `sw.ts:54-61` custom listener + `serwist.addEventListeners()` both receive every `FetchEvent`                                                                                                                                                                                                                                       |
+| #5 `refetchOnReconnect`    | confirmed                    | `query/client.ts:30-32`, verbatim, under a comment forbidding it                                                                                                                                                                                                                                                                    |
+| #6 `sweepExpiredSessions`  | confirmed                    | `session.ts:173` is the only occurrence; sibling `sweepExpiredChallenges` _is_ called from the options route                                                                                                                                                                                                                        |
+| `findExisting` scoping     | confirmed, worse than logged | `byExternalId` **is** source-scoped; `bySlug`/`byNormalizedAlias` (`importer.ts:154-172`) load every exercise. A match yields `status: "updated"` (`importer.ts:781-789`) → overwrite. `exercises.slug` is `.unique()` (`schema/exercises.ts:128`), so merely excluding custom rows trades the overwrite for a constraint violation |
+| unguarded insert           | confirmed                    | `webauthn.ts:276` bare `db.insert`, no try/catch, unlike `verifyRegistration` above it. Duplicate `credentialId` escapes as a raw 500 instead of `apiError`                                                                                                                                                                         |
+| challenge binding          | confirmed                    | `authChallenges.userId` stored (`webauthn.ts:44-55`) but `consumeChallenge` never reads it; credential binds to `getSessionUser()` at verify time (`verify/route.ts:76-80`). Column exists and is unused                                                                                                                            |
+| iPadOS detection           | confirmed                    | `install-guidance.tsx:69-72` UA regex; iPadOS 13+ Safari reports a Mac UA, so iPads get generic browser-menu copy                                                                                                                                                                                                                   |
+| migration milestone labels | present                      | `0001_m0_identity_auth_profile.sql`, `0002_m1_exercise_knowledge_base.sql`                                                                                                                                                                                                                                                          |
 
 ## Decisions
 
@@ -49,7 +50,7 @@ report. Four of the five "not yet verified" entries are real.
 risk was raised (renaming applied migrations can desynchronize drizzle's journal
 against a database holding 3,240 rows) and reaffirmed. Mitigation, in order:
 verify against `node_modules/drizzle-orm` whether the migrator hashes file
-*content* or the filename/tag; back up; rename + update `meta/_journal.json`;
+_content_ or the filename/tag; back up; rename + update `meta/_journal.json`;
 prove `pnpm db:migrate` is a no-op against the live database. **If the hash turns
 out to be filename-derived, stop and report rather than improvise.**
 

@@ -10,9 +10,10 @@ express: who made the data, what they allow, what's still unresolved.
 
 **Rule:** every exercise row created from an external source carries
 `exercises.source_id` (FK → `exercise_sources`) + `exercises.external_source_id`
-+ an `import_runs` row for the run that created it (see
-docs/EXERCISE_IMPORT.md "Idempotency"/"Dedupe strategy"). No exercise data
-enters the Knowledge Base without a traceable source.
+
+- an `import_runs` row for the run that created it (see
+  docs/EXERCISE_IMPORT.md "Idempotency"/"Dedupe strategy"). No exercise data
+  enters the Knowledge Base without a traceable source.
 
 ## Source: Functional Fitness Exercise Database (v2.9)
 
@@ -33,8 +34,8 @@ enters the Knowledge Base without a traceable source.
 
 The workbook's "Contact Information" sheet states, verbatim:
 
-> "*this data is intended for personal use, please contact for commercial
-> inquiries regarding a potential collaboration.*"
+> "_this data is intended for personal use, please contact for commercial
+> inquiries regarding a potential collaboration._"
 >
 > "©️ Strength to Overcome, 2025. All rights reserved."
 
@@ -73,7 +74,7 @@ This is accepted rather than accidental:
   the repository is private; revisit before any change in visibility, before
   adding a collaborator, and before publishing a mirror.
 
-The `*.xlsx` gitignore entry stays: it keeps *further* workbooks — a v3.0, a
+The `*.xlsx` gitignore entry stays: it keeps _further_ workbooks — a v3.0, a
 licensed export — from being added by reflex. It is a guard for what has not
 happened yet, not a claim about what already has.
 
@@ -106,7 +107,7 @@ Referenced in docs/PRODUCT_SPEC.md §4 and §26 as a possible future exercise
 Knowledge Base import source and lower-priority workout-history importer
 (`WorkoutImporter`, `import_runs.kind = 'wger'` for the history path). AGPL —
 same "study for ideas, never copy source/data wholesale" boundary as openGym
-applies to code; the *data* license question (exercise names/descriptions
+applies to code; the _data_ license question (exercise names/descriptions
 under wger's own data license) is separate and unresolved — do not import
 wger's exercise data until that's checked. No `exercise_sources` row exists
 for wger yet; this entry exists so the boundary is written down before anyone
@@ -117,14 +118,14 @@ starts an importer.
 When adding any future exercise data source (wger, a second dataset, etc.),
 record here — not just in code — before the first import:
 
-| Field | Fill in |
-|---|---|
-| Source name | Human-readable name for `exercise_sources.name` |
-| `exercise_sources.kind` | `dataset` (bulk external dataset, e.g. wger, this workbook) / `inspiration` (Inspiration Inbox approvals, M5) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
-| License | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive |
-| Attribution requirement | What must be shown/stored per row |
-| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; otherwise document the fallback, e.g. this workbook's normalized-name fallback in docs/EXERCISE_IMPORT.md) |
-| Redistribution constraint | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data |
+| Field                           | Fill in                                                                                                                                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source name                     | Human-readable name for `exercise_sources.name`                                                                                                                                                                                                                                                        |
+| `exercise_sources.kind`         | `dataset` (bulk external dataset, e.g. wger, this workbook) / `inspiration` (Inspiration Inbox approvals, M5) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
+| License                         | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive                                                                                                                                                                                                    |
+| Attribution requirement         | What must be shown/stored per row                                                                                                                                                                                                                                                                      |
+| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; otherwise document the fallback, e.g. this workbook's normalized-name fallback in docs/EXERCISE_IMPORT.md)                                                                                                                   |
+| Redistribution constraint       | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data                                                                                                                                                                                                   |
 
 User-created exercises (`kind='user'`) and Inspiration-approved exercises
 (`kind='inspiration'`, post-MVP per docs/PRODUCT_SPEC.md §19) don't need a
