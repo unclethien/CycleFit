@@ -1,0 +1,309 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  OnboardingForm,
+  type OnboardingCatalogs,
+} from "@/features/onboarding/onboarding-form";
+import { onboardingSchema } from "@/lib/onboarding/profile";
+import type { OnboardingState } from "@/server/repositories/profile";
+
+/**
+ * The client half of the shared-schema parity FRONTEND_DATA_ARCHITECTURE.md §6
+ * requires; the server half is tests/integration/onboarding-route.test.ts.
+ *
+ * The parity claim only means something if both sides really are the same
+ * object, so the last test asserts the schema itself rejects what the form
+ * refused — a second, drifting client copy would pass every test above it.
+ */
+
+const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/onboarding",
+}));
+
+const CATALOGS: OnboardingCatalogs = {
+  equipment: [
+    { id: "e1", name: "Barbell", slug: "barbell" },
+    { id: "e2", name: "Dumbbell", slug: "dumbbell" },
+  ],
+  movementPatterns: [{ id: "p1", name: "Vertical Push", slug: "vertical-push" }],
+};
+
+const BLANK_STATE: OnboardingState = {
+  onboardedAt: null,
+  unitSystem: "imperial",
+  effortScale: "rir",
+  noveltyPreference: "balanced",
+  primaryGoal: null,
+  trainingExperience: null,
+  availableDays: null,
+  maxWorkoutMinutes: null,
+  equipmentSlugs: [],
+  restrictions: [],
+};
+
+let sent: { url: string; method: string | undefined; body: unknown }[] = [];
+
+function renderForm(state: OnboardingState = BLANK_STATE): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <OnboardingForm state={state} catalogs={CATALOGS} />
+    </QueryClientProvider>,
+  );
+}
+
+/** Fills every field the schema requires, leaving the caller's gap unfilled. */
+async function fillValidForm(
+  user: ReturnType<typeof userEvent.setup>,
+  skip: { days?: boolean; goal?: boolean } = {},
+): Promise<void> {
+  if (!skip.goal) {
+    await user.type(screen.getByTestId("goal-input"), "Squat 405");
+  }
+  await user.selectOptions(screen.getByTestId("experience-select"), "intermediate");
+  if (!skip.days) {
+    await user.click(screen.getByTestId("pick-day-1"));
+    await user.click(screen.getByTestId("pick-day-4"));
+  }
+  await user.clear(screen.getByTestId("max-minutes-input"));
+  await user.type(screen.getByTestId("max-minutes-input"), "75");
+}
+
+beforeEach(() => {
+  sent = [];
+  router.push.mockClear();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      sent.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      return Promise.resolve(
+        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("onboarding form", () => {
+  it("refuses to submit without a goal", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user, { goal: true });
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    expect(await screen.findByTestId("goal-error")).toBeDefined();
+    // The point is not the message — it is that nothing was sent.
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses to submit with fewer than two training days", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user, { days: true });
+    await user.click(screen.getByTestId("pick-day-1"));
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    // A fortnight scheduled on one weekday is two workouts, not a plan.
+    expect(await screen.findByTestId("day-error")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a session length shorter than a warm-up", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.clear(screen.getByTestId("max-minutes-input"));
+    await user.type(screen.getByTestId("max-minutes-input"), "5");
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    expect(await screen.findByTestId("max-minutes-error")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("PUTs the answers and sends the user on", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("pick-equipment-barbell"));
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    expect(sent[0]?.url).toBe("/api/onboarding");
+    // PUT, not POST: the same body twice must leave the same rows.
+    expect(sent[0]?.method).toBe("PUT");
+    expect(sent[0]?.body).toMatchObject({
+      primaryGoal: "Squat 405",
+      trainingExperience: "intermediate",
+      availableDays: [1, 4],
+      maxWorkoutMinutes: 75,
+      equipmentSlugs: ["barbell"],
+    });
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+  });
+
+  it("sends no equipment when none is picked", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // Training at home with nothing but the floor is a real answer.
+    expect(sent[0]?.body).toMatchObject({ equipmentSlugs: [] });
+  });
+
+  it("carries a restriction with no movement pattern", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("add-restriction"));
+    await user.type(screen.getByTestId("restriction-description-0"), "No jumping");
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    const body = sent[0]?.body as { restrictions: Record<string, unknown>[] };
+    expect(body.restrictions).toHaveLength(1);
+    expect(body.restrictions[0]?.description).toBe("No jumping");
+    // An empty select must reach the wire as absent, never as "", which the
+    // slug regex would reject with a message about lowercase characters.
+    expect(body.restrictions[0]?.movementPatternSlug).toBeUndefined();
+  });
+
+  it("carries a restriction mapped to a movement pattern", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("add-restriction"));
+    await user.type(screen.getByTestId("restriction-description-0"), "No overhead");
+    await user.selectOptions(
+      screen.getByTestId("restriction-pattern-0"),
+      "vertical-push",
+    );
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    const body = sent[0]?.body as { restrictions: Record<string, unknown>[] };
+    expect(body.restrictions[0]?.movementPatternSlug).toBe("vertical-push");
+  });
+
+  it("refuses a restriction row left blank", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("add-restriction"));
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    expect(await screen.findByTestId("restriction-error-0")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("seeds itself from what was saved last time", async () => {
+    renderForm({
+      ...BLANK_STATE,
+      onboardedAt: new Date("2026-08-01T00:00:00Z"),
+      unitSystem: "metric",
+      primaryGoal: "Stay healthy",
+      trainingExperience: "advanced",
+      availableDays: [2, 6],
+      maxWorkoutMinutes: 45,
+      equipmentSlugs: ["dumbbell"],
+      restrictions: [{ description: "No overhead", movementPatternSlug: null }],
+    });
+
+    // A blank form here would submit blanks over the saved answers.
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
+      "Stay healthy",
+    );
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input").value).toBe("45");
+    expect(screen.getByTestId<HTMLSelectElement>("unit-system-select").value).toBe(
+      "metric",
+    );
+    expect(screen.getByTestId("pick-day-2").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("pick-day-6").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("pick-day-1").getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen.getByTestId("pick-equipment-dumbbell").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId<HTMLInputElement>("restriction-description-0").value,
+    ).toBe("No overhead");
+  });
+
+  it("surfaces a rejected save instead of pretending it worked", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code: "bad_request", message: "Unknown slug." } }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    expect(await screen.findByTestId("submit-error")).toBeDefined();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("is validated by the same schema the Route Handler re-validates with", () => {
+    // A second, drifting client copy would pass every test above this one.
+    expect(
+      onboardingSchema.safeParse({
+        unitSystem: "imperial",
+        effortScale: "rir",
+        primaryGoal: "Squat 405",
+        trainingExperience: "intermediate",
+        availableDays: [1],
+        maxWorkoutMinutes: 75,
+        equipmentSlugs: [],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      onboardingSchema.safeParse({
+        unitSystem: "imperial",
+        effortScale: "rir",
+        primaryGoal: "",
+        trainingExperience: "intermediate",
+        availableDays: [1, 4],
+        maxWorkoutMinutes: 75,
+        equipmentSlugs: [],
+      }).success,
+    ).toBe(false);
+  });
+});

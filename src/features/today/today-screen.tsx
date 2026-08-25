@@ -2,9 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 import { fetchJson } from "@/lib/query/fetch-json";
-import { authKeys } from "@/lib/query/keys";
+import { authKeys, onboardingKeys } from "@/lib/query/keys";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import type { SessionUser } from "@/server/auth/session";
 
@@ -21,6 +23,8 @@ import type { SessionUser } from "@/server/auth/session";
  * workout to show yet.
  */
 export function TodayScreen() {
+  const router = useRouter();
+
   const session = useQuery({
     queryKey: authKeys.session(),
     queryFn: () => fetchJson<{ user: SessionUser | null }>("/api/auth/session"),
@@ -28,6 +32,32 @@ export function TodayScreen() {
     // shout about — the shell must still render.
     retry: false,
   });
+
+  const signedIn = session.data?.user != null;
+
+  /**
+   * A signed-in user who has not onboarded has no cycle and nothing to log, so
+   * this screen sends them to set one up.
+   *
+   * The check is a query rather than a Server Component redirect because this
+   * route is `force-static` — its shell is precached so a force-quit into
+   * airplane mode still opens (PWA.md §2), and a server render would defeat
+   * that. It follows that the redirect must be silent when the request fails:
+   * onboarding is a network write, so bouncing an offline user to a form they
+   * cannot submit would take away the cached workout they opened the app for.
+   */
+  const onboarding = useQuery({
+    queryKey: onboardingKeys.status(),
+    queryFn: () => fetchJson<{ onboarded: boolean }>("/api/onboarding/status"),
+    enabled: signedIn,
+    retry: false,
+  });
+
+  const needsOnboarding = onboarding.data?.onboarded === false;
+
+  useEffect(() => {
+    if (needsOnboarding) router.replace("/onboarding");
+  }, [needsOnboarding, router]);
 
   const offline = session.isError;
 
@@ -85,9 +115,17 @@ export function TodayScreen() {
       >
         <h2 className="text-lg font-medium">No cycle yet</h2>
         <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Your first 14-day cycle is generated during onboarding, which arrives in Phase
-          3. This screen is the offline-capable shell it will fill.
+          Build a fourteen-day cycle and it will show up here.
         </p>
+        {signedIn ? (
+          <Link
+            href="/plan"
+            className="mt-4 inline-block underline"
+            data-testid="today-plan-link"
+          >
+            Go to plans
+          </Link>
+        ) : null}
       </section>
     </main>
   );

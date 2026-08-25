@@ -1,0 +1,301 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import {
+  movementRestrictions,
+  userEquipment,
+  userProfiles,
+  users,
+} from "@/server/db/schema";
+import { apiError } from "@/server/http/request";
+import type { OnboardingInput } from "@/lib/onboarding/profile";
+import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
+
+/**
+ * Onboarding at the HTTP boundary, against real Postgres.
+ *
+ * The three writes are one answer to one question, so most of what is worth
+ * proving here is about atomicity and replacement semantics rather than about
+ * any single column: that a rejected submission leaves nothing behind, that
+ * re-submitting edits rather than accumulates, and that an unchecked equipment
+ * box actually removes the row. Only the auth guard is mocked.
+ */
+
+const signedInUser = { id: "", displayName: "Lifter", isAdmin: false };
+let authenticated = true;
+
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () =>
+    Promise.resolve(
+      authenticated
+        ? { ok: true, user: signedInUser }
+        : { ok: false, response: apiError("unauthorized", "Sign in required.") },
+    ),
+}));
+
+const { GET, PUT } = await import("@/app/api/onboarding/route");
+
+function put(body: unknown): Request {
+  return new Request("http://localhost/api/onboarding", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+function validInput(overrides: Partial<OnboardingInput> = {}): OnboardingInput {
+  return {
+    unitSystem: "imperial",
+    effortScale: "rir",
+    primaryGoal: "Get stronger without wrecking my shoulder",
+    trainingExperience: "intermediate",
+    noveltyPreference: "balanced",
+    availableDays: [1, 3, 5],
+    maxWorkoutMinutes: 60,
+    equipmentSlugs: ["barbell", "dumbbell"],
+    restrictions: [
+      { description: "No overhead pressing", movementPatternSlug: "vertical-pull" },
+      { description: "No deep knee flexion" },
+    ],
+    ...overrides,
+  };
+}
+
+async function storedRestrictions(userId: string) {
+  return db
+    .select({
+      description: movementRestrictions.description,
+      movementPatternId: movementRestrictions.movementPatternId,
+      active: movementRestrictions.active,
+    })
+    .from(movementRestrictions)
+    .where(eq(movementRestrictions.userId, userId))
+    .orderBy(movementRestrictions.createdAt, movementRestrictions.id);
+}
+
+beforeEach(async () => {
+  await db.delete(users);
+  await resetCatalog();
+  await seedCatalog();
+
+  authenticated = true;
+  signedInUser.id = uuidv7();
+
+  await db.insert(users).values({
+    id: signedInUser.id,
+    displayName: "Lifter",
+    isAdmin: false,
+  });
+  // Registration creates this row (src/server/auth/webauthn.ts); the tests
+  // insert users directly, so they have to create it too or every save would
+  // update zero rows and pass for the wrong reason.
+  await db.insert(userProfiles).values({ userId: signedInUser.id });
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("GET /api/onboarding", () => {
+  it("reports a registered user as not yet onboarded", async () => {
+    const body = await (await GET()).json();
+
+    expect(body.state.onboardedAt).toBeNull();
+    expect(body.state.equipmentSlugs).toEqual([]);
+    expect(body.state.restrictions).toEqual([]);
+  });
+
+  it("returns the catalogs the form renders from", async () => {
+    const body = await (await GET()).json();
+
+    expect(body.equipment.map((row: { slug: string }) => row.slug)).toEqual(
+      expect.arrayContaining(["barbell", "dumbbell", "bodyweight"]),
+    );
+    expect(body.movementPatterns.map((row: { slug: string }) => row.slug)).toEqual(
+      expect.arrayContaining(["horizontal-push", "vertical-pull", "squat"]),
+    );
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    expect((await GET()).status).toBe(401);
+  });
+});
+
+describe("PUT /api/onboarding", () => {
+  it("writes the profile, the equipment and the restrictions together", async () => {
+    const response = await PUT(put(validInput()));
+    expect(response.status).toBe(200);
+
+    const [profile] = await db
+      .select()
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+
+    expect(profile?.onboardedAt).toBeInstanceOf(Date);
+    expect(profile?.unitSystem).toBe("imperial");
+    expect(profile?.effortScale).toBe("rir");
+    expect(profile?.trainingExperience).toBe("intermediate");
+    expect(profile?.availableDays).toEqual([1, 3, 5]);
+    expect(profile?.maxWorkoutMinutes).toBe(60);
+
+    const equipmentRows = await db
+      .select()
+      .from(userEquipment)
+      .where(eq(userEquipment.userId, signedInUser.id));
+    expect(equipmentRows).toHaveLength(2);
+
+    const restrictions = await storedRestrictions(signedInUser.id);
+    expect(restrictions).toHaveLength(2);
+    expect(restrictions[0]?.movementPatternId).not.toBeNull();
+    // A restriction the user could not map to a pattern is still recorded.
+    expect(restrictions[1]?.movementPatternId).toBeNull();
+  });
+
+  it("replaces equipment as a set, so unchecking removes the row", async () => {
+    await PUT(put(validInput()));
+    await PUT(put(validInput({ equipmentSlugs: ["dumbbell"] })));
+
+    const body = await (await GET()).json();
+    expect(body.state.equipmentSlugs).toEqual(["dumbbell"]);
+  });
+
+  it("deactivates the previous restrictions rather than deleting them", async () => {
+    await PUT(put(validInput()));
+    await PUT(
+      put(validInput({ restrictions: [{ description: "Shoulder is fine now" }] })),
+    );
+
+    const all = await storedRestrictions(signedInUser.id);
+    // The two originals survive as history; only the new one is active.
+    expect(all).toHaveLength(3);
+    expect(all.filter((row) => row.active)).toHaveLength(1);
+
+    const body = await (await GET()).json();
+    expect(body.state.restrictions).toEqual([
+      { description: "Shoulder is fine now", movementPatternSlug: null },
+    ]);
+  });
+
+  it("re-submitting updates the same profile row rather than adding one", async () => {
+    await PUT(put(validInput()));
+    await PUT(put(validInput({ unitSystem: "metric", maxWorkoutMinutes: 45 })));
+
+    const rows = await db
+      .select()
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.unitSystem).toBe("metric");
+    expect(rows[0]?.maxWorkoutMinutes).toBe(45);
+  });
+
+  it("sorts and de-duplicates the available days", async () => {
+    await PUT(put(validInput({ availableDays: [5, 1, 5, 3] })));
+
+    const [profile] = await db
+      .select({ availableDays: userProfiles.availableDays })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+
+    expect(profile?.availableDays).toEqual([1, 3, 5]);
+  });
+
+  it("rejects a payload the form would have refused, without writing", async () => {
+    const response = await PUT(put(validInput({ availableDays: [2] })));
+
+    expect(response.status).toBe(400);
+
+    const [profile] = await db
+      .select({ onboardedAt: userProfiles.onboardedAt })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(profile?.onboardedAt).toBeNull();
+  });
+
+  it("refuses the whole submission when an equipment slug is unknown", async () => {
+    const response = await PUT(
+      put(validInput({ equipmentSlugs: ["barbell", "trebuchet"] })),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual(["trebuchet"]);
+
+    // The profile write and the equipment write share a transaction, so a
+    // rejected slug must leave the user exactly as un-onboarded as before.
+    const [profile] = await db
+      .select({ onboardedAt: userProfiles.onboardedAt })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(profile?.onboardedAt).toBeNull();
+
+    const equipmentRows = await db
+      .select()
+      .from(userEquipment)
+      .where(eq(userEquipment.userId, signedInUser.id));
+    expect(equipmentRows).toEqual([]);
+  });
+
+  it("refuses an unknown movement-pattern slug the same way", async () => {
+    const response = await PUT(
+      put(
+        validInput({
+          restrictions: [{ description: "No lunges", movementPatternSlug: "lunge" }],
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await storedRestrictions(signedInUser.id)).toEqual([]);
+  });
+
+  it("keeps one user's onboarding out of another's", async () => {
+    const otherId = uuidv7();
+    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(userProfiles).values({ userId: otherId });
+
+    await PUT(put(validInput()));
+
+    const theirEquipment = await db
+      .select()
+      .from(userEquipment)
+      .where(eq(userEquipment.userId, otherId));
+    expect(theirEquipment).toEqual([]);
+
+    const [theirProfile] = await db
+      .select({ onboardedAt: userProfiles.onboardedAt })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, otherId));
+    expect(theirProfile?.onboardedAt).toBeNull();
+  });
+
+  it("leaves another user's active restrictions alone when this one saves", async () => {
+    const otherId = uuidv7();
+    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(userProfiles).values({ userId: otherId });
+    await db
+      .insert(movementRestrictions)
+      .values({ userId: otherId, description: "Theirs" });
+
+    await PUT(put(validInput()));
+
+    const stillActive = await db
+      .select()
+      .from(movementRestrictions)
+      .where(
+        and(
+          eq(movementRestrictions.userId, otherId),
+          eq(movementRestrictions.active, true),
+        ),
+      );
+    expect(stillActive).toHaveLength(1);
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    expect((await PUT(put(validInput()))).status).toBe(401);
+  });
+});

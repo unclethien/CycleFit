@@ -1,7 +1,7 @@
 import { relations } from "drizzle-orm";
 import { boolean, integer, pgEnum, pgTable, text, uuid } from "drizzle-orm/pg-core";
 
-import { updatedAt } from "./columns.ts";
+import { timestampTz, updatedAt } from "./columns.ts";
 import { users } from "./auth.ts";
 
 /**
@@ -52,6 +52,12 @@ export const userProfiles = pgTable("user_profiles", {
   wakeLockEnabled: boolean("wake_lock_enabled").notNull().default(true),
   restTimerDefaultSeconds: integer("rest_timer_default_seconds").notNull().default(120),
   notes: text("notes"),
+  /**
+   * Stamped when onboarding is submitted. An explicit marker rather than a
+   * derivation from the answers themselves: clearing a goal in settings later
+   * must not read as "this user never onboarded" and send them back through it.
+   */
+  onboardedAt: timestampTz("onboarded_at"),
   updatedAt: updatedAt(),
 });
 
