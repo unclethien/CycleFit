@@ -1,0 +1,55 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# next build output
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# production
+dist/
+
+# testing
+coverage/
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+# env — never commit real secrets
+.env
+.env.local
+.env.*.local
+
+# Exercise Knowledge Base workbook.
+# Personal-use license (docs/DATA_SOURCES.md): never committed.
+# The deploy copies it to the host manually.
+*.xlsx
+
+# service worker build output (generated from src/app/sw.ts)
+public/sw.js
+public/sw.js.map
+public/swe-worker-*.js
+
+# os / editor
+.DS_Store
+*.pem
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# runtime data
+/data/
+
+# backup output — dumps contain all user data, never commit them
+/backups/

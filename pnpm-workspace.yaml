@@ -1,0 +1,14 @@
+# Single-package repo — no `packages:` globs. This file exists because pnpm 11
+# reads build-approval and release-age policy from it.
+
+# Native/postinstall builds explicitly approved (pnpm 11 blocks them by default).
+# esbuild backs vitest + tsx; unrs-resolver backs the ESLint import resolver.
+allowBuilds:
+  esbuild: true
+  unrs-resolver: true
+
+# Packages allowed past pnpm 11's minimum-release-age gate. These are the exact
+# versions verified against the live registry on 2026-08-24 for this stack.
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.102.3'
+  - '@tanstack/react-query@5.102.3'
