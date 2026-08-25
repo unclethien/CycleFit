@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 
 import { db, pool } from "@/server/db/client";
@@ -17,6 +17,7 @@ import {
   importRuns,
   movementPatterns,
   muscles,
+  users,
 } from "@/server/db/schema";
 import {
   runImport,
@@ -682,5 +683,105 @@ describe("run bookkeeping", () => {
       rowsCreated: FIXTURE_EXPECTED.created,
       rowsSkipped: FIXTURE_EXPECTED.skippedDuplicate,
     });
+  });
+});
+
+/**
+ * The importer must not be able to damage an exercise a person wrote.
+ *
+ * Until the create-custom-exercise form exists the importer is the only writer
+ * to `exercises`, which is exactly why this is worth pinning now: the defect is
+ * invisible until the second writer arrives, and then it is silent.
+ */
+describe("collision with a hand-authored exercise", () => {
+  /** An exercise created in the app, occupying a slug the workbook also uses. */
+  async function authorBenchPress(): Promise<{ id: string; userId: string }> {
+    const [user] = await db
+      .insert(users)
+      .values({ displayName: "Author" })
+      .returning({ id: users.id });
+
+    if (!user) throw new Error("failed to create the authoring user");
+
+    const [exercise] = await db
+      .insert(exercises)
+      .values({
+        name: "My Own Bench Press",
+        slug: FIXTURE_SLUGS.benchPress,
+        modality: "strength",
+        createdBy: user.id,
+      })
+      .returning({ id: exercises.id });
+
+    if (!exercise) throw new Error("failed to create the authored exercise");
+    return { id: exercise.id, userId: user.id };
+  }
+
+  afterEach(async () => {
+    await db.delete(users);
+  });
+
+  it("leaves the authored exercise exactly as the user wrote it", async () => {
+    const authored = await authorBenchPress();
+
+    await runImport({ db: importerDb, filePath: fixtureFile() });
+
+    const [row] = await db
+      .select({
+        name: exercises.name,
+        modality: exercises.modality,
+        createdBy: exercises.createdBy,
+        sourceId: exercises.sourceId,
+      })
+      .from(exercises)
+      .where(eq(exercises.id, authored.id));
+
+    // Before the fix the import matched this row by slug and rewrote it with
+    // the workbook's name, taxonomy and provenance.
+    expect(row?.name).toBe("My Own Bench Press");
+    expect(row?.modality).toBe("strength");
+    expect(row?.createdBy).toBe(authored.userId);
+    expect(row?.sourceId).toBeNull();
+  });
+
+  it("reports the colliding row as failed rather than silently dropping it", async () => {
+    await authorBenchPress();
+
+    const outcome = await runImport({ db: importerDb, filePath: fixtureFile() });
+
+    const [record] = await db
+      .select({ status: exerciseImportRecords.status })
+      .from(exerciseImportRecords)
+      .where(
+        eq(exerciseImportRecords.sourceRowNumber, FIXTURE_ROW_NUMBERS.benchPress),
+      );
+
+    expect(record?.status).toBe("failed");
+    expect(outcome.report.countsByStatus.failed).toBe(FIXTURE_EXPECTED.failed + 1);
+  });
+
+  it("does not attach the authored exercise to the import source", async () => {
+    const authored = await authorBenchPress();
+
+    await runImport({ db: importerDb, filePath: fixtureFile() });
+
+    const references = await db
+      .select({ id: externalReferences.id })
+      .from(externalReferences)
+      .where(eq(externalReferences.entityId, authored.id));
+
+    // An external reference would make the next run treat it as ours and
+    // reintroduce the overwrite through the reference path.
+    expect(references).toHaveLength(0);
+  });
+
+  it("still imports every row that does not collide", async () => {
+    await authorBenchPress();
+
+    const outcome = await runImport({ db: importerDb, filePath: fixtureFile() });
+
+    // The conflict must cost exactly the one row, not the run.
+    expect(outcome.report.countsByStatus.created).toBe(FIXTURE_EXPECTED.created - 1);
+    expect(await countExercises()).toBe(FIXTURE_EXPECTED.created);
   });
 });
