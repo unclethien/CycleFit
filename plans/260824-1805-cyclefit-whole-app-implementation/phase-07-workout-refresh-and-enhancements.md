@@ -1,0 +1,84 @@
+---
+phase: 7
+title: "Workout Refresh and Enhancements (M6 — post-MVP)"
+status: pending
+priority: P3
+effort: "2w+"
+dependencies: [6]
+---
+
+# Phase 7: Workout Refresh and Enhancements (M6 — post-MVP)
+
+## Overview
+
+Novelty-driven accessory refresh (stable compounds preserved), interest
+scoring, saved-inspiration ranking; then optional enhancements (push
+notifications, workout importers, analytics, more progression strategies).
+
+## Assumptions
+
+**(Deepest revision-pass exposure — this file is intentionally the least
+file-path-specific; expect rewrites. Escape hatch: if 2 consecutive revision
+passes rewrote >50% of Phase 6/7 tasks, this phase drops to outline depth.)**
+
+- Novelty preference (consistent/balanced/fresh/experimental) stored since
+  onboarding (user_profiles.novelty_preference) — unused until now by design.
+- user_exercise_preferences populated by Phase 3+ usage (times_performed,
+  last_performed_at) and Phase 6 approvals (interest_score).
+- Refresh logic is deterministic eligibility (domain) + AI selection among
+  allowed options — same safety chain as Phase 5; novelty NEVER overrides
+  safety/equipment/progression/recovery/goals.
+- Push: iOS installed-PWA push works (16.4+, no silent push — research
+  report); VAPID via web-push lib; push_subscriptions table shape fixed.
+
+## Requirements
+
+- Refresh system: boredom signal (frequently skipped + declining interest +
+  long tenure) into cycle_reviews.metrics; eligibility classifier
+  (successful compounds → keep; stalled/disliked accessories → refresh
+  candidates; pain-flagged → blocked); saved-inspiration ranking
+  (interest_score, novelty fit, muscle-role match); allowed-actions gain
+  refresh options; AI explanations for every swap ("kept X because
+  progressing; replaced Y with saved Z — same accessory role, you asked for
+  variety").
+- Enhancements (each independently shippable, priority order):
+  1. Push notifications (rest complete, workout reminder, cycle ending, AI
+     plan ready, inspiration analyzed) — opt-in, app functional without.
+  2. Workout history importers: WorkoutImporter interface (detect/parse) +
+     Strong CSV first, then Hevy/FitNotes/generic CSV; unknown exercises →
+     mapping review, never dropped.
+  3. Analytics views (volume/muscle trends, e1RM charts, PR timeline).
+  4. Additional progression strategies (percentage_based, training_max,
+     volume, 5/3/1-style) via existing registry.
+  5. wger importer (lowest priority; PRODUCT_SPEC.md §4 boundaries: study/
+     import-source only, never fork/copy/backend).
+
+## Implementation Steps (outline depth)
+
+1. Revision pass (mandated) — reconcile with everything shipped.
+2. Boredom/interest metrics additive into review jsonb; eligibility domain
+   module + tests.
+3. Refresh options into allowed-actions; planner prompt v2 (novelty
+   instructions); explanation requirements.
+4. Dogfood a "fresh"-novelty cycle; evaluate swap quality.
+5. Enhancements in priority order, each with own tests; stop where value
+   plateaus (user call per item).
+
+## Success Criteria
+
+- [ ] With novelty=fresh: compounds preserved, ≥1 sensible accessory refresh proposed with explanation; novelty=consistent proposes none
+- [ ] Pain-flagged/equipment-invalid exercises never enter refresh proposals (gate test)
+- [ ] Push round-trip works on installed iPhone PWA (if built)
+- [ ] Strong CSV import maps or queues every row — zero silent drops (if built)
+- [ ] `pnpm verify` green throughout
+
+## Risk Assessment
+
+- Refresh quality is subjective: dogfood-driven tuning; deterministic
+  eligibility keeps failures explainable.
+- Enhancement sprawl: each item independently shippable; no item blocks
+  another; user decides where to stop.
+
+## Revision Log
+
+(empty)

@@ -1,0 +1,327 @@
+# CycleFit Data Model
+
+Complete all-phase schema, designed upfront (user decision 2026-08-24) so later
+phases (AI planner, Inspiration Inbox) never force breaking migrations on early
+tables. Features ship in phases; tables that belong to later phases are created
+in the migration of the phase that first writes them — but their SHAPE is fixed
+here. Post-M0 schema changes must be additive (new tables/columns), never
+breaking (renames/drops/type changes) without a decision record.
+
+## Conventions
+
+- PK: `id uuid` — **UUIDv7** (time-sortable). Client-generated for entities born
+  offline (`workout_sessions`, `exercise_logs`, `set_logs`, operations); server-
+  generated otherwise.
+- `created_at timestamptz not null default now()`; `updated_at` on mutable rows.
+- Enums: Postgres enums via Drizzle for closed sets; text + check for sets AI
+  normalization may extend (never let AI extend enums directly).
+- Units: canonical metric in DB — `*_kg numeric(6,2)`, `*_m numeric(8,2)`,
+  `*_seconds int`. User entry unit preserved where display fidelity matters
+  (`entry_unit text` on set_logs). Conversion in domain layer only.
+- Immutability: rows of completed sessions/cycles are never UPDATEd by app code
+  (except explicit user edit of own log with audit trail via operations ledger).
+- All FKs indexed. Time-series queries get composite indexes noted below.
+
+## Domain: identity & auth (M0)
+
+**users** — id, display_name, is_admin bool, created_at.
+
+**user_credentials** (passkeys) — id, user_id FK, credential_id text unique
+(base64url), public_key bytea, counter bigint, transports text[], label text,
+device_type text, backed_up bool, created_at, last_used_at.
+
+**auth_challenges** — id, user_id FK nullable (registration of first user),
+challenge text, kind enum(`registration`,`authentication`), expires_at.
+Short-lived; swept periodically.
+
+**sessions** — id, user_id FK, token_hash text unique, expires_at, created_at,
+last_seen_at. Cookie holds opaque token; hash stored.
+
+**user_invites** — id, token_hash text unique, created_by FK users,
+expires_at, used_by FK users nullable, used_at nullable, created_at.
+Registration is invite-only after the first user (validation decision
+2026-08-24): first user bootstraps freely; later registrations require a
+valid unexpired invite token (admin-generated link).
+
+## Domain: profile & preferences (M0/M2)
+
+**user_profiles** — user_id PK/FK, timezone text default 'America/Chicago',
+unit_system enum(`imperial`,`metric`), primary_goal text, training_experience
+enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
+available_days int[], max_workout_minutes int, recovery_preference text,
+novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
+effort_scale enum(`rir`,`rpe`), wake_lock_enabled bool default true,
+rest_timer_default_seconds int default 120, notes text, updated_at.
+
+**user_equipment** — user_id FK, equipment_id FK, PK(user_id, equipment_id).
+
+**movement_restrictions** — id, user_id FK, description text,
+movement_pattern_id FK nullable, exercise_id FK nullable, active bool,
+created_at. (Blocks planner/validation; pain-flag driven rows reference source.)
+
+**user_exercise_preferences** — user_id FK, exercise_id FK,
+PK(user_id, exercise_id), favorite bool, disliked bool, interest_score real,
+novelty_score real, times_performed int default 0, last_performed_at,
+last_suggested_at, notes, updated_at.
+
+## Domain: exercise knowledge base (M1)
+
+**muscles** — id, name unique, slug unique, region text, parent_id FK nullable
+(taxonomy tree: e.g. Rectus Abdominis → Abdominals).
+
+**equipment** — id, name unique, slug unique, category text.
+
+**movement_patterns** — id, name unique, slug unique.
+
+**exercises** — id, name, slug unique, description text, modality
+enum(`strength`,`bodyweight`,`timed`,`distance`,`cardio`,`isometric`) — see
+note, laterality enum(`bilateral`,`unilateral`,`contralateral`,`ipsilateral`,
+`none`), category text, difficulty enum(`beginner`,`intermediate`,`advanced`,
+`expert`), body_region text, posture text, load_type text, force_type text,
+mechanics enum(`compound`,`isolation`) nullable, active bool default true,
+created_by FK users nullable (null = imported/canonical), source_id FK
+exercise_sources nullable, external_source_id text, source_version text,
+attribution text, license text, created_at, updated_at.
+Note: unilateral is `laterality`, not a modality; `assisted` expressed via
+set-level assisted_load. Modality enum extension = additive migration.
+
+**exercise_muscles** — exercise_id FK, muscle_id FK, role
+enum(`target`,`primary`,`secondary`,`tertiary`), PK(exercise_id, muscle_id, role).
+
+**exercise_equipment** — exercise_id FK, equipment_id FK, role
+enum(`primary`,`secondary`), quantity int default 1,
+PK(exercise_id, equipment_id, role).
+
+**exercise_movement_patterns** — exercise_id FK, movement_pattern_id FK,
+rank int (1-3, workbook has 3 pattern columns), PK(exercise_id, movement_pattern_id).
+
+**exercise_planes** — exercise_id FK, plane enum(`sagittal`,`frontal`,
+`transverse`), rank int, PK(exercise_id, plane).
+
+**exercise_aliases** — id, exercise_id FK, alias text, normalized_alias text
+(lowercased, index), source text. Unique(exercise_id, normalized_alias).
+
+**exercise_variants** — id, base_exercise_id FK, variant_exercise_id FK,
+relationship enum(`variation`,`progression`,`regression`,`equipment_swap`),
+unique(base_exercise_id, variant_exercise_id).
+
+**exercise_sources** — id, name, url, version, license, attribution, kind
+enum(`dataset`,`inspiration`,`user`,`importer`), created_at.
+
+**exercise_media** — id, exercise_id FK, kind enum(`thumbnail`,`image`,`gif`,
+`video`,`external_demo_url`), storage_path text nullable (local media),
+external_url text nullable, mime text, license text, attribution text,
+source_id FK nullable, position int, created_at. Files live on disk
+(MEDIA_STORAGE_PATH), never in Postgres.
+
+**exercise_embeddings** — id, exercise_id FK, embedding_model text,
+embedding_dimensions int, embedding vector(N), content_hash text (regenerate
+when source text changes), created_at. Unique(exercise_id, embedding_model).
+`vector(N)` is FIXED per column — pgvector rejects other dimensions — so N is
+set from a live probe of the actual embedding endpoint BEFORE the M1
+migration (Phase 2 step 1); a new model with a different dimension = new
+additive table/column, never a rewrite. HNSW (`vector_cosine_ops`) only if
+N ≤ 2000 (HNSW hard cap); at ~3,240 rows exact cosine scan is milliseconds,
+so HNSW is optional — skip it rather than fight the cap (halfvec if ever
+needed). Never compare across models.
+
+## Domain: imports (M1)
+
+**import_runs** — id, source_name, source_version, file_hash text (sha256;
+repeat detection), kind enum(`exercise_excel`,`workout_history`,`wger`),
+dry_run bool, status enum(`running`,`completed`,`failed`), started_at,
+completed_at, rows_seen int, rows_created int, rows_updated int,
+rows_skipped int, rows_failed int, report jsonb.
+
+**exercise_import_records** — id, import_run_id FK, exercise_id FK nullable
+(null = skipped/failed), source_row_number int, raw_data jsonb (verbatim row),
+status enum(`created`,`updated`,`skipped_duplicate`,`failed`), warnings jsonb.
+Raw JSON is debugging/reprocessing only — app reads normalized tables.
+
+**external_references** — id, entity_type text, entity_id uuid, source_id FK,
+external_id text, unique(source_id, entity_type, external_id).
+
+## Domain: training cycles & planning (M2 manual, M4 AI)
+
+**training_cycles** — id, user_id FK, status enum(`draft`,`active`,`completed`,
+`archived`), starts_on date, ends_on date (= starts_on + 13), goal text,
+previous_cycle_id FK nullable, source enum(`manual`,`deterministic`,`ai`),
+plan_draft_id FK plan_drafts nullable (plan_drafts ships in the same phase —
+the AI first cycle moved ai_runs/plan_drafts into M2), approved_at
+timestamptz nullable, created_at.
+Partial unique index: one `active` cycle per user
+(`unique(user_id) where status = 'active'`).
+
+**workout_days** — id, cycle_id FK, day_offset int (0-13,
+unique(cycle_id, day_offset)), name text, is_rest bool, estimated_minutes int,
+notes text.
+
+**exercise_groups** — id, workout_day_id FK, kind enum(`normal`,`superset`,
+`circuit`), label text (e.g. "A"), rounds int nullable,
+rest_seconds_after int, position int.
+
+**planned_exercises** — id, workout_day_id FK, group_id FK nullable,
+exercise_id FK, position int, group_position int nullable (A1/A2), sets int,
+rep_min int, rep_max int, target_load_kg numeric, target_rir int, target_rpe
+numeric(3,1), target_duration_seconds int, target_distance_m numeric,
+rest_seconds int, progression_strategy enum(`manual`,`linear`,
+`double_progression`,`amrap_based`,`time_progression`,
+`bodyweight_progression`,`repetition_progression`) default `manual`,
+progression_config jsonb (increments, thresholds — never hardcode +5),
+source_type enum(`established`,`progression`,`inspiration`), note text.
+Nullable targets by modality; domain validation enforces modality-appropriate
+fields (DB stays wide-nullable).
+
+## Domain: workout sessions & logs (M2)
+
+**workout_sessions** — id (client UUIDv7), user_id FK, cycle_id FK nullable,
+workout_day_id FK nullable (null = ad-hoc workout), status enum(`active`,
+`completed`,`abandoned`), started_at, completed_at, timezone text (snapshot),
+energy int (1-5) nullable, soreness int (1-5) nullable, notes text.
+Index (user_id, started_at desc). Partial unique: one `active` session per user.
+
+**exercise_logs** — id (client UUIDv7), session_id FK, planned_exercise_id FK
+nullable, exercise_id FK (performed), position int, substituted bool,
+substitution_reason text, pain_flag bool default false, notes text.
+Index (session_id). Previous-performance index (exercise_id, session_id).
+
+**set_logs** — id (client UUIDv7), exercise_log_id FK, set_number int,
+is_warmup bool, completed bool, side enum(`both`,`left`,`right`) default
+`both`, load_kg numeric(6,2), added_load_kg numeric(6,2),
+assisted_load_kg numeric(6,2), bodyweight_kg numeric(5,2) (snapshot when
+relevant), reps int, duration_seconds int, distance_m numeric(8,2),
+speed_kmh numeric(5,2), incline_pct numeric(4,1), rir int nullable,
+rpe numeric(3,1) nullable, effort_scale enum(`rir`,`rpe`) nullable (which the
+user recorded — RIR and RPE never conflated), entry_unit enum(`lb`,`kg`)
+nullable, completed_at timestamptz. Wide-nullable by design; modality rules
+live in domain validation. Index (exercise_log_id, set_number).
+Conventions (domain-enforced): **unilateral logging** = two set_logs rows
+(side `left`/`right`) sharing set_number — never reps-doubled in one row.
+**Assisted** is not a modality: an exercise is assisted-loggable when its
+planning row carries a target assisted_load (derived from equipment mapping
+e.g. "Assisted" machines/bands, or user toggle at planning time); the set row
+records assisted_load_kg.
+
+**daily_checkins** — id, user_id FK, date date, energy int, soreness int,
+sleep_quality int nullable, notes text, unique(user_id, date).
+
+**bodyweight_entries** — id, user_id FK, measured_on date, weight_kg
+numeric(5,2), unique(user_id, measured_on). (Feeds bodyweight progression,
+e1RM for BW movements.)
+
+## Domain: offline sync & idempotency (M2)
+
+**client_operations** — operation_id uuid PK (client UUIDv7), user_id FK,
+kind enum(`start_session`,`complete_set`,`edit_set`,`add_set`,`remove_set`,
+`substitute_exercise`,`finish_session`,`checkin`,`flag_pain`,`abandon_session`),
+entity_id uuid (target row), payload_hash text, applied_at timestamptz,
+result jsonb nullable.
+Idempotency ledger: mutation Route Handlers INSERT ... ON CONFLICT (operation_id)
+DO NOTHING; on conflict return stored result. Replays across redeploys are safe
+(Route Handlers, not Server Actions — Server Action IDs are per-build).
+Swept after 90 days.
+
+## Domain: progression & records (M3)
+
+**progression_decisions** — id, user_id FK, exercise_id FK, cycle_id FK
+nullable, session_id FK nullable, strategy enum (same as planned_exercises),
+decision enum(`increase_weight`,`increase_repetitions`,`increase_sets`,
+`increase_duration`,`hold`,`deload_weight`,`deload_volume`,`change_rep_range`,
+`blocked_pain`,`insufficient_history`) — vocabulary deliberately matches
+allowed_actions.action (spec §56 names), previous jsonb, proposed jsonb,
+reason_code text,
+explanation text (deterministic; AI may reword, never invent), created_at.
+Append-only.
+
+**personal_records** — id, user_id FK, exercise_id FK, category
+enum(`highest_load`,`highest_e1rm`,`most_reps_at_load`,`longest_duration`,
+`longest_distance`,`fastest_pace`), value numeric, secondary_value numeric
+nullable (e.g. load for most-reps-at-load), set_log_id FK, achieved_at.
+Index (user_id, exercise_id, category).
+
+**estimated_1rms** — id, user_id FK, exercise_id FK, set_log_id FK, formula
+enum(`epley`,`brzycki`), value_kg numeric(6,2), calculated_at. Only for
+appropriate modalities (domain-enforced).
+
+## Domain: cycle review & allowed actions (M3)
+
+**cycle_reviews** — id, cycle_id FK unique, schema_version int, computed_at,
+adherence_pct numeric(5,2), set_completion_pct numeric(5,2), metrics jsonb
+(versioned envelope: per-exercise progression status, load/e1RM trends, avg
+RIR/RPE, stalls, deload indicators, skipped exercises, duration trend,
+energy/soreness aggregates, pain summary, boredom signals, missing-data list).
+Core scalar metrics as columns; long tail in jsonb — additive metric growth
+without migrations. Deterministic only; AI never computes these.
+
+**allowed_actions** — id, cycle_review_id FK, action enum(`keep`,
+`increase_repetitions`,`increase_weight`,`decrease_weight`,`increase_sets`,
+`decrease_sets`,`change_rep_range`,`substitute_exercise`,`move_workout`,
+`shorten_workout`,`add_recovery`,`introduce_inspiration_exercise`,`no_change`),
+scope enum(`exercise`,`workout_day`,`cycle`), exercise_id FK nullable,
+workout_day_id FK nullable, current jsonb, proposed jsonb, reason_code text,
+explanation text, blocked bool, blocking_reasons jsonb, created_at.
+
+## Domain: AI (ai_runs + plan_drafts ship in M2 with the AI first cycle; used through M5)
+
+**ai_runs** — id, user_id FK, task enum(`plan_generation`,`media_analysis`,
+`summary`,`embedding`), requested_model text (logical role value),
+resolved_model text nullable, provider text nullable (if OmniRouter exposes),
+prompt_version text, schema_version int, started_at, completed_at,
+latency_ms int, status enum(`running`,`succeeded`,`failed_validation`,
+`failed_error`,`timeout`), validation_error_count int default 0,
+repair_attempted bool default false, input_hash text, output_hash text,
+user_approved bool nullable, cost_metadata jsonb nullable, created_at.
+
+**plan_drafts** — id, user_id FK, cycle_review_id FK nullable, ai_run_id FK
+nullable (null = deterministic fallback draft), payload jsonb (PlanDraft,
+schemaVersion inside), status enum(`draft`,`approved`,`rejected`,`superseded`,
+`invalid`), validation_errors jsonb, diff jsonb (precomputed vs previous
+cycle), created_at, decided_at. Approval writes cycle rows in ONE transaction
+and stamps training_cycles.plan_draft_id.
+
+## Domain: inspiration (M5 — shape fixed now)
+
+**inspirations** — id, user_id FK, source_url text nullable, status
+enum(`pending`,`processing`,`needs_review`,`approved`,`rejected`,`failed`),
+title text, notes text, failure_reason text, created_at, updated_at.
+
+**inspiration_media** — id, inspiration_id FK, kind enum(`video`,`image`),
+storage_path text, mime text, duration_seconds int nullable, width int,
+height int, source enum(`url_resolved`,`upload`), created_at.
+
+**inspiration_segments** — id, inspiration_media_id FK, start_seconds
+numeric(7,2), end_seconds numeric(7,2), ai_run_id FK nullable.
+
+**exercise_candidates** — id, inspiration_id FK, segment_id FK nullable,
+ai_run_id FK, proposed_name text, movement_pattern_raw text,
+primary_muscles_raw jsonb, secondary_muscles_raw jsonb, equipment_raw jsonb,
+benefits jsonb, suggested_rep_min int, suggested_rep_max int,
+confidence numeric(3,2), normalized jsonb (post-taxonomy-normalization),
+match_results jsonb (ranked: exact/alias/fuzzy/structured/vector scores),
+status enum(`pending_review`,`linked`,`created_new`,`created_variant`,
+`rejected`), resolved_exercise_id FK nullable, decided_at, created_at.
+AI candidates NEVER auto-insert into exercises; resolution requires user action.
+
+## Domain: notifications (M6 — shape fixed now)
+
+**push_subscriptions** — id, user_id FK, endpoint text unique, keys jsonb,
+user_agent text, created_at, last_used_at.
+
+## Cross-cutting queries & indexes
+
+- Previous performance: latest completed set_logs for (user, exercise) —
+  `set_logs JOIN exercise_logs JOIN workout_sessions` with index
+  workout_sessions(user_id, started_at desc) + exercise_logs(exercise_id).
+- One active cycle / one active session per user: partial unique indexes above.
+- Semantic search: exercise_embeddings HNSW cosine, WHERE embedding_model = $1.
+- Library filtering: exercises(modality), exercises(active), join-table FKs.
+
+## Migration policy
+
+- Drizzle Kit generated SQL migrations, committed. `pnpm db:generate` /
+  `pnpm db:migrate`. Backup before any migration on real data
+  (`scripts/backup.sh`).
+- Additive-only after a table carries real user data; breaking changes require
+  a decision record in docs/DECISIONS/.
+- Target metric (plan success criterion): zero breaking migrations to M1/M2
+  tables during M3-M4.

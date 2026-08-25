@@ -1,0 +1,204 @@
+# CycleFit PWA
+
+Installable, offline-capable PWA per PRODUCT_SPEC §1/§14 (feels like a native
+gym tracker; iOS is the primary dogfood target, PRODUCT_SPEC §25). Stack
+verified in `plans/reports/researcher-260824-1805-pwa-offline.md` (cited
+inline as "[research]"); durable offline write path is docs/OFFLINE_SYNC.md —
+this doc covers install/manifest, service worker, and platform behavior only.
+
+## 1. Manifest
+
+`standalone` display mode (required for the iOS storage/Push/eviction
+exemptions in §4). Minimum fields:
+
+- `name` / `short_name`
+- `display: "standalone"`
+- `start_url` (scoped to app root; consider a query param to distinguish
+  installed launches from browser-tab visits for analytics/eviction
+  reasoning — not required for MVP)
+- `theme_color` / `background_color` matching app shell
+- `icons`: standard maskable set (192, 512 minimum; add 180 apple-touch-icon
+  separately — iOS does not fully honor the manifest icons array the same
+  way Chrome does, a plain `<link rel="apple-touch-icon">` is still needed)
+
+## 2. Service worker — Serwist
+
+[research]: `next-pwa` is dead (archived Aug 2023). **Serwist**
+(`@serwist/next`, current `9.5.12` as of Aug 2026) is the maintained App
+Router successor and the only tool used here.
+
+Pattern (per [research], Serwist docs):
+- `next.config` wrapped with `withSerwist`.
+- SW source `app/sw.ts` compiles to `public/sw.js`.
+- Manifest injection via `self.__SW_MANIFEST`.
+
+### App-shell precache with explicit revisioning
+
+[research] flags a real pitfall: relying on Next's own build ID alone is
+insufficient — Serwist's own docs warn `git rev-parse HEAD` as a revision
+string is "not the most efficient" and recommend per-file hashing for
+granular cache-busting, but the practical floor is: **never ship a SW without
+an explicit revision/version string tied to the deploy**, or stale
+service-worker-cached shells can persist across deploys (classic
+Workbox-family footgun; Serwist shares that lineage [research]). CycleFit
+injects the deploy's git SHA (already needed for Docker image tagging per
+ARCHITECTURE.md deployment) into the SW build as the precache revision so
+every deploy invalidates the app-shell cache atomically. Do not depend on
+per-asset content hashing alone for the top-level shell entry.
+
+### Offline fallback route
+
+`/~offline` — dedicated route served on failed document (navigation)
+requests, matched via `fallbacks: { entries: [{ url: '/~offline',
+matcher({request}) { return request.destination === 'document' } }] }`
+[research, Serwist docs]. This is the standard app-shell/offline-page
+pattern; it is a static page, not a functional replacement for the logger.
+
+### Offline cold-start of critical routes (MVP-critical)
+
+`/~offline` alone is NOT enough for the core scenario (force-quit → no-internet
+gym → cold open). `/today` and `/workout/[sessionId]` are **client routes whose
+shells are SW-precached** (FRONTEND_DATA_ARCHITECTURE.md §1): the SW serves the
+cached shell HTML/JS for these navigations when offline; the shell hydrates
+from the Dexie snapshot (OFFLINE_SYNC.md §2) first and reconciles with the
+network when available. `/~offline` remains the fallback for every OTHER
+document request. e2e gate: cold-open in airplane mode must render today's
+workout and allow logging (Phase 3 success criterion).
+
+### What is NOT cached
+
+- API/Route Handler responses beyond the explicit Dexie snapshot in
+  OFFLINE_SYNC.md (§2 there: `activeSession`, `todayPlan`,
+  `exerciseNames`). The service worker does not blanket-cache `/api/*` —
+  offline reads come from Dexie, not from a SW response cache, so there is
+  one offline data source to reason about, not two.
+- Auth endpoints/responses — never cached, never served stale.
+- Any response containing user PII beyond what's already in the snapshot.
+
+## 3. iOS installed-PWA behavior
+
+All items below are [research]-verified against Aug 2026 sources; several are
+community-corroborated rather than a single canonical Apple document — treated
+as high-confidence, not contractual, per [research]'s own caveat.
+
+### Storage eviction
+
+Safari's 7-day ITP cap on script-writable storage applies to **browser-tab**
+usage. Home-Screen-installed ("Add to Home Screen") standalone apps run in a
+separate storage context and are the documented exemption [research]. This is
+the entire justification for treating "installed PWA" as a requirement, not a
+nicety — a bookmarked Safari tab gets no such exemption. No Apple doc gives a
+hard numeric guarantee [research] — mitigation: OFFLINE_SYNC.md's queue is
+designed for an hours-scale gym session, not multi-week storage, so even a
+conservative eviction window does not threaten mid-workout data as long as the
+user reopens the installed app to sync within a reasonable window.
+
+`navigator.storage.persist()` called once on install/first-open — no downside,
+but [research] confirms Safari gives no persistent-storage UI prompt and
+behavior is heuristic; architecture never gates on its return value.
+
+### WebAuthn / Face ID
+
+Works normally inside an installed Home-Screen PWA — no installed-PWA-specific
+restriction found [research]. Passkey auth (PRODUCT_SPEC §20) is unaffected by
+install status.
+
+### Wake Lock
+
+Screen Wake Lock supported Safari 16.4+, but [research] identifies a specific
+bug: Wake Lock did **not** work inside installed standalone PWAs until fixed
+in **iOS 18.4**. CycleFit:
+- Feature-detects `navigator.wakeLock` before use.
+- Exposes it as a user setting (`user_profiles.wake_lock_enabled`, default
+  true per DATA_MODEL.md).
+- Never blocks logging or timer correctness on Wake Lock success/failure
+  (PRODUCT_SPEC §13: "failure never blocks logging"). Wake Lock is a UX
+  nicety that reduces how often the screen locks during a rest/work timer; it
+  is not the correctness mechanism for the timer itself.
+
+### Timers surviving screen lock
+
+Per [research]: `setInterval` throttles or fully suspends when the page is
+hidden/backgrounded, with iOS/WKWebView showing full suspension in some
+cases, not just throttling. Rest and work timers (PRODUCT_SPEC §13) MUST use
+the **timestamp-recompute pattern**, never tick-counting:
+
+- Store `startTime = Date.now()` when a timer starts.
+- On every UI redraw tick (250ms-1s, display only) AND on `visibilitychange`/
+  `pageshow`/`focus`, recompute `remaining = duration - (Date.now() -
+  startTime)`.
+- Never decrement a counter — a recomputation from absolute timestamps is
+  correct regardless of how many ticks were dropped while backgrounded
+  [research].
+- This holds even with Wake Lock active/succeeding — Wake Lock only reduces
+  how often the lock screen triggers; it does not make interval ticking
+  reliable, so timestamp-recompute is the correctness guarantee, Wake Lock is
+  the UX nicety, per [research]'s explicit distinction.
+
+### Web Push
+
+Supported iOS 16.4+, installed-PWA only (not a bare Safari tab), explicit
+per-app permission, **no silent/background push** [research]. Usable for
+opt-in notifications (PRODUCT_SPEC §21, M6 — post-MVP): rest complete,
+workout reminder, cycle ending, AI plan ready. Never usable as a background
+data-sync trigger — sync remains reconnect/reopen-triggered (§4 below), never
+push-triggered.
+
+### Background Sync API
+
+Confirmed still unsupported on iOS Safari/WebKit as of Aug 2026 [research].
+This is the direct justification for OFFLINE_SYNC.md's reconnect/reopen/
+visibilitychange-triggered drain design rather than a Background Sync
+registration — there is no cross-platform code path that could rely on it
+even as a progressive enhancement on iOS.
+
+## 4. Install UX
+
+A2HS (Add to Home Screen) guidance screen: since iOS Safari has no
+`beforeinstallprompt` event (Chrome/Android-only), CycleFit shows an explicit
+in-app instructional screen (Share → Add to Home Screen) on first visit from
+a non-standalone context, detected via
+`window.matchMedia('(display-mode: standalone)').matches === false` combined
+with iOS UA/platform detection. Re-shown from Settings on demand, not nagged
+repeatedly. This screen is required reading before the offline guarantees in
+§3 apply — a non-installed Safari-tab user gets no eviction exemption, no
+Web Push, and should be told logging still works locally within a single tab
+session but is not eviction-safe.
+
+## 5. Android / desktop
+
+Chrome/Edge/Android support `beforeinstallprompt` (native install prompt) and
+Background Sync (not used here for cross-platform consistency — the
+reconnect/reopen trigger design in OFFLINE_SYNC.md is deliberately uniform
+across platforms rather than branching to a Background-Sync-enhanced path on
+Chrome only). Desktop installed PWA gets the admin-style table views
+(ARCHITECTURE.md "Table views") at wider viewport; no additional PWA-specific
+behavior beyond standard manifest/SW install. Not the primary dogfood target
+(PRODUCT_SPEC §25: iPhone).
+
+## 6. Test list
+
+- Manifest validity: Playwright assertions on manifest fields (icons,
+  standalone, start_url) + a manual installability checklist (Lighthouse
+  removed its PWA category in v12, 2024 — do not cite it).
+- Offline cold start: Playwright — install SW, close context, new context with
+  `setOffline(true)`, navigate to `/today`, assert workout renders from
+  snapshot and a set can be logged to the queue.
+- SW revision bump on deploy: build artifact's precache manifest revision
+  changes when git SHA changes; stale SW does not serve an old shell after a
+  simulated redeploy (Playwright: register SW, deploy new build, reload,
+  assert new asset served).
+- `/~offline` fallback: Playwright `context.setOffline(true)`, navigate to an
+  uncached route, assert offline page renders (not a browser error page).
+  ARCHITECTURE.md's e2e offline testing (`context.setOffline`) is the
+  execution vehicle.
+- API responses NOT cached: assert `/api/*` requests are not served from the
+  SW cache when offline (they should fail/be handled by the app's Dexie
+  fallback, not by a stale SW-cached JSON body).
+- Timer correctness across simulated background: fake-timer test that jumps
+  `Date.now()` forward without firing intermediate ticks; assert recomputed
+  remaining time is correct (regression test against tick-counting).
+- Wake Lock feature-detection: logging flow completes identically with
+  `navigator.wakeLock` mocked absent.
+- A2HS screen: shown when `display-mode: standalone` is false on iOS,
+  suppressed when already installed.

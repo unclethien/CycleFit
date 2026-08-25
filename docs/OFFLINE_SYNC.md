@@ -1,0 +1,256 @@
+# CycleFit Offline Sync
+
+Implements PRODUCT_SPEC §14 (offline is MVP-critical — gym has no internet) and
+ARCHITECTURE.md's offline data-flow. Scope = active workout, not a DB replica
+(PRODUCT_SPEC §14). Stack choices verified in
+`plans/reports/researcher-260824-1805-pwa-offline.md` (cited inline as
+"[research]").
+
+## 1. Why hand-rolled queue, not TanStack persistence
+
+TanStack Query is READ-CACHE ONLY here. [research] confirms
+`persistQueryClient`/`resumePausedMutations` cannot carry CycleFit's durability
+requirement: mutation persistence serializes state, not closures, forcing
+`queryClient.setMutationDefaults(mutationKey, ...)` registration before
+`resumePausedMutations()` — brittle across app-version key renames, and after
+reload the mutating component is usually unmounted so a bare
+`resumePausedMutations()` throws "No mutationFn found". It's built for "a
+handful of retryable mutations on reload," not a multi-day offline queue with
+ordering + idempotency [research]. `experimental_createQueryPersister` is
+query-only and still `experimental_`-prefixed [research].
+
+Decision: Dexie-backed op queue owns all critical writes end-to-end (enqueue →
+persist → drain → confirm). TanStack Query owns reads/snapshot cache only and
+never gates on pending mutations for correctness.
+
+## 2. Dexie schema (`lib/offline/db.ts`)
+
+Dexie chosen over `idb` [research]: built-in `.version().stores()` migrations
+(the op-queue schema will evolve), indexed `.where().sortBy()` for FIFO drains,
+actively maintained (`dexie@4.4.5`, Aug 2026) vs idb's ~15-month-stale release
+[research]. ~25-30KB extra size is a rounding error next to the Next bundle
+[research].
+
+```ts
+class CycleFitDB extends Dexie {
+  pendingOps!: Table<PendingOp, string>;      // pk: opId
+  snapshot!: Table<SnapshotRow, string>;      // pk: key
+}
+db.version(1).stores({
+  pendingOps: '++seq, &opId, createdAt, status, sessionId',
+  snapshot: 'key',
+});
+```
+
+`++seq` (auto-increment PK) is the **drain sort key** — immune to device-clock
+jumps (an NTP correction mid-session could misorder uuidv7 timestamps). `opId`
+stays the unique idempotency identity sent to the server; it is never used for
+ordering.
+
+**pendingOps** (the durable write queue):
+- `opId` (uuidv7, string) — PK, also the idempotency key sent to the server.
+- `kind` — matches `client_operations.kind` enum in DATA_MODEL.md
+  (`start_session|complete_set|edit_set|add_set|remove_set|
+  substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
+- `sessionId` — groups ops for FIFO-per-session draining.
+- `payload` — JSON body for the Route Handler.
+- `createdAt` — ms epoch; also embedded in the uuidv7 opId itself.
+- `status` — `pending | sending | failed`.
+- `attempts`, `lastError`, `lastAttemptAt` — retry bookkeeping (in-memory
+  backoff state; not authoritative — the ledger row `client_operations` is).
+
+**snapshot** (minimal read cache for offline app-shell, NOT a DB replica):
+- `key = 'activeSession'` — current `workout_sessions` + nested
+  `exercise_logs`/`set_logs`, refreshed on every successful read while online.
+- `key = 'todayPlan'` — today's `workout_day` + `planned_exercises` (from
+  active cycle) **including per-planned-exercise previous performance**
+  (latest relevant sets, server-embedded into the payload) so prefill works
+  in an offline cold start.
+- `key = 'exerciseNames'` — `{id, name, modality}[]` for exercises referenced
+  by today's plan only (not the full library — keeps payload small).
+
+Snapshot is overwritten wholesale on refresh; it is never the source of truth
+and never merged with pending ops for display (UI reads pendingOps + snapshot
+together at render time, see §7).
+
+## 3. Client operation IDs
+
+`uuidv7()` from the `uuid` package (per [research]: `uuid@14+` exports
+`uuidv7()`; avoid `crypto.randomUUID()` — v4 only, no native v7 as of Aug
+2026). Time-sortable IDs give free FIFO ordering as a Dexie index and match
+`client_operations.operation_id` (client-generated UUIDv7 per DATA_MODEL.md).
+Generated once at the moment the user action fires, before any network call.
+
+## 4. Write-local-first ordering
+
+Every critical mutation (complete/edit/add/remove set, finish workout,
+substitute, flag pain, checkin, start/abandon session):
+
+1. Compute new local state + `opId = uuidv7()`.
+2. Write to Dexie `pendingOps` (status `pending`) — **await this before
+   returning control to the UI**.
+3. Update in-memory/UI state optimistically from the same payload (logger
+   reflects the change instantly).
+4. Fire sync engine drain attempt (non-blocking; UI already committed).
+
+Network is asked to persist AFTER disk. A crash/close between steps 2 and 4
+loses nothing — drain resumes on next app open (§5).
+
+## 5. Sync engine triggers
+
+- `window.addEventListener('online', drain)`
+- `document.addEventListener('visibilitychange', () => !document.hidden &&
+  drain())`
+- App open / route mount of `/today` and the logger.
+- Manual "Retry sync" tap (surfaced when status = Sync Failed).
+
+No Background Sync API — [research] confirms it remains unsupported on iOS
+Safari/WebKit as of Aug 2026, validating a reconnect/reopen-triggered design
+rather than a background-sync registration.
+
+`navigator.onLine`/online-offline events are flaky per [research] (esp. iOS
+Safari/WKWebView); triggers above are therefore redundant by design — the app
+never relies on a single connectivity signal.
+
+## 6. Drain algorithm
+
+FIFO **per session** (`pendingOps.where('sessionId').equals(id).sortBy('seq')`
+— auto-increment insert order, clock-jump-proof):
+
+```
+for op in pending ops (oldest first, per session):
+  if op.status == 'sending': skip (already in flight)
+  mark op.status = 'sending'
+  POST to op's Route Handler with { operationId: op.opId, ...op.payload }
+  on 2xx:
+    delete op from pendingOps
+    merge server-returned result into snapshot (if applicable)
+    continue to next op
+  on 401/403 (auth expired — NOT a permanent failure of the op):
+    keep op.status = 'pending'
+    STOP draining, set app state = reauth-required
+    UI prompts passkey re-login; drain resumes automatically after auth
+  on other 4xx (permanent — validation/conflict/not-found):
+    mark op.status = 'failed', store lastError
+    STOP draining this session's queue (later ops may depend on this one's
+    entity state; do not skip ahead and risk out-of-order writes)
+  on network error or 5xx:
+    mark op.status = 'pending' (retry-eligible), store lastError, attempts++
+    STOP draining (backoff before next trigger fires again)
+```
+
+Stopping the queue on first failure (rather than skipping) preserves
+per-session ordering guarantees — a later `edit_set` op can depend on an
+earlier `complete_set` having applied. A truly independent op kind could
+special-case around this later, but MVP treats all failures as
+queue-blocking for safety per PRODUCT_SPEC's "never silently modified"
+history rule.
+
+Backoff: exponential per session (1s, 2s, 4s... capped ~30s) tracked in
+memory only, reset on any trigger event (§5) or explicit retry tap.
+
+## 7. Idempotent Route Handler contract
+
+Every mutation Route Handler (`POST /api/sessions/[id]/sets`, etc.):
+
+```ts
+const existing = await db.insert(clientOperations)
+  .values({ operationId, userId, kind, entityId, payloadHash })
+  .onConflictDoNothing({ target: clientOperations.operationId })
+  .returning();
+if (existing.length === 0) {
+  const prior = await db.query.clientOperations.findFirst({
+    where: eq(clientOperations.operationId, operationId),
+  });
+  return Response.json(prior.result); // replay-safe: same response, no re-apply
+}
+// apply the mutation, then:
+await db.update(clientOperations)
+  .set({ appliedAt: new Date(), result })
+  .where(eq(clientOperations.operationId, operationId));
+return Response.json(result);
+```
+
+Matches `client_operations` table shape in DATA_MODEL.md §"offline sync &
+idempotency". `payload_hash` lets a future audit path detect a reused opId
+with a different payload (not enforced as a hard block in MVP — logged for
+now).
+
+### Why Route Handlers, not Server Actions
+
+[research]/ARCHITECTURE.md: Next.js Server Action IDs are per-build. A queued
+op created before a redeploy would reference an action ID that no longer
+exists after the deploy, breaking replay. Route Handlers are stable URLs —
+safe to retry across any number of deploys between enqueue and drain.
+
+## 8. Sync status state machine
+
+Per-session (surfaced in the logger header) and aggregate (Today badge):
+
+```
+Saved        -- no pending ops for this entity, last write confirmed by server
+Saving       -- op in flight (status='sending')
+Offline      -- navigator.onLine=false (or last drain attempt network-failed)
+               and pendingOps non-empty
+Pending Sync -- pendingOps non-empty, online, waiting for next drain trigger
+Sync Failed  -- an op has status='failed' (4xx) — needs user attention/retry
+```
+
+Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today screen shows
+an unsynced-count badge = `pendingOps.count()` across all sessions. Logger
+shows per-set/per-op status inline where the interaction happened.
+
+## 9. Queue survival
+
+Dexie/IndexedDB persists across refresh, PWA close/reopen, and device
+reboot — this is standard IndexedDB durability, not a custom mechanism.
+`navigator.storage.persist()` requested on install to reduce eviction risk
+(see PWA.md for iOS storage caveats); queue design does not depend on it
+succeeding.
+
+## 10. 90-day ledger sweep
+
+`client_operations` rows swept after 90 days (DATA_MODEL.md). This is a
+server-side ledger cleanup, independent of the client Dexie queue (which is
+normally empty within minutes/hours of reconnect). A scheduled job/script
+(not yet named — implementation detail) deletes rows older than 90 days;
+never sweep before confirming no session references them for audit/history
+display purposes beyond that window.
+
+## 11. Failure modes
+
+| Scenario | Behavior |
+|---|---|
+| Duplicate tap (double-submit same action) | Two distinct `opId`s if the client debounces incorrectly — mitigated by disabling the control immediately after enqueue (step 2, §4) before the async Dexie write even resolves for a second tap. If a genuine duplicate opId reaches the server, `ON CONFLICT DO NOTHING` returns the stored result — no double-apply. |
+| Redeploy mid-queue | Route Handlers are stable URLs (§7) — queued ops drain normally post-deploy. DB migrations between enqueue and drain must stay additive (DATA_MODEL.md migration policy) so old payload shapes still validate. |
+| Partial drain (network drops mid-session) | Completed ops already removed from `pendingOps`; remaining ops stay queued with `status='pending'`; next trigger resumes from the first unsent op — FIFO order preserved. |
+| Clock skew (client clock wrong) | uuidv7 timestamp portion may misorder relative to server wall-clock, but ordering only matters relative to other ops from the SAME device/queue (monotonic device clock during a session is enough); server does not use client timestamp for authorization or business logic — `completed_at`/`started_at` compared only in relative terms within a session. Server records its own `applied_at`. |
+| App closed before any drain ever runs | Queue persists (§9); drains on next open via app-open trigger. |
+| Op fails permanently (4xx) | Session queue halts (§6); status = Sync Failed; user sees retry action; manual retry re-attempts the same op (never regenerates a new opId for the same logical action). |
+| Auth expired mid-queue (401/403) | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts passkey login; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare. |
+| Genuinely unresolvable op (e.g. conflict that retry can never fix) | Escape hatch: per-op **Discard** action (op removed from queue; its payload is shown to the user and copyable/exportable first — nothing silently lost) and **Abandon session locally** (discards the session's remaining queue the same way). Ops behind the discarded one then drain normally. |
+
+## 12. Test list
+
+- Dexie schema: version migration from v1→v2 preserves existing pendingOps.
+- Enqueue-before-network: mutation resolves locally even with fetch mocked to
+  hang forever.
+- Drain FIFO ordering: ops inserted out of Promise-resolution order still
+  drain in `seq` insert order; simulated backwards clock jump does not reorder.
+- 401 handling: expired session → ops remain `pending`, reauth prompt state
+  set, drain resumes after simulated re-login, no op marked `failed`.
+- Discard escape hatch: discarding a failed op surfaces its payload, removes
+  it, and unblocks draining of subsequent ops.
+- Drain stop-on-4xx: subsequent queued ops for the same session are not sent
+  after a 4xx.
+- Drain retry-on-5xx/network error: op remains `pending`, attempts increments,
+  next trigger resends the same op.
+- Idempotency: two Route Handler calls with the same `operationId` return the
+  identical `result` and do not double-write `set_logs`/`workout_sessions`.
+- Duplicate-tap: rapid double-invocation of the same UI action produces one
+  applied mutation server-side.
+- Status derivation: unit tests over the Saved/Saving/Offline/Pending
+  Sync/Sync Failed transition table for representative queue states.
+- Reload survival: queue populated, simulate reload (new Dexie connection in
+  test), queue still present and drains.
+- Ledger sweep: rows older than 90 days removed; newer rows untouched.

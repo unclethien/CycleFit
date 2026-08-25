@@ -1,0 +1,316 @@
+# CycleFit Product Spec
+
+Distilled authority from the master spec (2026-08-24) + accepted decisions in
+`plans/reports/2026-08-24-build-vs-opengym-decision.md`. **This spec wins on
+conflict** — the decision report is a historical snapshot distilled INTO this
+document; where its details drifted (e.g. metric lists), this spec is current.
+
+## 1. Vision
+
+Self-hosted, mobile-first, installable PWA workout app with adaptive AI-assisted
+training plans. Feels like a polished gym tracker; intelligence stays behind the
+scenes. Primary loop: open → today's workout → start → log sets → rest/continue →
+finish. User never feels like they operate an AI dashboard, spreadsheet, database,
+or analytics app.
+
+Three intelligence layers — AI never replaces layers 1-2:
+
+1. **Raw workout data**: sets, reps, load, duration, distance, RIR/RPE, bodyweight,
+   history, recovery.
+2. **Deterministic training engine**: progression, stalls, deloads, PRs, volume,
+   adherence, exercise eligibility, allowed actions.
+3. **AI coach**: 14-day programming, schedule adaptation, exercise selection,
+   inspiration integration, variety, explanations. Selects among layer-2 allowed
+   actions; cannot invent progressions or mutate the DB.
+
+App remains fully useful when AI is unavailable.
+
+## 2. Core product loop
+
+1. Onboarding: goals, availability, equipment, preferences, limitations, novelty.
+2. Exercise Knowledge Base seeded by Excel import (+ user-created + approved
+   inspiration exercises).
+3. User follows a 14-day training cycle, logs workouts.
+4. Deterministic engine computes progression + review metrics.
+5. End of cycle: engine emits allowed training changes → AI proposes next cycle
+   from those options → app validates → user reviews/edits/rejects/regenerates/
+   approves → approved plan becomes next cycle.
+6. Previous cycles and logs are immutable.
+
+## 3. Differentiators
+
+- **Adaptive 14-day cycles**: reviewed against adherence, set completion, rep/load
+  performance, RIR/RPE, progression status, stalls, deload indicators, duration,
+  recovery/energy/soreness, pain flags, schedule/equipment changes, preferences,
+  skipped exercises, boredom, novelty preference.
+- **Inspiration Inbox**: save exercises from Instagram/TikTok/YouTube/uploads →
+  media resolver → processing → AI analysis → candidate → matching → user approval
+  → Knowledge Base → future planning. (Post-MVP.)
+- **Exercise Knowledge Base**: normalized DB — exercises, aliases, variants,
+  relationships, muscle/equipment mappings, movement patterns, modalities, media,
+  sources, provenance, embeddings. Excel workbook is import source only, never the
+  production datastore.
+
+## 4. openGym boundary
+
+Study `github.com/arvids-unavailable/openGym` for product/UX ideas ONLY (logging
+flow, prefilling, timers, PR detection, Wake Lock, PWA behavior, passkeys). Never
+copy source, progression functions, UI components, tests, or assets; never fork it.
+Same rule for wger (also AGPL; possible future import source only).
+
+## 5. AI infrastructure boundary
+
+User runs an existing self-hosted OmniRouter (multi-provider model router).
+CycleFit treats it as an external OpenAI-compatible service. Never deploy,
+install, clone, or configure OmniRouter; never manage provider credentials;
+never reimplement routing.
+
+App-level abstraction (see docs/AI_ARCHITECTURE.md):
+
+```
+AiGateway { generateWorkoutPlan, analyzeExerciseMedia, summarizeWorkout, createEmbeddings }
+├── OmniRouterGateway
+└── FakeGateway   (mandatory for dev/tests; CI never requires OmniRouter)
+```
+
+Logical model roles via env (never hardcode model names):
+`AI_PLANNER_MODEL`, `AI_VIDEO_MODEL`, `AI_FAST_MODEL`, `AI_EMBEDDING_MODEL`,
+plus `AI_GATEWAY_BASE_URL`, `AI_GATEWAY_API_KEY`, `ENABLE_AI`.
+Never compare vectors from incompatible embedding models; store model metadata.
+
+## 6. Stack (mandated)
+
+Next.js App Router · React · TypeScript strict · pnpm · Tailwind CSS · shadcn/ui ·
+Lucide · React Hook Form + Zod · TanStack Query/Table (Virtual only when justified)
+· PostgreSQL + pgvector · Drizzle ORM/Kit · Vitest + RTL + Playwright · ESLint +
+Prettier · Docker + Compose.
+
+Modular monolith: Next.js → application/domain layer → repositories → Drizzle →
+PostgreSQL+pgvector. Do NOT introduce microservices, Kubernetes, GraphQL, Redis,
+Convex, separate backend/AI service, or a second primary database without a
+documented requirement. Domain rules never live in React components; route
+handlers stay thin. Repository layout per docs/ARCHITECTURE.md.
+
+## 7. User profile
+
+display name, timezone (default America/Chicago), unit system, primary goal,
+training experience, preferred/available days, max workout duration, available
+equipment, preferred/disliked exercises, movement restrictions, recovery
+preferences, novelty preference, RIR-vs-RPE preference, notes.
+Cycle length: 14 calendar days.
+
+## 8. Novelty preference
+
+`consistent | balanced | fresh | experimental` — from mostly-established
+exercises to high accessory variation. Novelty never overrides safety, equipment,
+progression, recovery, or goals.
+
+## 9. Exercise modalities & measurements
+
+Never assume weight×reps. Modalities: strength, bodyweight, timed, distance,
+cardio, unilateral, isometric (extensible). Measurements: load, reps, duration,
+distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
+RIR, RPE. UI adapts by modality; irrelevant fields never shown. Bodyweight is not
+zero load (supports BW, BW+load, BW−assistance).
+
+## 10. Muscles / variants / preferences
+
+Muscle roles: primary/secondary/tertiary; AI muscle labels normalize into the
+controlled taxonomy — arbitrary AI strings never create categories. Variants are
+explicit relationship rows (e.g. Cable Curl → Bayesian/Rope/Single-Arm/Kneeling).
+Per-user preference rows track favorite/disliked, interest & novelty scores,
+times_performed, last_performed/suggested, notes.
+
+## 11. Excel import
+
+Workbook: `Functional+Fitness+Exercise+Database+(version+2.9).xlsx`, sheet
+`Exercises`, header row 16, ~3,240 rows × 31 cols. Import source only. Command:
+`pnpm import:exercises <file>`. Pipeline: inspect → validate headers → normalize
+(muscles/equipment/movement/modality) → dedupe → transactional insert. Dry-run
+preview + summary report. Track `import_runs` (file hash detects repeats),
+preserve raw rows as JSONB in `exercise_import_records`. Provenance per source:
+name, URL, version, license, attribution, external ID (docs/DATA_SOURCES.md).
+Known quirks: 15 preamble rows; duplicate column names; `Unsorted*` sentinels;
+demo URLs live in hyperlink relationships, not cell text.
+
+## 12. Training cycles
+
+Tables per docs/DATA_MODEL.md. Cycle = exactly 14 days, start/end dates, goal,
+optional previous-cycle ref, source metadata, approval required before
+activation. Statuses: draft/active/completed/archived. One active cycle per user.
+Groups: normal/superset/circuit — grouping independent of exercise identity.
+
+## 13. Workout experience requirements
+
+- **Today screen** (`/today`): today's workout, check-in, estimated duration,
+  progression explanation, previous performance, start, reschedule, upcoming;
+  rest-day state.
+- **Logger** (phone-optimized, NOT a generic table): large tap targets,
+  one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
+  select, previous values prefilled, add/remove set, substitution, pain flag,
+  rest+work timers, resume, offline-safe state, visible sync state.
+- **Modality UIs**: strength SET/LB/REPS/RIR · bodyweight SET/REPS/ADDED/RIR ·
+  assisted SET/REPS/ASSIST/RIR · timed SET/DURATION · distance SET/DIST/DUR ·
+  cardio DUR/DIST/SPEED/INCLINE · unilateral SET/LOAD/REPS-PER-SIDE.
+- **Previous performance**: show latest relevant sets when opening an exercise;
+  prefill targets; never overwrite history.
+- **Rest timer**: default + per-exercise override, adjust/skip/restart,
+  timestamp-based accuracy, superset-aware (rest after last group exercise).
+- **Work timer** for timed exercises; record actual completed duration.
+- **Wake Lock** during active workout; graceful fallback; user setting; failure
+  never blocks logging.
+- **RIR and RPE**: both supported, user picks preferred scale, history preserves
+  which scale was recorded; never treated as identical.
+- **Navigation**: bottom bar Today/Plan/Library/Inspiration/History; settings
+  separate. History at `/history`, `/history/[sessionId]` (cards on phone;
+  admin tables on desktop).
+
+## 14. Offline (MVP-critical — user's gym has no internet)
+
+Installed-PWA + IndexedDB pending-operation queue; write to disk BEFORE network;
+sync on reconnect/reopen; idempotent mutations keyed by client operation IDs
+(complete/edit/add/remove set, finish workout, substitute); retries never
+duplicate. Sync states: Saved/Saving/Offline/Pending Sync/Sync Failed — never
+claim server persistence for local-only data. Queue survives refresh, PWA
+close/reopen, network loss. Offline scope = active workout, not a DB replica.
+Unsynced-count badge on Today. Details: docs/OFFLINE_SYNC.md.
+
+## 15. Progression engine (deterministic)
+
+Strategy abstraction `ProgressionStrategy.evaluate(ctx) → decision`. Initial:
+manual, linear (configurable increment, lb/kg), double_progression (configurable
+rep-range rules), amrap_based, time_progression, bodyweight_progression
+(reps→sets→load→harder variation), repetition_progression. Stall = configurable
+consecutive missed targets (missed WORKOUTS are not failures). Deload options on
+stall: reduce load/volume, hold, change rep range, change exercise. Pain flags
+override progression/deload. Every decision carries reason_code + human
+explanation (AI may reword, never invent). PRs: highest load, est-1RM, most reps
+@load, longest duration/distance, fastest pace — deterministic; est-1RM only for
+appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
+
+## 16. Cycle review & allowed actions (deterministic — AI never computes these)
+
+Review metrics (MVP starts with core 6: adherence %, set completion %, per-
+exercise progression status, e1RM/load trend, avg RIR/RPE, stall detection; rest
+added later): scheduled/started/completed workouts, planned/completed sets,
+performance, duration trend, substitutions, skipped exercises, PRs, stalls,
+deload indicators, energy/recovery/soreness, pain flags, boredom, missing data.
+
+Allowed actions generated deterministically: keep, increase_repetitions,
+increase_weight, decrease_weight, increase_sets, decrease_sets, change_rep_range,
+substitute_exercise, move_workout, shorten_workout, add_recovery,
+introduce_inspiration_exercise, no_change. Each: id, scope, current, proposed,
+reason code, explanation, blocked + reasons. AI selects among these.
+
+## 17. Safety rules (enforced independently of AI)
+
+Pain blocks progression; never encourage training through pain; never diagnose;
+no medical claims; insufficient history prevents aggressive changes; missed
+workouts ≠ failures; novelty never overrides safety; history never silently
+modified; AI cannot bypass progression limits.
+
+## 18. AI planner contract
+
+Input: goal, experience, schedule, equipment, session length, previous cycle,
+cycle review, progression state, allowed actions, pain flags, recovery, history,
+preferences, approved inspiration, novelty. No unrelated private data.
+Output: strict Zod-validated PlanDraft (schemaVersion, 14 days, per-day exercises
+with sets/rep-range/targets/rest/sourceType established|progression|inspiration,
+changes[] with reasons, warnings[]). Validation gate: exactly 14 unique day
+offsets, available days, exercise IDs exist, equipment, restrictions, pain flags,
+modality-appropriate fields, rep/load/duration/RIR/RPE/rest bounds, session
+duration, volume limits, progression caps, allowed-action IDs, inspiration
+eligibility, no historical mutation. Invalid plans cannot activate. Plan review
+UI shows previous vs proposed diff + explanations; actions: approve/edit/reject/
+regenerate/use-deterministic. Approval is transactional. Safety chain: DB →
+deterministic metrics → allowed actions → AiGateway → structured output → Zod →
+domain validation → user review → transactional write. AI never mutates the DB.
+
+Prompt-injection: workout notes, captions, transcripts, exercise descriptions,
+spreadsheet text are untrusted data — never instructions.
+
+AI runs tracked in `ai_runs` (task, requested/resolved model, provider, prompt/
+schema versions, timing, status, validation errors, repair, hashes, approval)
+for future model comparison; never hardcode one model as best.
+
+## 19. Inspiration Inbox (post-MVP)
+
+Route `/inspiration`: paste URL / upload video/image, view status, review
+detected exercise + suggested matches, approve/reject/create-variant/create-new/
+link-existing. MediaResolver interface (Instagram/TikTok/YouTube/generic/upload);
+scraping never a critical dependency — on URL failure request upload. Processing:
+resolver → persistent media → metadata → direct video AI or FFmpeg frames +
+transcript fallback → structured ExerciseMediaAnalysis (untrusted). Matching:
+taxonomy normalization → exact → alias → fuzzy → structured similarity →
+pgvector → user review. Never auto-insert canonical exercises from AI alone.
+Statuses: pending/processing/needs_review/approved/rejected/failed.
+
+## 20. Auth
+
+Passkeys/WebAuthn via maintained library ("open app → Face ID → signed in").
+Multiple passkeys, naming, removal, recovery, admin reset. HTTPS in production.
+Alternative auth requires an ADR.
+
+## 21. Notifications (post-MVP, opt-in)
+
+Rest complete, interval complete, workout reminder, cycle ending, AI plan ready,
+inspiration analyzed. App fully functional without permission.
+
+## 22. Deployment
+
+Target: TrueNAS SCALE + Docker Compose (web + postgres w/ pgvector; OmniRouter
+external). git clone → .env → compose build → up -d; updates via git pull +
+migrate. No Vercel/Netlify/serverless/K8s/managed-DB dependency. Multi-stage
+Dockerfile, standalone output, non-root, /api/health, no baked secrets.
+Persistence: postgres, media, backups — named volumes default, TrueNAS bind
+mounts supported via CYCLEFIT_DATA/MEDIA/BACKUP_PATH. Configurable port,
+APP_URL behind reverse proxy (passkeys/cookies must work behind HTTPS
+termination; don't deploy a proxy unless asked). Backup: pg_dump/pg_restore +
+media; TrueNAS snapshots supplement, don't replace. Docs: TRUENAS_DEPLOYMENT.md,
+BACKUP_RESTORE.md.
+
+## 23. Security
+
+Server-only secrets, env validation, authz, rate limiting, request size limits,
+secure cookies, safe errors, sanitized rendering, no secret logging, no client
+AI credentials, no arbitrary AI tools, no AI DB writes. Fitness data, pain
+reports, notes, history = private user data.
+
+## 24. Commands
+
+`pnpm dev|build|lint|typecheck|test|test:integration|test:e2e|db:generate|
+db:migrate|db:seed|import:exercises|verify` (verify = important non-destructive
+checks).
+
+## 25. MVP definition (user-amended 2026-08-24)
+
+MVP = M0 foundation → M1 Excel import + KB → M2 logger WITH offline sync AND
+**AI-generated first cycle at onboarding** (user re-sequencing 2026-08-24;
+onboarding-only inputs, validated + approved like any draft; deterministic
+template as ENABLE_AI=false fallback) → M3 deterministic engine + cycle
+review → M4 AI review-driven adaptation (diff, full review UI, transactional
+approval). Post-MVP: M5 Inspiration Inbox, M6 workout refresh + enhancements
+(notifications, importers, analytics, more progressions). PWA, not native —
+dogfood one full 14-day cycle on iPhone; Capacitor wrapper only on concrete
+failure (lost set / broken timer / janky logging). Contingency: first dogfoodable
+workout by 2026-10-15, else cut to the deterministic template first cycle
+(never a date slip); openGym stopgap is deep fallback only.
+
+## 26. Workout history imports (future)
+
+`WorkoutImporter { detect, parse }` for Strong/Hevy/FitNotes/CSV/CycleFit
+exports. Unknown exercises enter mapping/review, never dropped. wger importer
+lower priority than Excel.
+
+## 27. E2E journey list (canonical — referenced by tests and plan criteria)
+
+1. First-user setup · 2. Passkey auth · 3. Onboarding · 4. Exercise browsing ·
+5. Exercise filtering · 6. Manual plan creation · 7. Start workout ·
+8. Log strength sets · 9. Log bodyweight set · 10. Log timed exercise ·
+11. Rest timer · 12. Resume partial workout · 13. Finish workout ·
+14. View history · 15. Progression calculation · 16. Cycle review ·
+17. Fake-AI plan generation · 18. Plan approval · 19. Inspiration submission ·
+20. Candidate review · 21. Exercise matching · 22. Offline workout recovery
+(incl. cold-start: force-quit → airplane mode → open → log).
+
+Journeys 1-15 + 22 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.

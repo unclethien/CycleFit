@@ -1,0 +1,139 @@
+# CycleFit Architecture
+
+## Shape
+
+Next.js App Router **modular monolith**, one deployable, one primary database.
+
+```
+Browser (installed PWA, offline-capable)
+  │  Server Components (reads) · Route Handlers (mutations/API) · TanStack Query (interactive state)
+  ▼
+src/app            thin routes — no domain logic
+src/features/*     feature UI + hooks (client)
+src/domain/*       PURE functions: progression, metrics, planning validation — no IO, no React
+src/server/*       services, repositories, auth, ai gateway, media, imports — server-only
+  ▼
+Drizzle ORM → PostgreSQL + pgvector
+External: OmniRouter (existing service; AI calls only, via AiGateway)
+```
+
+Forbidden without a documented decision: microservices, K8s, GraphQL, Redis,
+Convex, separate backend/AI service, second primary DB.
+
+## Repository structure
+
+```
+src/
+  app/                    # routes, layouts, route handlers (thin)
+  components/             # shared UI (shadcn/ui based)
+  features/
+    onboarding/ today/ exercises/ inspiration/ cycles/
+    workouts/ history/ reviews/ settings/
+  domain/                 # pure, unit-tested, framework-free
+    planning/ progression/ metrics/ exercises/ workouts/ validation/
+  server/                 # server-only (import "server-only")
+    auth/ db/ repositories/ services/
+    ai/ (gateway/ prompts/ schemas/ validation/)
+    media/ (resolvers/ processing/)
+    imports/ (exercise-database/ workout-history/)
+  lib/
+    query/                # TanStack Query client, key factories
+    table/                # TanStack Table server-op helpers
+    offline/              # Dexie db, op queue, sync engine, uuidv7
+drizzle/                  # generated SQL migrations
+docs/  scripts/  tests/  e2e/
+```
+
+Rules: domain rules never in React components; route handlers stay thin
+(parse → authz → service → response); DB code server-only; `unknown` + Zod at
+every untrusted boundary (AI output, imports, request bodies, media metadata).
+
+## Data-flow patterns
+
+**Reads (default — Server Components):** page → application service →
+repository → Drizzle. Used for Today initial load, cycle summaries, profile,
+settings, exercise detail, history pages.
+
+**Interactive state (TanStack Query):** active workout, workout mutations,
+exercise search, filtering, inspiration processing status, plan-draft
+interaction, AI status, background refetch. React → TanStack Query → Route
+Handler → service → repository. DB is authoritative; cache never source of
+truth; query keys include ALL state affecting results (key factories in
+`lib/query/keys.ts`); optimistic updates only where rollback is safe; errors
+visible + retryable; workout data never silently lost.
+
+**Mutations (Route Handlers, not Server Actions):** every workout mutation is a
+POST Route Handler accepting a client-generated UUIDv7 `operationId`.
+Idempotency via `client_operations` ledger (insert-on-conflict-return-stored).
+Route Handlers chosen because Server Action IDs are per-build — queued offline
+operations must replay safely across redeploys.
+
+**Offline (see OFFLINE_SYNC.md):** Dexie (IndexedDB) pending-op queue; write
+local first, then network; sync engine drains queue on reconnect/reopen/
+visibilitychange. Service worker (Serwist) provides app shell + offline route.
+
+**AI (see AI_ARCHITECTURE.md):** DB → deterministic metrics → allowed actions →
+AiGateway → structured output → Zod → domain validation → user review →
+transactional write. AI never touches Drizzle.
+
+## Table views
+
+TanStack Table for data-heavy admin surfaces only: exercise library, import
+preview/errors, candidate matching, AI run history, desktop history. Server-side
+pagination/sort/filter/search (manual modes) — never load thousands of rows to
+filter client-side. NEVER generic tables for: logger, Today, plan review,
+calendar, onboarding (custom-designed gym UX).
+
+## Forms
+
+React Hook Form + Zod: onboarding, settings, exercise editing, profile, manual
+planning, inspiration metadata. No second form library.
+
+## Auth
+
+Passkeys (WebAuthn) via @simplewebauthn server+browser; opaque session token in
+httpOnly secure cookie, hash in `sessions` table. Session lifetime 60-90 days
+(single user, own hardware) — long enough that an offline queue rarely meets an
+expired session (OFFLINE_SYNC reauth-required handling covers when it does).
+Break-glass recovery for a lost passkey (documented SQL bootstrap path) ships
+with Phase 1 even while the admin-reset UI stays post-MVP. Registration is
+invite-only after the first user (admin-generated invite links,
+`user_invites`). **Deployment is public-domain** (validation decision
+2026-08-24, e.g. behind Cloudflare Tunnel): rate limiting and request-size
+limits are IN MVP (Phase 1) — auth + mutation endpoints rate-limited
+(in-process limiter, no Redis), body-size caps on all Route Handlers;
+PASSKEY_RP_ID = the public domain. Multiple credentials per user,
+naming, removal, recovery + admin reset path. RP ID/origin from env — must work
+behind HTTPS reverse proxy (APP_URL/PASSKEY_ORIGIN). First-user bootstrap flow.
+
+## Media
+
+Files under MEDIA_STORAGE_PATH volume; DB stores paths/metadata only. FFmpeg in
+web image for M5 frame extraction (fallback pipeline).
+
+## Env & config
+
+Zod-validated env module (`src/server/env.ts`), fail-fast at boot. Server-only
+secrets; `ENABLE_AI=false` switches AiGateway to FakeGateway/disables AI UI.
+Logical model roles: AI_PLANNER_MODEL / AI_VIDEO_MODEL / AI_FAST_MODEL /
+AI_EMBEDDING_MODEL — resolution happens in OmniRouter, not app code.
+
+## Deployment
+
+Docker Compose: `web` (multi-stage, Next standalone output, non-root,
+/api/health) + `postgres` (pgvector image, internal-only, healthcheck,
+named-volume or TrueNAS bind mount). `restart: unless-stopped`. Migrations run
+explicitly (`docker compose run --rm web pnpm db:migrate`), not on boot.
+Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
+
+## Testing strategy
+
+- domain/: Vitest pure-function tests (progression, metrics, validation,
+  cycle/timezone/unit math) — bulk of coverage.
+- server/: integration tests against real Postgres (docker) — repositories,
+  idempotency ledger, import pipeline, transactional approval.
+- features/: RTL + TanStack Query behavior (optimistic/rollback/retry/offline).
+- e2e/: Playwright, journey list = PRODUCT_SPEC.md §27; offline via
+  context.setOffline (incl. cold-start scenario).
+- AI: FakeGateway everywhere; CI never calls OmniRouter.
+`pnpm verify` = lint + typecheck + unit + build.

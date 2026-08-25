@@ -1,0 +1,222 @@
+# AI Architecture
+
+AI is layer 3 of 3 (PRODUCT_SPEC §1). It selects among deterministic
+allowed-actions (DATA_MODEL `allowed_actions`); it never computes progression,
+metrics, or writes to the DB. Lives under `src/server/ai/` (ARCHITECTURE
+repository layout: `gateway/ prompts/ schemas/ validation/`).
+
+## OmniRouter boundary
+
+User already self-hosts OmniRouter, a multi-provider OpenAI-compatible model
+router. CycleFit treats it as an external service reached over HTTP:
+
+- Never deploy, install, clone, bundle, or configure OmniRouter.
+- Never manage provider credentials (OpenAI/Anthropic/etc keys) — those live in
+  OmniRouter's own config, outside this repo.
+- Never reimplement request routing, provider fallback, or rate-limit logic
+  that OmniRouter already does.
+- App holds exactly one secret for this boundary: `AI_GATEWAY_API_KEY`
+  (server-only, `src/server/env.ts`), sent to `AI_GATEWAY_BASE_URL`.
+
+If OmniRouter is down, the app degrades to `FakeGateway`-equivalent behavior
+per-call (timeout → structured error → deterministic fallback), never a hard
+crash (PRODUCT_SPEC §1 "app remains fully useful when AI is unavailable").
+
+## AiGateway interface
+
+```ts
+interface AiGateway {
+  generateWorkoutPlan(input: PlanGenerationInput): Promise<AiResult<PlanDraftPayload>>;
+  analyzeExerciseMedia(input: MediaAnalysisInput): Promise<AiResult<ExerciseMediaAnalysis>>;
+  summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>>;
+  createEmbeddings(input: EmbeddingInput): Promise<AiResult<EmbeddingResult>>;
+}
+
+type AiResult<T> = {
+  data: T;
+  runId: string;          // ai_runs.id, always recorded, success or failure
+  resolvedModel: string | null;
+  repaired: boolean;
+};
+```
+
+Two implementations, selected once at boot by `ENABLE_AI`:
+
+```
+AiGateway
+├── OmniRouterGateway   // real HTTP calls to AI_GATEWAY_BASE_URL
+└── FakeGateway         // deterministic, no network — dev + all tests
+```
+
+Callers (application services, never React components or route handlers
+directly) depend on the `AiGateway` interface only — swap is a DI binding, not
+a conditional scattered through call sites.
+
+## Logical model roles
+
+Env vars name a **role**, never a provider's model string:
+
+| Env var | Role | Used by |
+|---|---|---|
+| `AI_PLANNER_MODEL` | planner | `generateWorkoutPlan` |
+| `AI_VIDEO_MODEL` | video | `analyzeExerciseMedia` |
+| `AI_FAST_MODEL` | fast | `summarizeWorkout`, categorization, text cleanup |
+| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings` |
+
+`OmniRouterGateway` sends the role's configured value as the `model` field of
+the OpenAI-compatible request; OmniRouter resolves it to an actual
+provider/model (ARCHITECTURE "resolution happens in OmniRouter, not app
+code"). App code never branches on a hardcoded model name — swapping a
+provider model is an env change, zero deploys of app logic.
+
+### Per-role responsibilities
+
+**planner** (`AI_PLANNER_MODEL`) — given cycle review + allowed_actions
+(DATA_MODEL `cycle_reviews`, `allowed_actions`), produce a 14-day `PlanDraft`:
+selects among the allowed-action set per exercise/day, never invents an action
+outside it; writes human explanations (may reword deterministic
+`progression_decisions.explanation`, never invents a numeric change it wasn't
+given). Contract detail: `docs/PRODUCT_SPEC.md` §18.
+
+**video** (`AI_VIDEO_MODEL`) — exercise detection/segmentation from inspiration
+media: identify exercise(s) performed, approximate rep pattern, segment
+boundaries when a clip covers multiple exercises. Detail: `docs/
+INSPIRATION_PIPELINE.md`.
+
+**fast** (`AI_FAST_MODEL`) — cheap/low-latency tasks: workout summaries,
+category/tag cleanup, muscle-label normalization suggestions (still
+constrained to the controlled taxonomy per DATA_MODEL §10), rewording
+deterministic explanations for tone.
+
+**embedding** (`AI_EMBEDDING_MODEL`) — vectors for similarity/search/dedupe/
+matching (exercise KB semantic search, inspiration candidate matching against
+`exercise_embeddings`). Rules (DATA_MODEL `exercise_embeddings`, PRODUCT_SPEC
+§5):
+- never compare vectors produced by different embedding models;
+- every stored vector carries `embedding_model` + `embedding_dimensions`
+  metadata; queries always filter `WHERE embedding_model = $1`;
+- changing `AI_EMBEDDING_MODEL` does not retroactively invalidate old rows —
+  old rows stay queryable under their own model value, but a full
+  regeneration pass is required before an old and new model's rows are
+  comparable in the same result set. Regeneration is a maintenance job, not
+  triggered automatically by an env change.
+
+## Structured-output strategy
+
+All four operations request strict JSON matching a schema, then validate
+before any caller sees the result:
+
+```
+1. Build request: system/user messages + JSON schema (or response_format)
+   describing the exact expected shape.
+2. Call OmniRouterGateway → raw JSON string.
+3. JSON.parse → Zod .safeParse against the domain schema (src/server/ai/schemas/).
+   Success → return.
+4. Failure → ONE repair attempt: re-prompt the same model with the original
+   output + the Zod error list, ask for a corrected JSON object only.
+   Re-parse + re-validate.
+5. Still failing → deterministic fallback (never a broken/partial AI result
+   surfaces to the user):
+   - generateWorkoutPlan → deterministic-engine-only draft (allowed_actions
+     applied via fixed precedence, no AI wording) + plan_drafts.status = "invalid"
+     path is NOT used here — this is a valid deterministic draft, distinct from
+     a Zod-rejected AI draft, which does become status "invalid" for review.
+   - analyzeExerciseMedia → inspiration status "needs_review" with no
+     candidate, human note "AI analysis failed, review manually".
+   - summarizeWorkout → omit AI summary, show raw stats only.
+   - createEmbeddings → skip write, log failure, entity remains
+     unembedded (excluded from vector search, still browsable/searchable by
+     text/taxonomy).
+```
+
+Every attempt — success, repair, or fallback — is one `ai_runs` row
+(`repair_attempted`, `validation_error_count`, `status`).
+
+## ai_runs tracking
+
+Schema: DATA_MODEL `ai_runs`. Written by every `AiGateway` call, pass or fail:
+`task`, `requested_model` (the logical role value sent), `resolved_model`
+(what OmniRouter reports back, if it does), `provider`, `prompt_version`,
+`schema_version`, timing, `status`, `validation_error_count`,
+`repair_attempted`, `input_hash`/`output_hash` (dedupe + FakeGateway fixture
+keys, see below), `user_approved`, `cost_metadata`.
+
+Not built in MVP but the schema anticipates future model-evaluation queries
+without a migration:
+- schema success rate per (task, requested_model);
+- user approval rate per model (`plan_drafts.status = 'approved'` joined via
+  `ai_run_id`);
+- edit count before approval (diff size between draft and approved cycle);
+- latency (`latency_ms`) and cost (`cost_metadata`) per model/task.
+
+No model is ever hardcoded as "best" — role env vars are the only place a
+model choice lives, and `ai_runs` exists so a human can compare roles/models
+later using real data, not guesses.
+
+## ENABLE_AI=false behavior
+
+- `AiGateway` binding resolves to `FakeGateway` for every role, unconditionally.
+- AI-only UI (plan-review AI diff/explanations, inspiration analysis status,
+  "regenerate with AI") is hidden; deterministic equivalents remain: manual
+  cycle creation, deterministic-engine-proposed draft (see fallback above),
+  manual exercise entry for inspiration (skip analysis, direct
+  link-existing/create-new).
+- No network call to `AI_GATEWAY_BASE_URL` is ever made in this mode.
+- Every core loop (log workout, review cycle, approve deterministic plan)
+  works with zero AI involvement — this is a standing product invariant
+  (PRODUCT_SPEC §1), not just a dev convenience.
+
+## Timeout / retry policy
+
+- Per-call timeout, role-specific default (video/media analysis allowed
+  longer than fast/embedding): configurable via env, sane built-in defaults so
+  omission doesn't hang a request indefinitely.
+- Exactly one repair attempt on schema validation failure (above) — not a
+  network retry.
+- Network/5xx/timeout from OmniRouter: bounded retry (small fixed count,
+  short backoff) for idempotent calls only (all four AiGateway methods are
+  read-only against OmniRouter and safe to retry); exhausting retries routes
+  to the same deterministic fallback as a validation failure.
+- No retry loop ever blocks the primary product loop (today/logger) — AI calls
+  are always off the critical path for logging a workout.
+
+## FakeGateway design
+
+Purpose: mandatory for local dev without OmniRouter and for all automated
+tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
+
+- Deterministic: same input → same output, always. No network, no randomness,
+  no wall-clock dependence in the returned payload (timestamps in `ai_runs`
+  are real, but payload content is fixed by input).
+- Fixtures keyed by a hash of normalized input (`input_hash`, same field
+  `ai_runs` persists) — `src/server/ai/gateway/fake/fixtures/`. Unknown input
+  hash falls back to a small set of generic valid fixtures per task (so tests
+  writing new scenarios don't need a fixture file per case, only when
+  asserting exact content).
+- Fixtures are hand-authored valid instances of each Zod schema (PlanDraft,
+  ExerciseMediaAnalysis, WorkoutSummary, EmbeddingResult) plus a few
+  intentionally-invalid ones to exercise the repair/fallback path in tests.
+- `analyzeExerciseMedia`/`generateWorkoutPlan` fixtures cover: happy path,
+  triggers-repair-then-succeeds, triggers-repair-then-fails-fallback.
+- Still writes real `ai_runs` rows (with `provider: "fake"`) so approval-rate
+  and other downstream logic can be tested against real persisted state.
+
+## Test list
+
+- `AiGateway` contract test run against both implementations (shared test
+  suite, swap the binding) — same input shape in, same result shape out.
+- Structured-output pipeline: valid JSON passes, invalid JSON triggers repair,
+  repair success returns corrected data, repair failure returns the correct
+  per-task fallback, every path writes one `ai_runs` row with correct status.
+- FakeGateway determinism: identical input twice → identical output +
+  identical `input_hash`.
+- Env: `ENABLE_AI=false` → DI resolves FakeGateway, no `fetch` to
+  `AI_GATEWAY_BASE_URL` occurs (assert via network mock throwing on any call).
+- Embedding model-mismatch guard: query helper rejects/filters cross-model
+  comparison; a search never returns a vector from a different
+  `embedding_model`.
+- Timeout/retry: simulated timeout exhausts retries and reaches fallback
+  without throwing to the caller.
+- `ai_runs` fields populate correctly for success, repair, and failure paths
+  (integration test against real Postgres per ARCHITECTURE `server/` testing
+  strategy).
