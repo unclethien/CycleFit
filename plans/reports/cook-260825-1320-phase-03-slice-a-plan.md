@@ -251,10 +251,17 @@ form).
    `pnpm verify`, so nothing catches it. Not touched here beyond the new files
    (which do conform); a broad reformat would have buried this slice's diff.
    Worth one deliberate commit, plus wiring `format:check` into the gate.
-2. **The `code-reviewer` pass did not complete** — one of five verifier
-   subagents returned, seven of eight adversarial targets unchecked. The targets
-   were closed directly with tests and mutation proofs instead, but an
-   independent adversarial read of this code has still not happened end to end.
+2. **Resolved.** The first `code-reviewer` pass did not complete (one of five
+   verifier subagents returned, seven of eight adversarial targets unchecked).
+   A second pass, instructed to work directly rather than fan out, covered all
+   seven and found one real defect: `getWorkoutSnapshot` passed the raw
+   `user_profiles.timezone` string to `Intl.DateTimeFormat`, which throws
+   `RangeError` on an unrecognised zone rather than degrading. The column is
+   plain unconstrained text and `DEFAULT_TIMEZONE` is validated only as
+   non-empty, so either could hold one — and unguarded that is a 500 on the
+   endpoint that IS the offline cache. Fixed with a validated fallback chain
+   (profile, then the configured default, then UTC), each fallback logged, and
+   mutation-proved. The other six targets came back CLEAN with evidence.
 3. **`/api/workouts/ops` has no rate limit, by decision.** If one is ever added,
    the Slice B drain must classify 429 as retryable BEFORE the limit ships, or
    the first burst drain parks a real workout as permanently failed.
