@@ -15,9 +15,8 @@ import { z } from "zod";
 
 export const MAX_CHECKIN_NOTE_LENGTH = 500;
 
-/** Bounds matching `numeric(5,2)`, in the unit the user is typing. */
+/** What `numeric(5,2)` can hold, in the kilograms the column stores. */
 const MAX_BODYWEIGHT_KG = 999.99;
-const MAX_BODYWEIGHT_LB = 2204.62;
 
 export const LB_PER_KG = 2.2046226218;
 
@@ -48,9 +47,16 @@ export function toKilograms(value: number, unit: "kg" | "lb"): number {
   return Math.round(kg * 100) / 100;
 }
 
-/** Whether a typed weight is inside what the column can hold, in its own unit. */
+/**
+ * Whether a typed weight survives the trip into the column.
+ *
+ * Converted first, then bounded once. The column holds kilograms, so that is
+ * the only ceiling there is — a per-unit table of limits would be two constants
+ * that have to agree, and the pounds one would be the kilograms one rewritten.
+ */
 export function isBodyweightInRange(value: number, unit: "kg" | "lb"): boolean {
-  return value > 0 && value <= (unit === "kg" ? MAX_BODYWEIGHT_KG : MAX_BODYWEIGHT_LB);
+  const kg = toKilograms(value, unit);
+  return kg > 0 && kg <= MAX_BODYWEIGHT_KG;
 }
 
 /**

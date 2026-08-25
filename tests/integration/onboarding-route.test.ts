@@ -11,6 +11,7 @@ import {
 } from "@/server/db/schema";
 import { apiError } from "@/server/http/request";
 import type { OnboardingInput } from "@/lib/onboarding/profile";
+import { saveOnboarding } from "@/server/repositories/profile";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 
 /**
@@ -297,5 +298,38 @@ describe("PUT /api/onboarding", () => {
   it("refuses an anonymous caller", async () => {
     authenticated = false;
     expect((await PUT(put(validInput()))).status).toBe(401);
+  });
+});
+
+describe("saveOnboarding atomicity", () => {
+  it("rolls the profile back when a later write in the same save fails", async () => {
+    // Called past the Route Handler on purpose. Every check the endpoint runs
+    // happens before the first write, so nothing reaching it through HTTP can
+    // fail halfway — and the transaction exists for the failures that are not
+    // validation: a not-null violation, a lost connection, a constraint nobody
+    // anticipated. A null description is the cheapest stand-in for those.
+    const input = {
+      ...validInput(),
+      restrictions: [{ description: null as unknown as string }],
+    };
+
+    await expect(saveOnboarding(signedInUser.id, input as never)).rejects.toBeDefined();
+
+    const [profile] = await db
+      .select({ onboardedAt: userProfiles.onboardedAt })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+
+    // The profile update and the equipment insert both ran before the failing
+    // write. Without one transaction around them, this user would be onboarded
+    // with restrictions they never got to record.
+    expect(profile?.onboardedAt).toBeNull();
+
+    expect(
+      await db
+        .select()
+        .from(userEquipment)
+        .where(eq(userEquipment.userId, signedInUser.id)),
+    ).toEqual([]);
   });
 });

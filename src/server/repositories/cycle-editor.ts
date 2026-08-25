@@ -255,9 +255,10 @@ export class CycleNotEditableError extends Error {
 /**
  * Create a draft cycle from a plan tree.
  *
- * `numeric` values are written as strings for the same reason they are read as
- * strings: handing Drizzle a JS number for a `numeric(6,2)` round-trips through
- * a float, and 102.35 is not exactly representable.
+ * `numeric` targets are normalized to the column's scale on the way in, so the
+ * value written and the value read back are the same string. node-postgres
+ * would serialize the number acceptably on its own — this is about the stored
+ * form being unambiguous, not about avoiding a lost digit.
  */
 export async function createCycle(userId: string, plan: CyclePlan): Promise<string> {
   const cycleId = uuidv7();

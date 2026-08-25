@@ -121,10 +121,12 @@ describe("isBodyweightInRange", () => {
     expect(isBodyweightInRange(-5, "kg")).toBe(false);
   });
 
-  it("allows a pound weight that would be out of range read as kilograms", () => {
-    // 400 lb is 181 kg — inside the column. A single kg-only bound would reject
-    // a weight the user is entitled to type.
-    expect(isBodyweightInRange(400, "lb")).toBe(true);
+  it("bounds pounds by what the column holds once converted, not by the raw number", () => {
+    // 1500 lb is 680 kg, which the column takes; 2500 lb is 1134 kg, which it
+    // does not. Bounding the typed number instead would refuse the first and
+    // accept neither for the right reason.
+    expect(isBodyweightInRange(1500, "lb")).toBe(true);
+    expect(isBodyweightInRange(2500, "lb")).toBe(false);
   });
 });
 

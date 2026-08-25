@@ -87,7 +87,18 @@ function planWithSuperset(): CyclePlanInput {
     groups: [
       { id: groupId, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 120 },
     ],
+    // The ungrouped exercise comes FIRST on purpose. With the superset at the
+    // top, a group position taken from the day's running order would agree with
+    // the correct answer by accident and prove nothing.
     exercises: [
+      {
+        id: uuidv7(),
+        exerciseId: catalog.idByIndex[2] as string,
+        groupId: null,
+        sets: 4,
+        repMin: 5,
+        repMax: 5,
+      },
       {
         id: uuidv7(),
         exerciseId: catalog.idByIndex[0] as string,
@@ -106,14 +117,6 @@ function planWithSuperset(): CyclePlanInput {
         sets: 3,
         repMin: 8,
         repMax: 12,
-      },
-      {
-        id: uuidv7(),
-        exerciseId: catalog.idByIndex[2] as string,
-        groupId: null,
-        sets: 4,
-        repMin: 5,
-        repMax: 5,
       },
     ],
   };
@@ -207,12 +210,13 @@ describe("POST /api/cycles", () => {
       .orderBy(asc(plannedExercises.position));
 
     expect(planned.map((row) => row.position)).toEqual([0, 1, 2]);
-    // A superset numbers itself: A1, A2 — not the day's running order.
-    expect(planned[0]?.groupPosition).toBe(0);
-    expect(planned[1]?.groupPosition).toBe(1);
     // Ungrouped work carries no group position at all.
-    expect(planned[2]?.groupId).toBeNull();
-    expect(planned[2]?.groupPosition).toBeNull();
+    expect(planned[0]?.groupId).toBeNull();
+    expect(planned[0]?.groupPosition).toBeNull();
+    // A superset numbers itself A1, A2 — the day's running order would make
+    // these 1 and 2, which is what the user would then read on the screen.
+    expect(planned[1]?.groupPosition).toBe(0);
+    expect(planned[2]?.groupPosition).toBe(1);
   });
 
   it("keeps a numeric target exact rather than round-tripping it through a float", async () => {
@@ -221,7 +225,7 @@ describe("POST /api/cycles", () => {
       await readCycleRoute(json("/", "GET"), context(cycleId))
     ).json();
 
-    expect(body.cycle.days[0].exercises[0].targetLoadKg).toBe(102.35);
+    expect(body.cycle.days[0].exercises[1].targetLoadKg).toBe(102.35);
   });
 
   it("refuses a plan that is not fourteen days", async () => {
@@ -251,7 +255,7 @@ describe("POST /api/cycles", () => {
   it("refuses an exercise pointing at a group that is not on its day", async () => {
     const plan = planWithSuperset();
     const day = plan.days[0] as { exercises: { groupId: string | null }[] };
-    day.exercises[0] = { ...day.exercises[0], groupId: uuidv7() } as never;
+    day.exercises[1] = { ...day.exercises[1], groupId: uuidv7() } as never;
 
     // The FK is ON DELETE SET NULL, so this would insert cleanly and silently
     // un-group the exercise rather than failing.
@@ -262,7 +266,7 @@ describe("POST /api/cycles", () => {
   it("refuses a rep range that runs backwards", async () => {
     const plan = planWithSuperset();
     const day = plan.days[0] as { exercises: Record<string, unknown>[] };
-    day.exercises[0] = { ...day.exercises[0], repMin: 12, repMax: 6 };
+    day.exercises[1] = { ...day.exercises[1], repMin: 12, repMax: 6 };
 
     const response = await createCycleRoute(json("/api/cycles", "POST", plan));
     expect(response.status).toBe(400);
@@ -324,7 +328,7 @@ describe("GET /api/cycles/[cycleId]", () => {
     expect(body.cycle.days[0].exercises).toHaveLength(3);
     // Joined so the editor can label a row without a second round-trip.
     expect(body.cycle.days[0].exercises[0].exerciseName).toBeTruthy();
-    expect(body.cycle.days[0].exercises[0].progressionStrategy).toBe(
+    expect(body.cycle.days[0].exercises[1].progressionStrategy).toBe(
       "double_progression",
     );
   });

@@ -681,8 +681,8 @@ describe("checkin", () => {
 
     expect(weights).toHaveLength(1);
     expect(weights[0]?.measuredOn).toBe("2026-08-25");
-    // Written as a string so the numeric column keeps every digit — a JS number
-    // round-trips through a float and 82.55 is not exactly representable.
+    // Read back at the column's scale, which is what the weight series and any
+    // later comparison against it work in.
     expect(weights[0]?.weightKg).toBe("82.55");
   });
 
