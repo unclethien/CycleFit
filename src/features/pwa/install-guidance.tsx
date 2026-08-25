@@ -67,9 +67,23 @@ function getServerSnapshot(): boolean {
   return false;
 }
 
+/**
+ * True for the Safari family that has no `beforeinstallprompt` and installs via
+ * the Share sheet.
+ *
+ * The user-agent test alone misses the iPad: since iPadOS 13, Safari requests
+ * desktop sites by default and reports a Macintosh UA, so an iPad would fall
+ * through to the generic "look in your browser menu" copy and be told to find a
+ * menu item that is not there. A real Mac reports `maxTouchPoints` 0 — a
+ * trackpad is not a touch screen — so pairing the two separates them.
+ */
 export function isIos(): boolean {
   if (typeof window === "undefined") return false;
-  return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+  const ua = window.navigator.userAgent;
+  if (/iphone|ipad|ipod/i.test(ua)) return true;
+
+  return /macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1;
 }
 
 export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
