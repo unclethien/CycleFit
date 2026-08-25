@@ -65,6 +65,10 @@ export default defineConfig({
         process.env.E2E_DATABASE_URL ??
         "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e",
       ENABLE_AI: "false",
+      // Pinned for the same reason as ENABLE_AI: webServer.env merges over the
+      // ambient environment, so without this a shell that had sourced .env
+      // would boot the test server against a real embedding endpoint.
+      ENABLE_EMBEDDINGS: "false",
       DEFAULT_TIMEZONE: "America/Chicago",
       MEDIA_STORAGE_PATH: "/tmp/cyclefit-e2e-media",
       PORT: String(PORT),
