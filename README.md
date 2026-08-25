@@ -1,0 +1,149 @@
+# CycleFit
+
+Self-hosted, offline-first workout tracker built around 14-day training cycles.
+Logs sets at a gym with no signal, reviews the cycle deterministically from your
+own data, and uses AI only to choose among moves the engine already approved.
+
+Product authority: [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md).
+Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+> **Status: Phase 1 (M0 foundation) complete.** The app deploys, installs as a
+> PWA, and authenticates with passkeys. There is no workout logging yet —
+> that is Phase 2 onward. See
+> [`plans/260824-1805-cyclefit-whole-app-implementation/plan.md`](plans/260824-1805-cyclefit-whole-app-implementation/plan.md).
+
+## Stack
+
+Next.js 16 (App Router, Turbopack) · React 19 · TypeScript (strict) ·
+Tailwind v4 · Drizzle ORM · PostgreSQL 17 + pgvector · Passkeys via
+SimpleWebAuthn · TanStack Query · Serwist service worker · Vitest · Playwright.
+
+Node 24, pnpm 11.
+
+## Quickstart (local development)
+
+```bash
+pnpm install
+
+# Postgres for development. Publishes 5433 so it cannot collide with a
+# system Postgres on 5432.
+docker compose -f docker-compose.dev.yml up -d
+
+cp .env.example .env
+# Generate a secret and paste it into AUTH_SECRET:
+openssl rand -base64 32
+# For local dev, point DATABASE_URL at the published dev port:
+#   DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit
+
+pnpm db:migrate
+pnpm dev            # http://localhost:3000
+```
+
+Register the first user at `/register` — the first account on an instance
+bootstraps freely and becomes the administrator. Everyone after needs an invite
+link generated from `/settings/security`.
+
+Passkeys work over `http://localhost` (the one origin the WebAuthn spec exempts
+from HTTPS). They do **not** work over `http://<lan-ip>` — a bare IP is not a
+valid Relying Party ID.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Development server. No service worker (Serwist is disabled in dev). |
+| `pnpm build` | `next build` then `serwist build` — the service worker is a separate step. |
+| `pnpm start:standalone` | Runs the production standalone server locally, as the container does. |
+| `pnpm verify` | Lint, typecheck, unit tests, build. The gate. |
+| `pnpm test` | Unit tests (pure, no database). |
+| `pnpm test:integration` | Integration tests. Needs a real Postgres — see below. |
+| `pnpm test:e2e` | Playwright journeys against a production build. |
+| `pnpm db:generate` | Generate a migration from schema changes. Never `drizzle-kit push`. |
+| `pnpm db:migrate` | Apply pending migrations. |
+| `pnpm db:seed` | Development seed (nothing to seed in Phase 1). |
+| `pnpm format` | Prettier. |
+
+### Running the test suites
+
+Integration and e2e each use their own database, so a failing run never
+corrupts your development data:
+
+```bash
+docker compose -f docker-compose.dev.yml up -d
+
+# integration
+docker compose -f docker-compose.dev.yml exec postgres \
+  psql -U cyclefit -d cyclefit -c "CREATE DATABASE cyclefit_test;"
+DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_test pnpm db:migrate
+pnpm test:integration
+
+# e2e
+docker compose -f docker-compose.dev.yml exec postgres \
+  psql -U cyclefit -d cyclefit -c "CREATE DATABASE cyclefit_e2e;"
+DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e pnpm db:migrate
+pnpm build && pnpm test:e2e
+```
+
+The passkey e2e journeys drive a Chrome DevTools virtual authenticator, so the
+e2e project is Chromium-only. Face ID on a real iPhone is verified by hand.
+
+## Deployment
+
+Docker Compose, targeted at TrueNAS SCALE. Full runbook:
+[`docs/TRUENAS_DEPLOYMENT.md`](docs/TRUENAS_DEPLOYMENT.md).
+
+```bash
+cp .env.example .env    # then fill in every CHANGE_ME
+docker compose build
+docker compose run --rm web pnpm db:migrate    # migrations never run on boot
+docker compose up -d
+```
+
+Passkeys need a stable HTTPS origin, so put a reverse proxy (Caddy, Nginx Proxy
+Manager, a Cloudflare Tunnel) in front and set `APP_URL`, `PASSKEY_ORIGIN`, and
+`PASSKEY_RP_ID` to that public domain. **Changing the domain after passkeys are
+registered breaks them** — the RP ID is bound at registration.
+
+Back up before every migration against real data:
+[`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).
+
+```bash
+./scripts/backup.sh                     # database + media, timestamped
+./scripts/restore.sh <dump> [media]     # confirmation-gated, destructive
+```
+
+## Repository layout
+
+```
+src/
+  app/            routes, layouts, route handlers (thin)
+  features/       feature UI + client hooks
+  domain/         pure functions — progression, metrics, validation (no IO)
+  server/         server-only: auth, db, ai gateway, services
+  lib/            query client + key factories, offline (Phase 3)
+drizzle/          generated SQL migrations
+docs/             authority documents
+e2e/  tests/      Playwright journeys; unit + integration tests
+scripts/          migrate, seed, backup, restore, icons
+```
+
+Rules that matter: domain logic never lives in components; route handlers stay
+thin; database code is server-only; every untrusted boundary is `unknown` +
+Zod.
+
+## AI
+
+AI is optional and off by default. With `ENABLE_AI=false` the app binds a
+deterministic `FakeGateway` and stays fully usable — CI never calls a model.
+
+Real calls go to **OmniRouter**, an external multi-provider router you run
+yourself. This repo never deploys or configures it and holds exactly one secret
+for it (`AI_GATEWAY_API_KEY`). Model env vars name a *role*
+(`AI_PLANNER_MODEL`, …), never a provider's model string. The real gateway
+ships in Phase 5.
+
+## Licensing note
+
+The Exercise Knowledge Base is imported from a personal-use-licensed Excel
+workbook that is **never committed** (`*.xlsx` is gitignored). Copy it to the
+host manually — see [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).

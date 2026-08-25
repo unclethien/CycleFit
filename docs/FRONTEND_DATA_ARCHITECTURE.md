@@ -1,0 +1,198 @@
+# CycleFit Frontend Data Architecture
+
+Elaborates ARCHITECTURE.md's "Data-flow patterns" and PRODUCT_SPEC §13
+(workout experience) into concrete conventions: when to use Server Components
+vs TanStack Query, query-key structure, invalidation, optimistic-update
+scope, table patterns, form stack, and virtualization. Durable-write path
+(critical mutations) is docs/OFFLINE_SYNC.md — this doc is the read/
+interactive-state layer above it.
+
+## 1. Server Components vs TanStack Query — decision table
+
+Per ARCHITECTURE.md "Data-flow patterns" and PRODUCT_SPEC §13:
+
+| Screen/data | Mechanism | Why |
+|---|---|---|
+| Today (`/today`) | **Client route** (TanStack Query + Dexie snapshot first, network second) | MVP-critical offline cold-start: a force-quit → airplane-mode → cold-open must render today's workout from the Dexie snapshot; an RSC-rendered Today cannot produce HTML without the server. SW precaches this route's client shell (PWA.md §2). |
+| Active workout (`/workout/[sessionId]`) shell | **Client route**, SW-precached shell, hydrates from Dexie | same cold-start requirement as Today |
+| Cycle summaries, history list/detail | Server Component | read-only, DB-authoritative, no offline requirement |
+| Profile, settings display | Server Component | read-only |
+| Exercise library detail (non-search) | Server Component | read-only |
+| Active workout / logger interactions | TanStack Query (+ Dexie op queue for writes, OFFLINE_SYNC.md) | must survive offline, needs client mutation + optimistic UI |
+| Workout mutations (complete/edit/add/remove set, finish, substitute, flag pain) | Route Handler via Dexie queue, TanStack Query invalidates read cache after confirm | durability requirement exceeds React state; see OFFLINE_SYNC.md §1 |
+| Exercise search / library filtering | TanStack Query | client-driven filters, frequent refetch, no offline requirement |
+| Inspiration processing status (post-MVP) | TanStack Query (polling) | long-running async status, needs background refetch |
+| AI plan-draft interaction / AI status | TanStack Query | async AI run status + draft edit/approve interaction |
+| Plan review diff screen | TanStack Query | user edits before commit; needs local mutable draft state synced to server on save |
+
+Rule of thumb: if the route must work in an offline cold start (`/today`, the
+logger), it is a client route with a SW-precached shell hydrating
+Dexie-snapshot-first — Server Components are structurally incapable of that.
+Otherwise: if the data only needs to be shown once per navigation and the
+user has no further interaction before the next server round-trip, use a
+Server Component. If the user acts on the data client-side (edits, polls,
+filters, must survive offline), use TanStack Query. DB is always the source
+of truth; the query cache is never authoritative (ARCHITECTURE.md).
+
+## 2. Query-key factories
+
+`src/lib/query/keys.ts` per ARCHITECTURE.md. Convention: a factory per
+resource with the `all → lists → list(filters) → detail(id)` shape so
+invalidation can target any level:
+
+```ts
+export const exerciseKeys = {
+  all: ['exercises'] as const,
+  lists: () => [...exerciseKeys.all, 'list'] as const,
+  list: (filters: ExerciseFilters) => [...exerciseKeys.lists(), filters] as const,
+  details: () => [...exerciseKeys.all, 'detail'] as const,
+  detail: (id: string) => [...exerciseKeys.details(), id] as const,
+};
+```
+
+Same shape applies to `sessionKeys`, `cycleKeys`, `planDraftKeys`,
+`inspirationKeys`, etc. Query keys MUST include every input that affects the
+result (ARCHITECTURE.md: "query keys include ALL state affecting results") —
+`filters` in `list(filters)` is the entire filter/sort/pagination object, not
+a partial. Never key on a subset and rely on client-side re-filtering of a
+broader cached list — that reintroduces a second, divergent notion of "what
+matches," and defeats server-side filtering (§4).
+
+## 3. Invalidation
+
+Prefer targeted invalidation over broad:
+
+```ts
+// good — only this exercise's detail + any list it could appear in
+queryClient.invalidateQueries({ queryKey: exerciseKeys.detail(id) });
+queryClient.invalidateQueries({ queryKey: exerciseKeys.lists() });
+
+// avoid — invalidates every exercise query including unrelated details
+queryClient.invalidateQueries({ queryKey: exerciseKeys.all });
+```
+
+Broad invalidation (`.all`) is acceptable only after an operation with
+wide-reaching effects (e.g., import run completing, which can touch thousands
+of exercise rows) — the factory shape makes that an explicit, deliberate
+choice rather than an accident of key structure.
+
+## 4. Optimistic updates — rollback safety
+
+Per ARCHITECTURE.md: "optimistic updates only where rollback is safe."
+
+- **Set completion (mark set complete/edit reps-load-RIR)**: optimistic YES.
+  Rollback is trivial (revert the single set's local fields) and the cost of
+  a wrong optimistic flash is low — user immediately sees if a correction is
+  needed on next interaction. Also: this path goes through the Dexie op
+  queue first (OFFLINE_SYNC.md §4) — the "optimistic" update IS the durable
+  local write, not a throwaway UI guess.
+- **Finish workout**: optimistic NO. Finishing closes out the session
+  (`workout_sessions.status = 'completed'`, triggers progression/PR
+  computation downstream in M3). A false-positive "finished" UI state that
+  later rolls back is confusing and risks the user believing history is
+  final when it isn't (PRODUCT_SPEC: "history never silently modified").
+  Show a pending/confirming state instead (ties into OFFLINE_SYNC.md's
+  Saving status) and only reflect "finished" once the server confirms — or,
+  if offline, once the local Dexie write is durably queued AND the UI makes
+  clear this is queued, not final, via the Pending Sync status.
+- **Substitution, add/remove set**: optimistic YES for the same reason as set
+  completion — local-first write already durable via the op queue, rollback
+  is just reverting the local array mutation.
+- **Plan draft approve/reject**: optimistic NO — transactional, one-shot,
+  same reasoning as finish-workout (PRODUCT_SPEC §18: "Approval is
+  transactional").
+
+## 5. TanStack Table — server-side ops pattern
+
+Per ARCHITECTURE.md "Table views": TanStack Table only for data-heavy admin
+surfaces — exercise library (desktop), import preview/errors, candidate
+matching (M5), AI run history, desktop history. Never for logger, Today, plan
+review, calendar, onboarding (PRODUCT_SPEC §13: logger is "NOT a generic
+table").
+
+Pattern — table state drives the query key, which drives the Route Handler,
+which drives a Drizzle query with real `LIMIT`/`OFFSET`/`ORDER BY`/`WHERE`:
+
+```
+useReactTable({ manualPagination: true, manualSorting: true, manualFiltering: true, ... })
+  → { pageIndex, pageSize, sorting, columnFilters } (table state)
+  → queryKey: exerciseKeys.list({ pageIndex, pageSize, sorting, columnFilters })
+  → GET /api/exercises?... (Route Handler parses + validates params with Zod)
+  → repository builds Drizzle query (LIMIT/OFFSET/ORDER BY/WHERE from validated params)
+  → { rows, totalCount } returned, table state's manual counts set from totalCount
+```
+
+Never load the full table into memory and filter/sort/paginate client-side —
+ARCHITECTURE.md explicitly forbids this ("never load thousands of rows to
+filter client-side"), relevant given the exercise library alone seeds ~3,240
+rows from the Excel import (PRODUCT_SPEC §11).
+
+### Screens: table vs custom UI
+
+| Screen | Pattern |
+|---|---|
+| Exercise library (desktop) | TanStack Table, server-side ops |
+| Exercise library (phone) | Custom list/card UI (search + filter chips), not a table — matches PRODUCT_SPEC's phone-optimized logger philosophy even outside the logger itself |
+| Import preview/errors | TanStack Table |
+| Inspiration candidate matching (M5) | TanStack Table |
+| AI run history | TanStack Table |
+| History (desktop) | TanStack Table (admin table per PRODUCT_SPEC §13) |
+| History (phone) | Cards, not a table (PRODUCT_SPEC §13: "cards on phone; admin tables on desktop") |
+| Today, Logger, Plan review, Calendar, Onboarding | Custom UI always, any viewport — never TanStack Table (PRODUCT_SPEC §13) |
+
+## 6. React Hook Form + Zod
+
+Per ARCHITECTURE.md "Forms" — RHF + Zod is the only form stack; every schema
+shared with the corresponding server-side Zod validation where the same
+shape is re-validated at the Route Handler boundary (never trust client
+validation alone). Forms:
+
+- Onboarding (goals, availability, equipment, preferences, limitations)
+- Settings (profile fields, unit system, novelty preference, RIR/RPE
+  preference, wake-lock toggle, rest-timer default)
+- Exercise editing (user-created/edited exercises)
+- Profile fields
+- Manual planning (creating/editing a `training_cycle`/`workout_day`/
+  `planned_exercise` by hand, source=`manual`)
+- Inspiration metadata (M5 — title/notes on an inspiration entry)
+
+Logger inputs (set completion fields: reps/load/RIR/RPE) are NOT RHF forms —
+they're fast, direct-manipulation controls (steppers, selects) feeding
+directly into the op queue per-field, not a submitted form with validation
+round-trip. RHF is for structured, multi-field, submit-once forms; the
+logger's one-tap-at-a-time interaction model is a different UI class
+entirely (PRODUCT_SPEC §13).
+
+## 7. TanStack Virtual
+
+Used only when a concretely large, unbounded-at-render list is justified —
+not by default on any list. Currently justified case: **large import
+previews** (Excel import can produce ~3,240 candidate rows for review before
+commit, PRODUCT_SPEC §11) — virtualizing the preview table body avoids
+mounting thousands of DOM rows at once. Not used for the exercise library
+(paginated via TanStack Table server-side ops, §5, so the rendered page size
+is always small) or any other current list — server-side pagination already
+bounds render size elsewhere, making virtualization redundant there.
+
+## 8. Test list
+
+- Query key factory: `list(filters)` produces distinct keys for distinct
+  filter objects; `detail(id)` stable across re-renders with same id.
+- Targeted invalidation: invalidating `detail(id)` does not refetch unrelated
+  `detail(otherId)` queries (RTL + TanStack Query test harness).
+- Optimistic set-completion: UI reflects the change before the network
+  request resolves; rollback restores prior value on a simulated Route
+  Handler error for a case where rollback is expected to be reachable (e.g.
+  a validation 4xx surfaced before the op reaches the durable queue path).
+- Finish-workout non-optimistic: UI stays in a pending/confirming state
+  until the server (or durable local-queue) confirmation resolves; never
+  flips to "finished" from the mutation call alone.
+- Table server-ops: changing sort/page/filter state updates the query key
+  and the mocked Route Handler receives the expected params (page, size,
+  sort, filter) — regression guard against accidental client-side
+  refiltering.
+- Form validation parity: a shared Zod schema rejects the same invalid input
+  on both the RHF client form and the Route Handler (single source of
+  schema truth, tested from both sides).
+- Virtual list: import preview with N rows only renders a bounded window of
+  DOM nodes regardless of N (smoke test at a large N).

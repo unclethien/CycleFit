@@ -1,0 +1,332 @@
+# Exercise Excel Import
+
+Owner doc for turning the source workbook into `exercises` + related Knowledge
+Base tables (docs/DATA_MODEL.md, "Domain: exercise knowledge base" and
+"Domain: imports"). Command and pipeline shape are mandated by
+docs/PRODUCT_SPEC.md §11/§24. Provenance/licensing rules live in
+docs/DATA_SOURCES.md, not here.
+
+This doc is a **design contract** for `scripts/import-exercises.ts` — the
+script does not exist yet (greenfield repo). Column/table mappings below are
+verified against the actual workbook
+(`Functional+Fitness+Exercise+Database+(version+2.9).xlsx`, sheet `Exercises`)
+and against docs/DATA_MODEL.md's exact table/column/enum names. Do not deviate
+from either without updating this doc.
+
+## CLI
+
+```
+pnpm import:exercises <file.xlsx> [--dry-run]
+```
+
+- `scripts/import-exercises.ts`, run via `tsx` (`"import:exercises": "tsx
+  scripts/import-exercises.ts"`), calling the pipeline in
+  `src/server/imports/exercise-database/` (see docs/ARCHITECTURE.md repo
+  layout — imports are server-only, no DB access from `src/domain`).
+- `<file.xlsx>` required, no default path (workbook is not committed as a
+  build input — it's a provenance artifact, see DATA_SOURCES.md).
+- `--dry-run`: full parse/normalize/dedupe/validate, zero writes to
+  `exercises`/`exercise_*` tables. See "Dry-run mode" below.
+
+## Dependency: SheetJS from cdn.sheetjs.com
+
+`xlsx` on the public npm registry is frozen at `0.18.5` (2022); current
+SheetJS releases are published only via `cdn.sheetjs.com`, not npm. Install
+per SheetJS's own docs:
+
+```
+pnpm add https://cdn.sheetjs.com/xlsx-<ver>/xlsx-<ver>.tgz
+```
+
+Vendor the tarball (commit it under `vendor/` or a private registry mirror)
+rather than depending on the CDN's uptime at build/install time — this is
+SheetJS's own recommendation, not a CycleFit-specific workaround.
+
+Hyperlinks are read via `worksheet[cellAddr].l.Target` (not cell text —
+YouTube URLs live in the hyperlink relationship, cell text is a static label
+like `"Video Demonstration"`). Some rows have no `.l` on the explanation
+column (video not authored for that exercise) — treat as absent, not an
+error.
+
+## Parsing config
+
+- Sheet: `Exercises` (workbook also has `Resources` and `Contact Information`
+  — never parsed for exercise data, see DATA_SOURCES.md).
+- Header row: **16**. Rows 1-15 are preamble (marketing text, tutorial links)
+  — skip unconditionally, never scanned for data.
+- Data rows: **17 onward**, until first row where column B (Exercise name) and
+  column J (Primary Equipment) are both empty (verified: 3,241 contiguous
+  data rows in v2.9, no blank names or blank Primary Equipment inside that
+  range).
+- Columns: **B through AF** (31 columns). Data starts at column B, not A —
+  column A is unused in the source sheet.
+
+### Why column-index mapping, not header-name lookup
+
+Header row 16 cannot be trusted as a lookup key:
+
+- Trailing whitespace is inconsistent: `"Target Muscle Group "`, `"Primary
+  Equipment "` have a trailing space; most others don't.
+- Two headers are near-duplicates: column P is `"Continuous or Alternating
+  Arms "` and column S is `"Continuous or Alternating Legs "` — same prefix,
+  different (and inconsistently-spaced) suffix. Naive substring/trim matching
+  would collide them.
+- The sheet is externally authored (see DATA_SOURCES.md) — a future version
+  bump could reorder or relabel columns without notice.
+
+Mapping is therefore **positional (column letter → field)**, guarded by a
+**pre-flight header assertion**: on startup, read row 16 across B:AF, trim
+each cell, and compare against the exact expected list below. Any mismatch
+(text, count, or column count != 31) is a **hard fail before any row is
+read or any DB write happens** — print a unified diff of expected vs actual
+headers and exit non-zero. No `exercise_import_records` are written on a
+header hard-fail; one `import_runs` row is still written with
+`status = 'failed'` and the diff in `report` jsonb, for audit history.
+
+## Column → table mapping
+
+`exercises` columns referenced below are exactly the ones in docs/DATA_MODEL.md
+("Domain: exercise knowledge base" → `exercises`). No column is invented here;
+where the source has no matching `exercises` column, it is called out as a
+**gap** (raw-data-only, see "Unmapped columns" below) rather than added.
+
+| Col | Header (verbatim) | Target | Notes |
+|---|---|---|---|
+| B | Exercise | `exercises.name`, derived `exercises.slug` | slug = kebab-case(name), unique. Also seeds `exercise_aliases` if a later row's name normalizes to an existing exercise's alias. |
+| C | Short YouTube Demonstration | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=1`) | Cell text is a static label, ignored. Skip row creation if no `.l` hyperlink present. |
+| D | In-Depth YouTube Explanation | `exercise_media` (`kind='external_demo_url'`, `external_url` = `cell.l.Target`, `position=2`) | Same `kind` as C — DATA_MODEL's `exercise_media.kind` enum has one external-video kind, not separate demo/explanation kinds; `position` is the only disambiguator. `source_id` on both rows = the workbook's `exercise_sources` row (see DATA_SOURCES.md), `license`/`attribution` = "third-party YouTube content, reference only" (never downloaded/rehosted). |
+| E | Difficulty Level | `exercises.difficulty` enum | See "Difficulty mapping" below — source has 8 distinct values, enum has 4. |
+| F | Target Muscle Group | `exercise_muscles` (`role='target'`) | Upsert into `muscles` by name. These are broad-region values (Abdominals, Chest, Glutes, ...) — become `muscles` rows in their own right, not just a `region` string on the specific muscle. |
+| G | Prime Mover Muscle | `exercise_muscles` (`role='primary'`) | Upsert into `muscles` by name; set `muscles.region` = this row's column-F value when the muscle is first created (taxonomy per DATA_MODEL: e.g. Rectus Abdominis → region Abdominals). |
+| H | Secondary Muscle | `exercise_muscles` (`role='secondary'`) | Same upsert rule as G. Nullable — many rows have no secondary muscle. |
+| I | Tertiary Muscle | `exercise_muscles` (`role='tertiary'`) | Same upsert rule as G. Nullable. |
+| J | Primary Equipment | `exercise_equipment` (`role='primary'`) | Upsert into `equipment` by name. `equipment.category` has no source column — left null at import (manual curation later). |
+| K | # Primary Items | `exercise_equipment.quantity` (row from J) | Cast to int; default 1 if blank. |
+| L | Secondary Equipment | `exercise_equipment` (`role='secondary'`) | Literal value `"None"` → **skip row entirely** (no secondary equipment), do not create an `equipment` row named "None". |
+| M | # Secondary Items | `exercise_equipment.quantity` (row from L) | Cast to int; irrelevant when L = "None" (row not created). |
+| N | Posture | `exercises.posture` | Trim; free text, no enum. |
+| O | Single or Double Arm | **unmapped — raw_data only** | No matching `exercises` column in DATA_MODEL. See "Unmapped columns". |
+| P | Continuous or Alternating Arms | **unmapped — raw_data only** | Same. |
+| Q | Grip | **unmapped — raw_data only** | Same — DATA_MODEL has no `exercises.grip` column. |
+| R | Load Position (Ending) | `exercises.load_type` | Best-fit existing free-text column (values: Back Rack, Front Rack, Overhead, Zercher, Suitcase, No Load, Other, ...). |
+| S | Continuous or Alternating Legs | **unmapped — raw_data only** | Same as O/P. |
+| T | Foot Elevation | **unmapped — raw_data only** | Same. |
+| U | Combination Exercises | **unmapped — raw_data only** | `"Combo Exercise"` / `"Single Exercise"` flag; no DATA_MODEL column. Not used for `exercise_variants` — that table models explicit relationships between two exercise rows, not a boolean flag; do not infer `exercise_variants` rows from this column. |
+| V/W/X | Movement Pattern #1/#2/#3 | `exercise_movement_patterns` (`rank=1/2/3`) | Upsert into `movement_patterns` by name. Blank #2/#3 → no row (rank is 1-3 exactly per DATA_MODEL, matching the 3 source columns). |
+| Y/Z/AA | Plane Of Motion #1/#2/#3 | `exercise_planes` (`rank=1/2/3`) | Normalize `"Sagittal Plane"` → `sagittal`, `"Frontal Plane"` → `frontal`, `"Transverse Plane"` → `transverse` (strip `" Plane"` suffix, lowercase) to match the `exercise_planes.plane` enum exactly. |
+| AB | Body Region | `exercises.body_region` | Free text (Core / Lower Body / Upper Body / Full Body observed). |
+| AC | Force Type | `exercises.force_type` | Free text. `"Unsorted*"` → null (sentinel, see Normalization). |
+| AD | Mechanics | `exercises.mechanics` enum (`compound`/`isolation`) | **Enum violation exists in source**: some rows contain `"Pull"` (not a valid mechanics value — force-type value leaked into this column upstream). Values outside `{Compound, Isolation}` → column left null, row-level warning recorded, raw value preserved in `raw_data`. Do not hard-fail the row. |
+| AE | Laterality | `exercises.laterality` enum | `Bilateral→bilateral`, `Unilateral→unilateral`, `Contralateral→contralateral`, `Ipsilateral→ipsilateral` (lowercase, 1:1 match with source values observed). Enum also allows `none`; not observed in v2.9 but valid. |
+| AF | Primary Exercise Classification | `exercises.category` | Free text. `"Unsorted*"` → null (~18% of rows in v2.9 — expected, not an error). |
+
+`exercises.description` has no source column — stays null on import.
+
+### Unmapped columns (schema gap, not invented)
+
+Columns O, P, Q, S, T, U have no corresponding `exercises` column in
+docs/DATA_MODEL.md. Per this project's rule that docs never invent columns,
+these values are **not** written to any normalized column. They are preserved
+verbatim in `exercise_import_records.raw_data` (the whole source row is
+stored there regardless) and are otherwise dropped from the normalized model.
+
+If a later product need surfaces (e.g. filtering by grip), that requires a
+DATA_MODEL decision (new column + migration) — this doc does not authorize
+that; it only documents that the source data exists and is not lost (raw JSON
+is retained).
+
+## Difficulty mapping
+
+Source column E has 8 distinct values observed; `exercises.difficulty` enum
+has 4 (`beginner`, `intermediate`, `advanced`, `expert`). Collapse:
+
+| Source value | `difficulty` |
+|---|---|
+| Novice | beginner |
+| Beginner | beginner |
+| Intermediate | intermediate |
+| Advanced | advanced |
+| Expert | expert |
+| Master | expert |
+| Grand Master | expert |
+| Legendary | expert |
+
+Rationale: the DB enum is a closed set (Postgres enum, per DATA_MODEL
+conventions) and app UI only distinguishes 4 tiers; source's fitness-gamified
+tiers above "Expert" collapse into it. Original string is preserved in
+`raw_data` for anyone auditing the mapping later.
+
+## Modality derivation (no source column)
+
+`exercises.modality` has no source column at all — it must be derived. The
+workbook contains **only strength/bodyweight equipment** (Barbell, Dumbbell,
+Kettlebell, Cable, bands, sandbags, rings, etc.) — no treadmill/bike/rower/
+cardio-machine entries and no duration column, so `cardio`, `distance`, and
+`timed` modalities are **not derivable from this source** and are never
+assigned by this importer.
+
+Derivation rules, in order:
+
+1. Primary Equipment (col J) = `"Bodyweight"` **and** Secondary Equipment
+   (col L) = `"None"` → `modality = 'bodyweight'`.
+2. Any of Movement Pattern #1-3 (cols V/W/X) = `"Isometric Hold"` →
+   `modality = 'isometric'`.
+3. Otherwise → `modality = 'strength'` (default).
+
+Rules 1 and 2 are deterministic (both observed as reliable, high-count
+signals in v2.9), so there is no "low confidence" tier for modality itself —
+rows only need review flagging when an *upstream* field used elsewhere is
+already dirty (see "Row-level warnings" below), not for modality choice
+itself. Do not add `timed`/`distance`/`cardio` heuristics against this
+source; that would be guessing without a supporting column.
+
+## Normalization rules (all text columns)
+
+- Trim leading/trailing whitespace (required — header row itself has
+  trailing-space inconsistencies, data cells do too).
+- Preserve source casing otherwise (do not title-case or lowercase free-text
+  fields like `posture`, `body_region`, `category`, `load_type`,
+  `force_type`) — only enum-mapped fields get case-normalized to match their
+  enum values.
+- Sentinel handling:
+  - Literal `"Unsorted*"` in any column that maps to a normalized field →
+    `null` (source's own "not yet categorized" marker — not an error).
+  - Literal `"None"` in Secondary Equipment (col L) specifically → skip the
+    `exercise_equipment` row (equipment-specific "no secondary equipment"
+    sentinel; do not generalize `"None"` handling to other columns).
+  - Empty/whitespace-only cell → `null`.
+  - Do **not** null legitimate categorical bucket values that merely sound
+    like fallbacks (`"Other"`, `"No Load"`, `"No Elevation"`, `"No Arms"`,
+    `"No Grip"`) — these are real source categories, not sentinels.
+- Dedupe muscles/equipment/movement-patterns/planes by exact trimmed name
+  (case-sensitive) at upsert time — do not fuzzy-match during import; the
+  Knowledge Base's own `exercise_aliases`/`exercise_variants` mechanisms
+  handle later reconciliation, not the importer.
+
+## Dedupe strategy (exercise rows)
+
+v2.9 contains real duplicate-name cases (verified) that the strategy must
+handle without silent data loss:
+
+- Two rows are **byte-identical** except row position (same name, same every
+  other field) — true duplicate entry error in the source. Second occurrence
+  → `exercise_import_records.status = 'skipped_duplicate'`, no new `exercises`
+  row, `raw_data` still stored for audit.
+- Two rows share a name but **differ in a non-identity field** (e.g. same
+  exercise name, one row classified `"Bodybuilding"` and the other
+  `"Unsorted*"`) — ambiguous duplicate. Policy: **first occurrence by source
+  row number wins** and is created; the later occurrence is
+  `skipped_duplicate` with a warning listing the specific field(s) that
+  differed, so a human can reconcile manually if the divergence matters.
+
+Matching order for "does this exercise already exist" (applies both within
+one run and across re-imports):
+
+1. `external_references` hit: `(source_id = <this source>, entity_type =
+   'exercise', external_id = normalized_name)` — see DATA_SOURCES.md for
+   `external_id` convention (this workbook has no native row ID, so
+   `external_id` = the same normalized string used for
+   `exercise_aliases.normalized_alias`).
+2. `exercises.slug` exact match.
+3. `exercise_aliases.normalized_alias` exact match against any existing
+   exercise's aliases.
+4. No match → create new `exercises` row.
+
+On create, write **both**: `exercises.source_id` / `external_source_id` /
+`source_version` / `attribution` / `license` (denormalized on the row per
+DATA_MODEL) **and** a mirrored `external_references` row — the former is
+this source's authoritative claim on the row, the latter lets future
+generic source-lookup code (e.g. a wger importer checking "did the Excel
+import already create this") query uniformly across source types.
+
+## Idempotency
+
+`import_runs.file_hash` (sha256 of the input file) is the repeat-detection
+key. Before processing, compute the hash and check for a prior
+`import_runs` row with the same `source_name` + `file_hash` and
+`status = 'completed'`:
+
+- Same hash, non-dry-run invocation → refuse to re-run by default (would
+  re-derive an identical dataset); require an explicit `--force` to proceed
+  (still goes through the same matching logic above, so it's a safe no-op
+  in practice — every row already matches via `external_references`).
+- Different hash (new workbook version) → normal run; matching logic above
+  decides create vs. update per row.
+
+## Transactional import
+
+A completed (non-dry-run) run is one Postgres transaction: all `exercises`,
+`exercise_muscles`, `exercise_equipment`, `exercise_movement_patterns`,
+`exercise_planes`, `exercise_media`, `exercise_aliases`,
+`external_references`, and `exercise_import_records` writes for the whole
+file commit together, plus the final `import_runs` row update
+(`status='completed'`, row counts, `report`). Row-level problems (bad enum
+value, unmapped column) are **warnings that null a field**, not SQL errors —
+they never abort the transaction. Only a pre-flight header mismatch aborts
+before the transaction opens (see "Why column-index mapping" above). Rationale: partial imports of a
+~3,240-row reference dataset are worse than an all-or-nothing retry — there's
+no user data at stake yet (Knowledge Base import, not workout logs).
+
+## Dry-run mode
+
+`--dry-run` runs the full parse → normalize → dedupe → validate pipeline and
+persists `import_runs` (`dry_run=true`) and `exercise_import_records` (with
+the `status` and `warnings` the row *would* receive) so the run is
+inspectable — but performs **zero** writes to `exercises` or any
+`exercise_*` normalized table, and `exercise_import_records.exercise_id`
+stays null. **Dry-run parity**: running `--dry-run` then immediately running
+for real against the same file must produce identical per-row `status` and
+`warnings` (only difference: the real run populates `exercise_id` and the
+normalized tables).
+
+## Summary report (`import_runs.report` jsonb)
+
+Suggested shape (not yet implemented — a contract for the script to follow,
+not a claim about running code):
+
+```
+{
+  "countsByStatus": { "created": n, "updated": n, "skipped_duplicate": n, "failed": n },
+  "enumViolations": { "mechanics": { "Pull": 3 }, ... },
+  "unmappedColumnsCaptured": ["Single or Double Arm", "Continuous or Alternating Arms", "Grip", "Continuous or Alternating Legs", "Foot Elevation", "Combination Exercises"],
+  "warningsSample": [ { "row": 942, "field": "...", "message": "..." } ],
+  "headerDiff": null,
+  "durationMs": n
+}
+```
+
+`headerDiff` is populated only on a pre-flight hard fail (see "Why
+column-index mapping"), in which case the run has no other fields populated
+and `rows_seen = 0`.
+
+## Error handling summary
+
+| Condition | Handling |
+|---|---|
+| Header row (B16:AF16) doesn't match expected 31 headers exactly | Hard fail, no writes, `import_runs.status='failed'` with diff in `report`. |
+| Enum-mapped column has a value outside the target enum (e.g. Mechanics = "Pull") | Row-level warning, field set null, row still created/updated. |
+| Blank required field (Exercise name) | Not observed in v2.9 (0 blank names); if it occurs, row-level `failed` status, no `exercises` row, `raw_data` preserved. |
+| Duplicate exercise name | See "Dedupe strategy" above. |
+| Missing YouTube hyperlink on C or D | Skip that `exercise_media` row silently (not a warning — many rows legitimately lack the in-depth explanation video). |
+
+## Tests
+
+Test scenarios (place under `src/server/imports/exercise-database/` per
+docs/ARCHITECTURE.md testing strategy — integration tests against real
+Postgres, not unit-mocked):
+
+- Fixture `.xlsx` with 15 preamble rows + header row 16 + a handful of data
+  rows, covering: the two near-duplicate headers (Arms/Legs), at least one
+  `"Unsorted*"` sentinel, at least one `"None"` secondary-equipment row, and
+  both YouTube-hyperlink columns present on one row and absent on another.
+- Header hard-fail: fixture with one header cell altered — assert no DB
+  writes occur and `import_runs.status='failed'` with a non-empty diff.
+- Idempotent re-run: run the same fixture twice — second run creates zero
+  new `exercises` rows (all match via `external_references`), and without
+  `--force` the second run refuses to proceed at the file-hash check.
+- Dry-run parity: `--dry-run` then real run against the same fixture produce
+  identical `status`/`warnings` per `exercise_import_records` row.
+- Mechanics enum violation: fixture row with Mechanics = "Pull" → row
+  created, `exercises.mechanics` null, warning recorded.
+- Ambiguous duplicate names (same name, differing category): assert first
+  wins, second is `skipped_duplicate` with a field-diff warning.

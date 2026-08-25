@@ -1,0 +1,142 @@
+# Backup and Restore
+
+> Status: implemented in M0 (Phase 1, 2026-08-24). `scripts/backup.sh` and
+> `scripts/restore.sh` exist and were exercised end to end against a live
+> stack: back up → delete all rows → restore → confirm the rows returned.
+>
+> Two details the scripts add beyond the commands below:
+> - `backup.sh` verifies each dump with `pg_restore --list` before reporting
+>   success, so a corrupt dump fails loudly instead of looking fine.
+> - `restore.sh` is confirmation-gated against a non-empty database. For
+>   scripted disaster recovery and restore drills, set `CYCLEFIT_RESTORE_YES=1`
+>   to skip the prompt.
+>
+> Note: `docker compose exec -T` consumes stdin even when the command needs
+> none. Any script that mixes it with an interactive `read` must redirect those
+> calls from `/dev/null`, or the prompt silently hits EOF — this bit
+> `restore.sh` during its first drill.
+
+## What to back up
+
+1. **Postgres** — the actual data: users, workouts, cycles, Exercise Knowledge
+   Base, `ai_runs`, everything. Only this is worth restoring from a
+   database-aware dump (crash-consistency caveat below).
+2. **Media** — files under `MEDIA_STORAGE_PATH` (workout/inspiration media).
+   Not in Postgres; back up separately.
+3. **`.env`** — secrets (`AUTH_SECRET`, `POSTGRES_PASSWORD`, `AI_GATEWAY_API_KEY`).
+   Store encrypted or offline, never alongside plaintext DB/media backups, and
+   never committed to git.
+
+## Database backup — pg_dump (custom format)
+
+Custom format (`-Fc`) is required, not plain SQL: it's compressed, supports
+selective/parallel restore, and is what `pg_restore --list` inspects for
+verification.
+
+```bash
+docker compose exec -T postgres pg_dump \
+  -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc \
+  > "${CYCLEFIT_BACKUP_PATH}/cyclefit-$(date +%Y%m%dT%H%M%S).dump"
+```
+
+`-T` (no pseudo-tty) is required when piping `docker compose exec` output to a
+file — without it the dump can get corrupted with terminal control bytes.
+
+## Media backup
+
+```bash
+tar -C "${CYCLEFIT_MEDIA_PATH}" -czf \
+  "${CYCLEFIT_BACKUP_PATH}/media-$(date +%Y%m%dT%H%M%S).tar.gz" .
+```
+
+`rsync` to a second dataset/host is an acceptable alternative to `tar` for
+large media sets (incremental, resumable):
+
+```bash
+rsync -a --delete "${CYCLEFIT_MEDIA_PATH}/" /mnt/<pool>/backups/cyclefit-media/
+```
+
+## scripts/backup.sh / scripts/restore.sh (M0 deliverable)
+
+Planned wrappers around the commands above so operators don't hand-type flags:
+
+- `scripts/backup.sh` — runs the `pg_dump` and media `tar` commands, names
+  output with a timestamp, writes into `CYCLEFIT_BACKUP_PATH`, and should exit
+  non-zero on any step failure (fail loud, don't leave a silent partial backup).
+- `scripts/restore.sh` — takes a dump path (and optionally a media archive
+  path) and drives the `pg_restore` / extract steps below against a target
+  Postgres, with a confirmation gate before touching a non-empty database.
+
+Run `scripts/backup.sh` before **every** migration against real data — a
+failed or bad migration is much cheaper to recover from with a same-day dump
+than from a nightly cron backup.
+
+## Restore
+
+### Fresh volume (disaster recovery / new host)
+
+```bash
+docker compose up -d postgres
+docker compose exec -T postgres pg_restore \
+  -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists \
+  < /path/to/cyclefit-<timestamp>.dump
+
+tar -C "${CYCLEFIT_MEDIA_PATH}" -xzf /path/to/media-<timestamp>.tar.gz
+
+docker compose up -d
+docker compose run --rm web pnpm db:migrate   # apply any migrations newer than the dump
+```
+
+`--clean --if-exists` drops existing objects before recreating them — safe
+against an empty/fresh Postgres, destructive against one with unrelated data.
+Confirm you're pointed at the right target before running it.
+
+### Restore drill (do this periodically, not just when something breaks)
+
+A backup you've never restored is unverified. Drill on a throwaway
+volume/dataset, not production:
+
+```bash
+# spin up an isolated postgres against a scratch data dir/volume
+docker compose -f docker-compose.yml run --rm \
+  -v /tmp/cyclefit-restore-drill:/var/lib/postgresql/data \
+  postgres &  # or a separate compose project name to avoid touching prod volumes
+
+# restore the latest dump into it, then sanity-check row counts / a few
+# known records, then tear the scratch instance down
+```
+
+The exact throwaway-instance mechanics depend on the final compose setup from
+M0 — the invariant that must hold is: restore into something that is not the
+production volume/dataset, verify data, then discard.
+
+## Backup verification
+
+Don't wait for a real restore to find out a dump is bad — inspect it:
+
+```bash
+pg_restore --list /path/to/cyclefit-<timestamp>.dump
+```
+
+A healthy dump lists every expected table/sequence/index. An empty or
+truncated listing (or a non-zero exit code) means the backup is bad — treat it
+as no backup and re-run immediately.
+
+## Retention (suggestion, not enforced by tooling)
+
+- Daily dumps kept 7 days, weekly kept 4-8 weeks, monthly kept longer — adjust
+  to your actual change rate and storage budget.
+- Always keep the last dump taken immediately before any schema migration,
+  regardless of the rotation above, until the migration has been running
+  cleanly for a few days.
+
+## TrueNAS ZFS snapshots — supplement, not a replacement
+
+ZFS snapshots on the `postgres` dataset are cheap and useful as a second
+safety net (fast rollback of the whole dataset), but they are **crash-
+consistent, not transaction-consistent**: a snapshot taken mid-write can
+capture Postgres in the same state as a hard power-loss, which Postgres's WAL
+replay generally handles, but which you cannot selectively restore (single
+table, cross-version) or verify with `pg_restore --list`. Always keep
+`pg_dump` backups as the primary, application-aware backup; use ZFS snapshots
+as an additional layer (e.g. before risky ops), not the only one.
