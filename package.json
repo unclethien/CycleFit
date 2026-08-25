@@ -20,6 +20,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/db-migrate.ts",
     "db:seed": "node scripts/db-seed.ts",
+    "import:exercises": "node scripts/import-exercises.ts",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -37,6 +38,7 @@
     "react-dom": "19.2.8",
     "server-only": "0.0.1",
     "uuidv7": "1.2.1",
+    "xlsx": "file:third-party/xlsx-0.20.3.tgz",
     "zod": "4.4.3"
   },
   "devDependencies": {

@@ -32,7 +32,21 @@ const nextConfig: NextConfig = {
    * fails the subpath import with ERR_UNSUPPORTED_DIR_IMPORT.
    */
   outputFileTracingIncludes: {
-    "/api/health": ["./drizzle/**/*", "./node_modules/drizzle-orm/**/*"],
+    "/api/health": [
+      "./drizzle/**/*",
+      "./node_modules/drizzle-orm/**/*",
+      // The exercise import runs the same way
+      // (`docker compose run --rm web pnpm import:exercises <file>`), and its
+      // modules are likewise invisible to tracing: no route imports the
+      // workbook parser, the import pipeline, or SheetJS.
+      "./node_modules/xlsx/**/*",
+      // The schema modules are copied as raw source, so their own runtime
+      // dependency has to come along too — tracing only bundled it into the
+      // compiled route output, which these files do not go through.
+      "./node_modules/uuidv7/**/*",
+      "./src/server/db/schema/**/*",
+      "./src/server/imports/**/*",
+    ],
   },
 };
 
