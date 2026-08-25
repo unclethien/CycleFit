@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { removePasskey, renamePasskey } from "@/server/auth/passkeys";
+import { currentSessionTokenHash } from "@/server/auth/session";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 
@@ -43,7 +44,12 @@ export async function DELETE(
   if (!auth.ok) return auth.response;
 
   const { passkeyId } = await context.params;
-  const result = await removePasskey(auth.user.id, passkeyId);
+
+  // Removing a passkey signs out every other device. Keeping this request's own
+  // session avoids signing the owner out of the device they are working from.
+  const result = await removePasskey(auth.user.id, passkeyId, {
+    keepSessionTokenHash: await currentSessionTokenHash(),
+  });
 
   if (!result.ok) {
     if (result.reason === "last_passkey") {
@@ -55,5 +61,10 @@ export async function DELETE(
     return apiError("not_found", "Passkey not found.");
   }
 
-  return NextResponse.json({ ok: true });
+  // Reported so the UI can tell the user that other devices were signed out —
+  // a silent revocation is indistinguishable from none.
+  return NextResponse.json({
+    ok: true,
+    sessionsRevoked: result.sessionsRevoked,
+  });
 }

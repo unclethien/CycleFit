@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, eq, gt, lt, ne } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { sessions, users } from "@/server/db/schema";
@@ -125,9 +125,48 @@ export async function destroySession(): Promise<void> {
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-/** Removes every session for a user — used when a credential is revoked. */
-export async function destroyAllSessionsForUser(userId: string): Promise<void> {
-  await db.delete(sessions).where(eq(sessions.userId, userId));
+/** The current request's session token hash, or null when unauthenticated. */
+export async function currentSessionTokenHash(): Promise<string | null> {
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  return token ? hashToken(token) : null;
+}
+
+/**
+ * Just enough of the database surface to delete rows, so a caller can hand in
+ * its own transaction and have the revocation commit atomically with whatever
+ * prompted it.
+ */
+type SessionDeleter = Pick<typeof db, "delete">;
+
+/**
+ * Revokes a user's sessions — called when a credential is removed, because
+ * deleting a passkey otherwise leaves every cookie it ever created valid for
+ * the rest of SESSION_TTL_DAYS. A revocation the UI presents as effective has
+ * to actually end access on the device being revoked.
+ *
+ * `exceptTokenHash` keeps the caller signed in. Sessions carry no reference to
+ * the credential that created them, so it is not possible to revoke only the
+ * removed passkey's sessions; revoking all of them except the one performing
+ * the removal ends access on every other device (which is the point) without
+ * signing the owner out of the device they are working from.
+ */
+export async function destroyAllSessionsForUser(
+  userId: string,
+  options: { exceptTokenHash?: string | null; executor?: SessionDeleter } = {},
+): Promise<number> {
+  const executor = options.executor ?? db;
+  const exceptTokenHash = options.exceptTokenHash ?? null;
+
+  const revoked = await executor
+    .delete(sessions)
+    .where(
+      exceptTokenHash === null
+        ? eq(sessions.userId, userId)
+        : and(eq(sessions.userId, userId), ne(sessions.tokenHash, exceptTokenHash)),
+    )
+    .returning({ id: sessions.id });
+
+  return revoked.length;
 }
 
 /** Drops expired rows. Cheap enough to run opportunistically from auth routes. */
