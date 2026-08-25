@@ -177,11 +177,20 @@ export async function markFailed(
  * behind — and a drain that skips those and nothing else would step over a real
  * set of logged work on every future attempt, forever.
  *
- * Safe because the engine runs at most one drain at a time: when a drain starts,
- * nothing this runtime sent is genuinely in flight, so every `sending` row is a
- * leftover. Safe to re-send, too — a request that did reach the server before the
- * crash meets its own ledger row and is answered from it rather than applied
- * twice, which is the whole point of the idempotency key.
+ * The engine runs at most one drain at a time, so when a drain starts nothing
+ * THIS runtime sent is still in flight. That does not make every `sending` row a
+ * leftover: a second runtime sharing the same database — a browser tab open
+ * beside the installed app — may have a request genuinely open, and this resets
+ * that row too, so both end up sending it.
+ *
+ * Accepted rather than worked around, because the cure is worse. Distinguishing
+ * the two cases needs either an owner stamp that a killed app never gets to
+ * clear, or a staleness timeout guessing how long a request may legitimately
+ * take — and guessing short strands work, which is the failure this exists to
+ * prevent. The duplicate is harmless by construction: the second delivery meets
+ * its own ledger row and is answered from the stored result rather than applied
+ * again, which is what the idempotency key is for and what
+ * `tests/integration/offline-drain.test.ts` proves against real Postgres.
  */
 export async function reclaimStuckSends(db: OfflineDb, now: number): Promise<number> {
   const stranded = await db.pendingOps.where("status").equals("sending").toArray();

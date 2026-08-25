@@ -160,12 +160,26 @@ describe("reading the queue back", () => {
     expect(ops.map((op) => op.opId)).toEqual([earlier.opId, later.opId]);
   });
 
-  it("lists groups by their oldest operation", async () => {
+  it("lists groups by their oldest operation, by insert order and not by clock", async () => {
     const db = freshDb();
-    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-b" });
-    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
-    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-b" });
+    await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-b",
+      now: 1_700_000_000_000,
+    });
+    await enqueueOperation(db, {
+      operation: checkin(),
+      queueGroup: "checkin",
+      now: 1_600_000_000_000,
+    });
+    await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-b",
+      now: 1_700_000_001_000,
+    });
 
+    // The drain visits groups in this order, so it is subject to the same
+    // clock-jump problem as the operations inside one of them.
     expect(await listQueueGroups(db)).toEqual(["session-b", "checkin"]);
   });
 
