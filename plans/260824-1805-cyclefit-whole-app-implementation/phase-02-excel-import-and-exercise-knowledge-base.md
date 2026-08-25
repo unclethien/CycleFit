@@ -119,13 +119,13 @@ Route Handler with manual table modes per docs/FRONTEND_DATA_ARCHITECTURE.md.
 
 ## Success Criteria
 
-- [ ] Real workbook imports: ≥3,200 exercises created, failures itemized in report
-- [ ] Re-running import = 0 created, all skipped (idempotency)
-- [ ] Dry-run vs real-run row counts match
-- [ ] Library filters + search return correct results (spot-checked); server-side pagination verified via request params
-- [ ] Semantic search returns sensible neighbors for 5 hand-picked queries (with embeddings backfilled)
-- [ ] Import succeeds with ENABLE_AI=false
-- [ ] `pnpm verify` green
+- [x] Real workbook imports: ≥3,200 exercises created, failures itemized in report
+- [x] Re-running import = 0 created, all skipped (idempotency)
+- [x] Dry-run vs real-run row counts match
+- [x] Library filters + search return correct results (spot-checked); server-side pagination verified via request params
+- [x] Semantic search returns sensible neighbors for 5 hand-picked queries (with embeddings backfilled)
+- [x] Import succeeds with ENABLE_AI=false
+- [x] `pnpm verify` green
 
 ## Risk Assessment
 
@@ -375,3 +375,76 @@ create-custom-exercise form, and the e2e browse/filter journey. The
 FRONTEND_DATA_ARCHITECTURE §8 "table server-ops" guard is half built — the
 server half is proven; the client half (table state driving the query key
 driving the request) belongs to the UI gate.
+
+### Slice B - library UI (2026-08-25)
+
+Steps 7, 7b, the UI half of step 9 and step 8's minimal UI are complete. Plan
+and full detail: `plans/reports/cook-260825-0743-phase-02-slice-b-ui-plan.md`.
+
+**Shipped.** `src/app/library/{page.tsx,[slug]/page.tsx,new/page.tsx}`,
+`src/features/exercises/*` (library screen, desktop table, phone cards, shared
+pagination, filter bar, semantic search, detail view, custom-exercise form),
+`src/lib/exercises/custom-exercise.ts` (schema shared by the form and the Route
+Handler), `POST /api/exercises`, `createCustomExercise` in the exercises
+repository, a third hermetic Vitest project (`dom`, jsdom) folded into
+`pnpm test`, and an e2e catalog seed. Additive edits to
+`e2e/support/reset-database.ts` and `src/features/today/today-screen.tsx`.
+
+**A defect in the Slice B backend, found by the UI and fixed here.**
+`countKnownSlugs` used `sql`${target.slug} = any(${slugs})``. Drizzle expands an
+array interpolated into a raw `sql` template as a parameter LIST, so a single
+slug rendered `= any(($1))` with `$1` bound to the bare string, which Postgres
+rejects as a malformed array literal (22P02). Every muscle, equipment and
+movement-pattern filter on `/api/exercises` answered 500 in a real build. It
+shipped green because `countKnownSlugs` was mocked in the only test covering its
+caller, so its SQL had never been executed. Fixed with `inArray`;
+`tests/integration/taxonomy-slug-check.test.ts` now runs it against Postgres,
+and restoring the old binding turns six tests red. No other raw-`sql` array
+interpolation exists in `src/`.
+
+**Decisions.** Routes are flat (`src/app/library/...`): the phase file's
+`(app)` group predates the built convention, the repo has none, and the URL is
+identical. `ExerciseListParams` is the screen's single state object and table
+state is derived from it rather than mirrored beside it — two stores of "what is
+being shown" is how a client-side filter layer returns by accident. The screen
+syncs that object into the address bar, which is what makes the slug-based
+filtering decision's shareability claim actually true. A duplicate custom
+exercise name is a 409, never a silently suffixed slug. One shared `kind='user'`
+provenance row rather than one per user, since `exercises.created_by` already
+records the author. TanStack Table v9 is used as installed: it renames
+`useReactTable` to `useTable` and requires `tableFeatures()`, and
+`manualFiltering` is deliberately absent because the option only exists once
+`columnFilteringFeature` is registered — not registering it means there is no
+client-side filter path to disable. `docs/FRONTEND_DATA_ARCHITECTURE.md` §5
+records this so nobody "fixes" it back.
+
+**Review.** `tester` and `code-reviewer` both read-only behind a sha256 tree
+fingerprint, which matched afterwards. The reviewer found a real TOCTOU race:
+`createCustomExercise` read-then-inserted under READ COMMITTED, so two
+concurrent creates of the same name could both pass the check and the loser
+would surface the unique-index violation as a 500 where the caller expects 409.
+Fixed by catching `isUniqueViolation` around the transaction, the way the
+passkey path already does; the new concurrent test goes red without it. The
+tester found three untested claims, all confirmed and now covered: the detail
+page's `notFound()`, the phone card list driving the same server params, and the
+POST endpoint's auth guard. Three of its findings were declined with reasons —
+route-level rate-limit wiring is untested for every route in the repo, not just
+this one; the e2e seed's counts and its summary both derive from one constant;
+and the dom tests' Next mocks are backstopped by e2e running the real standalone
+build.
+
+**Verification.** `pnpm verify` exit 0. Unit+dom 137 → 159, integration
+111 → 125, e2e 16 → 23. Twelve mutation proofs, each confirmed applied by grep
+count before its result was believed: client-side sorting (3 red), client-side
+refiltering (2 red), an incomplete query key (2 red), the phone list not driving
+params (1 red), dropping `created_by` (1 red), dropping the transaction (1 red),
+hiding semantic search on any error rather than only 503 (1 red), restoring the
+broken array binding (6 red), removing the unique-violation catch (1 red),
+rendering an empty page instead of `notFound()` (1 red), and dropping the POST
+auth guard (1 red). Read-only probe against the real 3,240-row catalog matched
+direct SQL exactly: `muscle=abdominals` 432, `equipment=barbell` 279, unknown
+slug rejected; catalog unchanged afterwards.
+
+**Still open in Phase 2:** nothing. Success criteria for the library
+("filters + search return correct results; server-side pagination verified via
+request params") are met and now guarded.
