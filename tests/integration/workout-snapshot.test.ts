@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
@@ -443,6 +443,28 @@ describe("the user's timezone", () => {
 
     expect(snapshot.todayPlan?.date).toBe("2026-11-04");
     expect(snapshot.todayPlan?.dayOffset).toBe(8);
+  });
+
+  it("survives a timezone string that is not a real zone", async () => {
+    // The column is plain unconstrained text, and Intl throws RangeError on an
+    // unrecognised zone rather than degrading. Unguarded, one bad row turns the
+    // whole offline cache into a 500 — on the one screen that has to work with
+    // no network.
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await db
+      .update(userProfiles)
+      .set({ timezone: "Mars/Olympus_Mons" })
+      .where(eq(userProfiles.userId, userId));
+    const plan = await seedPlanStartingSoThat(0);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    // Served, from the configured default, rather than failing the request.
+    expect(snapshot.todayPlan?.cycleId).toBe(plan.cycleId);
+    expect(snapshot.todayPlan?.date).toBe(localDateIn("America/Chicago"));
+    // And it says so, because a silently wrong day is its own bug report.
+    expect(warning).toHaveBeenCalledOnce();
+    warning.mockRestore();
   });
 
   it("falls back to the configured default when there is no profile", async () => {

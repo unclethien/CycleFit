@@ -186,6 +186,54 @@ describe("start_session", () => {
     ).toHaveLength(0);
   });
 
+  it("refuses a workout day from another user's cycle", async () => {
+    // A crafted payload rather than anything a client would send: own cycle id,
+    // someone else's day. The day's foreign key would accept it, and the
+    // session would then claim to be working through a plan its author never
+    // saw.
+    const theirs = await seedPlan({ userId: otherUserId, catalog, status: "draft" });
+    const mine = buildStartSession({ plan, dayOffset: 0 });
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        ...mine,
+        payload: {
+          ...mine.payload,
+          workoutDayId: theirs.dayIdByOffset[0] ?? "",
+          exerciseLogs: [],
+        },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("not_found");
+  });
+
+  it("refuses another user's workout day even with no cycle named", async () => {
+    const theirs = await seedPlan({ userId: otherUserId, catalog, status: "draft" });
+    const mine = buildStartSession({ plan, dayOffset: 0 });
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        ...mine,
+        payload: {
+          ...mine.payload,
+          cycleId: null,
+          workoutDayId: theirs.dayIdByOffset[0] ?? "",
+          exerciseLogs: [],
+        },
+      },
+    });
+
+    // Omitting the cycle id must not skip the ownership check with it.
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("not_found");
+  });
+
   it("refuses a planned exercise belonging to someone else", async () => {
     const otherPlan = await seedPlan({
       userId: otherUserId,
