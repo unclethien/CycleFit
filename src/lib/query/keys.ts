@@ -8,8 +8,8 @@ import type { ExerciseListParams } from "@/lib/exercises/list-params";
  * result — keying on a subset and re-filtering client-side reintroduces a
  * second, divergent notion of "what matches".
  *
- * Later phases add `sessionKeys`, `cycleKeys`, `planDraftKeys`,
- * `inspirationKeys` here in the same shape.
+ * Later phases add `sessionKeys`, `planDraftKeys` and `inspirationKeys` here in
+ * the same shape.
  */
 
 export const authKeys = {
@@ -45,4 +45,28 @@ export const exerciseKeys = {
   searches: () => [...exerciseKeys.all, "search"] as const,
   search: (query: string, limit: number) =>
     [...exerciseKeys.searches(), query, limit] as const,
+};
+
+/**
+ * Onboarding. `status` is deliberately its own key rather than a slice of
+ * `state`: `/today` asks the cheap question on every cold start and must not
+ * pull both catalogs into the cache to answer it.
+ */
+export const onboardingKeys = {
+  all: ["onboarding"] as const,
+  state: () => [...onboardingKeys.all, "state"] as const,
+  status: () => [...onboardingKeys.all, "status"] as const,
+};
+
+/**
+ * Training cycles. `detail` takes the cycle id; the builder edits one cycle at
+ * a time and invalidates the list on every structural change, because a saved
+ * day count or an activation both change how the list reads.
+ */
+export const cycleKeys = {
+  all: ["cycles"] as const,
+  lists: () => [...cycleKeys.all, "list"] as const,
+  list: () => [...cycleKeys.lists()] as const,
+  details: () => [...cycleKeys.all, "detail"] as const,
+  detail: (cycleId: string) => [...cycleKeys.details(), cycleId] as const,
 };
