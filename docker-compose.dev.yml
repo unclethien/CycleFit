@@ -1,0 +1,40 @@
+# Local development / integration-test database only.
+#
+# `pnpm dev` runs Next on the host; this file provides just the Postgres it
+# talks to. Unlike docker-compose.yml this one PUBLISHES the database port, on
+# 5433 so it cannot collide with a system Postgres on 5432.
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit pnpm db:migrate
+#
+# Never use this file on a real host — the credentials below are fixed and public.
+
+# Separate project name, and not optional. Without it Compose derives the
+# project from the directory — the same name docker-compose.yml gets — and
+# because both files define a service called `postgres`, this container would
+# REPLACE the production one, join its network, and answer to the `postgres`
+# DNS name. The production `web` would then connect here, to a database whose
+# password is the fixed value below. That is exactly what happened once.
+name: cyclefit-dev
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.6-pg17
+    container_name: cyclefit-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cyclefit
+      POSTGRES_PASSWORD: cyclefit
+      POSTGRES_DB: cyclefit
+    ports:
+      - "5433:5432"
+    volumes:
+      - cyclefit_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cyclefit -d cyclefit"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  cyclefit_dev_pgdata:

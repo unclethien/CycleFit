@@ -1,0 +1,91 @@
+# CycleFit production compose (docs/TRUENAS_DEPLOYMENT.md "Compose architecture").
+#
+# Two services, no hardcoded IPs, no privileged mode, no Docker socket.
+# Migrations run explicitly, never on container boot:
+#   docker compose run --rm web pnpm db:migrate
+
+# Explicit project name. Compose otherwise derives it from the directory, which
+# means docker-compose.dev.yml — same directory, and it also defines a service
+# named `postgres` — would resolve to the SAME project and the SAME service.
+# Starting the dev database then replaces this container, joins this network,
+# and takes over the `postgres` DNS name, so `web` silently connects to the dev
+# database instead. Naming both projects explicitly makes that impossible.
+name: cyclefit
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Precache revision for the service worker (PWA.md §2) — a deploy with
+        # a new SHA invalidates the cached app shell atomically.
+        GIT_SHA: ${GIT_SHA:-dev}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_URL: ${APP_URL}
+      AUTH_SECRET: ${AUTH_SECRET}
+      PASSKEY_RP_ID: ${PASSKEY_RP_ID}
+      PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-CycleFit}
+      PASSKEY_ORIGIN: ${PASSKEY_ORIGIN}
+      DATABASE_URL: ${DATABASE_URL}
+      ENABLE_AI: ${ENABLE_AI:-false}
+      AI_GATEWAY_BASE_URL: ${AI_GATEWAY_BASE_URL:-}
+      AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:-}
+      AI_PLANNER_MODEL: ${AI_PLANNER_MODEL:-}
+      AI_VIDEO_MODEL: ${AI_VIDEO_MODEL:-}
+      AI_FAST_MODEL: ${AI_FAST_MODEL:-}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-America/Chicago}
+      MEDIA_STORAGE_PATH: ${MEDIA_STORAGE_PATH:-/app/data/media}
+      GIT_SHA: ${GIT_SHA:-dev}
+    ports:
+      - "${CYCLEFIT_PORT:-3000}:3000"
+    volumes:
+      # Set CYCLEFIT_MEDIA_PATH in .env to bind a TrueNAS dataset instead of
+      # the Docker-managed volume (TRUENAS_DEPLOYMENT.md "Named volumes vs
+      # TrueNAS bind mounts").
+      - ${CYCLEFIT_MEDIA_PATH:-cyclefit_media}:/app/data/media
+    healthcheck:
+      # No curl in the runtime image; Node is already there.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  postgres:
+    # Pinned version + major. Never `:latest` — an unattended major bump would
+    # take the data directory with it.
+    image: pgvector/pgvector:0.8.6-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ${CYCLEFIT_DATA_PATH:-cyclefit_pgdata}:/var/lib/postgresql/data
+      - ${CYCLEFIT_BACKUP_PATH:-cyclefit_backups}:/backups
+    # Deliberately NO `ports:` — Postgres is reachable only over the compose
+    # network, by the `web` service, by DNS name.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  cyclefit_pgdata:
+  cyclefit_media:
+  cyclefit_backups:
