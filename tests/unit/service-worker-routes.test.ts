@@ -1,0 +1,53 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+/**
+ * How `/api/*` is excluded from the service worker cache.
+ *
+ * The exclusion used to be a hand-rolled `fetch` listener registered before
+ * Serwist's, with a comment asserting that running first meant the other
+ * listener would not also handle the event. That is not how `fetch` listeners
+ * work — every listener receives every `FetchEvent`. So `defaultCache`'s
+ * NetworkFirst rule for same-origin `/api/` GETs also ran and called
+ * `respondWith` on an already-answered event, throwing `InvalidStateError` once
+ * per API request. The response still arrived from the first handler, so
+ * nothing user-visible broke and no test noticed.
+ *
+ * Routes, unlike listeners, are ordered and exclusive: first match wins. That
+ * is the property this file pins, and it is pinned against the source because
+ * the failure is an uncaught exception inside a worker — Playwright exposes no
+ * service-worker exception event to assert on, so an e2e test cannot tell the
+ * two shapes apart. Verified by reverting to the old shape: this goes red,
+ * every e2e test stays green.
+ */
+
+const SOURCE = "src/app/sw.ts";
+
+function source(): string {
+  return readFileSync(SOURCE, "utf8");
+}
+
+describe("service worker /api exclusion", () => {
+  it("registers no fetch listener of its own", () => {
+    expect(source()).not.toMatch(/addEventListener\(\s*["']fetch["']/);
+  });
+
+  it("expresses the exclusion as a NetworkOnly route", () => {
+    const text = source();
+
+    expect(text).toContain("NetworkOnly");
+    expect(text).toMatch(/pathname\.startsWith\(\s*["']\/api\/["']\s*\)/);
+  });
+
+  it("puts that route ahead of the default cache, where order decides", () => {
+    const text = source();
+    const exclusion = text.indexOf("new NetworkOnly()");
+    const defaults = text.indexOf("...defaultCache");
+
+    expect(exclusion).toBeGreaterThan(-1);
+    expect(defaults).toBeGreaterThan(-1);
+    // Behind defaultCache the NetworkFirst rule for `/api/` GETs would match
+    // first and the exclusion would never run.
+    expect(exclusion).toBeLessThan(defaults);
+  });
+});
