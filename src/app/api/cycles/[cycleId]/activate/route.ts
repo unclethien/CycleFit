@@ -1,0 +1,47 @@
+import { NextResponse } from "next/server";
+
+import { requireApiUser } from "@/server/auth/middleware";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { apiError, enforceRateLimit } from "@/server/http/request";
+import { activateCycle } from "@/server/services/cycle-activation";
+
+/**
+ * Make a cycle live.
+ *
+ * Its own endpoint rather than a status field on the update, because activation
+ * is a transition with its own rules — one active cycle per user, drafts only,
+ * fourteen days present — and folding it into a general update would make those
+ * rules reachable by any client that happened to send a status.
+ */
+export const dynamic = "force-dynamic";
+
+const FAILURES = {
+  not_found: ["not_found", "That cycle does not exist."],
+  not_draft: ["conflict", "Only a draft cycle can be activated."],
+  incomplete: ["bad_request", "A cycle needs all fourteen days before it can start."],
+  already_active: ["conflict", "You already have an active cycle."],
+} as const;
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ cycleId: string }> },
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-activate", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const { cycleId } = await context.params;
+  const outcome = await activateCycle(auth.user.id, cycleId);
+
+  if (!outcome.ok) {
+    const [code, message] = FAILURES[outcome.reason];
+    return apiError(code, message);
+  }
+
+  return NextResponse.json({
+    cycleId,
+    activatedAt: outcome.activatedAt.toISOString(),
+  });
+}

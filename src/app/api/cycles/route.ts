@@ -1,0 +1,42 @@
+import { NextResponse } from "next/server";
+
+import { cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { requireApiUser } from "@/server/auth/middleware";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import {
+  createCycle,
+  listCycles,
+  UnknownExerciseError,
+} from "@/server/repositories/cycle-editor";
+
+/** The manual cycle builder's list and create. */
+export const dynamic = "force-dynamic";
+
+export async function GET(): Promise<NextResponse> {
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  return NextResponse.json({ cycles: await listCycles(auth.user.id) });
+}
+
+export async function POST(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-create", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const body = await parseJsonBody(request, cyclePlanSchema);
+  if (!body.ok) return body.response;
+
+  try {
+    const cycleId = await createCycle(auth.user.id, body.data);
+    return NextResponse.json({ cycleId }, { status: 201 });
+  } catch (error) {
+    if (error instanceof UnknownExerciseError) {
+      return apiError("bad_request", error.message, { details: error.exerciseIds });
+    }
+    throw error;
+  }
+}

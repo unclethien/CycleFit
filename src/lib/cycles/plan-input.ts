@@ -1,0 +1,207 @@
+import { z } from "zod";
+
+/**
+ * The manual cycle builder's contract — one schema for the RHF form and the
+ * Route Handler (docs/FRONTEND_DATA_ARCHITECTURE.md §6).
+ *
+ * Deliberately free of `server-only` and of any Drizzle import: this module is
+ * bundled into the browser. The enum tuples are literal rather than reads of the
+ * `pgEnum` definitions for that reason, and a unit test pins them against the
+ * real Postgres enums so drift fails the hermetic gate instead of a write.
+ *
+ * The shape is the plan tree as the user edits it — days holding groups holding
+ * exercises — rather than the three flat tables it is stored in. The repository
+ * does that flattening, because position and group membership are properties of
+ * the tree and reconstructing them from three independent arrays on the client
+ * is how a plan ends up with an exercise pointing at a group on another day.
+ */
+
+export const CYCLE_DAY_COUNT = 14;
+
+export const EXERCISE_GROUP_KINDS = ["normal", "superset", "circuit"] as const;
+
+export const PROGRESSION_STRATEGIES = [
+  "manual",
+  "linear",
+  "double_progression",
+  "amrap_based",
+  "time_progression",
+  "bodyweight_progression",
+  "repetition_progression",
+] as const;
+
+export const PLANNED_EXERCISE_SOURCES = [
+  "established",
+  "progression",
+  "inspiration",
+] as const;
+
+export const TRAINING_CYCLE_STATUSES = [
+  "draft",
+  "active",
+  "completed",
+  "archived",
+] as const;
+
+export const TRAINING_CYCLE_SOURCES = ["manual", "deterministic", "ai"] as const;
+
+export type ExerciseGroupKind = (typeof EXERCISE_GROUP_KINDS)[number];
+export type TrainingCycleStatus = (typeof TRAINING_CYCLE_STATUSES)[number];
+
+export const MAX_DAY_NAME_LENGTH = 80;
+export const MAX_NOTE_LENGTH = 500;
+
+/**
+ * Caps. A day with sixty exercises is a data-entry accident, not a workout, and
+ * without a ceiling one save can insert unbounded rows.
+ */
+export const MAX_EXERCISES_PER_DAY = 30;
+export const MAX_GROUPS_PER_DAY = 15;
+
+/**
+ * Bounds matching the column precisions in DATA_MODEL.md. Without them a load of
+ * 100000 reaches `numeric(6,2)`, Postgres raises a numeric overflow, and a
+ * typo surfaces as a 500 instead of the 400 it is.
+ */
+const MAX_NUMERIC_6_2 = 9999.99;
+const MAX_NUMERIC_8_2 = 999999.99;
+
+const uuid = z.uuid();
+
+/** `date` columns, not timestamps — a cycle starts on a day, not at an instant. */
+const localDate = z.iso.date();
+
+const optionalNote = z.string().trim().max(MAX_NOTE_LENGTH).optional();
+
+const nonNegative = (max: number) => z.number().min(0).max(max);
+
+const plannedExercise = z
+  .object({
+    /** Client-minted so the tree can be edited before it is ever saved. */
+    id: uuid,
+    exerciseId: uuid,
+    /** Null for an ungrouped exercise; otherwise a group on the SAME day. */
+    groupId: uuid.nullable().default(null),
+    sets: z.int().min(1).max(50).nullable().default(null),
+    repMin: z.int().min(0).max(10_000).nullable().default(null),
+    repMax: z.int().min(0).max(10_000).nullable().default(null),
+    targetLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
+    targetAssistedLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
+    targetRir: z.int().min(0).max(30).nullable().default(null),
+    targetRpe: z.number().min(0).max(10).nullable().default(null),
+    targetDurationSeconds: z.int().min(0).max(86_400).nullable().default(null),
+    targetDistanceM: nonNegative(MAX_NUMERIC_8_2).nullable().default(null),
+    restSeconds: z.int().min(0).max(3_600).nullable().default(null),
+    /**
+     * Stored now, read by the progression engine later. Recorded at planning
+     * time because that is when the person deciding is looking at the exercise.
+     */
+    progressionStrategy: z.enum(PROGRESSION_STRATEGIES).default("manual"),
+    sourceType: z.enum(PLANNED_EXERCISE_SOURCES).default("established"),
+    note: optionalNote,
+  })
+  .refine(
+    (exercise) =>
+      exercise.repMin === null ||
+      exercise.repMax === null ||
+      exercise.repMin <= exercise.repMax,
+    {
+      // A range that runs backwards prefills the logger with a floor above its
+      // own ceiling, and every later comparison against it is meaningless.
+      error: "The rep range runs backwards.",
+      path: ["repMax"],
+    },
+  );
+
+const exerciseGroup = z.object({
+  id: uuid,
+  kind: z.enum(EXERCISE_GROUP_KINDS).default("normal"),
+  /** The letter the user sees — the A of an A1/A2 superset. */
+  label: z.string().trim().max(8).nullable().default(null),
+  rounds: z.int().min(1).max(50).nullable().default(null),
+  restSecondsAfter: z.int().min(0).max(3_600).nullable().default(null),
+});
+
+const workoutDay = z
+  .object({
+    dayOffset: z
+      .int()
+      .min(0)
+      .max(CYCLE_DAY_COUNT - 1),
+    name: z.string().trim().max(MAX_DAY_NAME_LENGTH).nullable().default(null),
+    isRest: z.boolean().default(false),
+    estimatedMinutes: z.int().min(0).max(600).nullable().default(null),
+    notes: optionalNote,
+    groups: z.array(exerciseGroup).max(MAX_GROUPS_PER_DAY).default([]),
+    exercises: z.array(plannedExercise).max(MAX_EXERCISES_PER_DAY).default([]),
+  })
+  .refine((day) => !day.isRest || day.exercises.length === 0, {
+    // A rest day carrying exercises renders as rest on /today and as work in the
+    // logger, and only one of those can be what the user meant.
+    error: "A rest day cannot carry exercises.",
+    path: ["exercises"],
+  })
+  .refine(
+    (day) => {
+      const groupIds = new Set(day.groups.map((group) => group.id));
+      return day.exercises.every(
+        (exercise) => exercise.groupId === null || groupIds.has(exercise.groupId),
+      );
+    },
+    {
+      // The FK is ON DELETE SET NULL, so a dangling reference would not fail the
+      // insert — it would silently un-group the exercise instead.
+      error: "An exercise references a group that is not on this day.",
+      path: ["exercises"],
+    },
+  );
+
+export const cyclePlanSchema = z
+  .object({
+    startsOn: localDate,
+    goal: z.string().trim().max(MAX_NOTE_LENGTH).nullable().default(null),
+    days: z.array(workoutDay).length(CYCLE_DAY_COUNT),
+  })
+  .refine(
+    (plan) => new Set(plan.days.map((day) => day.dayOffset)).size === CYCLE_DAY_COUNT,
+    {
+      /**
+       * Exactly fourteen distinct offsets, 0-13. `workout_days` has a unique
+       * key on (cycle, day_offset), so a duplicate would be a constraint
+       * violation surfacing as a 500 rather than a message the user can act on
+       * — and a gap would leave a cycle that /today cannot schedule.
+       */
+      error: "A cycle needs exactly fourteen distinct days.",
+      path: ["days"],
+    },
+  );
+
+export type CyclePlanInput = z.input<typeof cyclePlanSchema>;
+export type CyclePlan = z.infer<typeof cyclePlanSchema>;
+export type CyclePlanDay = CyclePlan["days"][number];
+export type CyclePlanExercise = CyclePlanDay["exercises"][number];
+export type CyclePlanGroup = CyclePlanDay["groups"][number];
+
+/** `starts_on + 13`, inclusive of both ends, matching `training_cycles.ends_on`. */
+export function cycleEndDate(startsOn: string): string {
+  const start = new Date(`${startsOn}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() + CYCLE_DAY_COUNT - 1);
+  return start.toISOString().slice(0, 10);
+}
+
+/** An empty fourteen-day cycle — what `/plan/new` starts the editor from. */
+export function emptyCyclePlan(startsOn: string): CyclePlan {
+  return {
+    startsOn,
+    goal: null,
+    days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
+      dayOffset,
+      name: null,
+      isRest: false,
+      estimatedMinutes: null,
+      notes: undefined,
+      groups: [],
+      exercises: [],
+    })),
+  };
+}
