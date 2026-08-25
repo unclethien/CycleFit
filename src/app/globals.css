@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/*
+ * Tailwind v4 is CSS-first: theme tokens live here via @theme, not in a
+ * tailwind.config.js (which v4 removed by default). Any snippet that edits a
+ * JS config file is pre-v4 and does not apply.
+ */
+@theme {
+  --color-surface: oklch(0.16 0.01 260);
+  --color-surface-raised: oklch(0.21 0.015 260);
+  --color-border-subtle: oklch(0.31 0.015 260);
+  --color-ink: oklch(0.97 0.005 260);
+  --color-ink-muted: oklch(0.72 0.015 260);
+  --color-accent: oklch(0.72 0.16 145);
+  --color-accent-ink: oklch(0.16 0.02 145);
+  --color-danger: oklch(0.65 0.19 25);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  /* PRODUCT_SPEC §14: the app runs standalone on a phone; overscroll bounce
+     reads as a broken native app rather than a web page. */
+  overscroll-behavior-y: none;
+}
+
+body {
+  min-height: 100dvh;
+  /* Respect the iPhone notch/home indicator in standalone display mode. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* Gym use: taps land on gloved, sweaty hands. 44px is the iOS minimum. */
+button,
+[role="button"] {
+  min-height: 44px;
+}

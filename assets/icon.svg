@@ -1,0 +1,30 @@
+<!--
+  CycleFit app icon source.
+
+  PNG variants under public/icons/ are rendered from this file and from
+  icon-maskable.svg by scripts/generate-icons.sh. Edit the SVG, re-run the
+  script, commit both.
+
+  The mark: a cycle arc (the 14-day cycle) wrapped around a barbell (the
+  logging). Deliberately high-contrast and chunky — it has to read at 192px on
+  a home screen in a gym.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0b0f14"/>
+
+  <!-- Cycle arc: open at the top-right so the arrowhead reads as motion. -->
+  <path
+    d="M 256 96 A 160 160 0 1 0 396 176"
+    fill="none"
+    stroke="#4ade80"
+    stroke-width="34"
+    stroke-linecap="round"/>
+  <path
+    d="M 330 92 L 404 168 L 322 186 Z"
+    fill="#4ade80"/>
+
+  <!-- Barbell -->
+  <rect x="146" y="240" width="220" height="32" rx="16" fill="#f8fafc"/>
+  <rect x="120" y="208" width="34" height="96" rx="14" fill="#f8fafc"/>
+  <rect x="358" y="208" width="34" height="96" rx="14" fill="#f8fafc"/>
+</svg>
