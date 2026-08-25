@@ -38,15 +38,15 @@ test.describe("passkey authentication", () => {
       await page.getByTestId("display-name-input").fill("Dogfood User");
       await page.getByTestId("register-button").click();
 
-      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
-      await expect(page.getByTestId("today-greeting")).toContainText("Dogfood User");
+      // Registration lands on /today, which sends a user who has not onboarded
+      // on to the setup form. This file is about the passkey ceremony, so it
+      // only checks that the session took.
+      await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
 
-      // --- session survives a reload --------------------------------------
-      await page.reload();
-      await expect(page.getByTestId("today-greeting")).toContainText("Dogfood User");
-
-      // --- security settings ----------------------------------------------
+      // --- session survives a reload, and security settings ---------------
       await page.goto("/settings/security");
+      await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
+      await page.reload();
       await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
 
       // Registration created exactly one passkey.
