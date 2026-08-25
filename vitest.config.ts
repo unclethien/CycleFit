@@ -44,14 +44,21 @@ export default defineConfig({
         test: {
           name: "dom",
           /**
+           * Everything that needs a browser environment, React or not.
+           *
            * Component tests for the pieces whose whole job is wiring — the
            * library table has to turn its own state into request params, and
            * FRONTEND_DATA_ARCHITECTURE.md §8 asks for a guard that a mocked
            * Route Handler receives them. A test of the mapping function alone
            * would stay green if the component stopped calling it.
+           *
+           * Also the offline queue, which is not React but is thoroughly a
+           * browser: it needs IndexedDB, `window` and `document` to exist at
+           * all. Hence `.test.ts` as well as `.test.tsx` — the project is
+           * defined by its environment, not by whether JSX appears in the file.
            */
           environment: "jsdom",
-          include: ["tests/dom/**/*.test.tsx"],
+          include: ["tests/dom/**/*.test.ts", "tests/dom/**/*.test.tsx"],
           setupFiles: ["tests/dom/setup.ts"],
         },
       },
