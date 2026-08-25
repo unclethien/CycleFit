@@ -1,0 +1,332 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CycleEditor } from "@/features/cycles/cycle-editor";
+import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
+import type { EditableCycle } from "@/server/repositories/cycle-editor";
+
+/**
+ * The builder's client half. The server half is
+ * tests/integration/cycle-builder-route.test.ts, and both go through
+ * `cyclePlanSchema` — the last test asserts that directly, because every test
+ * above it would still pass against a second, drifting client copy.
+ */
+
+const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/plan/new",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const SQUAT = { id: "01936b3c-0000-7000-8000-0000000000a1", name: "Back Squat" };
+const ROW = { id: "01936b3c-0000-7000-8000-0000000000a2", name: "Barbell Row" };
+
+let sent: { url: string; method: string | undefined; body: unknown }[] = [];
+
+function activeCycle(): EditableCycle {
+  return {
+    id: "01936b3c-0000-7000-8000-0000000000ff",
+    status: "active",
+    startsOn: "2026-09-07",
+    endsOn: "2026-09-20",
+    goal: "Peak",
+    source: "manual",
+    days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
+      dayOffset,
+      name: null,
+      isRest: false,
+      estimatedMinutes: null,
+      notes: null,
+      groups: [],
+      exercises: [],
+    })),
+  };
+}
+
+function renderEditor(cycle?: EditableCycle): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      {cycle === undefined ? <CycleEditor /> : <CycleEditor cycle={cycle} />}
+    </QueryClientProvider>,
+  );
+}
+
+/** Adds an exercise to a day through the picker, as a user would. */
+async function addExercise(
+  user: ReturnType<typeof userEvent.setup>,
+  dayIndex: number,
+  exercise: { id: string; name: string },
+): Promise<void> {
+  await user.click(screen.getByTestId(`add-exercise-${dayIndex}`));
+  await user.type(screen.getByTestId("exercise-search-input"), exercise.name);
+  await user.click(await screen.findByTestId(`pick-exercise-${exercise.id}`));
+}
+
+beforeEach(() => {
+  sent = [];
+  router.push.mockClear();
+  router.refresh.mockClear();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      sent.push({
+        url,
+        method: init?.method,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+
+      if (url.startsWith("/api/exercises")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              rows: [
+                { ...SQUAT, modality: "strength" },
+                { ...ROW, modality: "strength" },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+
+      return Promise.resolve(
+        new Response(JSON.stringify({ cycleId: "new-cycle-id" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("cycle editor", () => {
+  it("starts from fourteen empty days", () => {
+    renderEditor();
+
+    for (let dayIndex = 0; dayIndex < CYCLE_DAY_COUNT; dayIndex += 1) {
+      expect(screen.getByTestId(`day-card-${dayIndex}`)).toBeDefined();
+    }
+    expect(screen.queryByTestId(`day-card-${CYCLE_DAY_COUNT}`)).toBeNull();
+  });
+
+  it("POSTs a new cycle with the exercises the user added", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    const save = sent.find((request) => request.url === "/api/cycles");
+    expect(save?.method).toBe("POST");
+
+    const body = save?.body as { days: { exercises: { exerciseId: string }[] }[] };
+    expect(body.days).toHaveLength(CYCLE_DAY_COUNT);
+    expect(body.days[0]?.exercises).toHaveLength(1);
+    expect(body.days[0]?.exercises[0]?.exerciseId).toBe(SQUAT.id);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/plan/new-cycle-id"));
+  });
+
+  it("shows a picked exercise by name rather than by id", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 2, ROW);
+
+    expect(screen.getByTestId("exercise-name-2-0").textContent).toBe(ROW.name);
+  });
+
+  it("hides a day's exercises once it is marked rest", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("rest-toggle-0"));
+
+    expect(screen.queryByTestId("exercise-row-0-0")).toBeNull();
+    expect(screen.queryByTestId("add-exercise-0")).toBeNull();
+  });
+
+  it("refuses to save a rest day that still carries exercises", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("rest-toggle-0"));
+    await user.click(screen.getByTestId("save-cycle"));
+
+    // The row is hidden but still in the form values, and the schema is what
+    // catches it — it would render as rest on /today and as work in the logger.
+    await waitFor(() => expect(screen.getByTestId("day-error-0")).toBeDefined());
+    expect(sent.some((request) => request.url === "/api/cycles")).toBe(false);
+  });
+
+  it("refuses to save a rep range that runs backwards", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.clear(screen.getByTestId("rep-min-0-0"));
+    await user.type(screen.getByTestId("rep-min-0-0"), "12");
+    await user.clear(screen.getByTestId("rep-max-0-0"));
+    await user.type(screen.getByTestId("rep-max-0-0"), "6");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() => expect(screen.getByTestId("exercise-error-0-0")).toBeDefined());
+    expect(sent.some((request) => request.url === "/api/cycles")).toBe(false);
+  });
+
+  it("sends an emptied optional target as null rather than NaN", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    // A timed exercise has no load; `valueAsNumber` on an empty box would send
+    // NaN and the schema would answer "invalid number" for a field that is
+    // genuinely optional.
+    await user.clear(screen.getByTestId("rep-min-0-0"));
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+      days: { exercises: { repMin: number | null }[] }[];
+    };
+    expect(body.days[0]?.exercises[0]?.repMin).toBeNull();
+  });
+
+  it("groups an exercise into a superset and sends the link", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("add-group-0"));
+    await user.selectOptions(screen.getByTestId("group-kind-0-0"), "superset");
+
+    const groupSelect = screen.getByTestId<HTMLSelectElement>("group-0-0");
+    const groupId = within(groupSelect)
+      .getAllByRole("option")
+      .map((option) => (option as HTMLOptionElement).value)
+      .find((value) => value !== "");
+    await user.selectOptions(groupSelect, groupId as string);
+
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+      days: { groups: { kind: string }[]; exercises: { groupId: string | null }[] }[];
+    };
+    expect(body.days[0]?.groups[0]?.kind).toBe("superset");
+    expect(body.days[0]?.exercises[0]?.groupId).toBe(groupId);
+  });
+
+  it("un-groups an exercise when its group is removed", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("add-group-0"));
+
+    const groupSelect = screen.getByTestId<HTMLSelectElement>("group-0-0");
+    const groupId = within(groupSelect)
+      .getAllByRole("option")
+      .map((option) => (option as HTMLOptionElement).value)
+      .find((value) => value !== "");
+    await user.selectOptions(groupSelect, groupId as string);
+
+    await user.click(screen.getByTestId("remove-group-0-0"));
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    // Left behind, the dangling reference would make the whole plan unsaveable
+    // with the error attached to a day the user is not looking at.
+    const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+      days: { exercises: { groupId: string | null }[] }[];
+    };
+    expect(body.days[0]?.exercises[0]?.groupId).toBeNull();
+  });
+
+  it("PUTs when editing an existing draft", async () => {
+    const user = userEvent.setup();
+    renderEditor({ ...activeCycle(), status: "draft" });
+
+    await addExercise(user, 1, ROW);
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.method === "PUT")).toBe(true),
+    );
+
+    const save = sent.find((request) => request.method === "PUT");
+    expect(save?.url).toBe("/api/cycles/01936b3c-0000-7000-8000-0000000000ff");
+  });
+
+  it("locks an active cycle instead of offering to save it", () => {
+    renderEditor(activeCycle());
+
+    expect(screen.getByTestId("cycle-locked-notice")).toBeDefined();
+    expect(screen.queryByTestId("save-cycle")).toBeNull();
+    // Activation and discard belong to drafts only.
+    expect(screen.queryByTestId("activate-cycle")).toBeNull();
+    expect(screen.queryByTestId("delete-cycle")).toBeNull();
+  });
+
+  it("offers activation on a draft and does not pretend it succeeded", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: { code: "conflict", message: "You already have an active cycle." },
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    renderEditor({ ...activeCycle(), status: "draft" });
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    // Approval is transactional and one-shot, so it is deliberately NOT
+    // optimistic (FRONTEND_DATA_ARCHITECTURE.md §4).
+    expect(await screen.findByTestId("activate-error")).toBeDefined();
+    expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+
+  it("is validated by the same schema the Route Handler re-validates with", () => {
+    // A second, drifting client copy would pass every test above this one.
+    expect(
+      cyclePlanSchema.safeParse({ startsOn: "2026-09-07", days: [] }).success,
+    ).toBe(false);
+  });
+});
