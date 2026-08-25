@@ -109,10 +109,22 @@ export function OnboardingForm({
         method: "PUT",
         body: JSON.stringify(input),
       }),
-    onSuccess: () => {
-      // Both keys: `status` gates the /today redirect and `state` is what this
-      // form reads back, and the submission changed the answer to each.
-      void queryClient.invalidateQueries({ queryKey: onboardingKeys.all });
+    onSuccess: (_saved, submitted) => {
+      /**
+       * Prime the status key rather than only invalidating it.
+       *
+       * `/today` gates its redirect on this exact query, and an invalidation
+       * leaves the stale answer in the cache until the refetch lands — so the
+       * screen we are about to push to would read "not onboarded", bounce
+       * straight back here, and the user would be stuck in a loop between two
+       * screens that each think the other is where they belong.
+       */
+      queryClient.setQueryData(onboardingKeys.status(), {
+        onboarded: true,
+        unitSystem: submitted.unitSystem,
+      });
+      // The full read really is stale — this form is what changed it.
+      void queryClient.invalidateQueries({ queryKey: onboardingKeys.state() });
       router.push("/today");
     },
   });

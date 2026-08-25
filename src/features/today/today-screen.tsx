@@ -78,6 +78,28 @@ export function TodayScreen() {
 
   const offline = session.isError;
 
+  /**
+   * While the redirect is in flight, render a screen with nothing on it to
+   * click.
+   *
+   * A client-side replace cannot happen before hydration, so there is always a
+   * window where the ordinary screen is interactive and about to be navigated
+   * away from. Leaving the nav up during it means a tap can land on a link that
+   * is detached before the click resolves, and the user ends up somewhere they
+   * did not choose — or nowhere at all.
+   */
+  if (needsOnboarding) {
+    return (
+      <main
+        className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10"
+        data-testid="today-onboarding-redirect"
+      >
+        <h1 className="text-2xl font-semibold">Today</h1>
+        <p className="text-[var(--color-ink-muted)]">Setting up your training…</p>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
       <header className="flex items-baseline justify-between">

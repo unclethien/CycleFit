@@ -33,12 +33,22 @@ test.beforeAll(async () => {
   }
 });
 
-/** Registers a fresh first user and lands on `/today`. */
+/**
+ * Registers a fresh first user and puts them on the library.
+ *
+ * Registration lands on `/today`, which sends a user who has not onboarded on
+ * to `/onboarding` — so this waits for wherever the app settles and then goes
+ * to the library directly. These journeys are about the catalog and have
+ * nothing to say about onboarding.
+ */
 async function signIn(page: Page): Promise<void> {
   await page.goto("/register");
   await page.getByTestId("display-name-input").fill("Library Browser");
   await page.getByTestId("register-button").click();
-  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+
+  await page.goto("/library");
+  await expect(page).toHaveURL(/\/library/);
 }
 
 test.describe("exercise library", () => {
@@ -51,8 +61,6 @@ test.describe("exercise library", () => {
       await signIn(page);
 
       // --- journey 4: browsing ------------------------------------------
-      await page.getByTestId("library-link").click();
-      await expect(page).toHaveURL(/\/library/);
 
       await expect(page.getByTestId("library-count")).toContainText(
         `${String(E2E_SEED_SUMMARY.total)} exercises`,
