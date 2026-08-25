@@ -177,6 +177,16 @@ export const cyclePlanSchema = z
   );
 
 export type CyclePlanInput = z.input<typeof cyclePlanSchema>;
+export type CyclePlanDayInput = CyclePlanInput["days"][number];
+/**
+ * `exercises` and `groups` carry `.default([])`, so on the INPUT side they are
+ * optional and a bare indexed access on them does not type-check. Unwrapped
+ * once here rather than at each of the editor's call sites.
+ */
+export type CyclePlanExerciseInput = NonNullable<
+  CyclePlanDayInput["exercises"]
+>[number];
+export type CyclePlanGroupInput = NonNullable<CyclePlanDayInput["groups"]>[number];
 export type CyclePlan = z.infer<typeof cyclePlanSchema>;
 export type CyclePlanDay = CyclePlan["days"][number];
 export type CyclePlanExercise = CyclePlanDay["exercises"][number];
