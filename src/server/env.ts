@@ -1,0 +1,195 @@
+import "server-only";
+import { z } from "zod";
+
+/**
+ * Server-only environment contract (ARCHITECTURE.md "Env & config").
+ *
+ * Fail-fast at boot: an instance that starts with a bad secret or a missing
+ * database URL is worse than one that refuses to start, because the failure
+ * would otherwise surface mid-workout.
+ *
+ * The variable set here is the same one documented in
+ * docs/TRUENAS_DEPLOYMENT.md "Environment reference" and `.env.example`.
+ * Adding a variable means updating all three.
+ */
+
+const nonEmpty = (label: string) => z.string().trim().min(1, `${label} is required`);
+
+/** `"false"`/`"0"`/`"no"` are all falsey; anything else present is truthy. */
+const booleanish = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.enum(["true", "false", "1", "0", "yes", "no"]))
+  .transform((value) => value === "true" || value === "1" || value === "yes");
+
+const httpUrl = (label: string) =>
+  z
+    .string()
+    .trim()
+    .url(`${label} must be an absolute URL`)
+    .refine(
+      (value) => value.startsWith("http://") || value.startsWith("https://"),
+      `${label} must use http:// or https://`,
+    )
+    // A trailing slash silently breaks WebAuthn origin comparison, which is an
+    // exact string match — normalize instead of letting it fail at ceremony time.
+    .transform((value) => value.replace(/\/+$/, ""));
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+
+    /** Public origin the app is served at; also the session cookie origin. */
+    APP_URL: httpUrl("APP_URL"),
+
+    /** Session/cookie signing secret. 32-byte base64 from `openssl rand -base64 32`. */
+    AUTH_SECRET: nonEmpty("AUTH_SECRET").pipe(
+      z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+    ),
+
+    /**
+     * WebAuthn Relying Party ID — the bare domain, no scheme, no port.
+     * TRUENAS_DEPLOYMENT.md: changing this after passkeys exist breaks them.
+     */
+    PASSKEY_RP_ID: nonEmpty("PASSKEY_RP_ID").pipe(
+      z
+        .string()
+        .regex(
+          /^[a-z0-9.-]+$/i,
+          "PASSKEY_RP_ID must be a bare domain (no scheme, no port, no path)",
+        ),
+    ),
+    PASSKEY_RP_NAME: nonEmpty("PASSKEY_RP_NAME").default("CycleFit"),
+    /** Exact origin passkey ceremonies must match: scheme + host (+ port). */
+    PASSKEY_ORIGIN: httpUrl("PASSKEY_ORIGIN"),
+
+    DATABASE_URL: nonEmpty("DATABASE_URL").pipe(
+      z
+        .string()
+        .regex(/^postgres(ql)?:\/\//, "DATABASE_URL must be a postgres:// URL"),
+    ),
+
+    /**
+     * AI boundary (AI_ARCHITECTURE.md). When ENABLE_AI is false the app binds
+     * FakeGateway and never reads the OmniRouter settings, so they stay
+     * optional — a CI run or an AI-less deploy must not need a real endpoint.
+     */
+    ENABLE_AI: booleanish.default(false),
+    AI_GATEWAY_BASE_URL: httpUrl("AI_GATEWAY_BASE_URL").optional(),
+    AI_GATEWAY_API_KEY: z.string().trim().min(1).optional(),
+
+    /** Logical model ROLES resolved by OmniRouter — never provider model strings. */
+    AI_PLANNER_MODEL: z.string().trim().min(1).optional(),
+    AI_VIDEO_MODEL: z.string().trim().min(1).optional(),
+    AI_FAST_MODEL: z.string().trim().min(1).optional(),
+    AI_EMBEDDING_MODEL: z.string().trim().min(1).optional(),
+
+    DEFAULT_TIMEZONE: nonEmpty("DEFAULT_TIMEZONE").default("America/Chicago"),
+
+    /** In-container path media is written to — an app path, not a host path. */
+    MEDIA_STORAGE_PATH: nonEmpty("MEDIA_STORAGE_PATH").default("/app/data/media"),
+
+    /** Injected by the Docker build; also the service worker precache revision. */
+    GIT_SHA: z.string().trim().min(1).default("dev"),
+  })
+  .superRefine((env, ctx) => {
+    if (!env.ENABLE_AI) return;
+
+    // With AI on, a missing endpoint is a boot-time misconfiguration rather
+    // than a runtime surprise on the first plan generation.
+    const required = [
+      "AI_GATEWAY_BASE_URL",
+      "AI_GATEWAY_API_KEY",
+      "AI_PLANNER_MODEL",
+      "AI_VIDEO_MODEL",
+      "AI_FAST_MODEL",
+      "AI_EMBEDDING_MODEL",
+    ] as const;
+
+    for (const key of required) {
+      if (!env[key]) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `${key} is required when ENABLE_AI=true`,
+        });
+      }
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+/**
+ * `next build` imports every route module to collect page data, which reaches
+ * this module and would demand a full, valid environment at image-build time.
+ * Baking real secrets into a Docker layer to satisfy a compile step is exactly
+ * what should not happen, so the build phase gets placeholders instead.
+ *
+ * This does not weaken the boot guarantee: the server process starts outside
+ * this phase and re-runs the real validation, so a misconfigured deploy still
+ * fails immediately and loudly. Only compilation is exempt.
+ */
+const BUILD_PHASE_PLACEHOLDERS = {
+  APP_URL: "http://localhost:3000",
+  AUTH_SECRET: "build-phase-placeholder-not-a-real-secret",
+  PASSKEY_RP_ID: "localhost",
+  PASSKEY_ORIGIN: "http://localhost:3000",
+  DATABASE_URL: "postgres://build:build@localhost:5432/build",
+} as const;
+
+/**
+ * Drops variables that are present but empty.
+ *
+ * docker-compose interpolation writes `FOO: ${FOO:-}` as an empty string rather
+ * than leaving the variable unset, so every optional variable arrives as `""`.
+ * Zod's `.optional()` only accepts `undefined`, so without this an AI-less
+ * deploy fails its boot complaining that AI_GATEWAY_BASE_URL is not a URL —
+ * which was the observed failure the first time this stack came up under
+ * compose.
+ *
+ * Required variables that arrive empty are reported as missing, which is both
+ * true and a clearer message than a format complaint.
+ */
+function withoutEmptyValues(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  // Copy-then-delete rather than build-up: Next augments ProcessEnv so that
+  // NODE_ENV is a required property, and an empty object literal does not
+  // satisfy that type.
+  const result: Record<string, string | undefined> = { ...source };
+
+  for (const [key, value] of Object.entries(result)) {
+    if (typeof value === "string" && value.trim() === "") delete result[key];
+  }
+
+  return result as NodeJS.ProcessEnv;
+}
+
+function loadEnv(): Env {
+  const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+  const provided = withoutEmptyValues(process.env);
+
+  const source: NodeJS.ProcessEnv = isBuildPhase
+    ? { ...BUILD_PHASE_PLACEHOLDERS, ...provided }
+    : provided;
+
+  const parsed = envSchema.safeParse(source);
+
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("\n");
+
+    // Values are deliberately never echoed — several of these are secrets.
+    throw new Error(
+      `Invalid environment configuration:\n${details}\n\n` +
+        `See .env.example and docs/TRUENAS_DEPLOYMENT.md "Environment reference".`,
+    );
+  }
+
+  return parsed.data;
+}
+
+export const env: Env = loadEnv();
+
+/** True once the deployment is a real HTTPS origin — gates `Secure` cookies. */
+export const isSecureOrigin = env.APP_URL.startsWith("https://");
