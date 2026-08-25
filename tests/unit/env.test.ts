@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Environment validation.
+ *
+ * `src/server/env.ts` validates at module evaluation, so each case has to
+ * re-import it with a fresh module registry — hence `vi.resetModules()` and the
+ * dynamic imports.
+ */
+
+const VALID_ENV = {
+  APP_URL: "https://cyclefit.example.com",
+  AUTH_SECRET: "a".repeat(44),
+  PASSKEY_RP_ID: "cyclefit.example.com",
+  PASSKEY_RP_NAME: "CycleFit",
+  PASSKEY_ORIGIN: "https://cyclefit.example.com",
+  DATABASE_URL: "postgres://cyclefit:pw@postgres:5432/cyclefit",
+  ENABLE_AI: "false",
+} as const;
+
+const originalEnv = process.env;
+
+beforeEach(() => {
+  vi.resetModules();
+  // A bare object, not a copy of process.env: the real one carries NEXT_PHASE
+  // and other host variables that would change what is being tested.
+  process.env = { NODE_ENV: "test" } as NodeJS.ProcessEnv;
+});
+
+afterEach(() => {
+  process.env = originalEnv;
+});
+
+function setEnv(values: Record<string, string>): void {
+  Object.assign(process.env, values);
+}
+
+describe("env validation", () => {
+  it("accepts a complete AI-disabled configuration", async () => {
+    setEnv({ ...VALID_ENV });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.APP_URL).toBe("https://cyclefit.example.com");
+    expect(env.ENABLE_AI).toBe(false);
+    expect(env.DEFAULT_TIMEZONE).toBe("America/Chicago");
+  });
+
+  /**
+   * Regression: docker-compose writes `${VAR:-}` as an empty string, so every
+   * unset optional arrives as `""`. This exact case broke the first compose
+   * boot — the app refused to start with ENABLE_AI=false because
+   * AI_GATEWAY_BASE_URL was "" and therefore "not a URL".
+   */
+  it("treats empty optional variables as unset, the way compose passes them", async () => {
+    setEnv({
+      ...VALID_ENV,
+      AI_GATEWAY_BASE_URL: "",
+      AI_GATEWAY_API_KEY: "",
+      AI_PLANNER_MODEL: "",
+      AI_VIDEO_MODEL: "",
+      AI_FAST_MODEL: "",
+      AI_EMBEDDING_MODEL: "",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ENABLE_AI).toBe(false);
+    expect(env.AI_GATEWAY_BASE_URL).toBeUndefined();
+  });
+
+  it("requires the AI settings when ENABLE_AI is true", async () => {
+    setEnv({ ...VALID_ENV, ENABLE_AI: "true" });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /AI_GATEWAY_BASE_URL is required when ENABLE_AI=true/,
+    );
+  });
+
+  it("accepts ENABLE_AI=true once the AI settings are present", async () => {
+    setEnv({
+      ...VALID_ENV,
+      ENABLE_AI: "true",
+      AI_GATEWAY_BASE_URL: "https://omnirouter.example.com",
+      AI_GATEWAY_API_KEY: "key",
+      AI_PLANNER_MODEL: "planner",
+      AI_VIDEO_MODEL: "video",
+      AI_FAST_MODEL: "fast",
+      AI_EMBEDDING_MODEL: "embedding",
+    });
+
+    const { env } = await import("@/server/env");
+    expect(env.ENABLE_AI).toBe(true);
+  });
+
+  it("rejects a short AUTH_SECRET", async () => {
+    setEnv({ ...VALID_ENV, AUTH_SECRET: "too-short" });
+
+    await expect(import("@/server/env")).rejects.toThrow(/AUTH_SECRET/);
+  });
+
+  it("rejects a PASSKEY_RP_ID that includes a scheme or port", async () => {
+    setEnv({ ...VALID_ENV, PASSKEY_RP_ID: "https://cyclefit.example.com:3000" });
+
+    await expect(import("@/server/env")).rejects.toThrow(/PASSKEY_RP_ID/);
+  });
+
+  it("strips a trailing slash so WebAuthn origin comparison matches", async () => {
+    // The origin check is an exact string match; a trailing slash would fail
+    // every ceremony with an error that points nowhere useful.
+    setEnv({
+      ...VALID_ENV,
+      PASSKEY_ORIGIN: "https://cyclefit.example.com/",
+      APP_URL: "https://cyclefit.example.com/",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.PASSKEY_ORIGIN).toBe("https://cyclefit.example.com");
+    expect(env.APP_URL).toBe("https://cyclefit.example.com");
+  });
+
+  it("reports a missing DATABASE_URL rather than starting", async () => {
+    const { DATABASE_URL: _unused, ...rest } = VALID_ENV;
+    setEnv({ ...rest });
+
+    await expect(import("@/server/env")).rejects.toThrow(/DATABASE_URL/);
+  });
+
+  it("never echoes secret values in the error", async () => {
+    setEnv({ ...VALID_ENV, AUTH_SECRET: "short-but-secret-value" });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      expect.objectContaining({
+        message: expect.not.stringContaining("short-but-secret-value") as string,
+      }),
+    );
+  });
+
+  it("marks a plain-http origin as insecure, so cookies are not sent Secure", async () => {
+    setEnv({
+      ...VALID_ENV,
+      APP_URL: "http://localhost:3000",
+      PASSKEY_ORIGIN: "http://localhost:3000",
+      PASSKEY_RP_ID: "localhost",
+    });
+
+    const { isSecureOrigin } = await import("@/server/env");
+    expect(isSecureOrigin).toBe(false);
+  });
+});
