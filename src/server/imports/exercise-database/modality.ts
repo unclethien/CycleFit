@@ -1,0 +1,62 @@
+import { cleanValue, SENTINEL_NO_SECONDARY_EQUIPMENT } from "./normalize.ts";
+import type { ParsedRow } from "./parser.ts";
+
+/**
+ * Modality derivation (docs/EXERCISE_IMPORT.md "Modality derivation").
+ *
+ * The workbook has no modality column, and it contains only strength and
+ * bodyweight equipment — no cardio machines, no duration column. So `timed`,
+ * `distance`, and `cardio` are NOT derivable here and are never assigned;
+ * inventing a heuristic for them would be guessing without a supporting column.
+ * Those modalities arrive with user-created exercises instead.
+ */
+
+export type Modality =
+  | "strength"
+  | "bodyweight"
+  | "timed"
+  | "distance"
+  | "cardio"
+  | "isometric";
+
+export const BODYWEIGHT_EQUIPMENT = "Bodyweight";
+export const ISOMETRIC_MOVEMENT_PATTERN = "Isometric Hold";
+
+/**
+ * Rules in order:
+ *   1. Primary equipment "Bodyweight" AND secondary "None" → bodyweight
+ *   2. Any movement pattern "Isometric Hold"               → isometric
+ *   3. Otherwise                                           → strength
+ *
+ * Both signals were verified as reliable and high-count in v2.9, so there is no
+ * low-confidence tier here — a row is flagged for review only when some other
+ * field was already dirty.
+ */
+export function deriveModality(row: ParsedRow): Modality {
+  const primaryEquipment = cleanValue(row.values.primaryEquipment);
+  const secondaryEquipment = cleanValue(row.values.secondaryEquipment);
+
+  const isBodyweight =
+    primaryEquipment?.toLowerCase() === BODYWEIGHT_EQUIPMENT.toLowerCase() &&
+    (secondaryEquipment === null ||
+      secondaryEquipment.toLowerCase() ===
+        SENTINEL_NO_SECONDARY_EQUIPMENT.toLowerCase());
+
+  if (isBodyweight) return "bodyweight";
+
+  const patterns = [
+    row.values.movementPattern1,
+    row.values.movementPattern2,
+    row.values.movementPattern3,
+  ];
+
+  const isIsometric = patterns.some(
+    (pattern) =>
+      cleanValue(pattern)?.toLowerCase() ===
+      ISOMETRIC_MOVEMENT_PATTERN.toLowerCase(),
+  );
+
+  if (isIsometric) return "isometric";
+
+  return "strength";
+}
