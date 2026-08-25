@@ -12,9 +12,10 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from "@simplewebauthn/server";
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
+import { isUniqueViolation } from "@/server/db/errors";
 import {
   authChallenges,
   userCredentials,
@@ -55,13 +56,26 @@ async function storeChallenge(
 }
 
 /**
- * Atomically consumes a challenge: deletes it and reports whether it existed
- * and was unexpired. Delete-and-check rather than read-then-delete so a
- * replayed response cannot pass two concurrent verifications.
+ * Atomically consumes a challenge: deletes it and reports whether it existed,
+ * was unexpired, and was minted for `boundUserId`. Delete-and-check rather than
+ * read-then-delete so a replayed response cannot pass two concurrent
+ * verifications.
+ *
+ * `boundUserId` is what makes the stored `user_id` load-bearing rather than
+ * decorative. A challenge minted for a signed-in user adding a passkey carries
+ * their id; one minted for a new account or a sign-in carries null. Matching on
+ * it means a challenge cannot cross between those uses — on a shared browser,
+ * an add-passkey ceremony started by one user cannot be completed against
+ * whoever happens to hold the session when the response comes back, and an
+ * add-passkey challenge cannot be redirected into bootstrapping a new account.
+ *
+ * Exported so that rule can be tested directly: it is not reachable through the
+ * ceremonies, which need a real authenticator response to get this far.
  */
-async function consumeChallenge(
+export async function consumeChallenge(
   challenge: string,
   kind: "registration" | "authentication",
+  boundUserId: string | null,
 ): Promise<boolean> {
   const deleted = await db
     .delete(authChallenges)
@@ -70,6 +84,9 @@ async function consumeChallenge(
         eq(authChallenges.challenge, challenge),
         eq(authChallenges.kind, kind),
         gt(authChallenges.expiresAt, new Date()),
+        boundUserId === null
+          ? isNull(authChallenges.userId)
+          : eq(authChallenges.userId, boundUserId),
       ),
     )
     .returning({ id: authChallenges.id });
@@ -161,7 +178,7 @@ export async function verifyRegistration(params: {
       response: params.response,
       // The challenge is checked against what we stored, via the callback form
       // so the lookup is part of verification rather than a separate step.
-      expectedChallenge: (challenge) => consumeChallenge(challenge, "registration"),
+      expectedChallenge: (challenge) => consumeChallenge(challenge, "registration", null),
       expectedOrigin: env.PASSKEY_ORIGIN,
       expectedRPID: env.PASSKEY_RP_ID,
       requireUserVerification: true,
@@ -238,6 +255,17 @@ export async function verifyRegistration(params: {
 
     return { ok: true, userId: result.userId, isFirstUser: result.isFirstUser };
   } catch (error) {
+    // Same guard as `verifyAdditionalCredential`: `credential_id` is unique,
+    // and the route hands `reason` straight to the caller. Without this a
+    // constraint violation would surface as a raw Postgres message — the leak
+    // that guard exists to prevent, one function away.
+    if (isUniqueViolation(error)) {
+      return { ok: false, reason: "That passkey is already registered." };
+    }
+
+    // Everything else is deliberate: the invite and first-user checks inside
+    // the transaction signal by throwing, and their messages are written to be
+    // shown.
     const message = error instanceof Error ? error.message : "Registration failed.";
     return { ok: false, reason: message };
   }
@@ -256,7 +284,8 @@ export async function verifyAdditionalCredential(params: {
   try {
     verification = await verifyRegistrationResponse({
       response: params.response,
-      expectedChallenge: (challenge) => consumeChallenge(challenge, "registration"),
+      expectedChallenge: (challenge) =>
+        consumeChallenge(challenge, "registration", params.userId),
       expectedOrigin: env.PASSKEY_ORIGIN,
       expectedRPID: env.PASSKEY_RP_ID,
       requireUserVerification: true,
@@ -275,17 +304,28 @@ export async function verifyAdditionalCredential(params: {
   const { credential, credentialDeviceType, credentialBackedUp } =
     verification.registrationInfo;
 
-  await db.insert(userCredentials).values({
-    userId: params.userId,
-    credentialId: credential.id,
-    publicKey: Buffer.from(credential.publicKey),
-    counter: credential.counter,
-    transports: credential.transports ?? [],
-    label: params.credentialLabel ?? "Passkey",
-    deviceType: credentialDeviceType,
-    backedUp: credentialBackedUp,
-    lastUsedAt: new Date(),
-  });
+  try {
+    await db.insert(userCredentials).values({
+      userId: params.userId,
+      credentialId: credential.id,
+      publicKey: Buffer.from(credential.publicKey),
+      counter: credential.counter,
+      transports: credential.transports ?? [],
+      label: params.credentialLabel ?? "Passkey",
+      deviceType: credentialDeviceType,
+      backedUp: credentialBackedUp,
+      lastUsedAt: new Date(),
+    });
+  } catch (error) {
+    // `credential_id` is unique. Re-registering an authenticator the account
+    // already holds is a thing users do by accident, and it is not a server
+    // fault — without this it escaped as a raw 500 instead of the structured
+    // error shape every other failure on this route returns.
+    if (isUniqueViolation(error)) {
+      return { ok: false, reason: "That passkey is already registered." };
+    }
+    throw error;
+  }
 
   return { ok: true };
 }
@@ -333,7 +373,8 @@ export async function verifyAuthentication(
   try {
     verification = await verifyAuthenticationResponse({
       response,
-      expectedChallenge: (challenge) => consumeChallenge(challenge, "authentication"),
+      expectedChallenge: (challenge) =>
+        consumeChallenge(challenge, "authentication", null),
       expectedOrigin: env.PASSKEY_ORIGIN,
       expectedRPID: env.PASSKEY_RP_ID,
       credential: {
