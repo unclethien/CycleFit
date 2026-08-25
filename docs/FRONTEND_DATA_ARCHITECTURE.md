@@ -122,6 +122,15 @@ useReactTable({ manualPagination: true, manualSorting: true, manualFiltering: tr
   → { rows, totalCount } returned, table state's manual counts set from totalCount
 ```
 
+Note on the option names: the pseudocode above is TanStack Table v8. v9 (in
+use since Phase 2) renames `useReactTable` to `useTable` and requires features
+to be registered explicitly with `tableFeatures()`. `manualFiltering` only
+exists once `columnFilteringFeature` is registered, so the library table does
+not set it and does not register that feature — which is the stronger form of
+the same rule: there is no client-side filter code path to disable. Filtering
+is the filter bar writing into the param object, and the param object becoming
+a WHERE clause. `manualPagination` and `manualSorting` are set as written.
+
 Never load the full table into memory and filter/sort/paginate client-side —
 ARCHITECTURE.md explicitly forbids this ("never load thousands of rows to
 filter client-side"), relevant given the exercise library alone seeds ~3,240
