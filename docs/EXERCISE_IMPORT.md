@@ -6,9 +6,9 @@ Base tables (docs/DATA_MODEL.md, "Domain: exercise knowledge base" and
 docs/PRODUCT_SPEC.md §11/§24. Provenance/licensing rules live in
 docs/DATA_SOURCES.md, not here.
 
-This doc is a **design contract** for `scripts/import-exercises.ts` — the
-script does not exist yet (greenfield repo). Column/table mappings below are
-verified against the actual workbook
+This doc describes `scripts/import-exercises.ts`, which ships as of Phase 2.
+It remains the contract: the script follows it, and neither may change without
+the other. Column/table mappings below are verified against the actual workbook
 (`Functional+Fitness+Exercise+Database+(version+2.9).xlsx`, sheet `Exercises`)
 and against docs/DATA_MODEL.md's exact table/column/enum names. Do not deviate
 from either without updating this doc.
@@ -16,17 +16,35 @@ from either without updating this doc.
 ## CLI
 
 ```
-pnpm import:exercises <file.xlsx> [--dry-run]
+pnpm import:exercises <file.xlsx> [--dry-run] [--force]
 ```
 
-- `scripts/import-exercises.ts`, run via `tsx` (`"import:exercises": "tsx
-  scripts/import-exercises.ts"`), calling the pipeline in
+- `scripts/import-exercises.ts`, run as `node scripts/import-exercises.ts` on
+  Node 24's native type stripping per docs/DECISIONS/0004 — **not** `tsx`,
+  which is absent from the runtime image. It calls the pipeline in
   `src/server/imports/exercise-database/` (see docs/ARCHITECTURE.md repo
   layout — imports are server-only, no DB access from `src/domain`).
-- `<file.xlsx>` required, no default path (workbook is not committed as a
-  build input — it's a provenance artifact, see DATA_SOURCES.md).
+- Consequences of running under type stripping, all three verified by running
+  the command inside the built image rather than by inspection:
+  - The script and the pipeline stay type-annotation-only, and their relative
+    imports carry explicit `.ts` extensions (Node's ESM resolver does not guess
+    them). `allowImportingTsExtensions` in tsconfig.json permits this.
+  - The pipeline takes an injected database handle instead of importing
+    `src/server/db/client.ts`: that module imports `server-only`, which throws
+    under plain `node`, and `src/server/env.ts`, which would demand a full app
+    environment to run a data load. Same reasoning as scripts/db-migrate.ts.
+  - `next.config.ts` `outputFileTracingIncludes` must list `xlsx`, `uuidv7`,
+    `src/server/imports/**`, and `src/server/db/schema/**`. Nothing in the
+    request path imports the pipeline, so tracing cannot see it, and the
+    command would fail only at deploy time. `uuidv7` is needed because the
+    schema modules ship as raw source rather than through a compiled route
+    bundle.
+- `<file.xlsx>` required, no default path (the workbook is not a compile input
+  — it is a provenance artifact, see DATA_SOURCES.md).
 - `--dry-run`: full parse/normalize/dedupe/validate, zero writes to
   `exercises`/`exercise_*` tables. See "Dry-run mode" below.
+- `--force`: re-run a file whose hash already completed once. See
+  "Idempotency" below.
 
 ## Dependency: SheetJS from cdn.sheetjs.com
 
@@ -38,9 +56,19 @@ per SheetJS's own docs:
 pnpm add https://cdn.sheetjs.com/xlsx-<ver>/xlsx-<ver>.tgz
 ```
 
-Vendor the tarball (commit it under `vendor/` or a private registry mirror)
-rather than depending on the CDN's uptime at build/install time — this is
-SheetJS's own recommendation, not a CycleFit-specific workaround.
+Vendor the tarball rather than depending on the CDN's uptime whenever
+dependencies are installed — this is SheetJS's own recommendation, not a
+CycleFit-specific workaround. CycleFit vendors it at
+`third-party/xlsx-0.20.3.tgz`, installed with
+`pnpm add file:third-party/xlsx-0.20.3.tgz`. 0.20.3 is the current CDN release
+(verified 2026-08-24; 0.20.4 and 0.21.0 do not exist).
+
+Because the lockfile then points at a path inside the Docker context, the
+Dockerfile's `deps` stage must `COPY third-party ./third-party` before
+`pnpm install --frozen-lockfile`, or the image cannot resolve it.
+
+The registry's frozen `xlsx@0.18.5` is not an acceptable fallback: it predates
+the prototype-pollution and ReDoS fixes released in 0.19.3.
 
 Hyperlinks are read via `worksheet[cellAddr].l.Target` (not cell text —
 YouTube URLs live in the hyperlink relationship, cell text is a static label
@@ -55,9 +83,10 @@ error.
 - Header row: **16**. Rows 1-15 are preamble (marketing text, tutorial links)
   — skip unconditionally, never scanned for data.
 - Data rows: **17 onward**, until first row where column B (Exercise name) and
-  column J (Primary Equipment) are both empty (verified: 3,241 contiguous
-  data rows in v2.9, no blank names or blank Primary Equipment inside that
-  range).
+  column J (Primary Equipment) are both empty (re-verified 2026-08-24: **3,242**
+  contiguous data rows in v2.9 — rows 17-3258, correcting an earlier count of
+  3,241 — no blank names or blank Primary Equipment inside that range). Two
+  rows are duplicate names, so a clean import creates **3,240** exercises.
 - Columns: **B through AF** (31 columns). Data starts at column B, not A —
   column A is unused in the source sheet.
 
@@ -239,6 +268,35 @@ this source's authoritative claim on the row, the latter lets future
 generic source-lookup code (e.g. a wger importer checking "did the Excel
 import already create this") query uniformly across source types.
 
+### Not handled: renames, in either direction
+
+Two related limits, both deliberate and both worth knowing before a workbook
+version bump:
+
+- **The source renames an exercise.** If a row's `Exercise` text changes between
+  versions, its `slug` and `normalized_alias` change with it, so all three
+  lookups miss and the importer creates a NEW exercise; the old row is left
+  behind rather than updated or deleted. The matching order above has no way to
+  recognise this — the workbook carries no stable row id, which is the whole
+  reason `external_id` is the normalized name.
+- **A local rename is overwritten.** An exercise renamed by hand still matches
+  via `external_references`, and an update then restores the workbook's `name`
+  and `slug` without warning. This source is treated as authoritative for the
+  fields it owns; hold local naming in `exercise_aliases` instead, which the
+  importer only adds to.
+
+### Not handled: two taxonomy names that differ only in case
+
+`muscles`/`equipment`/`movement_patterns` are unique on BOTH `name` and `slug`.
+Normalization keeps source casing and dedupes by exact trimmed name (above), so
+`"Dumbbell"` and `"dumbbell"` are two distinct names that produce one slug. The
+upsert targets the `name` conflict specifically, so the second insert hits the
+`slug` unique constraint and aborts the run loudly rather than silently
+dropping that exercise's link to the equipment. Not present in v2.9; if a later
+version introduces one, decide then whether to merge the names (a normalization
+change) or disambiguate the slug (a schema-shaped change) — the importer should
+not guess.
+
 ## Idempotency
 
 `import_runs.file_hash` (sha256 of the input file) is the repeat-detection
@@ -319,6 +377,11 @@ Postgres, not unit-mocked):
   rows, covering: the two near-duplicate headers (Arms/Legs), at least one
   `"Unsorted*"` sentinel, at least one `"None"` secondary-equipment row, and
   both YouTube-hyperlink columns present on one row and absent on another.
+  Built in code by `tests/fixtures/exercise-workbook.ts` rather than committed
+  as a binary: `*.xlsx` is gitignored repo-wide so the licensed workbook can
+  never be committed by accident, which rules out a checked-in fixture file
+  too. Generating it also keeps each row's purpose visible beside the
+  assertions that depend on it.
 - Header hard-fail: fixture with one header cell altered — assert no DB
   writes occur and `import_runs.status='failed'` with a non-empty diff.
 - Idempotent re-run: run the same fixture twice — second run creates zero
