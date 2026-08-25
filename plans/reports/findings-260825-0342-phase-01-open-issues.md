@@ -1,4 +1,7 @@
-# Phase 1 open issues — logged, not fixed
+# Phase 1 open issues
+
+**Status 2026-08-25: items 1, 2, 7 and 8 are FIXED** (see "Resolved" at the end).
+Items 3-6 and the unverified list remain open.
 
 Date: 2026-08-25 · Source: code review run during Phase 2 Slice A
 Decision: user chose to log these and decide later, keeping Slice A's scope clean.
@@ -182,3 +185,33 @@ journeys are written, so they start from a clean state rather than inheriting
 this. Item 8 is a one-paragraph doc change. Items 4-6 are cleanups. The `findExisting` scoping
 item above should be resolved *within Slice B*, since that is the slice that
 introduces a second writer to `exercises`.
+
+## Resolved 2026-08-25
+
+Fixed in the batch after Slice A, each proven by a mutation that turns the
+suite red:
+
+- **1 — passkey revocation now ends sessions.** `removePasskey` revokes the
+  user's other sessions in the same transaction as the credential delete, so a
+  revocation cannot be lost while the delete commits. The current request's
+  session is preserved, because sessions carry no reference to the credential
+  that created them — revoking all *except* the caller's ends access on every
+  other device without signing the owner out of the one they are using. The
+  cookie is read in the route and passed in, not read inside `removePasskey`:
+  `cookies()` throws outside a request scope, which would make the function
+  unusable from a test or a script. `RemovePasskeyResult` gained
+  `sessionsRevoked` and the DELETE endpoint now returns it — additive, and the
+  existing test was updated to pin the new shape.
+- **2 — last-passkey guard is now serialized.** The count runs under
+  `pg_advisory_xact_lock(key, hashtext(user_id))`, mirroring the first-user
+  check in `webauthn.ts`. Keyed per user so two different accounts never block
+  each other. The regression test fans out 8 concurrent removals rather than 2:
+  with a pair the interleaving is often serialized by chance and the mutation
+  survived, with 8 it is caught on every run.
+- **7 — the e2e suite resets itself.** `e2e/support/reset-database.ts` runs as
+  Playwright's `globalSetup`. Verified by reproducing the original failure
+  first: with leftover users present the suite now passes where it previously
+  failed on "first visitor registers".
+- **8 — the TRUNCATE hazard is documented.** `docs/BACKUP_RESTORE.md` now has a
+  "Never `TRUNCATE ... CASCADE` on this schema" section with the safe `DELETE`
+  sequence.
