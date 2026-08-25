@@ -23,6 +23,9 @@ const baseURL = `http://localhost:${PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
+  // Runs before the web server starts, so the first journey meets a known
+  // state instead of whatever an earlier run left behind.
+  globalSetup: "./e2e/support/reset-database.ts",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
