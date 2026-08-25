@@ -1,0 +1,502 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { asc, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import {
+  exerciseGroups,
+  exercises,
+  plannedExercises,
+  trainingCycles,
+  userProfiles,
+  users,
+  workoutDays,
+} from "@/server/db/schema";
+import { apiError } from "@/server/http/request";
+import {
+  CYCLE_DAY_COUNT,
+  emptyCyclePlan,
+  type CyclePlanInput,
+} from "@/lib/cycles/plan-input";
+import {
+  resetCatalog,
+  seedCatalog,
+  type SeededCatalog,
+} from "../fixtures/exercise-catalog";
+import { resetWorkouts } from "../fixtures/workout-plan";
+
+/**
+ * The manual cycle builder at the HTTP boundary, against real Postgres.
+ *
+ * What is worth proving here is mostly about the tree becoming three tables
+ * correctly and staying that way: that position comes from array order, that a
+ * superset numbers its own members, that replacing a plan does not leave the
+ * previous one behind, and that the one-active-cycle rule is enforced by the
+ * index rather than by a racy read. Only the auth guard is mocked.
+ */
+
+const signedInUser = { id: "", displayName: "Lifter", isAdmin: false };
+let authenticated = true;
+
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () =>
+    Promise.resolve(
+      authenticated
+        ? { ok: true, user: signedInUser }
+        : { ok: false, response: apiError("unauthorized", "Sign in required.") },
+    ),
+}));
+
+const { GET: listCyclesRoute, POST: createCycleRoute } =
+  await import("@/app/api/cycles/route");
+const {
+  GET: readCycleRoute,
+  PUT: updateCycleRoute,
+  DELETE: deleteCycleRoute,
+} = await import("@/app/api/cycles/[cycleId]/route");
+const { POST: activateRoute } =
+  await import("@/app/api/cycles/[cycleId]/activate/route");
+
+let catalog: SeededCatalog;
+let otherUserId: string;
+
+const STARTS_ON = "2026-09-07";
+
+function json(url: string, method: string, body?: unknown): Request {
+  return new Request(`http://localhost${url}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function context(cycleId: string) {
+  return { params: Promise.resolve({ cycleId }) };
+}
+
+/** A plan with one training day carrying two exercises in a superset. */
+function planWithSuperset(): CyclePlanInput {
+  const plan = emptyCyclePlan(STARTS_ON) as CyclePlanInput;
+  const groupId = uuidv7();
+
+  plan.days[0] = {
+    dayOffset: 0,
+    name: "Upper A",
+    isRest: false,
+    estimatedMinutes: 55,
+    groups: [
+      { id: groupId, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 120 },
+    ],
+    exercises: [
+      {
+        id: uuidv7(),
+        exerciseId: catalog.idByIndex[0] as string,
+        groupId,
+        sets: 3,
+        repMin: 6,
+        repMax: 10,
+        targetLoadKg: 102.35,
+        targetRir: 2,
+        progressionStrategy: "double_progression",
+      },
+      {
+        id: uuidv7(),
+        exerciseId: catalog.idByIndex[1] as string,
+        groupId,
+        sets: 3,
+        repMin: 8,
+        repMax: 12,
+      },
+      {
+        id: uuidv7(),
+        exerciseId: catalog.idByIndex[2] as string,
+        groupId: null,
+        sets: 4,
+        repMin: 5,
+        repMax: 5,
+      },
+    ],
+  };
+
+  plan.days[1] = {
+    dayOffset: 1,
+    isRest: true,
+    name: "Rest",
+    groups: [],
+    exercises: [],
+  };
+
+  return plan;
+}
+
+async function createPlan(plan: CyclePlanInput): Promise<string> {
+  const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+  expect(response.status).toBe(201);
+  return (await response.json()).cycleId as string;
+}
+
+beforeEach(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  catalog = await seedCatalog();
+
+  authenticated = true;
+  signedInUser.id = uuidv7();
+  otherUserId = uuidv7();
+
+  await db.insert(users).values([
+    { id: signedInUser.id, displayName: "Lifter" },
+    { id: otherUserId, displayName: "Someone else" },
+  ]);
+  await db
+    .insert(userProfiles)
+    .values([{ userId: signedInUser.id }, { userId: otherUserId }]);
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("POST /api/cycles", () => {
+  it("writes fourteen days and the plan tree beneath them", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+
+    const [cycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+
+    expect(cycle?.status).toBe("draft");
+    expect(cycle?.source).toBe("manual");
+    expect(cycle?.startsOn).toBe(STARTS_ON);
+    // starts_on + 13, inclusive of both ends.
+    expect(cycle?.endsOn).toBe("2026-09-20");
+
+    const days = await db
+      .select()
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset));
+
+    expect(days).toHaveLength(CYCLE_DAY_COUNT);
+    expect(days.map((day) => day.dayOffset)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    ]);
+    expect(days[1]?.isRest).toBe(true);
+  });
+
+  it("assigns position from array order and numbers a group's own members", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+
+    const [day] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset))
+      .limit(1);
+
+    const planned = await db
+      .select({
+        position: plannedExercises.position,
+        groupId: plannedExercises.groupId,
+        groupPosition: plannedExercises.groupPosition,
+      })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.workoutDayId, day?.id as string))
+      .orderBy(asc(plannedExercises.position));
+
+    expect(planned.map((row) => row.position)).toEqual([0, 1, 2]);
+    // A superset numbers itself: A1, A2 — not the day's running order.
+    expect(planned[0]?.groupPosition).toBe(0);
+    expect(planned[1]?.groupPosition).toBe(1);
+    // Ungrouped work carries no group position at all.
+    expect(planned[2]?.groupId).toBeNull();
+    expect(planned[2]?.groupPosition).toBeNull();
+  });
+
+  it("keeps a numeric target exact rather than round-tripping it through a float", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const body = await (
+      await readCycleRoute(json("/", "GET"), context(cycleId))
+    ).json();
+
+    expect(body.cycle.days[0].exercises[0].targetLoadKg).toBe(102.35);
+  });
+
+  it("refuses a plan that is not fourteen days", async () => {
+    const plan = emptyCyclePlan(STARTS_ON) as CyclePlanInput;
+    plan.days = plan.days.slice(0, 13);
+
+    const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses a duplicate day offset rather than letting the unique key 500", async () => {
+    const plan = emptyCyclePlan(STARTS_ON) as CyclePlanInput;
+    plan.days[5] = { ...plan.days[5], dayOffset: 4 } as CyclePlanInput["days"][number];
+
+    const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses a rest day that carries exercises", async () => {
+    const plan = planWithSuperset();
+    plan.days[0] = { ...plan.days[0], isRest: true } as CyclePlanInput["days"][number];
+
+    const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses an exercise pointing at a group that is not on its day", async () => {
+    const plan = planWithSuperset();
+    const day = plan.days[0] as { exercises: { groupId: string | null }[] };
+    day.exercises[0] = { ...day.exercises[0], groupId: uuidv7() } as never;
+
+    // The FK is ON DELETE SET NULL, so this would insert cleanly and silently
+    // un-group the exercise rather than failing.
+    const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses a rep range that runs backwards", async () => {
+    const plan = planWithSuperset();
+    const day = plan.days[0] as { exercises: Record<string, unknown>[] };
+    day.exercises[0] = { ...day.exercises[0], repMin: 12, repMax: 6 };
+
+    const response = await createCycleRoute(json("/api/cycles", "POST", plan));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses an exercise the catalog has retired, and writes nothing", async () => {
+    await db
+      .update(exercises)
+      .set({ active: false })
+      .where(eq(exercises.id, catalog.idByIndex[0] as string));
+
+    const response = await createCycleRoute(
+      json("/api/cycles", "POST", planWithSuperset()),
+    );
+
+    // The FK cannot see `active`, so without the pre-check this would insert
+    // cleanly and the day would simply refuse to open later.
+    expect(response.status).toBe(400);
+    expect(await db.select().from(trainingCycles)).toEqual([]);
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    const response = await createCycleRoute(
+      json("/api/cycles", "POST", planWithSuperset()),
+    );
+    expect(response.status).toBe(401);
+  });
+});
+
+describe("GET /api/cycles", () => {
+  it("lists only this user's cycles, with their counts", async () => {
+    const mine = signedInUser.id;
+    const cycleId = await createPlan(planWithSuperset());
+
+    signedInUser.id = otherUserId;
+    await createPlan(planWithSuperset());
+    signedInUser.id = mine;
+
+    const body = await (await listCyclesRoute()).json();
+
+    expect(body.cycles).toHaveLength(1);
+    expect(body.cycles[0].id).toBe(cycleId);
+    expect(body.cycles[0].workoutDayCount).toBe(CYCLE_DAY_COUNT);
+    expect(body.cycles[0].plannedExerciseCount).toBe(3);
+  });
+});
+
+describe("GET /api/cycles/[cycleId]", () => {
+  it("returns the tree the editor renders from", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const body = await (
+      await readCycleRoute(json("/", "GET"), context(cycleId))
+    ).json();
+
+    expect(body.cycle.days).toHaveLength(CYCLE_DAY_COUNT);
+    expect(body.cycle.days[0].groups).toHaveLength(1);
+    expect(body.cycle.days[0].groups[0].kind).toBe("superset");
+    expect(body.cycle.days[0].exercises).toHaveLength(3);
+    // Joined so the editor can label a row without a second round-trip.
+    expect(body.cycle.days[0].exercises[0].exerciseName).toBeTruthy();
+    expect(body.cycle.days[0].exercises[0].progressionStrategy).toBe(
+      "double_progression",
+    );
+  });
+
+  it("answers not-found for another user's cycle", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    signedInUser.id = otherUserId;
+
+    const response = await readCycleRoute(json("/", "GET"), context(cycleId));
+    // Not 403: answering differently would confirm the id exists.
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("PUT /api/cycles/[cycleId]", () => {
+  it("replaces the plan rather than accumulating a second copy", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+
+    const replacement = emptyCyclePlan("2026-10-05") as CyclePlanInput;
+    replacement.days[3] = {
+      dayOffset: 3,
+      name: "Only day",
+      isRest: false,
+      groups: [],
+      exercises: [
+        {
+          id: uuidv7(),
+          exerciseId: catalog.idByIndex[4] as string,
+          groupId: null,
+          sets: 5,
+        },
+      ],
+    } as CyclePlanInput["days"][number];
+
+    const response = await updateCycleRoute(
+      json(`/api/cycles/${cycleId}`, "PUT", replacement),
+      context(cycleId),
+    );
+    expect(response.status).toBe(200);
+
+    const days = await db
+      .select()
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId));
+    expect(days).toHaveLength(CYCLE_DAY_COUNT);
+
+    const allPlanned = await db.select().from(plannedExercises);
+    expect(allPlanned).toHaveLength(1);
+
+    // The old superset's group went with its day.
+    expect(await db.select().from(exerciseGroups)).toEqual([]);
+
+    const [cycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle?.startsOn).toBe("2026-10-05");
+    expect(cycle?.endsOn).toBe("2026-10-18");
+  });
+
+  it("refuses to edit a cycle that is already live", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    await activateRoute(json("/", "POST"), context(cycleId));
+
+    const response = await updateCycleRoute(
+      json(`/api/cycles/${cycleId}`, "PUT", planWithSuperset()),
+      context(cycleId),
+    );
+
+    // Sessions are logged against these planned_exercises rows; replacing them
+    // would orphan real training history.
+    expect(response.status).toBe(409);
+
+    const planned = await db.select().from(plannedExercises);
+    expect(planned).toHaveLength(3);
+  });
+
+  it("answers not-found for another user's cycle", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    signedInUser.id = otherUserId;
+
+    const response = await updateCycleRoute(
+      json(`/api/cycles/${cycleId}`, "PUT", planWithSuperset()),
+      context(cycleId),
+    );
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("POST /api/cycles/[cycleId]/activate", () => {
+  it("makes a draft live", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+    expect(response.status).toBe(200);
+
+    const [cycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle?.status).toBe("active");
+    expect(cycle?.approvedAt).toBeInstanceOf(Date);
+  });
+
+  it("refuses a second active cycle with a conflict, not a fault", async () => {
+    const first = await createPlan(planWithSuperset());
+    const second = await createPlan(planWithSuperset());
+
+    expect((await activateRoute(json("/", "POST"), context(first))).status).toBe(200);
+
+    // The partial unique index is the arbiter — an application pre-read would
+    // race under READ COMMITTED.
+    const response = await activateRoute(json("/", "POST"), context(second));
+    expect(response.status).toBe(409);
+
+    const [stillDraft] = await db
+      .select({ status: trainingCycles.status })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, second));
+    expect(stillDraft?.status).toBe("draft");
+  });
+
+  it("refuses to re-activate a cycle that is not a draft", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    await activateRoute(json("/", "POST"), context(cycleId));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+    expect(response.status).toBe(409);
+  });
+
+  it("refuses a cycle missing days", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    await db.delete(workoutDays).where(eq(workoutDays.dayOffset, 13));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+    // A short cycle would activate and leave /today with nothing to schedule.
+    expect(response.status).toBe(400);
+  });
+
+  it("answers not-found for another user's cycle", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    signedInUser.id = otherUserId;
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("DELETE /api/cycles/[cycleId]", () => {
+  it("throws a draft away", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+
+    const response = await deleteCycleRoute(json("/", "DELETE"), context(cycleId));
+    expect(response.status).toBe(200);
+    expect(await db.select().from(trainingCycles)).toEqual([]);
+  });
+
+  it("refuses to delete a live cycle", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    await activateRoute(json("/", "POST"), context(cycleId));
+
+    const response = await deleteCycleRoute(json("/", "DELETE"), context(cycleId));
+    expect(response.status).toBe(404);
+    expect(await db.select().from(trainingCycles)).toHaveLength(1);
+  });
+
+  it("refuses to delete another user's draft", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    signedInUser.id = otherUserId;
+
+    const response = await deleteCycleRoute(json("/", "DELETE"), context(cycleId));
+    expect(response.status).toBe(404);
+    expect(await db.select().from(trainingCycles)).toHaveLength(1);
+  });
+});

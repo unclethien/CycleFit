@@ -1,0 +1,458 @@
+import "server-only";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import {
+  cycleEndDate,
+  type CyclePlan,
+  type ExerciseGroupKind,
+  type TrainingCycleStatus,
+} from "@/lib/cycles/plan-input";
+import { db } from "@/server/db/client";
+import {
+  exerciseGroups,
+  exercises,
+  plannedExercises,
+  trainingCycles,
+  workoutDays,
+} from "@/server/db/schema";
+
+/**
+ * Writes and whole-tree reads of the manual plan builder.
+ *
+ * Kept apart from `cycles.ts`, which holds the narrow per-day reads the offline
+ * snapshot is assembled from. Those are on the logging path and their column
+ * lists are a wire contract; these load and replace an entire cycle and are on
+ * the editing path. Mixing them would make one file answer to two very
+ * different rates of change.
+ */
+
+export type CycleSummary = {
+  id: string;
+  status: TrainingCycleStatus;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  source: "manual" | "deterministic" | "ai";
+  approvedAt: Date | null;
+  workoutDayCount: number;
+  plannedExerciseCount: number;
+};
+
+export type EditableExercise = {
+  id: string;
+  exerciseId: string;
+  exerciseName: string;
+  groupId: string | null;
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetLoadKg: number | null;
+  targetAssistedLoadKg: number | null;
+  targetRir: number | null;
+  targetRpe: number | null;
+  targetDurationSeconds: number | null;
+  targetDistanceM: number | null;
+  restSeconds: number | null;
+  progressionStrategy: string;
+  sourceType: string;
+  note: string | null;
+};
+
+export type EditableGroup = {
+  id: string;
+  kind: ExerciseGroupKind;
+  label: string | null;
+  rounds: number | null;
+  restSecondsAfter: number | null;
+};
+
+export type EditableDay = {
+  dayOffset: number;
+  name: string | null;
+  isRest: boolean;
+  estimatedMinutes: number | null;
+  notes: string | null;
+  groups: EditableGroup[];
+  exercises: EditableExercise[];
+};
+
+export type EditableCycle = {
+  id: string;
+  status: TrainingCycleStatus;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  source: "manual" | "deterministic" | "ai";
+  days: EditableDay[];
+};
+
+/**
+ * `numeric` arrives from node-postgres as a string so no precision is lost on
+ * the way out. The editor works in numbers, so it is parsed once here rather
+ * than in the component, where a forgotten `Number()` would concatenate a load
+ * onto a stepper's increment instead of adding it.
+ */
+function toNumber(value: string | null): number | null {
+  return value === null ? null : Number(value);
+}
+
+export async function listCycles(userId: string): Promise<CycleSummary[]> {
+  return db
+    .select({
+      id: trainingCycles.id,
+      status: trainingCycles.status,
+      startsOn: trainingCycles.startsOn,
+      endsOn: trainingCycles.endsOn,
+      goal: trainingCycles.goal,
+      source: trainingCycles.source,
+      approvedAt: trainingCycles.approvedAt,
+      /**
+       * Table names are spelled out rather than interpolated from the schema
+       * objects: Drizzle renders a column reference bare inside a raw
+       * subquery, so `${trainingCycles.id}` becomes `"id"` and Postgres calls
+       * it ambiguous against the subquery's own tables.
+       */
+      workoutDayCount: sql<number>`(
+        select count(*)::int from "workout_days" wd
+        where wd."cycle_id" = "training_cycles"."id"
+      )`,
+      plannedExerciseCount: sql<number>`(
+        select count(*)::int from "planned_exercises" pe
+        join "workout_days" wd on wd."id" = pe."workout_day_id"
+        where wd."cycle_id" = "training_cycles"."id"
+      )`,
+    })
+    .from(trainingCycles)
+    .where(eq(trainingCycles.userId, userId))
+    .orderBy(asc(trainingCycles.startsOn), asc(trainingCycles.id));
+}
+
+/**
+ * One cycle as the editor holds it: days, each with its groups and exercises.
+ *
+ * Scoped by `userId` in the WHERE clause rather than by reading the row and
+ * comparing afterwards — the read-then-check shape is the TOCTOU the custom
+ * exercise create had to be fixed for.
+ */
+export async function findEditableCycle(
+  userId: string,
+  cycleId: string,
+): Promise<EditableCycle | undefined> {
+  const [cycle] = await db
+    .select({
+      id: trainingCycles.id,
+      status: trainingCycles.status,
+      startsOn: trainingCycles.startsOn,
+      endsOn: trainingCycles.endsOn,
+      goal: trainingCycles.goal,
+      source: trainingCycles.source,
+    })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+    .limit(1);
+
+  if (!cycle) return undefined;
+
+  const days = await db
+    .select({
+      id: workoutDays.id,
+      dayOffset: workoutDays.dayOffset,
+      name: workoutDays.name,
+      isRest: workoutDays.isRest,
+      estimatedMinutes: workoutDays.estimatedMinutes,
+      notes: workoutDays.notes,
+    })
+    .from(workoutDays)
+    .where(eq(workoutDays.cycleId, cycleId))
+    .orderBy(asc(workoutDays.dayOffset));
+
+  const dayIds = days.map((day) => day.id);
+
+  const [groupRows, exerciseRows] =
+    dayIds.length === 0
+      ? [[], []]
+      : await Promise.all([
+          db
+            .select({
+              id: exerciseGroups.id,
+              workoutDayId: exerciseGroups.workoutDayId,
+              kind: exerciseGroups.kind,
+              label: exerciseGroups.label,
+              rounds: exerciseGroups.rounds,
+              restSecondsAfter: exerciseGroups.restSecondsAfter,
+            })
+            .from(exerciseGroups)
+            .where(inArray(exerciseGroups.workoutDayId, dayIds))
+            .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id)),
+          db
+            .select({
+              id: plannedExercises.id,
+              workoutDayId: plannedExercises.workoutDayId,
+              exerciseId: plannedExercises.exerciseId,
+              exerciseName: exercises.name,
+              groupId: plannedExercises.groupId,
+              sets: plannedExercises.sets,
+              repMin: plannedExercises.repMin,
+              repMax: plannedExercises.repMax,
+              targetLoadKg: plannedExercises.targetLoadKg,
+              targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+              targetRir: plannedExercises.targetRir,
+              targetRpe: plannedExercises.targetRpe,
+              targetDurationSeconds: plannedExercises.targetDurationSeconds,
+              targetDistanceM: plannedExercises.targetDistanceM,
+              restSeconds: plannedExercises.restSeconds,
+              progressionStrategy: plannedExercises.progressionStrategy,
+              sourceType: plannedExercises.sourceType,
+              note: plannedExercises.note,
+            })
+            .from(plannedExercises)
+            .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+            .where(inArray(plannedExercises.workoutDayId, dayIds))
+            .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
+        ]);
+
+  return {
+    ...cycle,
+    days: days.map((day) => ({
+      dayOffset: day.dayOffset,
+      name: day.name,
+      isRest: day.isRest,
+      estimatedMinutes: day.estimatedMinutes,
+      notes: day.notes,
+      groups: groupRows
+        .filter((group) => group.workoutDayId === day.id)
+        .map(({ workoutDayId: _ignored, ...group }) => group),
+      exercises: exerciseRows
+        .filter((exercise) => exercise.workoutDayId === day.id)
+        .map(({ workoutDayId: _ignored, ...exercise }) => ({
+          ...exercise,
+          targetLoadKg: toNumber(exercise.targetLoadKg),
+          targetAssistedLoadKg: toNumber(exercise.targetAssistedLoadKg),
+          targetRpe: toNumber(exercise.targetRpe),
+          targetDistanceM: toNumber(exercise.targetDistanceM),
+        })),
+    })),
+  };
+}
+
+/** An exercise the plan refers to that is missing or retired from the catalog. */
+export class UnknownExerciseError extends Error {
+  constructor(readonly exerciseIds: string[]) {
+    super(`Unknown or inactive exercise(s): ${exerciseIds.join(", ")}`);
+    this.name = "UnknownExerciseError";
+  }
+}
+
+/** The plan tried to change a cycle that is no longer editable. */
+export class CycleNotEditableError extends Error {
+  constructor(readonly status: TrainingCycleStatus) {
+    super(`A ${status} cycle cannot be edited.`);
+    this.name = "CycleNotEditableError";
+  }
+}
+
+/**
+ * Create a draft cycle from a plan tree.
+ *
+ * `numeric` values are written as strings for the same reason they are read as
+ * strings: handing Drizzle a JS number for a `numeric(6,2)` round-trips through
+ * a float, and 102.35 is not exactly representable.
+ */
+export async function createCycle(userId: string, plan: CyclePlan): Promise<string> {
+  const cycleId = uuidv7();
+
+  await db.transaction(async (tx) => {
+    await assertExercisesExist(tx, plan);
+
+    await tx.insert(trainingCycles).values({
+      id: cycleId,
+      userId,
+      status: "draft",
+      startsOn: plan.startsOn,
+      endsOn: cycleEndDate(plan.startsOn),
+      goal: plan.goal,
+      source: "manual",
+    });
+
+    await writePlanTree(tx, cycleId, plan);
+  });
+
+  return cycleId;
+}
+
+/**
+ * Replace a draft cycle's plan wholesale.
+ *
+ * Replacement rather than a diff because the editor submits the whole tree: an
+ * incremental update would have to infer deletions from absence, and getting
+ * that wrong silently drops a day's work rather than failing loudly. The days
+ * cascade to their groups and exercises, so deleting them is enough.
+ *
+ * Only a draft is editable. An active cycle has sessions logged against its
+ * `planned_exercises` rows, and replacing them would orphan real training
+ * history — which DATA_MODEL's immutability convention forbids outright.
+ */
+export async function replaceCyclePlan(
+  userId: string,
+  cycleId: string,
+  plan: CyclePlan,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [cycle] = await tx
+      .select({ status: trainingCycles.status })
+      .from(trainingCycles)
+      .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+      // Holds the row for the length of the transaction so a concurrent
+      // activation cannot slip between this check and the delete below.
+      .for("update")
+      .limit(1);
+
+    if (!cycle) return false;
+    if (cycle.status !== "draft") throw new CycleNotEditableError(cycle.status);
+
+    await assertExercisesExist(tx, plan);
+
+    await tx
+      .update(trainingCycles)
+      .set({
+        startsOn: plan.startsOn,
+        endsOn: cycleEndDate(plan.startsOn),
+        goal: plan.goal,
+      })
+      .where(eq(trainingCycles.id, cycleId));
+
+    await tx.delete(workoutDays).where(eq(workoutDays.cycleId, cycleId));
+
+    await writePlanTree(tx, cycleId, plan);
+
+    return true;
+  });
+}
+
+/** Deletes a draft. Anything else is history and stays. */
+export async function deleteDraftCycle(
+  userId: string,
+  cycleId: string,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.id, cycleId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+      ),
+    )
+    .returning({ id: trainingCycles.id });
+
+  return deleted.length > 0;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Every exercise the plan names must exist and still be active.
+ *
+ * Checked before the insert rather than relying on the FK, because the FK
+ * cannot see `active` — a retired exercise would insert cleanly and then be
+ * unplannable, and the user would find out when the day would not open.
+ */
+async function assertExercisesExist(tx: Tx, plan: CyclePlan): Promise<void> {
+  const ids = [
+    ...new Set(plan.days.flatMap((day) => day.exercises.map((e) => e.exerciseId))),
+  ];
+
+  if (ids.length === 0) return;
+
+  const found = await tx
+    .select({ id: exercises.id })
+    .from(exercises)
+    .where(and(inArray(exercises.id, ids), eq(exercises.active, true)));
+
+  const known = new Set(found.map((row) => row.id));
+  const missing = ids.filter((id) => !known.has(id));
+
+  if (missing.length > 0) throw new UnknownExerciseError(missing);
+}
+
+/**
+ * Flattens the day/group/exercise tree into its three tables.
+ *
+ * Position is assigned from array order here rather than being carried on the
+ * wire: it is a property of where a thing sits in the tree, and a client-sent
+ * position could disagree with the order the client itself displayed.
+ */
+async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<void> {
+  const dayIdByOffset = new Map<number, string>();
+
+  const dayRows = plan.days.map((day) => {
+    const id = uuidv7();
+    dayIdByOffset.set(day.dayOffset, id);
+
+    return {
+      id,
+      cycleId,
+      dayOffset: day.dayOffset,
+      name: day.name,
+      isRest: day.isRest,
+      estimatedMinutes: day.estimatedMinutes,
+      notes: day.notes ?? null,
+    };
+  });
+
+  await tx.insert(workoutDays).values(dayRows);
+
+  const groupRows = plan.days.flatMap((day) =>
+    day.groups.map((group, position) => ({
+      id: group.id,
+      workoutDayId: dayIdByOffset.get(day.dayOffset) as string,
+      kind: group.kind,
+      label: group.label,
+      rounds: group.rounds,
+      restSecondsAfter: group.restSecondsAfter,
+      position,
+    })),
+  );
+
+  if (groupRows.length > 0) await tx.insert(exerciseGroups).values(groupRows);
+
+  const exerciseRows = plan.days.flatMap((day) => {
+    // The 2 of an A2 — counted per group, so a superset numbers its own members
+    // rather than inheriting the day's running order.
+    const seenInGroup = new Map<string, number>();
+
+    return day.exercises.map((exercise, position) => {
+      let groupPosition: number | null = null;
+
+      if (exercise.groupId !== null) {
+        groupPosition = seenInGroup.get(exercise.groupId) ?? 0;
+        seenInGroup.set(exercise.groupId, groupPosition + 1);
+      }
+
+      return {
+        id: exercise.id,
+        workoutDayId: dayIdByOffset.get(day.dayOffset) as string,
+        groupId: exercise.groupId,
+        exerciseId: exercise.exerciseId,
+        position,
+        groupPosition,
+        sets: exercise.sets,
+        repMin: exercise.repMin,
+        repMax: exercise.repMax,
+        targetLoadKg: exercise.targetLoadKg?.toFixed(2) ?? null,
+        targetAssistedLoadKg: exercise.targetAssistedLoadKg?.toFixed(2) ?? null,
+        targetRir: exercise.targetRir,
+        targetRpe: exercise.targetRpe?.toFixed(1) ?? null,
+        targetDurationSeconds: exercise.targetDurationSeconds,
+        targetDistanceM: exercise.targetDistanceM?.toFixed(2) ?? null,
+        restSeconds: exercise.restSeconds,
+        progressionStrategy: exercise.progressionStrategy,
+        sourceType: exercise.sourceType,
+        note: exercise.note ?? null,
+      };
+    });
+  });
+
+  if (exerciseRows.length > 0) await tx.insert(plannedExercises).values(exerciseRows);
+}
