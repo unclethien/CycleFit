@@ -61,6 +61,7 @@ valid Relying Party ID.
 | `pnpm db:generate` | Generate a migration from schema changes. Never `drizzle-kit push`. |
 | `pnpm db:migrate` | Apply pending migrations. |
 | `pnpm db:seed` | Development seed (nothing to seed in Phase 1). |
+| `pnpm sweep:ledger` | Delete idempotency-ledger rows past the 90-day window. `--dry-run` to preview. |
 | `pnpm format` | Prettier. |
 
 ### Running the test suites

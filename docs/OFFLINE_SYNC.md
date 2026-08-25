@@ -176,6 +176,23 @@ idempotency". `payload_hash` lets a future audit path detect a reused opId
 with a different payload (not enforced as a hard block in MVP — logged for
 now).
 
+**Implemented as one transaction** (`src/server/services/workout-ops.ts`). The
+sketch above is two statements, which leaves a window: a replay arriving while
+the first request is still applying reads a row whose `result` is still null and
+returns null as though that were the answer. Wrapping the claim, the apply and
+the result write in a single transaction closes it — the concurrent replay's
+`INSERT ... ON CONFLICT DO NOTHING` blocks on the primary key until the first
+transaction commits, then reads the committed result under a fresh statement
+snapshot; if the first transaction aborts instead, the row is gone and the
+replay applies normally. Consequence worth knowing: a rejected operation leaves
+NO ledger row, because the rejection rolls the claim back with it. That is what
+lets a manual retry of a permanently-failed operation re-attempt the write
+instead of reading back a claimed row with an empty result.
+
+The endpoint is `POST /api/workouts/ops` for every kind, per Phase 3's
+architecture — one ledger-backed handler rather than one per entity. It is
+deliberately not rate-limited; see ARCHITECTURE.md "Auth".
+
 ### Why Route Handlers, not Server Actions
 
 [research]/ARCHITECTURE.md: Next.js Server Action IDs are per-build. A queued
