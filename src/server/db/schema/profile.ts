@@ -1,8 +1,8 @@
 import { relations } from "drizzle-orm";
 import { boolean, integer, pgEnum, pgTable, text, uuid } from "drizzle-orm/pg-core";
 
-import { updatedAt } from "./columns";
-import { users } from "./auth";
+import { updatedAt } from "./columns.ts";
+import { users } from "./auth.ts";
 
 /**
  * Profile & preferences (DATA_MODEL.md "Domain: profile & preferences (M0/M2)").

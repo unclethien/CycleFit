@@ -1,0 +1,447 @@
+import { relations } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  boolean,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  real,
+  text,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+import { users } from "./auth.ts";
+import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
+
+/**
+ * Exercise knowledge base (DATA_MODEL.md "Domain: exercise knowledge base (M1)").
+ *
+ * Seeded from the v2.9 workbook by src/server/imports/exercise-database (see
+ * docs/EXERCISE_IMPORT.md), extended later by user-created exercises and, post
+ * MVP, by Inspiration Inbox approvals. Every externally-sourced row carries its
+ * provenance inline (`source_id` and friends) because docs/DATA_SOURCES.md
+ * makes attribution a per-row obligation, not a dataset-level footnote.
+ */
+
+/**
+ * Note (DATA_MODEL.md): unilateral is `laterality`, not a modality, and
+ * `assisted` is expressed as a set-level assisted_load. The workbook cannot
+ * produce `timed`/`distance`/`cardio` — those arrive with user-created
+ * exercises in Phase 2's custom-exercise form.
+ */
+export const exerciseModality = pgEnum("exercise_modality", [
+  "strength",
+  "bodyweight",
+  "timed",
+  "distance",
+  "cardio",
+  "isometric",
+]);
+
+export const exerciseLaterality = pgEnum("exercise_laterality", [
+  "bilateral",
+  "unilateral",
+  "contralateral",
+  "ipsilateral",
+  "none",
+]);
+
+export const exerciseDifficulty = pgEnum("exercise_difficulty", [
+  "beginner",
+  "intermediate",
+  "advanced",
+  "expert",
+]);
+
+export const exerciseMechanics = pgEnum("exercise_mechanics", [
+  "compound",
+  "isolation",
+]);
+
+export const exerciseMuscleRole = pgEnum("exercise_muscle_role", [
+  "target",
+  "primary",
+  "secondary",
+  "tertiary",
+]);
+
+export const exerciseEquipmentRole = pgEnum("exercise_equipment_role", [
+  "primary",
+  "secondary",
+]);
+
+export const exercisePlane = pgEnum("exercise_plane", [
+  "sagittal",
+  "frontal",
+  "transverse",
+]);
+
+export const exerciseVariantRelationship = pgEnum(
+  "exercise_variant_relationship",
+  ["variation", "progression", "regression", "equipment_swap"],
+);
+
+export const exerciseSourceKind = pgEnum("exercise_source_kind", [
+  "dataset",
+  "inspiration",
+  "user",
+  "importer",
+]);
+
+export const exerciseMediaKind = pgEnum("exercise_media_kind", [
+  "thumbnail",
+  "image",
+  "gif",
+  "video",
+  "external_demo_url",
+]);
+
+/**
+ * Provenance registry (docs/DATA_SOURCES.md). One row per dataset, importer, or
+ * origin; `kind='user'` covers exercises someone types in themselves.
+ */
+export const exerciseSources = pgTable("exercise_sources", {
+  id: primaryKeyId(),
+  name: text("name").notNull(),
+  url: text("url"),
+  version: text("version"),
+  license: text("license"),
+  attribution: text("attribution"),
+  kind: exerciseSourceKind("kind").notNull(),
+  createdAt: createdAt(),
+});
+
+/**
+ * Taxonomy tree: `parent_id` links a specific muscle to its broad region (the
+ * workbook's Target Muscle Group column), e.g. Rectus Abdominis → Abdominals.
+ * Both levels are `muscles` rows so a filter can target either granularity.
+ */
+export const muscles = pgTable(
+  "muscles",
+  {
+    id: primaryKeyId(),
+    name: text("name").notNull().unique(),
+    slug: text("slug").notNull().unique(),
+    region: text("region"),
+    parentId: uuid("parent_id").references((): AnyPgColumn => muscles.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+  },
+  (table) => [index("muscles_parent_id_idx").on(table.parentId)],
+);
+
+export const equipment = pgTable("equipment", {
+  id: primaryKeyId(),
+  name: text("name").notNull().unique(),
+  slug: text("slug").notNull().unique(),
+  /** No source column in the workbook — curated by hand later. */
+  category: text("category"),
+  createdAt: createdAt(),
+});
+
+export const movementPatterns = pgTable("movement_patterns", {
+  id: primaryKeyId(),
+  name: text("name").notNull().unique(),
+  slug: text("slug").notNull().unique(),
+  createdAt: createdAt(),
+});
+
+export const exercises = pgTable(
+  "exercises",
+  {
+    id: primaryKeyId(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    /** No source column in the workbook; stays null on import. */
+    description: text("description"),
+    modality: exerciseModality("modality").notNull(),
+    laterality: exerciseLaterality("laterality"),
+    category: text("category"),
+    difficulty: exerciseDifficulty("difficulty"),
+    bodyRegion: text("body_region"),
+    posture: text("posture"),
+    loadType: text("load_type"),
+    forceType: text("force_type"),
+    mechanics: exerciseMechanics("mechanics"),
+    active: boolean("active").notNull().default(true),
+    /** Null = imported/canonical; set = someone created this by hand. */
+    createdBy: uuid("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    sourceId: uuid("source_id").references(() => exerciseSources.id, {
+      onDelete: "set null",
+    }),
+    /**
+     * This source's stable id for the row. The workbook has no native id, so
+     * the importer uses the normalized name (docs/EXERCISE_IMPORT.md).
+     */
+    externalSourceId: text("external_source_id"),
+    sourceVersion: text("source_version"),
+    attribution: text("attribution"),
+    license: text("license"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    // Library filtering (DATA_MODEL.md "Cross-cutting queries & indexes").
+    index("exercises_modality_idx").on(table.modality),
+    index("exercises_active_idx").on(table.active),
+    index("exercises_source_id_idx").on(table.sourceId),
+    index("exercises_created_by_idx").on(table.createdBy),
+    // Drives the importer's per-row "have I seen this before" lookup.
+    index("exercises_external_source_id_idx").on(table.externalSourceId),
+  ],
+);
+
+export const exerciseMuscles = pgTable(
+  "exercise_muscles",
+  {
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    muscleId: uuid("muscle_id")
+      .notNull()
+      .references(() => muscles.id, { onDelete: "cascade" }),
+    role: exerciseMuscleRole("role").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.exerciseId, table.muscleId, table.role] }),
+    index("exercise_muscles_muscle_id_idx").on(table.muscleId),
+  ],
+);
+
+export const exerciseEquipment = pgTable(
+  "exercise_equipment",
+  {
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    equipmentId: uuid("equipment_id")
+      .notNull()
+      .references(() => equipment.id, { onDelete: "cascade" }),
+    role: exerciseEquipmentRole("role").notNull(),
+    quantity: integer("quantity").notNull().default(1),
+  },
+  (table) => [
+    primaryKey({ columns: [table.exerciseId, table.equipmentId, table.role] }),
+    index("exercise_equipment_equipment_id_idx").on(table.equipmentId),
+  ],
+);
+
+/** `rank` is 1-3, matching the workbook's three Movement Pattern columns. */
+export const exerciseMovementPatterns = pgTable(
+  "exercise_movement_patterns",
+  {
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    movementPatternId: uuid("movement_pattern_id")
+      .notNull()
+      .references(() => movementPatterns.id, { onDelete: "cascade" }),
+    rank: integer("rank").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.exerciseId, table.movementPatternId] }),
+    index("exercise_movement_patterns_pattern_id_idx").on(
+      table.movementPatternId,
+    ),
+  ],
+);
+
+export const exercisePlanes = pgTable(
+  "exercise_planes",
+  {
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    plane: exercisePlane("plane").notNull(),
+    rank: integer("rank").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.exerciseId, table.plane] })],
+);
+
+/**
+ * Alternate names. `normalized_alias` is the lowercased/punctuation-stripped
+ * form the importer matches on, so "Barbell Back Squat" and "barbell back
+ * squat" collapse without fuzzy matching at import time.
+ */
+export const exerciseAliases = pgTable(
+  "exercise_aliases",
+  {
+    id: primaryKeyId(),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    alias: text("alias").notNull(),
+    normalizedAlias: text("normalized_alias").notNull(),
+    source: text("source"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique("exercise_aliases_exercise_id_normalized_alias_key").on(
+      table.exerciseId,
+      table.normalizedAlias,
+    ),
+    index("exercise_aliases_normalized_alias_idx").on(table.normalizedAlias),
+  ],
+);
+
+/**
+ * Explicit relationships between two exercise rows. Deliberately NOT inferred
+ * from the workbook's "Combination Exercises" flag, which is a boolean about
+ * one row rather than a link between two (docs/EXERCISE_IMPORT.md).
+ */
+export const exerciseVariants = pgTable(
+  "exercise_variants",
+  {
+    id: primaryKeyId(),
+    baseExerciseId: uuid("base_exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    variantExerciseId: uuid("variant_exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    relationship: exerciseVariantRelationship("relationship").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique("exercise_variants_base_variant_key").on(
+      table.baseExerciseId,
+      table.variantExerciseId,
+    ),
+    index("exercise_variants_variant_exercise_id_idx").on(
+      table.variantExerciseId,
+    ),
+  ],
+);
+
+/**
+ * Media rows. Files live on disk under MEDIA_STORAGE_PATH, never in Postgres;
+ * workbook rows are `external_demo_url` links to third-party YouTube videos and
+ * carry `external_url` only — docs/DATA_SOURCES.md forbids rehosting them.
+ */
+export const exerciseMedia = pgTable(
+  "exercise_media",
+  {
+    id: primaryKeyId(),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    kind: exerciseMediaKind("kind").notNull(),
+    storagePath: text("storage_path"),
+    externalUrl: text("external_url"),
+    mime: text("mime"),
+    license: text("license"),
+    attribution: text("attribution"),
+    sourceId: uuid("source_id").references(() => exerciseSources.id, {
+      onDelete: "set null",
+    }),
+    position: integer("position").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("exercise_media_exercise_id_idx").on(table.exerciseId),
+    index("exercise_media_source_id_idx").on(table.sourceId),
+  ],
+);
+
+export const userExercisePreferences = pgTable(
+  "user_exercise_preferences",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    favorite: boolean("favorite").notNull().default(false),
+    disliked: boolean("disliked").notNull().default(false),
+    interestScore: real("interest_score"),
+    noveltyScore: real("novelty_score"),
+    timesPerformed: integer("times_performed").notNull().default(0),
+    lastPerformedAt: timestampTz("last_performed_at"),
+    lastSuggestedAt: timestampTz("last_suggested_at"),
+    notes: text("notes"),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.exerciseId] }),
+    index("user_exercise_preferences_exercise_id_idx").on(table.exerciseId),
+  ],
+);
+
+export const exercisesRelations = relations(exercises, ({ many, one }) => ({
+  muscles: many(exerciseMuscles),
+  equipment: many(exerciseEquipment),
+  movementPatterns: many(exerciseMovementPatterns),
+  planes: many(exercisePlanes),
+  aliases: many(exerciseAliases),
+  media: many(exerciseMedia),
+  source: one(exerciseSources, {
+    fields: [exercises.sourceId],
+    references: [exerciseSources.id],
+  }),
+}));
+
+export const exerciseMusclesRelations = relations(
+  exerciseMuscles,
+  ({ one }) => ({
+    exercise: one(exercises, {
+      fields: [exerciseMuscles.exerciseId],
+      references: [exercises.id],
+    }),
+    muscle: one(muscles, {
+      fields: [exerciseMuscles.muscleId],
+      references: [muscles.id],
+    }),
+  }),
+);
+
+export const exerciseEquipmentRelations = relations(
+  exerciseEquipment,
+  ({ one }) => ({
+    exercise: one(exercises, {
+      fields: [exerciseEquipment.exerciseId],
+      references: [exercises.id],
+    }),
+    equipment: one(equipment, {
+      fields: [exerciseEquipment.equipmentId],
+      references: [equipment.id],
+    }),
+  }),
+);
+
+export const exerciseMovementPatternsRelations = relations(
+  exerciseMovementPatterns,
+  ({ one }) => ({
+    exercise: one(exercises, {
+      fields: [exerciseMovementPatterns.exerciseId],
+      references: [exercises.id],
+    }),
+    movementPattern: one(movementPatterns, {
+      fields: [exerciseMovementPatterns.movementPatternId],
+      references: [movementPatterns.id],
+    }),
+  }),
+);
+
+export const exerciseMediaRelations = relations(exerciseMedia, ({ one }) => ({
+  exercise: one(exercises, {
+    fields: [exerciseMedia.exerciseId],
+    references: [exercises.id],
+  }),
+}));
+
+export const exerciseAliasesRelations = relations(
+  exerciseAliases,
+  ({ one }) => ({
+    exercise: one(exercises, {
+      fields: [exerciseAliases.exerciseId],
+      references: [exercises.id],
+    }),
+  }),
+);

@@ -9,7 +9,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import { bytea, createdAt, primaryKeyId, timestampTz } from "./columns";
+import { bytea, createdAt, primaryKeyId, timestampTz } from "./columns.ts";
 
 /**
  * Identity & auth (DATA_MODEL.md "Domain: identity & auth (M0)").
