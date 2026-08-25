@@ -5,5 +5,7 @@
  * Phase 3, cycles/reviews in Phase 4). DATA_MODEL.md fixes their shape now;
  * each table is created in the migration of the phase that first writes it.
  */
-export * from "./auth";
-export * from "./profile";
+export * from "./auth.ts";
+export * from "./profile.ts";
+export * from "./exercises.ts";
+export * from "./imports.ts";
