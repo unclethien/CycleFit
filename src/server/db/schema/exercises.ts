@@ -11,6 +11,7 @@ import {
   text,
   unique,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 
 import { users } from "./auth.ts";
@@ -441,6 +442,66 @@ export const exerciseAliasesRelations = relations(
   ({ one }) => ({
     exercise: one(exercises, {
       fields: [exerciseAliases.exerciseId],
+      references: [exercises.id],
+    }),
+  }),
+);
+
+/**
+ * Vector width of the configured embedding model, probed live before this
+ * column existed (docs/DATA_MODEL.md: "N is set from a live probe of the actual
+ * embedding endpoint BEFORE the M1 migration").
+ *
+ * qwen3-embedding:8b returns 4096 dimensions, L2-normalized, deterministic.
+ * pgvector fixes this per column and rejects any other width, so a different
+ * model means a new additive table — never a rewrite of this one.
+ */
+export const EMBEDDING_DIMENSIONS = 4096;
+
+/**
+ * Semantic search vectors (DATA_MODEL.md "exercise_embeddings").
+ *
+ * Deliberately unindexed. pgvector's HNSW and IVFFlat both cap at 2000
+ * dimensions, so no index is possible at 4096 — and none is needed: an exact
+ * cosine scan over ~3,240 rows measures 12-16 ms, which is what DATA_MODEL
+ * predicted when it said to skip the index rather than fight the cap.
+ *
+ * Never compare vectors across models: `embedding_model` is part of the unique
+ * key and every query filters on it.
+ */
+export const exerciseEmbeddings = pgTable(
+  "exercise_embeddings",
+  {
+    id: primaryKeyId(),
+    exerciseId: uuid("exercise_id")
+      .notNull()
+      .references(() => exercises.id, { onDelete: "cascade" }),
+    embeddingModel: text("embedding_model").notNull(),
+    embeddingDimensions: integer("embedding_dimensions").notNull(),
+    embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    /**
+     * Hash of the exact text that produced this vector. Lets a backfill skip
+     * rows whose source text has not changed, which is what makes re-running it
+     * cheap enough to run after every import.
+     */
+    contentHash: text("content_hash").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    unique("exercise_embeddings_exercise_id_model_key").on(
+      table.exerciseId,
+      table.embeddingModel,
+    ),
+    index("exercise_embeddings_model_idx").on(table.embeddingModel),
+  ],
+);
+
+export const exerciseEmbeddingsRelations = relations(
+  exerciseEmbeddings,
+  ({ one }) => ({
+    exercise: one(exercises, {
+      fields: [exerciseEmbeddings.exerciseId],
       references: [exercises.id],
     }),
   }),
