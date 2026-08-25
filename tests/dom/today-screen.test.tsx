@@ -1,0 +1,144 @@
+import "fake-indexeddb/auto";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { TodayScreen } from "@/features/today/today-screen";
+
+/**
+ * What `/today` does before it has anything to show.
+ *
+ * The route is `force-static` so its shell can be precached and opened in
+ * airplane mode (PWA.md §2), which means the onboarding check cannot be a
+ * Server Component redirect and has to happen after hydration. Everything below
+ * is a consequence of that.
+ */
+
+const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/today",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+const USER = { id: "u1", displayName: "Planner", isAdmin: false };
+
+function respond(url: string, onboarded: boolean | "error"): Response {
+  if (url.startsWith("/api/auth/session")) {
+    return new Response(JSON.stringify({ user: USER }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  if (onboarded === "error") {
+    return new Response(JSON.stringify({ error: { message: "offline" } }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  return new Response(JSON.stringify({ onboarded, unitSystem: "metric" }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderScreen(onboarded: boolean | "error"): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => Promise.resolve(respond(url, onboarded))),
+  );
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TodayScreen />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  router.replace.mockClear();
+
+  // jsdom has no matchMedia, and the install hint asks it whether the app is
+  // running standalone. Not-standalone is the state this screen is normally in.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+});
+
+afterEach(() => {
+  resetSyncEngine();
+  vi.unstubAllGlobals();
+});
+
+describe("today screen", () => {
+  it("sends a user who has not onboarded to the setup form", async () => {
+    renderScreen(false);
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/onboarding"));
+  });
+
+  it("shows nothing to click while that redirect is in flight", async () => {
+    renderScreen(false);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-onboarding-redirect")).toBeDefined(),
+    );
+
+    /**
+     * A client-side replace cannot run before hydration, so the ordinary screen
+     * would be interactive for a moment while it is about to be navigated away
+     * from — and a tap in that window lands on a link that is detached before
+     * the click resolves. Leaving the nav up here is how a user ends up
+     * somewhere they did not choose.
+     */
+    expect(screen.queryByTestId("library-link")).toBeNull();
+    expect(screen.queryByTestId("today-plan-link")).toBeNull();
+    expect(screen.queryByTestId("today-shell")).toBeNull();
+    expect(screen.queryByTestId("checkin")).toBeNull();
+  });
+
+  it("keeps a user who has onboarded, and offers the check-in", async () => {
+    renderScreen(true);
+
+    expect(await screen.findByTestId("checkin")).toBeDefined();
+    expect(screen.getByTestId("today-shell")).toBeDefined();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("stays put when the status cannot be read", async () => {
+    renderScreen("error");
+
+    // Onboarding is a network write, so bouncing an offline user to a form they
+    // cannot submit would take away the cached workout they opened the app for.
+    expect(await screen.findByTestId("today-shell")).toBeDefined();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+});

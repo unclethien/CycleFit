@@ -5,7 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CheckinForm } from "@/features/today/checkin-form";
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  getSyncEngine,
+  resetSyncEngine,
+} from "@/features/offline/sync-engine-provider";
 import { getOfflineDb } from "@/lib/offline/db";
 import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
 
@@ -121,22 +124,49 @@ describe("daily check-in", () => {
     expect(await queuedOps()).toHaveLength(0);
   });
 
-  it("reports the queue's own status rather than claiming it saved", async () => {
-    const user = userEvent.setup();
+  it("shows no status at all until something has been queued", async () => {
     render(<CheckinForm date={DATE} unitSystem="metric" />);
 
-    // Before submitting there is nothing to report.
     expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+  });
 
+  it("re-reads the queue before it reveals a status, and only then drains", async () => {
+    const user = userEvent.setup();
+    const engine = getSyncEngine();
+    if (engine === null) throw new Error("expected an engine in this environment");
+
+    const calls: string[] = [];
+    const refresh = vi.spyOn(engine, "refreshState").mockImplementation(async function (
+      this: typeof engine,
+    ) {
+      calls.push("refresh");
+      return this.getState();
+    });
+    const drain = vi.spyOn(engine, "triggerDrain").mockImplementation(async () => {
+      calls.push("drain");
+      return { sent: 0, reauthRequired: false, failedGroups: [], retryGroups: [] };
+    });
+
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
     await user.selectOptions(screen.getByTestId("checkin-energy"), "2");
     await user.click(screen.getByTestId("save-checkin"));
 
-    // PRODUCT_SPEC §14 forbids claiming "Saved" for data that only exists on
-    // the phone, so anything but that wording is the point here.
     await waitFor(() =>
       expect(screen.getByTestId("checkin-sync-status").textContent).not.toBe(""),
     );
-    expect(screen.getByTestId("checkin-sync-status").textContent).not.toBe("Saved");
+
+    /**
+     * The engine derives its state from the queue, and until it re-reads it the
+     * queue looks empty — which reads as "Saved" for a check-in that exists
+     * nowhere but this phone, exactly the claim PRODUCT_SPEC §14 forbids. The
+     * drain closes that window a moment later on its own, which is why the
+     * ordering is asserted rather than the label: a wrong order shows the user
+     * a "Saved" flash that no assertion on the settled DOM would catch.
+     */
+    expect(calls).toEqual(["refresh", "drain"]);
+
+    refresh.mockRestore();
+    drain.mockRestore();
   });
 
   it("surfaces a storage failure instead of pretending the check-in landed", async () => {

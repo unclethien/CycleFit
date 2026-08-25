@@ -513,8 +513,10 @@ export async function upsertCheckin(
       .values({
         userId,
         measuredOn: payload.date,
-        // `numeric` takes a string: handing Drizzle a JS number round-trips
-        // through a float, and 82.55 is not exactly representable.
+        // Normalized to the column's scale on the way in, so what is written
+        // and what is read back are the same string. node-postgres would
+        // serialize the number acceptably on its own; this is about the value
+        // being unambiguous in a log or a dump, not about correctness.
         weightKg: payload.bodyweightKg.toFixed(2),
       })
       .onConflictDoUpdate({
