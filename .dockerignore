@@ -1,0 +1,39 @@
+# Keep the build context small and free of anything secret or host-specific.
+
+node_modules
+.next
+out
+build
+dist
+
+.git
+.gitignore
+.github
+
+.env
+.env.local
+.env.*.local
+
+# The Exercise Knowledge Base workbook is personal-use licensed and is copied
+# to the host manually (docs/DATA_SOURCES.md) — it must never enter an image.
+*.xlsx
+
+coverage
+test-results
+playwright-report
+blob-report
+.playwright
+
+plans
+docs
+
+.DS_Store
+*.pem
+.idea
+.vscode
+
+npm-debug.log*
+.pnpm-debug.log*
+
+# Runtime data directories, if a local run created them.
+data
