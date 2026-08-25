@@ -1,0 +1,220 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  workoutSnapshotSchema,
+  SNAPSHOT_KEYS,
+  type WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
+// Type-only, and load-bearing that it stays that way: the server module imports
+// `server-only` and a database client, neither of which belongs in a pure unit
+// test. A type import is erased entirely, so this costs nothing at runtime while
+// still failing `tsc` the moment the two shapes disagree.
+import type { WorkoutSnapshot } from "@/server/services/workout-snapshot";
+
+/**
+ * The client's snapshot schema against the server's own type.
+ *
+ * `GET /api/workouts/snapshot` is the offline cold start's only input, and the
+ * two ends of it are written twice: once as Drizzle-derived types in
+ * `workout-snapshot.ts`, once as a browser-safe Zod schema the client validates
+ * with. Nothing in the compiler connects them, so a column added to the snapshot
+ * would be silently stripped on the way into Dexie and simply never appear in the
+ * logger — with no error anywhere.
+ *
+ * The enum tuples in `operations.ts` are pinned against the Postgres enums by the
+ * same kind of test, for the same reason.
+ */
+
+type Extends<A, B> = A extends B ? true : false;
+
+/**
+ * Mutual assignability, which needs both directions.
+ *
+ * Server-to-client catches a field the client demands and the server never
+ * sends. Client-to-server catches a field the server sends and the client's
+ * schema would drop on the floor.
+ *
+ * Written as values rather than as bare type aliases so that a break is a
+ * compile error (`false` is not assignable to `true`) AND is visible as a failing
+ * assertion below — a type alias nobody reads is a check that can be deleted by
+ * accident without anything noticing.
+ */
+const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
+const clientFitsServer: Extends<WorkoutSnapshotPayload, WorkoutSnapshot> = true;
+
+/** A fully-populated snapshot, typed by the SERVER's definition. */
+const populated: WorkoutSnapshot = {
+  activeSession: {
+    id: "018f9c3a-0000-7000-8000-000000000001",
+    cycleId: "018f9c3a-0000-7000-8000-000000000002",
+    workoutDayId: "018f9c3a-0000-7000-8000-000000000003",
+    startedAt: "2026-08-25T17:00:00.000Z",
+    timezone: "America/Chicago",
+    energy: 4,
+    soreness: 2,
+    notes: "felt strong",
+    exerciseLogs: [
+      {
+        id: "018f9c3a-0000-7000-8000-000000000004",
+        plannedExerciseId: "018f9c3a-0000-7000-8000-000000000005",
+        exerciseId: "018f9c3a-0000-7000-8000-000000000006",
+        position: 0,
+        substituted: false,
+        substitutionReason: null,
+        painFlag: false,
+        notes: null,
+        setLogs: [
+          {
+            id: "018f9c3a-0000-7000-8000-000000000007",
+            exerciseLogId: "018f9c3a-0000-7000-8000-000000000004",
+            setNumber: 1,
+            isWarmup: false,
+            completed: true,
+            side: "both",
+            loadKg: "60.00",
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            bodyweightKg: null,
+            reps: 8,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: 2,
+            rpe: null,
+            effortScale: "rir",
+            entryUnit: "lb",
+            completedAt: "2026-08-25T17:05:00.000Z",
+          },
+        ],
+      },
+    ],
+  },
+  todayPlan: {
+    cycleId: "018f9c3a-0000-7000-8000-000000000002",
+    cycleStartsOn: "2026-08-24",
+    date: "2026-08-25",
+    dayOffset: 1,
+    workoutDayId: "018f9c3a-0000-7000-8000-000000000003",
+    name: "Lower A",
+    isRest: false,
+    estimatedMinutes: 55,
+    notes: null,
+    groups: [
+      {
+        id: "018f9c3a-0000-7000-8000-000000000008",
+        kind: "superset",
+        label: "A",
+        rounds: 3,
+        restSecondsAfter: 120,
+        position: 0,
+      },
+    ],
+    plannedExercises: [
+      {
+        id: "018f9c3a-0000-7000-8000-000000000005",
+        exerciseId: "018f9c3a-0000-7000-8000-000000000006",
+        position: 0,
+        groupId: "018f9c3a-0000-7000-8000-000000000008",
+        groupPosition: 0,
+        sets: 3,
+        repMin: 6,
+        repMax: 8,
+        targetLoadKg: "60.00",
+        targetRir: 2,
+        targetRpe: null,
+        targetDurationSeconds: null,
+        targetDistanceM: null,
+        targetAssistedLoadKg: null,
+        restSeconds: 150,
+        progressionStrategy: "double_progression",
+        note: null,
+        previousPerformance: {
+          exerciseId: "018f9c3a-0000-7000-8000-000000000006",
+          sessionId: "018f9c3a-0000-7000-8000-000000000009",
+          performedAt: "2026-08-22T17:00:00.000Z",
+          sets: [
+            {
+              setNumber: 1,
+              side: "both",
+              isWarmup: false,
+              loadKg: "57.50",
+              addedLoadKg: null,
+              assistedLoadKg: null,
+              bodyweightKg: null,
+              reps: 8,
+              durationSeconds: null,
+              distanceM: null,
+              speedKmh: null,
+              inclinePct: null,
+              rir: 3,
+              rpe: null,
+              effortScale: "rir",
+              entryUnit: "lb",
+            },
+          ],
+        },
+      },
+    ],
+  },
+  exerciseNames: [
+    {
+      id: "018f9c3a-0000-7000-8000-000000000006",
+      name: "Back Squat",
+      modality: "strength",
+    },
+  ],
+};
+
+describe("the snapshot wire contract", () => {
+  it("describes the same shape as the server's own type, in both directions", () => {
+    expect(serverFitsClient).toBe(true);
+    expect(clientFitsServer).toBe(true);
+  });
+
+  it("accepts a fully-populated snapshot as the server types it", () => {
+    const parsed = workoutSnapshotSchema.safeParse(populated);
+
+    expect(parsed.success).toBe(true);
+    // Equality, not just success: a field the schema does not declare would be
+    // stripped here, and stripping is exactly the silent failure this guards.
+    expect(parsed.data).toEqual(populated);
+  });
+
+  it("accepts the empty snapshot a user with no cycle gets", () => {
+    const parsed = workoutSnapshotSchema.safeParse({
+      activeSession: null,
+      todayPlan: null,
+      exerciseNames: [],
+    });
+
+    expect(parsed.success).toBe(true);
+  });
+
+  it("survives a JSON round trip, which is how it actually arrives", () => {
+    const overTheWire: unknown = JSON.parse(JSON.stringify(populated));
+    expect(workoutSnapshotSchema.safeParse(overTheWire).success).toBe(true);
+  });
+
+  it("declares exactly the three keys the response carries", () => {
+    expect([...SNAPSHOT_KEYS]).toEqual(Object.keys(populated));
+  });
+
+  it("rejects a response missing a top-level key", () => {
+    // A torn snapshot must not reach Dexie: §2 has the client overwrite its cache
+    // wholesale, so a half-written one becomes what an offline cold start shows.
+    const { todayPlan: _omitted, ...withoutPlan } = populated;
+    expect(workoutSnapshotSchema.safeParse(withoutPlan).success).toBe(false);
+  });
+
+  it("rejects a numeric sent as a number rather than as Postgres text", () => {
+    // Guards the deliberate choice in the schema. `numeric` arrives as text so
+    // that a load the user typed as 52.50 reads back as 52.50 and not 52.5.
+    const parsed = workoutSnapshotSchema.safeParse({
+      ...populated,
+      exerciseNames: [{ id: populated.exerciseNames[0]?.id, name: 5, modality: "x" }],
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+});
