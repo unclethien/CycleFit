@@ -1,0 +1,874 @@
+import "fake-indexeddb/auto";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createOfflineDb, readSnapshot, type OfflineDb } from "@/lib/offline/db";
+import {
+  countPendingOps,
+  discardOperation,
+  enqueueOperation,
+  markFailed,
+  markSending,
+} from "@/lib/offline/queue";
+import {
+  backoffDelayMs,
+  createSyncEngine,
+  type SyncEngine,
+} from "@/lib/offline/sync-engine";
+import { HttpError } from "@/lib/query/client";
+import type { WorkoutOperation } from "@/lib/workouts/operations";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+import {
+  checkin,
+  completeSet,
+  editSet,
+  finishSession,
+} from "../fixtures/offline-operations";
+
+/**
+ * The drain (docs/OFFLINE_SYNC.md §5, §6, §11).
+ *
+ * Every test here is a branch on a status code, because that is what §6 is: a
+ * mapping from what the server said to what happens to the user's logged work.
+ * Getting one of them wrong is not a cosmetic bug — a 5xx read as permanent
+ * parks a real set forever, and a 4xx read as retryable spins on a request that
+ * can never succeed.
+ *
+ * The network is injected rather than mocked at `fetch`, so a test can be precise
+ * about which error shape it is producing: an `HttpError` means the server
+ * answered, and anything else means the request never arrived. §8 distinguishes
+ * those two, and nothing else in the system does.
+ */
+
+let opened: OfflineDb[] = [];
+let engines: SyncEngine[] = [];
+let counter = 0;
+
+function freshDb(): OfflineDb {
+  const db = createOfflineDb(`offline-engine-test-${++counter}`);
+  opened.push(db);
+  return db;
+}
+
+/** A fake server whose answer each call is scripted by the test. */
+function server() {
+  const sent: WorkoutOperation[] = [];
+  const answers: (HttpError | Error | "ok")[] = [];
+
+  const postOperation = vi.fn((operation: WorkoutOperation): Promise<unknown> => {
+    sent.push(operation);
+    const answer = answers.length > 0 ? answers.shift() : "ok";
+    if (answer === "ok" || answer === undefined) return Promise.resolve({ ok: true });
+    return Promise.reject(answer);
+  });
+
+  return {
+    postOperation,
+    sent,
+    /** Queue the answers to the next calls, in order. */
+    willAnswer(...next: (HttpError | Error | "ok")[]) {
+      answers.push(...next);
+    },
+    ids() {
+      return sent.map((operation) => operation.operationId);
+    },
+  };
+}
+
+function snapshotPayload(): WorkoutSnapshotPayload {
+  return { activeSession: null, todayPlan: null, exerciseNames: [] };
+}
+
+function engineFor(
+  db: OfflineDb,
+  overrides?: Partial<Parameters<typeof createSyncEngine>[0]>,
+): SyncEngine {
+  const engine = createSyncEngine({
+    db,
+    postOperation: () => Promise.resolve({ ok: true }),
+    fetchSnapshot: () => Promise.resolve(snapshotPayload()),
+    isOnline: () => true,
+    now: () => 1_700_000_000_000,
+    ...overrides,
+  });
+  engines.push(engine);
+  return engine;
+}
+
+beforeEach(() => {
+  // Surgical: faking the whole clock breaks fake-indexeddb's own scheduling.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+
+afterEach(async () => {
+  // All three steps happen before the databases go away, and each closes a way
+  // for work to outlive the store it reads. An armed backoff timer, or a
+  // fire-and-forget drain started by `discard`/`start`, would otherwise land on a
+  // closed connection and surface as an unhandled rejection inside whichever
+  // unlucky later test happened to be running.
+  for (const engine of engines) engine.stop();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  // Settles the fire-and-forget drains `discard` and `start` kick off.
+  await Promise.all(engines.map((engine) => engine.drain().catch(() => undefined)));
+  engines = [];
+
+  for (const db of opened) {
+    db.close();
+    await db.delete();
+  }
+  opened = [];
+});
+
+describe("a queue the server accepts", () => {
+  it("sends a group in insert order and empties it", async () => {
+    const db = freshDb();
+    const remote = server();
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const second = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    const third = await enqueueOperation(db, {
+      operation: finishSession(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    expect(outcome.sent).toBe(3);
+    expect(remote.ids()).toEqual([first.opId, second.opId, third.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("drains a session and the check-in stream independently", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    expect(outcome.sent).toBe(2);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("refreshes the snapshot once the queue is clear", async () => {
+    const db = freshDb();
+    const fetchSnapshot = vi.fn(() => Promise.resolve(snapshotPayload()));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await engineFor(db, { fetchSnapshot }).drain();
+
+    // §6's "merge the server's answer into the snapshot", done by re-reading it.
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(await readSnapshot(db)).toEqual(snapshotPayload());
+  });
+
+  it("does not refresh the snapshot when there was nothing to send", async () => {
+    const db = freshDb();
+    const fetchSnapshot = vi.fn(() => Promise.resolve(snapshotPayload()));
+
+    await engineFor(db, { fetchSnapshot }).drain();
+
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cached snapshot when the refreshed one fails validation", async () => {
+    const db = freshDb();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    const outcome = await engineFor(db, {
+      fetchSnapshot: () => Promise.resolve({ exerciseNames: "not an array" }),
+    }).drain();
+
+    // The work reached the server, which is what the queue guarantees. A cache
+    // that failed to validate is not allowed to turn that into a drain failure.
+    expect(outcome.sent).toBe(1);
+    expect(await readSnapshot(db)).toBeNull();
+    warn.mockRestore();
+  });
+});
+
+describe("an expired session", () => {
+  it("holds the queue pending, asks for re-authentication, and fails nothing", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(401, "Sign in required."));
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    const outcome = await engine.drain();
+
+    expect(outcome.reauthRequired).toBe(true);
+    expect(engine.getState().reauthRequired).toBe(true);
+    // §11 is explicit: ops stay pending, never failed. An expiring session is
+    // not the operation's fault and must not need a Discard to recover from.
+    const rows = await db.pendingOps.toArray();
+    expect(rows.every((row) => row.status === "pending")).toBe(true);
+    // Only the first was attempted; the rest of the group was not.
+    expect(remote.ids()).toEqual([first.opId]);
+  });
+
+  it("stops every group, not just the one that met the 401", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(401, "Sign in required."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+
+    await engineFor(db, remote).drain();
+
+    // Authentication is not per session. Trying the next group would burn a
+    // request that cannot succeed.
+    expect(remote.sent).toHaveLength(1);
+    expect(await countPendingOps(db)).toBe(2);
+  });
+
+  it("treats a 403 the same way", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(403, "Forbidden."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    const engine = engineFor(db, remote);
+    expect((await engine.drain()).reauthRequired).toBe(true);
+    expect((await db.pendingOps.toArray())[0]?.status).toBe("pending");
+  });
+
+  it("resumes the drain after a passkey re-login", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(401, "Sign in required."));
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const second = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+
+    const outcome = await engine.markReauthenticated();
+
+    expect(outcome.sent).toBe(2);
+    expect(engine.getState().reauthRequired).toBe(false);
+    // The same operation is delivered again — retrying is a second delivery of
+    // one action, and the ledger is what makes that safe.
+    expect(remote.ids()).toEqual([first.opId, first.opId, second.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+});
+
+describe("an operation the server refuses", () => {
+  it("parks it and stops the rest of its group", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(404, "That set does not exist."));
+    const blocker = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    expect(outcome.failedGroups).toEqual(["session-a"]);
+    expect(await db.pendingOps.get(blocker.seq)).toMatchObject({
+      status: "failed",
+      lastError: "That set does not exist.",
+    });
+    // Not skipped ahead to: an edit can depend on the completion before it, so
+    // sending past a hole would write this session's history out of order.
+    expect(remote.ids()).toEqual([blocker.opId]);
+    expect(await db.pendingOps.get(behind.seq)).toMatchObject({ status: "pending" });
+  });
+
+  it("leaves another group free to drain", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Conflict."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const elsewhere = await enqueueOperation(db, {
+      operation: checkin(),
+      queueGroup: "checkin",
+    });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(await db.pendingOps.get(elsewhere.seq)).toBeUndefined();
+  });
+
+  it("does not send past an operation already parked", async () => {
+    const db = freshDb();
+    const remote = server();
+    const parked = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    await markFailed(db, parked.seq, { error: "conflict", now: 1 });
+
+    await engineFor(db, remote).drain();
+
+    expect(remote.sent).toHaveLength(0);
+  });
+
+  it("parks a stored operation this build can no longer read", async () => {
+    const db = freshDb();
+    const remote = server();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await db.pendingOps.update(queued.seq, { payload: { completedAt: "not a date" } });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    // Parked rather than dropped: §11 forbids losing work silently, and parked
+    // means the Discard flow can show the user what it held.
+    expect(outcome.failedGroups).toEqual(["session-a"]);
+    expect(remote.sent).toHaveLength(0);
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("a failure worth retrying", () => {
+  it("keeps a 5xx operation pending and counts the attempt", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(503, "Service unavailable."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    expect(outcome.retryGroups).toEqual(["session-a"]);
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+      status: "pending",
+      attempts: 1,
+    });
+  });
+
+  it("resends the same operation on the next drain", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    await engine.triggerDrain();
+
+    expect(remote.ids()).toEqual([queued.opId, queued.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("treats a rate limit as retryable rather than permanent", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(429, "Too many requests."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, remote).drain();
+
+    // The ops endpoint is deliberately unlimited today, but a limit appearing in
+    // front of it must not park real logged work as unrecoverable.
+    expect(outcome.retryGroups).toEqual(["session-a"]);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "pending" });
+  });
+
+  it("treats a request timeout as retryable", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(408, "Request timeout."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    expect((await engineFor(db, remote).drain()).retryGroups).toEqual(["session-a"]);
+  });
+
+  it("reports offline when the request never reached a server", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new TypeError("Failed to fetch"));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+
+    // §8 folds `navigator.onLine` together with a network-failed attempt, because
+    // the research is blunt that the flag alone lies on iOS Safari.
+    expect(engine.getState().reachable).toBe(false);
+    expect(engine.getState().status).toBe("offline");
+  });
+
+  it("reports pending, not offline, when the server answered with a 5xx", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(502, "Bad gateway."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+
+    // A 502 means something answered. Telling the user they are offline in a gym
+    // with four bars would send them looking for the wrong problem.
+    expect(engine.getState().reachable).toBe(true);
+    expect(engine.getState().status).toBe("pending");
+  });
+});
+
+describe("the backoff ladder", () => {
+  it("doubles from a second and caps at thirty", () => {
+    expect(backoffDelayMs(1)).toBe(1_000);
+    expect(backoffDelayMs(2)).toBe(2_000);
+    expect(backoffDelayMs(3)).toBe(4_000);
+    expect(backoffDelayMs(5)).toBe(16_000);
+    // 32s would exceed §6's "capped ~30s".
+    expect(backoffDelayMs(6)).toBe(30_000);
+    expect(backoffDelayMs(100)).toBe(30_000);
+  });
+});
+
+describe("backoff", () => {
+  it("arms one second after the first retryable failure", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+
+    expect(engine.pendingRetryDelayMs()).toBe(backoffDelayMs(1));
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("climbs the ladder across successive failures of the same group", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(
+      new HttpError(500, "Boom."),
+      new HttpError(500, "Boom."),
+      new HttpError(500, "Boom."),
+    );
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    // Drains that are NOT triggers — an enqueue, or the armed timer firing.
+    await engine.drain();
+    expect(engine.backoffFailureCount("session-a")).toBe(1);
+    await engine.drain();
+    expect(engine.backoffFailureCount("session-a")).toBe(2);
+    await engine.drain();
+
+    // The count is the ladder. A scheduled retry must not reset it, or every
+    // retry for the rest of an outage would happen one second apart.
+    expect(engine.backoffFailureCount("session-a")).toBe(3);
+  });
+
+  it("counts each stalled group separately", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."), new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    // Only the session fails this time; the check-in gets through.
+    remote.willAnswer(new HttpError(500, "Boom."));
+    await engine.drain();
+
+    // §6's ladder is per group: a session stuck behind a server error must not
+    // make the check-in stream wait longer than its own history justifies, and a
+    // check-in that lands clears its own count without touching the session's.
+    expect(engine.backoffFailureCount("session-a")).toBe(2);
+    expect(engine.backoffFailureCount("checkin")).toBe(0);
+  });
+
+  it("forgets the ladder when a trigger event fires", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."), new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    await engine.drain();
+    expect(engine.backoffFailureCount("session-a")).toBe(2);
+
+    remote.willAnswer(new HttpError(500, "Boom."));
+    // §6: the ladder resets on any trigger. A real reconnect is new information,
+    // so the accumulated wait is dropped rather than served out.
+    await engine.triggerDrain();
+
+    expect(engine.backoffFailureCount("session-a")).toBe(1);
+    expect(engine.pendingRetryDelayMs()).toBe(backoffDelayMs(1));
+  });
+
+  it("clears a group's count as soon as one of its operations lands", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    expect(engine.backoffFailureCount("session-a")).toBe(1);
+    await engine.drain();
+
+    // A success means the outage is over; the next failure starts at one second.
+    expect(engine.backoffFailureCount("session-a")).toBe(0);
+  });
+
+  it("disarms the timer once the queue drains", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    await engine.triggerDrain();
+
+    expect(engine.pendingRetryDelayMs()).toBeNull();
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("does not stack a timer per stalled group", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."), new HttpError(500, "Boom."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+
+    await engineFor(db, remote).drain();
+
+    expect(remote.sent).toHaveLength(2);
+    // One drain sweeps every group, so the earliest deadline is the only one
+    // that matters; a timer each would fire redundant drains.
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("actually retries when the armed timer fires", async () => {
+    // Real timers for the whole test. The delay itself is proven above; what is
+    // proven here is only that the timer is wired to a drain at all — and that
+    // needs the timer to have been armed against the same clock that fires it,
+    // as well as IndexedDB's own scheduling to complete for the send to show up.
+    vi.useRealTimers();
+
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(500, "Boom."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+
+    await engine.drain();
+    expect(remote.sent).toHaveLength(1);
+
+    await vi.waitFor(() => expect(remote.sent).toHaveLength(2), { timeout: 5_000 });
+
+    expect(remote.ids()).toEqual([queued.opId, queued.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+});
+
+describe("one drain at a time", () => {
+  it("coalesces concurrent drains into a single sweep", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    await Promise.all([engine.drain(), engine.drain(), engine.drain()]);
+
+    // Three triggers, one delivery. Without the guard the same row would be
+    // posted three times and the unsynced count would go negative-ish.
+    expect(remote.sent).toHaveLength(1);
+  });
+
+  it("sends work queued while a drain was already running", async () => {
+    const db = freshDb();
+    const remote = server();
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+
+    let queuedLate: string | undefined;
+    remote.postOperation.mockImplementationOnce(async (operation) => {
+      remote.sent.push(operation);
+      // The user taps the next set while the previous one is still in the air.
+      const late = await enqueueOperation(db, {
+        operation: editSet(),
+        queueGroup: "session-a",
+      });
+      queuedLate = late.opId;
+      void engine.drain();
+      return { ok: true };
+    });
+
+    await engine.drain();
+
+    // The sweep had already passed this group. Without the re-run it would wait
+    // for the next trigger, which in a gym could be a long time.
+    expect(remote.ids()).toEqual([first.opId, queuedLate]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("recovers an operation stranded mid-send by a killed app", async () => {
+    const db = freshDb();
+    const remote = server();
+    const stranded = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    await markSending(db, stranded.seq);
+
+    const outcome = await engineFor(db, remote).drain();
+
+    // The drain does skip a `sending` row, per §6. Reclaiming them first is what
+    // keeps that rule from abandoning this operation — and everything queued
+    // behind it — on every future attempt, forever.
+    expect(outcome.sent).toBe(2);
+    expect(remote.ids()).toEqual([stranded.opId, behind.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("halts a group rather than sending past an operation another runtime has in flight", async () => {
+    const db = freshDb();
+    const remote = server();
+    const inFlight = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+
+    // A second tab marks it sending after this engine's reclaim has run, which
+    // is the only way a `sending` row can be genuinely in flight here.
+    remote.postOperation.mockImplementationOnce(async (operation) => {
+      remote.sent.push(operation);
+      await markSending(db, behind.seq);
+      return { ok: true };
+    });
+
+    await engine.drain();
+
+    expect(remote.ids()).toEqual([inFlight.opId]);
+    // Not skipped ahead to: this group's order is the guarantee.
+    expect(await db.pendingOps.get(behind.seq)).toMatchObject({ status: "sending" });
+  });
+
+  it("does not send an operation discarded while the drain was running", async () => {
+    const db = freshDb();
+    const remote = server();
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const doomed = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    // Behind the discarded one, so that skipping the gap and stopping at it are
+    // distinguishable — §11 says the operations behind a discard drain normally.
+    const last = await enqueueOperation(db, {
+      operation: finishSession(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+
+    remote.postOperation.mockImplementationOnce(async (operation) => {
+      remote.sent.push(operation);
+      // The user hits Discard on the next entry while this request is open.
+      await discardOperation(db, doomed.opId);
+      return { ok: true };
+    });
+
+    await engine.drain();
+
+    // Sending it anyway would resurrect work the user explicitly threw away.
+    expect(remote.ids()).toEqual([first.opId, last.opId]);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+});
+
+describe("the escape hatch", () => {
+  it("discards a parked operation and drains the ones behind it", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Conflict."));
+    const blocker = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+
+    const discarded = await engine.discard(blocker.opId);
+    await engine.drain();
+
+    expect(discarded?.opId).toBe(blocker.opId);
+    expect(remote.ids()).toContain(behind.opId);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("discards a whole session's remaining queue", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    const kept = await enqueueOperation(db, {
+      operation: checkin(),
+      queueGroup: "checkin",
+    });
+    const engine = engineFor(db, remote);
+
+    const discarded = await engine.discardGroup("session-a");
+
+    expect(discarded).toHaveLength(2);
+    expect((await db.pendingOps.toArray()).map((row) => row.opId)).toEqual([kept.opId]);
+  });
+
+  it("re-attempts a parked operation on an explicit retry", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(409, "Conflict."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+
+    const outcome = await engine.retry("session-a");
+
+    expect(outcome.sent).toBe(1);
+    expect(remote.ids()).toEqual([queued.opId, queued.opId]);
+  });
+});
+
+describe("published state", () => {
+  it("moves through saving to saved as the queue empties", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    const seen: string[] = [];
+    engine.subscribe((state) => seen.push(state.status));
+    await engine.drain();
+
+    expect(seen).toContain("saving");
+    expect(seen.at(-1)).toBe("saved");
+    expect(engine.getState()).toMatchObject({ status: "saved", pendingCount: 0 });
+  });
+
+  it("reports offline while a connection is missing and work is waiting", async () => {
+    const db = freshDb();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, { isOnline: () => false });
+
+    expect(await engine.refreshState()).toMatchObject({
+      status: "offline",
+      pendingCount: 1,
+    });
+  });
+
+  it("stops notifying an unsubscribed listener", async () => {
+    const db = freshDb();
+    const engine = engineFor(db, server());
+    const listener = vi.fn();
+
+    engine.subscribe(listener)();
+    await engine.refreshState();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe("triggers", () => {
+  it("drains on reconnect and on returning to the foreground", async () => {
+    const db = freshDb();
+    const remote = server();
+    const engine = engineFor(db, remote);
+    const stop = engine.start();
+
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(remote.sent).toHaveLength(1));
+
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(remote.sent).toHaveLength(2));
+
+    stop();
+
+    // §5's triggers are redundant by design, so the one thing that must be true
+    // is that stopping really stops: a detached engine still listening would
+    // drain against a database its owner has closed.
+    await enqueueOperation(db, { operation: finishSession(), queueGroup: "session-a" });
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(remote.sent).toHaveLength(2);
+  });
+
+  it("does not drain when the app went to the background", async () => {
+    const db = freshDb();
+    const remote = server();
+    const engine = engineFor(db, remote);
+    const stop = engine.start();
+    await vi.waitFor(() => expect(engine.getState().pendingCount).toBe(0));
+
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(remote.sent).toHaveLength(0);
+    hidden.mockRestore();
+    stop();
+  });
+});
