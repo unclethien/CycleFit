@@ -1,13 +1,8 @@
 import "server-only";
-import { and, asc, eq, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
-import {
-  equipment,
-  exercises,
-  movementPatterns,
-  muscles,
-} from "@/server/db/schema";
+import { equipment, exercises, movementPatterns, muscles } from "@/server/db/schema";
 
 /**
  * Controlled taxonomies and scalar facets behind the library's filter bar.
@@ -151,10 +146,17 @@ export async function countKnownSlugs(
         ? equipment
         : movementPatterns;
 
+  // `inArray`, not a hand-written `= any(${slugs})`. Drizzle expands an array
+  // interpolated into a raw `sql` template as a parameter LIST, so a single
+  // slug rendered `= any(($1))` with `$1` bound to the bare string — which
+  // Postgres then tried to read as an array literal and rejected with
+  // "malformed array literal" (22P02). Every taxonomy filter on the list
+  // endpoint 500'd because of it, and nothing caught it: this function was
+  // mocked in the only test that exercised its caller.
   const [row] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(target)
-    .where(sql`${target.slug} = any(${slugs})`);
+    .where(inArray(target.slug, slugs));
 
   return row?.count ?? 0;
 }
