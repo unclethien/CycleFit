@@ -32,15 +32,22 @@ actively maintained (`dexie@4.4.5`, Aug 2026) vs idb's ~15-month-stale release
 [research].
 
 ```ts
-class CycleFitDB extends Dexie {
-  pendingOps!: Table<PendingOp, string>; // pk: opId
+class OfflineDb extends Dexie {
+  pendingOps!: Table<PendingOp, number, NewPendingOp>; // pk: seq
   snapshot!: Table<SnapshotRow, string>; // pk: key
 }
 db.version(1).stores({
-  pendingOps: "++seq, &opId, createdAt, status, sessionId",
+  pendingOps: "++seq, &opId, createdAt, status, queueGroup",
   snapshot: "key",
 });
 ```
+
+**Implemented as `queueGroup`, not `sessionId`.** `checkin` belongs to no workout
+session, and IndexedDB does not index `undefined` — a check-in keyed on a session
+would be invisible to the drain's `where(...)` and would never be sent at all.
+Every check-in shares one group instead, which also gives them an order they
+need: `upsertCheckin` resolves a repeat for the same date by replacing it, so the
+last one sent has to be the last one made.
 
 `++seq` (auto-increment PK) is the **drain sort key** — immune to device-clock
 jumps (an NTP correction mid-session could misorder uuidv7 timestamps). `opId`
@@ -53,7 +60,8 @@ ordering.
 - `kind` — matches `client_operations.kind` enum in DATA_MODEL.md
   (`start_session|complete_set|edit_set|add_set|remove_set|
 substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
-- `sessionId` — groups ops for FIFO-per-session draining.
+- `queueGroup` — groups ops for FIFO-per-session draining; the session id for
+  session-scoped ops, the constant `checkin` for the standalone check-in stream.
 - `payload` — JSON body for the Route Handler.
 - `createdAt` — ms epoch; also embedded in the uuidv7 opId itself.
 - `status` — `pending | sending | failed`.
@@ -77,9 +85,12 @@ together at render time, see §7).
 
 ## 3. Client operation IDs
 
-`uuidv7()` from the `uuid` package (per [research]: `uuid@14+` exports
-`uuidv7()`; avoid `crypto.randomUUID()` — v4 only, no native v7 as of Aug
-2026). Time-sortable IDs give free FIFO ordering as a Dexie index and match
+`uuidv7()` from the pinned `uuidv7` package, wrapped as `newOperationId()` in
+`src/lib/offline/uuid.ts` — one seam, so a test can order ids deterministically
+and there is one place to change if the generator moves. ([research] suggested
+`uuid@14+`, which also exports `uuidv7()`; the dedicated package was already a
+dependency from Phase 2. Either way, avoid `crypto.randomUUID()` — v4 only, no
+native v7 as of Aug 2026.) Time-sortable IDs match
 `client_operations.operation_id` (client-generated UUIDv7 per DATA_MODEL.md).
 Generated once at the moment the user action fires, before any network call.
 
@@ -116,7 +127,7 @@ never relies on a single connectivity signal.
 
 ## 6. Drain algorithm
 
-FIFO **per session** (`pendingOps.where('sessionId').equals(id).sortBy('seq')`
+FIFO **per session** (`pendingOps.where('queueGroup').equals(id).sortBy('seq')`
 — auto-increment insert order, clock-jump-proof):
 
 ```
@@ -150,6 +161,45 @@ history rule.
 
 Backoff: exponential per session (1s, 2s, 4s... capped ~30s) tracked in
 memory only, reset on any trigger event (§5) or explicit retry tap.
+
+### Three refinements the implementation makes
+
+`src/lib/offline/sync-engine.ts` follows the algorithm above with three
+departures, each closing a hole a literal reading leaves open.
+
+**Every `sending` op is reclaimed to `pending` at the start of a drain.** The
+status is persisted, so a tab closed or a phone killed with a request open
+leaves one behind — and "skip anything already sending" would then step over
+that op, and everything queued behind it in its group, on every future drain
+forever. The engine coalesces drains behind one in-memory guard, so at the
+moment a drain begins nothing it sent is genuinely in flight and every
+`sending` row is a leftover. Re-sending is safe by construction: a request
+that did reach the server meets its own ledger row and is answered from it
+(§7). A `sending` row encountered _after_ that reclaim therefore belongs to
+another runtime — a browser tab beside the installed app — and halts its
+group rather than being skipped, because skipping is what breaks order.
+
+**408 and 429 are retryable, not permanent.** §6 maps every 4xx to permanent
+failure, which is right for what the appliers actually return: a 404 or a 409
+will not resolve itself. These two are the server saying it could not deal
+with the request _now_. `POST /api/workouts/ops` is deliberately not rate
+limited (see ARCHITECTURE.md) precisely so a burst drain cannot meet a 429,
+but the day a limit appears anywhere in front of it, treating that as
+permanent would park a real logged workout as unrecoverable.
+
+**Each op is re-read immediately before it is sent**, rather than trusted from
+the listing that opened the group. Sending one op takes as long as a request,
+and the queue stays writable throughout: the user can discard an entry from
+the sync sheet mid-drain, and another runtime can claim one. Deciding from the
+older snapshot means acting on what was true a request ago — and would
+re-send work the user had explicitly discarded.
+
+"Merge the server-returned result into the snapshot" is implemented as a
+wholesale refresh of the snapshot once a group has fully drained, not as a
+per-kind merge. Every id in an op's result was minted by the client, so a
+merge would mostly reconstruct what the phone already knows while risking a
+snapshot half from before the write and half from after; §2 overwrites the
+snapshot wholesale anyway.
 
 ## 7. Idempotent Route Handler contract
 
@@ -275,3 +325,15 @@ display purposes beyond that window.
 - Reload survival: queue populated, simulate reload (new Dexie connection in
   test), queue still present and drains.
 - Ledger sweep: rows older than 90 days removed; newer rows untouched.
+
+Where they live: `tests/dom/offline-db.test.ts` (schema, upgrade, reload
+survival, snapshot cache), `tests/dom/offline-queue.test.ts` (write-local-first,
+FIFO, clock jump, Discard), `tests/dom/offline-sync-engine.test.ts` (every §6
+status branch, backoff, triggers, reauth, coalescing),
+`tests/unit/offline-sync-status.test.ts` (the §8 table),
+`tests/unit/workout-snapshot-contract.test.ts` (the snapshot schema pinned
+against the server's own type), `tests/integration/offline-drain.test.ts` (a
+real queue draining into the real Route Handler over real Postgres, including a
+delivery whose reply is lost). The idempotency and ledger-sweep items are
+covered server-side by `tests/integration/workout-ops-{ledger,route}.test.ts`
+and `tests/integration/ledger-sweep.test.ts`.
