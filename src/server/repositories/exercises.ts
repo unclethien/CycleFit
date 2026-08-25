@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
+import { isUniqueViolation } from "@/server/db/errors";
 import {
   equipment,
   exerciseAliases,
@@ -27,8 +28,22 @@ import {
   movementPatterns,
   muscles,
 } from "@/server/db/schema";
-import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
+import { uuidv7 } from "uuidv7";
+
+import { normalizeAlias, slugify } from "@/server/imports/exercise-database/normalize";
+import type { Database } from "@/server/db/client";
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
+
+/**
+ * What a write needs from a database handle.
+ *
+ * Narrowed the same way the importer narrows its own runner: a Drizzle
+ * transaction is a `PgTransaction`, not a `NodePgDatabase`, so a helper typed
+ * as the full client could only accept one behind a cast — and a cast here
+ * would let a future call to `.transaction()` compile inside an open
+ * transaction.
+ */
+type TransactionRunner = Pick<Database, "select" | "insert" | "update" | "delete">;
 
 /**
  * Exercise catalog reads (docs/FRONTEND_DATA_ARCHITECTURE.md §5).
@@ -663,4 +678,148 @@ async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]
     ...forward.map((row) => ({ ...row, inverse: false })),
     ...backward.map((row) => ({ ...row, inverse: true })),
   ];
+}
+
+/** Provenance row every hand-created exercise points at (docs/DATA_SOURCES.md). */
+export const USER_SOURCE_NAME = "User created";
+
+export type CreateCustomExerciseResult =
+  | { ok: true; slug: string; id: string }
+  | { ok: false; reason: "slug_taken"; slug: string };
+
+/**
+ * Creates an exercise from the custom-exercise form.
+ *
+ * `createdBy` is not optional and not cosmetic. It is the only thing that marks
+ * a row as hand-authored, and the importer's conflict guard keys on exactly
+ * that: an exercise whose `created_by` is null is treated as importer-owned and
+ * will be overwritten by the next workbook run. A row created without it is
+ * therefore a row the user can lose without being told.
+ *
+ * One transaction: the exercise and its muscle/equipment links describe one
+ * thing, and a committed exercise with no muscles attached is invisible to
+ * every muscle filter in the library — created, then unfindable.
+ *
+ * The duplicate-name check is BOTH a read and a caught constraint violation.
+ * The read alone is a time-of-check/time-of-use race: Postgres runs READ
+ * COMMITTED, so two concurrent creates of the same name can both see no row and
+ * both insert, and the loser would surface the unique-index error as a 500
+ * where the caller expects a 409. The unique index is the actual arbiter; the
+ * read only exists so the ordinary case never has to roll a transaction back.
+ */
+export async function createCustomExercise(input: {
+  name: string;
+  modality: (typeof exercises.$inferInsert)["modality"];
+  muscleSlugs: string[];
+  equipmentSlugs: string[];
+  createdBy: string;
+}): Promise<CreateCustomExerciseResult> {
+  const slug = slugify(input.name);
+
+  try {
+    return await insertCustomExercise(input, slug);
+  } catch (error) {
+    // The race above, arriving as SQLSTATE 23505. `isUniqueViolation` walks the
+    // cause chain because Drizzle wraps driver errors and the wrapper carries
+    // no code of its own — the same helper the passkey registration path uses.
+    if (isUniqueViolation(error)) {
+      return { ok: false, reason: "slug_taken", slug };
+    }
+    throw error;
+  }
+}
+
+/** The write itself, so the caller above stays a thin conflict boundary. */
+async function insertCustomExercise(
+  input: {
+    name: string;
+    modality: (typeof exercises.$inferInsert)["modality"];
+    muscleSlugs: string[];
+    equipmentSlugs: string[];
+    createdBy: string;
+  },
+  slug: string,
+): Promise<CreateCustomExerciseResult> {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ id: exercises.id })
+      .from(exercises)
+      .where(eq(exercises.slug, slug))
+      .limit(1);
+
+    // Reported rather than silently suffixed to `-2`. The user typed a name
+    // that already exists; renaming it behind their back creates a row they did
+    // not ask for and will not find again under the name they chose.
+    if (existing) return { ok: false, reason: "slug_taken", slug } as const;
+
+    const sourceId = await ensureUserSource(tx);
+    const id = uuidv7();
+
+    await tx.insert(exercises).values({
+      id,
+      name: input.name,
+      slug,
+      modality: input.modality,
+      createdBy: input.createdBy,
+      sourceId,
+      attribution: USER_SOURCE_NAME,
+    });
+
+    const muscleRows = await tx
+      .select({ id: muscles.id })
+      .from(muscles)
+      .where(inArray(muscles.slug, input.muscleSlugs));
+
+    await tx.insert(exerciseMuscles).values(
+      muscleRows.map((muscle) => ({
+        exerciseId: id,
+        muscleId: muscle.id,
+        // `primary` rather than `target`: the form collects "what this works",
+        // and the two-level group/specific split the importer produces is a
+        // property of the workbook, not something a person types in.
+        role: "primary" as const,
+      })),
+    );
+
+    if (input.equipmentSlugs.length > 0) {
+      const equipmentRows = await tx
+        .select({ id: equipment.id })
+        .from(equipment)
+        .where(inArray(equipment.slug, input.equipmentSlugs));
+
+      await tx.insert(exerciseEquipment).values(
+        equipmentRows.map((item) => ({
+          exerciseId: id,
+          equipmentId: item.id,
+          role: "primary" as const,
+          quantity: 1,
+        })),
+      );
+    }
+
+    return { ok: true, slug, id } as const;
+  });
+}
+
+/**
+ * The single `kind='user'` provenance row, created on first use.
+ *
+ * One row for everyone rather than one per user: the attribution being recorded
+ * is "a person typed this in", and splitting it per account records an author
+ * that `exercises.created_by` already holds.
+ */
+async function ensureUserSource(tx: TransactionRunner): Promise<string> {
+  const [existing] = await tx
+    .select({ id: exerciseSources.id })
+    .from(exerciseSources)
+    .where(
+      and(eq(exerciseSources.kind, "user"), eq(exerciseSources.name, USER_SOURCE_NAME)),
+    )
+    .limit(1);
+
+  if (existing) return existing.id;
+
+  const id = uuidv7();
+  await tx.insert(exerciseSources).values({ id, name: USER_SOURCE_NAME, kind: "user" });
+  return id;
 }
