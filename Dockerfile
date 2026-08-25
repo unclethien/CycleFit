@@ -32,6 +32,11 @@ WORKDIR /app
 # ---------------------------------------------------------------------------
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# SheetJS is installed from a vendored tarball rather than the registry (npm's
+# `xlsx` is frozen at 0.18.5 — docs/EXERCISE_IMPORT.md), so the lockfile points
+# at a path inside the build context. Without this copy the install resolves
+# nothing and the build fails.
+COPY third-party ./third-party
 # --frozen-lockfile: a lockfile that disagrees with package.json should fail
 # the build rather than silently resolve to different versions than were tested.
 RUN pnpm install --frozen-lockfile

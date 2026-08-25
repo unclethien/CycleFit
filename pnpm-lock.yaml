@@ -38,6 +38,9 @@ importers:
       uuidv7:
         specifier: 1.2.1
         version: 1.2.1
+      xlsx:
+        specifier: file:third-party/xlsx-0.20.3.tgz
+        version: file:third-party/xlsx-0.20.3.tgz
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -3722,6 +3725,12 @@ packages:
     resolution: {integrity: sha512-GCPAHLvrIH13+c0SuacwvRYj2SxJXQ4kaVTT5xgL3kPrz56XxkF21IGhjSE1+W0aw7gpBWRGXLCPnPby6lSpmQ==}
     engines: {node: '>=12'}
 
+  xlsx@file:third-party/xlsx-0.20.3.tgz:
+    resolution: {integrity: sha512-oLDq3jw7AcLqKWH2AhCpVTZl8mf6X2YReP+Neh0SJUzV/BdZYjth94tG5toiMB1PPrYtxOCfaoUCkvtuH+3AJA==, tarball: file:third-party/xlsx-0.20.3.tgz}
+    version: 0.20.3
+    engines: {node: '>=0.8'}
+    hasBin: true
+
   xtend@4.0.2:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
     engines: {node: '>=0.4'}
@@ -7271,6 +7280,8 @@ snapshots:
       strip-ansi: 7.2.0
 
   xdg-basedir@5.1.0: {}
+
+  xlsx@file:third-party/xlsx-0.20.3.tgz: {}
 
   xtend@4.0.2: {}
 
