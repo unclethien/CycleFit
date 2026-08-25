@@ -68,6 +68,14 @@ Idempotency via `client_operations` ledger (insert-on-conflict-return-stored).
 Route Handlers chosen because Server Action IDs are per-build — queued offline
 operations must replay safely across redeploys.
 
+The claim, the apply and the result write happen in ONE transaction. Read
+literally, insert-then-read-the-stored-result leaves a window where a replay
+arriving mid-apply finds a row whose `result` is still null and answers null as
+though that were the answer; one transaction makes the replay block on the key
+until the first commit instead. A rejected operation therefore leaves no ledger
+row at all, so a manual retry of a permanently-failed operation re-attempts it
+rather than reading back an empty result.
+
 **Offline (see OFFLINE_SYNC.md):** Dexie (IndexedDB) pending-op queue; write
 local first, then network; sync engine drains queue on reconnect/reopen/
 visibilitychange. Service worker (Serwist) provides app shell + offline route.
@@ -101,7 +109,12 @@ invite-only after the first user (admin-generated invite links,
 `user_invites`). **Deployment is public-domain** (validation decision
 2026-08-24, e.g. behind Cloudflare Tunnel): rate limiting and request-size
 limits are IN MVP (Phase 1) — auth + mutation endpoints rate-limited
-(in-process limiter, no Redis), body-size caps on all Route Handlers;
+(in-process limiter, no Redis), body-size caps on all Route Handlers. One
+deliberate exception: `POST /api/workouts/ops` is NOT rate-limited. A queue
+drain legitimately bursts a whole offline session's operations at once and
+OFFLINE_SYNC §6 maps every 4xx to permanent failure, so a 429 there would park
+real workout data as `failed`. It stays auth-gated and body-capped; adding a
+limit requires teaching the drain to treat 429 as retryable first.
 PASSKEY_RP_ID = the public domain. Multiple credentials per user,
 naming, removal, recovery + admin reset path. RP ID/origin from env — must work
 behind HTTPS reverse proxy (APP_URL/PASSKEY_ORIGIN). First-user bootstrap flow.
