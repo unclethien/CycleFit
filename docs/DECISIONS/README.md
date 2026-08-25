@@ -17,3 +17,4 @@ Naming: `NNNN-kebab-title.md`.
 | [0004](./0004-node-native-typescript-for-scripts.md) | Run operational scripts with Node's native TypeScript | 2026-08-24 |
 | [0005](./0005-build-phase-env-placeholders.md) | Substitute placeholder env during `next build` | 2026-08-24 |
 | [0006](./0006-explicit-compose-project-names.md) | Explicit Compose project names (never remove) | 2026-08-24 |
+| [0007](./0007-separate-embedding-endpoint.md) | Embeddings use their own endpoint, not the OmniRouter boundary | 2026-08-25 |
