@@ -1,0 +1,121 @@
+"use client";
+
+import { useCallback, useSyncExternalStore } from "react";
+
+/**
+ * Add-to-Home-Screen guidance (PWA.md §4).
+ *
+ * iOS Safari has no `beforeinstallprompt`, so there is no way to trigger the
+ * install — the app has to explain it. This matters more than it looks: a
+ * bookmarked Safari tab gets none of the installed-PWA storage exemptions
+ * (PWA.md §3), so an uninstalled user's offline logs are not eviction-safe.
+ *
+ * Shown once per device, re-openable from Settings, never nagged.
+ *
+ * Visibility comes from `useSyncExternalStore` rather than an effect: it is
+ * derived from browser-only state (display mode and localStorage) that the
+ * server cannot know, and this hook is the supported way to read that without
+ * a hydration mismatch or a setState-in-effect cascade.
+ */
+
+const DISMISSED_KEY = "cyclefit:a2hs-dismissed";
+
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+
+  // A second tab (or the app being installed mid-session) changes the answer.
+  window.addEventListener("storage", listener);
+
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+function isStandalone(): boolean {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    // iOS Safari predates the display-mode media query for installed apps and
+    // reports this non-standard flag instead.
+    ("standalone" in window.navigator &&
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true)
+  );
+}
+
+function isDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(DISMISSED_KEY) === "1";
+  } catch {
+    // Private mode or blocked storage. Showing the hint is the better failure:
+    // an uninstalled user needs it more than an installed one is annoyed by it.
+    return false;
+  }
+}
+
+function getSnapshot(): boolean {
+  return !isStandalone() && !isDismissed();
+}
+
+/** The server cannot know the display mode, so it renders nothing. */
+function getServerSnapshot(): boolean {
+  return false;
+}
+
+export function isIos(): boolean {
+  if (typeof window === "undefined") return false;
+  return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+}
+
+export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
+  const shouldShow = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  const dismiss = useCallback(() => {
+    try {
+      window.localStorage.setItem(DISMISSED_KEY, "1");
+    } catch {
+      // Nothing to do — the hint simply reappears next launch.
+    }
+    notify();
+  }, []);
+
+  // `forceOpen` is how Settings re-opens the guidance on demand.
+  if (!forceOpen && !shouldShow) return null;
+
+  return (
+    <aside
+      data-testid="install-guidance"
+      className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-4"
+    >
+      <h2 className="text-base font-medium">Install CycleFit</h2>
+
+      {isIos() ? (
+        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
+          Tap the Share button, then <strong>Add to Home Screen</strong>. Running
+          from the Home Screen is what lets your workouts survive with no signal
+          at the gym — a Safari tab doesn&rsquo;t get the same guarantees.
+        </p>
+      ) : (
+        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
+          Install CycleFit from your browser&rsquo;s menu (look for
+          &ldquo;Install&rdquo; or &ldquo;Add to Home Screen&rdquo;) so it opens
+          like an app and works offline.
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={dismiss}
+        className="mt-3 text-sm underline"
+        data-testid="dismiss-install-guidance"
+      >
+        Got it
+      </button>
+    </aside>
+  );
+}
