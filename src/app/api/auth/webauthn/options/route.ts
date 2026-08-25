@@ -7,7 +7,7 @@ import {
   sweepExpiredChallenges,
 } from "@/server/auth/webauthn";
 import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
-import { getSessionUser } from "@/server/auth/session";
+import { getSessionUser, sweepExpiredSessions } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 
@@ -37,7 +37,11 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   // Opportunistic sweep: these routes run rarely enough that piggybacking the
   // cleanup here avoids needing a scheduler for a table that holds seconds of data.
+  // Sessions are swept alongside: reads already filter expired rows out with a
+  // predicate, so this is about the table not growing for the life of the
+  // instance rather than about correctness.
   await sweepExpiredChallenges();
+  await sweepExpiredSessions();
 
   if (body.data.kind === "authentication") {
     return NextResponse.json(await buildAuthenticationOptions());
