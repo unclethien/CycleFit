@@ -29,7 +29,7 @@ function makeQueryClient(): QueryClient {
         refetchOnWindowFocus: true,
         // The gym has no signal. A refetch on every reconnect blip would
         // stampede; the Phase 3 sync engine drives reconciliation instead.
-        refetchOnReconnect: true,
+        refetchOnReconnect: false,
       },
       mutations: {
         // Mutation retry is the op queue's job, not the query client's — two
