@@ -319,3 +319,59 @@ mismatches. Three guards were verified red-then-green by mutation: the header
 hard-fail, the dry-run write barrier, and the `external_references` match path.
 The third mutation initially passed, which exposed a genuinely weak test; a
 case that isolates that lookup was added.
+
+### Slice B - library backend (2026-08-25)
+
+Steps 1-3 of the remaining Slice B list are complete: repositories, search
+service, both API routes, and the backend half of step 9's tests. The UI half
+(steps 7, 7b) has not started. Plan and full detail:
+`plans/reports/cook-260825-0600-phase-02-slice-b-backend-plan.md`.
+
+**Shipped.** `src/lib/exercises/list-params.ts` (shared Zod param schema, no
+`server-only` — the client, the query key and the Route Handler all parse
+through it), `src/server/repositories/{taxonomy,exercises,embeddings}.ts`,
+`src/server/services/exercise-search.ts`, `src/app/api/exercises/route.ts`,
+`src/app/api/exercises/search/route.ts`. Additive edits to
+`src/server/http/{request,rate-limit}.ts` and `src/lib/query/keys.ts`.
+
+**Decisions.** Semantic search reports a missing capability rather than falling
+back to structured matching when `ENABLE_EMBEDDINGS=false` (user's call —
+a silent fallback gives no way to tell degraded results from real ones).
+Filters match taxonomy slugs, not ids, so a filtered library URL is shareable.
+The muscle filter does no parent expansion: verified against live data that all
+3,240 exercises link to both their group muscle and their specific muscles, so
+a plain slug match already covers either granularity. `totalCount` comes from a
+separate count query rather than `count(*) over()`, which returns no row — and
+therefore a total of 0 — for a page past the end.
+
+**Two defects found by running the code, not by reading it.** The correlated
+aggregate subqueries were not actually correlated: Drizzle renders an
+interpolated `${exercises.id}` inside a `.select()` projection as bare `"id"`,
+which each subquery resolved against its own `FROM` instead of the outer table,
+silently returning empty relation arrays for every row with no error. And a
+free-text query of `%` returned the entire catalog, because the alias
+normalization strips punctuation to the empty string and `%%` matches
+everything. Both are guarded and both guards were proven by mutation.
+
+**Review.** `tester` and `code-reviewer` both run read-only against a sha256
+tree fingerprint. Two confirmed findings, both fixed: the semantic-search error
+response leaked the embedding endpoints' addresses (same defect class as the
+raw-driver-message leak fixed earlier in Phase 1), and genuine faults shared
+the 503 code documented to mean "capability switched off", making a real outage
+indistinguishable from intended behaviour. The reviewer also created a file in
+the working tree despite a read-only instruction and then reported it as a
+finding; the fingerprint caught it and it was deleted. Keep taking the
+fingerprint.
+
+**Verification.** `pnpm verify` exit 0. Unit 116 → 137, integration 61 → 111.
+Ten mutation proofs (seven, then three re-proved after the count/page queries
+were made concurrent). Read-only probe against the real catalog matched direct
+SQL on every figure: 3240 total, 2926 strength, 1518 beginner, 1419 Lower Body,
+323 Calisthenics, `q=%` → 0, taxonomy 57/39/40; 2-17 ms per query; catalog
+unchanged afterwards.
+
+**Still open for Slice B:** library table UI, exercise detail page, the
+create-custom-exercise form, and the e2e browse/filter journey. The
+FRONTEND_DATA_ARCHITECTURE §8 "table server-ops" guard is half built — the
+server half is proven; the client half (table state driving the query key
+driving the request) belongs to the UI gate.
