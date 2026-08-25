@@ -747,6 +747,24 @@ describe("checkin", () => {
     expect(weights[0]?.weightKg).toBe("82.50");
   });
 
+  it("takes a weight at the very top of what the column holds", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", bodyweightKg: 999.99 },
+    });
+
+    const [weight] = await db
+      .select({ weightKg: bodyweightEntries.weightKg })
+      .from(bodyweightEntries)
+      .where(eq(bodyweightEntries.userId, userId));
+
+    // One more decimal place and numeric(5,2) raises an overflow, which the
+    // drain reads as a 5xx and retries forever on a value it will never accept.
+    expect(weight?.weightKg).toBe("999.99");
+  });
+
   it("keeps one user's weight out of another's day", async () => {
     await apply({
       operationId: uuidv7(),

@@ -148,8 +148,8 @@ export function TodayScreen() {
 
       <InstallGuidance />
 
-      {onboarding.data?.onboarded ? (
-        <SyncEngineProvider>
+      {onboarding.data?.onboarded && session.data?.user ? (
+        <SyncEngineProvider userId={session.data.user.id}>
           <CheckinForm
             date={todayLocalDate()}
             unitSystem={onboarding.data.unitSystem}

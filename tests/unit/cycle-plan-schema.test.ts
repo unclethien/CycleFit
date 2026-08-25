@@ -77,15 +77,18 @@ describe("cycle shape", () => {
     expect(cyclePlanSchema.safeParse(plan).success).toBe(false);
   });
 
-  it("rejects a day offset outside the cycle", () => {
-    const plan = validPlan();
-    plan.days[13] = {
-      ...plan.days[13],
-      dayOffset: CYCLE_DAY_COUNT,
-    } as CyclePlanInput["days"][number];
+  it.for([-1, CYCLE_DAY_COUNT])(
+    "rejects the day offset %i, which is outside the cycle",
+    (dayOffset) => {
+      const plan = validPlan();
+      plan.days[13] = {
+        ...plan.days[13],
+        dayOffset,
+      } as CyclePlanInput["days"][number];
 
-    expect(cyclePlanSchema.safeParse(plan).success).toBe(false);
-  });
+      expect(cyclePlanSchema.safeParse(plan).success).toBe(false);
+    },
+  );
 });
 
 describe("day rules", () => {

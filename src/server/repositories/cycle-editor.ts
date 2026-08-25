@@ -314,6 +314,10 @@ export async function replaceCyclePlan(
 
     await assertExercisesExist(tx, plan);
 
+    // Ownership is repeated in the statement rather than left to the read
+    // above. The read does gate this — a cycle that is not this user's returns
+    // early — but the convention here is that a write carries its own scope, so
+    // that broadening it later cannot silently reach another user's rows.
     await tx
       .update(trainingCycles)
       .set({
@@ -321,7 +325,7 @@ export async function replaceCyclePlan(
         endsOn: cycleEndDate(plan.startsOn),
         goal: plan.goal,
       })
-      .where(eq(trainingCycles.id, cycleId));
+      .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)));
 
     await tx.delete(workoutDays).where(eq(workoutDays.cycleId, cycleId));
 
