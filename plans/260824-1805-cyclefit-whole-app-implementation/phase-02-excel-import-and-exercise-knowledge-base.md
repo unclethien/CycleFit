@@ -264,7 +264,53 @@ six verified issues in already-committed Phase 1 code, recorded in
 auth-correctness (revoking a passkey never ends its sessions; the last-passkey
 guard has no lock, so concurrent deletes can lock the owner out).
 
-**Verification.** `pnpm verify` green. 61 unit tests, 42 integration tests.
+### Embeddings unblocked and backfilled (2026-08-25)
+
+Step 1's blocker is resolved. The user supplied a self-hosted Ollama running
+`qwen3-embedding:8b`; OmniRouter still has no credentialed embedding provider.
+
+**Probe result: N = 4096**, deterministic and L2-normalized, over an
+OpenAI-compatible `/v1/embeddings` route. `exercise_embeddings` ships in
+migration `0003` with `vector(4096)` and **no index** — HNSW and IVFFlat both
+refuse above 2000 dimensions, and measurement says none is needed: exact cosine
+scan over the real 3,240 rows is 12-16 ms, table 54 MB. The phase file's
+instruction ("skip HNSW rather than fight the cap") was right.
+
+Truncating to 1024 via the model's Matryoshka support was measured as the
+alternative and rejected: verified as proper slice-then-renormalize, 88% top-5
+neighbour agreement on a deliberately homogeneous sample, sub-millisecond with
+HNSW — but only ~19% disk saved, because the index eats the rest.
+
+**Second AI boundary, with a decision record.** `ENABLE_EMBEDDINGS` +
+`AI_EMBEDDING_BASE_URL` (+ optional fallback and key), independent of
+`ENABLE_AI` so the planner/video/fast roles keep using FakeGateway until
+Phase 5. Reasoning and rejected alternatives in
+`docs/DECISIONS/0007-separate-embedding-endpoint.md`. Deviates from
+`docs/AI_ARCHITECTURE.md`'s single-boundary rule deliberately.
+
+**Backfill:** 3,240/3,240 active exercises embedded in 301 s at ~10.5/s
+(batch 32; throughput is flat past that). Re-running needs 0 — each row stores a
+hash of the exact text that produced its vector. The fallback was exercised for
+real: with the primary pointed at a dead port it served from the secondary, and
+with both dead it named both endpoints and their errors.
+
+**Semantic search spot-check (success criterion) — 5 hand-picked queries, all
+sensible:** "core exercise that doesn't need any equipment" returned bodyweight
+planks and an L-sit; "explosive olympic lifting movement" returned barbell
+clean-and-jerk variants; "hamstring exercise using a cable machine" returned
+cable hamstring curls; "beginner friendly pushing movement for chest" returned
+bodyweight push-ups; "isometric hold for shoulder stability" returned a ring
+shoulder stand and isometric holds.
+
+Endpoint note: the public host answers `/v1/embeddings` but returned 502 on
+`/api/tags`, and runs ~3x slower than the LAN address (3.2/s vs 10.5/s), so the
+LAN address is primary and the public one is the fallback.
+
+**Still open for Slice B:** library UI, exercise detail page, the
+create-custom-exercise form, `/api/exercises` list and search routes, and the
+e2e browse/filter journey.
+
+**Verification.** `pnpm verify` green. 78 unit tests, 42 integration tests.
 Real workbook: 3,240 created / 2 skipped / 0 failed in ~870 ms against a 60 s
 budget; identical counts on the dry run; forced re-run creates 0 and skips
 3,242; an unforced re-run refuses and exits 1. 20 randomly sampled exercises
