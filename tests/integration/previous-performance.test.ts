@@ -1,0 +1,361 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import { users, workoutSessions } from "@/server/db/schema";
+import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { getPreviousPerformance } from "@/server/services/previous-performance";
+import {
+  resetCatalog,
+  seedCatalog,
+  type SeededCatalog,
+} from "../fixtures/exercise-catalog";
+import {
+  buildStartSession,
+  plannedForDay,
+  resetWorkouts,
+  seedPlan,
+  type SeededPlan,
+} from "../fixtures/workout-plan";
+
+/**
+ * What the logger prefills from.
+ *
+ * Every case here goes through the real operations, so the sessions being
+ * ranked were written the way a real drain writes them. The rules that matter
+ * are which sessions count (completed only) and which one wins (the most
+ * recent) — get either wrong and the logger proposes numbers from a workout the
+ * user abandoned, or from months ago, and it looks entirely plausible.
+ */
+
+let catalog: SeededCatalog;
+let plan: SeededPlan;
+let userId: string;
+let otherUserId: string;
+
+beforeEach(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  catalog = await seedCatalog();
+
+  userId = uuidv7();
+  otherUserId = uuidv7();
+  await db.insert(users).values([
+    { id: userId, displayName: "Lifter" },
+    { id: otherUserId, displayName: "Other Lifter" },
+  ]);
+
+  plan = await seedPlan({ userId, catalog });
+});
+
+afterAll(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  await pool.end();
+});
+
+/**
+ * Logs a whole day and closes it, returning the session id.
+ *
+ * `startedAt` is explicit because the ranking is by session start — two
+ * sessions sharing an instant would otherwise make the expected winner a
+ * coin toss.
+ */
+async function logDay(input: {
+  dayOffset: number;
+  startedAt: string;
+  reps: number;
+  loadKg: number;
+  finish?: "completed" | "abandoned" | "active";
+}): Promise<string> {
+  const operation = buildStartSession({
+    plan,
+    dayOffset: input.dayOffset,
+    startedAt: input.startedAt,
+  });
+
+  const started = await applyWorkoutOperation({ userId, operation });
+  if (started.status === "rejected") throw new Error(started.message);
+
+  for (const log of operation.payload.exerciseLogs) {
+    for (const set of log.setLogs) {
+      const completed = await applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: set.id,
+          payload: {
+            completedAt: input.startedAt,
+            reps: input.reps,
+            loadKg: input.loadKg,
+          },
+        },
+      });
+      if (completed.status === "rejected") throw new Error(completed.message);
+    }
+  }
+
+  const finish = input.finish ?? "completed";
+  if (finish !== "active") {
+    const closed = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: finish === "completed" ? "finish_session" : "abandon_session",
+        entityId: operation.entityId,
+        payload: { completedAt: input.startedAt },
+      },
+    });
+    if (closed.status === "rejected") throw new Error(closed.message);
+  }
+
+  return operation.entityId;
+}
+
+describe("previous performance", () => {
+  it("returns the completed sets of the exercise's last session", async () => {
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const previous = await getPreviousPerformance(userId, [exerciseId]);
+    const entry = previous.get(exerciseId);
+
+    expect(entry?.sets).toHaveLength(3);
+    expect(entry?.sets.map((set) => set.setNumber)).toEqual([1, 2, 3]);
+    expect(entry?.sets[0]?.reps).toBe(8);
+    expect(entry?.sets[0]?.loadKg).toBe("60.00");
+    expect(entry?.performedAt).toBe("2026-08-10T17:00:00.000Z");
+  });
+
+  it("prefers the most recent completed session", async () => {
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+    const recent = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-24T17:00:00Z",
+      reps: 10,
+      loadKg: 65,
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseId])).get(exerciseId);
+
+    expect(entry?.sessionId).toBe(recent);
+    expect(entry?.sets.every((set) => set.reps === 10)).toBe(true);
+    // Not a blend of both sessions: three sets, all from the newer one.
+    expect(entry?.sets).toHaveLength(3);
+  });
+
+  it("ignores an abandoned session even when it is the most recent", async () => {
+    const completed = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-24T17:00:00Z",
+      reps: 3,
+      loadKg: 20,
+      finish: "abandoned",
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseId])).get(exerciseId);
+
+    // The walked-out-of workout's twenty kilos must not become the standard to
+    // beat next time.
+    expect(entry?.sessionId).toBe(completed);
+    expect(entry?.sets.every((set) => set.reps === 8)).toBe(true);
+  });
+
+  it("ignores the session that is still in progress", async () => {
+    const completed = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-25T17:00:00Z",
+      reps: 12,
+      loadKg: 70,
+      finish: "active",
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseId])).get(exerciseId);
+
+    // Otherwise the logger would prefill today's sets from today's own sets.
+    expect(entry?.sessionId).toBe(completed);
+  });
+
+  it("omits unticked sets", async () => {
+    const operation = buildStartSession({
+      plan,
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+    });
+    const started = await applyWorkoutOperation({ userId, operation });
+    expect(started.status).toBe("applied");
+
+    const log = operation.payload.exerciseLogs[0];
+    const first = log?.setLogs[0];
+    if (!log || !first) throw new Error("fixture produced no logs");
+
+    // One of three sets ticked; the other two are empty rows the user skipped.
+    await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: first.id,
+        payload: { completedAt: "2026-08-10T17:05:00Z", reps: 8, loadKg: 60 },
+      },
+    });
+    await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: operation.entityId,
+        payload: { completedAt: "2026-08-10T18:00:00Z" },
+      },
+    });
+
+    const entry = (await getPreviousPerformance(userId, [log.exerciseId])).get(
+      log.exerciseId,
+    );
+
+    expect(entry?.sets).toHaveLength(1);
+    expect(entry?.sets[0]?.reps).toBe(8);
+  });
+
+  it("is absent for an exercise never performed", async () => {
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const previous = await getPreviousPerformance(userId, [exerciseId]);
+
+    // Absent, not present-and-empty: "never done this" is not "logged nothing".
+    expect(previous.has(exerciseId)).toBe(false);
+  });
+
+  it("never reads another user's history", async () => {
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const previous = await getPreviousPerformance(otherUserId, [exerciseId]);
+
+    expect(previous.size).toBe(0);
+  });
+
+  it("answers for several exercises in one pass", async () => {
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+
+    const exerciseIds = plannedForDay(plan, 0).map((planned) => planned.exerciseId);
+    const previous = await getPreviousPerformance(userId, exerciseIds);
+
+    expect(previous.size).toBe(exerciseIds.length);
+    expect([...previous.keys()].sort()).toEqual([...exerciseIds].sort());
+  });
+
+  it("picks one session when two share an instant, never a blend", async () => {
+    // Two finished sessions started at the same moment — a queue drained after
+    // an offline stretch can produce exactly this. Without the id tiebreak,
+    // dense_rank gives both rank 1 and previous performance becomes six sets
+    // from two different workouts, which reads as a plausible session that
+    // never happened.
+    const first = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-20T17:00:00Z",
+      reps: 5,
+      loadKg: 50,
+    });
+    const second = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-20T17:00:00Z",
+      reps: 11,
+      loadKg: 70,
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseId])).get(exerciseId);
+
+    expect(entry?.sets).toHaveLength(3);
+    // Whichever session wins, every set comes from that one alone.
+    const reps = new Set(entry?.sets.map((set) => set.reps));
+    expect(reps.size).toBe(1);
+    expect([first, second]).toContain(entry?.sessionId);
+    // uuidv7 is time-sortable and the tiebreak is descending, so the session
+    // created second is the one that wins.
+    expect(entry?.sessionId).toBe(second);
+  });
+
+  it("ranks by session start, not by which row was written last", async () => {
+    // Logged out of chronological order, the way a queue drained after a long
+    // offline stretch would deliver them.
+    const older = await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-24T17:00:00Z",
+      reps: 10,
+      loadKg: 65,
+    });
+    await logDay({
+      dayOffset: 0,
+      startedAt: "2026-08-10T17:00:00Z",
+      reps: 8,
+      loadKg: 60,
+    });
+
+    const exerciseId = plannedForDay(plan, 0)[0]?.exerciseId;
+    if (!exerciseId) throw new Error("fixture produced no planned exercises");
+
+    const entry = (await getPreviousPerformance(userId, [exerciseId])).get(exerciseId);
+
+    expect(entry?.sessionId).toBe(older);
+    expect(
+      await db
+        .select({ id: workoutSessions.id })
+        .from(workoutSessions)
+        .where(eq(workoutSessions.userId, userId)),
+    ).toHaveLength(2);
+  });
+});

@@ -1,0 +1,159 @@
+import "server-only";
+import { and, asc, eq } from "drizzle-orm";
+
+import { db } from "@/server/db/client";
+import {
+  exerciseGroups,
+  plannedExercises,
+  trainingCycles,
+  workoutDays,
+} from "@/server/db/schema";
+
+/**
+ * Reads of the plan (DATA_MODEL.md "training cycles & planning").
+ *
+ * Explicit selects rather than the relational query API, matching every other
+ * repository here: the column list is the contract the offline snapshot is
+ * built from, and spelling it out is what makes an accidental change to that
+ * contract visible in a diff.
+ */
+
+export type ActiveCycle = {
+  id: string;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  source: "manual" | "deterministic" | "ai";
+};
+
+export type PlannedDay = {
+  id: string;
+  dayOffset: number;
+  name: string | null;
+  isRest: boolean;
+  estimatedMinutes: number | null;
+  notes: string | null;
+};
+
+export type PlannedExerciseRow = {
+  id: string;
+  exerciseId: string;
+  position: number;
+  groupId: string | null;
+  groupPosition: number | null;
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetLoadKg: string | null;
+  targetRir: number | null;
+  targetRpe: string | null;
+  targetDurationSeconds: number | null;
+  targetDistanceM: string | null;
+  targetAssistedLoadKg: string | null;
+  restSeconds: number | null;
+  progressionStrategy: string;
+  note: string | null;
+};
+
+export type ExerciseGroupRow = {
+  id: string;
+  kind: "normal" | "superset" | "circuit";
+  label: string | null;
+  rounds: number | null;
+  restSecondsAfter: number | null;
+  position: number;
+};
+
+/** The user's live cycle, or undefined when they have none. */
+export async function findActiveCycle(
+  userId: string,
+): Promise<ActiveCycle | undefined> {
+  const [row] = await db
+    .select({
+      id: trainingCycles.id,
+      startsOn: trainingCycles.startsOn,
+      endsOn: trainingCycles.endsOn,
+      goal: trainingCycles.goal,
+      source: trainingCycles.source,
+    })
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "active")))
+    .limit(1);
+
+  return row;
+}
+
+export async function findWorkoutDay(
+  cycleId: string,
+  dayOffset: number,
+): Promise<PlannedDay | undefined> {
+  const [row] = await db
+    .select({
+      id: workoutDays.id,
+      dayOffset: workoutDays.dayOffset,
+      name: workoutDays.name,
+      isRest: workoutDays.isRest,
+      estimatedMinutes: workoutDays.estimatedMinutes,
+      notes: workoutDays.notes,
+    })
+    .from(workoutDays)
+    .where(and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.dayOffset, dayOffset)))
+    .limit(1);
+
+  return row;
+}
+
+/** A day's planned exercises, in the order they are meant to be performed. */
+export async function findPlannedExercises(
+  workoutDayId: string,
+): Promise<PlannedExerciseRow[]> {
+  return (
+    db
+      .select({
+        id: plannedExercises.id,
+        exerciseId: plannedExercises.exerciseId,
+        position: plannedExercises.position,
+        groupId: plannedExercises.groupId,
+        groupPosition: plannedExercises.groupPosition,
+        sets: plannedExercises.sets,
+        repMin: plannedExercises.repMin,
+        repMax: plannedExercises.repMax,
+        targetLoadKg: plannedExercises.targetLoadKg,
+        targetRir: plannedExercises.targetRir,
+        targetRpe: plannedExercises.targetRpe,
+        targetDurationSeconds: plannedExercises.targetDurationSeconds,
+        targetDistanceM: plannedExercises.targetDistanceM,
+        targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+        restSeconds: plannedExercises.restSeconds,
+        progressionStrategy: plannedExercises.progressionStrategy,
+        note: plannedExercises.note,
+      })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.workoutDayId, workoutDayId))
+      // The id tiebreak keeps two exercises sharing a position from swapping
+      // places between requests, which in a snapshot means the offline order
+      // silently disagreeing with the online one.
+      .orderBy(asc(plannedExercises.position), asc(plannedExercises.id))
+  );
+}
+
+/**
+ * A day's groups. Carried in the snapshot because a superset's rest fires after
+ * the last exercise in the group, and that grouping has to be known offline.
+ */
+export async function findExerciseGroups(
+  workoutDayId: string,
+): Promise<ExerciseGroupRow[]> {
+  return db
+    .select({
+      id: exerciseGroups.id,
+      kind: exerciseGroups.kind,
+      label: exerciseGroups.label,
+      rounds: exerciseGroups.rounds,
+      restSecondsAfter: exerciseGroups.restSecondsAfter,
+      position: exerciseGroups.position,
+    })
+    .from(exerciseGroups)
+    .where(eq(exerciseGroups.workoutDayId, workoutDayId))
+    .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id));
+}
