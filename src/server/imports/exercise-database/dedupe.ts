@@ -15,10 +15,17 @@ import type { ParsedRow } from "./parser.ts";
 
 export type MatchKind = "external_reference" | "slug" | "alias";
 
-export type ExistingMatch = {
-  exerciseId: string;
-  kind: MatchKind;
-};
+/**
+ * What a lookup can conclude about a parsed row.
+ *
+ * `conflict` exists because "already present" and "may be overwritten" are not
+ * the same question. A row can collide with an exercise a person wrote by hand,
+ * and the importer must not treat that as its own to rewrite.
+ */
+export type ExistingLookup =
+  | { outcome: "new" }
+  | { outcome: "match"; exerciseId: string; kind: MatchKind }
+  | { outcome: "conflict"; exerciseId: string; kind: MatchKind };
 
 /**
  * Lookup tables for "does this exercise already exist", loaded once per run.
@@ -29,6 +36,13 @@ export type ExistingIndex = {
   byExternalId: Map<string, string>;
   bySlug: Map<string, string>;
   byNormalizedAlias: Map<string, string>;
+  /**
+   * Exercises a person authored (`created_by` is set), which the importer owns
+   * none of. Slug and alias are catalog-wide uniqueness constraints, so these
+   * rows must stay visible to the lookup — the collision has to be *detected*
+   * to be reported. What changes is the verdict, not the visibility.
+   */
+  userAuthored: Set<string>;
 };
 
 export function emptyExistingIndex(): ExistingIndex {
@@ -36,29 +50,58 @@ export function emptyExistingIndex(): ExistingIndex {
     byExternalId: new Map(),
     bySlug: new Map(),
     byNormalizedAlias: new Map(),
+    userAuthored: new Set(),
   };
 }
 
 /**
  * Matching order: this source's own reference, then slug, then any alias.
- * Returns null when the exercise is new.
+ *
+ * A hit on an exercise the importer does not own is a conflict rather than a
+ * match. Without that distinction an import silently rewrites a hand-authored
+ * exercise whose name happens to collide — latent while the importer was the
+ * only writer to `exercises`, live the moment the custom-exercise form ships.
+ *
+ * The external-reference path cannot conflict: those rows exist only because a
+ * previous run of THIS source created them.
  */
 export function findExisting(
   index: ExistingIndex,
   keys: { normalizedAlias: string; slug: string },
-): ExistingMatch | null {
+): ExistingLookup {
   const byExternal = index.byExternalId.get(keys.normalizedAlias);
   if (byExternal !== undefined) {
-    return { exerciseId: byExternal, kind: "external_reference" };
+    return { outcome: "match", exerciseId: byExternal, kind: "external_reference" };
   }
 
   const bySlug = index.bySlug.get(keys.slug);
-  if (bySlug !== undefined) return { exerciseId: bySlug, kind: "slug" };
+  if (bySlug !== undefined) return classify(index, bySlug, "slug");
 
   const byAlias = index.byNormalizedAlias.get(keys.normalizedAlias);
-  if (byAlias !== undefined) return { exerciseId: byAlias, kind: "alias" };
+  if (byAlias !== undefined) return classify(index, byAlias, "alias");
 
-  return null;
+  return { outcome: "new" };
+}
+
+function classify(
+  index: ExistingIndex,
+  exerciseId: string,
+  kind: MatchKind,
+): ExistingLookup {
+  return index.userAuthored.has(exerciseId)
+    ? { outcome: "conflict", exerciseId, kind }
+    : { outcome: "match", exerciseId, kind };
+}
+
+/** The warning attached to a row that collides with a hand-authored exercise. */
+export function conflictWarning(kind: MatchKind, value: string): ImportWarning {
+  return {
+    field: kind === "slug" ? "slug" : "name",
+    message:
+      `Matches an exercise created in the app (by ${kind}); ` +
+      "left untouched. Rename either one to import this row.",
+    value,
+  };
 }
 
 /**

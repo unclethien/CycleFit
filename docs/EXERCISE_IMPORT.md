@@ -261,6 +261,29 @@ one run and across re-imports):
    exercise's aliases.
 4. No match → create new `exercises` row.
 
+A hit on steps 2 or 3 is only a match if the importer **owns** the exercise it
+found. An exercise created in the app carries a non-null `exercises.created_by`;
+the importer never sets that column, so a non-null value marks a row a person
+wrote. A collision with one of those is a **conflict**, not a match:
+
+- The row is recorded `exercise_import_records.status = 'failed'` with a
+  warning naming the collision, and `raw_data` is still stored for audit.
+- The existing exercise is left exactly as its author wrote it — no field
+  update, no `external_references` row, no provenance rewrite. An external
+  reference in particular would make the *next* run treat it as this source's
+  own and reintroduce the overwrite through step 1.
+- Nothing is created alongside it either: `exercises.slug` is unique catalog-
+  wide, so there is no second row to create without renaming one of them, and
+  the importer does not rename a person's work.
+
+Step 1 cannot conflict — an `external_references` row for this source exists
+only because a previous run of this source created it.
+
+The practical resolution is to rename either exercise; the next import then
+proceeds normally. Reported as `failed` rather than a status of its own because
+the row genuinely did not import, the existing enum already says that, and the
+warning carries the reason.
+
 On create, write **both**: `exercises.source_id` / `external_source_id` /
 `source_version` / `attribution` / `license` (denormalized on the row per
 DATA_MODEL) **and** a mirrored `external_references` row — the former is

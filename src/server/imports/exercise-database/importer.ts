@@ -7,6 +7,7 @@ import { uuidv7 } from "uuidv7";
 
 import * as schema from "../../db/schema/index.ts";
 import {
+  conflictWarning,
   duplicateWarning,
   emptyExistingIndex,
   findExisting,
@@ -152,10 +153,20 @@ async function loadExistingIndex(
   const index = emptyExistingIndex();
 
   const exerciseRows = await tx
-    .select({ id: schema.exercises.id, slug: schema.exercises.slug })
+    .select({
+      id: schema.exercises.id,
+      slug: schema.exercises.slug,
+      createdBy: schema.exercises.createdBy,
+    })
     .from(schema.exercises);
 
-  for (const row of exerciseRows) index.bySlug.set(row.slug, row.id);
+  for (const row of exerciseRows) {
+    index.bySlug.set(row.slug, row.id);
+    // The importer never sets `created_by`; the custom-exercise form does. That
+    // makes a non-null value the marker for "a person wrote this", and the
+    // importer owns none of them.
+    if (row.createdBy !== null) index.userAuthored.add(row.id);
+  }
 
   const aliasRows = await tx
     .select({
@@ -762,7 +773,7 @@ function planRows(
 
     const existing = findExisting(index, normalized);
 
-    if (existing === null) {
+    if (existing.outcome === "new") {
       planned.push({
         parsed,
         normalized,
@@ -771,6 +782,28 @@ function planRows(
         status: "created",
         exerciseId: uuidv7(),
         warnings: normalized.warnings,
+      });
+      continue;
+    }
+
+    if (existing.outcome === "conflict") {
+      // The row names an exercise a person created. Overwriting it would
+      // destroy their work, and creating alongside it would violate the slug
+      // uniqueness constraint, so the only honest outcome is to import neither
+      // and say so. `failed` rather than a new status: the row did not import,
+      // the existing enum already says that, and the warning carries the why.
+      planned.push({
+        parsed,
+        normalized,
+        status: "failed",
+        exerciseId: null,
+        warnings: [
+          ...normalized.warnings,
+          conflictWarning(
+            existing.kind,
+            existing.kind === "slug" ? normalized.slug : normalized.name,
+          ),
+        ],
       });
       continue;
     }
