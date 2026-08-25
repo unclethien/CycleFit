@@ -110,6 +110,43 @@ The exact throwaway-instance mechanics depend on the final compose setup from
 M0 — the invariant that must hold is: restore into something that is not the
 production volume/dataset, verify data, then discard.
 
+## Never `TRUNCATE ... CASCADE` on this schema
+
+`TRUNCATE` does **not** honour `ON DELETE SET NULL`. It empties every table with
+a foreign key into the target, transitively. Because `exercises.created_by`
+references `users`, this:
+
+```sql
+-- DON'T
+TRUNCATE users CASCADE;
+```
+
+also empties `exercises`, `exercise_embeddings`, and every exercise join table
+— roughly 3,240 catalogue rows plus a multi-minute embedding backfill, silently,
+from a command that reads like "clear the accounts". Postgres does say so, in a
+`NOTICE` that is easy to miss:
+
+```
+NOTICE:  truncate cascades to table "exercise_embeddings"
+```
+
+Use `DELETE` instead. It honours the foreign-key action and merely nulls
+`created_by`:
+
+```sql
+-- DO
+DELETE FROM sessions;
+DELETE FROM auth_challenges;
+DELETE FROM user_credentials;
+DELETE FROM user_invites;
+DELETE FROM user_profiles;
+DELETE FROM users;
+```
+
+`e2e/support/reset-database.ts` does exactly this, and is worth copying for any
+ad-hoc reset. And take a backup first (`./scripts/backup.sh`) — that is the
+actual safety net, not the choice of statement.
+
 ## Backup verification
 
 Don't wait for a real restore to find out a dump is bad — inspect it:
