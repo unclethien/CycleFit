@@ -1,0 +1,575 @@
+import { HttpError } from "@/lib/query/client";
+import { fetchJson } from "@/lib/query/fetch-json";
+import type { WorkoutOperation } from "@/lib/workouts/operations";
+import {
+  workoutSnapshotSchema,
+  type WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
+
+import { writeSnapshot, type OfflineDb, type PendingOp } from "./db";
+import {
+  discardOperation,
+  discardQueueGroup,
+  listAllOps,
+  listGroupOps,
+  listQueueGroups,
+  markFailed,
+  markRetryable,
+  markSending,
+  reclaimStuckSends,
+  removeOp,
+  retryFailedOperations,
+  toOperation,
+} from "./queue";
+import { deriveSyncStatus, type SyncStatus } from "./sync-status";
+
+/**
+ * The sync engine (docs/OFFLINE_SYNC.md §5, §6).
+ *
+ * Owns exactly three things the queue module deliberately does not: when to
+ * send, what a status code means, and how long to wait before trying again.
+ *
+ * Everything it touches from outside — the network, the clock, connectivity — is
+ * injected, because every interesting behaviour here is a branch on one of them.
+ * A drain tested against a mocked `fetch` proves the branches and nothing about
+ * the contract, so the integration suite injects a `postOperation` that calls the
+ * real Route Handler over real Postgres instead.
+ */
+
+/** §6's ladder: 1s, 2s, 4s … capped. Per group, in memory only (§2). */
+const BASE_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 30_000;
+
+/**
+ * How long to wait after `failureCount` consecutive retryable failures.
+ *
+ * Pure and exported so the ladder is provable on its own. The alternative —
+ * inferring it by advancing a fake clock and watching for a request — makes the
+ * assertion depend on IndexedDB's scheduler settling inside the same tick, which
+ * is a property of the test harness rather than of the backoff.
+ */
+export function backoffDelayMs(failureCount: number): number {
+  const exponent = Math.max(0, failureCount - 1);
+  return Math.min(BASE_BACKOFF_MS * 2 ** exponent, MAX_BACKOFF_MS);
+}
+
+/**
+ * The 4xx codes that mean "ask again", not "never".
+ *
+ * §6 maps every 4xx to permanent failure, which is correct for the codes the
+ * appliers actually produce — a 404 or a 409 will not resolve itself. These two
+ * are different in kind: both are the server saying it could not deal with the
+ * request *now*. `POST /api/workouts/ops` is deliberately unrated-limited today
+ * precisely so a burst drain cannot meet a 429, but the day a limit appears
+ * anywhere in front of it — a proxy, a future middleware — treating that as
+ * permanent would park a real logged workout as unrecoverable.
+ */
+const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
+
+export type SyncEngineState = {
+  status: SyncStatus;
+  /** Every queued row, whatever its status — the Today badge's count (§8). */
+  pendingCount: number;
+  /** A 401 or 403 halted the drain; a passkey re-login has to clear it. */
+  reauthRequired: boolean;
+  reachable: boolean;
+};
+
+export type DrainOutcome = {
+  /** Operations the server accepted and that are no longer on the phone. */
+  sent: number;
+  reauthRequired: boolean;
+  /** Groups holding an operation the server will not accept. */
+  failedGroups: string[];
+  /** Groups halted by something worth retrying. */
+  retryGroups: string[];
+};
+
+export type SyncEngineOptions = {
+  db: OfflineDb;
+  /**
+   * Delivers one operation. Resolves on 2xx, throws `HttpError` otherwise; the
+   * resolved value is ignored — see `refreshSnapshot`.
+   */
+  postOperation?: (operation: WorkoutOperation) => Promise<unknown>;
+  /** Returns the raw snapshot response; validated here, not by the caller. */
+  fetchSnapshot?: () => Promise<unknown>;
+  isOnline?: () => boolean;
+  now?: () => number;
+};
+
+type GroupHalt = "failed" | "retry" | "reauth" | null;
+
+const defaultPostOperation = (operation: WorkoutOperation): Promise<unknown> =>
+  fetchJson<unknown>("/api/workouts/ops", {
+    method: "POST",
+    body: JSON.stringify(operation),
+  });
+
+const defaultFetchSnapshot = (): Promise<unknown> =>
+  fetchJson<unknown>("/api/workouts/snapshot");
+
+/**
+ * `navigator.onLine` where there is a navigator.
+ *
+ * The research is blunt that this signal lies, especially on iOS Safari, which
+ * is why §5 wires several redundant triggers and why §8 folds it together with
+ * "the last attempt failed at the network layer" rather than trusting it alone.
+ */
+const defaultIsOnline = (): boolean =>
+  typeof navigator === "undefined" ? true : navigator.onLine;
+
+export class SyncEngine {
+  private readonly db: OfflineDb;
+  private readonly postOperation: (operation: WorkoutOperation) => Promise<unknown>;
+  private readonly fetchSnapshot: () => Promise<unknown>;
+  private readonly isOnline: () => boolean;
+  private readonly now: () => number;
+
+  private readonly listeners = new Set<(state: SyncEngineState) => void>();
+
+  /** Consecutive retryable failures per group. Drives the delay only. */
+  private readonly failures = new Map<string, number>();
+
+  private inFlight: Promise<DrainOutcome> | null = null;
+  private rerunRequested = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private armedDelayMs = 0;
+
+  private reauthRequired = false;
+  /** The other half of §8's Offline condition; a send or a trigger clears it. */
+  private networkFailed = false;
+
+  private state: SyncEngineState = {
+    status: "saved",
+    pendingCount: 0,
+    reauthRequired: false,
+    reachable: true,
+  };
+
+  constructor(options: SyncEngineOptions) {
+    this.db = options.db;
+    this.postOperation = options.postOperation ?? defaultPostOperation;
+    this.fetchSnapshot = options.fetchSnapshot ?? defaultFetchSnapshot;
+    this.isOnline = options.isOnline ?? defaultIsOnline;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  getState(): SyncEngineState {
+    return this.state;
+  }
+
+  subscribe(listener: (state: SyncEngineState) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Registers §5's triggers and returns the function that removes them.
+   *
+   * Redundant on purpose: no single connectivity signal is trusted, so a
+   * reconnect, a return to the foreground and a route mount all ask
+   * independently. A missed one costs nothing because the next one is close
+   * behind; relying on any single one is what strands a queue.
+   */
+  start(): () => void {
+    void this.refreshState();
+
+    if (typeof window === "undefined") return () => {};
+
+    const onOnline = () => void this.triggerDrain();
+    const onVisibility = () => {
+      if (!document.hidden) void this.triggerDrain();
+    };
+
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    void this.triggerDrain();
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibility);
+      this.stop();
+    };
+  }
+
+  /**
+   * Disarms the scheduled retry and forgets the ladder.
+   *
+   * Separate from `start`'s cleanup because an engine can arm a timer without
+   * ever having been started — a single `drain()` that meets a 5xx is enough.
+   * Left armed, that timer outlives whatever owned the engine and eventually
+   * fires a drain at a database nobody is holding open any more.
+   */
+  stop(): void {
+    this.cancelTimer();
+    this.failures.clear();
+  }
+
+  /**
+   * A trigger event (§5): try now, and forget the accumulated backoff.
+   *
+   * §6 says the ladder resets on any trigger or explicit retry. A real
+   * connectivity change or a user putting the app back in front of their face is
+   * new information — waiting out a delay that was armed while the phone was in
+   * a lift would be obtuse.
+   */
+  triggerDrain(): Promise<DrainOutcome> {
+    this.cancelTimer();
+    this.failures.clear();
+    this.networkFailed = false;
+    return this.drain();
+  }
+
+  /**
+   * Drains without disturbing the backoff ladder.
+   *
+   * This is the call that follows an enqueue (§4 step 4). It still attempts
+   * immediately — backoff gates only the engine's own scheduled retry, never a
+   * drain someone asked for — but a set logged during a network outage must not
+   * reset the ladder, or a user tapping through an offline workout would have the
+   * app retrying every second for the whole session.
+   */
+  drain(): Promise<DrainOutcome> {
+    if (this.inFlight) {
+      // Work may have been queued past the point this run already swept.
+      this.rerunRequested = true;
+      return this.inFlight;
+    }
+
+    this.inFlight = this.runUntilQuiet();
+    return this.inFlight;
+  }
+
+  /** Manual retry (§11): un-park what failed, forget the backoff, send. */
+  async retry(queueGroup?: string): Promise<DrainOutcome> {
+    await retryFailedOperations(this.db, queueGroup);
+    return this.triggerDrain();
+  }
+
+  /** Called once a passkey re-login succeeded; the queue was never failed. */
+  markReauthenticated(): Promise<DrainOutcome> {
+    this.reauthRequired = false;
+    return this.triggerDrain();
+  }
+
+  /**
+   * §11's escape hatch. Returns the discarded row so the caller can show and
+   * export the payload before it is gone — this layer never destroys work
+   * silently.
+   */
+  async discard(opId: string): Promise<PendingOp | null> {
+    const discarded = await discardOperation(this.db, opId);
+    if (discarded) {
+      this.failures.delete(discarded.queueGroup);
+      await this.notify();
+      // The operations behind it were blocked by it, not by anything of their own.
+      void this.drain();
+    }
+    return discarded;
+  }
+
+  /** Abandon-session-locally: the same bargain for a whole group. */
+  async discardGroup(queueGroup: string): Promise<PendingOp[]> {
+    const discarded = await discardQueueGroup(this.db, queueGroup);
+    if (discarded.length > 0) {
+      this.failures.delete(queueGroup);
+      await this.notify();
+      void this.drain();
+    }
+    return discarded;
+  }
+
+  /**
+   * Replaces the offline read cache from the server (§2).
+   *
+   * This is also §6's "merge the server's answer into the snapshot", done by
+   * re-reading rather than by merging. Every id in an operation's result was
+   * minted by this client, so a merge would mostly reconstruct what the phone
+   * already knows while risking a snapshot half from before the write and half
+   * from after. The server is authoritative and §2 overwrites the snapshot
+   * wholesale anyway, so one read after a productive drain is both simpler and
+   * more correct.
+   *
+   * Returns null when the response cannot be validated. A snapshot is a cache;
+   * refusing to persist a shape we do not understand keeps the offline cold start
+   * rendering the last good one instead of a broken new one.
+   */
+  async refreshSnapshot(): Promise<WorkoutSnapshotPayload | null> {
+    const parsed = workoutSnapshotSchema.safeParse(await this.fetchSnapshot());
+
+    if (!parsed.success) {
+      console.warn(
+        "The workout snapshot response failed validation; keeping the cache.",
+      );
+      return null;
+    }
+
+    await writeSnapshot(this.db, parsed.data);
+    return parsed.data;
+  }
+
+  /**
+   * Sweeps until a sweep completes with nothing new having arrived.
+   *
+   * A drain running while the user taps another set would otherwise leave that
+   * set for the next trigger, because this sweep had already passed its group.
+   *
+   * The `finally` clears the in-flight handle synchronously, in the same
+   * microtask as the loop's final false condition. That is the point: with any
+   * await between the two, a `drain()` landing in the gap would set
+   * `rerunRequested` on a loop that has already exited and its work would sit
+   * there unsent.
+   */
+  private async runUntilQuiet(): Promise<DrainOutcome> {
+    try {
+      let outcome = await this.runOnce();
+
+      while (this.rerunRequested) {
+        this.rerunRequested = false;
+        const next = await this.runOnce();
+        outcome = {
+          sent: outcome.sent + next.sent,
+          reauthRequired: next.reauthRequired,
+          failedGroups: next.failedGroups,
+          retryGroups: next.retryGroups,
+        };
+      }
+
+      return outcome;
+    } finally {
+      this.inFlight = null;
+    }
+  }
+
+  private async runOnce(): Promise<DrainOutcome> {
+    await reclaimStuckSends(this.db, this.now());
+
+    const failedGroups: string[] = [];
+    const retryGroups: string[] = [];
+    let sent = 0;
+
+    for (const group of await listQueueGroups(this.db)) {
+      const result = await this.drainGroup(group);
+      sent += result.sent;
+
+      if (result.halt === "reauth") {
+        // Authentication is not per group. Nothing else can succeed either.
+        break;
+      }
+      if (result.halt === "failed") failedGroups.push(group);
+      if (result.halt === "retry") retryGroups.push(group);
+    }
+
+    this.armBackoff(retryGroups);
+
+    if (sent > 0 && failedGroups.length === 0 && retryGroups.length === 0) {
+      try {
+        await this.refreshSnapshot();
+      } catch {
+        // A stale cache is not a drain failure — the work reached the server,
+        // which is what the queue exists to guarantee.
+      }
+    }
+
+    await this.notify();
+
+    return { sent, reauthRequired: this.reauthRequired, failedGroups, retryGroups };
+  }
+
+  /**
+   * Sends one group's operations in `seq` order, stopping at the first failure.
+   *
+   * Stopping rather than skipping ahead is §6's ordering guarantee: an `edit_set`
+   * can depend on the `complete_set` before it having applied, so sending past a
+   * hole would write the session's history out of order. Groups are independent
+   * of each other, which is why one parked session does not silence another.
+   */
+  private async drainGroup(
+    queueGroup: string,
+  ): Promise<{ sent: number; halt: GroupHalt }> {
+    let sent = 0;
+
+    for (const listed of await listGroupOps(this.db, queueGroup)) {
+      /**
+       * Re-read rather than trust the listing.
+       *
+       * Sending one operation takes as long as a request, and the queue is
+       * writable throughout: the user can discard an entry from the sync sheet,
+       * and a second runtime can claim one. Deciding from the snapshot taken
+       * before the loop began would mean acting on what was true a request ago.
+       */
+      const op = await this.db.pendingOps.get(listed.seq);
+
+      // Discarded while this drain was running (§11). Deliberately gone.
+      if (!op) continue;
+
+      // A parked operation blocks everything behind it until a person acts.
+      if (op.status === "failed") return { sent, halt: "failed" };
+
+      /**
+       * §6: never send something already in flight.
+       *
+       * `runOnce` has just reclaimed every `sending` row this runtime stranded,
+       * so reaching one here means another runtime — a second tab beside the
+       * installed app — has a request open for it. Halting rather than skipping
+       * ahead keeps this group in order; the operation is retried on a later
+       * trigger, by whichever runtime gets there first.
+       */
+      if (op.status === "sending") return { sent, halt: "retry" };
+
+      let operation: WorkoutOperation;
+      try {
+        operation = toOperation(op);
+      } catch {
+        // A stored row this build can no longer validate. Park it rather than
+        // posting something the server will certainly refuse — and rather than
+        // dropping it, because §11 forbids losing work silently.
+        await markFailed(this.db, op.seq, {
+          error: "This queued change is no longer readable by this version of the app.",
+          now: this.now(),
+        });
+        return { sent, halt: "failed" };
+      }
+
+      await markSending(this.db, op.seq);
+      await this.notify();
+
+      try {
+        await this.postOperation(operation);
+      } catch (error) {
+        return { sent, halt: await this.classifyFailure(error, op) };
+      }
+
+      await removeOp(this.db, op.seq);
+      this.failures.delete(queueGroup);
+      this.networkFailed = false;
+      sent += 1;
+    }
+
+    return { sent, halt: null };
+  }
+
+  /** §6's status branches, in the order the doc puts them. */
+  private async classifyFailure(error: unknown, op: PendingOp): Promise<GroupHalt> {
+    const now = this.now();
+    const message =
+      error instanceof Error ? error.message : "The change could not be saved.";
+
+    if (error instanceof HttpError) {
+      if (error.status === 401 || error.status === 403) {
+        // Auth expiring is not a failure OF the operation, so it never becomes
+        // `failed` (§11) — it waits, and the user is asked for a passkey.
+        await markRetryable(this.db, op.seq, { error: message, now });
+        this.reauthRequired = true;
+        return "reauth";
+      }
+
+      if (error.status >= 500 || RETRYABLE_CLIENT_STATUSES.has(error.status)) {
+        await markRetryable(this.db, op.seq, { error: message, now });
+        return "retry";
+      }
+
+      if (error.status >= 400) {
+        await markFailed(this.db, op.seq, { error: message, now });
+        return "failed";
+      }
+    }
+
+    // No status at all: the request never reached a server. That, and only that,
+    // is what makes §8 report Offline rather than Pending sync.
+    this.networkFailed = true;
+    await markRetryable(this.db, op.seq, { error: message, now });
+    return "retry";
+  }
+
+  /**
+   * Arms one timer for the soonest group that wants retrying.
+   *
+   * One timer rather than one per group: a drain sweeps every group anyway, so
+   * the earliest deadline is the only one that matters, and stacking timers would
+   * have a queue of five stalled sessions firing five redundant drains.
+   */
+  private armBackoff(retryGroups: string[]): void {
+    if (retryGroups.length === 0) return;
+
+    let soonest = MAX_BACKOFF_MS;
+
+    for (const group of retryGroups) {
+      const count = (this.failures.get(group) ?? 0) + 1;
+      this.failures.set(group, count);
+      soonest = Math.min(soonest, backoffDelayMs(count));
+    }
+
+    this.scheduleRetry(soonest);
+  }
+
+  /**
+   * The delay currently armed, or null when no retry is scheduled.
+   *
+   * Note what this is not: a re-derivation of the ladder. A drain someone asked
+   * for — an enqueue, a route mount — can fail while an earlier timer is still
+   * pending, and that earlier, sooner timer is deliberately left alone. Climbing
+   * the ladder governs how long to wait after each failure; it is not a reason to
+   * push back an attempt that was already due.
+   */
+  pendingRetryDelayMs(): number | null {
+    return this.timer === null ? null : this.armedDelayMs;
+  }
+
+  /**
+   * Consecutive retryable failures recorded for one group.
+   *
+   * This counter IS the backoff state §6 describes as in-memory only: it decides
+   * the next delay, a success clears it, and any trigger event resets it.
+   */
+  backoffFailureCount(queueGroup: string): number {
+    return this.failures.get(queueGroup) ?? 0;
+  }
+
+  private scheduleRetry(delayMs: number): void {
+    if (this.timer !== null) return;
+
+    this.armedDelayMs = delayMs;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      // Deliberately `drain`, not `triggerDrain`: the ladder has to keep
+      // climbing, or every retry would reset it back to one second.
+      void this.drain();
+    }, delayMs);
+  }
+
+  private cancelTimer(): void {
+    if (this.timer === null) return;
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** Recomputes and publishes state; also the initial read on `start`. */
+  async refreshState(): Promise<SyncEngineState> {
+    return this.notify();
+  }
+
+  private async notify(): Promise<SyncEngineState> {
+    const ops = await listAllOps(this.db);
+    const reachable = this.isOnline() && !this.networkFailed;
+
+    this.state = {
+      status: deriveSyncStatus({ ops, reachable }),
+      pendingCount: ops.length,
+      reauthRequired: this.reauthRequired,
+      reachable,
+    };
+
+    for (const listener of this.listeners) listener(this.state);
+
+    return this.state;
+  }
+}
+
+export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
+  return new SyncEngine(options);
+}
