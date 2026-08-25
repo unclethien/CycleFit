@@ -39,7 +39,7 @@ evidence: `plans/reports/researcher-260824-1805-foundation-stack.md`,
 |---|-------|--------|
 | 1 | [Phase 1: Foundation (M0)](./phase-01-start.md) | **Completed 2026-08-24** |
 | 2 | [Phase 2: Excel Import and Exercise Knowledge Base (M1)](./phase-02-excel-import-and-exercise-knowledge-base.md) | **Completed 2026-08-25** |
-| 3 | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md) | Pending |
+| 3 | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md) | In progress — backend slice done 2026-08-25 |
 | 4 | [Phase 4: Deterministic Engine and Cycle Review (M3)](./phase-04-deterministic-engine-and-cycle-review.md) | Pending |
 | 5 | [Phase 5: AI Planner (M4 — MVP complete)](./phase-05-ai-planner.md) | Pending |
 | 6 | [Phase 6: Inspiration Inbox (M5)](./phase-06-inspiration-inbox.md) | Pending |
