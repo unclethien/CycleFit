@@ -1,0 +1,226 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import { users } from "@/server/db/schema";
+import { apiError, MAX_JSON_BODY_BYTES } from "@/server/http/request";
+import {
+  resetCatalog,
+  seedCatalog,
+  type SeededCatalog,
+} from "../fixtures/exercise-catalog";
+import {
+  buildStartSession,
+  resetWorkouts,
+  seedPlan,
+  type SeededPlan,
+} from "../fixtures/workout-plan";
+
+/**
+ * The two Route Handlers at the HTTP boundary.
+ *
+ * The service tests prove which OUTCOME each operation produces; this file
+ * proves what a client draining a queue actually receives. That distinction is
+ * load-bearing, because OFFLINE_SYNC.md §6 branches entirely on the status
+ * code: a 4xx parks the operation as permanently failed, a 5xx retries it
+ * forever, and a 401 holds the whole queue for re-authentication. A correct
+ * outcome mapped to the wrong status is a worse bug than a wrong outcome.
+ *
+ * Only the auth guard is mocked, and only so a signed-in caller can exist
+ * without a passkey ceremony. Everything downstream of it — validation, the
+ * ledger, the appliers, Postgres — is real.
+ */
+
+const signedInUser = { id: "", displayName: "Lifter", isAdmin: false };
+let authenticated = true;
+
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () =>
+    Promise.resolve(
+      authenticated
+        ? { ok: true, user: signedInUser }
+        : { ok: false, response: apiError("unauthorized", "Sign in required.") },
+    ),
+}));
+
+const { POST: postOperation } = await import("@/app/api/workouts/ops/route");
+const { GET: getSnapshot } = await import("@/app/api/workouts/snapshot/route");
+
+let catalog: SeededCatalog;
+let plan: SeededPlan;
+let otherUserId: string;
+
+function request(body: unknown, headers?: Record<string, string>): Request {
+  return new Request("http://localhost/api/workouts/ops", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+beforeEach(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  catalog = await seedCatalog();
+
+  authenticated = true;
+  signedInUser.id = uuidv7();
+  otherUserId = uuidv7();
+  await db.insert(users).values([
+    { id: signedInUser.id, displayName: "Lifter" },
+    { id: otherUserId, displayName: "Other Lifter" },
+  ]);
+
+  plan = await seedPlan({ userId: signedInUser.id, catalog });
+});
+
+afterAll(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  await pool.end();
+});
+
+describe("POST /api/workouts/ops", () => {
+  it("answers 200 with the stored result", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+
+    const response = await postOperation(request(operation));
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      kind: "start_session",
+      entityId: operation.entityId,
+    });
+    expect(body.appliedAt).toBeTypeOf("string");
+  });
+
+  it("answers a replay with the same status and the same body", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+
+    const first = await postOperation(request(operation));
+    const second = await postOperation(request(operation));
+
+    expect(second.status).toBe(first.status);
+    // The drain cannot distinguish a replay from the delivery that applied,
+    // which is the entire point of the ledger.
+    expect(await second.json()).toEqual(await first.json());
+  });
+
+  it("answers 404 for an entity the caller does not own", async () => {
+    const theirs = await seedPlan({ userId: otherUserId, catalog, status: "draft" });
+    const operation = buildStartSession({ plan: theirs, dayOffset: 0 });
+
+    const response = await postOperation(request(operation));
+
+    // Criterion: another user's entity is a 404. Proving the service returns
+    // `reason: "not_found"` is not the same as proving this number.
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+
+  it("answers 409 when a workout is already active", async () => {
+    await postOperation(request(buildStartSession({ plan, dayOffset: 0 })));
+
+    const response = await postOperation(
+      request(buildStartSession({ plan, dayOffset: 2 })),
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "conflict" } });
+  });
+
+  it("answers 400 for an unrecognised operation kind", async () => {
+    const response = await postOperation(
+      request({
+        operationId: uuidv7(),
+        kind: "delete_everything",
+        entityId: uuidv7(),
+        payload: {},
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "bad_request" } });
+  });
+
+  it("answers 400 for a payload missing a required field", async () => {
+    const response = await postOperation(
+      request({
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: uuidv7(),
+        // `completedAt` is required, and no ledger row should be claimed for a
+        // body that never validated.
+        payload: { reps: 8 },
+      }),
+    );
+
+    expect(response.status).toBe(400);
+  });
+
+  it("answers 400 for a body that is not JSON", async () => {
+    const response = await postOperation(request("not json at all"));
+
+    expect(response.status).toBe(400);
+  });
+
+  it("answers 413 for a body past the cap", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const oversized = {
+      ...operation,
+      payload: { ...operation.payload, notes: "x".repeat(MAX_JSON_BODY_BYTES) },
+    };
+
+    const response = await postOperation(request(oversized));
+
+    // Rejected on size before validation, so an enormous body never becomes
+    // parse work.
+    expect(response.status).toBe(413);
+  });
+
+  it("answers 401 when the caller is not signed in", async () => {
+    authenticated = false;
+
+    const response = await postOperation(
+      request(buildStartSession({ plan, dayOffset: 0 })),
+    );
+
+    // Never a redirect: OFFLINE_SYNC.md §6 keeps the queue pending on a 401 and
+    // prompts re-authentication, and HTML would be read as a permanent failure.
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
+  });
+
+  it("checks authorization before it reads the body", async () => {
+    authenticated = false;
+
+    const response = await postOperation(request("not json at all"));
+
+    // An anonymous caller learns nothing about what this endpoint accepts.
+    expect(response.status).toBe(401);
+  });
+});
+
+describe("GET /api/workouts/snapshot", () => {
+  it("answers 200 with the three keys the offline cache stores", async () => {
+    const response = await getSnapshot();
+
+    expect(response.status).toBe(200);
+    expect(Object.keys((await response.json()) as object).sort()).toEqual([
+      "activeSession",
+      "exerciseNames",
+      "todayPlan",
+    ]);
+  });
+
+  it("answers 401 when the caller is not signed in", async () => {
+    authenticated = false;
+
+    const response = await getSnapshot();
+
+    expect(response.status).toBe(401);
+  });
+});

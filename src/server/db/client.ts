@@ -40,4 +40,18 @@ if (env.NODE_ENV !== "production") {
 export const db = drizzle(pool, { schema });
 
 export type Database = typeof db;
+
+/**
+ * What a write needs from a database handle.
+ *
+ * Narrowed rather than typed as the full client because a Drizzle transaction
+ * is a `PgTransaction`, not a `NodePgDatabase`: a helper typed as `Database`
+ * could only accept one behind a cast, and that cast would let a future call to
+ * `.transaction()` compile inside an already-open transaction.
+ */
+export type TransactionRunner = Pick<
+  Database,
+  "select" | "insert" | "update" | "delete"
+>;
+
 export { schema };

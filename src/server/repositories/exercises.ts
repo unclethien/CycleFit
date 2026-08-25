@@ -31,19 +31,8 @@ import {
 import { uuidv7 } from "uuidv7";
 
 import { normalizeAlias, slugify } from "@/server/imports/exercise-database/normalize";
-import type { Database } from "@/server/db/client";
+import type { TransactionRunner } from "@/server/db/client";
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
-
-/**
- * What a write needs from a database handle.
- *
- * Narrowed the same way the importer narrows its own runner: a Drizzle
- * transaction is a `PgTransaction`, not a `NodePgDatabase`, so a helper typed
- * as the full client could only accept one behind a cast — and a cast here
- * would let a future call to `.transaction()` compile inside an open
- * transaction.
- */
-type TransactionRunner = Pick<Database, "select" | "insert" | "update" | "delete">;
 
 /**
  * Exercise catalog reads (docs/FRONTEND_DATA_ARCHITECTURE.md §5).
