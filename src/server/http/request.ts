@@ -32,7 +32,14 @@ export type ApiErrorCode =
   | "conflict"
   | "payload_too_large"
   | "rate_limited"
-  | "internal_error";
+  | "internal_error"
+  /**
+   * A capability this deployment has switched off, not a fault. Semantic
+   * search returns it when ENABLE_EMBEDDINGS is false so the client can hide
+   * the affordance instead of surfacing an error — the flag defaults to false
+   * and is pinned false for e2e, making this the common path, not the edge.
+   */
+  | "unavailable";
 
 const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   bad_request: 400,
@@ -43,6 +50,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   payload_too_large: 413,
   rate_limited: 429,
   internal_error: 500,
+  unavailable: 503,
 };
 
 export function apiError(

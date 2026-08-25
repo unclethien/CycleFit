@@ -41,6 +41,16 @@ export const AUTH_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 60_000 };
 /** Ordinary mutations: loose enough that fast set logging never trips it. */
 export const MUTATION_RATE_LIMIT: RateLimitRule = { limit: 120, windowMs: 60_000 };
 
+/**
+ * Semantic search. Tighter than a mutation despite being a read, because each
+ * request costs an embedding call to an external endpoint that measures ~10
+ * texts/second — the limit protects that dependency, not this process.
+ */
+export const SEMANTIC_SEARCH_RATE_LIMIT: RateLimitRule = {
+  limit: 30,
+  windowMs: 60_000,
+};
+
 function sweep(now: number): void {
   for (const [key, window] of windows) {
     if (window.resetAt <= now) windows.delete(key);
