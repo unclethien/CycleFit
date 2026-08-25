@@ -77,6 +77,15 @@ test.describe("onboarding and manual planning", () => {
       await page.waitForTimeout(500);
       await expect(page).toHaveURL(/\/today/);
 
+      // --- the nav works from a Today that is not about to redirect -------
+      // Nothing else clicks this any more: the library journey registers a user
+      // who has not onboarded, and that user is sent off /today before the nav
+      // renders at all.
+      await page.getByTestId("library-link").click();
+      await expect(page).toHaveURL(/\/library/);
+      await page.goBack();
+      await expect(page).toHaveURL(/\/today/);
+
       // --- the check-in is on Today now -----------------------------------
       await expect(page.getByTestId("checkin")).toBeVisible();
       await page.getByTestId("checkin-energy").selectOption("4");

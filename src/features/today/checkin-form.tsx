@@ -7,7 +7,6 @@ import { useForm } from "react-hook-form";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { FieldError } from "@/features/forms/fields";
 import { nullableNumber } from "@/lib/forms/numbers";
-import { getOfflineDb } from "@/lib/offline/db";
 import { CHECKIN_QUEUE_GROUP, enqueueOperation } from "@/lib/offline/queue";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
 import { newOperationId } from "@/lib/offline/uuid";
@@ -50,7 +49,7 @@ export function CheckinForm({
   date: string;
   unitSystem: "imperial" | "metric";
 }) {
-  const { engine, state } = useSyncEngine();
+  const { engine, db, state } = useSyncEngine();
   const [queued, setQueued] = useState(false);
 
   const form = useForm<CheckinFormInput, unknown, CheckinForm>({
@@ -76,8 +75,15 @@ export function CheckinForm({
       return;
     }
 
+    if (db === null) {
+      form.setError("root", {
+        message: "This device cannot store a check-in offline.",
+      });
+      return;
+    }
+
     try {
-      await enqueueOperation(getOfflineDb(), {
+      await enqueueOperation(db, {
         operation: {
           operationId: newOperationId(),
           kind: "checkin",

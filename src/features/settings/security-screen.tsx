@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { inviteKeys, passkeyKeys } from "@/lib/query/keys";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 
 /**
  * /settings/security — passkey management and (for admins) invite links.
@@ -111,6 +112,17 @@ export function SecurityScreen({
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });
+
+    /**
+     * Stop the drain before leaving.
+     *
+     * Sign-out is a soft navigation, so the module-level engine outlives it and
+     * would keep delivering this user's queued operations under whatever
+     * session comes next. Their queue itself is named after them and stays on
+     * the device, waiting for them to sign back in.
+     */
+    resetSyncEngine();
+
     router.push("/login");
     router.refresh();
   }

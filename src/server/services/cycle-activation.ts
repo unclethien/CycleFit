@@ -30,16 +30,12 @@ export async function activateCycle(
   try {
     return await db.transaction(async (tx) => {
       const [cycle] = await tx
-        .select({ status: trainingCycles.status })
+        .select({ id: trainingCycles.id })
         .from(trainingCycles)
         .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
         .limit(1);
 
       if (!cycle) return { ok: false, reason: "not_found" } as const;
-
-      // Only a draft goes live. Re-activating a completed cycle would reopen
-      // history that sessions are already logged against.
-      if (cycle.status !== "draft") return { ok: false, reason: "not_draft" } as const;
 
       const [dayCount] = await tx
         .select({ count: sql<number>`count(*)::int` })
@@ -52,10 +48,24 @@ export async function activateCycle(
         return { ok: false, reason: "incomplete" } as const;
       }
 
-      await tx
+      /**
+       * Only a draft goes live, and that is decided by the statement rather
+       * than by the read above.
+       *
+       * Re-activating a completed cycle would reopen history that sessions are
+       * already logged against — and a pre-read cannot prevent it, because
+       * under READ COMMITTED two activations of the same draft both see
+       * `draft` before either commits, and the second re-stamps `approved_at`
+       * on a cycle that is already live. The same read-then-write shape had to
+       * be fixed once already in the custom exercise create.
+       */
+      const activated = await tx
         .update(trainingCycles)
         .set({ status: "active", approvedAt: activatedAt })
-        .where(eq(trainingCycles.id, cycleId));
+        .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.status, "draft")))
+        .returning({ id: trainingCycles.id });
+
+      if (activated.length === 0) return { ok: false, reason: "not_draft" } as const;
 
       return { ok: true, activatedAt } as const;
     });

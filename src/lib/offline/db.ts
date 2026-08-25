@@ -120,11 +120,54 @@ export function createOfflineDb(name: string = OFFLINE_DATABASE_NAME): OfflineDb
   return new OfflineDb(name);
 }
 
-let singleton: OfflineDb | undefined;
+/**
+ * The queue's name for one user.
+ *
+ * IndexedDB is scoped to the origin, not to whoever is signed in, and the
+ * server takes the user from the session cookie rather than from the operation.
+ * A single shared store therefore lets one person's queued work be delivered
+ * under the next person's session on the same browser — their check-in, their
+ * bodyweight, filed against someone else. Giving each user their own database
+ * makes that impossible to express rather than merely guarded against, and it
+ * leaves the first user's unsynced work intact for when they sign back in.
+ */
+export function offlineDatabaseName(userId: string): string {
+  return `${OFFLINE_DATABASE_NAME}-${userId}`;
+}
 
-/** The app's one connection, created on first use rather than at import. */
-export function getOfflineDb(): OfflineDb {
-  return (singleton ??= createOfflineDb());
+let singleton: OfflineDb | undefined;
+let singletonName: string | undefined;
+
+/**
+ * The app's one connection for the signed-in user, opened on first use.
+ *
+ * Reopens under a new name when the user changes. The previous handle is
+ * dropped but deliberately NOT closed: a drain may still be unwinding against
+ * it, and closing a database mid-request surfaces as an unhandled rejection
+ * rather than the handled storage failure the engine knows what to do with.
+ * Leaving it to be collected costs an idle connection that nothing drains,
+ * because stopping the old engine is what actually ends the old queue's work.
+ */
+export function getOfflineDb(userId: string): OfflineDb {
+  const name = offlineDatabaseName(userId);
+
+  if (singleton && singletonName === name) return singleton;
+
+  singletonName = name;
+  singleton = createOfflineDb(name);
+
+  return singleton;
+}
+
+/**
+ * Forgets the connection.
+ *
+ * A test seam. It does not close the handle, for the reason above — a caller
+ * that genuinely needs the database shut has to be sure nothing is mid-drain.
+ */
+export function forgetOfflineDb(): void {
+  singleton = undefined;
+  singletonName = undefined;
 }
 
 /**

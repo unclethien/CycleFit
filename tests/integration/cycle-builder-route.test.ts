@@ -416,6 +416,43 @@ describe("PUT /api/cycles/[cycleId]", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it("changes only the cycle it was asked about", async () => {
+    const mine = signedInUser.id;
+    const mineId = await createPlan(planWithSuperset());
+
+    signedInUser.id = otherUserId;
+    const theirsId = await createPlan(planWithSuperset());
+    signedInUser.id = mine;
+
+    const moved = emptyCyclePlan("2026-11-02") as CyclePlanInput;
+    await updateCycleRoute(
+      json(`/api/cycles/${mineId}`, "PUT", moved),
+      context(mineId),
+    );
+
+    // A second cycle exists on purpose. With only one row in the table, a write
+    // that had lost its WHERE clause entirely would still look correct.
+    const [theirs] = await db
+      .select({ startsOn: trainingCycles.startsOn, goal: trainingCycles.goal })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, theirsId));
+
+    expect(theirs?.startsOn).toBe(STARTS_ON);
+
+    const theirDays = await db
+      .select()
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, theirsId));
+    expect(theirDays).toHaveLength(CYCLE_DAY_COUNT);
+
+    const theirPlanned = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .where(eq(workoutDays.cycleId, theirsId));
+    expect(theirPlanned).toHaveLength(3);
+  });
 });
 
 describe("POST /api/cycles/[cycleId]/activate", () => {

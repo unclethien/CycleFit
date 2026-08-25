@@ -8,8 +8,14 @@ import { CheckinForm } from "@/features/today/checkin-form";
 import {
   getSyncEngine,
   resetSyncEngine,
+  SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
-import { getOfflineDb } from "@/lib/offline/db";
+import {
+  createOfflineDb,
+  getOfflineDb,
+  offlineDatabaseName,
+  type OfflineDb,
+} from "@/lib/offline/db";
 import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
 
 /**
@@ -22,13 +28,49 @@ import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
  */
 
 const DATE = "2026-09-07";
+const USER_ID = "01936b3c-0000-7000-8000-0000000000c1";
+const OTHER_USER_ID = "01936b3c-0000-7000-8000-0000000000c2";
 
-async function queuedOps() {
-  return listGroupOps(getOfflineDb(), CHECKIN_QUEUE_GROUP);
+/**
+ * The queue is per user: IndexedDB is scoped to the origin, and the server
+ * takes the user from the session cookie rather than from the operation, so a
+ * shared store would let one person's work be delivered under the next
+ * person's session on the same browser.
+ */
+const inspectors = new Map<string, OfflineDb>();
+
+/**
+ * A second connection to one user's queue, opened only for assertions.
+ *
+ * Deliberately not `getOfflineDb`: that is the app's single connection, and
+ * asking it for a different user closes whatever is open — which, mid-drain, is
+ * a closed database under a request in flight.
+ */
+function inspect(userId: string): OfflineDb {
+  let db = inspectors.get(userId);
+  if (!db) {
+    db = createOfflineDb(offlineDatabaseName(userId));
+    inspectors.set(userId, db);
+  }
+  return db;
+}
+
+async function queuedOps(userId: string = USER_ID) {
+  return listGroupOps(inspect(userId), CHECKIN_QUEUE_GROUP);
 }
 
 async function clearQueue(): Promise<void> {
-  await getOfflineDb().pendingOps.clear();
+  for (const userId of [USER_ID, OTHER_USER_ID]) {
+    await inspect(userId).pendingOps.clear();
+  }
+}
+
+function renderForm(unitSystem: "imperial" | "metric", userId = USER_ID) {
+  return render(
+    <SyncEngineProvider userId={userId}>
+      <CheckinForm date={DATE} unitSystem={unitSystem} />
+    </SyncEngineProvider>,
+  );
 }
 
 beforeEach(async () => {
@@ -50,7 +92,7 @@ afterEach(async () => {
 describe("daily check-in", () => {
   it("writes to the queue with nothing on the network", async () => {
     const user = userEvent.setup();
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
 
     await user.selectOptions(screen.getByTestId("checkin-energy"), "4");
     await user.click(screen.getByTestId("save-checkin"));
@@ -74,7 +116,7 @@ describe("daily check-in", () => {
 
   it("omits a question the user did not answer", async () => {
     const user = userEvent.setup();
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
 
     await user.selectOptions(screen.getByTestId("checkin-energy"), "3");
     await user.click(screen.getByTestId("save-checkin"));
@@ -89,7 +131,7 @@ describe("daily check-in", () => {
 
   it("queues bodyweight in kilograms whatever the user typed", async () => {
     const user = userEvent.setup();
-    render(<CheckinForm date={DATE} unitSystem="imperial" />);
+    renderForm("imperial");
 
     await user.type(screen.getByTestId("checkin-bodyweight"), "185");
     await user.click(screen.getByTestId("save-checkin"));
@@ -104,7 +146,7 @@ describe("daily check-in", () => {
   });
 
   it("defaults the unit to what the profile says", () => {
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
 
     expect(screen.getByTestId<HTMLSelectElement>("checkin-bodyweight-unit").value).toBe(
       "kg",
@@ -113,7 +155,7 @@ describe("daily check-in", () => {
 
   it("refuses a weight the column could not hold, and queues nothing", async () => {
     const user = userEvent.setup();
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
 
     await user.type(screen.getByTestId("checkin-bodyweight"), "1500");
     await user.click(screen.getByTestId("save-checkin"));
@@ -125,14 +167,14 @@ describe("daily check-in", () => {
   });
 
   it("shows no status at all until something has been queued", async () => {
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
 
     expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
   });
 
   it("re-reads the queue before it reveals a status, and only then drains", async () => {
     const user = userEvent.setup();
-    const engine = getSyncEngine();
+    const engine = getSyncEngine(USER_ID);
     if (engine === null) throw new Error("expected an engine in this environment");
 
     const calls: string[] = [];
@@ -147,7 +189,12 @@ describe("daily check-in", () => {
       return { sent: 0, reauthRequired: false, failedGroups: [], retryGroups: [] };
     });
 
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
+    // The provider's own start() refreshes and drains on mount; this test is
+    // about what submitting does, so only what follows it is counted.
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    calls.length = 0;
+
     await user.selectOptions(screen.getByTestId("checkin-energy"), "2");
     await user.click(screen.getByTestId("save-checkin"));
 
@@ -169,14 +216,43 @@ describe("daily check-in", () => {
     drain.mockRestore();
   });
 
+  it("keeps one user's queue out of the next user's on the same browser", async () => {
+    const user = userEvent.setup();
+
+    const first = renderForm("metric", USER_ID);
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "4");
+    await user.click(screen.getByTestId("save-checkin"));
+    await waitFor(async () => expect(await queuedOps(USER_ID)).toHaveLength(1));
+    first.unmount();
+
+    // Signing out and back in as somebody else on a shared device. The server
+    // takes the user from the session cookie, not from the operation, so a
+    // shared store would file the first user's check-in and bodyweight against
+    // the second one.
+    renderForm("metric", OTHER_USER_ID);
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "1");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    await waitFor(async () => expect(await queuedOps(OTHER_USER_ID)).toHaveLength(1));
+
+    const theirs = await queuedOps(OTHER_USER_ID);
+    expect(theirs).toHaveLength(1);
+    expect((theirs[0]?.payload as { energy: number }).energy).toBe(1);
+
+    // And the first user's work is still waiting for them, not deleted.
+    const mine = await queuedOps(USER_ID);
+    expect(mine).toHaveLength(1);
+    expect((mine[0]?.payload as { energy: number }).energy).toBe(4);
+  });
+
   it("surfaces a storage failure instead of pretending the check-in landed", async () => {
     const user = userEvent.setup();
-    const db = getOfflineDb();
+    const db = getOfflineDb(USER_ID);
     const add = vi
       .spyOn(db.pendingOps, "add")
       .mockRejectedValue(new Error("QuotaExceededError"));
 
-    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    renderForm("metric");
     await user.selectOptions(screen.getByTestId("checkin-energy"), "5");
     await user.click(screen.getByTestId("save-checkin"));
 

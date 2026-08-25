@@ -38,7 +38,11 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-const USER = { id: "u1", displayName: "Planner", isAdmin: false };
+const USER = {
+  id: "01936b3c-0000-7000-8000-0000000000d1",
+  displayName: "Planner",
+  isAdmin: false,
+};
 
 function respond(url: string, onboarded: boolean | "error"): Response {
   if (url.startsWith("/api/auth/session")) {
