@@ -1,7 +1,8 @@
 # Phase 1 open issues
 
-**Status 2026-08-25: items 1, 2, 7 and 8 are FIXED** (see "Resolved" at the end).
-Items 3-6 and the unverified list remain open.
+**Status 2026-08-25: every item here is now resolved** — items 1, 2, 7 and 8 in
+the batch after Slice A, items 3-6 and the previously-unverified list in the
+pre-Slice-B batch. See the two "Resolved" sections at the end.
 
 Date: 2026-08-25 · Source: code review run during Phase 2 Slice A
 Decision: user chose to log these and decide later, keeping Slice A's scope clean.
@@ -215,3 +216,100 @@ suite red:
 - **8 — the TRUNCATE hazard is documented.** `docs/BACKUP_RESTORE.md` now has a
   "Never `TRUNCATE ... CASCADE` on this schema" section with the safe `DELETE`
   sequence.
+
+## Resolved 2026-08-25 (pre-Slice-B batch)
+
+Contract and decisions: `plans/reports/brainstorm-260825-0505-open-issues-batch.md`.
+Each fix below has a test that fails when the fix is reverted; where a guard
+could not be made to discriminate, that is stated rather than papered over.
+
+- **3 — the rate limiter counts hops from the right.** `TRUSTED_PROXY_HOPS`
+  (default 1) says how many proxies append to `X-Forwarded-For`; the client
+  address is that many entries from the END, because an appending proxy can only
+  add to the right and a caller can only prepend. The selected hop must parse as
+  an IP (`node:net`), a chain shorter than the configured count is refused
+  rather than reached past, and `0` ignores the header entirely. The hop count is
+  passed into `clientKey` rather than read from `env` inside `rate-limit.ts`: the
+  unit project is deliberately hermetic and has no setup file, so a module-scope
+  `env` read would make the limiter unloadable in the gate that runs on every
+  commit. Documented in `.env.example` and `docs/TRUENAS_DEPLOYMENT.md`,
+  including both silent failure modes (too high stops limiting; too low puts
+  every visitor in one bucket). The old test asserted the vulnerable behavior —
+  "prefers the first x-forwarded-for hop" — and was rewritten; one new case pins
+  that rotating a spoofed value can no longer mint a fresh bucket.
+- **4 — the `/api/*` exclusion is a route, not a second listener.** A
+  `NetworkOnly` entry at the front of `runtimeCaching` replaces the hand-rolled
+  `fetch` listener. Routes are ordered and exclusive; listeners are not, which
+  is why the old comment's assumption was wrong.
+  **Guarded structurally**, in `tests/unit/service-worker-routes.test.ts`, not
+  behaviorally: the bug threw inside the worker while still returning the
+  correct response, and Playwright exposes no service-worker exception event to
+  assert on. Two behavioral attempts were built and discarded for being vacuous
+  — a console-error listener (stayed green against the old shape) and a
+  request-count assertion (reports 2 either way; the second request is the
+  worker's own passthrough fetch, not the bug). The structural guard was
+  confirmed red against the old shape. The e2e test added alongside it fetches
+  through the worker instead of bypassing it with `page.request`, which is an
+  improvement on its sibling but does not discriminate this bug either.
+- **5 — `refetchOnReconnect` is `false`,** matching the comment above it.
+  `refetchOnWindowFocus: true` is pinned in the same test so the fix cannot be
+  over-applied into "never refetch".
+- **6 — `sweepExpiredSessions` has a caller,** beside `sweepExpiredChallenges`
+  in the auth options route. Kept as two sequential awaits rather than
+  `Promise.allSettled`, which would have quietly changed the existing sweep's
+  error semantics. Guarded against becoming dead code again by a source-level
+  test, the way the compose project-name guard reads its files — "has a caller"
+  is a property of the wiring, not of either function.
+
+### Previously unverified — four of five confirmed and fixed
+
+- **`findExisting` scoping — confirmed, and worse than logged.** `byExternalId`
+  *is* source-scoped; `bySlug` and `byNormalizedAlias` were not, and a match
+  yields `status: "updated"`, so an import would have rewritten a hand-authored
+  exercise whose name collided. `exercises.slug` is unique catalog-wide, so
+  excluding authored rows from the index would merely have traded the overwrite
+  for a constraint violation. Resolved as **skip and warn** (user decision): a
+  collision with a row whose `created_by` is set is reported `failed` with a
+  warning naming it, the authored exercise is left untouched, and no
+  `external_references` row is written for it — that last part matters, because
+  one would make the next run treat it as this source's own and reintroduce the
+  overwrite through the reference path. Confirmed a no-op for the real catalog:
+  all 3,240 rows have `created_by` null, and a dry run of the real workbook
+  still reports 3,242 skipped / 0 failed.
+- **Unguarded insert — confirmed and fixed, after the first fix was itself
+  wrong.** The guard matched `error.code === "23505"`, which never matches:
+  drizzle wraps driver errors in `DrizzleQueryError`, which carries no `code`
+  and keeps the `DatabaseError` on `cause`. The first version would have
+  rethrown every duplicate — the same raw 500 it was written to prevent — and it
+  passed a hand-written test against a bare `{ code }` object. Caught by
+  asserting against a real duplicate insert. The predicate now walks the cause
+  chain (bounded, so a cyclic `cause` cannot spin) and lives in
+  `src/server/db/errors.ts`, since it encodes a fact about the database layer
+  rather than about WebAuthn.
+- **Challenge binding — confirmed and fixed.** `auth_challenges.user_id` was
+  written on every add-passkey ceremony and never read. `consumeChallenge` now
+  takes the expected binding and matches on it: a challenge minted for one user
+  cannot be consumed by another (the shared-browser window), and a user-bound
+  challenge cannot be redirected into bootstrapping a new account — the path
+  that decides `is_admin`. A refused attempt leaves the row in place, so it
+  cannot be used to cancel someone else's ceremony. `consumeChallenge` is now
+  exported: the rule is unreachable through the ceremonies, which need a real
+  authenticator response to get that far.
+- **iPadOS detection — confirmed and fixed.** Since iPadOS 13 Safari reports a
+  Macintosh user agent, so iPads fell through to the generic "look in your
+  browser menu" copy — for a menu Safari does not have. Paired with
+  `maxTouchPoints > 1`, which desktop Safari reports as 0.
+- **Migration milestone labels — renamed** (`0001_identity_auth_profile`,
+  `0002_exercise_knowledge_base`) with `meta/_journal.json` tags updated. Safe
+  because drizzle records the sha256 of each migration's **contents**, not its
+  filename: all four stored hashes matched `shasum -a 256` on the files exactly.
+  Verified after the rename by backing up, running `db:migrate` against the live
+  3,240-row database, and confirming still-4 rows with an unchanged
+  `max(created_at)` and the catalog intact.
+
+### Still open
+
+- Nothing from this report. The **licensed workbook tracked in git** is a
+  separate, accepted risk: recorded as a deliberate exception in
+  `docs/DATA_SOURCES.md` rather than removed, since the repository is private
+  and removal means a history rewrite. Revisit before any change in visibility.

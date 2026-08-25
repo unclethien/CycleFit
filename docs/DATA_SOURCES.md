@@ -53,6 +53,30 @@ This is **not** a redistribution or open-data license. Treat as:
   `attribution = "Strength to Overcome (strengthtoovercome.com)"`), not a
   fabricated open license string.
 
+### The workbook is tracked in this repository
+
+Stated plainly because the rest of this document reads as though it is not, and
+because `.gitignore` contains a `*.xlsx` entry that suggests the same.
+
+The workbook was committed to this **private** repository (`b91b45c`).
+`.gitignore` does not apply to files already tracked, so that entry does not and
+will not remove it. The file is also in git history permanently — deleting it in
+a later commit would not change that.
+
+This is accepted rather than accidental:
+
+- The repository is private, so no redistribution has occurred. "Do not
+  redistribute" above still governs, and making this repository public would
+  breach it — treat that as a licensing decision, not a visibility toggle.
+- `.dockerignore` still excludes the workbook, so it is not baked into images.
+- Removing it from history means a rewrite and a force-push. Not worth it while
+  the repository is private; revisit before any change in visibility, before
+  adding a collaborator, and before publishing a mirror.
+
+The `*.xlsx` gitignore entry stays: it keeps *further* workbooks — a v3.0, a
+licensed export — from being added by reflex. It is a guard for what has not
+happened yet, not a claim about what already has.
+
 **Unresolved**: whether CycleFit's use (self-hosted, single-tenant, non-
 commercial) definitively satisfies "personal use" has not been confirmed with
 the author. Flagged for the project owner to decide before any scenario
