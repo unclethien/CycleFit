@@ -1,0 +1,252 @@
+import { uuidv7 } from "uuidv7";
+
+import { db } from "@/server/db/client";
+import {
+  aiRuns,
+  bodyweightEntries,
+  clientOperations,
+  dailyCheckins,
+  exerciseGroups,
+  exerciseLogs,
+  movementRestrictions,
+  planDrafts,
+  plannedExercises,
+  setLogs,
+  trainingCycles,
+  userEquipment,
+  workoutDays,
+  workoutSessions,
+} from "@/server/db/schema";
+import type { SeededCatalog } from "./exercise-catalog";
+
+/**
+ * A deterministic fourteen-day cycle for the workout suites.
+ *
+ * Built from an explicit spec the same way the exercise catalog is, so every
+ * expected count and every "which exercise is on today" assertion can be
+ * derived in JavaScript and cross-checked against what SQL returns, rather than
+ * being a literal a broken query could be tuned to match.
+ */
+
+/** Cycle length is fixed at fourteen days (DATA_MODEL.md `ends_on`). */
+export const CYCLE_DAYS = 14;
+
+/** Day offsets that carry work; every other offset is a rest day. */
+export const TRAINING_DAY_OFFSETS = [0, 2, 4, 7, 9, 11] as const;
+
+/** Planned exercises per training day. */
+export const EXERCISES_PER_DAY = 3;
+
+export type SeededPlan = {
+  cycleId: string;
+  /** Workout-day id by day offset, 0-13. */
+  dayIdByOffset: string[];
+  /** Planned exercises of every training day, in position order. */
+  planned: SeededPlannedExercise[];
+};
+
+export type SeededPlannedExercise = {
+  id: string;
+  dayOffset: number;
+  workoutDayId: string;
+  exerciseId: string;
+  position: number;
+  sets: number;
+  repMin: number;
+  repMax: number;
+};
+
+/**
+ * Deletes every table the workout suites write.
+ *
+ * Explicit order rather than leaning on cascade, so a future foreign-key change
+ * surfaces as a failing delete instead of leftovers that quietly change the
+ * next test's answer — the same reasoning as the catalog fixture.
+ */
+export async function resetWorkouts(): Promise<void> {
+  await db.delete(setLogs);
+  await db.delete(exerciseLogs);
+  await db.delete(workoutSessions);
+  await db.delete(plannedExercises);
+  await db.delete(exerciseGroups);
+  await db.delete(workoutDays);
+  await db.delete(trainingCycles);
+  await db.delete(planDrafts);
+  await db.delete(aiRuns);
+  await db.delete(clientOperations);
+  await db.delete(dailyCheckins);
+  await db.delete(bodyweightEntries);
+  await db.delete(userEquipment);
+  await db.delete(movementRestrictions);
+}
+
+/**
+ * Seeds one cycle, its fourteen days and their planned exercises.
+ *
+ * `status` defaults to `active` because that is what the snapshot read and the
+ * session appliers look for; the constraint suite passes something else on
+ * purpose.
+ */
+export async function seedPlan(input: {
+  userId: string;
+  catalog: SeededCatalog;
+  status?: "draft" | "active" | "completed" | "archived";
+  startsOn?: string;
+}): Promise<SeededPlan> {
+  const cycleId = uuidv7();
+  const startsOn = input.startsOn ?? "2026-08-24";
+
+  await db.insert(trainingCycles).values({
+    id: cycleId,
+    userId: input.userId,
+    status: input.status ?? "active",
+    startsOn,
+    endsOn: addDays(startsOn, CYCLE_DAYS - 1),
+    goal: "Fixture cycle",
+    source: "manual",
+  });
+
+  const dayIdByOffset: string[] = [];
+  const planned: SeededPlannedExercise[] = [];
+
+  for (let offset = 0; offset < CYCLE_DAYS; offset += 1) {
+    const isTrainingDay = TRAINING_DAY_OFFSETS.includes(
+      offset as (typeof TRAINING_DAY_OFFSETS)[number],
+    );
+    const workoutDayId = uuidv7();
+    dayIdByOffset.push(workoutDayId);
+
+    await db.insert(workoutDays).values({
+      id: workoutDayId,
+      cycleId,
+      dayOffset: offset,
+      name: isTrainingDay ? `Training day ${offset}` : `Rest day ${offset}`,
+      isRest: !isTrainingDay,
+      estimatedMinutes: isTrainingDay ? 60 : null,
+    });
+
+    if (!isTrainingDay) continue;
+
+    const trainingIndex = TRAINING_DAY_OFFSETS.indexOf(
+      offset as (typeof TRAINING_DAY_OFFSETS)[number],
+    );
+
+    for (let position = 0; position < EXERCISES_PER_DAY; position += 1) {
+      // Walks the catalog so no two planned exercises in the cycle share an
+      // exercise; previous-performance assertions depend on that.
+      const catalogIndex = trainingIndex * EXERCISES_PER_DAY + position;
+      const exerciseId = input.catalog.idByIndex[catalogIndex];
+      if (exerciseId === undefined) {
+        throw new Error(`Catalog has no exercise at index ${catalogIndex}`);
+      }
+
+      const row: SeededPlannedExercise = {
+        id: uuidv7(),
+        dayOffset: offset,
+        workoutDayId,
+        exerciseId,
+        position,
+        sets: 3,
+        repMin: 8,
+        repMax: 12,
+      };
+
+      await db.insert(plannedExercises).values({
+        id: row.id,
+        workoutDayId,
+        exerciseId,
+        position,
+        sets: row.sets,
+        repMin: row.repMin,
+        repMax: row.repMax,
+        targetLoadKg: "60.00",
+        restSeconds: 120,
+        progressionStrategy: "double_progression",
+        sourceType: "established",
+      });
+
+      planned.push(row);
+    }
+  }
+
+  return { cycleId, dayIdByOffset, planned };
+}
+
+/** Planned exercises of one training day, in position order. */
+export function plannedForDay(
+  plan: SeededPlan,
+  dayOffset: number,
+): SeededPlannedExercise[] {
+  return plan.planned
+    .filter((row) => row.dayOffset === dayOffset)
+    .sort((a, b) => a.position - b.position);
+}
+
+/** `YYYY-MM-DD` plus a whole number of days, in UTC so no zone can shift it. */
+export function addDays(date: string, days: number): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
+
+/**
+ * Materializes a training day into a `start_session` payload.
+ *
+ * This is what the client does on the phone (OFFLINE_SYNC.md §2 — the whole
+ * tree is minted on-device from the snapshot), reproduced here so the server
+ * tests exercise the shape a real drain will actually deliver.
+ */
+export function buildStartSession(input: {
+  plan: SeededPlan;
+  dayOffset: number;
+  operationId?: string;
+  sessionId?: string;
+  setsPerExercise?: number;
+  startedAt?: string;
+}): {
+  operationId: string;
+  kind: "start_session";
+  entityId: string;
+  payload: {
+    cycleId: string;
+    workoutDayId: string;
+    startedAt: string;
+    timezone: string;
+    exerciseLogs: {
+      id: string;
+      plannedExerciseId: string;
+      exerciseId: string;
+      position: number;
+      setLogs: { id: string; setNumber: number }[];
+    }[];
+  };
+} {
+  const workoutDayId = input.plan.dayIdByOffset[input.dayOffset];
+  if (workoutDayId === undefined) {
+    throw new Error(`Plan has no day at offset ${input.dayOffset}`);
+  }
+
+  const setsPerExercise = input.setsPerExercise ?? 3;
+
+  return {
+    operationId: input.operationId ?? uuidv7(),
+    kind: "start_session",
+    entityId: input.sessionId ?? uuidv7(),
+    payload: {
+      cycleId: input.plan.cycleId,
+      workoutDayId,
+      startedAt: input.startedAt ?? "2026-08-25T17:00:00Z",
+      timezone: "America/Chicago",
+      exerciseLogs: plannedForDay(input.plan, input.dayOffset).map((planned) => ({
+        id: uuidv7(),
+        plannedExerciseId: planned.id,
+        exerciseId: planned.exerciseId,
+        position: planned.position,
+        setLogs: Array.from({ length: setsPerExercise }, (_unused, index) => ({
+          id: uuidv7(),
+          setNumber: index + 1,
+        })),
+      })),
+    },
+  };
+}

@@ -1,0 +1,247 @@
+import { z } from "zod";
+
+/**
+ * The offline queue's wire contract (docs/OFFLINE_SYNC.md §2, §7).
+ *
+ * One schema for both ends: the queue builds these objects on the phone and the
+ * Route Handler re-validates the same shape server-side
+ * (FRONTEND_DATA_ARCHITECTURE.md §6 — the client copy is a convenience for the
+ * person typing, never the check that matters).
+ *
+ * Deliberately free of `server-only` and of any Drizzle import, for the same
+ * reason as the exercise schemas: this module is bundled into the browser, and
+ * a schema reaching for `pgEnum` would drag `drizzle-orm/pg-core` in with it.
+ * The enum tuples below are pinned against the real Postgres enums by a unit
+ * test, so the two cannot drift apart silently.
+ *
+ * Unknown keys are stripped rather than rejected. A queued operation can
+ * outlive the deploy that created it (OFFLINE_SYNC.md §11), and a rolled-back
+ * server meeting a payload from a slightly newer client should apply the fields
+ * it understands — parking a real set of logged work as permanently failed is
+ * the worse failure.
+ */
+
+/** The ten mutations the queue can carry, in `client_operation_kind` order. */
+export const OPERATION_KINDS = [
+  "start_session",
+  "complete_set",
+  "edit_set",
+  "add_set",
+  "remove_set",
+  "substitute_exercise",
+  "finish_session",
+  "checkin",
+  "flag_pain",
+  "abandon_session",
+] as const;
+
+export type OperationKind = (typeof OPERATION_KINDS)[number];
+
+/** Unilateral work is two rows sharing a set number (DATA_MODEL.md). */
+export const SET_SIDES = ["both", "left", "right"] as const;
+
+/** What the user typed, so their own numbers read back unchanged. */
+export const ENTRY_UNITS = ["lb", "kg"] as const;
+
+/** Which effort scale was recorded — RIR and RPE are never conflated. */
+export const EFFORT_SCALES = ["rir", "rpe"] as const;
+
+/**
+ * Bounds that match the column precisions in DATA_MODEL.md.
+ *
+ * Without them a load of 100000 reaches `numeric(6,2)` and Postgres raises a
+ * numeric overflow, which surfaces as a 500 — and OFFLINE_SYNC.md §6 maps a 5xx
+ * to "retry forever". A bad number has to be a 4xx the first time it is seen.
+ */
+const MAX_NUMERIC_6_2 = 9999.99;
+const MAX_NUMERIC_5_2 = 999.99;
+const MAX_NUMERIC_8_2 = 999999.99;
+const MAX_NUMERIC_4_1 = 999.9;
+
+/** Guards against one request materializing an unbounded number of rows. */
+export const MAX_EXERCISE_LOGS_PER_SESSION = 40;
+export const MAX_SET_LOGS_PER_EXERCISE = 40;
+
+const uuid = z.uuid();
+const instant = z.iso.datetime({ offset: true });
+const localDate = z.iso.date();
+const noteText = z.string().trim().max(2000);
+const shortNote = z.string().trim().max(500);
+/** Energy, soreness and sleep quality are all recorded on the same 1-5 scale. */
+const fivePointScale = z.int().min(1).max(5);
+
+const nonNegative = (max: number) => z.number().min(0).max(max);
+
+/**
+ * The measurements a set row can carry. Wide and almost entirely optional
+ * because one row has to describe a barbell squat, a plank and a treadmill
+ * interval; which fields a given modality requires is domain validation, not
+ * a property of the wire format (DATA_MODEL.md fixes that division).
+ */
+const setMeasurements = z.object({
+  loadKg: nonNegative(MAX_NUMERIC_6_2).optional(),
+  addedLoadKg: nonNegative(MAX_NUMERIC_6_2).optional(),
+  assistedLoadKg: nonNegative(MAX_NUMERIC_6_2).optional(),
+  bodyweightKg: nonNegative(MAX_NUMERIC_5_2).optional(),
+  reps: z.int().min(0).max(10_000).optional(),
+  durationSeconds: z.int().min(0).max(86_400).optional(),
+  distanceM: nonNegative(MAX_NUMERIC_8_2).optional(),
+  speedKmh: nonNegative(MAX_NUMERIC_5_2).optional(),
+  inclinePct: z.number().min(-MAX_NUMERIC_4_1).max(MAX_NUMERIC_4_1).optional(),
+  rir: z.int().min(0).max(30).optional(),
+  rpe: z.number().min(0).max(10).optional(),
+  effortScale: z.enum(EFFORT_SCALES).optional(),
+  entryUnit: z.enum(ENTRY_UNITS).optional(),
+});
+
+export type SetMeasurements = z.infer<typeof setMeasurements>;
+
+/** A set row as the client materializes it when the workout begins. */
+const plannedSetLog = setMeasurements.extend({
+  id: uuid,
+  setNumber: z.int().min(1).max(100),
+  isWarmup: z.boolean().optional(),
+  side: z.enum(SET_SIDES).optional(),
+  completed: z.boolean().optional(),
+  completedAt: instant.optional(),
+});
+
+const plannedExerciseLog = z.object({
+  id: uuid,
+  /** Null for an exercise added mid-workout that no plan row describes. */
+  plannedExerciseId: uuid.nullish(),
+  exerciseId: uuid,
+  position: z.int().min(0).max(200),
+  notes: noteText.optional(),
+  setLogs: z.array(plannedSetLog).max(MAX_SET_LOGS_PER_EXERCISE),
+});
+
+/**
+ * Starting a workout carries the whole materialized session tree.
+ *
+ * The client mints every id in it (DATA_MODEL.md "Conventions") because a
+ * session begun in airplane mode has to reference ids it already holds — the
+ * server cannot expand a plan and hand ids back to a phone with no network, and
+ * every later operation in the session targets these same ids.
+ */
+const startSessionPayload = z.object({
+  cycleId: uuid.nullish(),
+  /** Null marks an ad-hoc workout that no planned day describes. */
+  workoutDayId: uuid.nullish(),
+  startedAt: instant,
+  timezone: z.string().trim().max(64).optional(),
+  energy: fivePointScale.optional(),
+  soreness: fivePointScale.optional(),
+  notes: noteText.optional(),
+  exerciseLogs: z.array(plannedExerciseLog).max(MAX_EXERCISE_LOGS_PER_SESSION),
+});
+
+const completeSetPayload = setMeasurements.extend({
+  completedAt: instant,
+  isWarmup: z.boolean().optional(),
+  side: z.enum(SET_SIDES).optional(),
+});
+
+/**
+ * An edit changes measurements only — it never un-completes a set, because
+ * removing one is what `remove_set` is for. An edit naming no field at all is
+ * rejected rather than applied as a no-op: the ledger would record a write that
+ * did nothing, and `UPDATE ... SET` with no assignments is not a statement.
+ */
+const editSetPayload = setMeasurements
+  .extend({
+    isWarmup: z.boolean().optional(),
+    side: z.enum(SET_SIDES).optional(),
+    completedAt: instant.optional(),
+  })
+  .refine((payload) => Object.values(payload).some((value) => value !== undefined), {
+    message: "An edit must change at least one field.",
+  });
+
+const addSetPayload = setMeasurements.extend({
+  exerciseLogId: uuid,
+  setNumber: z.int().min(1).max(100),
+  isWarmup: z.boolean().optional(),
+  side: z.enum(SET_SIDES).optional(),
+  completed: z.boolean().optional(),
+  completedAt: instant.optional(),
+});
+
+/** Nothing to say beyond which set: the id is in the envelope. */
+const removeSetPayload = z.object({});
+
+const substituteExercisePayload = z.object({
+  /** What is actually being performed instead. */
+  exerciseId: uuid,
+  reason: shortNote.optional(),
+});
+
+const finishSessionPayload = z.object({
+  completedAt: instant,
+  notes: noteText.optional(),
+  energy: fivePointScale.optional(),
+  soreness: fivePointScale.optional(),
+});
+
+const abandonSessionPayload = z.object({
+  completedAt: instant,
+});
+
+const checkinPayload = z.object({
+  /** The user's local date; one check-in per calendar day. */
+  date: localDate,
+  energy: fivePointScale.optional(),
+  soreness: fivePointScale.optional(),
+  sleepQuality: fivePointScale.optional(),
+  notes: noteText.optional(),
+});
+
+const flagPainPayload = z.object({
+  painFlag: z.boolean(),
+  note: shortNote.optional(),
+});
+
+const envelope = <K extends OperationKind, P extends z.ZodType>(kind: K, payload: P) =>
+  z.object({
+    /** UUIDv7 minted on the device before any network call (§3). */
+    operationId: uuid,
+    kind: z.literal(kind),
+    /** The row the operation targets; see `client_operations.entity_id`. */
+    entityId: uuid,
+    payload,
+  });
+
+export const workoutOperationSchema = z.discriminatedUnion("kind", [
+  envelope("start_session", startSessionPayload),
+  envelope("complete_set", completeSetPayload),
+  envelope("edit_set", editSetPayload),
+  envelope("add_set", addSetPayload),
+  envelope("remove_set", removeSetPayload),
+  envelope("substitute_exercise", substituteExercisePayload),
+  envelope("finish_session", finishSessionPayload),
+  envelope("checkin", checkinPayload),
+  envelope("flag_pain", flagPainPayload),
+  envelope("abandon_session", abandonSessionPayload),
+]);
+
+export type WorkoutOperation = z.infer<typeof workoutOperationSchema>;
+export type StartSessionOperation = Extract<
+  WorkoutOperation,
+  { kind: "start_session" }
+>;
+export type OperationOf<K extends OperationKind> = Extract<
+  WorkoutOperation,
+  { kind: K }
+>;
+
+/**
+ * What a Route Handler answers, and what the ledger stores in `result` so a
+ * replay can answer identically without re-applying anything.
+ */
+export type OperationResult = {
+  kind: OperationKind;
+  entityId: string;
+  /** Server wall-clock, distinct from the client's own timestamps (§11). */
+  appliedAt: string;
+  detail: Record<string, unknown>;
+};
