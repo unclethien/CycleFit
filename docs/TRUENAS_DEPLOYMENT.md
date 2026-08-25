@@ -91,6 +91,10 @@ All values are placeholders. Never commit a real `.env`.
 | `AI_GATEWAY_API_KEY` | OmniRouter API key. | `CHANGE_ME` |
 | `AI_PLANNER_MODEL` / `AI_VIDEO_MODEL` / `AI_FAST_MODEL` / `AI_EMBEDDING_MODEL` | Logical model-role names resolved by OmniRouter, never a hardcoded provider model string (spec §5). | provider-specific |
 | `ENABLE_AI` | `false` routes AiGateway to the Fake implementation and hides AI UI (ARCHITECTURE.md Env & config). | `true` / `false` |
+| `ENABLE_EMBEDDINGS` | `false` hides semantic exercise search. Independent of `ENABLE_AI` — embeddings are a separate boundary (docs/DECISIONS/0007). | `true` / `false` |
+| `AI_EMBEDDING_BASE_URL` | OpenAI-compatible `/v1` embeddings endpoint. Required when `ENABLE_EMBEDDINGS=true`. Ollama exposes one; it need not be OmniRouter. | `http://10.0.0.5:11434/v1` |
+| `AI_EMBEDDING_FALLBACK_BASE_URL` | Optional second endpoint, tried only when the primary is unreachable. | `https://ollama.example.com/v1` |
+| `AI_EMBEDDING_API_KEY` | Optional. A self-hosted endpoint on a trusted network may need no key. | `CHANGE_ME` |
 | `DEFAULT_TIMEZONE` | Default user timezone (spec §7). | `America/Chicago` |
 | `MEDIA_STORAGE_PATH` | In-container path media is written to (fixed app-side path, not a host path). | `/app/data/media` |
 | `CYCLEFIT_DATA_PATH` | Host bind-mount path for Postgres data (compose-file variable, used only by `docker-compose.yml` volume interpolation). | `/mnt/<pool>/apps/cyclefit/postgres` |

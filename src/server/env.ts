@@ -85,6 +85,24 @@ const envSchema = z
     AI_FAST_MODEL: z.string().trim().min(1).optional(),
     AI_EMBEDDING_MODEL: z.string().trim().min(1).optional(),
 
+    /**
+     * Embeddings are a SEPARATE boundary from the OmniRouter one above, and a
+     * separate switch, because they are a different workload: local, high
+     * volume, no reasoning, and needed in Phase 2 while the planner/video/fast
+     * roles wait for Phase 5. See docs/DECISIONS/0007.
+     *
+     * ENABLE_AI stays false while this is true — `getAiGateway()` still binds
+     * FakeGateway for everything else.
+     */
+    ENABLE_EMBEDDINGS: booleanish.default(false),
+    AI_EMBEDDING_BASE_URL: httpUrl("AI_EMBEDDING_BASE_URL").optional(),
+    /** Tried only when the primary is unreachable. */
+    AI_EMBEDDING_FALLBACK_BASE_URL: httpUrl(
+      "AI_EMBEDDING_FALLBACK_BASE_URL",
+    ).optional(),
+    /** Optional: a self-hosted endpoint on a trusted network may need no key. */
+    AI_EMBEDDING_API_KEY: z.string().trim().min(1).optional(),
+
     DEFAULT_TIMEZONE: nonEmpty("DEFAULT_TIMEZONE").default("America/Chicago"),
 
     /** In-container path media is written to — an app path, not a host path. */
@@ -94,6 +112,20 @@ const envSchema = z
     GIT_SHA: z.string().trim().min(1).default("dev"),
   })
   .superRefine((env, ctx) => {
+    if (env.ENABLE_EMBEDDINGS) {
+      // Semantic search is the only feature behind this flag, and it cannot
+      // work without somewhere to send text and a model name to ask for.
+      for (const key of ["AI_EMBEDDING_BASE_URL", "AI_EMBEDDING_MODEL"] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `${key} is required when ENABLE_EMBEDDINGS=true`,
+          });
+        }
+      }
+    }
+
     if (!env.ENABLE_AI) return;
 
     // With AI on, a missing endpoint is a boot-time misconfiguration rather
