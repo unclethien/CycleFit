@@ -42,6 +42,21 @@ db.version(1).stores({
 });
 ```
 
+**One database per user, named `cyclefit-offline-<userId>`.** IndexedDB is scoped
+to the origin, not to whoever is signed in, and the operation endpoint takes the
+user from the session cookie rather than from the operation body (§7). A single
+shared store therefore lets one person's queued work be delivered under the next
+person's session on the same browser — their check-in and bodyweight filed
+against someone else. Naming the database after the user makes that impossible to
+express rather than merely guarded against, and it leaves the departing user's
+unsynced operations intact for when they sign back in.
+
+Sign-out stops the drain and forgets the connection; it does not close it and it
+does not delete the queue. Closing a database while a drain is still unwinding
+against it surfaces as an unhandled rejection rather than the storage failure the
+engine knows how to handle, and stopping the engine is what actually ends the old
+queue's work.
+
 **Implemented as `queueGroup`, not `sessionId`.** `checkin` belongs to no workout
 session, and IndexedDB does not index `undefined` — a check-in keyed on a session
 would be invisible to the drain's `where(...)` and would never be sent at all.

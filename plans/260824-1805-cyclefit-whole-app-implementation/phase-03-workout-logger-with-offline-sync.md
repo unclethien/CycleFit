@@ -211,6 +211,85 @@ is authoritative once synced. Mutation contract:
 
 ## Revision Log
 
+### 2026-08-25 — onboarding, the manual cycle builder and the check-in (slice C1)
+
+Step 4 is complete apart from 4b, which was split out. The AI first cycle keeps
+its own timebox and its own documented fallback; onboarding plus the builder is a
+coherent AI-free deliverable that unblocks the logger slice, and it settles the
+two contracts 4b needs — the planner's input is the onboarding answers, and the
+review screen's edit surface is the manual builder.
+
+**Shipped.** Onboarding (`/onboarding`) writing `user_profiles`, `user_equipment`
+and `movement_restrictions` in one transaction, with a crude restrictions form so
+the table is populate-able before the safety gates. The manual fourteen-day cycle
+builder/editor (`/plan`, `/plan/new`, `/plan/[cycleId]`) with rest days, groups
+(normal/superset/circuit), planned exercises carrying targets and
+`progression_strategy`, and a transactional activation. The daily check-in on
+`/today` with an optional bodyweight, and it is the first surface that writes
+through the Dexie queue rather than posting directly. Migration
+`0005_profile_onboarded_at`.
+
+**Verified.** `pnpm verify` exit 0. Unit + component 347 (from 269). Integration
+289 (from 243). e2e 27 (from 26). Reference catalog unchanged at 3,240 exercises
+/ 3,240 embeddings.
+
+Forty-seven mutation proofs, each confirmed applied by a fixed-string grep count
+before its result was believed, then reverted. Forty died on the first pass.
+Seven survived: five were tests that could not tell right from wrong and are
+fixed, two were comments claiming a protection the code did not provide and the
+comments are corrected. One further substitution was refused outright by the
+harness because its anchor was not unique — the guard working rather than a false
+"survived".
+
+**The AI gateway was probed live**, which the phase file asked for before
+building 4b around it. It answers: HTTP 200, 1,638 models, `x-omniroute-version
+3.8.49`. Four findings 4b needs. `response_format: {type: "json_schema", strict:
+true}` is genuinely enforced — a schema was honoured against a prompt explicitly
+demanding plain prose. `stream: false` must be sent explicitly or the response is
+SSE, not a JSON body. Provider, resolved model, cost and latency arrive as
+`x-omniroute-*` response headers, not in the body, which is where `ai_runs` will
+have to read them; `usage.total_tokens` does not equal the sum of its parts, so
+it must be persisted rather than derived. `auto/*` aliases route
+non-deterministically, so `AI_PLANNER_MODEL` — currently unset — should be pinned
+to a concrete model or `ai_runs` comparisons mean nothing.
+
+**One contract conflict for 4b to settle.** The existing `PlanDraftPayload`
+in `src/server/ai/gateway/types.ts` uses `dayIndex` 1-14; `AI_SAFETY.md` gate 1
+and the `workout_days` table both use `day_offset` 0-13. C1 uses 0-13 throughout.
+
+**Decisions worth not relitigating.**
+
+| Decision                                                                        | Rationale                                                                                                                                                                                                                          | Alternative rejected                                          |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `user_profiles.onboarded_at` is an explicit stamp                               | Deriving "has onboarded" from whether the answers happen to be populated pushes a long-standing user back through onboarding the first time they clear a goal in settings. It also records _when_, which the dogfood window wants. | Deriving it from `primary_goal` and `available_days`          |
+| The offline queue is one Dexie database per user                                | IndexedDB is per origin and the server takes the user from the session cookie, so a shared store delivers one person's queued check-in under the next person's session on a shared browser.                                        | One store, guarded by a user stamp on each row                |
+| Sign-out stops the drain but neither closes the connection nor clears the queue | Closing mid-drain is an unhandled rejection rather than a handled storage failure; deleting the queue destroys unsynced work, which is the one thing the offline design exists to prevent.                                         | Clearing the queue on sign-out                                |
+| Equipment is replaced as a set, restrictions are deactivated                    | Every catalog row is a checkbox, so an unchecked box is a positive statement. `movement_restrictions.active` exists precisely so a resolved restriction survives as the reason it once existed.                                    | Merging equipment; deleting restrictions                      |
+| A save replaces the whole plan rather than diffing it                           | The editor submits the entire tree, so an incremental update would infer deletions from absence — and getting that wrong drops a day's work silently instead of failing.                                                           | A diff against what is stored                                 |
+| Only a draft is editable, and activation decides that in the statement          | An active cycle has sessions logged against its `planned_exercises` rows. A pre-read cannot enforce it: two activations of one draft both see `draft` under READ COMMITTED.                                                        | A pre-read, which is the TOCTOU shape already fixed once here |
+| Position and group position come from array order, not the wire                 | They are properties of where a thing sits in the tree; a client-sent position could disagree with the order that same client displayed.                                                                                            | Carrying position in the payload                              |
+| Bodyweight rides on the `checkin` operation                                     | It is measured by the same form at the same moment, and a separate operation could be accepted while the check-in beside it was parked. Absent means "not measured", so it never erases the day's reading.                         | Its own operation kind                                        |
+| The exercise picker searches names, not vectors                                 | Semantic search sits behind `ENABLE_EMBEDDINGS`, which is false by default and pinned false for e2e, so the vector endpoint answers 503 on the ordinary path. A builder wants the row it named, not neighbours.                    | `/api/exercises/search`                                       |
+| Activation is not optimistic                                                    | FRONTEND_DATA_ARCHITECTURE §4: transactional and one-shot. A false "active" that rolled back would have the user believe a cycle is live when it is not.                                                                           | Optimistic activation                                         |
+| `/today` renders a screen with nothing to click while redirecting               | The route is `force-static`, so the check cannot be a Server Component redirect and always runs after hydration — leaving the nav up means a tap lands on a link detached before the click resolves.                               | Redirecting with the ordinary screen still on show            |
+| The bottom navigation is deferred to the logger slice                           | Three of its four destinations do not exist yet. Flagged rather than silently dropped.                                                                                                                                             | Building it now around one real route                         |
+
+**Review gate.** A `tester` audit and a `code-reviewer` pass both ran, told to
+work directly rather than fan out; the working tree came back byte-identical.
+The code-reviewer raised one High and three Medium findings. The High was real
+and is fixed: sign-out left the sync engine and its queue behind for the next
+user on a shared browser to drain, a data-misattribution path this slice created
+by being the first thing ever to enqueue. Two Mediums were real and are fixed —
+a concurrent activation race, and three onboarding enum tuples that a doc comment
+claimed were pinned against the Postgres enums when no test pinned them. The
+third Medium was this documentation, not yet written at the time it looked.
+The tester's High was a defence-in-depth test gap rather than a live hole: the
+plan-replacing update was already gated by an owner-scoped `SELECT ... FOR
+UPDATE`, but no test would have caught the write being broadened, so the scope is
+now repeated in the statement and a two-user test covers it. Its claim that
+`cycleEndDate` had no month- or year-boundary coverage was refuted — those tests
+exist, including a leap day.
+
 ### 2026-08-25 — backend slice delivered (schema, op ledger, appliers, snapshot)
 
 Steps 1 and 2 are complete, plus the previous-performance service and the
