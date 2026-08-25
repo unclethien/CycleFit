@@ -175,25 +175,45 @@ export class SyncEngine {
    * behind; relying on any single one is what strands a queue.
    */
   start(): () => void {
-    void this.refreshState();
+    this.inBackground(this.refreshState());
 
     if (typeof window === "undefined") return () => {};
 
-    const onOnline = () => void this.triggerDrain();
+    const onOnline = () => this.inBackground(this.triggerDrain());
     const onVisibility = () => {
-      if (!document.hidden) void this.triggerDrain();
+      if (!document.hidden) this.inBackground(this.triggerDrain());
     };
 
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisibility);
 
-    void this.triggerDrain();
+    this.inBackground(this.triggerDrain());
 
     return () => {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisibility);
       this.stop();
     };
+  }
+
+  /**
+   * Starts an attempt nobody is waiting on, without letting it become an
+   * unhandled rejection.
+   *
+   * Every caller here is a place where the result genuinely does not matter to
+   * anyone: an event listener, a scheduled retry, the drain that follows a
+   * discard. The attempt can still fail for reasons that have nothing to do with
+   * the server — a storage quota, a database closed underneath it — and a bare
+   * `void` on a rejecting promise takes that to the top level, where it can trip
+   * a global error handler over something the next trigger simply retries.
+   *
+   * A caller that awaits `drain()` still sees the rejection. This only covers the
+   * callers that cannot.
+   */
+  private inBackground(attempt: Promise<unknown>): void {
+    void attempt.catch((error: unknown) => {
+      console.warn("A background sync attempt failed; it will be retried.", error);
+    });
   }
 
   /**
@@ -267,7 +287,7 @@ export class SyncEngine {
       this.failures.delete(discarded.queueGroup);
       await this.notify();
       // The operations behind it were blocked by it, not by anything of their own.
-      void this.drain();
+      this.inBackground(this.drain());
     }
     return discarded;
   }
@@ -278,7 +298,7 @@ export class SyncEngine {
     if (discarded.length > 0) {
       this.failures.delete(queueGroup);
       await this.notify();
-      void this.drain();
+      this.inBackground(this.drain());
     }
     return discarded;
   }
@@ -477,6 +497,13 @@ export class SyncEngine {
         await markFailed(this.db, op.seq, { error: message, now });
         return "failed";
       }
+
+      // Something answered with a status no branch above claims — a 3xx from a
+      // proxy, say. Retryable, because a status this code does not understand is
+      // not evidence that the write can never succeed. Not `networkFailed`,
+      // because the request plainly arrived somewhere.
+      await markRetryable(this.db, op.seq, { error: message, now });
+      return "retry";
     }
 
     // No status at all: the request never reached a server. That, and only that,
@@ -538,7 +565,7 @@ export class SyncEngine {
       this.timer = null;
       // Deliberately `drain`, not `triggerDrain`: the ladder has to keep
       // climbing, or every retry would reset it back to one second.
-      void this.drain();
+      this.inBackground(this.drain());
     }, delayMs);
   }
 

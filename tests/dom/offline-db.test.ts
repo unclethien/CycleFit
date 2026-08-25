@@ -152,6 +152,18 @@ describe("survival", () => {
     expect(rows[0]?.seq).toBe(queued.seq);
   });
 
+  it("keeps the cached snapshot across a new connection to the same database", async () => {
+    const { db, name } = freshDb();
+    const payload = snapshotPayload();
+    await writeSnapshot(db, payload);
+    db.close();
+
+    // The whole point of the cache: force-quit, airplane mode, cold open. If it
+    // did not survive this, an offline cold start would have nothing to render
+    // and the phase's headline requirement would be unmet.
+    expect(await readSnapshot(reopen(name))).toEqual(payload);
+  });
+
   it("carries existing operations through an upgrade to a later schema", async () => {
     const { db, name } = freshDb();
     const queued = await enqueueOperation(db, {

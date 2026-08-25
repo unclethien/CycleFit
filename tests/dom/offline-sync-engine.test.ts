@@ -411,6 +411,23 @@ describe("a failure worth retrying", () => {
     expect((await engineFor(db, remote).drain()).retryGroups).toEqual(["session-a"]);
   });
 
+  it("retries a status no branch claims without calling the phone offline", async () => {
+    const db = freshDb();
+    const remote = server();
+    // A 3xx from something in front of the app. No applier produces one, so this
+    // is unreachable today — but a status this code does not understand is not
+    // evidence the write can never succeed, and the request plainly arrived.
+    remote.willAnswer(new HttpError(302, "Found."));
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    const outcome = await engine.drain();
+
+    expect(outcome.retryGroups).toEqual(["session-a"]);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(engine.getState().reachable).toBe(true);
+  });
+
   it("reports offline when the request never reached a server", async () => {
     const db = freshDb();
     const remote = server();
@@ -814,6 +831,35 @@ describe("published state", () => {
       status: "offline",
       pendingCount: 1,
     });
+  });
+
+  it("surfaces a storage failure to a caller that awaits, and swallows it for one that cannot", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    // The store itself fails — a quota, a database closed underneath the drain.
+    // Nothing to do with the server, and not something a status branch covers.
+    const broken = vi
+      .spyOn(db.pendingOps, "get")
+      .mockRejectedValue(new Error("QuotaExceededError"));
+
+    await expect(engine.drain()).rejects.toThrow("QuotaExceededError");
+
+    // A listener or a scheduled retry has nobody to hand the rejection to, so it
+    // must not become an unhandled rejection at the top level.
+    const stop = engine.start();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    stop();
+
+    broken.mockRestore();
+    warn.mockRestore();
+
+    // And the engine is not wedged: the in-flight handle was released, so a
+    // later attempt against a working store still drains.
+    expect((await engine.drain()).sent).toBe(1);
   });
 
   it("stops notifying an unsubscribed listener", async () => {
