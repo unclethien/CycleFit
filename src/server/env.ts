@@ -64,6 +64,30 @@ const envSchema = z
     /** Exact origin passkey ceremonies must match: scheme + host (+ port). */
     PASSKEY_ORIGIN: httpUrl("PASSKEY_ORIGIN"),
 
+    /**
+     * How many reverse proxies in front of the app append to
+     * `X-Forwarded-For`. Drives which hop the rate limiter trusts as the
+     * client address.
+     *
+     * An appending proxy (nginx `proxy_add_x_forwarded_for`, the default in
+     * Nginx Proxy Manager, Traefik and Caddy) puts the address it saw at the
+     * END of the header, after anything the caller sent. So with one proxy the
+     * last hop is the real client and everything before it is caller-supplied;
+     * with two, the real client is second from the end. Counting from the
+     * right is what makes the value unspoofable — a caller can prepend hops
+     * but cannot append them.
+     *
+     * `0` means nothing trusted is in front: the header is ignored entirely
+     * and direct callers share one bucket, which is the safe reading when the
+     * app is exposed without a proxy.
+     */
+    TRUSTED_PROXY_HOPS: z.coerce
+      .number()
+      .int("TRUSTED_PROXY_HOPS must be a whole number")
+      .min(0, "TRUSTED_PROXY_HOPS cannot be negative")
+      .max(10, "TRUSTED_PROXY_HOPS above 10 is a configuration mistake")
+      .default(1),
+
     DATABASE_URL: nonEmpty("DATABASE_URL").pipe(
       z
         .string()

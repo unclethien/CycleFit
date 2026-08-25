@@ -2,6 +2,8 @@ import "server-only";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 
+import { env } from "@/server/env";
+
 import {
   checkRateLimit,
   clientKey,
@@ -66,7 +68,10 @@ export function enforceRateLimit(
   scope: string,
   rule: RateLimitRule,
 ): NextResponse | null {
-  const result = checkRateLimit(clientKey(request, scope), rule);
+  const result = checkRateLimit(
+    clientKey(request, scope, env.TRUSTED_PROXY_HOPS),
+    rule,
+  );
   if (result.ok) return null;
 
   return apiError("rate_limited", "Too many requests. Try again shortly.", {

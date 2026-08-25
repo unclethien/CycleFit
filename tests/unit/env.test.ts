@@ -148,4 +148,39 @@ describe("env validation", () => {
     const { isSecureOrigin } = await import("@/server/env");
     expect(isSecureOrigin).toBe(false);
   });
+
+  /**
+   * The hop count decides which `X-Forwarded-For` entry the rate limiter
+   * trusts, so a wrong value is not a misconfiguration that shows up as an
+   * error — it is a limiter that silently stops limiting.
+   */
+  it("defaults the trusted proxy hop count to the documented topology", async () => {
+    setEnv({ ...VALID_ENV });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.TRUSTED_PROXY_HOPS).toBe(1);
+  });
+
+  it("coerces the hop count from its string form and allows opting out", async () => {
+    setEnv({ ...VALID_ENV, TRUSTED_PROXY_HOPS: "0" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.TRUSTED_PROXY_HOPS).toBe(0);
+  });
+
+  it("refuses a hop count that cannot mean anything", async () => {
+    setEnv({ ...VALID_ENV, TRUSTED_PROXY_HOPS: "-1" });
+
+    await expect(import("@/server/env")).rejects.toThrow();
+  });
+
+  it("refuses a non-numeric hop count rather than falling back to a default", async () => {
+    // Coercion turns "many" into NaN; without the int check that would sail
+    // through and produce an undefined array index at request time.
+    setEnv({ ...VALID_ENV, TRUSTED_PROXY_HOPS: "many" });
+
+    await expect(import("@/server/env")).rejects.toThrow();
+  });
 });
