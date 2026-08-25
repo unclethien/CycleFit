@@ -55,7 +55,7 @@ valid Relying Party ID.
 | `pnpm build` | `next build` then `serwist build` — the service worker is a separate step. |
 | `pnpm start:standalone` | Runs the production standalone server locally, as the container does. |
 | `pnpm verify` | Lint, typecheck, unit tests, build. The gate. |
-| `pnpm test` | Unit tests (pure, no database). |
+| `pnpm test` | Unit and component tests (pure, no database). |
 | `pnpm test:integration` | Integration tests. Needs a real Postgres — see below. |
 | `pnpm test:e2e` | Playwright journeys against a production build. |
 | `pnpm db:generate` | Generate a migration from schema changes. Never `drizzle-kit push`. |
@@ -123,7 +123,7 @@ src/
   lib/            query client + key factories, offline (Phase 3)
 drizzle/          generated SQL migrations
 docs/             authority documents
-e2e/  tests/      Playwright journeys; unit + integration tests
+e2e/  tests/      Playwright journeys; unit, component (jsdom) + integration tests
 scripts/          migrate, seed, backup, restore, icons
 ```
 
