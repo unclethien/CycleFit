@@ -7,7 +7,9 @@ import { useEffect } from "react";
 
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
+import { CheckinForm } from "@/features/today/checkin-form";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
+import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -22,6 +24,18 @@ import type { SessionUser } from "@/server/auth/session";
  * Phase 1 only proves the shell renders and the session resolves. There is no
  * workout to show yet.
  */
+/**
+ * Today in the user's own zone. A UTC read is yesterday for anyone training in
+ * the evening west of Greenwich, and `daily_checkins` is keyed on the calendar
+ * date rather than an instant.
+ */
+function todayLocalDate(): string {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 export function TodayScreen() {
   const router = useRouter();
 
@@ -48,7 +62,10 @@ export function TodayScreen() {
    */
   const onboarding = useQuery({
     queryKey: onboardingKeys.status(),
-    queryFn: () => fetchJson<{ onboarded: boolean }>("/api/onboarding/status"),
+    queryFn: () =>
+      fetchJson<{ onboarded: boolean; unitSystem: "imperial" | "metric" }>(
+        "/api/onboarding/status",
+      ),
     enabled: signedIn,
     retry: false,
   });
@@ -108,6 +125,15 @@ export function TodayScreen() {
       ) : null}
 
       <InstallGuidance />
+
+      {onboarding.data?.onboarded ? (
+        <SyncEngineProvider>
+          <CheckinForm
+            date={todayLocalDate()}
+            unitSystem={onboarding.data.unitSystem}
+          />
+        </SyncEngineProvider>
+      ) : null}
 
       <section
         className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-6"

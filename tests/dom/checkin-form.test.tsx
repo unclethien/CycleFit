@@ -1,0 +1,160 @@
+import "fake-indexeddb/auto";
+
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CheckinForm } from "@/features/today/checkin-form";
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { getOfflineDb } from "@/lib/offline/db";
+import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
+
+/**
+ * The first surface that writes through the offline queue.
+ *
+ * The property being proved is OFFLINE_SYNC.md §4's ordering: the check-in
+ * reaches Dexie BEFORE any network call, and nothing about the network can
+ * affect whether that local write lands. Which is why the fetch stub here
+ * rejects — a check-in typed in a gym basement has to be durable anyway.
+ */
+
+const DATE = "2026-09-07";
+
+async function queuedOps() {
+  return listGroupOps(getOfflineDb(), CHECKIN_QUEUE_GROUP);
+}
+
+async function clearQueue(): Promise<void> {
+  await getOfflineDb().pendingOps.clear();
+}
+
+beforeEach(async () => {
+  await clearQueue();
+  // Offline for every test unless a case says otherwise: the write must not
+  // depend on the request succeeding.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+  );
+});
+
+afterEach(async () => {
+  resetSyncEngine();
+  vi.unstubAllGlobals();
+  await clearQueue();
+});
+
+describe("daily check-in", () => {
+  it("writes to the queue with nothing on the network", async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "4");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
+
+    const [op] = await queuedOps();
+    expect(op?.kind).toBe("checkin");
+    // The group key is never the entity id: a check-in belongs to no session,
+    // and IndexedDB does not index an absent key — a row keyed that way would
+    // be invisible to the drain and never send.
+    expect(op?.queueGroup).toBe(CHECKIN_QUEUE_GROUP);
+    expect(op?.payload).toMatchObject({ date: DATE, energy: 4 });
+
+    // Still there after the drain has had its attempt and the network refused
+    // it. Status is deliberately not asserted — it moves as the drain works —
+    // but the row surviving a failed send is the whole durability claim.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await queuedOps()).toHaveLength(1);
+  });
+
+  it("omits a question the user did not answer", async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "3");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
+
+    const [op] = await queuedOps();
+    // A check-in replaces the whole row, so a zero here would record "not sore
+    // at all" for someone who skipped the question.
+    expect(op?.payload).toEqual({ date: DATE, energy: 3 });
+  });
+
+  it("queues bodyweight in kilograms whatever the user typed", async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm date={DATE} unitSystem="imperial" />);
+
+    await user.type(screen.getByTestId("checkin-bodyweight"), "185");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
+
+    const [op] = await queuedOps();
+    expect((op?.payload as { bodyweightKg: number }).bodyweightKg).toBeCloseTo(
+      83.91,
+      2,
+    );
+  });
+
+  it("defaults the unit to what the profile says", () => {
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+
+    expect(screen.getByTestId<HTMLSelectElement>("checkin-bodyweight-unit").value).toBe(
+      "kg",
+    );
+  });
+
+  it("refuses a weight the column could not hold, and queues nothing", async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+
+    await user.type(screen.getByTestId("checkin-bodyweight"), "1500");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    expect(await screen.findByTestId("checkin-bodyweight-error")).toBeDefined();
+    // Left to reach Postgres it would be a numeric overflow, which the drain
+    // maps to a 5xx and retries forever on a value never going to be accepted.
+    expect(await queuedOps()).toHaveLength(0);
+  });
+
+  it("reports the queue's own status rather than claiming it saved", async () => {
+    const user = userEvent.setup();
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+
+    // Before submitting there is nothing to report.
+    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "2");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    // PRODUCT_SPEC §14 forbids claiming "Saved" for data that only exists on
+    // the phone, so anything but that wording is the point here.
+    await waitFor(() =>
+      expect(screen.getByTestId("checkin-sync-status").textContent).not.toBe(""),
+    );
+    expect(screen.getByTestId("checkin-sync-status").textContent).not.toBe("Saved");
+  });
+
+  it("surfaces a storage failure instead of pretending the check-in landed", async () => {
+    const user = userEvent.setup();
+    const db = getOfflineDb();
+    const add = vi
+      .spyOn(db.pendingOps, "add")
+      .mockRejectedValue(new Error("QuotaExceededError"));
+
+    render(<CheckinForm date={DATE} unitSystem="metric" />);
+    await user.selectOptions(screen.getByTestId("checkin-energy"), "5");
+    await user.click(screen.getByTestId("save-checkin"));
+
+    expect(await screen.findByTestId("checkin-error")).toBeDefined();
+    // The button must not flip to "Update check-in" for something that was
+    // never recorded anywhere.
+    expect(screen.getByTestId("save-checkin").textContent).toBe("Save check-in");
+
+    add.mockRestore();
+  });
+});

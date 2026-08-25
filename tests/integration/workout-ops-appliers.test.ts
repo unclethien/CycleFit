@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import {
+  bodyweightEntries,
   dailyCheckins,
   exerciseLogs,
   setLogs,
@@ -660,6 +661,106 @@ describe("checkin", () => {
         .from(dailyCheckins)
         .where(eq(dailyCheckins.userId, userId)),
     ).toHaveLength(2);
+  });
+
+  it("records an optional bodyweight alongside the check-in", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 3, bodyweightKg: 82.55 },
+    });
+
+    const weights = await db
+      .select({
+        measuredOn: bodyweightEntries.measuredOn,
+        weightKg: bodyweightEntries.weightKg,
+      })
+      .from(bodyweightEntries)
+      .where(eq(bodyweightEntries.userId, userId));
+
+    expect(weights).toHaveLength(1);
+    expect(weights[0]?.measuredOn).toBe("2026-08-25");
+    // Written as a string so the numeric column keeps every digit — a JS number
+    // round-trips through a float and 82.55 is not exactly representable.
+    expect(weights[0]?.weightKg).toBe("82.55");
+  });
+
+  it("writes no weight row when none was measured", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 3 },
+    });
+
+    // Absent means "not measured", not "measured as nothing".
+    expect(
+      await db
+        .select()
+        .from(bodyweightEntries)
+        .where(eq(bodyweightEntries.userId, userId)),
+    ).toEqual([]);
+  });
+
+  it("replaces the day's weight rather than appending a second reading", async () => {
+    for (const bodyweightKg of [82.5, 83.1]) {
+      await apply({
+        operationId: uuidv7(),
+        kind: "checkin",
+        entityId: uuidv7(),
+        payload: { date: "2026-08-25", bodyweightKg },
+      });
+    }
+
+    const weights = await db
+      .select({ weightKg: bodyweightEntries.weightKg })
+      .from(bodyweightEntries)
+      .where(eq(bodyweightEntries.userId, userId));
+
+    expect(weights).toHaveLength(1);
+    expect(weights[0]?.weightKg).toBe("83.10");
+  });
+
+  it("leaves an existing weight alone when a later check-in omits one", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", bodyweightKg: 82.5 },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 4 },
+    });
+
+    // The check-in replaces its own row wholesale, but an omitted weight is a
+    // question not answered — it must not erase the morning's reading.
+    const weights = await db
+      .select({ weightKg: bodyweightEntries.weightKg })
+      .from(bodyweightEntries)
+      .where(eq(bodyweightEntries.userId, userId));
+
+    expect(weights).toHaveLength(1);
+    expect(weights[0]?.weightKg).toBe("82.50");
+  });
+
+  it("keeps one user's weight out of another's day", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", bodyweightKg: 82.5 },
+    });
+
+    expect(
+      await db
+        .select()
+        .from(bodyweightEntries)
+        .where(eq(bodyweightEntries.userId, otherUserId)),
+    ).toEqual([]);
   });
 });
 

@@ -1,0 +1,84 @@
+import { z } from "zod";
+
+/**
+ * The daily check-in form's contract.
+ *
+ * Separate from `checkinPayload` in `operations.ts` even though the fields
+ * overlap, because the two describe different things: that one is the wire
+ * shape the server re-validates, and this is what a person types. The form
+ * carries a unit choice and lets every field be blank; the operation carries
+ * kilograms and omits what was not answered. `toCheckinPayload` is the one
+ * place the first becomes the second.
+ *
+ * Browser-bundled, so no `server-only` and no Drizzle import.
+ */
+
+export const MAX_CHECKIN_NOTE_LENGTH = 500;
+
+/** Bounds matching `numeric(5,2)`, in the unit the user is typing. */
+const MAX_BODYWEIGHT_KG = 999.99;
+const MAX_BODYWEIGHT_LB = 2204.62;
+
+export const LB_PER_KG = 2.2046226218;
+
+/** An unanswered five-point question is null, never zero. */
+const optionalScale = z.union([z.int().min(1).max(5), z.null()]).default(null);
+
+export const checkinFormSchema = z.object({
+  energy: optionalScale,
+  soreness: optionalScale,
+  sleepQuality: optionalScale,
+  bodyweight: z.union([z.number().positive(), z.null()]).default(null),
+  bodyweightUnit: z.enum(["kg", "lb"]).default("kg"),
+  notes: z.string().trim().max(MAX_CHECKIN_NOTE_LENGTH).default(""),
+});
+
+export type CheckinFormInput = z.input<typeof checkinFormSchema>;
+export type CheckinForm = z.infer<typeof checkinFormSchema>;
+
+/**
+ * Kilograms, rounded to the two decimals the column stores.
+ *
+ * Rounded here rather than at the boundary so what the queue holds is what the
+ * server will persist — otherwise the value shown back to the user offline and
+ * the value read from the database afterwards could differ in the last digit.
+ */
+export function toKilograms(value: number, unit: "kg" | "lb"): number {
+  const kg = unit === "kg" ? value : value / LB_PER_KG;
+  return Math.round(kg * 100) / 100;
+}
+
+/** Whether a typed weight is inside what the column can hold, in its own unit. */
+export function isBodyweightInRange(value: number, unit: "kg" | "lb"): boolean {
+  return value > 0 && value <= (unit === "kg" ? MAX_BODYWEIGHT_KG : MAX_BODYWEIGHT_LB);
+}
+
+/**
+ * The form's answers as a `checkin` operation payload.
+ *
+ * A check-in REPLACES rather than merges (the applier upserts the whole row), so
+ * an unanswered question has to be absent here — sending zero would record "not
+ * sore at all" for someone who simply did not answer.
+ */
+export function toCheckinPayload(
+  form: CheckinForm,
+  date: string,
+): {
+  date: string;
+  energy?: number;
+  soreness?: number;
+  sleepQuality?: number;
+  bodyweightKg?: number;
+  notes?: string;
+} {
+  return {
+    date,
+    ...(form.energy === null ? {} : { energy: form.energy }),
+    ...(form.soreness === null ? {} : { soreness: form.soreness }),
+    ...(form.sleepQuality === null ? {} : { sleepQuality: form.sleepQuality }),
+    ...(form.bodyweight === null
+      ? {}
+      : { bodyweightKg: toKilograms(form.bodyweight, form.bodyweightUnit) }),
+    ...(form.notes === "" ? {} : { notes: form.notes }),
+  };
+}
