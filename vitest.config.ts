@@ -2,11 +2,14 @@ import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
 /**
- * Two projects, run by separate scripts (ARCHITECTURE.md "Testing strategy").
+ * Three projects (ARCHITECTURE.md "Testing strategy").
  *
- * `unit` is pure and hermetic — it is what `pnpm verify` runs, so the gate
- * never depends on a database being up. `integration` needs a real Postgres
- * (docker-compose.dev.yml) and runs on demand.
+ * `unit` and `dom` are pure and hermetic — together they are what `pnpm verify`
+ * runs, so the gate never depends on a database being up. They are separate
+ * projects only because they need different environments: `unit` is `node`, and
+ * loading jsdom for every pure test would slow the gate for no benefit.
+ * `integration` needs a real Postgres (docker-compose.dev.yml) and runs on
+ * demand.
  */
 const sharedResolve = {
   alias: {
@@ -18,7 +21,9 @@ const sharedResolve = {
      * out restores the ability to unit-test server code; the real protection
      * still applies where it matters, in `next build`.
      */
-    "server-only": fileURLToPath(new URL("./tests/stubs/server-only.ts", import.meta.url)),
+    "server-only": fileURLToPath(
+      new URL("./tests/stubs/server-only.ts", import.meta.url),
+    ),
   },
 };
 
@@ -32,6 +37,22 @@ export default defineConfig({
           name: "unit",
           environment: "node",
           include: ["tests/unit/**/*.test.ts"],
+        },
+      },
+      {
+        resolve: sharedResolve,
+        test: {
+          name: "dom",
+          /**
+           * Component tests for the pieces whose whole job is wiring — the
+           * library table has to turn its own state into request params, and
+           * FRONTEND_DATA_ARCHITECTURE.md §8 asks for a guard that a mocked
+           * Route Handler receives them. A test of the mapping function alone
+           * would stay green if the component stopped calling it.
+           */
+          environment: "jsdom",
+          include: ["tests/dom/**/*.test.tsx"],
+          setupFiles: ["tests/dom/setup.ts"],
         },
       },
       {

@@ -136,4 +136,7 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
 - e2e/: Playwright, journey list = PRODUCT_SPEC.md §27; offline via
   context.setOffline (incl. cold-start scenario).
 - AI: FakeGateway everywhere; CI never calls OmniRouter.
-`pnpm verify` = lint + typecheck + unit + build.
+`pnpm verify` = lint + typecheck + unit + component + build. The unit and
+component suites are separate Vitest projects only because they need different
+environments (node vs jsdom); both are hermetic, so the gate never needs a
+database.
