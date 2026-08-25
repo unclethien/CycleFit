@@ -3,10 +3,11 @@
 Date: 2026-08-25 · Source: code review run during Phase 2 Slice A
 Decision: user chose to log these and decide later, keeping Slice A's scope clean.
 
-All six were **verified against source in this session**, not taken on trust —
+All eight were **verified in this session**, not taken on trust —
 the same review also produced one "blocker" that turned out to be an artifact of
 a sub-agent's own uncommitted edit, so every claim below was re-checked by hand.
-None is in Slice A's code; all are in Phase 1 code already committed.
+None is in Slice A's code. Items 1-6 are in Phase 1 code already committed;
+items 7-8 were found by running the suite and a database reset during Slice A.
 
 Threat model context: single-user, self-hosted, single-tenant, not yet exposed on
 a public origin and holding no third-party data. That lowers urgency but does not
@@ -108,6 +109,52 @@ scale; it is a dead-code / stated-intent mismatch more than a live defect.
 Fix: call it where `sweepExpiredChallenges` is already called, or delete it and
 drop the claim from the docstring.
 
+## 7. The e2e suite is not self-isolating — MEDIUM
+
+Found by running it (2026-08-25). `pnpm test:e2e` failed on
+`e2e/auth.spec.ts:21` — "first visitor registers" — because a user left over
+from an earlier run still sat in `cyclefit_e2e`. With any user present,
+registration is invite-only, so the app redirects to `/login` and the assertion
+on `/register` times out.
+
+Truncating the identity tables made all 15 tests pass, so nothing is broken in
+the app. The defect is that the suite depends on ambient database state: it can
+fail for reasons unrelated to the change under test, which is the failure mode
+that teaches people to ignore red runs.
+
+Note the integration suite already solves this — `tests/integration/*.test.ts`
+each reset their own tables in `beforeEach`.
+
+Fix: reset identity tables in a Playwright global setup (or a fixture) the way
+the integration suite does, so a run starts from a known state. Use `DELETE`,
+not `TRUNCATE ... CASCADE` — see the next item.
+
+## 8. `TRUNCATE users CASCADE` destroys the exercise catalog — MEDIUM (operational)
+
+Noticed via Postgres' own notice while clearing the e2e database:
+
+```
+NOTICE:  truncate cascades to table "exercise_embeddings"
+```
+
+`TRUNCATE ... CASCADE` does **not** honour `ON DELETE SET NULL`. It truncates
+every table with a foreign key into the target, transitively. Because
+`exercises.created_by` references `users`, truncating `users` empties
+`exercises` — and from there `exercise_embeddings`, `exercise_muscles`, and
+every other join table.
+
+So a plausible "reset the accounts on this instance" command silently discards
+the whole Knowledge Base: 3,240 rows plus a five-minute embedding backfill.
+`DELETE FROM users` is safe by contrast — it honours the FK action and merely
+nulls `created_by`.
+
+Nothing in the codebase currently does this; the risk is operational, and it is
+sharpest precisely where someone is already improvising against a real database.
+
+Fix: say so in `docs/BACKUP_RESTORE.md` next to the existing restore guidance,
+and prefer `DELETE` in any documented reset procedure. A backup first
+(`./scripts/backup.sh`) is the actual safety net.
+
 ## Also reported, not yet verified
 
 Cut from the review's own output for its finding cap, recorded here so they are
@@ -130,6 +177,8 @@ not lost. **These have NOT been checked against source** and may be wrong:
 
 Items 1 and 2 are auth-correctness and cheap; they fit naturally before Phase 3
 starts writing real workout data. Item 3 matters the moment the instance is
-reachable from the internet. Items 4-6 are cleanups. The `findExisting` scoping
+reachable from the internet. Item 7 is worth doing before the Slice B e2e
+journeys are written, so they start from a clean state rather than inheriting
+this. Item 8 is a one-paragraph doc change. Items 4-6 are cleanups. The `findExisting` scoping
 item above should be resolved *within Slice B*, since that is the slice that
 introduces a second writer to `exercises`.
