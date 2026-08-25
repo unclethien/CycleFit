@@ -1,0 +1,59 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { requireApiUser } from "@/server/auth/middleware";
+import { removePasskey, renamePasskey } from "@/server/auth/passkeys";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+
+export const dynamic = "force-dynamic";
+
+type RouteContext = { params: Promise<{ passkeyId: string }> };
+
+const renameSchema = z.object({ label: z.string().trim().min(1).max(60) });
+
+export async function PATCH(
+  request: Request,
+  context: RouteContext,
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "passkey-mutate", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const body = await parseJsonBody(request, renameSchema);
+  if (!body.ok) return body.response;
+
+  const { passkeyId } = await context.params;
+  const renamed = await renamePasskey(auth.user.id, passkeyId, body.data.label);
+  if (!renamed) return apiError("not_found", "Passkey not found.");
+
+  return NextResponse.json({ ok: true });
+}
+
+export async function DELETE(
+  request: Request,
+  context: RouteContext,
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "passkey-mutate", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const { passkeyId } = await context.params;
+  const result = await removePasskey(auth.user.id, passkeyId);
+
+  if (!result.ok) {
+    if (result.reason === "last_passkey") {
+      return apiError(
+        "conflict",
+        "This is your only passkey. Add another before removing this one.",
+      );
+    }
+    return apiError("not_found", "Passkey not found.");
+  }
+
+  return NextResponse.json({ ok: true });
+}
