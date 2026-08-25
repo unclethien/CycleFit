@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+drizzle/
+coverage/
+playwright-report/
+test-results/
+public/sw.js
+.next/
+node_modules/
