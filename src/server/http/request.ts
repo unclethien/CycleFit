@@ -1,0 +1,135 @@
+import "server-only";
+import { NextResponse } from "next/server";
+import type { z } from "zod";
+
+import {
+  checkRateLimit,
+  clientKey,
+  type RateLimitRule,
+} from "@/server/http/rate-limit";
+
+/**
+ * Route Handler boundary helpers (ARCHITECTURE.md: "route handlers stay thin
+ * (parse → authz → service → response)"; `unknown` + Zod at every untrusted
+ * boundary).
+ */
+
+/**
+ * Body-size cap for JSON endpoints (ARCHITECTURE.md "Auth": request-size limits
+ * in MVP because the deployment is publicly reachable). 64 KiB comfortably
+ * holds a WebAuthn response or a batch of queued set logs; anything larger on
+ * these endpoints is a mistake or an attack.
+ */
+export const MAX_JSON_BODY_BYTES = 64 * 1024;
+
+export type ApiErrorCode =
+  | "bad_request"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "payload_too_large"
+  | "rate_limited"
+  | "internal_error";
+
+const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
+  bad_request: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  payload_too_large: 413,
+  rate_limited: 429,
+  internal_error: 500,
+};
+
+export function apiError(
+  code: ApiErrorCode,
+  message: string,
+  init?: { headers?: Record<string, string>; details?: unknown },
+): NextResponse {
+  return NextResponse.json(
+    { error: { code, message, ...(init?.details ? { details: init.details } : {}) } },
+    {
+      status: STATUS_BY_CODE[code],
+      ...(init?.headers ? { headers: init.headers } : {}),
+    },
+  );
+}
+
+/**
+ * Applies a rate-limit rule, returning a 429 response when the caller is over
+ * budget and `null` when the request may proceed.
+ */
+export function enforceRateLimit(
+  request: Request,
+  scope: string,
+  rule: RateLimitRule,
+): NextResponse | null {
+  const result = checkRateLimit(clientKey(request, scope), rule);
+  if (result.ok) return null;
+
+  return apiError("rate_limited", "Too many requests. Try again shortly.", {
+    headers: { "Retry-After": String(result.retryAfterSeconds) },
+  });
+}
+
+export type ParsedBody<T> =
+  | { ok: true; data: T }
+  | { ok: false; response: NextResponse };
+
+/**
+ * Reads a JSON body under a size cap and validates it with a Zod schema.
+ *
+ * The cap is checked against the actual bytes read, not just `Content-Length`,
+ * because that header is caller-supplied and can lie.
+ */
+export async function parseJsonBody<S extends z.ZodType>(
+  request: Request,
+  schema: S,
+  maxBytes: number = MAX_JSON_BODY_BYTES,
+): Promise<ParsedBody<z.infer<S>>> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return {
+      ok: false,
+      response: apiError("payload_too_large", "Request body is too large."),
+    };
+  }
+
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return { ok: false, response: apiError("bad_request", "Could not read body.") };
+  }
+
+  if (Buffer.byteLength(raw, "utf8") > maxBytes) {
+    return {
+      ok: false,
+      response: apiError("payload_too_large", "Request body is too large."),
+    };
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw) as unknown;
+  } catch {
+    return { ok: false, response: apiError("bad_request", "Body is not valid JSON.") };
+  }
+
+  const result = schema.safeParse(parsedJson);
+  if (!result.success) {
+    return {
+      ok: false,
+      response: apiError("bad_request", "Request body failed validation.", {
+        details: result.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          message: issue.message,
+        })),
+      }),
+    };
+  }
+
+  return { ok: true, data: result.data };
+}
