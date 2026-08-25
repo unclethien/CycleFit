@@ -211,4 +211,72 @@ is authoritative once synced. Mutation contract:
 
 ## Revision Log
 
-(empty)
+### 2026-08-25 — backend slice delivered (schema, op ledger, appliers, snapshot)
+
+Steps 1 and 2 are complete, plus the previous-performance service and the
+snapshot read that the Dexie cache will be built against. No client code, no UI.
+
+**Shipped.** Migration `0004_workout_logs_and_op_ledger` creates all fourteen
+tables (the eleven this phase owns plus `ai_runs`, `plan_drafts` and
+`client_operations`); `POST /api/workouts/ops` with the ten appliers;
+`GET /api/workouts/snapshot`; `pnpm sweep:ledger`.
+
+**Verified.** `pnpm verify` exit 0. Unit + component 174 (from 159).
+Integration 231 (from 125). e2e 26 (from 23). Migration applied to
+`cyclefit_test`, `cyclefit_e2e`, `cyclefit`, and to a scratch database from
+zero. Reference catalog unchanged at 3,240 exercises / 3,240 embeddings.
+
+Nine mutation proofs, each confirmed applied by grep count before its result was
+believed, then reverted: both partial unique indexes dropped (2 red); the
+ownership scoping removed from the applier subqueries and the two session
+updates (8 red, one per cross-user case); the cycle and planned-exercise
+ownership checks removed from `start_session` (2 red); the ledger replay branch
+disabled (4 red); a rejected operation keeping its ledger claim (1 red); the
+`dense_rank` id tiebreak removed (1 red); the timezone-aware local date replaced
+with a UTC read (2 red); the outcome-to-status mapping inverted (2 red). One
+earlier attempt silently failed to apply and produced a green run — caught by the
+count, not by the result.
+
+**Decisions worth not relitigating.**
+
+| Decision | Rationale | Alternative rejected |
+|---|---|---|
+| The ledger claim, the apply and the result write are ONE transaction | OFFLINE_SYNC §7 read literally leaves a window where a replay arriving mid-apply reads a null result and answers null. Proven by a test that holds an uncommitted claim open and asserts the second delivery has not settled. | The two-statement sketch, which is racy |
+| A rejected operation leaves no ledger row | A 4xx parks the operation as permanently failed; a manual retry must be able to re-attempt it rather than read back a claimed row with an empty result. | Keeping the claim, which makes a retry answer 200 with nothing in it |
+| Ownership is a WHERE clause inside the statement, never a pre-read | A read-then-write is the TOCTOU shape that had to be fixed in the custom-exercise create. | Checking ownership then writing |
+| The client mints every id in the session tree | A session begun in airplane mode already refers to ids no server has seen, so the server cannot expand a plan and hand ids back. | Server-generated session/log/set ids |
+| `POST /api/workouts/ops` is NOT rate limited | A queue drain legitimately bursts a whole offline session at once and §6 maps every 4xx to permanent failure, so a 429 would park real workout data. Recorded in ARCHITECTURE.md rather than left implicit. | A limit, which would need the drain to treat 429 as retryable first |
+| A second active session answers 409 via the partial unique index | An application check races under READ COMMITTED; the index does not. | A pre-read of the active session |
+| A replay with a different payload returns the first result and logs a warning | §7 makes the payload hash an audit signal, not a block; refusing would park a real workout over a field nobody reads. | Rejecting the mismatch |
+| `plan_drafts` ships now and `training_cycles.plan_draft_id` is a real FK | DATA_MODEL says the drafts table ships in this phase; a plain uuid would need a later ALTER on a table holding real training history. This phase file's "Related Code Files" says plain uuid in one place and a real FK in another — DATA_MODEL is the higher authority. | A bare uuid column |
+| One snapshot endpoint, not three | The client overwrites its snapshot wholesale, so separate reads could persist a torn state — a plan from before a substitution beside a session from after it. | Separate plan/session/names endpoints |
+| Previous performance excludes active AND abandoned sessions | Prefilling from a workout that was walked out of halfway proposes the abandoned numbers as the standard to beat. | Most recent session of any status |
+| The ledger sweep ages rows by `created_at` | The operation id encodes a phone's clock, wrong by days in airplane mode, and `applied_at` is nullable in shape. Required adding `created_at`, which DATA_MODEL's Conventions already put on every table. | Sweeping by `applied_at` or by the uuidv7 timestamp |
+| `getWorkoutSnapshot` takes the instant as a parameter | Which day it returns is a function of the instant AND the zone; leaving the clock ambient makes every boundary case untestable except by waiting for it. | Reading `new Date()` inside |
+| A check-in replaces rather than merges | It is a whole form; merging would make clearing a value impossible — there would be no way to say "actually I'm not sore". | Patch semantics |
+
+**Two columns added that DATA_MODEL does not list, both additive.**
+`planned_exercises.target_assisted_load_kg`, because DATA_MODEL's `set_logs`
+section says an exercise is assisted-loggable "when its planning row carries a
+target assisted_load" and nothing else made that implementable; and
+`client_operations.created_at`, per the sweep decision above.
+
+**Deferred to the UI slices, deliberately.** `bodyweight_entries`, `ai_runs` and
+`plan_drafts` are created but unwritten — the check-in operation records
+`daily_checkins` only, and the optional bodyweight field arrives with the
+onboarding and check-in UI. `user_equipment` and `movement_restrictions` are
+likewise created and unwritten until onboarding.
+
+**Review gate.** A `tester` audit and a `code-reviewer` pass both ran. The
+tester raised seven findings, all INFERRED: three were refuted by mutation
+evidence already in hand (the duplicate-delivery and rejected-operation tests do
+NOT survive removal of the mechanisms they cover), one was refuted by the type
+system, two were declined because §6 drains FIFO per session so one client never
+issues those operations concurrently, and two were accepted and fixed — no
+HTTP-level test of the handlers, and a `Promise.all` race that did not
+deterministically force lock contention. The code-reviewer pass came back
+materially incomplete (one of five verifier subagents returned; seven of eight
+adversarial targets unchecked) with a single finding, a duplicated twenty-column
+select list in the previous-performance read, which was real and is fixed. The
+seven unchecked targets were then closed directly with tests and mutation
+proofs rather than by another delegation round.
