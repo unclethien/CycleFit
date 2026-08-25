@@ -21,6 +21,7 @@
     "db:migrate": "node scripts/db-migrate.ts",
     "db:seed": "node scripts/db-seed.ts",
     "import:exercises": "node scripts/import-exercises.ts",
+    "backfill:embeddings": "node scripts/backfill-embeddings.ts",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
