@@ -280,3 +280,76 @@ adversarial targets unchecked) with a single finding, a duplicated twenty-column
 select list in the previous-performance read, which was real and is fixed. The
 seven unchecked targets were then closed directly with tests and mutation
 proofs rather than by another delegation round.
+
+### 2026-08-25 — offline client delivered (Dexie store, op queue, sync engine)
+
+Step 3 is complete. `src/lib/offline/` exists and is proven; no UI, so steps 4-8
+are untouched.
+
+**Shipped.** `src/lib/offline/{uuid,db,queue,sync-status,sync-engine}.ts` plus
+`src/lib/workouts/snapshot.ts`, the browser-safe Zod contract for the snapshot
+response. `dexie@4.4.5` and `fake-indexeddb@6.2.5` added, both pinned exactly —
+jsdom ships no IndexedDB, so without the second one none of this is testable.
+The jsdom vitest project now also collects `*.test.ts`, since the queue needs a
+browser but has no JSX.
+
+**Verified.** `pnpm verify` exit 0. Unit + component 269 (from 174). Integration
+243 (from 234). e2e 26, unchanged — there is no UI in this slice. Reference
+catalog unchanged at 3,240 exercises / 3,240 embeddings. Twenty-eight mutation
+proofs, each confirmed applied by a fixed-string grep count before its result was
+believed, then reverted.
+
+Two of the first twenty survived, and both were real gaps rather than noise.
+Removing the stranded-send reclaim left the suite green because nothing skipped a
+`sending` row — the doc comment described a bug the code did not have. Sorting
+the FIFO read by the clock instead of by insert order also stayed green, because
+the clock-jump test asserted against Dexie's `orderBy` directly rather than
+through the function the drain actually calls. Both closed, and both mutations
+now go red. Fixing the first surfaced a third defect: the status check read a
+listing taken before the loop began, so the guard it protected was inert against
+anything that changed during a request — including an operation the user
+discarded mid-drain. Each row is now re-read immediately before it is sent.
+
+One earlier mutation run reported all twenty as "not applied". The cause was the
+verification itself: `grep -c` read the marker as a regex rather than a literal
+and matched nothing. It failed in the safe direction — no false green — but it is
+the same class of failure the previous session hit from the other side.
+
+**Decisions worth not relitigating.**
+
+| Decision                                                        | Rationale                                                                                                                                                                                                                         | Alternative rejected                                            |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The FIFO index is `queueGroup`, not `sessionId`                 | A check-in belongs to no session and IndexedDB does not index an absent key, so a check-in keyed that way is invisible to the drain and never sends. Check-ins share one group, which also preserves their same-day order.        | The doc's literal `sessionId`                                   |
+| A `sending` row is reclaimed at drain start, and skipped after  | The status is persisted, so a killed app strands the row and everything behind it forever. After the reclaim, a `sending` row can only belong to another runtime, and halting its group preserves order.                          | Following §6's "skip" alone, which strands work permanently     |
+| 408 and 429 are retryable                                       | Both mean "not now". §6 maps every 4xx to permanent, so a limit appearing in front of the endpoint later would park real logged work as unrecoverable.                                                                            | Treating every 4xx alike                                        |
+| Each row is re-read immediately before it is sent               | A request takes time and the queue stays writable: deciding from the opening listing would re-send an operation the user discarded mid-drain.                                                                                     | Trusting the listing, which made the in-flight guard inert      |
+| The snapshot is refreshed wholesale after a drain, never merged | Every id in an operation's result was minted by the client, so a merge reconstructs what the phone already knows while risking a snapshot half from before the write and half from after. §2 replaces it wholesale regardless.    | §6's per-kind merge                                             |
+| The backoff ladder is a pure exported function                  | Inferring the delay by advancing a fake clock and watching for a request makes the assertion depend on IndexedDB's scheduler settling in the same tick — a property of the harness, not of the backoff. Three tests failed on it. | Asserting the delay through a fake clock                        |
+| The snapshot response gets its own browser-safe Zod contract    | It is the offline cold start's only input, so a malformed payload persisted there cannot be recovered without a network. Pinned against the server's own type in both directions by unit test, since nothing else connects them.  | Casting the response, or deferring the contract to the UI slice |
+| A cached snapshot is validated on read as well as on write      | A row written by an earlier build is read by a later one (§11). Degrading to "no cached workout" is a state the screen can render; an exception during hydration is not.                                                          | Trusting what was validated on the way in                       |
+| The engine takes its network, clock and connectivity as inputs  | Every interesting branch here is a branch on one of them, and the integration suite points the transport at the real Route Handler rather than at a mock.                                                                         | Mocking `fetch` and proving only the branches                   |
+
+**Deliberately not built.** No React hooks, no logger UI, no Today wiring — the
+engine publishes state and the screens are Slice D. The
+`/workout/[sessionId]` precache question is still open and still lands there.
+
+**Review gate.** A `tester` audit and a `code-reviewer` pass both ran, each told
+to work directly rather than fan out; the working tree was fingerprinted before
+and after and came back byte-identical. The reviewer covered all eight of its
+targets itself, which the previous slice's fanning pass had not.
+
+Four findings, all accepted after independent verification. Both agents
+separately found the same real defect: six drain attempts nobody awaits — three
+event listeners, the scheduled retry, and the drain following a discard — were
+fired with a bare `void`, so a storage failure surfaced as an unhandled rejection
+over something the next trigger retries. The tester called two test gaps
+cosmetic; a mutation showed the first was not, since the read that orders the
+drain's groups could be re-sorted by the device clock with every test still
+green. The reviewer's remaining finding was that the reclaim comment claimed more
+than it should, which was correct, and one unreachable classification edge — a
+status no branch claims, such as a 3xx from a proxy — which was worth closing
+anyway because the old fall-through reported the phone as offline when the
+request had plainly arrived.
+
+Nothing was refuted, and nothing either agent raised turned out to need a
+decision reversed.
