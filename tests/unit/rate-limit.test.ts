@@ -66,22 +66,89 @@ describe("checkRateLimit", () => {
 });
 
 describe("clientKey", () => {
-  it("prefers the first x-forwarded-for hop, since a proxy sits in front", () => {
-    const request = new Request("https://example.com", {
-      headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" },
+  /**
+   * The header is the whole attack surface. An appending proxy puts the address
+   * it saw at the END, after anything the caller sent, so the trustworthy hop is
+   * counted from the right — a caller can prepend hops but cannot append them.
+   */
+  it("takes the hop the trusted proxy appended, not the one the caller sent", () => {
+    const spoofed = new Request("https://example.com", {
+      // "203.0.113.7" is attacker-supplied; the proxy appended the real address.
+      headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth")).toBe("auth:203.0.113.7");
+    expect(clientKey(spoofed, "auth", 1)).toBe("auth:198.51.100.4");
+  });
+
+  it("gives a spoofing caller no way to mint a fresh bucket", () => {
+    const keys = new Set(
+      ["1.1.1.1", "2.2.2.2", "3.3.3.3"].map((spoof) =>
+        clientKey(
+          new Request("https://example.com", {
+            headers: { "x-forwarded-for": `${spoof}, 198.51.100.4` },
+          }),
+          "auth",
+          1,
+        ),
+      ),
+    );
+
+    // Rotating the spoofed value used to produce a fresh window every request,
+    // which is the same as having no limit at all.
+    expect(keys.size).toBe(1);
+  });
+
+  it("counts hops from the right when two proxies append", () => {
+    const request = new Request("https://example.com", {
+      // client → outer proxy → inner proxy: the client sits two from the end.
+      headers: { "x-forwarded-for": "203.0.113.7, 198.51.100.4, 10.0.0.1" },
+    });
+
+    expect(clientKey(request, "auth", 2)).toBe("auth:198.51.100.4");
+  });
+
+  it("trusts nothing when no proxy is configured in front", () => {
+    const request = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "203.0.113.7", "x-real-ip": "198.51.100.4" },
+    });
+
+    expect(clientKey(request, "auth", 0)).toBe("auth:unknown");
+  });
+
+  it("refuses a chain shorter than the configured hop count", () => {
+    // Fewer hops than expected means the request did not arrive through the
+    // proxy; reaching further left would read a caller-supplied value.
+    const request = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "203.0.113.7" },
+    });
+
+    expect(clientKey(request, "auth", 2)).toBe("auth:unknown");
+  });
+
+  it("rejects a hop that is not an IP address", () => {
+    const request = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "not-an-ip" },
+    });
+
+    expect(clientKey(request, "auth", 1)).toBe("auth:unknown");
+  });
+
+  it("accepts IPv6, which the validation must not quietly exclude", () => {
+    const request = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "2001:db8::1" },
+    });
+
+    expect(clientKey(request, "auth", 1)).toBe("auth:2001:db8::1");
   });
 
   it("falls back to x-real-ip, then to a constant", () => {
     const realIp = new Request("https://example.com", {
       headers: { "x-real-ip": "198.51.100.4" },
     });
-    expect(clientKey(realIp, "auth")).toBe("auth:198.51.100.4");
+    expect(clientKey(realIp, "auth", 1)).toBe("auth:198.51.100.4");
 
     const none = new Request("https://example.com");
-    expect(clientKey(none, "auth")).toBe("auth:unknown");
+    expect(clientKey(none, "auth", 1)).toBe("auth:unknown");
   });
 
   it("scopes keys so one endpoint's budget is not another's", () => {
@@ -89,6 +156,6 @@ describe("clientKey", () => {
       headers: { "x-real-ip": "198.51.100.4" },
     });
 
-    expect(clientKey(request, "auth")).not.toBe(clientKey(request, "mutation"));
+    expect(clientKey(request, "auth", 1)).not.toBe(clientKey(request, "mutation", 1));
   });
 });

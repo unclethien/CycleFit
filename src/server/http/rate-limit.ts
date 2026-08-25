@@ -1,4 +1,5 @@
 import "server-only";
+import { isIP } from "node:net";
 
 /**
  * In-process fixed-window rate limiter (ARCHITECTURE.md "Auth": public-domain
@@ -80,20 +81,63 @@ export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResul
 }
 
 /**
+ * The client address, or null when no hop can be trusted.
+ *
+ * `hops` is passed in rather than read from `env` here: this module is part of
+ * the hermetic unit project, which has no setup file, so a module-scope `env`
+ * read would make the limiter unloadable in the gate that runs on every commit.
+ * The caller resolves the configuration.
+ *
+ * Counting from the RIGHT is the whole point. An appending proxy adds the
+ * address it saw to the end of `X-Forwarded-For`, so with `TRUSTED_PROXY_HOPS`
+ * proxies in front, the client sits that many places from the end and
+ * everything to its left is caller-supplied. Taking the LEFTMOST hop — the
+ * obvious reading, and what this did before — hands the attacker the key: they
+ * send `X-Forwarded-For: <anything>` and the proxy appends their real address
+ * after it, so a fresh bucket is one header away and the limit stops existing.
+ *
+ * A caller can prepend as many hops as they like but cannot append any, which
+ * is why the right-hand end is the trustworthy one.
+ */
+function trustedClientIp(request: Request, hops: number): string | null {
+  // Nothing trusted in front: every forwarding header is attacker-controlled,
+  // and the socket address is not reachable from a Request. Refusing to guess
+  // is the honest answer.
+  if (hops === 0) return null;
+
+  const parts = (request.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  // A present-but-empty header is not a chain, so it falls through to the
+  // overwriting-proxy header below rather than bucketing the caller as unknown.
+  if (parts.length > 0) {
+    // Fewer hops than configured means the request did not arrive through the
+    // expected chain. Reaching further left would read a caller-supplied value.
+    const candidate = parts[parts.length - hops];
+    if (candidate !== undefined && isIP(candidate) !== 0) return candidate;
+
+    return null;
+  }
+
+  // Overwriting proxies set this instead of appending, so there is exactly one
+  // value and no hop arithmetic to do.
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real !== undefined && real.length > 0 && isIP(real) !== 0) return real;
+
+  return null;
+}
+
+/**
  * Client identity for rate-limiting purposes.
  *
- * Behind the documented reverse proxy the socket address is the proxy's, so
- * `x-forwarded-for`'s first hop is the useful value. This is spoofable by a
- * direct caller, which is acceptable: the limiter is abuse-blunting, and
- * TRUENAS_DEPLOYMENT.md's topology puts the proxy in front.
+ * Callers that cannot be identified share a single bucket. That is coarse —
+ * one such caller can exhaust the window for all of them — but it fails
+ * closed, and the alternative is a per-request bucket that limits nothing.
  */
-export function clientKey(request: Request, scope: string): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const ip =
-    forwarded?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "unknown";
-  return `${scope}:${ip}`;
+export function clientKey(request: Request, scope: string, hops: number): string {
+  return `${scope}:${trustedClientIp(request, hops) ?? "unknown"}`;
 }
 
 /** Test-only: drops all windows so cases cannot leak into each other. */

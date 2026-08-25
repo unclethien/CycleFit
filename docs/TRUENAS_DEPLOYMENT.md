@@ -96,6 +96,7 @@ All values are placeholders. Never commit a real `.env`.
 | `AI_EMBEDDING_FALLBACK_BASE_URL` | Optional second endpoint, tried only when the primary is unreachable. | `https://ollama.example.com/v1` |
 | `AI_EMBEDDING_API_KEY` | Optional. A self-hosted endpoint on a trusted network may need no key. | `CHANGE_ME` |
 | `DEFAULT_TIMEZONE` | Default user timezone (spec §7). | `America/Chicago` |
+| `TRUSTED_PROXY_HOPS` | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below. | `1` |
 | `MEDIA_STORAGE_PATH` | In-container path media is written to (fixed app-side path, not a host path). | `/app/data/media` |
 | `CYCLEFIT_DATA_PATH` | Host bind-mount path for Postgres data (compose-file variable, used only by `docker-compose.yml` volume interpolation). | `/mnt/<pool>/apps/cyclefit/postgres` |
 | `CYCLEFIT_MEDIA_PATH` | Host bind-mount path for media, mounted into `web` at `MEDIA_STORAGE_PATH`. | `/mnt/<pool>/apps/cyclefit/media` |
@@ -155,6 +156,43 @@ Traefik, or a Cloudflare Tunnel:
   real users.
 - This repo does not include and will not deploy a proxy config; wire up
   whichever proxy you already run and point it at `http://<truenas-host>:${CYCLEFIT_PORT}`.
+- Set `TRUSTED_PROXY_HOPS` to the number of proxies that **append** to
+  `X-Forwarded-For` between the internet and the app. See below — the default
+  of `1` is correct for a single proxy.
+
+### `X-Forwarded-For` and the rate limiter
+
+The auth rate limiter (20 requests per 60s on the WebAuthn endpoints) keys on
+the client address. Behind a proxy the socket address is the proxy's, so the
+address has to come from `X-Forwarded-For` — and that header is partly written
+by the caller.
+
+An appending proxy — nginx's `proxy_add_x_forwarded_for`, which is the default
+in Nginx Proxy Manager, Traefik and Caddy — sets the header to
+`<whatever the caller sent>, <the address it saw>`. So the trustworthy entry is
+at the **right-hand end**: a caller can prepend as many fake hops as they like
+but cannot append any.
+
+`TRUSTED_PROXY_HOPS` says how many entries to count back from the right:
+
+| Topology | Value |
+|---|---|
+| One proxy in front of the app | `1` (default) |
+| Two, e.g. Cloudflare → your proxy | `2` |
+| No proxy; app directly exposed | `0` |
+
+Two failure modes worth knowing, because neither is loud:
+
+- **Too high**, or a proxy that *overwrites* rather than appends: the limiter
+  reads a caller-supplied value, and rotating it mints a fresh window per
+  request. The limit stops existing.
+- **Too low**: the limiter reads a proxy's own address, so every visitor shares
+  one bucket and a single busy client can lock everyone out.
+
+A request whose chain is shorter than the configured hop count, or whose
+selected hop does not parse as an IP address, is not guessed at — it falls into
+the shared `unknown` bucket. If a proxy sets `X-Real-IP` instead of appending,
+that is used when `X-Forwarded-For` is absent.
 
 ## OmniRouter (external, not deployed by this repo)
 
