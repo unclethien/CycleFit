@@ -22,6 +22,7 @@
     "db:seed": "node scripts/db-seed.ts",
     "import:exercises": "node scripts/import-exercises.ts",
     "backfill:embeddings": "node scripts/backfill-embeddings.ts",
+    "sweep:ledger": "node scripts/sweep-ledger.ts",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
