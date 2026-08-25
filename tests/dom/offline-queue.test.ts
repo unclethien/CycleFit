@@ -1,0 +1,369 @@
+import "fake-indexeddb/auto";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createOfflineDb, type OfflineDb } from "@/lib/offline/db";
+import {
+  countPendingOps,
+  discardOperation,
+  discardQueueGroup,
+  enqueueOperation,
+  listGroupOps,
+  listQueueGroups,
+  markFailed,
+  markRetryable,
+  markSending,
+  reclaimStuckSends,
+  removeOp,
+  retryFailedOperations,
+  toOperation,
+} from "@/lib/offline/queue";
+import type { WorkoutOperation } from "@/lib/workouts/operations";
+
+import {
+  checkin,
+  completeSet,
+  editSet,
+  overweightSet,
+} from "../fixtures/offline-operations";
+
+/**
+ * The durable queue (docs/OFFLINE_SYNC.md §4, §11).
+ *
+ * The property this file exists for is §4's ordering: disk before network, with
+ * nothing about the network able to affect whether the local write lands. That is
+ * what makes a workout logged in a basement survive the phone being killed, and
+ * it is the difference between an offline-capable app and an app with a spinner.
+ */
+
+let opened: OfflineDb[] = [];
+let counter = 0;
+
+function freshDb(): OfflineDb {
+  const db = createOfflineDb(`offline-queue-test-${++counter}`);
+  opened.push(db);
+  return db;
+}
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  for (const db of opened) {
+    db.close();
+    await db.delete();
+  }
+  opened = [];
+});
+
+describe("enqueue", () => {
+  it("resolves and persists while the network hangs forever", async () => {
+    const db = freshDb();
+
+    // Not a slow network — one that never answers at all. §4 asks for the local
+    // write to complete before control returns to the UI, so nothing here may
+    // await anything the network does.
+    const hang = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", hang);
+
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    expect(queued.status).toBe("pending");
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({ status: "pending" });
+    expect(hang).not.toHaveBeenCalled();
+  });
+
+  it("records the envelope the route handler expects and nothing else", async () => {
+    const db = freshDb();
+    const operation = completeSet({ reps: 5 });
+
+    const queued = await enqueueOperation(db, { operation, queueGroup: "session-a" });
+
+    expect(toOperation(queued)).toEqual(operation);
+    expect(queued.attempts).toBe(0);
+    expect(queued.lastError).toBeNull();
+  });
+
+  it("refuses a payload the server would reject, and stores nothing", async () => {
+    const db = freshDb();
+
+    // A load past `numeric(6,2)`. Reaching disk would make it a 400 on the first
+    // drain, and §6 parks a 4xx permanently — so this has to fail now, while the
+    // user is still looking at the stepper that produced it.
+    await expect(
+      enqueueOperation(db, { operation: overweightSet(), queueGroup: "session-a" }),
+    ).rejects.toThrow();
+
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("strips a key this build does not recognise instead of rejecting the operation", async () => {
+    const db = freshDb();
+    const operation = completeSet();
+
+    // Cast through `unknown` deliberately: this is what an operation built by a
+    // NEWER build of the app looks like, and no current type can describe it.
+    const fromALaterBuild = {
+      ...operation,
+      payload: { ...operation.payload, futureField: "from a later build" },
+    } as unknown as WorkoutOperation;
+
+    const queued = await enqueueOperation(db, {
+      operation: fromALaterBuild,
+      queueGroup: "session-a",
+    });
+
+    // §11: a queued operation can outlive the deploy that created it. Parking
+    // real logged work over one unrecognised field is the worse failure.
+    expect(queued.payload).not.toHaveProperty("futureField");
+    expect(queued.status).toBe("pending");
+  });
+});
+
+describe("reading the queue back", () => {
+  it("returns a group's operations in insert order", async () => {
+    const db = freshDb();
+    const first = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const second = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-b" });
+
+    const ops = await listGroupOps(db, "session-a");
+    expect(ops.map((op) => op.opId)).toEqual([first.opId, second.opId]);
+  });
+
+  it("keeps a group in insert order when the device clock jumped backwards", async () => {
+    const db = freshDb();
+
+    // An NTP correction mid-workout. The drain reads its order from THIS
+    // function, so proving `seq` ordering on the table alone is not enough —
+    // sorting here by `createdAt` would reverse these two and send the edit
+    // before the completion it corrects.
+    const earlier = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+      now: 1_700_000_000_000,
+    });
+    const later = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+      now: 1_600_000_000_000,
+    });
+
+    const ops = await listGroupOps(db, "session-a");
+    expect(ops.map((op) => op.opId)).toEqual([earlier.opId, later.opId]);
+  });
+
+  it("lists groups by their oldest operation", async () => {
+    const db = freshDb();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-b" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-b" });
+
+    expect(await listQueueGroups(db)).toEqual(["session-b", "checkin"]);
+  });
+
+  it("counts every row whatever its status, which is what the badge shows", async () => {
+    const db = freshDb();
+    const a = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const b = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+
+    await markSending(db, a.seq);
+    await markFailed(db, b.seq, { error: "nope", now: 1 });
+
+    // §8's unsynced badge is `pendingOps.count()` — an operation in flight and an
+    // operation parked are both work the server does not have yet.
+    expect(await countPendingOps(db)).toBe(2);
+  });
+});
+
+describe("status transitions", () => {
+  it("counts an attempt and keeps the operation retryable", async () => {
+    const db = freshDb();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    await markSending(db, queued.seq);
+    await markRetryable(db, queued.seq, { error: "Request failed (503)", now: 1_000 });
+
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+      status: "pending",
+      attempts: 1,
+      lastError: "Request failed (503)",
+      lastAttemptAt: 1_000,
+    });
+  });
+
+  it("parks an operation the server will never accept", async () => {
+    const db = freshDb();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    await markFailed(db, queued.seq, { error: "Request failed (404)", now: 1_000 });
+
+    expect(await db.pendingOps.get(queued.seq)).toMatchObject({
+      status: "failed",
+      attempts: 1,
+    });
+  });
+
+  it("returns operations stranded mid-send to the queue", async () => {
+    const db = freshDb();
+    const stranded = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const untouched = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    await markSending(db, stranded.seq);
+
+    // The phone was killed with a request open. `sending` is persisted, so
+    // without this the drain would step over real logged work forever.
+    expect(await reclaimStuckSends(db, 2_000)).toBe(1);
+
+    expect(await db.pendingOps.get(stranded.seq)).toMatchObject({ status: "pending" });
+    expect(await db.pendingOps.get(untouched.seq)).toMatchObject({
+      status: "pending",
+      lastError: null,
+    });
+  });
+
+  it("forgets an operation the server confirmed", async () => {
+    const db = freshDb();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    await removeOp(db, queued.seq);
+
+    expect(await countPendingOps(db)).toBe(0);
+  });
+});
+
+describe("the escape hatch", () => {
+  it("hands back the discarded operation so its payload can be shown first", async () => {
+    const db = freshDb();
+    const operation = completeSet({ reps: 7 });
+    const queued = await enqueueOperation(db, { operation, queueGroup: "session-a" });
+    await markFailed(db, queued.seq, { error: "conflict", now: 1 });
+
+    const discarded = await discardOperation(db, queued.opId);
+
+    // §11 permits discarding only alongside the payload. Returning the row is
+    // how this layer keeps "nothing silently lost" without knowing about any UI.
+    expect(discarded?.payload).toEqual(operation.payload);
+    expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("unblocks the operations queued behind the one discarded", async () => {
+    const db = freshDb();
+    const blocker = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const behind = await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+    await markFailed(db, blocker.seq, { error: "conflict", now: 1 });
+
+    await discardOperation(db, blocker.opId);
+
+    const remaining = await listGroupOps(db, "session-a");
+    expect(remaining.map((op) => op.opId)).toEqual([behind.opId]);
+    expect(remaining[0]?.status).toBe("pending");
+  });
+
+  it("answers with nothing when the operation is already gone", async () => {
+    const db = freshDb();
+    expect(await discardOperation(db, completeSet().operationId)).toBeNull();
+  });
+
+  it("discards a whole group and leaves the other groups alone", async () => {
+    const db = freshDb();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: editSet(), queueGroup: "session-a" });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+
+    const discarded = await discardQueueGroup(db, "session-a");
+
+    expect(discarded).toHaveLength(2);
+    expect(await countPendingOps(db)).toBe(1);
+    expect(await listQueueGroups(db)).toEqual(["checkin"]);
+  });
+});
+
+describe("manual retry", () => {
+  it("un-parks failed operations while keeping their operation ids", async () => {
+    const db = freshDb();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await markFailed(db, queued.seq, { error: "conflict", now: 1 });
+
+    expect(await retryFailedOperations(db)).toBe(1);
+
+    const row = await db.pendingOps.get(queued.seq);
+    expect(row).toMatchObject({ status: "pending", lastError: null });
+    // §11: a retry is another delivery of one logical action, never a new one. A
+    // fresh id would defeat the ledger and let a logged set apply twice.
+    expect(row?.opId).toBe(queued.opId);
+  });
+
+  it("retries only the group asked for", async () => {
+    const db = freshDb();
+    const a = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const b = await enqueueOperation(db, {
+      operation: checkin(),
+      queueGroup: "checkin",
+    });
+    await markFailed(db, a.seq, { error: "conflict", now: 1 });
+    await markFailed(db, b.seq, { error: "conflict", now: 1 });
+
+    expect(await retryFailedOperations(db, "session-a")).toBe(1);
+
+    expect(await db.pendingOps.get(a.seq)).toMatchObject({ status: "pending" });
+    expect(await db.pendingOps.get(b.seq)).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("rebuilding the request", () => {
+  it("refuses a stored row this build can no longer validate", async () => {
+    const db = freshDb();
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    // A row from a build whose schema disagreed with this one (§11). Better to
+    // fail loudly here than to post something the server will certainly refuse.
+    await db.pendingOps.update(queued.seq, { payload: { completedAt: "not a date" } });
+    const corrupt = await db.pendingOps.get(queued.seq);
+
+    expect(corrupt).toBeDefined();
+    expect(() => toOperation(corrupt!)).toThrow();
+  });
+});
