@@ -6,6 +6,7 @@ import { uuidv7 } from "uuidv7";
 
 import { ExercisePicker } from "./exercise-picker";
 import { FieldError } from "@/features/forms/fields";
+import { nullableNumber } from "@/lib/forms/numbers";
 import {
   EXERCISE_GROUP_KINDS,
   MAX_EXERCISES_PER_DAY,
@@ -258,14 +259,11 @@ function ExerciseRow({
   const errors = form.formState.errors.days?.[dayIndex]?.exercises?.[exerciseIndex];
 
   /**
-   * `valueAsNumber` on an empty input yields NaN, which Zod reports as "invalid
-   * number" rather than accepting the field as absent. Every optional numeric
-   * target here is genuinely optional — a timed exercise has no load — so an
-   * empty box has to reach the schema as null.
+   * Every optional numeric target here is genuinely optional — a timed exercise
+   * has no load — so an empty box has to reach the schema as null rather than
+   * as the 0 or NaN a raw conversion would produce.
    */
-  const numeric = {
-    setValueAs: (value: string) => (value === "" ? null : Number(value)),
-  };
+  const numeric = { setValueAs: nullableNumber };
 
   return (
     <li

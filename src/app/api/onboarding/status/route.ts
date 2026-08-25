@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
-import { findOnboardedAt } from "@/server/repositories/profile";
+import { findOnboardingStatus } from "@/server/repositories/profile";
 
 /**
  * Has this user finished onboarding?
@@ -18,10 +18,13 @@ export async function GET(): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  const onboardedAt = await findOnboardedAt(auth.user.id);
+  const status = await findOnboardingStatus(auth.user.id);
 
   return NextResponse.json({
-    onboarded: onboardedAt !== null,
-    onboardedAt: onboardedAt?.toISOString() ?? null,
+    onboarded: status?.onboardedAt != null,
+    onboardedAt: status?.onboardedAt?.toISOString() ?? null,
+    // Carried here so /today needs one round-trip rather than two before it can
+    // label a weight field.
+    unitSystem: status?.unitSystem ?? "imperial",
   });
 }

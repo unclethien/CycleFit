@@ -32,22 +32,33 @@ export async function findProfileTimezone(userId: string): Promise<string | unde
 }
 
 /**
- * Whether onboarding has been submitted, and nothing else.
+ * What `/today` needs before it can render anything: whether onboarding has
+ * happened, and which units to show.
  *
- * Separate from `findOnboardingState` because `/today` asks this on every cold
- * start and has no use for the catalogs — and separate from the session
- * endpoint because "who is signed in" and "is their profile set up" are
- * different questions, and joining the second onto the first would cost every
- * page guard a read it never looks at.
+ * Separate from `findOnboardingState` because `/today` asks on every cold start
+ * and has no use for the catalogs — and separate from the session endpoint
+ * because "who is signed in" and "is their profile set up" are different
+ * questions, and joining the second onto the first would cost every page guard
+ * a read it never looks at.
  */
-export async function findOnboardedAt(userId: string): Promise<Date | null> {
+export type OnboardingStatus = {
+  onboardedAt: Date | null;
+  unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
+};
+
+export async function findOnboardingStatus(
+  userId: string,
+): Promise<OnboardingStatus | undefined> {
   const [row] = await db
-    .select({ onboardedAt: userProfiles.onboardedAt })
+    .select({
+      onboardedAt: userProfiles.onboardedAt,
+      unitSystem: userProfiles.unitSystem,
+    })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
     .limit(1);
 
-  return row?.onboardedAt ?? null;
+  return row;
 }
 
 /**

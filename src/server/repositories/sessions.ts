@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
 import {
+  bodyweightEntries,
   dailyCheckins,
   exerciseLogs,
   exercises,
@@ -495,6 +496,32 @@ export async function upsertCheckin(
     .returning({ id: dailyCheckins.id });
 
   if (!row) return notFound("That check-in could not be recorded.");
+
+  /**
+   * Bodyweight lands in its own table, keyed on (user, date) like the check-in
+   * itself, so a corrected weight replaces the day's reading rather than
+   * appending a second one. Written inside the same transaction as the check-in
+   * because the two came from one form: a weight accepted without the check-in
+   * beside it would show up in the series with nothing to explain it.
+   *
+   * Absent means "not measured", not "measured as nothing", so an omitted field
+   * leaves whatever is already recorded for the day alone.
+   */
+  if (payload.bodyweightKg !== undefined) {
+    await tx
+      .insert(bodyweightEntries)
+      .values({
+        userId,
+        measuredOn: payload.date,
+        // `numeric` takes a string: handing Drizzle a JS number round-trips
+        // through a float, and 82.55 is not exactly representable.
+        weightKg: payload.bodyweightKg.toFixed(2),
+      })
+      .onConflictDoUpdate({
+        target: [bodyweightEntries.userId, bodyweightEntries.measuredOn],
+        set: { weightKg: payload.bodyweightKg.toFixed(2) },
+      });
+  }
 
   return { ok: true, detail: { checkinId: row.id, date: payload.date } };
 }

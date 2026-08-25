@@ -193,6 +193,16 @@ const checkinPayload = z.object({
   energy: fivePointScale.optional(),
   soreness: fivePointScale.optional(),
   sleepQuality: fivePointScale.optional(),
+  /**
+   * Optional bodyweight, in kilograms, recorded alongside the check-in.
+   *
+   * Carried on this operation rather than on one of its own because it is
+   * measured at the same moment and by the same form, and a separate operation
+   * could be accepted while the check-in beside it was parked. It lands in
+   * `bodyweight_entries`, not `daily_checkins` — the two have different
+   * lifetimes and the weight series is read on its own.
+   */
+  bodyweightKg: nonNegative(MAX_NUMERIC_5_2).optional(),
   notes: noteText.optional(),
 });
 
