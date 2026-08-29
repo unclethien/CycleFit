@@ -84,6 +84,8 @@ export type SnapshotExerciseName = {
   id: string;
   name: string;
   modality: string;
+  /** Nullable in the column; absence reads as bilateral. */
+  laterality: string | null;
 };
 
 /**
@@ -252,7 +254,12 @@ async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]>
   if (ids.length === 0) return [];
 
   return db
-    .select({ id: exercises.id, name: exercises.name, modality: exercises.modality })
+    .select({
+      id: exercises.id,
+      name: exercises.name,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+    })
     .from(exercises)
     .where(inArray(exercises.id, ids))
     .orderBy(exercises.name);

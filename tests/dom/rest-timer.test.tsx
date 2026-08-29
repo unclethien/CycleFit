@@ -136,6 +136,7 @@ function supersetSnapshot(): WorkoutSnapshotPayload {
     id: PARTNER_EXERCISE_ID,
     name: "Romanian Deadlift",
     modality: "strength",
+    laterality: "bilateral",
   });
 
   return payload;
@@ -227,7 +228,14 @@ function snapshot(
         },
       ],
     },
-    exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
+    exerciseNames: [
+      {
+        id: EXERCISE_ID,
+        name: "Back Squat",
+        modality: "strength",
+        laterality: "bilateral",
+      },
+    ],
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",

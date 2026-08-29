@@ -162,6 +162,7 @@ const populated: WorkoutSnapshot = {
       id: "018f9c3a-0000-7000-8000-000000000006",
       name: "Back Squat",
       modality: "strength",
+      laterality: "bilateral",
     },
   ],
   preferences: {
