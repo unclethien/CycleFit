@@ -189,9 +189,9 @@ is authoritative once synced. Mutation contract:
 - [ ] Expired session mid-queue: ops stay pending, reauth prompt shown, drain resumes after re-login
 - [ ] Refresh + force-close mid-workout → resume with pending ops intact
 - [ ] Previous performance prefills correctly from prior session
-- [ ] All modality set-row UIs functional (strength polished)
+- [x] All modality set-row UIs functional (all seven variants D4.1; unilateral splits into a left/right pair; timed, isometric, distance and cardio can be timed rather than estimated D4.2)
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
-- [x] Superset rest fires after last group exercise (timer semantics, unit + DOM tested; the superset UI is D4)
+- [x] Superset rest fires after last group exercise (timer semantics D3; the grouping, A1/A2 labels, rounds and next-partner cue landed D4.2)
 - [ ] Sync badge states correct through offline→online transition
 - [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
@@ -211,6 +211,48 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-08-29 — supersets read as one thing, and a timed set can be timed
+
+Slice D4.2 landed in four commits (`cfcc6ce`..`b24f4a1`). Three things are worth
+carrying forward.
+
+**The sticky bar has one owner, and work beats rest.** `RestTimer` used to
+hardcode `sticky top-0 z-10` on its own section, which was fine while rest was
+the only claimant. `TimerBar` now owns the container, the tick and the
+visibility listeners, and decides between the two modes; `useRestTimer` answers
+whether a rest is owed so the bar can decline to draw itself at all, because an
+empty bordered box pinned to the top of a workout is worse than no bar. A
+running work timer wins: the previous set's rest ended the moment the user
+started the next set, so a bar counting rest overrun at somebody holding a plank
+is reporting on the past. The rest anchor stays live behind it, so Stop hands
+the bar back.
+
+**Stop fills the duration box; it does not file the set.** A cardio row records
+distance, speed and incline beside the duration, so the row keeps ownership of
+its payload and the stop arrives as a value it seeds ONE field from. Seeding the
+whole draft was the obvious way to write it and would have wiped a distance
+entered before the treadmill started — with nothing downstream objecting, since
+the columns are nullable by design. There is a test that fails against exactly
+that mistake. The work timer's start instant is component state per the decision
+taken before the UI existed: `completedAt` minus `durationSeconds` already
+reconstructs it.
+
+**Grouping segments the session's order rather than re-deriving the plan's.**
+Consecutive logs sharing a non-normal group become a block. A group whose
+members are not consecutive renders split, which is an honest account of what
+the user is working through — the alternative draws a picture that disagrees
+with the sets underneath it. A `normal` group is not a block, matching what
+`restSecondsFor` already does with it, so layout and rest cannot disagree about
+the same plan. The next-partner cue reuses the rest timer's own anchor for "just
+finished" rather than inventing a second answer, and sits on the card, not the
+timer (the D3 decision).
+
+**A gap worth naming: a circuit's rounds are displayed but not tracked.** The
+group's `rounds` is shown on the block header, and the cue moves the user from
+A1 to A2 — but nothing sends them back to A1 for round two, because `set_logs`
+carry no round number. Adding rounds properly is a data-model question, not a UI
+one, and it was not in this slice's scope.
 
 ### 2026-08-29 — the rest is computed, never counted
 
