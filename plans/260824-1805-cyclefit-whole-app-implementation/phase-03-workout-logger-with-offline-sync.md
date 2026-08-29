@@ -212,6 +212,72 @@ is authoritative once synced. Mutation contract:
 
 ## Revision Log
 
+### 2026-08-29 — the logger reads the queue, it does not remember it
+
+Slice D2 (the strength flow) landed. Two decisions and one bug are worth
+carrying forward.
+
+**Queued set operations are projected in `resolveActiveSession`, not held in
+component state.** The D2 handoff instructed component state; that was
+overridden after checking it against this phase's own success criteria. Once
+`start_session` drains, the resolver takes the session from server truth, so
+every `complete_set` queued afterwards is invisible to it — a refresh
+mid-workout would redraw completed sets as empty, failing "refresh + force-close
+mid-workout → resume with pending ops intact". Worse than the display: the user
+re-taps, and the second operation carries a fresh `opId`. Idempotency keys on
+the operation id, so the ledger cannot recognise the two as one act, and the set
+applies twice. `OFFLINE_SYNC.md` §2 already prescribed the fix — "UI reads
+pendingOps + snapshot together at render time" — and folding at read time is not
+the snapshot WRITE the 2026-08-29 entry below forbids. Nothing durable moves.
+
+The appliers are idempotent and skip an absent target, because §6's reclaim
+re-delivers an operation whose response was lost: after a snapshot refresh the
+base already carries its effect. `status` is deliberately not consulted — a
+failed operation keeps its effect on screen beside its failure, and discarding
+it is what takes the effect away (§11).
+
+**Restructuring the resolver fixed a latent bug.** It returned the snapshot's
+session before ever reading the queue, so a workout finished or abandoned with
+no network went on rendering as active. The end operations themselves are D5;
+the resolver shape that handles them is here now.
+
+**A fourth snapshot key, `preferences: {unitSystem, effortScale}`.** The logger
+renders pounds or kilograms and RIR or RPE, and a cold start must get both
+right; the only other client path to them is `/api/onboarding/status`, which §7
+keeps out of the service-worker cache by design. Built from the profile row the
+snapshot service already read for the timezone. Rejected: deriving the unit from
+`previousPerformance[].entryUnit` (absent for an exercise never performed, stale
+after a preference change) and a second cookie (profile state maintained by code
+other than the profile's — the drift that ruled out localStorage for identity).
+D3's rest-timer and wake-lock fields should join this key with Zod `.default()`
+rather than as required fields, so a cached snapshot is not invalidated again.
+
+**Known and accepted:** the engine refreshes the snapshot only after a whole
+drain completes with no halted group, so an operation accepted just before the
+network dies is gone from the queue while the snapshot predates it, and that one
+set reads uncompleted until a clean drain. Display staleness, not lost work.
+Pinned by a test.
+
+**Two bugs found in review, both fixed, both worth not repeating.**
+
+A controlled `input[type="number"]` reports an empty value for anything not yet
+a valid float, so `135.` read back as nothing while the box still showed it, and
+completing there would have recorded a set with no load while the screen showed
+one. The row now holds typed text and parses when an operation is built.
+
+The queue query was keyed on the engine's pending COUNT, which does not change
+when a drain flips an operation from `pending` to `failed` in place — so the
+failed-operation surface never appeared for a failure that happened while the
+screen was open, which is the only way it happens. The query is invalidated from
+the engine's own notifications instead.
+
+**The §11 escape hatch is reachable at last.** Nothing called
+`discardOperation` or `retryFailedOperations` before, and §6 halts a group at
+its first permanently-failed operation — a workout's group being the whole
+session. It renders with no active session too, since a refused end operation is
+itself a reason no session resolves, and a parked check-in belongs to no workout
+at all.
+
 ### 2026-08-29 — the offline cold start did not work, and why
 
 Found while building slice D1, proved rather than inferred: with no network the
