@@ -53,3 +53,12 @@ yarn-error.log*
 
 # backup output — dumps contain all user data, never commit them
 /backups/
+
+# agent instructions, rewritten by `next dev` (agentRules)
+# AGENTS.md is generated — it opens with a BEGIN:nextjs-agent-rules block that
+# next dev re-adds on every run — and CLAUDE.md is a one-line import of it.
+# Tracking them means a tree that is permanently dirty or permanently being
+# re-committed. Anchored at the root so a package's own AGENTS.md still counts.
+# To stop them being written at all, set agentRules: false in next.config.ts.
+/AGENTS.md
+/CLAUDE.md
