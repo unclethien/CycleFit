@@ -11,6 +11,7 @@ import { CheckinForm } from "@/features/today/checkin-form";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
+import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -49,6 +50,15 @@ export function TodayScreen() {
   });
 
   const signedIn = session.data?.user != null;
+
+  /**
+   * Who this device belongs to, even with no network.
+   *
+   * The offline queue is one database per user, so the cold start this route
+   * exists for needs an id the session endpoint cannot supply in airplane mode.
+   * See the same read in the logger for the trade this accepts.
+   */
+  const userId = session.data?.user?.id ?? readUserIdCookie();
 
   /**
    * A signed-in user who has not onboarded has no cycle and nothing to log, so
@@ -149,13 +159,23 @@ export function TodayScreen() {
 
       <InstallGuidance />
 
-      {onboarding.data?.onboarded && session.data?.user ? (
-        <SyncEngineProvider userId={session.data.user.id}>
+      {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
+        <SyncEngineProvider userId={userId}>
           <WorkoutCard />
-          <CheckinForm
-            date={todayLocalDate()}
-            unitSystem={onboarding.data.unitSystem}
-          />
+          {/*
+            The check-in waits for the profile; the workout does not.
+            Its bodyweight field is denominated in the user's own unit, and
+            defaulting an imperial user to kilograms offline would put the wrong
+            unit in front of them at the moment they are least able to notice
+            why. The workout card needs nothing from the profile, so it renders
+            either way — and it is the one the cold start exists for.
+          */}
+          {onboarding.data ? (
+            <CheckinForm
+              date={todayLocalDate()}
+              unitSystem={onboarding.data.unitSystem}
+            />
+          ) : null}
         </SyncEngineProvider>
       ) : null}
 
