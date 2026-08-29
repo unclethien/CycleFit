@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { toKilograms } from "./load-units";
+
 /**
  * The daily check-in form's contract.
  *
@@ -18,8 +20,6 @@ export const MAX_CHECKIN_NOTE_LENGTH = 500;
 /** What `numeric(5,2)` can hold, in the kilograms the column stores. */
 const MAX_BODYWEIGHT_KG = 999.99;
 
-export const LB_PER_KG = 2.2046226218;
-
 /** An unanswered five-point question is null, never zero. */
 const optionalScale = z.union([z.int().min(1).max(5), z.null()]).default(null);
 
@@ -34,18 +34,6 @@ export const checkinFormSchema = z.object({
 
 export type CheckinFormInput = z.input<typeof checkinFormSchema>;
 export type CheckinForm = z.infer<typeof checkinFormSchema>;
-
-/**
- * Kilograms, rounded to the two decimals the column stores.
- *
- * Rounded here rather than at the boundary so what the queue holds is what the
- * server will persist — otherwise the value shown back to the user offline and
- * the value read from the database afterwards could differ in the last digit.
- */
-export function toKilograms(value: number, unit: "kg" | "lb"): number {
-  const kg = unit === "kg" ? value : value / LB_PER_KG;
-  return Math.round(kg * 100) / 100;
-}
 
 /**
  * Whether a typed weight survives the trip into the column.
