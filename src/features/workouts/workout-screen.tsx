@@ -142,6 +142,11 @@ function ActiveWorkout() {
   const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
   const effortScale = snapshot?.preferences.effortScale ?? "rir";
 
+  /** Built once rather than scanned per card, and read for three fields each. */
+  const exercisesById = new Map(
+    (snapshot?.exerciseNames ?? []).map((row) => [row.id, row]),
+  );
+
   return (
     <Shell>
       <FailedOperations sessionId={active.id} ops={ops} />
@@ -167,22 +172,35 @@ function ActiveWorkout() {
       <ol className="flex flex-col gap-3" data-testid="workout-exercise-list">
         {[...active.exerciseLogs]
           .sort((a, b) => a.position - b.position)
-          .map((log) => (
-            <ExerciseCard
-              key={log.id}
-              log={log}
-              planned={plannedExerciseFor(snapshot?.todayPlan ?? null, log)}
-              name={
-                snapshot?.exerciseNames.find((row) => row.id === log.exerciseId)
-                  ?.name ?? "Unnamed exercise"
-              }
-              sessionId={active.id}
-              ops={ops}
-              unitSystem={unitSystem}
-              unit={entryUnitFor(unitSystem)}
-              effortScale={effortScale}
-            />
-          ))}
+          .map((log) => {
+            /**
+             * The exercise behind the log row, which carries the two columns
+             * that decide what the card renders: `modality` picks the controls
+             * and `laterality` decides whether a set is one row or a pair.
+             *
+             * An exercise the snapshot never named still gets a card. It is a
+             * workout someone is part-way through, and a missing name is not a
+             * reason to hide the sets they have already logged — the strength
+             * variant is the fallback `setVariantFor` would reach anyway.
+             */
+            const exercise = exercisesById.get(log.exerciseId);
+
+            return (
+              <ExerciseCard
+                key={log.id}
+                log={log}
+                planned={plannedExerciseFor(snapshot?.todayPlan ?? null, log)}
+                name={exercise?.name ?? "Unnamed exercise"}
+                modality={exercise?.modality ?? "strength"}
+                laterality={exercise?.laterality ?? null}
+                sessionId={active.id}
+                ops={ops}
+                unitSystem={unitSystem}
+                unit={entryUnitFor(unitSystem)}
+                effortScale={effortScale}
+              />
+            );
+          })}
       </ol>
     </Shell>
   );
