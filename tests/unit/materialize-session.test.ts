@@ -151,3 +151,111 @@ describe("materializeSession", () => {
     expect(payload.timezone).toBe("America/Chicago");
   });
 });
+
+/**
+ * Unilateral sets (DATA_MODEL.md "Conventions").
+ *
+ * Two rows sharing a set number, never reps doubled into one — the asymmetry
+ * between a strong side and a weak one is the thing a unilateral exercise
+ * exists to reveal, and one row cannot hold it.
+ */
+describe("materializeSession — laterality", () => {
+  const EXERCISE_ID = newOperationId();
+
+  const unilateral = [{ id: EXERCISE_ID, laterality: "unilateral" }];
+
+  it("splits every planned set into a left and a right row sharing its set number", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 3 })]),
+      { now: NOW, timezone: "America/Chicago", exerciseNames: unilateral },
+    );
+
+    const sets = payload.exerciseLogs[0]?.setLogs ?? [];
+
+    expect(sets).toHaveLength(6);
+    expect(sets.map((set) => set.setNumber)).toEqual([1, 1, 2, 2, 3, 3]);
+    expect(sets.map((set) => set.side)).toEqual([
+      "left",
+      "right",
+      "left",
+      "right",
+      "left",
+      "right",
+    ]);
+  });
+
+  it("gives the two sides of one set distinct ids, so completing one does not complete both", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 2 })]),
+      { now: NOW, timezone: "America/Chicago", exerciseNames: unilateral },
+    );
+
+    const ids = (payload.exerciseLogs[0]?.setLogs ?? []).map((set) => set.id);
+
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("leaves a bilateral exercise one row per set, with no side field to mean nothing", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 3 })]),
+      {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: [{ id: EXERCISE_ID, laterality: "bilateral" }],
+      },
+    );
+
+    const sets = payload.exerciseLogs[0]?.setLogs ?? [];
+
+    expect(sets).toHaveLength(3);
+    expect(sets.every((set) => set.side === undefined)).toBe(true);
+  });
+
+  it("materializes bilaterally when the snapshot predates the laterality field", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 3 })]),
+      { now: NOW, timezone: "America/Chicago" },
+    );
+
+    expect(payload.exerciseLogs[0]?.setLogs).toHaveLength(3);
+  });
+
+  /**
+   * The clamp is against the ROW budget, not the planned-set count. Over it,
+   * `start_session` does not degrade — it fails to parse, and the workout cannot
+   * begin at all. A unilateral exercise spends the budget twice as fast.
+   */
+  it("keeps an over-long unilateral plan inside the schema's own set-log limit", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 100 })]),
+      { now: NOW, timezone: "America/Chicago", exerciseNames: unilateral },
+    );
+
+    expect(payload.exerciseLogs[0]?.setLogs).toHaveLength(40);
+    expect(
+      workoutOperationSchema.safeParse({
+        operationId: newOperationId(),
+        kind: "start_session",
+        entityId: newOperationId(),
+        payload,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("keeps an over-long bilateral plan inside it too", () => {
+    const { payload } = materializeSession(
+      plan([plannedExercise({ exerciseId: EXERCISE_ID, sets: 100 })]),
+      { now: NOW, timezone: "America/Chicago" },
+    );
+
+    expect(payload.exerciseLogs[0]?.setLogs).toHaveLength(40);
+    expect(
+      workoutOperationSchema.safeParse({
+        operationId: newOperationId(),
+        kind: "start_session",
+        entityId: newOperationId(),
+        payload,
+      }).success,
+    ).toBe(true);
+  });
+});

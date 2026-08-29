@@ -4,7 +4,10 @@ import { materializeSession } from "@/lib/workouts/materialize-session";
 import { enqueueOperation } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { OfflineDb } from "@/lib/offline/db";
-import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
+import type {
+  SnapshotTodayPlanPayload,
+  WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
 
 /**
  * A workout's queue group is its session id.
@@ -31,10 +34,16 @@ export function sessionQueueGroup(sessionId: string): string {
 export async function startWorkout(
   db: OfflineDb,
   plan: SnapshotTodayPlanPayload,
-  options: { now?: Date; timezone?: string } = {},
+  options: {
+    now?: Date;
+    timezone?: string;
+    /** Read only for `laterality`, which decides one row per set or a left/right pair. */
+    exerciseNames?: WorkoutSnapshotPayload["exerciseNames"];
+  } = {},
 ): Promise<string> {
   const session = materializeSession(plan, {
     now: options.now ?? new Date(),
+    exerciseNames: options.exerciseNames ?? [],
     // The zone the workout happened in, snapshotted rather than read back from
     // the profile later: a session logged while travelling belongs to where it
     // was performed.
