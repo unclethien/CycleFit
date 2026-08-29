@@ -5,8 +5,8 @@ import {
   checkinFormSchema,
   isBodyweightInRange,
   toCheckinPayload,
-  toKilograms,
 } from "@/lib/workouts/checkin-form";
+import { toKilograms } from "@/lib/workouts/load-units";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 
 /**
