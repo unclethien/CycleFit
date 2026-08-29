@@ -5,7 +5,9 @@ import { newOperationId } from "@/lib/offline/uuid";
 import { toKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import type { OfflineDb } from "@/lib/offline/db";
+import type { SetVariant } from "@/lib/workouts/modality";
 import type { EffortScale, SetEntry } from "@/lib/workouts/set-entry";
+import type { SET_SIDES } from "@/lib/workouts/operations";
 
 /**
  * The four set mutations, as the queue carries them (OFFLINE_SYNC.md §4).
@@ -25,12 +27,22 @@ type SetContext = {
   sessionId: string;
   unit: EntryUnit;
   effortScale: EffortScale;
+  /** Which controls the row showed, and therefore which fields it may speak for. */
+  variant: SetVariant;
 };
 
+type SetSide = (typeof SET_SIDES)[number];
+
 /**
- * The measurements a strength row records.
+ * The measurements a row records — and only the ones it actually showed.
  *
- * `entryUnit` rides along with the load rather than being inferred later: the
+ * Driven by the variant's own field list rather than by whatever the entry
+ * happens to hold, because the wire format is wide-nullable by design
+ * (DATA_MODEL.md): a treadmill payload carrying a load would serialise, store
+ * and read back perfectly happily as a lie about what was performed. What the
+ * user could see is the only thing they can be said to have recorded.
+ *
+ * `entryUnit` rides along with a load rather than being inferred later: the
  * column stores kilograms, and how the user typed the number is the only thing
  * that says whether `61.23` should read back as 135 lb or as 61.23 kg.
  *
@@ -40,19 +52,57 @@ type SetContext = {
  */
 function measurementsFrom(
   entry: SetEntry,
-  { unit, effortScale }: Pick<SetContext, "unit" | "effortScale">,
+  { unit, effortScale, variant }: Pick<SetContext, "unit" | "effortScale" | "variant">,
 ): Record<string, unknown> {
-  return {
-    ...(entry.load === null
-      ? {}
-      : { loadKg: toKilograms(entry.load, unit), entryUnit: unit }),
-    ...(entry.reps === null ? {} : { reps: entry.reps }),
-    ...(entry.effort === null
-      ? {}
-      : effortScale === "rpe"
-        ? { rpe: entry.effort, effortScale: "rpe" }
-        : { rir: entry.effort, effortScale: "rir" }),
-  };
+  const payload: Record<string, unknown> = {};
+
+  for (const field of variant.fields) {
+    const value = entry[field];
+    if (value === null) continue;
+
+    switch (field) {
+      case "load":
+        payload.loadKg = toKilograms(value, unit);
+        payload.entryUnit = unit;
+        break;
+      case "addedLoad":
+        payload.addedLoadKg = toKilograms(value, unit);
+        payload.entryUnit = unit;
+        break;
+      case "assistedLoad":
+        payload.assistedLoadKg = toKilograms(value, unit);
+        payload.entryUnit = unit;
+        break;
+      case "reps":
+        payload.reps = value;
+        break;
+      case "duration":
+        payload.durationSeconds = value;
+        break;
+      case "distance":
+        payload.distanceM = value;
+        break;
+      case "speed":
+        payload.speedKmh = value;
+        break;
+      case "incline":
+        payload.inclinePct = value;
+        break;
+      case "effort":
+        // RIR and RPE are never conflated (PRODUCT_SPEC §13); which one this is
+        // travels with the number so nothing downstream has to guess.
+        if (effortScale === "rpe") {
+          payload.rpe = value;
+          payload.effortScale = "rpe";
+        } else {
+          payload.rir = value;
+          payload.effortScale = "rir";
+        }
+        break;
+    }
+  }
+
+  return payload;
 }
 
 export async function completeSet(
@@ -117,21 +167,36 @@ export async function addSet(
   input: Pick<SetContext, "sessionId"> & {
     exerciseLogId: string;
     setNumber: number;
+    /**
+     * One operation per side, sharing the set number — the same convention
+     * `materializeSession` follows, so a set added mid-workout is shaped like
+     * the ones the plan produced rather than like a bilateral orphan among them.
+     */
+    sides: readonly SetSide[];
   },
-): Promise<string> {
-  const setLogId = newOperationId();
+): Promise<string[]> {
+  const ids: string[] = [];
 
-  await enqueueOperation(db, {
-    operation: {
-      operationId: newOperationId(),
-      kind: "add_set",
-      entityId: setLogId,
-      payload: { exerciseLogId: input.exerciseLogId, setNumber: input.setNumber },
-    },
-    queueGroup: sessionQueueGroup(input.sessionId),
-  });
+  for (const side of input.sides) {
+    const setLogId = newOperationId();
+    ids.push(setLogId);
 
-  return setLogId;
+    await enqueueOperation(db, {
+      operation: {
+        operationId: newOperationId(),
+        kind: "add_set",
+        entityId: setLogId,
+        payload: {
+          exerciseLogId: input.exerciseLogId,
+          setNumber: input.setNumber,
+          ...(side === "both" ? {} : { side }),
+        },
+      },
+      queueGroup: sessionQueueGroup(input.sessionId),
+    });
+  }
+
+  return ids;
 }
 
 export async function removeSet(

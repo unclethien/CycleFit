@@ -12,7 +12,14 @@ import {
   type EntryUnit,
   type UnitSystem,
 } from "@/lib/workouts/load-units";
-import { setEntryFor, type EffortScale, type SetEntry } from "@/lib/workouts/set-entry";
+import { SET_FIELDS, type SetField, type SetVariant } from "@/lib/workouts/modality";
+import {
+  emptyEntry,
+  entryDiffers,
+  setEntryFor,
+  type EffortScale,
+  type SetEntry,
+} from "@/lib/workouts/set-entry";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
   SnapshotActiveSessionPayload,
@@ -20,7 +27,13 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * One strength set: load, reps, effort, and a tap that says it was performed.
+ * One set: whichever measurements its modality actually poses, and a tap that
+ * says it was performed.
+ *
+ * The controls are not hardcoded. `modality.ts` decides which fields a row
+ * shows and this renders that list, because PRODUCT_SPEC §9 is explicit that
+ * irrelevant fields are never shown — and six near-identical row components
+ * would be six places for the write path to drift apart.
  *
  * Every control writes through the queue (OFFLINE_SYNC.md §4) on the pattern
  * `checkin-form.tsx` established — await the durable write, refresh the engine's
@@ -28,8 +41,6 @@ import type {
  * from a response. What the row claims about a set is `deriveSyncStatus` over
  * the operations that name it, which is the same function the Today badge uses
  * (§8), so the two cannot tell different stories about the same work.
- *
- * D2 is the strength flow; the remaining modality variants are D4.
  */
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
@@ -45,15 +56,56 @@ const STEPPER_CLASS =
 const RIR_OPTIONS = [0, 1, 2, 3, 4, 5];
 const RPE_OPTIONS = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 
+/**
+ * What each stepper is called and how far its buttons move.
+ *
+ * The steps are the smallest change worth a button on a phone rather than the
+ * finest the column stores: five seconds on a plank, ten metres on a row, half
+ * a unit on speed and incline. Every field stays directly editable, so anything
+ * the buttons cannot reach is still one tap away.
+ *
+ * Loads carry the user's unit in the label; distance, speed and incline carry
+ * the column's own, because `load-units.ts` crosses kilograms and pounds only
+ * and there is no decided imperial counterpart for the rest.
+ */
+const FIELD_LABELS: Record<Exclude<SetField, "effort">, (unit: EntryUnit) => string> = {
+  load: (unit) => `Load (${unit})`,
+  addedLoad: (unit) => `Added (${unit})`,
+  assistedLoad: (unit) => `Assist (${unit})`,
+  reps: () => "Reps",
+  duration: () => "Duration (s)",
+  distance: () => "Distance (m)",
+  speed: () => "Speed (km/h)",
+  incline: () => "Incline (%)",
+};
+
+const FIELD_STEPS: Record<
+  Exclude<SetField, "effort">,
+  (increment: number) => number
+> = {
+  load: (increment) => increment,
+  addedLoad: (increment) => increment,
+  assistedLoad: (increment) => increment,
+  reps: () => 1,
+  duration: () => 5,
+  distance: () => 10,
+  speed: () => 0.5,
+  incline: () => 0.5,
+};
+
+/** How a side reads on the row that records it. */
+const SIDE_LABELS = { both: "", left: "L", right: "R" } as const;
+
 /** What is in the boxes, exactly as typed — see the note in `SetRow`. */
-type SetDraft = { load: string; reps: string; effort: string };
+type SetDraft = Record<SetField, string>;
 
 function draftFrom(entry: SetEntry): SetDraft {
-  return {
-    load: entry.load === null ? "" : formatLoad(entry.load),
-    reps: entry.reps === null ? "" : String(entry.reps),
-    effort: entry.effort === null ? "" : String(entry.effort),
-  };
+  return Object.fromEntries(
+    SET_FIELDS.map((field) => {
+      const value = entry[field];
+      return [field, value === null ? "" : formatLoad(value)];
+    }),
+  ) as SetDraft;
 }
 
 /**
@@ -64,16 +116,19 @@ function draftFrom(entry: SetEntry): SetDraft {
  * goes through, and it answers null for both an empty box and `135.`.
  */
 function entryFrom(draft: SetDraft): SetEntry {
-  return {
-    load: nullableNumber(draft.load),
-    reps: nullableNumber(draft.reps),
-    effort: nullableNumber(draft.effort),
-  };
+  const entry = emptyEntry();
+
+  for (const field of SET_FIELDS) {
+    entry[field] = nullableNumber(draft[field]);
+  }
+
+  return entry;
 }
 
 export function SetRow({
   set,
   planned,
+  variant,
   sessionId,
   ops,
   unitSystem,
@@ -83,6 +138,8 @@ export function SetRow({
 }: {
   set: SetLog;
   planned: PlannedExercise | null;
+  /** Which controls this modality poses — see `modality.ts`. */
+  variant: SetVariant;
   sessionId: string;
   /** Every queued operation; the row picks out the ones naming this set. */
   ops: PendingOp[];
@@ -120,29 +177,38 @@ export function SetRow({
    * through the queue, both change the answer. Keyed on the stored values so
    * that an ordinary re-render — a sibling row's operation bumping the pending
    * count — does not throw away a number half-entered.
+   *
+   * The variant is part of the key: a substitution can change an exercise's
+   * modality mid-session, and the boxes then in front of the user are different
+   * boxes.
    */
   const stored = [
     set.loadKg,
+    set.addedLoadKg,
+    set.assistedLoadKg,
     set.reps,
+    set.durationSeconds,
+    set.distanceM,
+    set.speedKmh,
+    set.inclinePct,
     set.rir,
     set.rpe,
     set.completed,
     unit,
     effortScale,
+    variant.kind,
   ].join("|");
   const seen = useRef(stored);
+  const prefillKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
 
   useEffect(() => {
     if (seen.current === stored) return;
     seen.current = stored;
-    setDraft(
-      draftFrom({
-        load: prefilled.load,
-        reps: prefilled.reps,
-        effort: prefilled.effort,
-      }),
-    );
-  }, [stored, prefilled.load, prefilled.reps, prefilled.effort]);
+    setDraft(draftFrom(prefilled));
+    // `prefilled` is rebuilt every render; `prefillKey` is its value identity,
+    // which is what this actually depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored, prefillKey]);
 
   const setOps = ops.filter((op) => op.entityId === set.id);
   const status = deriveSyncStatus({ ops: setOps, reachable: state.reachable });
@@ -199,67 +265,73 @@ export function SetRow({
   /**
    * Whether the row holds a correction that has not been made yet.
    *
+   * Compared over the variant's own fields only, so a value left behind in a
+   * field this modality does not show cannot make a row look dirty forever.
+   *
    * Adjusting a completed set does NOT enqueue on every keystroke or press.
    * Partly because typing `135` would file three operations, but mainly because
    * the server applier is explicit that history is never silently modified — an
    * edit is a deliberate, ledgered act, so it takes a deliberate tap.
    */
-  const dirty =
-    set.completed &&
-    (entry.load !== prefilled.load ||
-      entry.reps !== prefilled.reps ||
-      entry.effort !== prefilled.effort);
+  const dirty = set.completed && entryDiffers(entry, prefilled, variant);
 
   const increment = loadIncrement({ unitSystem });
+  const side = SIDE_LABELS[set.side];
 
   return (
     <li
       className="flex flex-col gap-2 rounded-lg border border-[var(--color-border-subtle)] px-3 py-2"
       data-testid={`set-row-${set.id}`}
       data-completed={set.completed ? "true" : "false"}
+      data-variant={variant.kind}
+      data-side={set.side}
     >
       <div className="flex items-center gap-2">
-        <span className="w-6 text-sm text-[var(--color-ink-muted)]">
+        <span className="w-6 shrink-0 text-sm text-[var(--color-ink-muted)]">
           {set.setNumber}
+          {side ? (
+            <span
+              className="block text-xs font-medium"
+              data-testid={`set-side-${set.id}`}
+            >
+              {side}
+            </span>
+          ) : null}
         </span>
 
-        <Stepper
-          label={`Load (${unit})`}
-          testId={`set-load-${set.id}`}
-          value={draft.load}
-          step={increment}
-          onChange={(load) => setDraft({ ...draft, load })}
-          disabled={busy}
-        />
-
-        <Stepper
-          label="Reps"
-          testId={`set-reps-${set.id}`}
-          value={draft.reps}
-          step={1}
-          onChange={(reps) => setDraft({ ...draft, reps })}
-          disabled={busy}
-        />
-
-        <label className="flex flex-col gap-1">
-          <span className="text-xs text-[var(--color-ink-muted)]">
-            {effortScale.toUpperCase()}
-          </span>
-          <select
-            className={`${CONTROL_CLASS} w-16`}
-            data-testid={`set-effort-${set.id}`}
-            disabled={busy}
-            value={draft.effort}
-            onChange={(event) => setDraft({ ...draft, effort: event.target.value })}
-          >
-            <option value="">—</option>
-            {(effortScale === "rpe" ? RPE_OPTIONS : RIR_OPTIONS).map((option) => (
-              <option key={option} value={option}>
-                {option}
-              </option>
-            ))}
-          </select>
-        </label>
+        {variant.fields.map((field) =>
+          field === "effort" ? (
+            <label key={field} className="flex flex-col gap-1">
+              <span className="text-xs text-[var(--color-ink-muted)]">
+                {effortScale.toUpperCase()}
+              </span>
+              <select
+                className={`${CONTROL_CLASS} w-16`}
+                data-testid={`set-effort-${set.id}`}
+                disabled={busy}
+                value={draft.effort}
+                onChange={(event) => setDraft({ ...draft, effort: event.target.value })}
+              >
+                <option value="">—</option>
+                {(effortScale === "rpe" ? RPE_OPTIONS : RIR_OPTIONS).map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <Stepper
+              key={field}
+              label={FIELD_LABELS[field](unit)}
+              testId={`set-${fieldTestId(field)}-${set.id}`}
+              value={draft[field]}
+              step={FIELD_STEPS[field](increment)}
+              onChange={(value) => setDraft({ ...draft, [field]: value })}
+              disabled={busy}
+            />
+          ),
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-2">
@@ -282,6 +354,7 @@ export function SetRow({
                     entry,
                     unit,
                     effortScale,
+                    variant,
                   })
                 : completeSet(database, {
                     sessionId,
@@ -289,6 +362,7 @@ export function SetRow({
                     entry,
                     unit,
                     effortScale,
+                    variant,
                   }),
             )
           }
@@ -334,12 +408,18 @@ export function SetRow({
   );
 }
 
+/** `addedLoad` reads as `added-load` in a test id, matching the rest of the app. */
+function fieldTestId(field: SetField): string {
+  return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
 /**
  * A number with a pair of large buttons either side of it.
  *
- * The value is always in the unit the user sees, never the kilograms the column
- * stores — `load-units.ts` explains why that direction matters. The field stays
- * directly editable so a load the steppers cannot reach is still one tap away.
+ * A load's value is always in the unit the user sees, never the kilograms the
+ * column stores — `load-units.ts` explains why that direction matters. The field
+ * stays directly editable so a value the steppers cannot reach is still one tap
+ * away.
  *
  * `type="text"` with a decimal keypad rather than `type="number"`: a number
  * input reports an empty value for anything half-typed, which is how a set can

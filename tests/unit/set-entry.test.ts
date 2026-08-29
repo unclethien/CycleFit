@@ -113,7 +113,7 @@ describe("setEntryFor", () => {
       effortScale: "rir",
     });
 
-    expect(entry).toEqual({ load: 135, reps: 5, effort: 2 });
+    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 2 });
   });
 
   it("falls back to last time when the set holds nothing", () => {
@@ -124,7 +124,7 @@ describe("setEntryFor", () => {
       effortScale: "rir",
     });
 
-    expect(entry).toEqual({ load: 135, reps: 5, effort: 2 });
+    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 2 });
   });
 
   it("falls back to the plan's targets when there is no history", () => {
@@ -135,7 +135,7 @@ describe("setEntryFor", () => {
       effortScale: "rir",
     });
 
-    expect(entry).toEqual({ load: 135, reps: 5, effort: 3 });
+    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 3 });
   });
 
   it("is empty when nothing anywhere says what to do", () => {
@@ -146,7 +146,7 @@ describe("setEntryFor", () => {
       effortScale: "rir",
     });
 
-    expect(entry).toEqual({ load: null, reps: null, effort: null });
+    expect(entry).toMatchObject({ load: null, reps: null, effort: null });
   });
 
   it("shows last time's load in the unit the user works in now", () => {
@@ -238,6 +238,117 @@ describe("setEntryFor", () => {
       expect(
         setEntryFor({ set: setLog(), planned, unit: "lb", effortScale: "rir" }).effort,
       ).toBeNull();
+    });
+  });
+
+  /**
+   * PRODUCT_SPEC §9: never assume weight×reps. A prefill that only ever filled
+   * load and reps would leave every timed, distance and cardio row blank while
+   * the data to fill it sat in the same snapshot.
+   */
+  describe("beyond weight and reps", () => {
+    it("prefills a held or timed set from its own duration", () => {
+      expect(
+        setEntryFor({
+          set: setLog({ durationSeconds: 45 }),
+          planned: null,
+          unit: "lb",
+          effortScale: "rir",
+        }).duration,
+      ).toBe(45);
+    });
+
+    it("prefills duration and distance from the plan's targets", () => {
+      const planned = plannedExercise({
+        targetDurationSeconds: 1200,
+        targetDistanceM: "5000.00",
+      });
+      const entry = setEntryFor({
+        set: setLog(),
+        planned,
+        unit: "lb",
+        effortScale: "rir",
+      });
+
+      expect(entry.duration).toBe(1200);
+      expect(entry.distance).toBe(5000);
+    });
+
+    it("prefills speed and incline from last time, which the plan has no target for", () => {
+      const planned = withPrevious([
+        previousSet({ speedKmh: "11.50", inclinePct: "2.5" }),
+      ]);
+      const entry = setEntryFor({
+        set: setLog(),
+        planned,
+        unit: "lb",
+        effortScale: "rir",
+      });
+
+      expect(entry.speed).toBe(11.5);
+      expect(entry.incline).toBe(2.5);
+    });
+
+    it("reads added and assisted load in the user's own unit, as a load", () => {
+      const entry = setEntryFor({
+        set: setLog({ addedLoadKg: "61.23", assistedLoadKg: "61.23" }),
+        planned: null,
+        unit: "lb",
+        effortScale: "rir",
+      });
+
+      expect(entry.addedLoad).toBe(135);
+      expect(entry.assistedLoad).toBe(135);
+    });
+
+    it("prefills the assisted load from the plan target that made the row assisted", () => {
+      expect(
+        setEntryFor({
+          set: setLog(),
+          planned: plannedExercise({ targetAssistedLoadKg: "61.23" }),
+          unit: "lb",
+          effortScale: "rir",
+        }).assistedLoad,
+      ).toBe(135);
+    });
+  });
+
+  /**
+   * A unilateral exercise is two rows sharing a set number (DATA_MODEL.md), and
+   * prefilling the weak side from the strong side's history would paper over
+   * exactly the asymmetry the two rows exist to keep visible.
+   */
+  describe("sides", () => {
+    const planned = withPrevious([
+      previousSet({ setNumber: 1, side: "left", reps: 6 }),
+      previousSet({ setNumber: 1, side: "right", reps: 8 }),
+    ]);
+
+    it("prefills each side from its own history", () => {
+      for (const [side, reps] of [
+        ["left", 6],
+        ["right", 8],
+      ] as const) {
+        expect(
+          setEntryFor({
+            set: setLog({ setNumber: 1, side }),
+            planned,
+            unit: "lb",
+            effortScale: "rir",
+          }).reps,
+        ).toBe(reps);
+      }
+    });
+
+    it("falls back to any side when the exercise was not logged per-side before", () => {
+      expect(
+        setEntryFor({
+          set: setLog({ setNumber: 1, side: "left" }),
+          planned: withPrevious([previousSet({ setNumber: 1, side: "both", reps: 7 })]),
+          unit: "lb",
+          effortScale: "rir",
+        }).reps,
+      ).toBe(7);
     });
   });
 });

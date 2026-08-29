@@ -11,6 +11,7 @@ import {
   type EntryUnit,
   type UnitSystem,
 } from "@/lib/workouts/load-units";
+import { setVariantFor, sidesFor } from "@/lib/workouts/modality";
 import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
@@ -29,13 +30,20 @@ import type {
 type ExerciseLog = SnapshotActiveSessionPayload["exerciseLogs"][number];
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 
-/** DATA_MODEL.md caps a session's set rows per exercise. */
+/**
+ * The operation schema's own cap on a session's set rows per exercise.
+ *
+ * Counted in ROWS, not sets: a unilateral exercise spends two on every one, and
+ * going over does not degrade — `add_set` fails to parse and nothing is added.
+ */
 const MAX_SETS_PER_EXERCISE = 40;
 
 export function ExerciseCard({
   log,
   planned,
   name,
+  modality,
+  laterality,
   sessionId,
   ops,
   unitSystem,
@@ -45,6 +53,10 @@ export function ExerciseCard({
   log: ExerciseLog;
   planned: PlannedExercise | null;
   name: string;
+  /** Picks which controls every set row in this card shows (`modality.ts`). */
+  modality: string;
+  /** Decides whether an added set is one row or a left/right pair. */
+  laterality: string | null;
   sessionId: string;
   ops: PendingOp[];
   unitSystem: UnitSystem;
@@ -57,6 +69,17 @@ export function ExerciseCard({
 
   const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
   const previous = planned?.previousPerformance ?? null;
+
+  /**
+   * Resolved once per card rather than per row: every set of one exercise poses
+   * the same measurements, and deciding it in the row would let two rows of the
+   * same exercise disagree about what was being recorded.
+   */
+  const variant = setVariantFor({
+    modality,
+    targetAssistedLoadKg: planned?.targetAssistedLoadKg,
+  });
+  const sides = sidesFor(laterality);
 
   async function add(): Promise<void> {
     if (db === null || busy) return;
@@ -71,6 +94,7 @@ export function ExerciseCard({
         // One past the highest, so an added set follows the ones already there
         // even after an earlier one was removed.
         setNumber: Math.max(0, ...sets.map((set) => set.setNumber)) + 1,
+        sides,
       });
     } catch {
       // Said out loud rather than swallowed: the tap did nothing, and a button
@@ -109,14 +133,17 @@ export function ExerciseCard({
             key={set.id}
             set={set}
             planned={planned}
+            variant={variant}
             sessionId={sessionId}
             ops={ops}
             unitSystem={unitSystem}
             unit={unit}
             effortScale={effortScale}
             // The last set standing is not removable: an exercise with nothing
-            // to tap reads as a bug rather than as a choice.
-            canRemove={sets.length > 1}
+            // to tap reads as a bug rather than as a choice. A unilateral
+            // exercise counts its pair as one set, so removing down to a lone
+            // left row is not a state the card offers either.
+            canRemove={sets.length > sides.length}
           />
         ))}
       </ol>
@@ -124,7 +151,7 @@ export function ExerciseCard({
       <button
         type="button"
         data-testid={`add-set-${log.id}`}
-        disabled={busy || sets.length >= MAX_SETS_PER_EXERCISE}
+        disabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
         className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
         onClick={() => void add()}
       >
@@ -156,11 +183,30 @@ function summarize(
   const working = previous.sets.filter((set) => !set.isWarmup);
   if (working.length === 0) return "no working sets recorded";
 
+  /**
+   * Described by what the set actually recorded rather than by weight×reps,
+   * which PRODUCT_SPEC §9 is explicit is never to be assumed: a plank
+   * summarised as "— × —" tells the user nothing about a set they held for a
+   * minute, and this line is the only history the logger shows them.
+   */
   return working
     .map((set) => {
+      const parts: string[] = [];
       const load = loadFromText(set.loadKg, unit);
-      const reps = set.reps === null ? "—" : String(set.reps);
-      return load === null ? reps : `${reps} × ${formatLoad(load)} ${unit}`;
+      const added = loadFromText(set.addedLoadKg, unit);
+      const assisted = loadFromText(set.assistedLoadKg, unit);
+
+      if (set.reps !== null) parts.push(`${set.reps} reps`);
+      if (load !== null) parts.push(`${formatLoad(load)} ${unit}`);
+      if (added !== null) parts.push(`+${formatLoad(added)} ${unit}`);
+      if (assisted !== null) parts.push(`−${formatLoad(assisted)} ${unit}`);
+      if (set.durationSeconds !== null) parts.push(`${set.durationSeconds}s`);
+      if (set.distanceM !== null) parts.push(`${set.distanceM} m`);
+      if (set.speedKmh !== null) parts.push(`${set.speedKmh} km/h`);
+      if (set.inclinePct !== null) parts.push(`${set.inclinePct}%`);
+
+      const summary = parts.length === 0 ? "—" : parts.join(" · ");
+      return set.side === "both" ? summary : `${set.side[0]?.toUpperCase()} ${summary}`;
     })
     .join(", ");
 }

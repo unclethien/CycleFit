@@ -1,4 +1,5 @@
 import { loadFromText, type EntryUnit } from "./load-units";
+import { SET_FIELDS, type SetField, type SetVariant } from "./modality";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -21,20 +22,35 @@ import type {
  * recorded in. `entryUnit` records how a number was typed, not how it must be
  * read back; someone who switched to kilograms wants kilograms in front of
  * them, and the stored kilograms are the same either way.
+ *
+ * Every field is filled, not only the ones the variant shows. Which controls
+ * appear is `modality.ts`'s decision, and keeping the two apart means a
+ * substitution that changes an exercise's modality mid-session re-renders
+ * against values that were already there rather than against blanks.
  */
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 type PreviousPerformance = NonNullable<PlannedExercise["previousPerformance"]>;
+type PreviousSet = PreviousPerformance["sets"][number];
 
 export type EffortScale = "rir" | "rpe";
 
-/** A strength row's three editable numbers, in the units the user sees. */
-export type SetEntry = {
-  load: number | null;
-  reps: number | null;
-  effort: number | null;
-};
+/** Every editable number on a set row, in the units the user sees. */
+export type SetEntry = Record<SetField, number | null>;
+
+/** A `numeric` column's text as a plain number — no unit crossing involved. */
+function numberFromText(text: string | null | undefined): number | null {
+  if (text == null) return null;
+
+  const value = Number(text);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** The first source that has something to say, in the fixed order of authority. */
+function firstOf(...values: (number | null)[]): number | null {
+  return values.find((value) => value !== null) ?? null;
+}
 
 export function setEntryFor(input: {
   set: SetLog;
@@ -43,21 +59,75 @@ export function setEntryFor(input: {
   effortScale: EffortScale;
 }): SetEntry {
   const { set, planned, unit, effortScale } = input;
-  const previous = previousSetFor(planned?.previousPerformance ?? null, set.setNumber);
+  const previous = previousSetFor(
+    planned?.previousPerformance ?? null,
+    set.setNumber,
+    set.side,
+  );
 
   return {
-    load:
-      loadFromText(set.loadKg, unit) ??
-      loadFromText(previous?.loadKg ?? null, unit) ??
+    load: firstOf(
+      loadFromText(set.loadKg, unit),
+      loadFromText(previous?.loadKg ?? null, unit),
       loadFromText(planned?.targetLoadKg ?? null, unit),
-    reps: set.reps ?? previous?.reps ?? planned?.repMin ?? planned?.repMax ?? null,
+    ),
+    /**
+     * Bodyweight is not zero load (§9): what is added to or taken off the body
+     * is its own measurement, and the plan carries a target only for the
+     * assisted half of that pair.
+     */
+    addedLoad: firstOf(
+      loadFromText(set.addedLoadKg, unit),
+      loadFromText(previous?.addedLoadKg ?? null, unit),
+    ),
+    assistedLoad: firstOf(
+      loadFromText(set.assistedLoadKg, unit),
+      loadFromText(previous?.assistedLoadKg ?? null, unit),
+      loadFromText(planned?.targetAssistedLoadKg ?? null, unit),
+    ),
+    reps: firstOf(
+      set.reps,
+      previous?.reps ?? null,
+      planned?.repMin ?? planned?.repMax ?? null,
+    ),
+    duration: firstOf(
+      set.durationSeconds,
+      previous?.durationSeconds ?? null,
+      planned?.targetDurationSeconds ?? null,
+    ),
+    /**
+     * Distance, speed and incline stay in the units the columns store — metres,
+     * km/h, percent — because there is no imperial counterpart decided for them.
+     * `load-units.ts` crosses kilograms and pounds only, and inventing miles
+     * here would put a number in front of the user that nothing else agrees on.
+     */
+    distance: firstOf(
+      numberFromText(set.distanceM),
+      numberFromText(previous?.distanceM),
+      numberFromText(planned?.targetDistanceM ?? null),
+    ),
+    speed: firstOf(numberFromText(set.speedKmh), numberFromText(previous?.speedKmh)),
+    incline: firstOf(
+      numberFromText(set.inclinePct),
+      numberFromText(previous?.inclinePct),
+    ),
     effort: effortFor({ set, previous, planned, effortScale }),
   };
 }
 
+/** Whether two entries differ on any field the variant actually shows. */
+export function entryDiffers(a: SetEntry, b: SetEntry, variant: SetVariant): boolean {
+  return variant.fields.some((field) => a[field] !== b[field]);
+}
+
+/** An entry with nothing in it, for a field list to be laid over. */
+export function emptyEntry(): SetEntry {
+  return Object.fromEntries(SET_FIELDS.map((field) => [field, null])) as SetEntry;
+}
+
 function effortFor(input: {
   set: SetLog;
-  previous: PreviousPerformance["sets"][number] | null;
+  previous: PreviousSet | null;
   planned: PlannedExercise | null;
   effortScale: EffortScale;
 }): number | null {
@@ -70,16 +140,14 @@ function effortFor(input: {
    * near-maximal one.
    */
   if (effortScale === "rpe") {
-    return set.rpe !== null
-      ? Number(set.rpe)
-      : previous?.rpe != null
-        ? Number(previous.rpe)
-        : planned?.targetRpe != null
-          ? Number(planned.targetRpe)
-          : null;
+    return firstOf(
+      numberFromText(set.rpe),
+      numberFromText(previous?.rpe),
+      numberFromText(planned?.targetRpe ?? null),
+    );
   }
 
-  return set.rir ?? previous?.rir ?? planned?.targetRir ?? null;
+  return firstOf(set.rir, previous?.rir ?? null, planned?.targetRir ?? null);
 }
 
 /**
@@ -91,6 +159,12 @@ function effortFor(input: {
  * nothing, because the alternative is an empty box precisely when the user is
  * deepest into the work.
  *
+ * Matched on SIDE first where the row has one. A unilateral exercise is logged
+ * as a left row and a right row (DATA_MODEL.md), and prefilling the weak side
+ * from the strong side's history is exactly the asymmetry the two rows exist to
+ * keep visible. Falls back to ignoring side, so a set performed before the
+ * exercise was logged per-side still prefills something.
+ *
  * Warm-ups are skipped: they are not what the working set should be compared
  * against, and prefilling a working set from a warm-up would put a bar-only
  * load in front of someone about to lift.
@@ -98,15 +172,19 @@ function effortFor(input: {
 function previousSetFor(
   previous: PreviousPerformance | null,
   setNumber: number,
-): PreviousPerformance["sets"][number] | null {
+  side: PreviousSet["side"],
+): PreviousSet | null {
   if (previous === null) return null;
 
   const working = previous.sets.filter((set) => !set.isWarmup);
   if (working.length === 0) return null;
 
+  const sameSide = working.filter((set) => set.side === side);
+  const candidates = sameSide.length > 0 ? sameSide : working;
+
   return (
-    working.find((set) => set.setNumber === setNumber) ??
-    working[working.length - 1] ??
+    candidates.find((set) => set.setNumber === setNumber) ??
+    candidates[candidates.length - 1] ??
     null
   );
 }
