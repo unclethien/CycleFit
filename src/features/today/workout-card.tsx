@@ -89,7 +89,9 @@ export function WorkoutCard() {
     setError(null);
 
     try {
-      await startWorkout(db, plan as SnapshotTodayPlanPayload);
+      await startWorkout(db, plan as SnapshotTodayPlanPayload, {
+        exerciseNames: snapshot?.exerciseNames ?? [],
+      });
     } catch {
       setStarting(false);
       setError("This device could not start the workout. Nothing was recorded.");

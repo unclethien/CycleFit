@@ -17,6 +17,8 @@ import type {
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 import type { OperationOf } from "@/lib/workouts/operations";
+import { MAX_SET_LOGS_PER_EXERCISE } from "@/lib/workouts/operations";
+import { sidesFor } from "@/lib/workouts/modality";
 import { newOperationId } from "@/lib/offline/uuid";
 
 type StartSessionPayload = OperationOf<"start_session">["payload"];
@@ -30,8 +32,16 @@ type StartSessionPayload = OperationOf<"start_session">["payload"];
  */
 const DEFAULT_SET_COUNT = 1;
 
-/** DATA_MODEL.md caps a session's set rows; the plan is validated long before. */
-const MAX_SETS_PER_EXERCISE = 100;
+/**
+ * The budget is ROWS, not planned sets, because a unilateral exercise spends
+ * two rows on every one of them.
+ *
+ * `MAX_SET_LOGS_PER_EXERCISE` is the operation schema's own limit, so exceeding
+ * it does not degrade — `start_session` fails to parse and the workout cannot
+ * begin at all. Clamping against the same constant the schema uses is what
+ * makes an over-long plan produce a short session rather than no session.
+ */
+const MAX_SET_ROWS_PER_EXERCISE = MAX_SET_LOGS_PER_EXERCISE;
 
 export type MaterializedSession = {
   /** The session id — `start_session`'s `entityId`, and the queue group. */
@@ -41,7 +51,17 @@ export type MaterializedSession = {
 
 export function materializeSession(
   plan: SnapshotTodayPlanPayload,
-  options: { now: Date; timezone: string },
+  options: {
+    now: Date;
+    timezone: string;
+    /**
+     * The snapshot's exercise names, read only for `laterality` — which decides
+     * whether a planned set becomes one row or a left/right pair. Absent, every
+     * exercise materializes bilaterally, which is what a snapshot cached before
+     * the field existed reads back as.
+     */
+    exerciseNames?: readonly { id: string; laterality?: string | null }[];
+  },
 ): MaterializedSession {
   const sessionId = newOperationId();
 
@@ -52,6 +72,13 @@ export function materializeSession(
    * cannot disagree if a later read ever returns them in another order.
    */
   const ordered = [...plan.plannedExercises].sort((a, b) => a.position - b.position);
+
+  const laterality = new Map(
+    (options.exerciseNames ?? []).map((exercise) => [
+      exercise.id,
+      exercise.laterality ?? null,
+    ]),
+  );
 
   return {
     sessionId,
@@ -65,7 +92,10 @@ export function materializeSession(
         plannedExerciseId: planned.id,
         exerciseId: planned.exerciseId,
         position: planned.position,
-        setLogs: materializeSetLogs(planned.sets),
+        setLogs: materializeSetLogs(
+          planned.sets,
+          sidesFor(laterality.get(planned.exerciseId)),
+        ),
       })),
     },
   };
@@ -81,13 +111,21 @@ export function materializeSession(
  */
 function materializeSetLogs(
   sets: number | null,
+  sides: readonly ("both" | "left" | "right")[],
 ): StartSessionPayload["exerciseLogs"][number]["setLogs"] {
-  const count = Math.min(Math.max(sets ?? DEFAULT_SET_COUNT, 1), MAX_SETS_PER_EXERCISE);
+  const budget = Math.max(1, Math.floor(MAX_SET_ROWS_PER_EXERCISE / sides.length));
+  const count = Math.min(Math.max(sets ?? DEFAULT_SET_COUNT, 1), budget);
 
-  return Array.from({ length: count }, (_unused, index) => ({
-    id: newOperationId(),
-    setNumber: index + 1,
-  }));
+  return Array.from({ length: count }, (_unused, index) =>
+    sides.map((side) => ({
+      id: newOperationId(),
+      setNumber: index + 1,
+      // Omitted for a bilateral row: the column defaults to `both`, and saying
+      // so explicitly would put a field on every ordinary set that means
+      // nothing. A side is only ever written where it distinguishes two rows.
+      ...(side === "both" ? {} : { side }),
+    })),
+  ).flat();
 }
 
 /**
