@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
   formatRest,
   restAnchorFor,
   restStateAt,
   type RestAnchor,
+  type RestState,
 } from "@/lib/workouts/rest-timer";
 import type {
   SnapshotActiveSessionPayload,
@@ -14,19 +15,18 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * The rest between sets.
+ * The rest between sets: the rule for whether one is owed, and the markup for
+ * saying so.
  *
- * A leaf on purpose. `useActiveSession` re-runs `resolveActiveSession` on every
- * render and hands back fresh object identities, and every `SetRow` re-derives
- * its prefill and filters the operation list as it goes — so a one-second tick
- * held at screen level would re-render every row of the workout every second,
- * on a phone, mid-set. The tick is state here and nowhere else; what the parent
- * passes down changes only when a set is actually completed.
+ * Split into a hook and a presentational half because `TimerBar` owns the
+ * sticky bar and has to know whether rest is showing BEFORE it decides to draw
+ * a bar at all — an empty bordered box at the top of a workout is worse than no
+ * bar. The hook answers that question; the component renders the answer.
  *
- * Nothing here counts down. Every redraw asks `rest-timer.ts` what the clock
- * says, so a tick that iOS never delivered costs a redraw and not a second
- * (PWA.md §3). The listeners below are what make the redraw happen promptly on
- * return; they are not what makes the answer right.
+ * Nothing here counts down, and the clock is not held here either. Every redraw
+ * asks `rest-timer.ts` what the clock says, so a tick that iOS never delivered
+ * costs a redraw and not a second (PWA.md §3). `now` arrives from `TimerBar`,
+ * which owns the single tick the whole bar shares.
  */
 
 const ADJUST_SECONDS = 15;
@@ -60,16 +60,26 @@ type RestOverride = {
 const overrideKey = (anchor: RestAnchor): string =>
   `${anchor.setId}:${anchor.completedAtMs}`;
 
-export function RestTimer({
+/** What `TimerBar` needs to decide whether to draw a bar, and what to put in it. */
+export type RestTimerView = {
+  showing: boolean;
+  state: RestState | null;
+  /** The adjustment in force, so the adjust buttons move from it rather than from zero. */
+  addedSeconds: number;
+  change: (patch: Partial<Omit<RestOverride, "key">>) => void;
+};
+
+export function useRestTimer({
   session,
   plan,
   defaultRestSeconds,
+  now,
 }: {
   session: SnapshotActiveSessionPayload;
   plan: SnapshotTodayPlanPayload | null;
   defaultRestSeconds: number;
-}) {
-  const [now, setNow] = useState(() => Date.now());
+  now: number;
+}): RestTimerView {
   const [override, setOverride] = useState<RestOverride | null>(null);
 
   const anchor = restAnchorFor({ session, plan, defaultRestSeconds });
@@ -96,72 +106,33 @@ export function RestTimer({
 
   const showing = state !== null && !state.isStale && applied?.skipped !== true;
 
-  /**
-   * Redraw for as long as the bar is on screen — which outlasts the rest.
-   *
-   * Stopping at zero was the obvious thing and it was wrong: `now` would freeze
-   * at the tick that crossed over, so the overrun would sit at `+0:00` and the
-   * bar would never reach the staleness that dismisses it. The user would be
-   * left looking at a spent timer that had stopped telling them anything, on a
-   * screen Wake Lock is holding awake for them.
-   *
-   * This terminates on its own. The overrun is what drives `isStale`, staleness
-   * clears `showing`, and a cleared `showing` clears the interval — so it runs
-   * for at most twice the rest it was serving.
-   *
-   * The dependency is a boolean rather than the clock, so the interval is made
-   * once when a rest starts rather than torn down and rebuilt every second.
-   */
-  useEffect(() => {
-    if (!showing) return;
+  const change = (patch: Partial<Omit<RestOverride, "key">>): void => {
+    if (anchor === null) return;
 
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [showing]);
-
-  /**
-   * Catch up the moment the page is looked at again.
-   *
-   * A backgrounded page gets its interval throttled or suspended outright on
-   * iOS, so without these the first correct redraw after a screen lock would
-   * wait for a tick that is not coming. The answer was never wrong — it simply
-   * was not drawn — and any one of the three events is enough, which is why all
-   * three are registered rather than the one that ought to be sufficient. The
-   * sync engine hedges the same way for the same reason.
-   */
-  useEffect(() => {
-    const resync = (): void => setNow(Date.now());
-
-    document.addEventListener("visibilitychange", resync);
-    window.addEventListener("pageshow", resync);
-    window.addEventListener("focus", resync);
-
-    return () => {
-      document.removeEventListener("visibilitychange", resync);
-      window.removeEventListener("pageshow", resync);
-      window.removeEventListener("focus", resync);
-    };
-  }, []);
-
-  if (anchor === null || state === null || !showing) return null;
-
-  const key = overrideKey(anchor);
-  const change = (patch: Partial<Omit<RestOverride, "key">>): void =>
     setOverride({
-      key,
+      key: overrideKey(anchor),
       addedSeconds: applied?.addedSeconds ?? 0,
       startedAtMs: applied?.startedAtMs ?? null,
       skipped: applied?.skipped ?? false,
       ...patch,
     });
+  };
 
+  return { showing, state, addedSeconds: applied?.addedSeconds ?? 0, change };
+}
+
+/** The rest as the bar shows it. Rendered only when `useRestTimer` says so. */
+export function RestTimerContent({
+  state,
+  change,
+  addedSeconds,
+}: {
+  state: RestState;
+  change: RestTimerView["change"];
+  addedSeconds: number;
+}) {
   return (
-    <section
-      // Sticky rather than in the flow: the rest is the one thing on this screen
-      // that is worth reading without first finding it.
-      className="sticky top-0 z-10 flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
-      data-testid="rest-timer"
-    >
+    <div className="flex flex-col gap-2" data-testid="rest-timer">
       <div className="flex items-baseline justify-between">
         {/*
           Announced, while the number beside it is not. The label changes twice
@@ -189,9 +160,7 @@ export function RestTimer({
           type="button"
           data-testid="rest-subtract"
           className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
-          onClick={() =>
-            change({ addedSeconds: (applied?.addedSeconds ?? 0) - ADJUST_SECONDS })
-          }
+          onClick={() => change({ addedSeconds: addedSeconds - ADJUST_SECONDS })}
         >
           −{ADJUST_SECONDS}s
         </button>
@@ -199,9 +168,7 @@ export function RestTimer({
           type="button"
           data-testid="rest-add"
           className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
-          onClick={() =>
-            change({ addedSeconds: (applied?.addedSeconds ?? 0) + ADJUST_SECONDS })
-          }
+          onClick={() => change({ addedSeconds: addedSeconds + ADJUST_SECONDS })}
         >
           +{ADJUST_SECONDS}s
         </button>
@@ -224,6 +191,6 @@ export function RestTimer({
           Skip
         </button>
       </div>
-    </section>
+    </div>
   );
 }
