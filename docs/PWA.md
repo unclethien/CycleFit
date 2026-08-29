@@ -58,11 +58,21 @@ pattern; it is a static page, not a functional replacement for the logger.
 ### Offline cold-start of critical routes (MVP-critical)
 
 `/~offline` alone is NOT enough for the core scenario (force-quit → no-internet
-gym → cold open). `/today` and `/workout/[sessionId]` are **client routes whose
-shells are SW-precached** (FRONTEND_DATA_ARCHITECTURE.md §1): the SW serves the
-cached shell HTML/JS for these navigations when offline; the shell hydrates
-from the Dexie snapshot (OFFLINE_SYNC.md §2) first and reconciles with the
-network when available. `/~offline` remains the fallback for every OTHER
+gym → cold open). `/today` and `/workout` are **client routes whose shells are
+SW-precached** (FRONTEND_DATA_ARCHITECTURE.md §1): the SW serves the cached
+shell HTML/JS for these navigations when offline; the shell hydrates from the
+Dexie snapshot (OFFLINE_SYNC.md §2) first and reconciles with the network when
+available.
+
+The logger carries no session id in its path. A dynamic route builds as
+server-rendered-on-demand and so has no URL to precache — and the id would be
+redundant anyway, because one active session is an invariant the data layer
+already holds (`findActiveSession` filters `status = 'active'` with `limit(1)`,
+and the snapshot carries a single nullable `activeSession`). `/workout` means
+"the workout you are in the middle of", which is also what a cold start after a
+force-quit needs to resolve with nothing but a cached document. Per-session URLs
+live at `/history/[sessionId]`, which is read-only, server-rendered and has no
+offline requirement. `/~offline` remains the fallback for every OTHER
 document request. e2e gate: cold-open in airplane mode must render today's
 workout and allow logging (Phase 3 success criterion).
 

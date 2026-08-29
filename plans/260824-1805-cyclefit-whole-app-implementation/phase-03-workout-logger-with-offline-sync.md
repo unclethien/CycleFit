@@ -48,10 +48,11 @@ all still hold. One changes _how_ the service-worker work is done:
   - `precachePrerendered` is deliberately `false`; shell routes are listed
     explicitly with the deploy's git SHA as revision (PWA.md §2). Add the
     logger shell there the same way.
-  - `/workout/[sessionId]` is **dynamic**, so it cannot be precached by URL like
-    `/today` was. Precaching its shell needs a different approach than Phase 1
-    used — decide this early, since offline cold-start of the logger is the
-    phase's headline criterion.
+  - The logger is `/workout`, with no session id in the path, and precaches
+    exactly like `/today` did. A dynamic route builds as server-rendered-on-
+    demand and so has no URL to precache; the id was redundant because one
+    active session is already an invariant. Decided 2026-08-29 — see the
+    Revision Log.
   - Registration is explicit, in `src/features/pwa/service-worker-registrar.tsx`;
     Serwist no longer injects it.
 - `/today` already exists as a client route with a precached shell
@@ -114,7 +115,7 @@ is authoritative once synced. Mutation contract:
 - Create: `src/app/api/workouts/ops/route.ts` (single idempotent op endpoint),
   `src/app/api/cycles/*`, `src/app/api/sessions/*` (reads)
 - Create: `src/app/(app)/today/page.tsx`, `src/features/today/*`
-- Create: `src/app/(app)/workout/[sessionId]/page.tsx`,
+- Create: `src/app/(app)/workout/page.tsx`,
   `src/features/workouts/*` (SetRow per modality, RestTimer, WorkTimer,
   SyncBadge, SubstitutionSheet, PainFlag)
 - Create: `src/app/(app)/plan/*` (manual cycle builder/editor),
@@ -172,7 +173,7 @@ is authoritative once synced. Mutation contract:
 7. Finish flow + history views.
 8. Offline cold-start: snapshot cache (today's plan **with embedded previous
    performance** + active session + exercise names) + SW-precached client
-   shells for `/today` and `/workout/[sessionId]` (PWA.md §2) — force-quit →
+   shells for `/today` and `/workout` (PWA.md §2) — force-quit →
    airplane mode → cold open must render and log.
 9. Test sweep: unit (queue, sync engine, reducers), RTL (optimistic set
    completion, rollback, offline badge), integration (idempotency), e2e
@@ -210,6 +211,68 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-08-29 — the logger route, and two decisions about rescheduling
+
+**The logger is `/workout`, with no session id.** This closes the precache
+question the offline-client slice left open and that four handoffs carried
+without resolving.
+
+`additionalPrecacheEntries` takes concrete URLs with a revision, which is why
+`/today` could be precached: it builds as static. A dynamic route builds as
+server-rendered-on-demand, and App Router has no static-fallback shell —
+`generateStaticParams` cannot enumerate session ids that do not exist yet. So
+there is no URL to precache, and offline cold start of the logger is the
+phase's headline criterion.
+
+The alternative considered was keeping `/workout/[sessionId]` and serving it a
+synthetic precached shell through a Serwist document route ordered ahead of the
+`/~offline` fallback, with the client parsing the id off `location.pathname`.
+Rejected: it puts branching service-worker logic in the one path that must not
+fail in airplane mode, to preserve an id the client can already derive.
+
+One active session is an invariant the data layer holds — `findActiveSession`
+filters `status = 'active'` with `limit(1)`, and the snapshot carries a single
+nullable `activeSession`. `/workout` therefore means "the workout you are in
+the middle of", which is what a cold start after a force-quit has to resolve
+from a cached document and nothing else. It is also more forgiving of the
+failure it exists for: a force-quit loses the tab, and with it the id that the
+dynamic route needed to get back.
+
+Per-session URLs were only ever wanted for history, and this file already
+scopes history to `/history` + `/history/[sessionId]` — Server Components,
+read-only, no offline requirement, so dynamic routes are correct there.
+
+`docs/PWA.md` §2 and `docs/FRONTEND_DATA_ARCHITECTURE.md` §1 were amended to
+match. The offline-client slice's entry below still describes the question as
+open; that entry is a record of what was true when it was written and has been
+left alone.
+
+**Reschedule is online-only, and leaves this phase's logger work.** Step 5 says
+"reschedule … via op". Rescheduling is a planning act done at home with a
+network, not something done mid-workout in a basement; what must survive no
+signal is logging sets, and that already does. No eleventh operation kind for
+it.
+
+**An unplanned rest day is the better shape, and is deferred to its own slice.**
+One tap to skip today reads better than picking a target date, but it is not
+the cheap change it looks like. Today's plan is
+`daysBetween(cycle.startsOn, today)`, so moving the start date forward resolves
+_tomorrow_ correctly while resolving _today_ to the day already trained.
+Correct behavior needs the mapping to become "days since start, minus rest days
+taken" — and that mapping is computed in four places which must agree:
+`buildTodayPlan`, the plan builder's weekday labels, `cycleEndDate`, and Phase
+4's review. A plan screen and a Today screen disagreeing about which day it is
+would be worse than not having the feature.
+
+It is a migration too, not a constant: `OPERATION_KINDS` is backed by the
+`client_operation_kind` Postgres enum, and those tables now hold real data.
+
+Note `workout_days.is_rest` already exists and the snapshot carries it —
+_planned_ rest days are modelled; this is only about unplanned ones. Deferred
+until the logger has been dogfooded, because two weeks of real use answers
+whether an unplanned rest day should slide the whole cycle or simply skip a
+day, and that is cheaper to settle with evidence than by argument.
 
 ### 2026-08-25 — onboarding, the manual cycle builder and the check-in (slice C1)
 
