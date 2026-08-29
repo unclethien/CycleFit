@@ -192,7 +192,14 @@ function snapshot(
         },
       ],
     },
-    exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
+    exerciseNames: [
+      {
+        id: EXERCISE_ID,
+        name: "Back Squat",
+        modality: "strength",
+        laterality: "bilateral",
+      },
+    ],
     preferences: {
       unitSystem: options.unitSystem ?? "imperial",
       effortScale: options.effortScale ?? "rir",

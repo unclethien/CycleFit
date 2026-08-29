@@ -160,6 +160,17 @@ const snapshotExerciseName = z.object({
   id: z.uuid(),
   name: z.string(),
   modality: z.string(),
+  /**
+   * Which side a set is performed on, which decides whether the logger writes
+   * one row per set or two (DATA_MODEL.md: unilateral logging is two `set_logs`
+   * sharing a set number, never reps-doubled into one).
+   *
+   * Defaulted rather than required so that a snapshot cached by an earlier build
+   * still parses — §2's rule for adding a field to an existing key. Null is the
+   * column's own absence and reads as bilateral, which is what an exercise that
+   * never said otherwise is.
+   */
+  laterality: z.string().nullable().default(null),
 });
 
 /**

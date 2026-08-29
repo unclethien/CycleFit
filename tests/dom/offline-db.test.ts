@@ -63,6 +63,7 @@ function snapshotPayload(
         id: "018f9c3a-0000-7000-8000-00000000aaaa",
         name: "Back Squat",
         modality: "strength",
+        laterality: "bilateral",
       },
     ],
     preferences: {
