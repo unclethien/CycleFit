@@ -60,6 +60,16 @@ export const workoutKeys = {
   snapshots: () => [...workoutKeys.all, "snapshot"] as const,
   cachedSnapshot: () => [...workoutKeys.snapshots(), "cached"] as const,
   liveSnapshot: () => [...workoutKeys.snapshots(), "live"] as const,
+  /**
+   * The queue rows themselves, read alongside the snapshot (§2).
+   *
+   * Deliberately carries nothing from the engine's published state. Keying it
+   * on the pending COUNT looked equivalent and is not: a drain flips an
+   * operation from `pending` to `failed` in place, leaving the count untouched,
+   * so the key would not change and the screen would keep rendering rows from
+   * before the failure. The engine's own notifications invalidate this instead.
+   */
+  pendingOps: () => [...workoutKeys.all, "pending-ops"] as const,
 };
 
 /**
