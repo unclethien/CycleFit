@@ -402,8 +402,14 @@ export function SetRow({
           a hold, an interval, a machine row. PRODUCT_SPEC §9 asks that a row
           never pose a question its exercise does not, and a Start button on a
           set of squats is exactly that.
+
+          And only while the set is still ahead of the user. Offering it on a
+          recorded set was worse than useless: the screen ends a timer whose set
+          is complete, so the tap set a timer that was derived straight back to
+          null — the label stayed "Start" and no bar appeared. A control that
+          silently does nothing is how a user comes to distrust the screen.
         */}
-        {variantHasField(variant, "duration") ? (
+        {variantHasField(variant, "duration") && !set.completed ? (
           <button
             type="button"
             data-testid={`work-toggle-${set.id}`}
