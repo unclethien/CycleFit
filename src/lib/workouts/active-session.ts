@@ -3,50 +3,298 @@
  *
  * OFFLINE_SYNC.md §2 is explicit that the snapshot is never the source of truth
  * and is never merged with pending operations for display — the UI reads the
- * queue and the snapshot together at render time. This is that read.
+ * queue and the snapshot together at render time. This is that read, in two
+ * parts: pick the session that is under way, then fold onto it the set
+ * operations the server has not acknowledged.
  *
- * Writing the optimistic session into the snapshot instead would be the merge
- * §2 forbids, and it loses data rather than merely bending a rule: a refresh
- * that lands before the queue drains gets `activeSession: null` from a server
- * that has not seen `start_session` yet, and overwrites the workout the user is
- * in the middle of. The queue is the durable record until the drain removes it,
- * so the queue is what fills the gap.
+ * Writing the result into the snapshot instead would be the merge §2 forbids,
+ * and it loses data rather than merely bending a rule: a refresh that lands
+ * before the queue drains gets `activeSession: null` from a server that has not
+ * seen `start_session` yet, and overwrites the workout the user is in the
+ * middle of. The queue is the durable record until the drain removes it, so the
+ * queue is what fills the gap. Folding here is a read; nothing durable moves.
+ *
+ * Projecting rather than holding completion in component state is what makes a
+ * refresh mid-workout survivable. Once `start_session` has drained the snapshot
+ * carries the session, and every set completed since is queued and nothing
+ * else — so a resolver that stopped at server truth would redraw completed sets
+ * as empty. The user then taps them again, and the second operation carries a
+ * new `opId` that the ledger cannot recognise as the same act.
  */
 import { sessionSnapshotFrom } from "@/lib/workouts/materialize-session";
 import type { PendingOp } from "@/lib/offline/db";
+import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 type ActiveSession = NonNullable<WorkoutSnapshotPayload["activeSession"]>;
+type ExerciseLog = ActiveSession["exerciseLogs"][number];
+type SetLog = ExerciseLog["setLogs"][number];
 
 export function resolveActiveSession(
   snapshot: WorkoutSnapshotPayload | null,
   pendingOps: PendingOp[],
 ): ActiveSession | null {
-  /**
-   * A session the server already knows about wins.
-   *
-   * Once `start_session` has drained, the server's copy carries everything the
-   * projection below can only guess at — anything applied by an operation that
-   * has since been removed from the queue.
-   */
-  if (snapshot?.activeSession) return snapshot.activeSession;
+  const base = resolveBaseSession(snapshot, pendingOps);
+  if (base === null) return null;
 
-  const started = latestStartSession(pendingOps);
-  if (!started) return null;
+  return projectSetOps(base, pendingOps);
+}
 
-  /**
-   * A session that was finished or abandoned before either operation reached
-   * the server is not active, even though its `start_session` is still queued.
-   * Reading the queue means reading all of it.
-   */
-  if (pendingOps.some((op) => isSessionEnd(op) && op.entityId === started.entityId)) {
-    return null;
+/**
+ * Which session is under way, before any set operation is applied.
+ *
+ * The snapshot wins when the server knows of a session, because its copy
+ * carries everything a projection can only guess at — anything applied by an
+ * operation that has since drained and left the queue.
+ *
+ * It does not win unconditionally, though, and the earlier version of this
+ * function returned it before ever reading the queue. A workout finished or
+ * abandoned with no network has both a server that still calls it active and a
+ * queued end operation saying otherwise, and the queue is the newer of the two.
+ * Reading the queue means reading all of it.
+ */
+function resolveBaseSession(
+  snapshot: WorkoutSnapshotPayload | null,
+  pendingOps: PendingOp[],
+): ActiveSession | null {
+  const fromServer = snapshot?.activeSession ?? null;
+  if (fromServer !== null && !isEndedInQueue(fromServer.id, pendingOps)) {
+    return fromServer;
   }
+
+  /**
+   * Either the server knows of no session, or the one it knows of was ended on
+   * this device — and a workout can be ended and another begun before either
+   * operation is sent, so the queue is still worth asking.
+   */
+  const started = latestStartSession(pendingOps);
+  if (started === null) return null;
+  if (isEndedInQueue(started.entityId, pendingOps)) return null;
 
   return sessionSnapshotFrom({
     sessionId: started.entityId,
-    payload: started.payload as Parameters<typeof sessionSnapshotFrom>[0]["payload"],
+    payload: started.payload as OperationOf<"start_session">["payload"],
   });
+}
+
+/** The four operations that change a session's set rows, in `seq` order. */
+const SET_OPERATION_KINDS = new Set<PendingOp["kind"]>([
+  "complete_set",
+  "edit_set",
+  "add_set",
+  "remove_set",
+]);
+
+/**
+ * The session as it will be once the queue drains.
+ *
+ * Every applier is idempotent and silently skips an operation whose target is
+ * not in the tree, which is load-bearing rather than defensive. An operation
+ * whose response was lost is both applied server-side and still queued (§6's
+ * reclaim), so after a snapshot refresh the base already contains its effect
+ * and this re-applies it. Every payload carries absolute values and never
+ * increments, so re-application changes nothing — provided the appliers stay
+ * written as "set to", never "add to".
+ *
+ * Operations are matched by the ids they target rather than filtered by queue
+ * group first. Set-log and exercise-log ids are minted per session, so an
+ * operation belonging to another workout matches nothing here and falls through
+ * the same skip that covers a genuinely absent target.
+ *
+ * `status` is deliberately not consulted. A `failed` operation is still queued,
+ * still retryable under the same `opId`, and still describes something the user
+ * did — so it keeps its effect on screen beside a "Sync failed" indicator, and
+ * discarding it is what takes that effect away. §11 makes discard the deliberate
+ * act, and this is what makes it feel like one. Skipping failed operations here
+ * would instead have a completed set flip back to empty on its own while its
+ * operation sat in the failed list, which is the harder thing to explain to
+ * someone holding a phone.
+ *
+ * One window this cannot close: the engine refreshes the snapshot only after a
+ * whole drain finishes with no halted group, and operations leave the queue one
+ * at a time as each is accepted. If one is accepted and the network dies before
+ * the next, it is gone from the queue while the snapshot still predates it, and
+ * that set reads uncompleted until a clean drain. That is display staleness and
+ * not lost work — the server holds it, and completing it again is an update to
+ * the same absolute values.
+ */
+export function projectSetOps(
+  session: ActiveSession,
+  pendingOps: PendingOp[],
+): ActiveSession {
+  const ordered = pendingOps
+    .filter((op) => SET_OPERATION_KINDS.has(op.kind))
+    .sort((a, b) => a.seq - b.seq);
+
+  if (ordered.length === 0) return session;
+
+  // Copied before anything is written, so the snapshot object React is holding
+  // is never mutated underneath it.
+  const exerciseLogs = session.exerciseLogs.map((log) => ({
+    ...log,
+    setLogs: log.setLogs.map((set) => ({ ...set })),
+  }));
+
+  for (const op of ordered) {
+    switch (op.kind) {
+      case "complete_set":
+        applyCompleteSet(exerciseLogs, op);
+        break;
+      case "edit_set":
+        applyEditSet(exerciseLogs, op);
+        break;
+      case "add_set":
+        applyAddSet(exerciseLogs, op);
+        break;
+      case "remove_set":
+        applyRemoveSet(exerciseLogs, op);
+        break;
+      default:
+        break;
+    }
+  }
+
+  return { ...session, exerciseLogs };
+}
+
+function applyCompleteSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  const set = findSet(exerciseLogs, op.entityId);
+  if (set === null) return;
+
+  const payload = op.payload as OperationOf<"complete_set">["payload"];
+
+  Object.assign(set, measurementPatch(payload), {
+    completed: true,
+    completedAt: payload.completedAt,
+  });
+
+  if (payload.isWarmup !== undefined) set.isWarmup = payload.isWarmup;
+  if (payload.side !== undefined) set.side = payload.side;
+}
+
+/**
+ * An edit never touches `completed` — removing a set is what `remove_set` is
+ * for, and the server applier holds the same rule.
+ */
+function applyEditSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  const set = findSet(exerciseLogs, op.entityId);
+  if (set === null) return;
+
+  const payload = op.payload as OperationOf<"edit_set">["payload"];
+
+  Object.assign(set, measurementPatch(payload));
+
+  if (payload.isWarmup !== undefined) set.isWarmup = payload.isWarmup;
+  if (payload.side !== undefined) set.side = payload.side;
+  if (payload.completedAt !== undefined) set.completedAt = payload.completedAt;
+}
+
+function applyAddSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  // Already present: this is a re-delivery, not a second set.
+  if (findSet(exerciseLogs, op.entityId) !== null) return;
+
+  const payload = op.payload as OperationOf<"add_set">["payload"];
+  const log = exerciseLogs.find((candidate) => candidate.id === payload.exerciseLogId);
+  if (log === undefined) return;
+
+  log.setLogs.push({
+    ...emptySetLog(op.entityId, payload.exerciseLogId, payload.setNumber),
+    ...measurementPatch(payload),
+    isWarmup: payload.isWarmup ?? false,
+    side: payload.side ?? "both",
+    completed: payload.completed ?? false,
+    completedAt: payload.completedAt ?? null,
+  });
+
+  // Stable, so unilateral rows sharing a set number keep the order they were
+  // added in rather than swapping between renders.
+  log.setLogs.sort((a, b) => a.setNumber - b.setNumber);
+}
+
+function applyRemoveSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  for (const log of exerciseLogs) {
+    const index = log.setLogs.findIndex((set) => set.id === op.entityId);
+    if (index === -1) continue;
+
+    log.setLogs.splice(index, 1);
+    return;
+  }
+}
+
+function findSet(exerciseLogs: ExerciseLog[], setLogId: string): SetLog | null {
+  for (const log of exerciseLogs) {
+    const set = log.setLogs.find((candidate) => candidate.id === setLogId);
+    if (set) return set;
+  }
+
+  return null;
+}
+
+/**
+ * The measurements an operation names, in the form the snapshot holds them.
+ *
+ * Postgres `numeric` arrives as text and the repositories pass it through
+ * unparsed, so a projected value has to be rendered at the same scale the
+ * column stores — otherwise a set visibly changes the moment its operation
+ * drains and the server's own text replaces this one.
+ *
+ * Only fields the payload actually names are returned. An operation is a
+ * partial update, and an absent field means "leave this alone", not "clear it".
+ */
+function measurementPatch(payload: SetMeasurements): Partial<SetLog> {
+  const patch: Partial<SetLog> = {};
+
+  if (payload.loadKg !== undefined) patch.loadKg = payload.loadKg.toFixed(2);
+  if (payload.addedLoadKg !== undefined) {
+    patch.addedLoadKg = payload.addedLoadKg.toFixed(2);
+  }
+  if (payload.assistedLoadKg !== undefined) {
+    patch.assistedLoadKg = payload.assistedLoadKg.toFixed(2);
+  }
+  if (payload.bodyweightKg !== undefined) {
+    patch.bodyweightKg = payload.bodyweightKg.toFixed(2);
+  }
+  if (payload.distanceM !== undefined) patch.distanceM = payload.distanceM.toFixed(2);
+  if (payload.speedKmh !== undefined) patch.speedKmh = payload.speedKmh.toFixed(2);
+  if (payload.inclinePct !== undefined) {
+    patch.inclinePct = payload.inclinePct.toFixed(1);
+  }
+  if (payload.rpe !== undefined) patch.rpe = payload.rpe.toFixed(1);
+  if (payload.reps !== undefined) patch.reps = payload.reps;
+  if (payload.durationSeconds !== undefined) {
+    patch.durationSeconds = payload.durationSeconds;
+  }
+  if (payload.rir !== undefined) patch.rir = payload.rir;
+  if (payload.effortScale !== undefined) patch.effortScale = payload.effortScale;
+  if (payload.entryUnit !== undefined) patch.entryUnit = payload.entryUnit;
+
+  return patch;
+}
+
+/** A row with nothing recorded, which `add_set`'s payload then fills in. */
+function emptySetLog(id: string, exerciseLogId: string, setNumber: number): SetLog {
+  return {
+    id,
+    exerciseLogId,
+    setNumber,
+    isWarmup: false,
+    completed: false,
+    side: "both",
+    loadKg: null,
+    addedLoadKg: null,
+    assistedLoadKg: null,
+    bodyweightKg: null,
+    reps: null,
+    durationSeconds: null,
+    distanceM: null,
+    speedKmh: null,
+    inclinePct: null,
+    rir: null,
+    rpe: null,
+    effortScale: null,
+    entryUnit: null,
+    completedAt: null,
+  };
 }
 
 /**
@@ -67,6 +315,11 @@ function latestStartSession(pendingOps: PendingOp[]): PendingOp | null {
   return latest;
 }
 
-function isSessionEnd(op: PendingOp): boolean {
-  return op.kind === "finish_session" || op.kind === "abandon_session";
+/** Whether a queued operation ends this session, whatever the server thinks. */
+function isEndedInQueue(sessionId: string, pendingOps: PendingOp[]): boolean {
+  return pendingOps.some(
+    (op) =>
+      (op.kind === "finish_session" || op.kind === "abandon_session") &&
+      op.entityId === sessionId,
+  );
 }
