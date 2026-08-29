@@ -62,3 +62,6 @@ yarn-error.log*
 # To stop them being written at all, set agentRules: false in next.config.ts.
 /AGENTS.md
 /CLAUDE.md
+
+# per-machine agent settings, not project configuration
+/.claude/
