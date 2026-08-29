@@ -1,0 +1,126 @@
+import { plannedExerciseFor } from "./planned-exercise";
+import type {
+  SnapshotActiveSessionPayload,
+  SnapshotTodayPlanPayload,
+} from "./snapshot";
+
+/**
+ * A superset is one thing the user walks through, not two exercises that happen
+ * to be adjacent.
+ *
+ * The rest between partners was already right — `rest-timer.ts` returns zero
+ * until the last exercise of a group and the group's own rest after it — but
+ * the logger drew a flat list, so the workout that said "A1, then A2, three
+ * rounds" arrived as two unrelated cards. This module is the missing half: what
+ * belongs with what, and what each partner is called.
+ *
+ * Pure, and separate from the screen, because the segmentation rule is the part
+ * that is easy to get quietly wrong and it is cheaper to test as data than as a
+ * rendered tree.
+ *
+ * The order comes from the SESSION, not the plan. Logs are already sorted by
+ * the position they are being performed in, and consecutive runs sharing a
+ * group become a block — rather than re-deriving an order from the plan and
+ * risking a picture that disagrees with the sets underneath it. A group whose
+ * members are not consecutive therefore renders as more than one block, which
+ * is an honest account of what the user is actually doing.
+ */
+
+type ExerciseLog = SnapshotActiveSessionPayload["exerciseLogs"][number];
+type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
+type ExerciseGroup = SnapshotTodayPlanPayload["groups"][number];
+
+export type WorkoutEntry = {
+  log: ExerciseLog;
+  planned: PlannedExercise | null;
+  /** `A1`, `A2` … Null for anything not in a superset or circuit. */
+  partnerLabel: string | null;
+};
+
+export type WorkoutBlock = {
+  /** Stable across renders: the group's id, or the first log's. */
+  key: string;
+  /** Null for a run of exercises that are not grouped. */
+  group: ExerciseGroup | null;
+  /** The group's own label, or a letter from its position. */
+  label: string | null;
+  entries: WorkoutEntry[];
+};
+
+/**
+ * `A`, `B`, `C` … for a group that did not name itself.
+ *
+ * Beyond twenty-six it repeats rather than producing `[`, which is the sort of
+ * output nobody planning a workout would recognise. A cycle with that many
+ * groups on one day is not a thing this has to be clever about.
+ */
+function letterFor(position: number): string {
+  return String.fromCharCode(65 + (((position % 26) + 26) % 26));
+}
+
+export function groupLabelFor(group: ExerciseGroup): string {
+  return group.label ?? letterFor(group.position);
+}
+
+/**
+ * The workout as blocks, in the order it is being performed.
+ *
+ * A `normal` group is not a block. It exists in the schema as the absence of
+ * grouping, and drawing a header round a single exercise because the planner
+ * gave it a row of its own would be adding furniture with no meaning behind it
+ * — the rest timer already treats `normal` as ungrouped for the same reason.
+ */
+export function blocksFor(input: {
+  session: SnapshotActiveSessionPayload;
+  plan: SnapshotTodayPlanPayload | null;
+}): WorkoutBlock[] {
+  const { session, plan } = input;
+
+  const logs = [...session.exerciseLogs].sort((a, b) => a.position - b.position);
+  const blocks: WorkoutBlock[] = [];
+
+  for (const log of logs) {
+    const planned = plannedExerciseFor(plan, log);
+
+    const group =
+      planned === null || planned.groupId === null
+        ? null
+        : (plan?.groups.find((candidate) => candidate.id === planned.groupId) ?? null);
+
+    const grouped = group !== null && group.kind !== "normal" ? group : null;
+
+    const label = grouped === null ? null : groupLabelFor(grouped);
+
+    const entry: WorkoutEntry = {
+      log,
+      planned,
+      partnerLabel:
+        grouped === null || label === null
+          ? null
+          : `${label}${(planned?.groupPosition ?? 0) + 1}`,
+    };
+
+    /**
+     * Extend the block being built only while it is the SAME group.
+     *
+     * Ungrouped exercises never merge with each other: each is its own block, so
+     * that the screen can render them exactly as it did before there were any
+     * groups at all.
+     */
+    const open = blocks.at(-1);
+
+    if (grouped !== null && open?.group?.id === grouped.id) {
+      open.entries.push(entry);
+      continue;
+    }
+
+    blocks.push({
+      key: grouped === null ? log.id : `${grouped.id}:${log.id}`,
+      group: grouped,
+      label,
+      entries: [entry],
+    });
+  }
+
+  return blocks;
+}

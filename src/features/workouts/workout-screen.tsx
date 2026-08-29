@@ -14,7 +14,9 @@ import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { entryUnitFor } from "@/lib/workouts/load-units";
+import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
+import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import { durationFrom } from "@/lib/workouts/work-timer";
 import type { StoppedWork } from "@/features/workouts/set-row";
 import type { SessionUser } from "@/server/auth/session";
@@ -233,9 +235,81 @@ function ActiveWorkout() {
   /** The row's Stop and the bar's Stop agree because both read this. */
   const timingSetId = work === null ? null : (running?.setId ?? null);
 
+  /** The workout as it is performed: supersets and circuits as single blocks. */
+  const blocks = blocksFor({ session: active, plan: snapshot?.todayPlan ?? null });
+
+  // Read out here because `card` is a declaration, and TypeScript will not carry
+  // the null check above into a function it cannot see the call sites of.
+  const activeSessionId = active.id;
+
+  /**
+   * The exercise the most recently completed set belongs to, which is where the
+   * "go to the next partner" cue goes.
+   *
+   * Reusing the rest timer's own anchor rather than deciding separately what
+   * "just finished" means — two answers to that question would eventually
+   * disagree, and this one is already the definition the rest is measured from.
+   * The cue itself stays OFF the timer (a D3 decision): it belongs on the card
+   * the user is looking at, not in a bar that is counting.
+   */
+  const anchorLogId =
+    restAnchorFor({
+      session: active,
+      plan: snapshot?.todayPlan ?? null,
+      defaultRestSeconds: snapshot?.preferences.restTimerDefaultSeconds ?? 120,
+    })?.exerciseLogId ?? null;
+
+  function card(entry: WorkoutEntry, next: WorkoutEntry | null) {
+    /**
+     * The exercise behind the log row, which carries the two columns that
+     * decide what the card renders: `modality` picks the controls and
+     * `laterality` decides whether a set is one row or a pair.
+     *
+     * An exercise the snapshot never named still gets a card. It is a workout
+     * someone is part-way through, and a missing name is not a reason to hide
+     * the sets they have already logged — the strength variant is the fallback
+     * `setVariantFor` would reach anyway.
+     */
+    const exercise = exercisesById.get(entry.log.exerciseId);
+
+    /**
+     * Shown only on the card whose set was just completed, and only while a
+     * partner follows it. A cue standing permanently beside every partner would
+     * be decoration; this one appears at the one moment it is an instruction.
+     */
+    const cue =
+      next === null || entry.log.id !== anchorLogId
+        ? null
+        : `Go to ${next.partnerLabel ?? "the next exercise"} now — ${
+            exercisesById.get(next.log.exerciseId)?.name ?? "next exercise"
+          }`;
+
+    return (
+      <ExerciseCard
+        key={entry.log.id}
+        log={entry.log}
+        planned={entry.planned}
+        name={exercise?.name ?? "Unnamed exercise"}
+        modality={exercise?.modality ?? "strength"}
+        laterality={exercise?.laterality ?? null}
+        partnerLabel={entry.partnerLabel}
+        cue={cue}
+        sessionId={activeSessionId}
+        ops={ops}
+        unitSystem={unitSystem}
+        unit={entryUnitFor(unitSystem)}
+        effortScale={effortScale}
+        timingSetId={timingSetId}
+        stoppedWork={stopped}
+        onStartWork={startWork}
+        onStopWork={stopWork}
+      />
+    );
+  }
+
   return (
     <Shell>
-      <FailedOperations sessionId={active.id} ops={ops} />
+      <FailedOperations sessionId={activeSessionId} ops={ops} />
 
       <TimerBar
         session={active}
@@ -257,41 +331,35 @@ function ActiveWorkout() {
       ) : null}
 
       <ol className="flex flex-col gap-3" data-testid="workout-exercise-list">
-        {[...active.exerciseLogs]
-          .sort((a, b) => a.position - b.position)
-          .map((log) => {
-            /**
-             * The exercise behind the log row, which carries the two columns
-             * that decide what the card renders: `modality` picks the controls
-             * and `laterality` decides whether a set is one row or a pair.
-             *
-             * An exercise the snapshot never named still gets a card. It is a
-             * workout someone is part-way through, and a missing name is not a
-             * reason to hide the sets they have already logged — the strength
-             * variant is the fallback `setVariantFor` would reach anyway.
-             */
-            const exercise = exercisesById.get(log.exerciseId);
+        {blocks.map((block) =>
+          block.group === null ? (
+            block.entries.map((entry) => card(entry, null))
+          ) : (
+            <li
+              key={block.key}
+              className="flex flex-col gap-2 rounded-xl border border-[var(--color-accent)] px-2 py-2"
+              data-testid={`group-${block.group.id}`}
+            >
+              {/*
+                What the group IS, said once above its partners rather than
+                repeated on each. A superset is one thing the user walks
+                through, and its rounds belong to the whole of it.
+              */}
+              <p className="px-2 text-sm font-medium">
+                <span data-testid={`group-label-${block.group.id}`}>{block.label}</span>
+                {" · "}
+                {block.group.kind === "circuit" ? "Circuit" : "Superset"}
+                {block.group.rounds === null ? null : ` · ${block.group.rounds} rounds`}
+              </p>
 
-            return (
-              <ExerciseCard
-                key={log.id}
-                log={log}
-                planned={plannedExerciseFor(snapshot?.todayPlan ?? null, log)}
-                name={exercise?.name ?? "Unnamed exercise"}
-                modality={exercise?.modality ?? "strength"}
-                laterality={exercise?.laterality ?? null}
-                sessionId={active.id}
-                ops={ops}
-                unitSystem={unitSystem}
-                unit={entryUnitFor(unitSystem)}
-                effortScale={effortScale}
-                timingSetId={timingSetId}
-                stoppedWork={stopped}
-                onStartWork={startWork}
-                onStopWork={stopWork}
-              />
-            );
-          })}
+              <ol className="flex flex-col gap-3">
+                {block.entries.map((entry, index) =>
+                  card(entry, block.entries[index + 1] ?? null),
+                )}
+              </ol>
+            </li>
+          ),
+        )}
       </ol>
     </Shell>
   );
