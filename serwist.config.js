@@ -36,13 +36,18 @@ export default serwist({
    * deploy invalidates them atomically. PWA.md §2 is explicit that per-asset
    * content hashing alone is not enough for the top-level shell entry.
    *
-   * `/today` is the offline cold-start target (FRONTEND_DATA_ARCHITECTURE.md
-   * §1): force-quit → airplane mode → cold open has to render from this cached
-   * shell. `/~offline` is the fallback document for every other navigation.
+   * `/today` and `/workout` are the offline cold-start targets
+   * (FRONTEND_DATA_ARCHITECTURE.md §1): force-quit → airplane mode → cold open
+   * has to render both from these cached shells. The logger carries no session
+   * id in its path precisely so it has a URL to list here — a dynamic route is
+   * server-rendered on demand and cannot be precached (PWA.md §2).
+   *
+   * `/~offline` is the fallback document for every other navigation.
    */
   precachePrerendered: false,
   additionalPrecacheEntries: [
     { url: "/today", revision },
+    { url: "/workout", revision },
     { url: "/~offline", revision },
   ],
 });
