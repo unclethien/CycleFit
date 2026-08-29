@@ -248,6 +248,16 @@ the same plan. The next-partner cue reuses the rest timer's own anchor for "just
 finished" rather than inventing a second answer, and sits on the card, not the
 timer (the D3 decision).
 
+**The review gate found two defects in this slice's own new code, both fixed.**
+The Start button was offered on a completed set and the tap did nothing — the
+screen ends a timer whose set is complete, so it was derived straight back to
+null (`4d0d84a`). And `groupLabelFor` fell back only on null, so a group label
+typed and later CLEARED reached it as `""` and every partner rendered as a bare
+"1" and "2" (`4682319`); the reader was fixed rather than the schema, because the
+column already holds empty strings on cycles built before now. One further
+finding was checked and REJECTED: starting a second work timer discarding the
+first is deliberate and documented, not a defect.
+
 **A gap worth naming: a circuit's rounds are displayed but not tracked.** The
 group's `rounds` is shown on the block header, and the cue moves the user from
 A1 to A2 — but nothing sends them back to A1 for round two, because `set_logs`
