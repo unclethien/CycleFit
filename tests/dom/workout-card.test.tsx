@@ -81,7 +81,12 @@ function snapshot(overrides: Record<string, unknown> = {}) {
       plannedExercises: [plannedExercise()],
     },
     exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
-    preferences: { unitSystem: "imperial", effortScale: "rir" },
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    },
     ...overrides,
   };
 }

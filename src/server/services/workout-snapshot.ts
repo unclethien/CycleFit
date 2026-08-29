@@ -96,6 +96,10 @@ export type SnapshotExerciseName = {
 export type SnapshotPreferences = {
   unitSystem: "imperial" | "metric";
   effortScale: "rir" | "rpe";
+  /** How long the logger rests the user after a set, absent a per-exercise value. */
+  restTimerDefaultSeconds: number;
+  /** Whether the logger asks to hold the screen awake (PWA.md §3). */
+  wakeLockEnabled: boolean;
 };
 
 export type WorkoutSnapshot = {
@@ -109,6 +113,8 @@ export type WorkoutSnapshot = {
 const DEFAULT_PREFERENCES: SnapshotPreferences = {
   unitSystem: "imperial",
   effortScale: "rir",
+  restTimerDefaultSeconds: 120,
+  wakeLockEnabled: true,
 };
 
 /** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
@@ -149,7 +155,12 @@ export async function getWorkoutSnapshot(
     todayPlan,
     exerciseNames: await findExerciseNames([...referenced]),
     preferences: settings
-      ? { unitSystem: settings.unitSystem, effortScale: settings.effortScale }
+      ? {
+          unitSystem: settings.unitSystem,
+          effortScale: settings.effortScale,
+          restTimerDefaultSeconds: settings.restTimerDefaultSeconds,
+          wakeLockEnabled: settings.wakeLockEnabled,
+        }
       : DEFAULT_PREFERENCES,
   };
 }

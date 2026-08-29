@@ -164,7 +164,12 @@ const populated: WorkoutSnapshot = {
       modality: "strength",
     },
   ],
-  preferences: { unitSystem: "imperial", effortScale: "rir" },
+  preferences: {
+    unitSystem: "imperial",
+    effortScale: "rir",
+    restTimerDefaultSeconds: 150,
+    wakeLockEnabled: false,
+  },
 };
 
 describe("the snapshot wire contract", () => {
@@ -189,7 +194,12 @@ describe("the snapshot wire contract", () => {
       exerciseNames: [],
       // Present even for a user with nothing planned: the logger's unit and
       // effort scale are profile defaults, never absent.
-      preferences: { unitSystem: "imperial", effortScale: "rir" },
+      preferences: {
+        unitSystem: "imperial",
+        effortScale: "rir",
+        restTimerDefaultSeconds: 120,
+        wakeLockEnabled: true,
+      },
     });
 
     expect(parsed.success).toBe(true);
@@ -209,6 +219,33 @@ describe("the snapshot wire contract", () => {
     // wholesale, so a half-written one becomes what an offline cold start shows.
     const { todayPlan: _omitted, ...withoutPlan } = populated;
     expect(workoutSnapshotSchema.safeParse(withoutPlan).success).toBe(false);
+  });
+
+  /**
+   * The reason the timer settings carry `.default()` instead of being required.
+   *
+   * A snapshot cached by the build before they existed has to keep parsing:
+   * `readSnapshot` parses whatever Dexie holds, and a failure there reads back
+   * as "no cached workout" — which is what an offline cold start renders. A
+   * required field would therefore have emptied the logger for anyone who
+   * force-quit into airplane mode before their next online refresh.
+   */
+  it("still reads a snapshot cached before the timer settings existed", () => {
+    const cached: unknown = {
+      ...populated,
+      preferences: { unitSystem: "metric", effortScale: "rpe" },
+    };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.preferences).toEqual({
+      unitSystem: "metric",
+      effortScale: "rpe",
+      // The same values `user_profiles` would have given them.
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    });
   });
 
   it("rejects a numeric sent as a number rather than as Postgres text", () => {

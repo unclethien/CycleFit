@@ -65,7 +65,12 @@ function snapshotPayload(
         modality: "strength",
       },
     ],
-    preferences: { unitSystem: "imperial", effortScale: "rir" },
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    },
     ...overrides,
   };
 }

@@ -117,7 +117,26 @@ describe("the snapshot's shape", () => {
     expect(snapshot.preferences).toEqual({
       unitSystem: "metric",
       effortScale: "rpe",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
     });
+  });
+
+  /**
+   * The rest timer runs with no network, so how long it runs for has to be on
+   * the device before the network goes. The per-exercise `restSeconds` in
+   * today's plan overrides this; this is what the logger falls back to.
+   */
+  it("carries the profile's own rest length and Wake Lock setting", async () => {
+    await db
+      .update(userProfiles)
+      .set({ restTimerDefaultSeconds: 210, wakeLockEnabled: false })
+      .where(eq(userProfiles.userId, userId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.restTimerDefaultSeconds).toBe(210);
+    expect(snapshot.preferences.wakeLockEnabled).toBe(false);
   });
 
   it("falls back to the column defaults when there is no profile row", async () => {
@@ -128,6 +147,8 @@ describe("the snapshot's shape", () => {
     expect(snapshot.preferences).toEqual({
       unitSystem: "imperial",
       effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
     });
   });
 
