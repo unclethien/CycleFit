@@ -6,17 +6,26 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
+import { ExerciseCard } from "@/features/workouts/exercise-card";
+import { FailedOperations } from "@/features/workouts/failed-operations";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
+import { entryUnitFor } from "@/lib/workouts/load-units";
+import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
- * The logger shell.
+ * The logger.
  *
- * D1 lands the route, its precache entry and the session read — the shell that
- * an offline cold start has to be able to open. Set logging itself is D2; what
- * this proves now is that a workout started in airplane mode is still there
- * after a force-quit, which is the plumbing everything else sits on.
+ * D1 landed the route, its precache entry and the session read — the shell an
+ * offline cold start has to be able to open. D2 fills it in: set rows that
+ * write through the queue, so a workout begun in airplane mode can be performed
+ * as well as resumed.
+ *
+ * Everything the screen needs comes from the Dexie snapshot and the queue, read
+ * together (OFFLINE_SYNC.md §2). Nothing here waits on a network, including the
+ * unit a load is shown in — that arrives in the snapshot for exactly this
+ * reason.
  */
 
 export function WorkoutScreen() {
@@ -62,7 +71,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
-  const { session: active, snapshot, isPending } = useActiveSession();
+  const { session: active, snapshot, ops, isPending } = useActiveSession();
 
   if (isPending) {
     return (
@@ -75,6 +84,15 @@ function ActiveWorkout() {
   if (active === null) {
     return (
       <Shell>
+        {/*
+          Shown here too, and over every group rather than one workout's.
+          Resolving to no session is itself something a parked operation can
+          cause — an end operation the server refuses leaves the queue saying
+          the workout is over and the group halted — and a recovery surface
+          that only existed beside an active workout would disappear precisely
+          when it was the only way out.
+        */}
+        <FailedOperations ops={ops} />
         <p data-testid="workout-none">No workout in progress.</p>
         <Link href="/today" className="underline" data-testid="workout-today-link">
           Back to today
@@ -83,31 +101,65 @@ function ActiveWorkout() {
     );
   }
 
+  /**
+   * The column defaults, for the case where there is no cached snapshot at all
+   * — a workout begun from a queued `start_session` on a device whose cache was
+   * cleared, or one written by a build from before `preferences` existed.
+   *
+   * A metric user would then be shown pounds until the next online refresh.
+   * Accepted rather than guessed around: there is nowhere offline to learn the
+   * real answer, and the alternative is refusing to render a workout that is
+   * under way.
+   */
+  const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
+  const effortScale = snapshot?.preferences.effortScale ?? "rir";
+
   return (
     <Shell>
+      <FailedOperations sessionId={active.id} ops={ops} />
+
       <ol className="flex flex-col gap-3" data-testid="workout-exercise-list">
         {[...active.exerciseLogs]
           .sort((a, b) => a.position - b.position)
           .map((log) => (
-            <li
+            <ExerciseCard
               key={log.id}
-              className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
-            >
-              <p className="font-medium">
-                {snapshot?.exerciseNames.find((row) => row.id === log.exerciseId)
-                  ?.name ?? "Unnamed exercise"}
-              </p>
-              <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-                {log.setLogs.length} {log.setLogs.length === 1 ? "set" : "sets"}
-              </p>
-            </li>
+              log={log}
+              planned={plannedFor(snapshot?.todayPlan ?? null, log)}
+              name={
+                snapshot?.exerciseNames.find((row) => row.id === log.exerciseId)
+                  ?.name ?? "Unnamed exercise"
+              }
+              sessionId={active.id}
+              ops={ops}
+              unitSystem={unitSystem}
+              unit={entryUnitFor(unitSystem)}
+              effortScale={effortScale}
+            />
           ))}
       </ol>
-
-      <p className="text-sm text-[var(--color-ink-muted)]">
-        Logging sets arrives in the next slice.
-      </p>
     </Shell>
+  );
+}
+
+/**
+ * The plan row a session's exercise came from — its targets and the previous
+ * performance the snapshot embedded.
+ *
+ * Matched on `plannedExerciseId` first, and on the exercise itself only as a
+ * fallback: a set added mid-workout has no plan row, and a substitution changes
+ * which exercise is being performed without changing which row it replaced.
+ */
+function plannedFor(
+  plan: SnapshotTodayPlanPayload | null,
+  log: { plannedExerciseId: string | null; exerciseId: string },
+) {
+  if (plan === null) return null;
+
+  return (
+    plan.plannedExercises.find((planned) => planned.id === log.plannedExerciseId) ??
+    plan.plannedExercises.find((planned) => planned.exerciseId === log.exerciseId) ??
+    null
   );
 }
 
