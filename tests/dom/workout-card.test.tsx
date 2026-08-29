@@ -81,6 +81,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
       plannedExercises: [plannedExercise()],
     },
     exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
+    preferences: { unitSystem: "imperial", effortScale: "rir" },
     ...overrides,
   };
 }

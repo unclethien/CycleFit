@@ -205,13 +205,14 @@ describe("POST /api/workouts/ops", () => {
 });
 
 describe("GET /api/workouts/snapshot", () => {
-  it("answers 200 with the three keys the offline cache stores", async () => {
+  it("answers 200 with the keys the offline cache stores", async () => {
     const response = await getSnapshot();
 
     expect(response.status).toBe(200);
     expect(Object.keys((await response.json()) as object).sort()).toEqual([
       "activeSession",
       "exerciseNames",
+      "preferences",
       "todayPlan",
     ]);
   });

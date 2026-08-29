@@ -30,7 +30,7 @@ import {
  * The offline snapshot (docs/OFFLINE_SYNC.md §2).
  *
  * This is the whole of what an offline cold start has to work from, so the
- * assertions are about completeness as much as correctness: exactly three keys,
+ * assertions are about completeness as much as correctness: exactly the keys,
  * previous performance already embedded, and a name for every exercise the
  * client will have to render — including one the plan does not mention because
  * it was substituted in.
@@ -91,14 +91,44 @@ afterAll(async () => {
 });
 
 describe("the snapshot's shape", () => {
-  it("carries exactly the three keys the offline cache stores", async () => {
+  it("carries exactly the keys the offline cache stores", async () => {
     const snapshot = await getWorkoutSnapshot(userId, NOW);
 
     expect(Object.keys(snapshot).sort()).toEqual([
       "activeSession",
       "exerciseNames",
+      "preferences",
       "todayPlan",
     ]);
+  });
+
+  /**
+   * The logger renders loads and effort from these with no network, so they
+   * have to be the user's own rather than a guess made on the device.
+   */
+  it("carries the profile's own unit and effort scale", async () => {
+    await db
+      .update(userProfiles)
+      .set({ unitSystem: "metric", effortScale: "rpe" })
+      .where(eq(userProfiles.userId, userId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences).toEqual({
+      unitSystem: "metric",
+      effortScale: "rpe",
+    });
+  });
+
+  it("falls back to the column defaults when there is no profile row", async () => {
+    await db.delete(userProfiles).where(eq(userProfiles.userId, userId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences).toEqual({
+      unitSystem: "imperial",
+      effortScale: "rir",
+    });
   });
 
   it("is empty rather than absent for a user with no cycle", async () => {

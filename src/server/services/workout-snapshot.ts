@@ -23,12 +23,12 @@ import {
   getPreviousPerformance,
   type PreviousPerformance,
 } from "@/server/services/previous-performance";
-import { findProfileTimezone } from "@/server/repositories/profile";
+import { findProfileSnapshotSettings } from "@/server/repositories/profile";
 
 /**
  * The offline read cache, assembled in one pass (docs/OFFLINE_SYNC.md §2).
  *
- * Exactly the three keys §2 names, from one request. Three endpoints would let
+ * Exactly the keys §2 names, from one request. Separate endpoints would let
  * the client persist a snapshot stitched together from different instants — a
  * plan from before a substitution beside a session from after it — and the
  * snapshot is overwritten wholesale on refresh, so that torn state would then
@@ -86,10 +86,29 @@ export type SnapshotExerciseName = {
   modality: string;
 };
 
+/**
+ * The profile settings the logger needs with no network (§2).
+ *
+ * Not nullable: both columns are `NOT NULL` with defaults, and a user with no
+ * profile row reads back the same defaults the database would have given them,
+ * so the logger never has to decide what to show in their absence.
+ */
+export type SnapshotPreferences = {
+  unitSystem: "imperial" | "metric";
+  effortScale: "rir" | "rpe";
+};
+
 export type WorkoutSnapshot = {
   activeSession: SnapshotActiveSession | null;
   todayPlan: SnapshotTodayPlan | null;
   exerciseNames: SnapshotExerciseName[];
+  preferences: SnapshotPreferences;
+};
+
+/** Mirrors the column defaults in `user_profiles`, for a missing profile row. */
+const DEFAULT_PREFERENCES: SnapshotPreferences = {
+  unitSystem: "imperial",
+  effortScale: "rir",
 };
 
 /** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
@@ -105,7 +124,8 @@ export async function getWorkoutSnapshot(
   userId: string,
   now: Date = new Date(),
 ): Promise<WorkoutSnapshot> {
-  const timezone = resolveTimeZone(await findProfileTimezone(userId));
+  const settings = await findProfileSnapshotSettings(userId);
+  const timezone = resolveTimeZone(settings?.timezone);
   const today = localDate(now, timezone);
 
   const [activeSession, todayPlan] = await Promise.all([
@@ -128,6 +148,9 @@ export async function getWorkoutSnapshot(
     activeSession,
     todayPlan,
     exerciseNames: await findExerciseNames([...referenced]),
+    preferences: settings
+      ? { unitSystem: settings.unitSystem, effortScale: settings.effortScale }
+      : DEFAULT_PREFERENCES,
   };
 }
 

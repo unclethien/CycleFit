@@ -77,7 +77,12 @@ function server() {
 }
 
 function snapshotPayload(): WorkoutSnapshotPayload {
-  return { activeSession: null, todayPlan: null, exerciseNames: [] };
+  return {
+    activeSession: null,
+    todayPlan: null,
+    exerciseNames: [],
+    preferences: { unitSystem: "imperial", effortScale: "rir" },
+  };
 }
 
 function engineFor(

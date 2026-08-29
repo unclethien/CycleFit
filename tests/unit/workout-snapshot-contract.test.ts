@@ -164,6 +164,7 @@ const populated: WorkoutSnapshot = {
       modality: "strength",
     },
   ],
+  preferences: { unitSystem: "imperial", effortScale: "rir" },
 };
 
 describe("the snapshot wire contract", () => {
@@ -186,6 +187,9 @@ describe("the snapshot wire contract", () => {
       activeSession: null,
       todayPlan: null,
       exerciseNames: [],
+      // Present even for a user with nothing planned: the logger's unit and
+      // effort scale are profile defaults, never absent.
+      preferences: { unitSystem: "imperial", effortScale: "rir" },
     });
 
     expect(parsed.success).toBe(true);
@@ -196,7 +200,7 @@ describe("the snapshot wire contract", () => {
     expect(workoutSnapshotSchema.safeParse(overTheWire).success).toBe(true);
   });
 
-  it("declares exactly the three keys the response carries", () => {
+  it("declares exactly the keys the response carries", () => {
     expect([...SNAPSHOT_KEYS]).toEqual(Object.keys(populated));
   });
 

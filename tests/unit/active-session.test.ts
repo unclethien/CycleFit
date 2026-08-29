@@ -51,7 +51,12 @@ const PLAN: NonNullable<WorkoutSnapshotPayload["todayPlan"]> = {
 };
 
 function emptySnapshot(): WorkoutSnapshotPayload {
-  return { activeSession: null, todayPlan: PLAN, exerciseNames: [] };
+  return {
+    activeSession: null,
+    todayPlan: PLAN,
+    exerciseNames: [],
+    preferences: { unitSystem: "imperial", effortScale: "rir" },
+  };
 }
 
 function startOp(seq: number): PendingOp {
