@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -8,10 +9,12 @@ import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { RestTimer } from "@/features/workouts/rest-timer";
 import { useActiveSession } from "@/features/workouts/use-active-session";
+import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { entryUnitFor } from "@/lib/workouts/load-units";
-import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
+import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -20,7 +23,8 @@ import type { SessionUser } from "@/server/auth/session";
  * D1 landed the route, its precache entry and the session read — the shell an
  * offline cold start has to be able to open. D2 fills it in: set rows that
  * write through the queue, so a workout begun in airplane mode can be performed
- * as well as resumed.
+ * as well as resumed. D3 adds the rest between those sets, and asks the phone
+ * not to fall asleep during it.
  *
  * Everything the screen needs comes from the Dexie snapshot and the queue, read
  * together (OFFLINE_SYNC.md §2). Nothing here waits on a network, including the
@@ -73,6 +77,30 @@ export function WorkoutScreen() {
 function ActiveWorkout() {
   const { session: active, snapshot, ops, isPending } = useActiveSession();
 
+  /**
+   * Whether to hold the screen awake: the user's tap if they have made one, and
+   * their profile's setting otherwise.
+   *
+   * Derived rather than seeded into state. The snapshot is an asynchronous
+   * Dexie read, so it is null on the first render — a `useState` initialised
+   * from it would capture the fallback and keep it, and someone whose profile
+   * turns Wake Lock off would have it requested anyway the moment their cached
+   * workout loaded.
+   *
+   * The tap is for this workout only. Making it durable would mean an online
+   * profile write (in a gym with no signal), an eleventh operation kind, or
+   * localStorage shadowing a column the coming settings screen will own — and
+   * the setting already defaults to on, so the cost of the simple thing is one
+   * tap by whoever dislikes it.
+   */
+  const [wakeLockChoice, setWakeLockChoice] = useState<boolean | null>(null);
+  const wakeLockWanted =
+    wakeLockChoice ?? snapshot?.preferences.wakeLockEnabled ?? true;
+
+  // Held for the whole workout, not only during a rest: §13 asks for Wake Lock
+  // "during active workout", and the longest a screen goes untouched is a set.
+  const wakeLock = useWakeLock(active !== null && wakeLockWanted);
+
   if (isPending) {
     return (
       <Shell>
@@ -118,6 +146,24 @@ function ActiveWorkout() {
     <Shell>
       <FailedOperations sessionId={active.id} ops={ops} />
 
+      <RestTimer
+        session={active}
+        plan={snapshot?.todayPlan ?? null}
+        defaultRestSeconds={snapshot?.preferences.restTimerDefaultSeconds ?? 120}
+      />
+
+      {wakeLock.supported ? (
+        <button
+          type="button"
+          data-testid="wake-lock-toggle"
+          aria-pressed={wakeLockWanted}
+          className="min-h-11 self-start rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm"
+          onClick={() => setWakeLockChoice(!wakeLockWanted)}
+        >
+          {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
+        </button>
+      ) : null}
+
       <ol className="flex flex-col gap-3" data-testid="workout-exercise-list">
         {[...active.exerciseLogs]
           .sort((a, b) => a.position - b.position)
@@ -125,7 +171,7 @@ function ActiveWorkout() {
             <ExerciseCard
               key={log.id}
               log={log}
-              planned={plannedFor(snapshot?.todayPlan ?? null, log)}
+              planned={plannedExerciseFor(snapshot?.todayPlan ?? null, log)}
               name={
                 snapshot?.exerciseNames.find((row) => row.id === log.exerciseId)
                   ?.name ?? "Unnamed exercise"
@@ -139,27 +185,6 @@ function ActiveWorkout() {
           ))}
       </ol>
     </Shell>
-  );
-}
-
-/**
- * The plan row a session's exercise came from — its targets and the previous
- * performance the snapshot embedded.
- *
- * Matched on `plannedExerciseId` first, and on the exercise itself only as a
- * fallback: a set added mid-workout has no plan row, and a substitution changes
- * which exercise is being performed without changing which row it replaced.
- */
-function plannedFor(
-  plan: SnapshotTodayPlanPayload | null,
-  log: { plannedExerciseId: string | null; exerciseId: string },
-) {
-  if (plan === null) return null;
-
-  return (
-    plan.plannedExercises.find((planned) => planned.id === log.plannedExerciseId) ??
-    plan.plannedExercises.find((planned) => planned.exerciseId === log.exerciseId) ??
-    null
   );
 }
 
