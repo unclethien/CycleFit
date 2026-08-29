@@ -9,7 +9,7 @@ import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
-import { RestTimer } from "@/features/workouts/rest-timer";
+import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
@@ -151,7 +151,7 @@ function ActiveWorkout() {
     <Shell>
       <FailedOperations sessionId={active.id} ops={ops} />
 
-      <RestTimer
+      <TimerBar
         session={active}
         plan={snapshot?.todayPlan ?? null}
         defaultRestSeconds={snapshot?.preferences.restTimerDefaultSeconds ?? 120}

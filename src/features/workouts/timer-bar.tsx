@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { RestTimerContent, useRestTimer } from "@/features/workouts/rest-timer";
+import type {
+  SnapshotActiveSessionPayload,
+  SnapshotTodayPlanPayload,
+} from "@/lib/workouts/snapshot";
+
+/**
+ * The one sticky bar at the top of the logger, and the one thing that decides
+ * what is in it.
+ *
+ * Rest used to own the sticky container itself, which was fine while rest was
+ * the only thing that wanted it. Work and rest are two modes of the same bar —
+ * a person is either performing a set or recovering from one — so a second
+ * component claiming `sticky top-0` would stack a second box rather than
+ * replace the first, and the screen would have two clocks arguing about which
+ * of them the user should be reading.
+ *
+ * The bar draws nothing at all when neither mode is active. An empty bordered
+ * box pinned to the top of a workout is worse than no bar, which is why the
+ * decision lives here and `useRestTimer` answers `showing` rather than the rest
+ * component simply returning null inside a container that was already drawn.
+ *
+ * The tick lives here and nowhere else. `useActiveSession` re-runs
+ * `resolveActiveSession` on every render and hands back fresh object
+ * identities, and every `SetRow` re-derives its prefill and filters the
+ * operation list as it goes — so a one-second tick held at screen level would
+ * re-render every row of the workout every second, on a phone, mid-set. This
+ * component is a sibling of the exercise list rather than its parent, so its
+ * own second-by-second redraws cost nothing else on the screen.
+ *
+ * Nothing here counts down. Every redraw asks the pure modules what the clock
+ * says, so a tick that iOS never delivered costs a redraw and not a second
+ * (PWA.md §3). The listeners below are what make the redraw happen promptly on
+ * return; they are not what makes the answer right.
+ */
+
+export function TimerBar({
+  session,
+  plan,
+  defaultRestSeconds,
+}: {
+  session: SnapshotActiveSessionPayload;
+  plan: SnapshotTodayPlanPayload | null;
+  defaultRestSeconds: number;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  const rest = useRestTimer({ session, plan, defaultRestSeconds, now });
+
+  const showing = rest.showing;
+
+  /**
+   * Redraw for as long as the bar is on screen — which outlasts the rest.
+   *
+   * Stopping at zero was the obvious thing and it was wrong: `now` would freeze
+   * at the tick that crossed over, so the overrun would sit at `+0:00` and the
+   * bar would never reach the staleness that dismisses it. The user would be
+   * left looking at a spent timer that had stopped telling them anything, on a
+   * screen Wake Lock is holding awake for them.
+   *
+   * This terminates on its own. The overrun is what drives `isStale`, staleness
+   * clears `showing`, and a cleared `showing` clears the interval — so it runs
+   * for at most twice the rest it was serving.
+   *
+   * The dependency is a boolean rather than the clock, so the interval is made
+   * once when the bar appears rather than torn down and rebuilt every second.
+   */
+  useEffect(() => {
+    if (!showing) return;
+
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [showing]);
+
+  /**
+   * Catch up the moment the page is looked at again.
+   *
+   * A backgrounded page gets its interval throttled or suspended outright on
+   * iOS, so without these the first correct redraw after a screen lock would
+   * wait for a tick that is not coming. The answer was never wrong — it simply
+   * was not drawn — and any one of the three events is enough, which is why all
+   * three are registered rather than the one that ought to be sufficient. The
+   * sync engine hedges the same way for the same reason.
+   */
+  useEffect(() => {
+    const resync = (): void => setNow(Date.now());
+
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("pageshow", resync);
+    window.addEventListener("focus", resync);
+
+    return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("pageshow", resync);
+      window.removeEventListener("focus", resync);
+    };
+  }, []);
+
+  if (!showing || rest.state === null) return null;
+
+  return (
+    <section
+      // Sticky rather than in the flow: whatever the bar is saying is the one
+      // thing on this screen worth reading without first finding it.
+      className="sticky top-0 z-10 flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
+      data-testid="timer-bar"
+    >
+      <RestTimerContent
+        state={rest.state}
+        change={rest.change}
+        addedSeconds={rest.addedSeconds}
+      />
+    </section>
+  );
+}
