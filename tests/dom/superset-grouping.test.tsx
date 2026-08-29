@@ -229,6 +229,20 @@ describe("a superset on the logger", () => {
     );
   });
 
+  /**
+   * The symptom the label fallback exists to prevent.
+   *
+   * A label typed and then cleared reaches the snapshot as `""`, not null, so a
+   * null-only fallback rendered every partner as a bare "1" and "2".
+   */
+  it("still letters the partners when the label was cleared to empty", async () => {
+    await cache(snapshot({ rows: PAIR, label: "" }));
+    renderLogger();
+
+    expect((await screen.findByTestId(`partner-${logIds[0]}`)).textContent).toBe("A1");
+    expect(screen.getByTestId(`partner-${logIds[1]}`).textContent).toBe("A2");
+  });
+
   it("says how many rounds the group is", async () => {
     await cache(snapshot({ rows: PAIR, rounds: 3 }));
     renderLogger();
