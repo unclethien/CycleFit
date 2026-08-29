@@ -44,6 +44,8 @@ export function ExerciseCard({
   name,
   modality,
   laterality,
+  partnerLabel,
+  cue,
   sessionId,
   ops,
   unitSystem,
@@ -61,6 +63,10 @@ export function ExerciseCard({
   modality: string;
   /** Decides whether an added set is one row or a left/right pair. */
   laterality: string | null;
+  /** `A1`, `A2` … when this exercise is a partner in a superset or circuit. */
+  partnerLabel: string | null;
+  /** The nudge to the next partner, shown only right after a set was completed. */
+  cue: string | null;
   sessionId: string;
   ops: PendingOp[];
   unitSystem: UnitSystem;
@@ -126,7 +132,17 @@ export function ExerciseCard({
       data-testid={`exercise-${log.id}`}
     >
       <div>
-        <p className="font-medium">{name}</p>
+        <p className="font-medium">
+          {partnerLabel === null ? null : (
+            <span
+              className="mr-2 rounded bg-[var(--color-accent)] px-1.5 py-0.5 text-xs text-[var(--color-accent-ink)]"
+              data-testid={`partner-${log.id}`}
+            >
+              {partnerLabel}
+            </span>
+          )}
+          {name}
+        </p>
         {previous ? (
           <p
             className="mt-1 text-sm text-[var(--color-ink-muted)]"
@@ -135,6 +151,21 @@ export function ExerciseCard({
             Last time: {summarize(previous, unit)}
           </p>
         ) : null}
+
+        {/*
+          Announced, because it is an instruction arriving at a moment the user
+          may not be looking at this card — they have just tapped Complete and
+          their eyes are as likely to be on the bar.
+        */}
+        {cue === null ? null : (
+          <p
+            className="mt-1 text-sm font-medium text-[var(--color-accent)]"
+            aria-live="polite"
+            data-testid={`cue-${log.id}`}
+          >
+            {cue}
+          </p>
+        )}
       </div>
 
       <ol className="flex flex-col gap-2">
