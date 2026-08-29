@@ -112,6 +112,19 @@ describe("groupLabelFor", () => {
     );
   });
 
+  /**
+   * A label the user typed and then CLEARED is an empty string, not null.
+   *
+   * `plan-input.ts` validates the label as `z.string().trim().max(8).nullable()`
+   * with no minimum and no empty-to-null transform, and the builder's input does
+   * not normalise on submit — so `""` round-trips through the database and the
+   * snapshot intact. Falling back only on null left every partner in such a
+   * group reading a bare "1" and "2" with no letter in front of it.
+   */
+  it("falls back to a letter for a label that was cleared to empty", () => {
+    expect(groupLabelFor(group({ id: GROUP_A, label: "", position: 0 }))).toBe("A");
+  });
+
   it("falls back to a letter from the group's position", () => {
     expect(groupLabelFor(group({ id: GROUP_A, position: 0 }))).toBe("A");
     expect(groupLabelFor(group({ id: GROUP_B, position: 1 }))).toBe("B");
