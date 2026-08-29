@@ -20,15 +20,35 @@ import {
  * profile should degrade to a default rather than fail a request.
  */
 
-/** The zone the user's calendar days are measured in. */
-export async function findProfileTimezone(userId: string): Promise<string | undefined> {
+export type ProfileSnapshotSettings = {
+  /** The zone the user's calendar days are measured in. */
+  timezone: string;
+  unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
+  effortScale: (typeof userProfiles.effortScale.enumValues)[number];
+};
+
+/**
+ * The settings the offline snapshot carries (OFFLINE_SYNC.md §2).
+ *
+ * One read rather than three, because the snapshot is assembled in a single
+ * pass and these are wanted at the same instant: the zone decides which day
+ * "today" is, and the unit and effort scale decide how the logger renders a set
+ * to someone with no network.
+ */
+export async function findProfileSnapshotSettings(
+  userId: string,
+): Promise<ProfileSnapshotSettings | undefined> {
   const [row] = await db
-    .select({ timezone: userProfiles.timezone })
+    .select({
+      timezone: userProfiles.timezone,
+      unitSystem: userProfiles.unitSystem,
+      effortScale: userProfiles.effortScale,
+    })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
     .limit(1);
 
-  return row?.timezone;
+  return row;
 }
 
 /**

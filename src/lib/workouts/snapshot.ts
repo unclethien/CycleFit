@@ -162,24 +162,61 @@ const snapshotExerciseName = z.object({
   modality: z.string(),
 });
 
+/**
+ * The profile settings the logger cannot work without, offline.
+ *
+ * Which unit a load is typed in and which effort scale is recorded are the
+ * user's own preferences, and a cold start in a gym basement has to render both
+ * correctly. The only other client path to them is `/api/onboarding/status`,
+ * and §7 keeps `/api/*` out of the service-worker cache by design — so an
+ * imperial user would be shown kilograms at the moment they are least able to
+ * work out why.
+ *
+ * Carried here rather than derived from `previousPerformance[].entryUnit`,
+ * which is absent for an exercise never performed and stale the moment the
+ * preference changes, and rather than in a second client-readable cookie, which
+ * would be profile state maintained by different code from the profile — the
+ * drift that already ruled localStorage out for identity (§2).
+ *
+ * Both columns are `NOT NULL` with defaults, so this is required rather than
+ * nullable; a user with no profile row reads back the same defaults the
+ * database would have given them.
+ */
+const snapshotPreferences = z.object({
+  unitSystem: z.enum(["imperial", "metric"]),
+  effortScale: z.enum(EFFORT_SCALES),
+});
+
 export const workoutSnapshotSchema = z.object({
   activeSession: snapshotActiveSession.nullable(),
   todayPlan: snapshotTodayPlan.nullable(),
   exerciseNames: z.array(snapshotExerciseName),
+  preferences: snapshotPreferences,
 });
 
 export type WorkoutSnapshotPayload = z.infer<typeof workoutSnapshotSchema>;
 export type SnapshotActiveSessionPayload = z.infer<typeof snapshotActiveSession>;
 export type SnapshotTodayPlanPayload = z.infer<typeof snapshotTodayPlan>;
 export type SnapshotExerciseNamePayload = z.infer<typeof snapshotExerciseName>;
+export type SnapshotPreferencesPayload = z.infer<typeof snapshotPreferences>;
 
 /**
- * The three keys §2 names, as a tuple.
+ * The keys §2 names, as a tuple.
  *
  * The snapshot table is overwritten wholesale on every refresh, and this is the
  * list that "wholesale" means — a key added here without a corresponding write
  * would leave a stale row behind for an offline cold start to render.
+ *
+ * `readSnapshot` requires every one of these to be present, so adding a key
+ * makes a snapshot cached by an earlier build read back as "no cached workout"
+ * until one online refresh rewrites it. That is the cost of a key, and the
+ * reason to add one deliberately rather than incidentally.
  */
-export const SNAPSHOT_KEYS = ["activeSession", "todayPlan", "exerciseNames"] as const;
+export const SNAPSHOT_KEYS = [
+  "activeSession",
+  "todayPlan",
+  "exerciseNames",
+  "preferences",
+] as const;
 
 export type SnapshotKey = (typeof SNAPSHOT_KEYS)[number];

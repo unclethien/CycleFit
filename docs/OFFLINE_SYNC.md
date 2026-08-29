@@ -112,6 +112,21 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   in an offline cold start.
 - `key = 'exerciseNames'` — `{id, name, modality}[]` for exercises referenced
   by today's plan only (not the full library — keeps payload small).
+- `key = 'preferences'` — `{unitSystem, effortScale}` from `user_profiles`. The
+  logger renders loads in the user's own unit and records RIR or RPE as they
+  chose, and a cold start has to get both right; the only other client path to
+  them is `/api/onboarding/status`, which §7 keeps out of the service-worker
+  cache. Not derived from `previousPerformance[].entryUnit` (absent for an
+  exercise never performed, stale after a preference change) and not a second
+  cookie (profile state maintained by code other than the profile's — the drift
+  argument that ruled out localStorage for identity above). Both columns are
+  `NOT NULL` with defaults, so a missing profile row degrades to those defaults
+  rather than to an absent key.
+
+Adding a key is not free: `readSnapshot` requires a row for every key in
+`SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no
+cached workout" until one online refresh rewrites it. Worth doing deliberately,
+not incidentally.
 
 Snapshot is overwritten wholesale on refresh; it is never the source of truth
 and never merged with pending ops for display (UI reads pendingOps + snapshot

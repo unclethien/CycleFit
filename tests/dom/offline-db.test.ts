@@ -65,6 +65,7 @@ function snapshotPayload(
         modality: "strength",
       },
     ],
+    preferences: { unitSystem: "imperial", effortScale: "rir" },
     ...overrides,
   };
 }
