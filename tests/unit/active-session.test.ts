@@ -89,6 +89,64 @@ function op(
   } as PendingOp;
 }
 
+/**
+ * A session the server already knows about, with one exercise and two sets.
+ *
+ * Deliberately carrying real set rows rather than an empty list: the cases
+ * below are about what happens to those rows when the queue holds operations
+ * the server has not applied yet.
+ */
+function serverSession(): NonNullable<WorkoutSnapshotPayload["activeSession"]> {
+  const exerciseLogId = newOperationId();
+
+  return {
+    id: newOperationId(),
+    cycleId: null,
+    workoutDayId: null,
+    startedAt: "2026-08-29T15:00:00.000Z",
+    timezone: "America/Chicago",
+    energy: null,
+    soreness: null,
+    notes: null,
+    exerciseLogs: [
+      {
+        id: exerciseLogId,
+        plannedExerciseId: null,
+        exerciseId: newOperationId(),
+        position: 0,
+        substituted: false,
+        substitutionReason: null,
+        painFlag: false,
+        notes: null,
+        setLogs: [1, 2].map((setNumber) => ({
+          id: newOperationId(),
+          exerciseLogId,
+          setNumber,
+          isWarmup: false,
+          completed: false,
+          side: "both" as const,
+          loadKg: null,
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          bodyweightKg: null,
+          reps: null,
+          durationSeconds: null,
+          distanceM: null,
+          speedKmh: null,
+          inclinePct: null,
+          rir: null,
+          rpe: null,
+          effortScale: null,
+          entryUnit: null,
+          completedAt: null,
+        })),
+      },
+    ],
+  };
+}
+
+const COMPLETED_AT = "2026-08-29T15:20:00.000Z";
+
 describe("resolveActiveSession", () => {
   it("finds no session when neither the server nor the queue has one", () => {
     expect(resolveActiveSession(emptySnapshot(), [])).toBeNull();
@@ -107,17 +165,7 @@ describe("resolveActiveSession", () => {
   it("prefers the server's copy once the start has drained", () => {
     // The server's copy carries whatever later operations applied before they
     // too left the queue; the projection can only describe the start.
-    const server = {
-      id: newOperationId(),
-      cycleId: null,
-      workoutDayId: null,
-      startedAt: "2026-08-29T15:00:00.000Z",
-      timezone: "America/Chicago",
-      energy: null,
-      soreness: null,
-      notes: null,
-      exerciseLogs: [],
-    };
+    const server = serverSession();
 
     const session = resolveActiveSession(
       { ...emptySnapshot(), activeSession: server },
@@ -125,6 +173,36 @@ describe("resolveActiveSession", () => {
     );
 
     expect(session?.id).toBe(server.id);
+  });
+
+  /**
+   * The server says a workout is active; the queue says it is over.
+   *
+   * The earlier version of this function returned the snapshot's session
+   * before it ever read the queue, so a workout finished with no network went
+   * on rendering as if it were still under way.
+   */
+  it("treats a queued end as ending the server's session too", () => {
+    const server = serverSession();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "abandon_session", server.id)],
+    );
+
+    expect(session).toBeNull();
+  });
+
+  it("falls through to a workout begun after the server's was ended", () => {
+    const server = serverSession();
+    const restarted = startOp(2);
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "finish_session", server.id), restarted],
+    );
+
+    expect(session?.id).toBe(restarted.entityId);
   });
 
   it("treats a queued finish as ending the session it names", () => {
@@ -184,5 +262,250 @@ describe("resolveActiveSession", () => {
     ]);
 
     expect(session?.id).toBe(queued.entityId);
+  });
+});
+
+/**
+ * The set operations the server has not acknowledged, folded onto the session.
+ *
+ * This is what makes a refresh mid-workout survivable. Once `start_session` has
+ * drained the snapshot carries the session, and every set completed since is in
+ * the queue and nowhere else — so a resolver that stopped at server truth would
+ * redraw completed sets as empty, and the user would tap them again and enqueue
+ * an operation the ledger has no way to recognise as the same act.
+ */
+describe("projecting queued set operations", () => {
+  function withServerSession(ops: PendingOp[]) {
+    const server = serverSession();
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      ops,
+    );
+
+    return { server, session, log: session?.exerciseLogs[0] };
+  }
+
+  it("shows a set completed while its operation is still queued", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, {
+          completedAt: COMPLETED_AT,
+          loadKg: 61.23,
+          reps: 5,
+          rir: 2,
+          effortScale: "rir",
+          entryUnit: "lb",
+        }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.completed).toBe(true);
+    expect(set?.completedAt).toBe(COMPLETED_AT);
+    expect(set?.reps).toBe(5);
+    expect(set?.entryUnit).toBe("lb");
+  });
+
+  /**
+   * Numerics are rendered at the column's own scale, so a row does not visibly
+   * change the moment its operation drains and Postgres's text replaces this.
+   */
+  it("renders a projected numeric the way the column stores it", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, loadKg: 61.2 })],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.loadKg).toBe("61.20");
+  });
+
+  it("leaves the snapshot object it was handed untouched", () => {
+    // React is holding that object; mutating it would change what the cache
+    // believes the server said.
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    resolveActiveSession({ ...emptySnapshot(), activeSession: server }, [
+      op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+    ]);
+
+    expect(server.exerciseLogs[0]?.setLogs[0]?.completed).toBe(false);
+    expect(server.exerciseLogs[0]?.setLogs[0]?.reps).toBeNull();
+  });
+
+  it("applies an edit without ever un-completing a set", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+        op(2, "edit_set", target.id, { reps: 6 }),
+      ],
+    );
+
+    const set = session?.exerciseLogs[0]?.setLogs[0];
+    expect(set?.reps).toBe(6);
+    expect(set?.completed).toBe(true);
+  });
+
+  it("adds a set the plan did not contain", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+    const addedId = newOperationId();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "add_set", addedId, { exerciseLogId: logId, setNumber: 3, reps: 8 })],
+    );
+
+    const sets = session?.exerciseLogs[0]?.setLogs ?? [];
+    expect(sets).toHaveLength(3);
+    expect(sets[2]?.id).toBe(addedId);
+    expect(sets[2]?.reps).toBe(8);
+    expect(sets[2]?.completed).toBe(false);
+  });
+
+  it("keeps added sets in set-number order", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "add_set", newOperationId(), { exerciseLogId: logId, setNumber: 4 }),
+        op(2, "add_set", newOperationId(), { exerciseLogId: logId, setNumber: 3 }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs.map((set) => set.setNumber)).toEqual([
+      1, 2, 3, 4,
+    ]);
+  });
+
+  it("removes a set the server still has", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[1]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "remove_set", target.id)],
+    );
+
+    const sets = session?.exerciseLogs[0]?.setLogs ?? [];
+    expect(sets).toHaveLength(1);
+    expect(sets.some((set) => set.id === target.id)).toBe(false);
+  });
+
+  it("applies operations in seq order, not array order", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(2, "edit_set", target.id, { reps: 6 }),
+        op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.reps).toBe(6);
+  });
+
+  it("folds set operations onto a session that is itself only queued", () => {
+    // Started and logged in airplane mode: neither operation has been sent, and
+    // the set rows exist only because the start's payload minted them.
+    const queued = startOp(1);
+    const started = resolveActiveSession(emptySnapshot(), [queued]);
+    const target = started!.exerciseLogs[0]!.setLogs[0]!;
+
+    const session = resolveActiveSession(emptySnapshot(), [
+      queued,
+      op(2, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 }),
+    ]);
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.completed).toBe(true);
+  });
+
+  /**
+   * Idempotence, which is not defensiveness here but a real case: §6's reclaim
+   * re-sends an operation whose response was lost, so after a snapshot refresh
+   * the base already carries its effect and the queue still holds it. Every
+   * payload is an absolute value, so re-applying one has to change nothing.
+   */
+  it("is unchanged by an operation the snapshot already reflects", () => {
+    const server = serverSession();
+    const target = server.exerciseLogs[0]!.setLogs[0]!;
+    target.completed = true;
+    target.completedAt = COMPLETED_AT;
+    target.reps = 5;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "complete_set", target.id, { completedAt: COMPLETED_AT, reps: 5 })],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.reps).toBe(5);
+  });
+
+  it("does not add a set twice when its operation is re-delivered", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+    const addedId = newOperationId();
+    const payload = { exerciseLogId: logId, setNumber: 3 };
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "add_set", addedId, payload), op(2, "add_set", addedId, payload)],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs).toHaveLength(3);
+  });
+
+  it("skips an operation whose set is not in this session", () => {
+    const { log } = withServerSession([
+      op(1, "complete_set", newOperationId(), { completedAt: COMPLETED_AT }),
+      op(2, "remove_set", newOperationId()),
+      op(3, "add_set", newOperationId(), {
+        exerciseLogId: newOperationId(),
+        setNumber: 1,
+      }),
+    ]);
+
+    expect(log?.setLogs).toHaveLength(2);
+    expect(log?.setLogs.every((set) => !set.completed)).toBe(true);
+  });
+
+  /**
+   * The one window this cannot close, pinned so it cannot change silently.
+   *
+   * The engine refreshes the snapshot only after a whole drain finishes with no
+   * halted group, and operations leave the queue one at a time as each is
+   * accepted. Accept one, lose the network before the next, and the accepted
+   * one is gone from the queue while the snapshot still predates it. That set
+   * reads uncompleted until a clean drain — display staleness, not lost work:
+   * the server has it, and completing it again is an update to the same values.
+   */
+  it("shows a set uncompleted when its operation drained but the snapshot has not refreshed", () => {
+    const server = serverSession();
+    const drained = server.exerciseLogs[0]!.setLogs[0]!;
+    const stillQueued = server.exerciseLogs[0]!.setLogs[1]!;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(2, "complete_set", stillQueued.id, { completedAt: COMPLETED_AT })],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.id).toBe(drained.id);
+    expect(session?.exerciseLogs[0]?.setLogs[0]?.completed).toBe(false);
+    expect(session?.exerciseLogs[0]?.setLogs[1]?.completed).toBe(true);
   });
 });
