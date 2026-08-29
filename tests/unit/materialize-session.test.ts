@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+
+import { materializeSession } from "@/lib/workouts/materialize-session";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
+import { newOperationId } from "@/lib/offline/uuid";
+import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
+
+const NOW = new Date("2026-08-29T15:00:00.000Z");
+
+function plannedExercise(
+  overrides: Partial<SnapshotTodayPlanPayload["plannedExercises"][number]> = {},
+): SnapshotTodayPlanPayload["plannedExercises"][number] {
+  return {
+    id: newOperationId(),
+    exerciseId: newOperationId(),
+    position: 0,
+    groupId: null,
+    groupPosition: null,
+    sets: 3,
+    repMin: 5,
+    repMax: 8,
+    targetLoadKg: null,
+    targetRir: null,
+    targetRpe: null,
+    targetDurationSeconds: null,
+    targetDistanceM: null,
+    targetAssistedLoadKg: null,
+    restSeconds: 120,
+    progressionStrategy: "linear",
+    note: null,
+    previousPerformance: null,
+    ...overrides,
+  };
+}
+
+function plan(
+  exercises: SnapshotTodayPlanPayload["plannedExercises"],
+): SnapshotTodayPlanPayload {
+  return {
+    cycleId: newOperationId(),
+    cycleStartsOn: "2026-08-24",
+    date: "2026-08-29",
+    dayOffset: 5,
+    workoutDayId: newOperationId(),
+    name: "Lower A",
+    isRest: false,
+    estimatedMinutes: 60,
+    notes: null,
+    groups: [],
+    plannedExercises: exercises,
+  };
+}
+
+describe("materializeSession", () => {
+  it("produces a payload the wire schema accepts", () => {
+    const { sessionId, payload } = materializeSession(plan([plannedExercise()]), {
+      now: NOW,
+      timezone: "America/Chicago",
+    });
+
+    // The envelope is what actually reaches the queue, so validate that shape
+    // rather than the payload alone.
+    const parsed = workoutOperationSchema.safeParse({
+      operationId: newOperationId(),
+      kind: "start_session",
+      entityId: sessionId,
+      payload,
+    });
+
+    expect(parsed.success).toBe(true);
+  });
+
+  it("gives every planned exercise one empty set row per planned set", () => {
+    const { payload } = materializeSession(plan([plannedExercise({ sets: 4 })]), {
+      now: NOW,
+      timezone: "America/Chicago",
+    });
+
+    const [log] = payload.exerciseLogs;
+    expect(log?.setLogs).toHaveLength(4);
+    expect(log?.setLogs.map((set) => set.setNumber)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("leaves set rows uncompleted and carrying no measurements", () => {
+    // An untouched set must not be indistinguishable from one performed exactly
+    // at target, which is what prefilling the plan's numbers here would cause.
+    const { payload } = materializeSession(
+      plan([plannedExercise({ sets: 1, targetLoadKg: "60.00", repMin: 5, repMax: 5 })]),
+      { now: NOW, timezone: "America/Chicago" },
+    );
+
+    const set = payload.exerciseLogs[0]?.setLogs[0];
+    expect(set?.completed).toBeUndefined();
+    expect(set?.completedAt).toBeUndefined();
+    expect(set?.loadKg).toBeUndefined();
+    expect(set?.reps).toBeUndefined();
+  });
+
+  it("still gives an exercise with no planned set count something to tap", () => {
+    const { payload } = materializeSession(plan([plannedExercise({ sets: null })]), {
+      now: NOW,
+      timezone: "America/Chicago",
+    });
+
+    expect(payload.exerciseLogs[0]?.setLogs).toHaveLength(1);
+  });
+
+  it("orders exercise logs by the plan's position, not by array order", () => {
+    const second = plannedExercise({ position: 1 });
+    const first = plannedExercise({ position: 0 });
+
+    const { payload } = materializeSession(plan([second, first]), {
+      now: NOW,
+      timezone: "America/Chicago",
+    });
+
+    expect(payload.exerciseLogs.map((log) => log.plannedExerciseId)).toEqual([
+      first.id,
+      second.id,
+    ]);
+  });
+
+  it("mints a distinct id for every row, so later operations can target them", () => {
+    const { sessionId, payload } = materializeSession(
+      plan([plannedExercise({ sets: 2 }), plannedExercise({ sets: 2, position: 1 })]),
+      { now: NOW, timezone: "America/Chicago" },
+    );
+
+    const ids = [
+      sessionId,
+      ...payload.exerciseLogs.flatMap((log) => [
+        log.id,
+        ...log.setLogs.map((set) => set.id),
+      ]),
+    ];
+
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps the plan's identity so the server can bind the session to the day", () => {
+    const source = plan([plannedExercise()]);
+
+    const { payload } = materializeSession(source, {
+      now: NOW,
+      timezone: "America/Chicago",
+    });
+
+    expect(payload.cycleId).toBe(source.cycleId);
+    expect(payload.workoutDayId).toBe(source.workoutDayId);
+    expect(payload.startedAt).toBe(NOW.toISOString());
+    expect(payload.timezone).toBe("America/Chicago");
+  });
+});

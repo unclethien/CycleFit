@@ -52,6 +52,15 @@ function respond(url: string, onboarded: boolean | "error"): Response {
     });
   }
 
+  if (url.startsWith("/api/workouts/snapshot")) {
+    // Nothing planned: this suite is about what /today does before there is a
+    // cycle. The workout card's own states are covered in workout-card.test.tsx.
+    return new Response(
+      JSON.stringify({ activeSession: null, todayPlan: null, exerciseNames: [] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+
   if (onboarded === "error") {
     return new Response(JSON.stringify({ error: { message: "offline" } }), {
       status: 503,
@@ -125,7 +134,8 @@ describe("today screen", () => {
      */
     expect(screen.queryByTestId("library-link")).toBeNull();
     expect(screen.queryByTestId("today-plan-link")).toBeNull();
-    expect(screen.queryByTestId("today-shell")).toBeNull();
+    expect(screen.queryByTestId("today-workout-none")).toBeNull();
+    expect(screen.queryByTestId("start-workout")).toBeNull();
     expect(screen.queryByTestId("checkin")).toBeNull();
   });
 
@@ -133,7 +143,8 @@ describe("today screen", () => {
     renderScreen(true);
 
     expect(await screen.findByTestId("checkin")).toBeDefined();
-    expect(screen.getByTestId("today-shell")).toBeDefined();
+    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.getByTestId("today-plan-link")).toBeDefined();
     expect(router.replace).not.toHaveBeenCalled();
   });
 
@@ -142,7 +153,7 @@ describe("today screen", () => {
 
     // Onboarding is a network write, so bouncing an offline user to a form they
     // cannot submit would take away the cached workout they opened the app for.
-    expect(await screen.findByTestId("today-shell")).toBeDefined();
+    expect(await screen.findByTestId("today-greeting")).toBeDefined();
     expect(router.replace).not.toHaveBeenCalled();
   });
 });

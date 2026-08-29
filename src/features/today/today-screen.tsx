@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
 import { CheckinForm } from "@/features/today/checkin-form";
+import { WorkoutCard } from "@/features/today/workout-card";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import type { SessionUser } from "@/server/auth/session";
@@ -150,6 +151,7 @@ export function TodayScreen() {
 
       {onboarding.data?.onboarded && session.data?.user ? (
         <SyncEngineProvider userId={session.data.user.id}>
+          <WorkoutCard />
           <CheckinForm
             date={todayLocalDate()}
             unitSystem={onboarding.data.unitSystem}
@@ -157,24 +159,11 @@ export function TodayScreen() {
         </SyncEngineProvider>
       ) : null}
 
-      <section
-        className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-6"
-        data-testid="today-shell"
-      >
-        <h2 className="text-lg font-medium">No cycle yet</h2>
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Build a fourteen-day cycle and it will show up here.
-        </p>
-        {signedIn ? (
-          <Link
-            href="/plan"
-            className="mt-4 inline-block underline"
-            data-testid="today-plan-link"
-          >
-            Go to plans
-          </Link>
-        ) : null}
-      </section>
+      {signedIn ? (
+        <Link href="/plan" className="text-sm underline" data-testid="today-plan-link">
+          Go to plans
+        </Link>
+      ) : null}
     </main>
   );
 }

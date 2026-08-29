@@ -48,6 +48,21 @@ export const exerciseKeys = {
 };
 
 /**
+ * The offline snapshot (OFFLINE_SYNC.md §2).
+ *
+ * `cached` and `live` are separate keys for the same data on purpose: the
+ * screen renders whichever it has, and the Dexie read must not be invalidated
+ * when the network read fails. Collapsing them would make an offline cold start
+ * wait on — and then inherit the error state of — a request that cannot succeed.
+ */
+export const workoutKeys = {
+  all: ["workouts"] as const,
+  snapshots: () => [...workoutKeys.all, "snapshot"] as const,
+  cachedSnapshot: () => [...workoutKeys.snapshots(), "cached"] as const,
+  liveSnapshot: () => [...workoutKeys.snapshots(), "live"] as const,
+};
+
+/**
  * Onboarding. `status` is deliberately its own key rather than a slice of
  * `state`: `/today` asks the cheap question on every cold start and must not
  * pull both catalogs into the cache to answer it.
