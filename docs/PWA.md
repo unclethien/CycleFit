@@ -147,6 +147,14 @@ startTime)`.
   reliable, so timestamp-recompute is the correctness guarantee, Wake Lock is
   the UX nicety, per [research]'s explicit distinction.
 
+A consequence worth stating so it is not filed as a bug during dogfooding:
+**nothing can tell the user their rest is over while the screen is locked.**
+Web Push is installed-PWA-only, opt-in and post-MVP (M6, below), there is no
+background execution to fire a local notification from, and iOS Safari has no
+Vibration API. A rest timer here is something the user looks at, not something
+that calls them back — which is the other half of why Wake Lock earns its place
+despite being unreliable on older iOS.
+
 ### Web Push
 
 Supported iOS 16.4+, installed-PWA only (not a bare Safari tab), explicit

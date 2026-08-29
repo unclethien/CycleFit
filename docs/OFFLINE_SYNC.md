@@ -112,7 +112,8 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   in an offline cold start.
 - `key = 'exerciseNames'` — `{id, name, modality}[]` for exercises referenced
   by today's plan only (not the full library — keeps payload small).
-- `key = 'preferences'` — `{unitSystem, effortScale}` from `user_profiles`. The
+- `key = 'preferences'` — `{unitSystem, effortScale, restTimerDefaultSeconds,
+wakeLockEnabled}` from `user_profiles`. The
   logger renders loads in the user's own unit and records RIR or RPE as they
   chose, and a cold start has to get both right; the only other client path to
   them is `/api/onboarding/status`, which §7 keeps out of the service-worker
@@ -121,12 +122,21 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   cookie (profile state maintained by code other than the profile's — the drift
   argument that ruled out localStorage for identity above). Both columns are
   `NOT NULL` with defaults, so a missing profile row degrades to those defaults
-  rather than to an absent key.
+  rather than to an absent key. The two timer settings are what the rest timer
+  falls back to when today's plan names no `restSeconds` for an exercise, and
+  whether the logger asks to hold the screen awake at all (`PWA.md` §3).
 
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no
 cached workout" until one online refresh rewrites it. Worth doing deliberately,
 not incidentally.
+
+Adding a FIELD to an existing key is free, but only if it carries a Zod
+`.default()`. The whole snapshot is parsed as one object, so a newly required
+field fails the parse for every snapshot cached by an earlier build — and a
+failed parse reads back as "no cached workout", which is what an offline cold
+start would then render. `restTimerDefaultSeconds` and `wakeLockEnabled` are
+defaulted for exactly this reason, and anything joining them should be too.
 
 Snapshot is overwritten wholesale on refresh; it is never the source of truth
 and never merged with pending ops for display (UI reads pendingOps + snapshot

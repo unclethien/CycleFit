@@ -191,7 +191,7 @@ is authoritative once synced. Mutation contract:
 - [ ] Previous performance prefills correctly from prior session
 - [ ] All modality set-row UIs functional (strength polished)
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
-- [ ] Superset rest fires after last group exercise
+- [x] Superset rest fires after last group exercise (timer semantics, unit + DOM tested; the superset UI is D4)
 - [ ] Sync badge states correct through offline→online transition
 - [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
@@ -211,6 +211,45 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-08-29 — the rest is computed, never counted
+
+Slice D3 (timers and Wake Lock) landed. Three things are worth carrying forward.
+
+**Superset rest semantics arrived here rather than in D4, because supersets are
+already reachable.** The manual cycle builder appends `kind: "superset"` groups
+(`day-card.tsx`) and `groupPosition` is assigned server-side
+(`cycle-editor.ts`), so a superset day is something a user can build and log
+today. A rest timer that fired a full rest between A1 and A2 would not have been
+an unbuilt feature, it would have been a wrong answer given against real
+workouts. `restSecondsFor` therefore returns 0 between partners and
+`group.restSecondsAfter ?? planned.restSeconds ?? profile default` after the
+last one. D4 still owns the superset UI — the grouping, the labels, the "go to
+A2 now" cue, which is nobody's job yet and must not be bolted onto the timer.
+
+**The rest bar goes on ticking after the rest ends, and that is deliberate.**
+Stopping at zero was tried first and is wrong in a way worth recording: `now`
+freezes at the crossing tick, so the overrun sits at `+0:00` and the staleness
+that retires the bar never arrives — and because Wake Lock is holding the screen
+awake, no visibility event comes along to unstick it either. The interval now
+runs while the bar is shown and terminates when staleness hides it, so it lives
+at most twice the rest it serves. Two reviews found this independently.
+
+**Adjust, skip and restart are component state, and the Wake Lock toggle is for
+the session.** Making any of them durable would take an online profile write, an
+eleventh operation kind, or localStorage shadowing a column the settings screen
+will own. What is lost to an iOS page eviction is a conservative fallback rather
+than a wrong answer — the timer under-reports and one tap restores it. When a
+general settings screen arrives it should own `unit_system`, `effort_scale`,
+`rest_timer_default_seconds` and `wake_lock_enabled` together, and it must
+mirror the snapshot schema's bounds on `restTimerDefaultSeconds` (positive, at
+most 3600): the column is an unconstrained `integer`, and a value outside those
+bounds would fail the snapshot parse and read back as "no cached workout".
+
+**Known and accepted:** nothing can tell the user the rest is over while the
+screen is locked — no background execution, no Web Push before M6, no Vibration
+API on iOS Safari. Recorded in `PWA.md` §3 so dogfooding does not file it as a
+bug.
 
 ### 2026-08-29 — the logger reads the queue, it does not remember it
 
