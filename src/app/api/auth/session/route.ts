@@ -1,6 +1,11 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { getSessionUser } from "@/server/auth/session";
+import {
+  getSessionUser,
+  refreshUserCookie,
+  USER_COOKIE_NAME,
+} from "@/server/auth/session";
 
 /**
  * Current user for client routes.
@@ -13,5 +18,20 @@ import { getSessionUser } from "@/server/auth/session";
 export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<NextResponse> {
-  return NextResponse.json({ user: await getSessionUser() });
+  const user = await getSessionUser();
+
+  /**
+   * Backfill the companion cookie for a session that predates it.
+   *
+   * A session created before the cookie existed is still perfectly valid, and
+   * its owner should not have to sign out and back in to get an offline cold
+   * start. This is the one place that can repair it: the client calls it on
+   * every load, and a Route Handler may write cookies where the Server
+   * Component that also resolves the session may not.
+   */
+  if (user !== null && (await cookies()).get(USER_COOKIE_NAME)?.value !== user.id) {
+    await refreshUserCookie(user.id);
+  }
+
+  return NextResponse.json({ user });
 }

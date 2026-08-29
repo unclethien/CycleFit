@@ -6,6 +6,7 @@ import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { db } from "@/server/db/client";
 import { sessions, users } from "@/server/db/schema";
 import { env, isSecureOrigin } from "@/server/env";
+import { USER_COOKIE_NAME } from "@/lib/auth/user-cookie";
 
 /**
  * Opaque-token sessions (ARCHITECTURE.md "Auth").
@@ -16,6 +17,28 @@ import { env, isSecureOrigin } from "@/server/env";
  */
 
 export const SESSION_COOKIE_NAME = "cyclefit_session";
+
+/**
+ * The signed-in user's id, readable by client JavaScript.
+ *
+ * The app cannot authenticate offline: the session token is httpOnly by design,
+ * and the service worker never caches `/api/*` (src/app/sw.ts). But the offline
+ * queue is one IndexedDB database per user, so an offline cold start needs the
+ * id to know which database to open — and without it, a force-quit into
+ * airplane mode opens onto nothing, which is the scenario the whole offline
+ * design exists for.
+ *
+ * This is deliberately not a credential and grants nothing. It is an opaque
+ * uuid, and anything reaching the server still needs the session cookie above.
+ * Whoever can read this can already read the IndexedDB it names, which holds
+ * the workout data itself — so it is not a guard being removed.
+ *
+ * What it does change, and what was accepted as a decision: offline, "signed
+ * in" degrades to "this device was last used by this person". Set and cleared
+ * beside the session rather than from the client, so the two cannot drift apart
+ * and leave a browser opening one user's queue under another's session.
+ */
+export { USER_COOKIE_NAME };
 
 /**
  * 75 days — the middle of ARCHITECTURE.md's 60-90 day window.
@@ -61,6 +84,8 @@ export async function createSession(userId: string): Promise<string> {
   });
 
   const cookieStore = await cookies();
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     // TRUENAS_DEPLOYMENT.md: cookies are Secure on a real deployment. Local
@@ -68,7 +93,17 @@ export async function createSession(userId: string): Promise<string> {
     secure: isSecureOrigin,
     sameSite: "lax",
     path: "/",
-    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    maxAge,
+  });
+
+  // Same lifetime as the session it accompanies, so an offline cold start never
+  // finds an id outliving the session that justified it.
+  cookieStore.set(USER_COOKIE_NAME, userId, {
+    httpOnly: false,
+    secure: isSecureOrigin,
+    sameSite: "lax",
+    path: "/",
+    maxAge,
   });
 
   return token;
@@ -113,6 +148,25 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return { id: row.id, displayName: row.displayName, isAdmin: row.isAdmin };
 }
 
+/**
+ * Re-sets the companion cookie for an already-valid session.
+ *
+ * Only legal from a Route Handler — a Server Component render cannot write
+ * cookies, which is why this is separate from `getSessionUser` rather than
+ * folded into it.
+ */
+export async function refreshUserCookie(userId: string): Promise<void> {
+  const cookieStore = await cookies();
+
+  cookieStore.set(USER_COOKIE_NAME, userId, {
+    httpOnly: false,
+    secure: isSecureOrigin,
+    sameSite: "lax",
+    path: "/",
+    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+  });
+}
+
 /** Deletes the current session row and clears the cookie. */
 export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();
@@ -123,6 +177,7 @@ export async function destroySession(): Promise<void> {
   }
 
   cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete(USER_COOKIE_NAME);
 }
 
 /** The current request's session token hash, or null when unauthenticated. */

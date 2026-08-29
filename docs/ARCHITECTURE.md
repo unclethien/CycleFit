@@ -103,6 +103,17 @@ Passkeys (WebAuthn) via @simplewebauthn server+browser; opaque session token in
 httpOnly secure cookie, hash in `sessions` table. Session lifetime 60-90 days
 (single user, own hardware) — long enough that an offline queue rarely meets an
 expired session (OFFLINE_SYNC reauth-required handling covers when it does).
+A second cookie, `cyclefit_user`, carries the signed-in user's id and is NOT
+httpOnly. The offline queue is one IndexedDB database per user, so an offline
+cold start needs the id to know which database to open — and it cannot ask,
+because the session token is httpOnly and the service worker never caches
+`/api/*`. It is set and cleared beside the session so the two cannot drift, and
+it is not a credential: it is an opaque uuid, everything reaching the server
+still requires the session cookie, and whoever can read it can already read the
+IndexedDB it names. The accepted consequence (decision 2026-08-29) is that
+offline, "signed in" degrades to "this device was last used by this person";
+see docs/OFFLINE_SYNC.md.
+
 Break-glass recovery for a lost passkey (documented SQL bootstrap path) ships
 with Phase 1 even while the admin-reset UI stays post-MVP. Registration is
 invite-only after the first user (admin-generated invite links,

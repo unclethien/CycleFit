@@ -212,6 +212,58 @@ is authoritative once synced. Mutation contract:
 
 ## Revision Log
 
+### 2026-08-29 — the offline cold start did not work, and why
+
+Found while building slice D1, proved rather than inferred: with no network the
+logger rendered "Sign in to see your workout" instead of the cached session.
+
+The cause was a gap between two correct decisions. Giving each user their own
+IndexedDB queue (commit 9fb252f) fixed a real defect — queued work delivered
+under whoever signed in next on the same browser. Keeping `/api/*` out of the
+service-worker cache (src/app/sw.ts) is equally deliberate, so there is exactly
+one offline data source and auth responses are never served stale. Together
+they left the client with no way to learn its own user id offline: the database
+is named after the user, and the only source of the id was a request that
+cannot succeed in airplane mode. `/today` had carried the same hole since that
+commit — its `SyncEngineProvider` sits behind the session query, so offline it
+mounted neither the check-in nor anything else.
+
+This is the phase's headline success criterion, so it could not wait for slice
+D5 to discover.
+
+**Fix: a companion `cyclefit_user` cookie**, not httpOnly, set in
+`createSession` and deleted in `destroySession`, with the session's own
+lifetime. `/api/auth/session` backfills it for sessions that predate it, since
+a valid session should not require signing out and back in to gain an offline
+cold start. The name is declared once in `src/lib/auth/user-cookie.ts` and
+imported by the server module, because the server module is `server-only` and
+two copies of a cookie name that must match is the kind of duplication that
+drifts silently.
+
+Alternatives rejected. Caching an identity response in the service worker
+contradicts the `NetworkOnly` rule for `/api/*` and its stated reasoning about
+auth responses. Returning to a single shared database reverts the fix 9fb252f
+made. Enumerating databases with `indexedDB.databases()` stores nothing new but
+is unimplemented in Firefox and ambiguous with two users on one browser —
+failing precisely where the per-user split matters. Keeping the id in
+localStorage works, but leaves it managed by different code from the session it
+describes, so the two can drift and open one user's queue under another's
+session.
+
+**Accepted consequence.** Offline the app cannot authenticate, so "signed in"
+becomes "this device was last used by this person", and it renders and logs on
+that basis. The alternative considered was read-only-until-verified, which was
+rejected because it fails the criterion the offline design exists for: a gym
+with no signal is exactly when logging has to work. Anything reaching the server
+still carries the real session cookie. Recorded in ARCHITECTURE.md "Auth" and
+OFFLINE_SYNC.md §2.
+
+The check-in is deliberately not shown offline while the profile is unknown: its
+bodyweight field is denominated in the user's own unit, and defaulting an
+imperial user to kilograms would put the wrong unit in front of them at the
+moment they are least able to notice. The workout card needs nothing from the
+profile and renders either way.
+
 ### 2026-08-29 — the logger route, and two decisions about rescheduling
 
 **The logger is `/workout`, with no session id.** This closes the precache

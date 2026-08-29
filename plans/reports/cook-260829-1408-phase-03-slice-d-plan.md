@@ -64,8 +64,9 @@ queue, never a success toast tied to a response.
 
 ### D2 — the logger core, strength flow
 
-`/workout` as `force-static` mirroring `src/app/today/page.tsx`, precache entry
-added to `serwist.config.js`. Renders the active session from the snapshot.
+The route, its precache entry and the session read landed in D1 — moved there
+because D1 navigates to it, and because doing so derisked the cold start early
+enough for the identity gap to surface. D2 is the logging itself.
 Set rows with tap-to-complete (`complete_set`), `edit_set`, `add_set`,
 `remove_set`, plate-aware steppers, previous-performance prefill from the
 snapshot's embedded `previousPerformance`. Optimistic completion with rollback.
@@ -126,6 +127,15 @@ e2e journeys including offline cold start.
    by argument.
 
 3. **This session lands D0 and D1.**
+
+4. **The offline cold start needed its own slice, taken before D2.** D1 proved
+   that the logger rendered "Sign in to see your workout" with no network: the
+   queue is one database per user, and the id came only from an endpoint that
+   is deliberately never cached. Closed with a companion `cyclefit_user` cookie
+   set beside the session; offline, "signed in" now means "this device was last
+   used by this person", and the app renders and logs on that basis. Full
+   reasoning and the rejected alternatives are in the phase file's Revision Log
+   entry for 2026-08-29.
 
 ## Risks carried in
 

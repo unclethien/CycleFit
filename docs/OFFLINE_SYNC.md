@@ -25,6 +25,25 @@ never gates on pending mutations for correctness.
 
 ## 2. Dexie schema (`lib/offline/db.ts`)
 
+### Knowing whose queue to open, with no network
+
+The database is named per user, so opening it needs the user's id — and offline
+that cannot be asked for: the session token is httpOnly and §7's rule keeps
+`/api/*` out of the service-worker cache. The server therefore sets a companion
+`cyclefit_user` cookie readable by client JavaScript (ARCHITECTURE.md "Auth"),
+created and destroyed alongside the session so the two cannot disagree about who
+is signed in.
+
+The consequence, accepted as a decision on 2026-08-29 rather than arrived at by
+accident: **offline, the app cannot authenticate**, so "signed in" means "this
+device was last used by this person". The app renders and logs against that
+person's cached workout without verification, because the alternative — refusing
+to log until a session can be confirmed — fails the requirement this whole
+document exists to serve. Nothing reaching the server is affected: the drain
+sends the real session cookie, and an expired one lands on the reauth-required
+path in §6. The workout data was already on the device in any case; the id was
+never what protected it.
+
 Dexie chosen over `idb` [research]: built-in `.version().stores()` migrations
 (the op-queue schema will evolve), indexed `.where().sortBy()` for FIFO drains,
 actively maintained (`dexie@4.4.5`, Aug 2026) vs idb's ~15-month-stale release

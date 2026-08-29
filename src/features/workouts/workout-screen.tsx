@@ -7,6 +7,7 @@ import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { useActiveSession } from "@/features/workouts/use-active-session";
+import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -27,7 +28,23 @@ export function WorkoutScreen() {
     retry: false,
   });
 
-  if (session.data?.user == null) {
+  /**
+   * Offline, the cookie is the only answer available.
+   *
+   * The session endpoint is never SW-cached (src/app/sw.ts) and the token is
+   * httpOnly, so a force-quit into airplane mode cannot verify who is signed in
+   * — and the queue is one database per user, so without an id there is nothing
+   * to open. The accepted trade is that offline, "signed in" means "this device
+   * was last used by this person"; anything reaching the server still carries
+   * the real session cookie, and a stale one lands on the reauth-required path.
+   *
+   * Read during render rather than in an effect so the first paint of a cold
+   * start already has it. `document.cookie` is a synchronous read of state the
+   * browser already holds.
+   */
+  const userId = session.data?.user?.id ?? readUserIdCookie();
+
+  if (userId === null) {
     return (
       <Shell>
         <p className="text-[var(--color-ink-muted)]">
@@ -38,7 +55,7 @@ export function WorkoutScreen() {
   }
 
   return (
-    <SyncEngineProvider userId={session.data.user.id}>
+    <SyncEngineProvider userId={userId}>
       <ActiveWorkout />
     </SyncEngineProvider>
   );
