@@ -1,0 +1,685 @@
+import "fake-indexeddb/auto";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { WorkoutScreen } from "@/features/workouts/workout-screen";
+import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
+import { listAllOps } from "@/lib/offline/queue";
+import { newOperationId } from "@/lib/offline/uuid";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+/**
+ * The rest timer and Wake Lock in the logger (phase 3 step 6; PWA.md §3).
+ *
+ * The arithmetic is covered in `tests/unit/rest-timer.test.ts`; what is left
+ * here is the part only a rendered tree can answer — that the timer appears
+ * from a completed set with no network, that it tells the truth after the clock
+ * has moved without a single tick being delivered (which is what an iOS screen
+ * lock does to a backgrounded page), and that Wake Lock is asked for on the
+ * user's terms and never gets in the way when it is refused.
+ */
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/workout",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000e1";
+const PLANNED_ID = "01936b3c-0000-7000-8000-0000000000e2";
+
+let userId: string;
+let sessionId: string;
+let logId: string;
+let setIds: string[];
+
+/** Nothing reachable: the timer runs entirely off Dexie. */
+function goOffline(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+  );
+}
+
+const GROUP_ID = "01936b3c-0000-7000-8000-0000000000e3";
+const PARTNER_EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000e4";
+const PARTNER_PLANNED_ID = "01936b3c-0000-7000-8000-0000000000e5";
+
+let partnerLogId: string;
+let partnerSetId: string;
+
+/**
+ * The same workout, with its two exercises supersetted as A1 and A2.
+ *
+ * Built by mutating the ordinary snapshot rather than by a second fixture, so
+ * the only difference under test is the grouping.
+ */
+function supersetSnapshot(): WorkoutSnapshotPayload {
+  const payload = snapshot();
+  partnerLogId = newOperationId();
+  partnerSetId = newOperationId();
+
+  payload.activeSession?.exerciseLogs.push({
+    id: partnerLogId,
+    plannedExerciseId: PARTNER_PLANNED_ID,
+    exerciseId: PARTNER_EXERCISE_ID,
+    position: 1,
+    substituted: false,
+    substitutionReason: null,
+    painFlag: false,
+    notes: null,
+    setLogs: [
+      {
+        id: partnerSetId,
+        exerciseLogId: partnerLogId,
+        setNumber: 1,
+        isWarmup: false,
+        completed: false,
+        side: "both",
+        loadKg: null,
+        addedLoadKg: null,
+        assistedLoadKg: null,
+        bodyweightKg: null,
+        reps: null,
+        durationSeconds: null,
+        distanceM: null,
+        speedKmh: null,
+        inclinePct: null,
+        rir: null,
+        rpe: null,
+        effortScale: null,
+        entryUnit: null,
+        completedAt: null,
+      },
+    ],
+  });
+
+  const plan = payload.todayPlan;
+  if (plan) {
+    plan.groups = [
+      {
+        id: GROUP_ID,
+        kind: "superset",
+        label: "A",
+        rounds: 3,
+        restSecondsAfter: 90,
+        position: 0,
+      },
+    ];
+
+    const first = plan.plannedExercises[0];
+    if (first) {
+      first.groupId = GROUP_ID;
+      first.groupPosition = 0;
+    }
+
+    plan.plannedExercises.push({
+      ...structuredClone(first),
+      id: PARTNER_PLANNED_ID,
+      exerciseId: PARTNER_EXERCISE_ID,
+      position: 1,
+      groupId: GROUP_ID,
+      groupPosition: 1,
+    } as NonNullable<typeof first>);
+  }
+
+  payload.exerciseNames.push({
+    id: PARTNER_EXERCISE_ID,
+    name: "Romanian Deadlift",
+    modality: "strength",
+  });
+
+  return payload;
+}
+
+function snapshot(
+  options: { restSeconds?: number | null; wakeLockEnabled?: boolean } = {},
+): WorkoutSnapshotPayload {
+  setIds = [newOperationId(), newOperationId()];
+
+  return {
+    activeSession: {
+      id: sessionId,
+      cycleId: null,
+      workoutDayId: null,
+      startedAt: "2026-08-29T15:00:00.000Z",
+      timezone: "America/Chicago",
+      energy: null,
+      soreness: null,
+      notes: null,
+      exerciseLogs: [
+        {
+          id: logId,
+          plannedExerciseId: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          substituted: false,
+          substitutionReason: null,
+          painFlag: false,
+          notes: null,
+          setLogs: setIds.map((id, index) => ({
+            id,
+            exerciseLogId: logId,
+            setNumber: index + 1,
+            isWarmup: false,
+            completed: false,
+            side: "both" as const,
+            loadKg: null,
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            bodyweightKg: null,
+            reps: null,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: null,
+            rpe: null,
+            effortScale: null,
+            entryUnit: null,
+            completedAt: null,
+          })),
+        },
+      ],
+    },
+    todayPlan: {
+      cycleId: newOperationId(),
+      cycleStartsOn: "2026-08-24",
+      date: "2026-08-29",
+      dayOffset: 5,
+      workoutDayId: newOperationId(),
+      name: "Lower A",
+      isRest: false,
+      estimatedMinutes: 55,
+      notes: null,
+      groups: [],
+      plannedExercises: [
+        {
+          id: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          groupId: null,
+          groupPosition: null,
+          sets: 2,
+          repMin: 5,
+          repMax: 8,
+          targetLoadKg: null,
+          targetRir: null,
+          targetRpe: null,
+          targetDurationSeconds: null,
+          targetDistanceM: null,
+          targetAssistedLoadKg: null,
+          // Four minutes, so that three minutes of screen lock still leaves
+          // something on the clock to be right or wrong about.
+          restSeconds: options.restSeconds === undefined ? 240 : options.restSeconds,
+          progressionStrategy: "linear",
+          note: null,
+          previousPerformance: null,
+        },
+      ],
+    },
+    exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 90,
+      wakeLockEnabled: options.wakeLockEnabled ?? true,
+    },
+  };
+}
+
+async function cache(payload: WorkoutSnapshotPayload): Promise<void> {
+  await writeSnapshot(getOfflineDb(userId), payload);
+}
+
+function renderLogger(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <WorkoutScreen />
+    </QueryClientProvider>,
+  );
+}
+
+/** `m:ss` back to seconds, so an assertion can be a tolerance. */
+function readRest(): number {
+  const shown = screen.getByTestId("rest-remaining").textContent ?? "";
+  const [minutes, seconds] = shown.replace("+", "").split(":");
+
+  return Number(minutes) * 60 + Number(seconds);
+}
+
+type WakeLockStub = {
+  request: ReturnType<typeof vi.fn>;
+  release: ReturnType<typeof vi.fn>;
+  /** Fires the browser's own release, which is what hiding the page does. */
+  releaseFromBrowser: () => void;
+};
+
+function installWakeLock(outcome: "grant" | "refuse" = "grant"): WakeLockStub {
+  const release = vi.fn(() => Promise.resolve());
+  let onRelease: (() => void) | null = null;
+
+  const sentinel = {
+    release,
+    addEventListener: (_event: string, handler: () => void) => {
+      onRelease = handler;
+    },
+  };
+
+  const request = vi.fn(() =>
+    outcome === "grant"
+      ? Promise.resolve(sentinel)
+      : Promise.reject(new Error("NotAllowedError")),
+  );
+
+  Object.defineProperty(navigator, "wakeLock", {
+    value: { request },
+    configurable: true,
+  });
+
+  return { request, release, releaseFromBrowser: () => onRelease?.() };
+}
+
+function removeWakeLock(): void {
+  Reflect.deleteProperty(navigator, "wakeLock");
+}
+
+beforeEach(() => {
+  userId = newOperationId();
+  sessionId = newOperationId();
+  logId = newOperationId();
+  document.cookie = `cyclefit_user=${userId}`;
+  goOffline();
+});
+
+afterEach(() => {
+  document.cookie = "cyclefit_user=; max-age=0";
+  resetSyncEngine();
+  removeWakeLock();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("the rest between sets", () => {
+  it("shows nothing until a set has actually been completed", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId("workout-exercise-list");
+    expect(screen.queryByTestId("rest-timer")).toBeNull();
+  });
+
+  it("starts from the completed set, with no network", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await screen.findByTestId("rest-timer");
+    /**
+     * The plan's four minutes, less however long the click took — loose enough
+     * not to measure the machine it runs on, tight enough to prove it is the
+     * exercise's own rest rather than the profile's 90-second default. The
+     * precision claim is made deterministically in the screen-lock test below.
+     */
+    expect(readRest()).toBeLessThanOrEqual(240);
+    expect(readRest()).toBeGreaterThanOrEqual(235);
+  });
+
+  /**
+   * The phase's accuracy criterion, as close as a jsdom test can get to it.
+   *
+   * The clock moves three minutes and NOT ONE TICK is delivered — no interval
+   * fires, because the only thing moving is `Date.now`. That is precisely what
+   * iOS does to a backgrounded page, and a decrementing counter would come back
+   * still reading four minutes. The remaining hardware question is whether iOS
+   * delivers `visibilitychange` at all, which no jsdom test can answer (handoff
+   * risk 1).
+   */
+  it("is right after three minutes in which no tick was delivered", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const lockedAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(lockedAt + 180_000);
+
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    // 240 planned less 180 elapsed, within the two seconds the phase allows.
+    expect(Math.abs(readRest() - 60)).toBeLessThanOrEqual(2);
+  });
+
+  it("says so rather than going negative once the rest is spent", async () => {
+    await cache(snapshot({ restSeconds: 30 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const startedAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(startedAt + 40_000);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(screen.getByText("Rest over")).toBeTruthy();
+  });
+
+  /**
+   * The bar goes on living after zero, with nothing but its own ticks.
+   *
+   * No `visibilitychange`, no `focus`, no clock stub — the page is simply being
+   * looked at, which is the case Wake Lock exists to produce. An earlier version
+   * stopped ticking the moment the rest was spent, so the overrun froze at
+   * `+0:00` and the bar never reached the staleness that takes it away: a dead
+   * timer, sitting on screen, on the one device the user is holding.
+   */
+  it("counts past zero and dismisses itself while the screen is watched", async () => {
+    await cache(snapshot({ restSeconds: 1 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    await waitFor(() => expect(screen.getByText("Rest over")).toBeTruthy(), {
+      timeout: 3000,
+    });
+
+    // Stale once the overrun exceeds the rest's own length, and gone with it.
+    await waitFor(() => expect(screen.queryByTestId("rest-timer")).toBeNull(), {
+      timeout: 3000,
+    });
+  });
+
+  /**
+   * The path iOS actually takes most often: the page is evicted, not suspended.
+   *
+   * Nothing is completed inside this render — the set was completed before the
+   * app was killed, and all that survives is the cached snapshot. A fresh mount
+   * has to read the rest off the anchor alone.
+   */
+  it("picks up a rest already running when the app is opened cold", async () => {
+    const cached = snapshot();
+    const completedAt = new Date(Date.now() - 100_000).toISOString();
+    const [first] = cached.activeSession?.exerciseLogs[0]?.setLogs ?? [];
+    if (first) {
+      first.completed = true;
+      first.completedAt = completedAt;
+    }
+
+    await cache(cached);
+    renderLogger();
+
+    await screen.findByTestId("rest-timer");
+    // 240 planned, 100 already elapsed before this render existed.
+    expect(Math.abs(readRest() - 140)).toBeLessThanOrEqual(2);
+  });
+
+  it("catches up when the page is restored from the back-forward cache", async () => {
+    // `pageshow` rather than `visibilitychange`: a bfcache restore is its own
+    // path on iOS Safari, and it is the one that fires no visibility change.
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const restoredAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(restoredAt + 120_000);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+
+    expect(Math.abs(readRest() - 120)).toBeLessThanOrEqual(2);
+  });
+
+  it("lengthens the rest without restarting it", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const before = readRest();
+    await userEvent.click(screen.getByTestId("rest-add"));
+
+    expect(readRest()).toBeGreaterThanOrEqual(before + 14);
+  });
+
+  it("takes the rest away when it is skipped", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    await userEvent.click(screen.getByTestId("rest-skip"));
+
+    expect(screen.queryByTestId("rest-timer")).toBeNull();
+  });
+
+  it("brings the rest back when the next set is completed", async () => {
+    // The skip belonged to the set it was made against, and this is the reason
+    // the override is keyed on the set and the instant rather than held loose.
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+    await userEvent.click(screen.getByTestId("rest-skip"));
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+
+    await screen.findByTestId("rest-timer");
+  });
+
+  it("restarts from the moment the button is pressed", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const startedAt = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(startedAt + 120_000);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(readRest()).toBeLessThanOrEqual(120);
+
+    await userEvent.click(screen.getByTestId("rest-restart"));
+
+    expect(readRest()).toBe(240);
+  });
+});
+
+/**
+ * `PRODUCT_SPEC` §13: rest fires after the LAST exercise of a group.
+ *
+ * Through the rendered logger rather than only through the arithmetic, because
+ * the manual cycle builder can already save a superset day — this is a workout
+ * a user can build today, not a rehearsal for D4's superset UI.
+ */
+describe("a superset", () => {
+  it("serves no rest between the exercises of the group", async () => {
+    await cache(supersetSnapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    // A1 is done; A2 is what happens next, and no rest is owed in between.
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.some((entry) => entry.kind === "complete_set")).toBe(true);
+    });
+    expect(screen.queryByTestId("rest-timer")).toBeNull();
+  });
+
+  it("rests the group's own length once its last exercise is done", async () => {
+    await cache(supersetSnapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await userEvent.click(await screen.findByTestId(`complete-set-${partnerSetId}`));
+
+    await screen.findByTestId("rest-timer");
+    // The group's 90 seconds, not the exercise's own 240.
+    expect(readRest()).toBeLessThanOrEqual(90);
+    expect(readRest()).toBeGreaterThanOrEqual(85);
+  });
+});
+
+describe("holding the screen awake", () => {
+  it("asks for a lock once the workout is on screen", async () => {
+    const wakeLock = installWakeLock();
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId("workout-exercise-list");
+
+    await waitFor(() => expect(wakeLock.request).toHaveBeenCalledWith("screen"));
+  });
+
+  /**
+   * The setting is read from the snapshot, which is an asynchronous Dexie read.
+   *
+   * A component that seeded state from it on first render would capture the
+   * fallback — the snapshot is null then — and go on requesting a lock the
+   * user's profile had turned off. Deriving it per render is what makes this
+   * pass, and this test is the reason it is derived.
+   */
+  it("does not ask when the profile has the setting turned off", async () => {
+    const wakeLock = installWakeLock();
+    await cache(snapshot({ wakeLockEnabled: false }));
+    renderLogger();
+
+    await screen.findByTestId("workout-exercise-list");
+    await waitFor(() =>
+      expect(screen.getByTestId("wake-lock-toggle").textContent).toBe(
+        "Screen may sleep",
+      ),
+    );
+
+    expect(wakeLock.request).not.toHaveBeenCalled();
+  });
+
+  it("asks again when the page comes back to the foreground", async () => {
+    const wakeLock = installWakeLock();
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId("workout-exercise-list");
+    await waitFor(() => expect(wakeLock.request).toHaveBeenCalledTimes(1));
+
+    // Hiding the page makes the browser drop the lock on its own; coming back
+    // has to take it again, or the screen sleeps for the rest of the workout.
+    await act(async () => {
+      wakeLock.releaseFromBrowser();
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await waitFor(() => expect(wakeLock.request).toHaveBeenCalledTimes(2));
+  });
+
+  /**
+   * A restore fires `pageshow` and `visibilitychange` together, and both ask.
+   *
+   * Nothing has resolved yet when the second asks, so the guard at the top of
+   * `acquire` sees no lock held and lets it through. Whichever grant loses the
+   * race has to be handed straight back: kept, it would be held by a variable
+   * nobody reads, and the user's own "Screen may sleep" would then release the
+   * one the hook remembers while the forgotten one kept the screen lit.
+   */
+  it("keeps exactly one lock when two requests are in flight at once", async () => {
+    const releases: ReturnType<typeof vi.fn>[] = [];
+    const pending: (() => void)[] = [];
+
+    const request = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          pending.push(() => {
+            const release = vi.fn(() => Promise.resolve());
+            releases.push(release);
+            resolve({ release, addEventListener: () => {} });
+          });
+        }),
+    );
+
+    Object.defineProperty(navigator, "wakeLock", {
+      value: { request },
+      configurable: true,
+    });
+
+    await cache(snapshot());
+    renderLogger();
+
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+
+    // Both answer only now, which is what makes them concurrent.
+    await act(async () => {
+      for (const resolve of pending) resolve();
+    });
+
+    expect(releases).toHaveLength(2);
+    expect(releases.filter((release) => release.mock.calls.length > 0)).toHaveLength(1);
+  });
+
+  it("releases the lock when the user turns it off", async () => {
+    const wakeLock = installWakeLock();
+    await cache(snapshot());
+    renderLogger();
+
+    await waitFor(() => expect(wakeLock.request).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByTestId("wake-lock-toggle"));
+
+    await waitFor(() => expect(wakeLock.release).toHaveBeenCalled());
+  });
+
+  it("logs a set exactly as well when the lock is refused", async () => {
+    // iOS below 18.4 refuses inside an installed PWA, and Low Power Mode
+    // refuses outright. Neither may cost the user a set (PRODUCT_SPEC §13).
+    installWakeLock("refuse");
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await screen.findByTestId("rest-timer");
+  });
+
+  it("offers no toggle at all where the browser has no such API", async () => {
+    removeWakeLock();
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId("workout-exercise-list");
+    expect(screen.queryByTestId("wake-lock-toggle")).toBeNull();
+  });
+});
