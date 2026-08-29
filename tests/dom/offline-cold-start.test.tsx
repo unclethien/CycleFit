@@ -94,7 +94,12 @@ async function cacheAWorkout(): Promise<void> {
     },
     todayPlan: null,
     exerciseNames: [{ id: EXERCISE_ID, name: "Back Squat", modality: "strength" }],
-    preferences: { unitSystem: "imperial" as const, effortScale: "rir" as const },
+    preferences: {
+      unitSystem: "imperial" as const,
+      effortScale: "rir" as const,
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    },
   });
 }
 

@@ -79,6 +79,8 @@ function snapshot(
     unitSystem?: "imperial" | "metric";
     effortScale?: "rir" | "rpe";
     previousLoadKg?: string;
+    restTimerDefaultSeconds?: number;
+    wakeLockEnabled?: boolean;
   } = {},
 ): WorkoutSnapshotPayload {
   const setCount = options.setCount ?? 2;
@@ -194,6 +196,8 @@ function snapshot(
     preferences: {
       unitSystem: options.unitSystem ?? "imperial",
       effortScale: options.effortScale ?? "rir",
+      restTimerDefaultSeconds: options.restTimerDefaultSeconds ?? 120,
+      wakeLockEnabled: options.wakeLockEnabled ?? true,
     },
   };
 }

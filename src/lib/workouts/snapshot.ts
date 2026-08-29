@@ -181,10 +181,24 @@ const snapshotExerciseName = z.object({
  * Both columns are `NOT NULL` with defaults, so this is required rather than
  * nullable; a user with no profile row reads back the same defaults the
  * database would have given them.
+ *
+ * The timer and Wake Lock settings carry `.default()` rather than being
+ * required, and the difference is not stylistic. `readSnapshot` demands a row
+ * for every key in `SNAPSHOT_KEYS` and then parses the lot, so a required field
+ * added here makes every snapshot cached by an earlier build fail the parse and
+ * read back as "no cached workout" — a user who force-quits into airplane mode
+ * before their next online refresh opens the app to nothing. That cost was paid
+ * once when this key was introduced. A default absorbs it instead: an older
+ * cached `preferences` object parses, and the two fields land on the same
+ * values `user_profiles` would have given them.
  */
 const snapshotPreferences = z.object({
   unitSystem: z.enum(["imperial", "metric"]),
   effortScale: z.enum(EFFORT_SCALES),
+  /** Mirrors `user_profiles.rest_timer_default_seconds`. */
+  restTimerDefaultSeconds: z.int().positive().max(3600).default(120),
+  /** Mirrors `user_profiles.wake_lock_enabled`. */
+  wakeLockEnabled: z.boolean().default(true),
 });
 
 export const workoutSnapshotSchema = z.object({

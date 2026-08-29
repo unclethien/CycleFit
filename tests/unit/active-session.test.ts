@@ -55,7 +55,12 @@ function emptySnapshot(): WorkoutSnapshotPayload {
     activeSession: null,
     todayPlan: PLAN,
     exerciseNames: [],
-    preferences: { unitSystem: "imperial", effortScale: "rir" },
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    },
   };
 }
 

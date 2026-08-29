@@ -25,6 +25,8 @@ export type ProfileSnapshotSettings = {
   timezone: string;
   unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
   effortScale: (typeof userProfiles.effortScale.enumValues)[number];
+  wakeLockEnabled: boolean;
+  restTimerDefaultSeconds: number;
 };
 
 /**
@@ -32,8 +34,9 @@ export type ProfileSnapshotSettings = {
  *
  * One read rather than three, because the snapshot is assembled in a single
  * pass and these are wanted at the same instant: the zone decides which day
- * "today" is, and the unit and effort scale decide how the logger renders a set
- * to someone with no network.
+ * "today" is, the unit and effort scale decide how the logger renders a set to
+ * someone with no network, and the timer settings decide how long it rests
+ * them and whether it holds the screen awake while it does.
  */
 export async function findProfileSnapshotSettings(
   userId: string,
@@ -43,6 +46,8 @@ export async function findProfileSnapshotSettings(
       timezone: userProfiles.timezone,
       unitSystem: userProfiles.unitSystem,
       effortScale: userProfiles.effortScale,
+      wakeLockEnabled: userProfiles.wakeLockEnabled,
+      restTimerDefaultSeconds: userProfiles.restTimerDefaultSeconds,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
