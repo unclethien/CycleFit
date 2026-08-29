@@ -1,0 +1,471 @@
+import "fake-indexeddb/auto";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { WorkoutScreen } from "@/features/workouts/workout-screen";
+import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
+import { newOperationId } from "@/lib/offline/uuid";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+/**
+ * Timing a set whose modality measures duration (phase 3 slice D4.2).
+ *
+ * The arithmetic is covered in `tests/unit/work-timer.test.ts`; what is left
+ * here is the part only a rendered tree can answer — which rows offer to time a
+ * set at all, that the bar shows work rather than the rest it displaces, and
+ * that stopping puts the seconds in the box the user is about to send.
+ */
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/workout",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000f1";
+const PLANNED_ID = "01936b3c-0000-7000-8000-0000000000f2";
+
+let userId: string;
+let sessionId: string;
+let logId: string;
+let setIds: string[];
+
+function goOffline(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+  );
+}
+
+function snapshot(options: {
+  modality: string;
+  targetDurationSeconds?: number | null;
+  sets?: number;
+}): WorkoutSnapshotPayload {
+  const count = options.sets ?? 1;
+  setIds = Array.from({ length: count }, () => newOperationId());
+
+  return {
+    activeSession: {
+      id: sessionId,
+      cycleId: null,
+      workoutDayId: null,
+      startedAt: "2026-08-29T15:00:00.000Z",
+      timezone: "America/Chicago",
+      energy: null,
+      soreness: null,
+      notes: null,
+      exerciseLogs: [
+        {
+          id: logId,
+          plannedExerciseId: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          substituted: false,
+          substitutionReason: null,
+          painFlag: false,
+          notes: null,
+          setLogs: setIds.map((id, index) => ({
+            id,
+            exerciseLogId: logId,
+            setNumber: index + 1,
+            isWarmup: false,
+            completed: false,
+            side: "both" as const,
+            loadKg: null,
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            bodyweightKg: null,
+            reps: null,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: null,
+            rpe: null,
+            effortScale: null,
+            entryUnit: null,
+            completedAt: null,
+          })),
+        },
+      ],
+    },
+    todayPlan: {
+      cycleId: newOperationId(),
+      cycleStartsOn: "2026-08-24",
+      date: "2026-08-29",
+      dayOffset: 5,
+      workoutDayId: newOperationId(),
+      name: "Conditioning",
+      isRest: false,
+      estimatedMinutes: 40,
+      notes: null,
+      groups: [],
+      plannedExercises: [
+        {
+          id: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          groupId: null,
+          groupPosition: null,
+          sets: count,
+          repMin: null,
+          repMax: null,
+          targetLoadKg: null,
+          targetRir: null,
+          targetRpe: null,
+          targetDurationSeconds: options.targetDurationSeconds ?? null,
+          targetDistanceM: null,
+          targetAssistedLoadKg: null,
+          restSeconds: 120,
+          progressionStrategy: "manual",
+          note: null,
+          previousPerformance: null,
+        },
+      ],
+    },
+    exerciseNames: [
+      {
+        id: EXERCISE_ID,
+        name: "The exercise",
+        modality: options.modality,
+        laterality: "bilateral",
+      },
+    ],
+    preferences: {
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: false,
+    },
+  };
+}
+
+async function cache(payload: WorkoutSnapshotPayload): Promise<void> {
+  await writeSnapshot(getOfflineDb(userId), payload);
+}
+
+function renderLogger(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <WorkoutScreen />
+    </QueryClientProvider>,
+  );
+}
+
+/** The bar's `m:ss` as seconds. */
+function readWork(): number {
+  const [minutes, seconds] = screen
+    .getByTestId("work-elapsed")
+    .textContent!.replace("+", "")
+    .split(":");
+
+  return Number(minutes) * 60 + Number(seconds);
+}
+
+function durationBox(setId: string): HTMLInputElement {
+  return screen.getByTestId(`set-duration-${setId}`) as HTMLInputElement;
+}
+
+/** Moves the clock without delivering a tick, then lets the page notice. */
+async function jumpTo(instant: number): Promise<void> {
+  vi.spyOn(Date, "now").mockReturnValue(instant);
+
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+beforeEach(() => {
+  userId = newOperationId();
+  sessionId = newOperationId();
+  logId = newOperationId();
+  document.cookie = `cyclefit_user=${userId}`;
+  goOffline();
+});
+
+afterEach(() => {
+  document.cookie = "cyclefit_user=; max-age=0";
+  resetSyncEngine();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/**
+ * PRODUCT_SPEC §9: a row never poses a question its exercise does not ask.
+ *
+ * The negative assertions are the ones that matter. A Start button on a set of
+ * squats is not a broken feature — it is an offer to time something nobody
+ * times, on the row where the user is trying to record a weight.
+ */
+describe("which sets can be timed", () => {
+  it.each(["timed", "isometric", "distance", "cardio"])(
+    "offers to time a %s set",
+    async (modality) => {
+      await cache(snapshot({ modality }));
+      renderLogger();
+
+      expect(await screen.findByTestId(`work-toggle-${setIds[0]}`)).toBeTruthy();
+    },
+  );
+
+  it.each(["strength", "bodyweight"])(
+    "does not offer to time a %s set",
+    async (modality) => {
+      await cache(snapshot({ modality }));
+      renderLogger();
+
+      await screen.findByTestId(`set-row-${setIds[0]}`);
+      expect(screen.queryByTestId(`work-toggle-${setIds[0]}`)).toBeNull();
+    },
+  );
+});
+
+describe("the work timer", () => {
+  it("shows nothing until a set is actually started", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+  });
+
+  it("names the exercise being performed", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    expect(screen.getByText("Working — The exercise")).toBeTruthy();
+  });
+
+  /**
+   * The same claim the rest timer makes, and the reason both are arithmetic.
+   *
+   * Three minutes pass and NOT ONE TICK is delivered — only `Date.now` moves,
+   * which is exactly what iOS does to a backgrounded page. A counter would come
+   * back reading zero.
+   */
+  it("is right after three minutes in which no tick was delivered", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    await jumpTo(Date.now() + 180_000);
+
+    expect(Math.abs(readWork() - 180)).toBeLessThanOrEqual(2);
+  });
+
+  it("counts down against the plan's target rather than up", async () => {
+    await cache(snapshot({ modality: "timed", targetDurationSeconds: 60 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    await jumpTo(Date.now() + 20_000);
+
+    expect(Math.abs(readWork() - 40)).toBeLessThanOrEqual(2);
+  });
+
+  it("says the target was reached rather than going negative", async () => {
+    await cache(snapshot({ modality: "timed", targetDurationSeconds: 30 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    await jumpTo(Date.now() + 45_000);
+
+    expect(screen.getByText("Target reached")).toBeTruthy();
+  });
+});
+
+/**
+ * The point of the whole feature: the seconds land in the box that gets sent.
+ *
+ * Stopping deliberately does NOT complete the set. A cardio row records
+ * distance, speed and incline beside the duration, and a stop that filed the
+ * set on its own would either drop those or fork the write path the row owns.
+ */
+describe("stopping a timed set", () => {
+  it("puts the elapsed seconds in the duration box", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+    expect(durationBox(setIds[0]!).value).toBe("");
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-stop"));
+
+    expect(durationBox(setIds[0]!).value).toBe("45");
+  });
+
+  /**
+   * A cardio row records distance, speed and incline beside its duration.
+   *
+   * Seeding the whole draft from the stop would have been the obvious way to
+   * write this, and it would have wiped the distance the user entered BEFORE
+   * they started the treadmill — taking work away in the act of recording some.
+   * Nothing downstream would object: the columns are nullable by design.
+   */
+  it("leaves the other measurements the user already entered alone", async () => {
+    await cache(snapshot({ modality: "cardio" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    await userEvent.type(screen.getByTestId(`set-distance-${setIds[0]}`), "1500");
+    await userEvent.type(screen.getByTestId(`set-speed-${setIds[0]}`), "12");
+
+    await userEvent.click(screen.getByTestId(`work-toggle-${setIds[0]}`));
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-stop"));
+
+    expect(durationBox(setIds[0]!).value).toBe("45");
+    expect(
+      (screen.getByTestId(`set-distance-${setIds[0]}`) as HTMLInputElement).value,
+    ).toBe("1500");
+    expect(
+      (screen.getByTestId(`set-speed-${setIds[0]}`) as HTMLInputElement).value,
+    ).toBe("12");
+  });
+
+  it("does not complete the set", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 45_000);
+    await userEvent.click(screen.getByTestId("work-stop"));
+
+    expect(
+      screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+    ).toBe("false");
+    expect(screen.getByTestId(`complete-set-${setIds[0]}`).textContent).toBe(
+      "Complete",
+    );
+  });
+
+  it("can be stopped from the row as well as from the bar", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    const toggle = await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    await userEvent.click(toggle);
+    expect(toggle.textContent).toBe("Stop");
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20_000);
+    await userEvent.click(toggle);
+
+    expect(durationBox(setIds[0]!).value).toBe("20");
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+  });
+
+  /**
+   * A hold fumbled and re-taken records the second attempt.
+   *
+   * The stop is identified by its instant as well as its set, so the row
+   * re-seeds rather than treating the second stop as the one it already read.
+   */
+  it("re-seeds when the same set is timed a second time", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    const toggle = await screen.findByTestId(`work-toggle-${setIds[0]}`);
+    const startedAt = Date.now();
+
+    await userEvent.click(toggle);
+    vi.spyOn(Date, "now").mockReturnValue(startedAt + 10_000);
+    await userEvent.click(toggle);
+    expect(durationBox(setIds[0]!).value).toBe("10");
+
+    await userEvent.click(toggle);
+    vi.spyOn(Date, "now").mockReturnValue(startedAt + 40_000);
+    await userEvent.click(toggle);
+
+    expect(durationBox(setIds[0]!).value).toBe("30");
+  });
+});
+
+/**
+ * One bar, two modes, and a rule about which wins.
+ *
+ * The previous set's rest ended the moment the user started the next set, so a
+ * bar counting rest overrun at somebody holding a plank is reporting on the
+ * past. The rest anchor stays live behind the work timer, which is why stopping
+ * hands the bar back rather than leaving it blank.
+ */
+describe("work and rest in one bar", () => {
+  it("shows the work timer over a rest that is still running", async () => {
+    await cache(snapshot({ modality: "isometric", sets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    await userEvent.click(screen.getByTestId(`work-toggle-${setIds[1]}`));
+
+    expect(screen.getByTestId("work-timer")).toBeTruthy();
+    expect(screen.queryByTestId("rest-timer")).toBeNull();
+  });
+
+  it("hands the bar back to the rest when the set is stopped", async () => {
+    await cache(snapshot({ modality: "isometric", sets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    await userEvent.click(screen.getByTestId(`work-toggle-${setIds[1]}`));
+    await userEvent.click(screen.getByTestId("work-stop"));
+
+    expect(screen.queryByTestId("work-timer")).toBeNull();
+    expect(screen.getByTestId("rest-timer")).toBeTruthy();
+  });
+
+  /**
+   * A timer ends when its set does.
+   *
+   * Without this the bar would go on counting a set that is already recorded,
+   * on the one screen the user is looking at between sets.
+   */
+  it("stops timing a set that gets completed", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
+    expect(screen.getByTestId("work-timer")).toBeTruthy();
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    /**
+     * Waited for rather than asserted outright. Completing a set is a durable
+     * write followed by an engine refresh, so the projection that marks the set
+     * done arrives a tick after the click resolves — asserting immediately
+     * passes on an idle machine and fails on a busy one.
+     */
+    await waitFor(() => expect(screen.queryByTestId("work-timer")).toBeNull());
+  });
+
+  it("draws no bar at all when neither mode is active", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByTestId("timer-bar")).toBeNull();
+  });
+});

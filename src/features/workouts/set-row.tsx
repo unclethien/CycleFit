@@ -12,7 +12,12 @@ import {
   type EntryUnit,
   type UnitSystem,
 } from "@/lib/workouts/load-units";
-import { SET_FIELDS, type SetField, type SetVariant } from "@/lib/workouts/modality";
+import {
+  SET_FIELDS,
+  variantHasField,
+  type SetField,
+  type SetVariant,
+} from "@/lib/workouts/modality";
 import {
   emptyEntry,
   entryDiffers,
@@ -96,6 +101,21 @@ const FIELD_STEPS: Record<
 /** How a side reads on the row that records it. */
 const SIDE_LABELS = { both: "", left: "L", right: "R" } as const;
 
+/**
+ * The duration a Stop produced, for the row that was being timed.
+ *
+ * `stoppedAtMs` is part of the identity and not decoration: the same set can be
+ * timed twice — a hold restarted because the first attempt was fumbled — and
+ * without the instant the second stop would look like the first and the row
+ * would decline to re-seed. The same two-guard reasoning the rest override's
+ * key follows.
+ */
+export type StoppedWork = {
+  setId: string;
+  stoppedAtMs: number;
+  durationSeconds: number;
+};
+
 /** What is in the boxes, exactly as typed — see the note in `SetRow`. */
 type SetDraft = Record<SetField, string>;
 
@@ -135,6 +155,10 @@ export function SetRow({
   unit,
   effortScale,
   canRemove,
+  timing,
+  stoppedWork,
+  onStartWork,
+  onStopWork,
 }: {
   set: SetLog;
   planned: PlannedExercise | null;
@@ -147,6 +171,12 @@ export function SetRow({
   unit: EntryUnit;
   effortScale: EffortScale;
   canRemove: boolean;
+  /** Whether the work timer is running for THIS set. */
+  timing: boolean;
+  /** The last Stop, when it timed this set. Null otherwise. */
+  stoppedWork: StoppedWork | null;
+  onStartWork: () => void;
+  onStopWork: () => void;
 }) {
   const { engine, db, state } = useSyncEngine();
   const [busy, setBusy] = useState(false);
@@ -209,6 +239,38 @@ export function SetRow({
     // which is what this actually depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored, prefillKey]);
+
+  /**
+   * Seed the duration box from a Stop that timed this row.
+   *
+   * The bar carries a Stop of its own — a minute-long hold is long enough to
+   * scroll, and a timer whose only stop is on a row that has gone off screen is
+   * one the user has to go looking for while performing — so the stop arrives
+   * as a value rather than as a call into this row's state.
+   *
+   * Adjusted DURING RENDER rather than in an effect, which is React's own
+   * prescription for state that has to follow a prop: an effect would commit a
+   * render showing the old duration and then immediately replace it, so the
+   * user would see the box change twice for one tap. It is also the pattern the
+   * rest timer's override comparison already follows in this codebase.
+   *
+   * Only the duration is touched. A cardio set records distance, speed and
+   * incline beside it, and a stop that cleared what the user had already
+   * entered for those would be taking work away in the act of recording some.
+   *
+   * Keyed on the instant so a set timed twice re-seeds on the second stop.
+   */
+  const stopKey = stoppedWork === null ? "" : String(stoppedWork.stoppedAtMs);
+  const [seenStopKey, setSeenStopKey] = useState(stopKey);
+
+  if (stopKey !== seenStopKey) {
+    setSeenStopKey(stopKey);
+
+    if (stoppedWork !== null) {
+      const seconds = formatLoad(stoppedWork.durationSeconds);
+      setDraft((current) => ({ ...current, duration: seconds }));
+    }
+  }
 
   const setOps = ops.filter((op) => op.entityId === set.id);
   const status = deriveSyncStatus({ ops: setOps, reachable: state.reachable });
@@ -335,6 +397,23 @@ export function SetRow({
       </div>
 
       <div className="flex items-center justify-between gap-2">
+        {/*
+          Offered only where the modality actually measures duration — a plank,
+          a hold, an interval, a machine row. PRODUCT_SPEC §9 asks that a row
+          never pose a question its exercise does not, and a Start button on a
+          set of squats is exactly that.
+        */}
+        {variantHasField(variant, "duration") ? (
+          <button
+            type="button"
+            data-testid={`work-toggle-${set.id}`}
+            className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
+            onClick={() => (timing ? onStopWork() : onStartWork())}
+          >
+            {timing ? "Stop" : "Start"}
+          </button>
+        ) : null}
+
         {/*
           One button in three states: complete a set that has not been done,
           save a correction to one that has, and otherwise say it is done and

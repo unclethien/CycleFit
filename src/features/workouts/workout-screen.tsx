@@ -9,12 +9,14 @@ import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
-import { TimerBar } from "@/features/workouts/timer-bar";
+import { TimerBar, type ActiveWork } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
+import { durationFrom } from "@/lib/workouts/work-timer";
+import type { StoppedWork } from "@/features/workouts/set-row";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -101,6 +103,31 @@ function ActiveWorkout() {
   // "during active workout", and the longest a screen goes untouched is a set.
   const wakeLock = useWakeLock(active !== null && wakeLockWanted);
 
+  /**
+   * The set currently being timed, and the duration the last stop produced.
+   *
+   * Component state, by decision taken before this UI existed: `completedAt`
+   * minus `durationSeconds` already reconstructs the start, so a persisted
+   * field would say a third time what two fields on the wire already say. A
+   * discarded page loses a running timer and the user types the duration into
+   * the box that is already on the row.
+   *
+   * One timer at a time, for the whole screen, because a person performs one
+   * set at a time. Starting a second replaces the first rather than running
+   * two clocks that disagree about what is happening.
+   *
+   * The stop is kept rather than pushed, because the row owns its own draft —
+   * a cardio set records distance, speed and incline beside the duration, so
+   * the bar filling in a payload directly would either drop those or fork the
+   * write path the row already owns. The row reads the stop and seeds its
+   * duration box from it.
+   */
+  const [running, setRunning] = useState<{
+    setId: string;
+    startedAtMs: number;
+  } | null>(null);
+  const [stopped, setStopped] = useState<StoppedWork | null>(null);
+
   if (isPending) {
     return (
       <Shell>
@@ -147,6 +174,65 @@ function ActiveWorkout() {
     (snapshot?.exerciseNames ?? []).map((row) => [row.id, row]),
   );
 
+  function startWork(setId: string): void {
+    setRunning({ setId, startedAtMs: Date.now() });
+  }
+
+  function stopWork(): void {
+    if (running === null) return;
+
+    const stoppedAtMs = Date.now();
+
+    setStopped({
+      setId: running.setId,
+      stoppedAtMs,
+      durationSeconds: durationFrom({
+        startedAtMs: running.startedAtMs,
+        stoppedAtMs,
+      }),
+    });
+    setRunning(null);
+  }
+
+  /**
+   * The running timer, resolved against the workout it belongs to.
+   *
+   * Derived during render rather than cleared in an effect, on the same
+   * reasoning the rest override's key comparison follows: completing a set that
+   * is being timed must not leave one frame in which the bar is still counting
+   * a set that is already done. A set that has gone entirely — removed, or
+   * absent from a drained projection — ends the timer for the same reason.
+   */
+  const runningLog =
+    running === null
+      ? null
+      : (active.exerciseLogs.find((log) =>
+          log.setLogs.some((set) => set.id === running.setId),
+        ) ?? null);
+
+  const timedSet =
+    running === null || runningLog === null
+      ? null
+      : (runningLog.setLogs.find((set) => set.id === running.setId) ?? null);
+
+  const work: ActiveWork | null =
+    running === null || runningLog === null || timedSet === null || timedSet.completed
+      ? null
+      : {
+          startedAtMs: running.startedAtMs,
+          // Named so the bar says what is being performed, not merely that
+          // something is. Falls back rather than hiding the timer: a missing
+          // name is not a reason to stop counting a set someone is holding.
+          exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
+          targetSeconds:
+            plannedExerciseFor(snapshot?.todayPlan ?? null, runningLog)
+              ?.targetDurationSeconds ?? null,
+          onStop: stopWork,
+        };
+
+  /** The row's Stop and the bar's Stop agree because both read this. */
+  const timingSetId = work === null ? null : (running?.setId ?? null);
+
   return (
     <Shell>
       <FailedOperations sessionId={active.id} ops={ops} />
@@ -155,6 +241,7 @@ function ActiveWorkout() {
         session={active}
         plan={snapshot?.todayPlan ?? null}
         defaultRestSeconds={snapshot?.preferences.restTimerDefaultSeconds ?? 120}
+        work={work}
       />
 
       {wakeLock.supported ? (
@@ -198,6 +285,10 @@ function ActiveWorkout() {
                 unitSystem={unitSystem}
                 unit={entryUnitFor(unitSystem)}
                 effortScale={effortScale}
+                timingSetId={timingSetId}
+                stoppedWork={stopped}
+                onStartWork={startWork}
+                onStopWork={stopWork}
               />
             );
           })}

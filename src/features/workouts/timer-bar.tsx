@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 
 import { RestTimerContent, useRestTimer } from "@/features/workouts/rest-timer";
+import { WorkTimerContent } from "@/features/workouts/work-timer";
+import { workStateAt } from "@/lib/workouts/work-timer";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -18,6 +20,12 @@ import type {
  * component claiming `sticky top-0` would stack a second box rather than
  * replace the first, and the screen would have two clocks arguing about which
  * of them the user should be reading.
+ *
+ * A running work timer beats a live rest anchor. The previous set's rest ended
+ * the moment the user started the next set, so a bar counting rest overrun at
+ * somebody holding a plank is reporting on the past — and the rest anchor stays
+ * live behind it, so stopping the timer hands the bar back to whatever rest is
+ * still owed.
  *
  * The bar draws nothing at all when neither mode is active. An empty bordered
  * box pinned to the top of a workout is worse than no bar, which is why the
@@ -38,20 +46,40 @@ import type {
  * return; they are not what makes the answer right.
  */
 
+/** The set being performed, as the screen knows it. */
+export type ActiveWork = {
+  startedAtMs: number;
+  exerciseName: string;
+  /** The plan's `targetDurationSeconds`, when it set one. */
+  targetSeconds: number | null;
+  onStop: () => void;
+};
+
 export function TimerBar({
   session,
   plan,
   defaultRestSeconds,
+  work,
 }: {
   session: SnapshotActiveSessionPayload;
   plan: SnapshotTodayPlanPayload | null;
   defaultRestSeconds: number;
+  work: ActiveWork | null;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
   const rest = useRestTimer({ session, plan, defaultRestSeconds, now });
 
-  const showing = rest.showing;
+  const workState =
+    work === null
+      ? null
+      : workStateAt({
+          startedAtMs: work.startedAtMs,
+          now,
+          targetSeconds: work.targetSeconds,
+        });
+
+  const showing = work !== null || rest.showing;
 
   /**
    * Redraw for as long as the bar is on screen — which outlasts the rest.
@@ -62,9 +90,12 @@ export function TimerBar({
    * left looking at a spent timer that had stopped telling them anything, on a
    * screen Wake Lock is holding awake for them.
    *
-   * This terminates on its own. The overrun is what drives `isStale`, staleness
+   * A rest terminates this on its own: the overrun drives `isStale`, staleness
    * clears `showing`, and a cleared `showing` clears the interval — so it runs
-   * for at most twice the rest it was serving.
+   * for at most twice the rest it was serving. A work timer has no such rule
+   * and is not given one; it was deliberately started, and a bar that retired
+   * itself mid-plank would be wrong about a set still being performed. Stop, or
+   * the set being completed, is what ends it.
    *
    * The dependency is a boolean rather than the clock, so the interval is made
    * once when the bar appears rather than torn down and rebuilt every second.
@@ -100,7 +131,7 @@ export function TimerBar({
     };
   }, []);
 
-  if (!showing || rest.state === null) return null;
+  if (!showing) return null;
 
   return (
     <section
@@ -109,11 +140,20 @@ export function TimerBar({
       className="sticky top-0 z-10 flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
       data-testid="timer-bar"
     >
-      <RestTimerContent
-        state={rest.state}
-        change={rest.change}
-        addedSeconds={rest.addedSeconds}
-      />
+      {work !== null && workState !== null ? (
+        <WorkTimerContent
+          state={workState}
+          exerciseName={work.exerciseName}
+          hasTarget={work.targetSeconds !== null && work.targetSeconds > 0}
+          onStop={work.onStop}
+        />
+      ) : rest.state !== null ? (
+        <RestTimerContent
+          state={rest.state}
+          change={rest.change}
+          addedSeconds={rest.addedSeconds}
+        />
+      ) : null}
     </section>
   );
 }

@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { SetRow } from "@/features/workouts/set-row";
+import { SetRow, type StoppedWork } from "@/features/workouts/set-row";
 import { addSet } from "@/features/workouts/set-operations";
 import {
   formatLoad,
@@ -49,6 +49,10 @@ export function ExerciseCard({
   unitSystem,
   unit,
   effortScale,
+  timingSetId,
+  stoppedWork,
+  onStartWork,
+  onStopWork,
 }: {
   log: ExerciseLog;
   planned: PlannedExercise | null;
@@ -62,6 +66,12 @@ export function ExerciseCard({
   unitSystem: UnitSystem;
   unit: EntryUnit;
   effortScale: EffortScale;
+  /** The set the work timer is running for, anywhere in the workout. */
+  timingSetId: string | null;
+  /** The duration the last Stop produced, for whichever set it was timing. */
+  stoppedWork: StoppedWork | null;
+  onStartWork: (setId: string) => void;
+  onStopWork: () => void;
 }) {
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
@@ -139,6 +149,12 @@ export function ExerciseCard({
             unitSystem={unitSystem}
             unit={unit}
             effortScale={effortScale}
+            timing={timingSetId === set.id}
+            // Handed down only to the row it names, so a row cannot seed its
+            // duration from a stop that timed one of its siblings.
+            stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}
+            onStartWork={() => onStartWork(set.id)}
+            onStopWork={onStopWork}
             // The last set standing is not removable: an exercise with nothing
             // to tap reads as a bug rather than as a choice. A unilateral
             // exercise counts its pair as one set, so removing down to a lone
