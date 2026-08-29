@@ -461,6 +461,27 @@ describe("work and rest in one bar", () => {
     await waitFor(() => expect(screen.queryByTestId("work-timer")).toBeNull());
   });
 
+  /**
+   * A recorded set is not a set anyone is about to perform.
+   *
+   * The button was reachable before this and did NOTHING: the row offered Start
+   * on a completed set, the tap set the running timer, and the screen derived it
+   * straight back to null because the set was done — so the label stayed
+   * "Start" and no bar appeared. A control that silently does nothing is how a
+   * user comes to distrust the screen, which is the same reasoning the Add set
+   * error path already follows.
+   */
+  it("stops offering to time a set that is already recorded", async () => {
+    await cache(snapshot({ modality: "isometric" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId(`work-toggle-${setIds[0]}`)).toBeNull(),
+    );
+  });
+
   it("draws no bar at all when neither mode is active", async () => {
     await cache(snapshot({ modality: "isometric" }));
     renderLogger();
