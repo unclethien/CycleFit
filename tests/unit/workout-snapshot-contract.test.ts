@@ -163,6 +163,7 @@ const populated: WorkoutSnapshot = {
       name: "Back Squat",
       modality: "strength",
       laterality: "bilateral",
+      substitutionFor: [],
     },
   ],
   preferences: {

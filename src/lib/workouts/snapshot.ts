@@ -155,7 +155,14 @@ const snapshotTodayPlan = z.object({
   plannedExercises: z.array(snapshotPlannedExercise),
 });
 
-/** Only the exercises today's plan and session reference — never the library. */
+/**
+ * The exercises today's plan and session reference, plus a bounded shortlist of
+ * substitutes for each — never the library.
+ *
+ * PRODUCT_SPEC §14 is explicit that this is not a replica, and a substitution
+ * picker is the one screen that wants to browse. The reconciliation is that the
+ * server decides the shortlist and says so per row; see `substitutionFor`.
+ */
 const snapshotExerciseName = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -171,6 +178,28 @@ const snapshotExerciseName = z.object({
    * never said otherwise is.
    */
   laterality: z.string().nullable().default(null),
+  /**
+   * The exercises this row is offered as a substitute FOR, by id.
+   *
+   * Said by the server rather than re-derived on the device, and that is a
+   * correctness point rather than a convenience. Matching candidacy client-side
+   * on modality and laterality would merge every anchor's shortlist: with a
+   * bench press and a squat in the same session, squat variations would be
+   * offered as substitutes for the bench. Adding the movement pattern fixes
+   * that case and breaks on the 62 exercises that have no ranked pattern, where
+   * `null === null` matches every other pattern-less row. The server already
+   * knows which exercise it picked each candidate for.
+   *
+   * Empty on the exercises the plan and session actually reference. A row can be
+   * both — an exercise in today's plan that is also a good substitute for
+   * another — in which case it appears once, carrying the anchors it serves.
+   *
+   * Defaulted, so §2's rule makes this free: a snapshot cached by an earlier
+   * build parses and reads back `[]` on every row, which is correct rather than
+   * merely tolerable, because such a snapshot carries no candidate rows either.
+   * The picker is empty until one online refresh, and nothing else degrades.
+   */
+  substitutionFor: z.array(z.uuid()).default([]),
 });
 
 /**

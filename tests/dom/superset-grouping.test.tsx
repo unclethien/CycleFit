@@ -156,6 +156,7 @@ function snapshot(options: {
       name: row.name,
       modality: "strength",
       laterality: "bilateral",
+      substitutionFor: [],
     })),
     preferences: {
       unitSystem: "imperial",

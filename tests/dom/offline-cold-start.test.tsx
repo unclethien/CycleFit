@@ -99,6 +99,7 @@ async function cacheAWorkout(): Promise<void> {
         name: "Back Squat",
         modality: "strength",
         laterality: "bilateral",
+        substitutionFor: [],
       },
     ],
     preferences: {
