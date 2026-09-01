@@ -4,17 +4,27 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import {
+  equipment,
+  exerciseEquipment,
   exerciseGroups,
+  exerciseMovementPatterns,
+  exerciseMuscles,
+  exercises,
+  movementPatterns,
+  muscles,
   plannedExercises,
   trainingCycles,
+  userEquipment,
   userProfiles,
   users,
 } from "@/server/db/schema";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import {
+  CATALOG,
   resetCatalog,
   seedCatalog,
+  type CatalogSpec,
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
 import {
@@ -412,6 +422,42 @@ describe("exercise names", () => {
     expect(snapshot.exerciseNames.length).toBeLessThan(10);
     expect(snapshot.exerciseNames[0]?.name).toBeTypeOf("string");
     expect(snapshot.exerciseNames[0]?.modality).toBeTypeOf("string");
+    // This user owns no equipment, so nothing is offered as a substitute and
+    // the list is the plan's own exercises exactly. The case below is the one
+    // that bounds it once there ARE candidates — without it, this assertion
+    // would go on passing for the wrong reason.
+    expect(
+      snapshot.exerciseNames.every((row) => row.substitutionFor.length === 0),
+    ).toBe(true);
+  });
+
+  /**
+   * §14's bound, with a shortlist actually present.
+   *
+   * The list grows by candidates, so "not a replica" stops being a statement
+   * about the plan's size and becomes one about the cap: anchors, plus at most
+   * the cap for each of them. Asserting a flat number instead would pass on this
+   * 60-row fixture and say nothing about a 3,240-row catalog.
+   */
+  it("stays bounded by the cap once substitutes are offered", async () => {
+    const rows = await db.select({ id: equipment.id }).from(equipment);
+    for (const row of rows) {
+      await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+    }
+    const plan = await seedPlanStartingSoThat(0);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const anchors = plannedForDay(plan, 0).length;
+
+    expect(snapshot.exerciseNames.length).toBeGreaterThan(anchors);
+    expect(snapshot.exerciseNames.length).toBeLessThanOrEqual(anchors + anchors * 12);
+    // Every row beyond the plan's own is there as somebody's substitute, rather
+    // than because the query leaked part of the catalog in.
+    const plannedIds = plannedForDay(plan, 0).map((row) => row.exerciseId);
+    for (const row of snapshot.exerciseNames) {
+      if (plannedIds.includes(row.id)) continue;
+      expect(row.substitutionFor.length).toBeGreaterThan(0);
+    }
   });
 
   it("names a substituted exercise the plan never mentioned", async () => {
@@ -526,6 +572,295 @@ describe("the user's timezone", () => {
 
     expect(snapshot.todayPlan?.cycleId).toBe(plan.cycleId);
     expect(snapshot.todayPlan?.date).toBe(localDateIn("America/Chicago"));
+  });
+});
+
+/**
+ * The substitution shortlist the snapshot carries (`snapshot.ts`).
+ *
+ * Every expectation here is computed by filtering `CATALOG` in JavaScript and
+ * then compared against what the SQL returned, which is the cross-check the
+ * catalog fixture exists for: a hard-coded number could be "fixed" to match a
+ * broken query, whereas two independent implementations of the same predicate
+ * disagreeing is a real finding.
+ *
+ * The fixture gives every exercise exactly one equipment row (role `primary`)
+ * and exactly one rank-1 movement pattern, so the pattern-less fallback needs a
+ * row deleted to reach — the last case does that.
+ */
+describe("substitution candidates", () => {
+  /** Which slugs the user owns, and therefore which exercises they can perform. */
+  async function own(slugs: string[]): Promise<void> {
+    const rows = await db
+      .select({ id: equipment.id, slug: equipment.slug })
+      .from(equipment);
+
+    for (const row of rows.filter((candidate) => slugs.includes(candidate.slug))) {
+      await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+    }
+  }
+
+  /**
+   * The shortlist for one anchor, worked out from the spec array alone.
+   *
+   * Deliberately written as the four narrowings in the same order the service
+   * documents them, so a reader can check the two against each other.
+   */
+  function expectedCandidates(
+    anchor: CatalogSpec,
+    ownedSlugs: string[],
+    cap = 12,
+  ): string[] {
+    return CATALOG.filter(
+      (spec) =>
+        spec.active &&
+        spec.index !== anchor.index &&
+        spec.modality === anchor.modality &&
+        spec.laterality === anchor.laterality &&
+        spec.patternSlug === anchor.patternSlug &&
+        ownedSlugs.includes(spec.equipmentSlug),
+    )
+      .map((spec) => spec.name)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, cap);
+  }
+
+  /**
+   * Extra exercises that fall squarely in one anchor's bucket.
+   *
+   * Same modality, laterality, primary muscle, ranked pattern and equipment as
+   * the anchor, so every one of them is a legitimate candidate — which is what
+   * makes the pool exceed the cap rather than merely look like it does.
+   */
+  async function seedClonesOf(
+    anchor: CatalogSpec,
+    count: number,
+    options: { active?: boolean; prefix?: string } = {},
+  ): Promise<void> {
+    const source = await db.select({ id: exercises.sourceId }).from(exercises).limit(1);
+    const [pattern] = await db
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, anchor.patternSlug));
+    const [muscle] = await db
+      .select({ id: muscles.id })
+      .from(muscles)
+      .where(eq(muscles.slug, anchor.specificSlug));
+    const [kit] = await db
+      .select({ id: equipment.id })
+      .from(equipment)
+      .where(eq(equipment.slug, anchor.equipmentSlug));
+
+    for (let index = 0; index < count; index += 1) {
+      const id = uuidv7();
+      const suffix = String(index).padStart(3, "0");
+      const prefix = options.prefix ?? "Clone";
+
+      await db.insert(exercises).values({
+        id,
+        name: `${prefix} ${suffix}`,
+        slug: `${prefix.toLowerCase()}-${suffix}`,
+        modality: anchor.modality,
+        difficulty: anchor.difficulty,
+        mechanics: anchor.mechanics,
+        laterality: anchor.laterality,
+        category: anchor.category,
+        bodyRegion: anchor.bodyRegion,
+        active: options.active ?? true,
+        sourceId: source[0]!.id,
+        externalSourceId: `${prefix.toLowerCase()}-${suffix}`,
+        sourceVersion: "1.0",
+        license: "Fixture licence",
+        attribution: "Fixture attribution",
+      });
+      await db
+        .insert(exerciseMuscles)
+        .values({ exerciseId: id, muscleId: muscle!.id, role: "primary" });
+      await db
+        .insert(exerciseMovementPatterns)
+        .values({ exerciseId: id, movementPatternId: pattern!.id, rank: 1 });
+      await db.insert(exerciseEquipment).values({
+        exerciseId: id,
+        equipmentId: kit!.id,
+        role: "primary",
+        quantity: 1,
+      });
+    }
+  }
+
+  function shortlistFor(
+    snapshot: Awaited<ReturnType<typeof getWorkoutSnapshot>>,
+    anchorId: string,
+  ): string[] {
+    return snapshot.exerciseNames
+      .filter((row) => row.substitutionFor.includes(anchorId))
+      .map((row) => row.name);
+  }
+
+  it("offers the exercises that share the anchor's pattern and can be performed", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchorIndex = catalog.idByIndex.indexOf(anchorId);
+    const anchor = CATALOG[anchorIndex]!;
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(shortlistFor(snapshot, anchorId)).toEqual(expectedCandidates(anchor, owned));
+  });
+
+  /**
+   * The narrowing that does the real bounding, and the one whose absence would
+   * offer a programme the user cannot perform.
+   */
+  it("leaves out an exercise whose equipment the user does not own", async () => {
+    const owned = ["bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const shortlist = shortlistFor(snapshot, anchorId);
+
+    expect(shortlist).toEqual(expectedCandidates(anchor, owned));
+    // Independently of the cross-check: nothing needing kit they lack.
+    for (const name of shortlist) {
+      const spec = CATALOG.find((candidate) => candidate.name === name)!;
+      expect(owned).toContain(spec.equipmentSlug);
+    }
+  });
+
+  it("offers nothing when the user owns no equipment at all", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    // Every exercise in the catalog carries an equipment row, so this is the
+    // honest answer rather than a gap — and it only arises before onboarding.
+    expect(shortlistFor(snapshot, anchorId)).toEqual([]);
+  });
+
+  it("never offers the exercise being replaced", async () => {
+    await own(["barbell", "dumbbell", "bodyweight"]);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const itself = snapshot.exerciseNames.find((row) => row.id === anchorId);
+
+    expect(itself?.substitutionFor).not.toContain(anchorId);
+  });
+
+  it("keeps each candidate to one row, carrying every anchor it serves", async () => {
+    await own(["barbell", "dumbbell", "bodyweight"]);
+    await seedPlanStartingSoThat(0);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const ids = snapshot.exerciseNames.map((row) => row.id);
+
+    // A candidate can serve two anchors, and the logger's name lookup is a Map
+    // built by id — a duplicated row would silently let one shadow the other.
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  /**
+   * The cap, tested against a pool that actually exceeds it.
+   *
+   * The shared catalog spreads 60 exercises across three modalities, five
+   * lateralities and three patterns, so no anchor's natural pool reaches twelve
+   * — asserting `<= 12` against it passes whether or not the query caps
+   * anything. This seeds twenty clones into one anchor's bucket so the
+   * assertion has something to bite on.
+   */
+  it("caps the shortlist rather than carrying the whole pool", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+    const clones = 20;
+
+    await seedClonesOf(anchor, clones);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const shortlist = shortlistFor(snapshot, anchorId);
+
+    // The pool is provably larger than the cap, so a query that carried the
+    // whole thing would return more than twelve rows here.
+    expect(
+      expectedCandidates(anchor, owned, Number.MAX_SAFE_INTEGER).length + clones,
+    ).toBeGreaterThan(12);
+    expect(shortlist).toHaveLength(12);
+  });
+
+  /**
+   * Retired exercises, seeded INTO the anchor's bucket.
+   *
+   * The catalog's own inactive rows sit at indices 55-59, which the modality,
+   * laterality and pattern strides put in nobody's bucket — so asserting that
+   * they are absent passes against a query with no `active` filter at all. These
+   * clones match the anchor on everything except being retired.
+   */
+  it("does not offer an inactive exercise", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+
+    // Named so they would sort to the very front of the shortlist, and few
+    // enough that the cap cannot be what excludes them.
+    await seedClonesOf(anchor, 3, { active: false, prefix: "Aaa-retired" });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const shortlist = shortlistFor(snapshot, anchorId);
+
+    expect(shortlist.length).toBeGreaterThan(0);
+    expect(shortlist.some((name) => name.startsWith("Aaa-retired"))).toBe(false);
+    expect(shortlist).toEqual(expectedCandidates(anchor, owned));
+  });
+
+  /**
+   * The 62 exercises in the real catalog that carry no ranked movement pattern.
+   *
+   * Without the primary-muscle fallback they would offer a control that opens an
+   * empty list, so this deletes the anchor's pattern row to reach that branch.
+   */
+  it("falls back to a shared primary muscle when the anchor has no ranked pattern", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+
+    await db
+      .delete(exerciseMovementPatterns)
+      .where(eq(exerciseMovementPatterns.exerciseId, anchorId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const shortlist = shortlistFor(snapshot, anchorId);
+
+    expect(shortlist.length).toBeGreaterThan(0);
+
+    // Same primary muscle, and no longer restricted to the pattern — so the
+    // pattern-narrowed answer is a subset of this one rather than equal to it.
+    const expected = CATALOG.filter(
+      (spec) =>
+        spec.active &&
+        spec.index !== anchor.index &&
+        spec.modality === anchor.modality &&
+        spec.laterality === anchor.laterality &&
+        spec.specificSlug === anchor.specificSlug &&
+        owned.includes(spec.equipmentSlug),
+    )
+      .map((spec) => spec.name)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, 12);
+
+    expect(shortlist).toEqual(expected);
   });
 });
 

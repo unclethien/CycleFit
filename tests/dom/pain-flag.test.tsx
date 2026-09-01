@@ -138,6 +138,7 @@ function snapshot(options: { painFlag?: boolean; notes?: string } = {}) {
         name: "Back Squat",
         modality: "strength",
         laterality: "bilateral",
+        substitutionFor: [],
       },
     ],
     preferences: {

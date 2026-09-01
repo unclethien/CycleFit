@@ -145,6 +145,7 @@ function snapshot(options: {
         name: "The exercise",
         modality: options.modality,
         laterality: options.laterality ?? "bilateral",
+        substitutionFor: [],
       },
     ],
     preferences: {

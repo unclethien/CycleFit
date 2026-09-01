@@ -137,6 +137,7 @@ function supersetSnapshot(): WorkoutSnapshotPayload {
     name: "Romanian Deadlift",
     modality: "strength",
     laterality: "bilateral",
+    substitutionFor: [],
   });
 
   return payload;
@@ -234,6 +235,7 @@ function snapshot(
         name: "Back Squat",
         modality: "strength",
         laterality: "bilateral",
+        substitutionFor: [],
       },
     ],
     preferences: {

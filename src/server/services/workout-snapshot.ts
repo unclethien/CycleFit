@@ -1,5 +1,5 @@
 import "server-only";
-import { inArray } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { exercises } from "@/server/db/schema";
@@ -86,6 +86,8 @@ export type SnapshotExerciseName = {
   modality: string;
   /** Nullable in the column; absence reads as bilateral. */
   laterality: string | null;
+  /** The exercises this one is offered as a substitute for; see §2 of snapshot.ts. */
+  substitutionFor: string[];
 };
 
 /**
@@ -152,10 +154,15 @@ export async function getWorkoutSnapshot(
     referenced.add(log.exerciseId);
   }
 
+  const anchors = await findExerciseNames([...referenced]);
+
   return {
     activeSession,
     todayPlan,
-    exerciseNames: await findExerciseNames([...referenced]),
+    exerciseNames: withSubstitutionCandidates(
+      anchors,
+      await findSubstitutionCandidates(userId, [...referenced]),
+    ),
     preferences: settings
       ? {
           unitSystem: settings.unitSystem,
@@ -253,7 +260,7 @@ async function buildTodayPlan(
 async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]> {
   if (ids.length === 0) return [];
 
-  return db
+  const rows = await db
     .select({
       id: exercises.id,
       name: exercises.name,
@@ -263,6 +270,175 @@ async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]>
     .from(exercises)
     .where(inArray(exercises.id, ids))
     .orderBy(exercises.name);
+
+  return rows.map((row) => ({ ...row, substitutionFor: [] }));
+}
+
+/**
+ * How many substitutes each exercise in the workout may offer.
+ *
+ * The number is the whole reason a picker can work offline at all. §14 says the
+ * snapshot is not a replica, and "every exercise sharing this one's modality and
+ * laterality" is 1,534 rows for the commonest bucket — a replica by any reading.
+ * Twelve is a list a thumb can scan, and six exercises in a day is at most 72
+ * extra rows of four small fields against a 3,240-row catalog.
+ *
+ * Raise it only with the phone in mind: this is the payload re-downloaded on
+ * every refresh.
+ */
+const SUBSTITUTION_CANDIDATES_PER_EXERCISE = 12;
+
+/**
+ * A bounded, ranked shortlist of what each exercise in the workout could be
+ * swapped for, resolved with no network once it is in the snapshot.
+ *
+ * One statement, capped in SQL by a window function rather than in application
+ * code, because the pre-cap pool is what would otherwise cross the wire from
+ * Postgres: a Knee Dominant unilateral anchor reaches 259 performable rows even
+ * after the equipment filter, and 792 without it.
+ *
+ * Three narrowings, and each earns its place:
+ *
+ * - **Same modality and laterality.** This is what lets the logger keep drawing
+ *   the same controls under a set someone is part-way through: `setVariantFor`
+ *   reads modality and `sidesFor` reads laterality, so a substitute matching
+ *   both cannot change the shape of the row mid-exercise.
+ * - **Same ranked movement pattern**, falling back to a shared primary muscle
+ *   for the 62 active exercises that have no rank-1 pattern. Without the
+ *   fallback those exercises would offer a control that opens an empty list.
+ * - **Every equipment the exercise needs is owned.** Not "at least one": with a
+ *   barbell and no rack, an exercise needing both is not something the user can
+ *   perform, and offering it is the same lie the equipment list exists to
+ *   prevent. `exercise_equipment.role` is `primary`/`secondary`, not
+ *   required/optional, so both count.
+ *
+ * Ordered by name, deterministically. An unstable ranking would hand back a
+ * different shortlist on every refresh and rewrite the snapshot for no reason.
+ *
+ * A user who owns no equipment gets no candidates, because every exercise in the
+ * catalog carries at least one equipment row. That is the honest answer and it
+ * only arises before onboarding has run.
+ */
+async function findSubstitutionCandidates(
+  userId: string,
+  anchorIds: string[],
+): Promise<{ anchorId: string; candidate: SnapshotExerciseName }[]> {
+  if (anchorIds.length === 0) return [];
+
+  const rows = await db.execute<{
+    anchor_id: string;
+    id: string;
+    name: string;
+    modality: string;
+    laterality: string | null;
+  }>(sql`
+    with anchor as (
+      select
+        e.id,
+        e.modality,
+        e.laterality,
+        (
+          select mp.movement_pattern_id
+          from exercise_movement_patterns mp
+          where mp.exercise_id = e.id and mp.rank = 1
+          limit 1
+        ) as pattern_id
+      from exercises e
+      where e.id in ${sql`(${sql.join(
+        anchorIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`}
+    ),
+    owned as (
+      select ue.equipment_id
+      from user_equipment ue
+      where ue.user_id = ${userId}::uuid
+    ),
+    ranked as (
+      select
+        a.id as anchor_id,
+        c.id,
+        c.name,
+        c.modality,
+        c.laterality,
+        row_number() over (partition by a.id order by c.name, c.id) as rn
+      from anchor a
+      join exercises c
+        on c.active
+       and c.id <> a.id
+       and c.modality = a.modality
+       and c.laterality is not distinct from a.laterality
+       and case
+             when a.pattern_id is not null then exists (
+               select 1
+               from exercise_movement_patterns mp
+               where mp.exercise_id = c.id
+                 and mp.rank = 1
+                 and mp.movement_pattern_id = a.pattern_id
+             )
+             else exists (
+               select 1
+               from exercise_muscles cm
+               join exercise_muscles am
+                 on am.muscle_id = cm.muscle_id
+                and am.exercise_id = a.id
+                and am.role = 'primary'
+               where cm.exercise_id = c.id and cm.role = 'primary'
+             )
+           end
+       and not exists (
+             select 1
+             from exercise_equipment xe
+             where xe.exercise_id = c.id
+               and xe.equipment_id not in (select equipment_id from owned)
+           )
+    )
+    select anchor_id, id, name, modality, laterality
+    from ranked
+    where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}
+    order by anchor_id, name
+  `);
+
+  return rows.rows.map((row) => ({
+    anchorId: row.anchor_id,
+    candidate: {
+      id: row.id,
+      name: row.name,
+      modality: row.modality,
+      laterality: row.laterality,
+      substitutionFor: [],
+    },
+  }));
+}
+
+/**
+ * Folds the shortlists into the one list the snapshot carries.
+ *
+ * Merged on `id` rather than appended, because an exercise can be both in
+ * today's plan and a sensible substitute for another one in it. Emitting it
+ * twice would have the logger's own name lookup — a `Map` built by id — silently
+ * pick whichever came last.
+ */
+function withSubstitutionCandidates(
+  anchors: SnapshotExerciseName[],
+  candidates: { anchorId: string; candidate: SnapshotExerciseName }[],
+): SnapshotExerciseName[] {
+  const byId = new Map(anchors.map((row) => [row.id, { ...row }]));
+
+  for (const { anchorId, candidate } of candidates) {
+    const existing = byId.get(candidate.id);
+
+    if (existing === undefined) {
+      byId.set(candidate.id, { ...candidate, substitutionFor: [anchorId] });
+      continue;
+    }
+
+    if (!existing.substitutionFor.includes(anchorId)) {
+      existing.substitutionFor.push(anchorId);
+    }
+  }
+
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
