@@ -302,8 +302,14 @@ describe("substituting an exercise", () => {
       });
     });
 
-    expect(screen.getByTestId(`substituted-${logId}`).textContent).toContain(
-      "Rack was taken",
+    // Waited for, not asserted straight after the queue check. Enqueuing is a
+    // durable write plus an engine refresh, so the projected re-render lands on
+    // a later tick — asserting immediately passes on an idle machine and fails
+    // under the full suite, which is what it did once here.
+    await waitFor(() =>
+      expect(screen.getByTestId(`substituted-${logId}`).textContent).toContain(
+        "Rack was taken",
+      ),
     );
   });
 
