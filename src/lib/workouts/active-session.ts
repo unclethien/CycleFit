@@ -85,6 +85,15 @@ function resolveBaseSession(
  * passes would order each kind correctly and the kinds relative to each other
  * arbitrarily — which is fine today, and stops being fine the first time two
  * kinds touch the same field.
+ *
+ * **`finish_session` and `abandon_session` are deliberately absent, and an
+ * applier for either would be unreachable code.** The end state is owned one
+ * level up: `resolveBaseSession` reads end operations straight out of the queue
+ * and resolves to `null` before this function is ever called, both for the
+ * server's copy of the session and for one begun on this device. Registering
+ * them here would not merely be dead — it would imply the projection owns the
+ * end state, which is the reading that leads someone to move the check and
+ * reintroduce the bug `resolveBaseSession`'s own comment describes.
  */
 const PROJECTED_OPERATION_KINDS = new Set<PendingOp["kind"]>([
   "complete_set",
@@ -392,9 +401,38 @@ function latestStartSession(pendingOps: PendingOp[]): PendingOp | null {
 
 /** Whether a queued operation ends this session, whatever the server thinks. */
 function isEndedInQueue(sessionId: string, pendingOps: PendingOp[]): boolean {
-  return pendingOps.some(
-    (op) =>
-      (op.kind === "finish_session" || op.kind === "abandon_session") &&
-      op.entityId === sessionId,
-  );
+  return pendingOps.some((op) => endsASession(op) && op.entityId === sessionId);
+}
+
+function endsASession(op: PendingOp): boolean {
+  return op.kind === "finish_session" || op.kind === "abandon_session";
+}
+
+/**
+ * The workouts this device has ended but not yet delivered.
+ *
+ * History is a server read (PRODUCT_SPEC §14 puts the offline scope at the
+ * active workout, not a replica of the database), so a workout finished in
+ * airplane mode is on this phone and nowhere else — and a history screen that
+ * simply omitted it would be telling the user their workout was lost. §8 forbids
+ * claiming server persistence for local-only data; not denying local data is the
+ * same obligation from the other side. This is what the history screen counts to
+ * say so.
+ *
+ * Deduplicated, because finishing and abandoning the same session can both be
+ * queued — a finish that parked as failed, then an abandon to get out of it —
+ * and that is one workout the server has not heard about, not two.
+ *
+ * It lives beside `isEndedInQueue` rather than in the history feature so that
+ * "which operations end a workout" is answered in one place. Two answers would
+ * drift the first time an eleventh operation kind could close a session.
+ */
+export function unsyncedEndedSessionIds(pendingOps: readonly PendingOp[]): string[] {
+  const ids = new Set<string>();
+
+  for (const op of pendingOps) {
+    if (endsASession(op)) ids.add(op.entityId);
+  }
+
+  return [...ids];
 }

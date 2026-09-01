@@ -1,0 +1,365 @@
+import "fake-indexeddb/auto";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { WorkoutScreen } from "@/features/workouts/workout-screen";
+import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
+import { listAllOps } from "@/lib/offline/queue";
+import { newOperationId } from "@/lib/offline/uuid";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+
+/**
+ * Ending a workout with no network (PRODUCT_SPEC §27 journey 13).
+ *
+ * What these cover is the pair of properties that make the end of a workout
+ * survivable in a gym basement: the end operation reaches disk before anything
+ * on screen changes, and the logger then agrees the workout is over — which it
+ * can only learn by reading the queue, because no server has been told.
+ *
+ * The second is the interesting one. `resolveBaseSession` owns the end state and
+ * resolves to no active session when it finds a queued end operation, so a
+ * logger that still showed the workout after a finish would mean that ownership
+ * had moved or broken. That is asserted here through the real screen rather than
+ * against the resolver directly, because the resolver's own unit tests cannot
+ * catch a component that stops calling it.
+ */
+
+const push = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/workout",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000f1";
+const PLANNED_ID = "01936b3c-0000-7000-8000-0000000000f2";
+
+let userId: string;
+let sessionId: string;
+let logId: string;
+
+/** Nothing reachable: the logger runs entirely off Dexie. */
+function goOffline(): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+  );
+}
+
+function snapshot(options: { completedSets?: number } = {}) {
+  const completed = options.completedSets ?? 0;
+
+  return {
+    activeSession: {
+      id: sessionId,
+      cycleId: null,
+      workoutDayId: null,
+      startedAt: "2026-09-01T15:00:00.000Z",
+      timezone: "America/Chicago",
+      energy: 4,
+      soreness: 2,
+      notes: null,
+      exerciseLogs: [
+        {
+          id: logId,
+          plannedExerciseId: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          substituted: false,
+          substitutionReason: null,
+          painFlag: false,
+          notes: null,
+          setLogs: [1, 2, 3].map((setNumber) => ({
+            id: newOperationId(),
+            exerciseLogId: logId,
+            setNumber,
+            isWarmup: false,
+            completed: setNumber <= completed,
+            side: "both" as const,
+            loadKg: null,
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            bodyweightKg: null,
+            reps: null,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: null,
+            rpe: null,
+            effortScale: null,
+            entryUnit: null,
+            completedAt: setNumber <= completed ? "2026-09-01T15:20:00.000Z" : null,
+          })),
+        },
+      ],
+    },
+    todayPlan: {
+      cycleId: newOperationId(),
+      cycleStartsOn: "2026-08-24",
+      date: "2026-09-01",
+      dayOffset: 8,
+      workoutDayId: newOperationId(),
+      name: "Lower A",
+      isRest: false,
+      estimatedMinutes: 55,
+      notes: null,
+      groups: [],
+      plannedExercises: [
+        {
+          id: PLANNED_ID,
+          exerciseId: EXERCISE_ID,
+          position: 0,
+          groupId: null,
+          groupPosition: null,
+          sets: 3,
+          repMin: 5,
+          repMax: 8,
+          targetLoadKg: null,
+          targetRir: null,
+          targetRpe: null,
+          targetDurationSeconds: null,
+          targetDistanceM: null,
+          targetAssistedLoadKg: null,
+          restSeconds: 120,
+          progressionStrategy: "linear",
+          note: null,
+          previousPerformance: null,
+        },
+      ],
+    },
+    exerciseNames: [
+      {
+        id: EXERCISE_ID,
+        name: "Back Squat",
+        modality: "strength",
+        laterality: "bilateral",
+        substitutionFor: [],
+      },
+    ],
+    preferences: {
+      unitSystem: "imperial" as const,
+      effortScale: "rir" as const,
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+    },
+  } satisfies WorkoutSnapshotPayload;
+}
+
+async function cache(payload: WorkoutSnapshotPayload): Promise<void> {
+  await writeSnapshot(getOfflineDb(userId), payload);
+}
+
+function renderLogger(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <WorkoutScreen />
+    </QueryClientProvider>,
+  );
+}
+
+async function endOperations(): Promise<
+  { kind: string; entityId: string; payload: unknown }[]
+> {
+  const ops = await listAllOps(getOfflineDb(userId));
+
+  return ops.filter(
+    (op) => op.kind === "finish_session" || op.kind === "abandon_session",
+  );
+}
+
+beforeEach(() => {
+  userId = newOperationId();
+  sessionId = newOperationId();
+  logId = newOperationId();
+
+  push.mockClear();
+  document.cookie = `cyclefit_user=${userId}`;
+  goOffline();
+});
+
+afterEach(() => {
+  document.cookie = "cyclefit_user=; max-age=0";
+  resetSyncEngine();
+  vi.unstubAllGlobals();
+});
+
+describe("finishing a workout", () => {
+  it("queues one finish operation against the session", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    expect(finish?.kind).toBe("finish_session");
+    expect(finish?.entityId).toBe(sessionId);
+  });
+
+  /**
+   * The rule `toFinishPayload` exists for, asserted through the UI.
+   *
+   * `start_session` already recorded energy 4 and soreness 2 for this session.
+   * Finishing without answering must not send anything for them, because the
+   * applier strips undefined and a null would clear what the user said at the
+   * start of the workout.
+   */
+  it("sends nothing but the instant when the questions are skipped", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    expect(Object.keys(finish?.payload as object)).toEqual(["completedAt"]);
+  });
+
+  it("carries the answers that were given", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.selectOptions(await screen.findByTestId("finish-energy"), "2");
+    await userEvent.selectOptions(screen.getByTestId("finish-soreness"), "5");
+    await userEvent.type(screen.getByTestId("finish-notes"), "Knee tight");
+    await userEvent.click(screen.getByTestId("finish-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [finish] = await endOperations();
+    expect(finish?.payload).toMatchObject({
+      energy: 2,
+      soreness: 5,
+      notes: "Knee tight",
+    });
+  });
+
+  /**
+   * The queue is the only thing that knows the workout is over, so this is what
+   * proves the resolver is still consulted. It is asserted after a full teardown
+   * for the same reason the pain flag is: component state cannot survive it.
+   */
+  it("leaves the logger with no workout in progress, across a rebuild", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    cleanup();
+    resetSyncEngine();
+    renderLogger();
+
+    expect(await screen.findByTestId("workout-none")).toBeDefined();
+    // And the panel goes with it — a screen offering to finish a workout that is
+    // already over would queue a second end operation for the same session.
+    expect(screen.queryByTestId("finish-workout")).toBeNull();
+  });
+
+  it("goes to today rather than to a session the server has never seen", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-session"));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
+  });
+
+  /**
+   * Counted off the projected session, not off the plan: three sets were planned
+   * and one was performed, and the number that matters at the end of a workout
+   * is the one that was recorded.
+   */
+  it("reports how many sets were actually logged", async () => {
+    await cache(snapshot({ completedSets: 1 }));
+    renderLogger();
+
+    expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
+      "1 set logged",
+    );
+  });
+});
+
+describe("abandoning a workout", () => {
+  it("asks before ending anything", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+
+    // Nothing is queued by opening the confirmation — only by answering it.
+    expect(await endOperations()).toHaveLength(0);
+    expect(screen.getByTestId("abandon-confirm")).toBeDefined();
+  });
+
+  it("says that what was logged is kept", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+
+    // The applier keeps every log by design, so the confirmation must not leave
+    // someone believing they are about to delete two sets of work.
+    expect(screen.getByTestId("abandon-confirm").textContent).toContain("is kept");
+  });
+
+  it("backs out without queueing anything", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-cancel"));
+
+    expect(screen.queryByTestId("abandon-confirm")).toBeNull();
+    expect(await endOperations()).toHaveLength(0);
+    // Still on the workout, still able to log.
+    expect(screen.getByTestId("workout-exercise-list")).toBeDefined();
+  });
+
+  it("queues an abandon that carries no answers to give", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    const [abandon] = await endOperations();
+    expect(abandon?.kind).toBe("abandon_session");
+    expect(abandon?.entityId).toBe(sessionId);
+    expect(Object.keys(abandon?.payload as object)).toEqual(["completedAt"]);
+  });
+
+  it("ends the workout as far as the logger is concerned", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+
+    cleanup();
+    resetSyncEngine();
+    renderLogger();
+
+    expect(await screen.findByTestId("workout-none")).toBeDefined();
+  });
+});
