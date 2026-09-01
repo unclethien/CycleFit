@@ -1,11 +1,13 @@
 ---
 handoff-version: 1
 generated: 2026-09-01T15:59:00Z
+updated: 2026-09-01T17:31:00Z
 generator: ak:handoff
 focus: "Phase 3: D4.3 shipped and pushed; D5 is next; the hardware smoke is deferred until the app is hosted on TrueNAS"
 workspace: /Users/thiennguyen/Documents/GitHub/CycleFit
 branch: main
-head: cd5eca2b6705d85e2850a0b248f44e1aad62a00f
+last-source-commit: a3a2229
+head: "not pinned — see Current state"
 ---
 
 # HANDOFF: D4.3 is pushed; D5 is next; the smoke waits for a real deployment
@@ -44,7 +46,7 @@ what those assertions are worth.
 - Phase 3 slices A, B, C1 — complete.
 - Slices D0-D1.5, D2, D3, D4.1, D4.2 — complete.
 - **D4.3 (`flag_pain`, `substitute_exercise`) — complete, reviewed, and PUSHED.**
-  `origin/main` and `main` are in sync at `cd5eca2`.
+  `main` is in sync with `origin/main`.
 
 **Remaining in Phase 3.** D5 (`finish_session`/`abandon_session`, `/history`,
 cold-start e2e, full sweep); D6 (UI finish pass, planned not scheduled); Step 4b
@@ -89,12 +91,19 @@ New this session:
 
 Observed by probe at capture time.
 
-- Repo root `/Users/thiennguyen/Documents/GitHub/CycleFit`, branch `main`,
-  HEAD `cd5eca2b6705d85e2850a0b248f44e1aad62a00f`.
+- Repo root `/Users/thiennguyen/Documents/GitHub/CycleFit`, branch `main`.
+- **HEAD is deliberately not pinned here.** This document is itself committed, so
+  any hash written in it is stale the moment it is written — that has now
+  happened three times in one session, twice with a commit count and once with a
+  HEAD. Verify the invariants instead: clean tree, in sync with `origin/main`,
+  and `git log --oneline -1 -- src/ tests/` → **`a3a2229`**. That last one is the
+  stable anchor: every commit after it touches `plans/` only, so it does not move
+  when documentation lands. If it HAS moved, someone has changed source since this
+  was written and the rest of this section is suspect.
 - **Working tree clean** (`git status --short` empty).
 - **In sync with the remote** (`git rev-list --left-right --count
 origin/main...main` → `0 0`). This session's work was pushed as
-  `015453c..cd5eca2`.
+  `015453c..cd5eca2`, followed by documentation-only commits.
 - `pnpm verify` **exit 0 — 52 files, 616 tests**. `pnpm test:integration`
   **exit 0 — 20 files, 303 tests**, green on three consecutive runs.
 - `/workout` is still `○ (Static)`; route list unchanged; **three** precached
@@ -284,10 +293,11 @@ Not run, and why:
 ## Exact next actions
 
 1. **First safe step:** verify this document against the repo — `git status
---short` empty, `git rev-parse HEAD` matching the frontmatter, and `git
-rev-list --left-right --count origin/main...main` → `0 0`. Then `pnpm verify`
-   (expect exit 0, 52 files, 616 tests). Nothing should be listening on port
-   3000; if something is, it is not this session's.
+--short` empty, `git rev-list --left-right --count origin/main...main` → `0 0`,
+   and `git log --oneline -1 -- src/ tests/` → `a3a2229`. Do not check HEAD
+   against a hash in this file; none is pinned, for the reason given in Current
+   state. Then `pnpm verify` (expect exit 0, 52 files, 616 tests). Nothing should
+   be listening on port 3000; if something is, it is not this session's.
 2. **Read the superseded handoff's §"Decisions and rationale"** —
    `plans/handoffs/phase-03-slice-d5-and-hardware-smoke-20260901-1100.md`. Its
    nine D4.3 decisions are not repeated here and several are load-bearing for D5,
