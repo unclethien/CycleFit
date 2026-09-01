@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { projectSetOps } from "@/lib/workouts/active-session";
+import { projectPendingOps } from "@/lib/workouts/active-session";
 import { newOperationId } from "@/lib/offline/uuid";
 import {
   formatRest,
@@ -492,7 +492,7 @@ describe("what the queue does to the rest", () => {
   const COMPLETED_AT = "2026-08-29T15:10:00.000Z";
 
   function projected(ops: PendingOp[]) {
-    return projectSetOps(
+    return projectPendingOps(
       session([
         setLog("s1", LOG_ID, { completed: true, completedAt: COMPLETED_AT }),
         setLog("s2", LOG_ID, { setNumber: 2 }),

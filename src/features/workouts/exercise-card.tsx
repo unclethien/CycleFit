@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { SetRow, type StoppedWork } from "@/features/workouts/set-row";
+import { flagPain } from "@/features/workouts/exercise-operations";
 import { addSet } from "@/features/workouts/set-operations";
 import {
   formatLoad,
@@ -126,6 +127,39 @@ export function ExerciseCard({
     void engine?.triggerDrain();
   }
 
+  /**
+   * Flags — or clears — pain on this exercise.
+   *
+   * Reads `log.painFlag` off the PROJECTED session rather than holding the
+   * answer in component state, so the flag survives a refresh mid-workout and
+   * so a tap whose durable write failed does not leave the screen claiming
+   * something was recorded. PRODUCT_SPEC §17 makes this a value progression
+   * reads, which is exactly the kind of thing that must not be only on screen.
+   */
+  async function togglePain(): Promise<void> {
+    if (db === null || busy) return;
+
+    setBusy(true);
+    setError(null);
+
+    try {
+      await flagPain(db, {
+        sessionId,
+        exerciseLogId: log.id,
+        painFlag: !log.painFlag,
+      });
+    } catch {
+      setError("This device could not store that. The flag is unchanged.");
+      setBusy(false);
+      return;
+    }
+
+    await engine?.refreshState();
+    setBusy(false);
+
+    void engine?.triggerDrain();
+  }
+
   return (
     <li
       className="flex flex-col gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
@@ -149,6 +183,22 @@ export function ExerciseCard({
             data-testid={`previous-${log.id}`}
           >
             Last time: {summarize(previous, unit)}
+          </p>
+        ) : null}
+
+        {/*
+          Sits with the exercise's identity rather than beside its button,
+          because it is a fact about the exercise and not about the control.
+
+          PRODUCT_SPEC §17: pain blocks progression, and nothing here diagnoses
+          anything or suggests working through it.
+        */}
+        {log.painFlag ? (
+          <p
+            className="mt-1 text-sm font-medium text-[var(--color-danger)]"
+            data-testid={`pain-flagged-${log.id}`}
+          >
+            Pain flagged — this exercise will not be progressed.
           </p>
         ) : null}
 
@@ -195,20 +245,33 @@ export function ExerciseCard({
         ))}
       </ol>
 
-      <button
-        type="button"
-        data-testid={`add-set-${log.id}`}
-        disabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
-        className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
-        onClick={() => void add()}
-      >
-        Add set
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          data-testid={`add-set-${log.id}`}
+          disabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
+          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
+          onClick={() => void add()}
+        >
+          Add set
+        </button>
+
+        <button
+          type="button"
+          data-testid={`pain-${log.id}`}
+          aria-pressed={log.painFlag}
+          disabled={busy}
+          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60 aria-pressed:border-[var(--color-danger)] aria-pressed:text-[var(--color-danger)]"
+          onClick={() => void togglePain()}
+        >
+          {log.painFlag ? "Clear pain flag" : "Flag pain"}
+        </button>
+      </div>
 
       {error ? (
         <p
           className="text-sm text-[var(--color-danger)]"
-          data-testid={`add-set-error-${log.id}`}
+          data-testid={`card-error-${log.id}`}
         >
           {error}
         </p>

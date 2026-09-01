@@ -37,7 +37,7 @@ export function resolveActiveSession(
   const base = resolveBaseSession(snapshot, pendingOps);
   if (base === null) return null;
 
-  return projectSetOps(base, pendingOps);
+  return projectPendingOps(base, pendingOps);
 }
 
 /**
@@ -77,12 +77,21 @@ function resolveBaseSession(
   });
 }
 
-/** The four operations that change a session's set rows, in `seq` order. */
-const SET_OPERATION_KINDS = new Set<PendingOp["kind"]>([
+/**
+ * The operations that change a session's own rows, in `seq` order.
+ *
+ * Set operations and exercise-log operations are folded in ONE pass over one
+ * sorted list rather than in two passes, so `seq` ordering stays global. Two
+ * passes would order each kind correctly and the kinds relative to each other
+ * arbitrarily — which is fine today, and stops being fine the first time two
+ * kinds touch the same field.
+ */
+const PROJECTED_OPERATION_KINDS = new Set<PendingOp["kind"]>([
   "complete_set",
   "edit_set",
   "add_set",
   "remove_set",
+  "flag_pain",
 ]);
 
 /**
@@ -118,12 +127,12 @@ const SET_OPERATION_KINDS = new Set<PendingOp["kind"]>([
  * not lost work — the server holds it, and completing it again is an update to
  * the same absolute values.
  */
-export function projectSetOps(
+export function projectPendingOps(
   session: ActiveSession,
   pendingOps: PendingOp[],
 ): ActiveSession {
   const ordered = pendingOps
-    .filter((op) => SET_OPERATION_KINDS.has(op.kind))
+    .filter((op) => PROJECTED_OPERATION_KINDS.has(op.kind))
     .sort((a, b) => a.seq - b.seq);
 
   if (ordered.length === 0) return session;
@@ -148,6 +157,9 @@ export function projectSetOps(
         break;
       case "remove_set":
         applyRemoveSet(exerciseLogs, op);
+        break;
+      case "flag_pain":
+        applyFlagPain(exerciseLogs, op);
         break;
       default:
         break;
@@ -219,6 +231,30 @@ function applyRemoveSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
     log.setLogs.splice(index, 1);
     return;
   }
+}
+
+/**
+ * Pain on one exercise, projected so the flag is visible and not merely queued.
+ *
+ * PRODUCT_SPEC §17 makes this a data point that blocks progression, so a user
+ * who taps it and sees nothing change has no way to tell whether the thing that
+ * matters was recorded.
+ *
+ * `notes` is written only when the payload names it, which is the SERVER's
+ * behaviour and not a precaution: `flagPain` spreads
+ * `...(payload.note === undefined ? {} : { notes: payload.note })`, so an absent
+ * note leaves the column alone. Writing `payload.note ?? null` here would clear
+ * a note the server keeps, and the two would disagree about the same row until a
+ * drain replaced this projection with the server's copy.
+ */
+function applyFlagPain(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  const log = exerciseLogs.find((candidate) => candidate.id === op.entityId);
+  if (log === undefined) return;
+
+  const payload = op.payload as OperationOf<"flag_pain">["payload"];
+
+  log.painFlag = payload.painFlag;
+  if (payload.note !== undefined) log.notes = payload.note;
 }
 
 function findSet(exerciseLogs: ExerciseLog[], setLogId: string): SetLog | null {
