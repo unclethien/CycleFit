@@ -2,10 +2,10 @@
 handoff-version: 1
 generated: 2026-09-01T16:00:00Z
 generator: manual
-focus: "D4.3 is complete and reviewed but UNPUSHED (9 commits); D5 is next, and the hardware smoke should come before D5's cold-start e2e is written"
+focus: "D4.3 is complete and reviewed but UNPUSHED (12 commits); D5 is next, and the hardware smoke should come before D5's cold-start e2e is written"
 workspace: /Users/thiennguyen/Documents/GitHub/CycleFit
 branch: main
-head: a3a2229
+head: fc0c211
 ---
 
 # HANDOFF: the logger is feature-complete for D4; nothing has ever run on a phone
@@ -36,8 +36,8 @@ recommendation with a reason, not a preference — see risk 1.
 - Slices D0-D1.5, D2 (strength flow), D3 (rest timer + Wake Lock), D4.1 (seven
   modality row variants, unilateral splitting), D4.2 (superset UI, work timer,
   one sticky-bar owner) — complete and PUSHED.
-- **D4.3 — `flag_pain` and `substitute_exercise`, reviewed and fixed. Nine
-  commits `0876dba`..`a3a2229`. NOT PUSHED.**
+- **D4.3 — `flag_pain` and `substitute_exercise`, reviewed and fixed. Twelve
+  commits `0876dba`..`fc0c211`, five of them source. NOT PUSHED.**
 
 **Remaining in Phase 3.**
 
@@ -58,8 +58,8 @@ days out.
 
 Observed at capture time.
 
-- Branch `main`, HEAD `a3a2229`, **working tree clean**.
-- **Nine commits ahead of `origin/main`, UNPUSHED.** Confirm with the user before
+- Branch `main`, HEAD `fc0c211`, **working tree clean**.
+- **Twelve commits ahead of `origin/main`, UNPUSHED.** Confirm with the user before
   anything that rewrites them.
 - `pnpm verify` **exit 0 — 52 files, 616 tests**. `pnpm test:integration`
   **exit 0 — 20 files, 303 tests**, green on three consecutive runs.
@@ -89,6 +89,7 @@ Commits this session, newest first:
 
 | Commit    | Subject                                                         |
 | --------- | --------------------------------------------------------------- |
+| `fc0c211` | `docs(plan): record D4.3's review outcomes and hand off D5`     |
 | `a3a2229` | `fix(workouts): act on the review gate's findings`              |
 | `2294477` | `fix(workouts): key the substitution picker on the plan slot…`  |
 | `ce7b9cc` | `fix(workouts): rank substitutes by equipment family…`          |
@@ -204,7 +205,7 @@ Not run, and why:
    Contingencies (Capacitor, the openGym stopgap) need weeks of lead time.
    _Owner:_ user. **A cycle is now seeded, so there is finally something to
    perform.**
-2. **The nine commits are unpushed.** Ask before rewriting.
+2. **The twelve commits are unpushed.** Ask before rewriting.
 3. **Mutation testing cannot catch a test that asserts on the wrong element.**
    Two DOM assertions in this slice were satisfied by the picker's own markup
    rather than by the card's name, and a reviewer found it by reading. Where a
@@ -236,11 +237,10 @@ Not run, and why:
 
 ## Exact next actions
 
-1. **First safe step:** verify this document — `git log --oneline -11` should show
-   `a3a2229` on top, the tree clean, and
-   `git rev-list --left-right --count origin/main...main` → `0 11` or `0 9`
-   depending on whether the docs commits landed. Then `pnpm verify` (expect exit
-   0, 52 files, 616 tests).
+1. **First safe step:** verify this document — `git log --oneline -12` should show
+   `fc0c211` on top, the tree clean, and
+   `git rev-list --left-right --count origin/main...main` → `0 12`. Then
+   `pnpm verify` (expect exit 0, 52 files, 616 tests).
 2. **Ask the user whether to push.**
 3. **Raise the hardware smoke with risk 1's framing BEFORE writing D5's
    cold-start e2e**, not after. This is the third deferral point.
