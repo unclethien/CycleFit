@@ -7,13 +7,9 @@ import { SetRow, type StoppedWork } from "@/features/workouts/set-row";
 import { flagPain } from "@/features/workouts/exercise-operations";
 import { SubstitutePicker } from "@/features/workouts/substitute-picker";
 import { addSet } from "@/features/workouts/set-operations";
-import {
-  formatLoad,
-  loadFromText,
-  type EntryUnit,
-  type UnitSystem,
-} from "@/lib/workouts/load-units";
+import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor } from "@/lib/workouts/modality";
+import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
@@ -197,7 +193,7 @@ export function ExerciseCard({
             className="mt-1 text-sm text-[var(--color-ink-muted)]"
             data-testid={`previous-${log.id}`}
           >
-            Last time: {summarize(previous, unit)}
+            Last time: {summarizeWorkingSets(previous.sets, unit)}
           </p>
         ) : null}
 
@@ -344,45 +340,4 @@ export function ExerciseCard({
       ) : null}
     </li>
   );
-}
-
-/**
- * What was performed last time, in one line and in the user's current unit.
- *
- * Warm-ups are left out for the same reason the prefill skips them: they are
- * not what this session should be compared against.
- */
-function summarize(
-  previous: NonNullable<PlannedExercise["previousPerformance"]>,
-  unit: EntryUnit,
-): string {
-  const working = previous.sets.filter((set) => !set.isWarmup);
-  if (working.length === 0) return "no working sets recorded";
-
-  /**
-   * Described by what the set actually recorded rather than by weight×reps,
-   * which PRODUCT_SPEC §9 is explicit is never to be assumed: a plank
-   * summarised as "— × —" tells the user nothing about a set they held for a
-   * minute, and this line is the only history the logger shows them.
-   */
-  return working
-    .map((set) => {
-      const parts: string[] = [];
-      const load = loadFromText(set.loadKg, unit);
-      const added = loadFromText(set.addedLoadKg, unit);
-      const assisted = loadFromText(set.assistedLoadKg, unit);
-
-      if (set.reps !== null) parts.push(`${set.reps} reps`);
-      if (load !== null) parts.push(`${formatLoad(load)} ${unit}`);
-      if (added !== null) parts.push(`+${formatLoad(added)} ${unit}`);
-      if (assisted !== null) parts.push(`−${formatLoad(assisted)} ${unit}`);
-      if (set.durationSeconds !== null) parts.push(`${set.durationSeconds}s`);
-      if (set.distanceM !== null) parts.push(`${set.distanceM} m`);
-      if (set.speedKmh !== null) parts.push(`${set.speedKmh} km/h`);
-      if (set.inclinePct !== null) parts.push(`${set.inclinePct}%`);
-
-      const summary = parts.length === 0 ? "—" : parts.join(" · ");
-      return set.side === "both" ? summary : `${set.side[0]?.toUpperCase()} ${summary}`;
-    })
-    .join(", ");
 }
