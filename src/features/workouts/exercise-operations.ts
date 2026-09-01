@@ -6,7 +6,7 @@ import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import type { OfflineDb } from "@/lib/offline/db";
 
 /**
- * The mutations that target an EXERCISE log rather than a set.
+ * The two mutations that target an EXERCISE log rather than a set.
  *
  * Separate from `set-operations.ts` for the reason that module is separate from
  * the components: what an operation names is the entity it will be applied to,
@@ -48,6 +48,35 @@ export async function flagPain(
       payload: {
         painFlag: input.painFlag,
         ...(input.note === undefined ? {} : { note: input.note }),
+      },
+    },
+    queueGroup: sessionQueueGroup(input.sessionId),
+  });
+}
+
+/**
+ * Swaps which exercise one logged row is for, keeping the row itself.
+ *
+ * The plan row behind the log is deliberately not named in the payload: the
+ * server updates `exercise_id`, `substituted` and `substitution_reason` and
+ * never touches `planned_exercise_id` (`sessions.ts`), so the substituted
+ * exercise keeps the targets, the rest length and the group of the row it
+ * replaced. The client projection mirrors that; see `applySubstitute`.
+ *
+ * `reason` follows the same absent-means-leave-alone rule as `note` above.
+ */
+export async function substituteExercise(
+  db: OfflineDb,
+  input: ExerciseContext & { exerciseId: string; reason?: string },
+): Promise<void> {
+  await enqueueOperation(db, {
+    operation: {
+      operationId: newOperationId(),
+      kind: "substitute_exercise",
+      entityId: input.exerciseLogId,
+      payload: {
+        exerciseId: input.exerciseId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
       },
     },
     queueGroup: sessionQueueGroup(input.sessionId),

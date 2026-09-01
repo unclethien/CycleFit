@@ -1,0 +1,183 @@
+"use client";
+
+import { useState } from "react";
+
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { substituteExercise } from "@/features/workouts/exercise-operations";
+import { substitutionCandidatesFor } from "@/lib/workouts/substitution";
+import type {
+  SnapshotActiveSessionPayload,
+  SnapshotExerciseNamePayload,
+} from "@/lib/workouts/snapshot";
+
+/**
+ * Swapping one exercise of the workout for something the user can actually do.
+ *
+ * The list is the shortlist the snapshot already carries, so this works with no
+ * network — which is the whole point, because the moment a substitution is
+ * wanted is the moment the rack is occupied, in a gym, on a phone with no
+ * signal.
+ *
+ * **The invariant that makes this safe to do mid-exercise:** every candidate
+ * shares the anchor's modality and laterality (`workout-snapshot.ts` narrows on
+ * both), so `setVariantFor` and `sidesFor` return the same answers after the
+ * swap as before it. The set rows do not change shape under a set someone is
+ * part-way through. Widening the candidate rule without preserving that would
+ * change the controls beneath a set in progress, so it is not a free change to
+ * make later.
+ *
+ * Its own component, and not folded into the card, because it owns a filter
+ * string and a selection — state the card has no business holding, and which
+ * would re-render every set row on every keystroke if it did.
+ */
+
+type ExerciseLog = SnapshotActiveSessionPayload["exerciseLogs"][number];
+
+/** Below this the list is short enough to read; above it, typing is faster. */
+const FILTER_THRESHOLD = 6;
+
+export function SubstitutePicker({
+  log,
+  name,
+  sessionId,
+  exerciseNames,
+  onDone,
+}: {
+  log: ExerciseLog;
+  /** What is being replaced, so the heading names it rather than "this exercise". */
+  name: string;
+  sessionId: string;
+  exerciseNames: readonly SnapshotExerciseNamePayload[];
+  onDone: () => void;
+}) {
+  const { engine, db } = useSyncEngine();
+  const [filter, setFilter] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const candidates = substitutionCandidatesFor(exerciseNames, log);
+  const shown =
+    filter.trim() === ""
+      ? candidates
+      : candidates.filter((candidate) =>
+          candidate.name.toLowerCase().includes(filter.trim().toLowerCase()),
+        );
+
+  async function choose(exerciseId: string): Promise<void> {
+    if (db === null || busy) return;
+
+    setBusy(true);
+    setError(null);
+
+    try {
+      await substituteExercise(db, {
+        sessionId,
+        exerciseLogId: log.id,
+        exerciseId,
+        // Omitted rather than sent empty: the server writes the column only
+        // when the field is present, so "" would erase a reason already there.
+        ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
+      });
+    } catch {
+      setError("This device could not store that. The exercise is unchanged.");
+      setBusy(false);
+      return;
+    }
+
+    await engine?.refreshState();
+    setBusy(false);
+    void engine?.triggerDrain();
+
+    onDone();
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-lg border border-[var(--color-border-subtle)] p-3"
+      data-testid={`substitute-picker-${log.id}`}
+    >
+      <p className="text-sm font-medium">Instead of {name}:</p>
+
+      {candidates.length === 0 ? (
+        /*
+          Said plainly rather than drawn as an empty box. Offline the shortlist
+          is whatever the last refresh carried, so "none" is a real answer here
+          and not an error — a snapshot cached before this feature existed has no
+          candidates at all until one online refresh.
+        */
+        <p
+          className="text-sm text-[var(--color-ink-muted)]"
+          data-testid={`substitute-none-${log.id}`}
+        >
+          No substitutes for this exercise are stored on this device.
+        </p>
+      ) : (
+        <>
+          {candidates.length > FILTER_THRESHOLD ? (
+            <input
+              type="text"
+              inputMode="search"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Filter"
+              aria-label="Filter substitutes"
+              data-testid={`substitute-filter-${log.id}`}
+              className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
+            />
+          ) : null}
+
+          <input
+            type="text"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Why? (optional)"
+            aria-label="Reason for substituting"
+            data-testid={`substitute-reason-${log.id}`}
+            className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
+          />
+
+          <ul className="flex flex-col gap-1">
+            {shown.map((candidate) => (
+              <li key={candidate.id}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid={`substitute-with-${candidate.id}`}
+                  className="min-h-11 w-full rounded-lg border border-[var(--color-border-subtle)] px-3 text-left text-sm disabled:opacity-60"
+                  onClick={() => void choose(candidate.id)}
+                >
+                  {candidate.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {shown.length === 0 ? (
+            <p className="text-sm text-[var(--color-ink-muted)]">
+              Nothing stored here matches that.
+            </p>
+          ) : null}
+        </>
+      )}
+
+      <button
+        type="button"
+        data-testid={`substitute-cancel-${log.id}`}
+        className="min-h-11 self-start px-1 text-sm underline"
+        onClick={onDone}
+      >
+        Cancel
+      </button>
+
+      {error ? (
+        <p
+          className="text-sm text-[var(--color-danger)]"
+          data-testid={`substitute-error-${log.id}`}
+        >
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
