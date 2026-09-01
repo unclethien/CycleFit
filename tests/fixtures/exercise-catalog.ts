@@ -1,6 +1,7 @@
 import { uuidv7 } from "uuidv7";
 
 import { db } from "@/server/db/client";
+import { resetWorkouts } from "./workout-plan";
 import {
   equipment,
   exerciseAliases,
@@ -175,8 +176,18 @@ export type SeededCatalog = {
  * Explicit order rather than relying on cascade, so a future FK change shows
  * up as a failing delete instead of silent leftovers — same reasoning as the
  * import suite.
+ *
+ * The workout tables go first, and not as a convenience: `planned_exercises`
+ * and `exercise_logs` both reference `exercises`, so a catalog left standing
+ * inside somebody's plan cannot be deleted at all. Without this, a suite that
+ * only ever touches the catalog — `exercise-list`, `exercise-create`,
+ * `taxonomy-slug-check` and three others — fails its own setup whenever the
+ * database still holds a plan, which makes it dependent on which file the
+ * runner happened to put before it. That is an order dependence rather than a
+ * flake: it reproduces exactly when the catalog suite goes first.
  */
 export async function resetCatalog(): Promise<void> {
+  await resetWorkouts();
   await db.delete(exerciseEmbeddings);
   await db.delete(exerciseVariants);
   await db.delete(exerciseMedia);
