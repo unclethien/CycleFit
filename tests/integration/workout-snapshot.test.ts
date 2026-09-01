@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
@@ -635,8 +635,8 @@ describe("substitution candidates", () => {
   async function seedClonesOf(
     anchor: CatalogSpec,
     count: number,
-    options: { active?: boolean; prefix?: string } = {},
-  ): Promise<void> {
+    options: { active?: boolean; prefix?: string; equipmentSlug?: string } = {},
+  ): Promise<string[]> {
     const source = await db.select({ id: exercises.sourceId }).from(exercises).limit(1);
     const [pattern] = await db
       .select({ id: movementPatterns.id })
@@ -649,10 +649,12 @@ describe("substitution candidates", () => {
     const [kit] = await db
       .select({ id: equipment.id })
       .from(equipment)
-      .where(eq(equipment.slug, anchor.equipmentSlug));
+      .where(eq(equipment.slug, options.equipmentSlug ?? anchor.equipmentSlug));
+    const created: string[] = [];
 
     for (let index = 0; index < count; index += 1) {
       const id = uuidv7();
+      created.push(id);
       const suffix = String(index).padStart(3, "0");
       const prefix = options.prefix ?? "Clone";
 
@@ -686,6 +688,29 @@ describe("substitution candidates", () => {
         quantity: 1,
       });
     }
+
+    return created;
+  }
+
+  /**
+   * Removes exactly the clones a test invented, children first.
+   *
+   * Explicit rather than left to `resetCatalog`'s wholesale delete, for the
+   * reason the fixture states about its own order: a catalog row this suite
+   * created and abandoned is state a later suite has to survive, and twenty-one
+   * of them made one collide on its own unique names.
+   */
+  async function removeClones(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+
+    await db
+      .delete(exerciseEquipment)
+      .where(inArray(exerciseEquipment.exerciseId, ids));
+    await db
+      .delete(exerciseMovementPatterns)
+      .where(inArray(exerciseMovementPatterns.exerciseId, ids));
+    await db.delete(exerciseMuscles).where(inArray(exerciseMuscles.exerciseId, ids));
+    await db.delete(exercises).where(inArray(exercises.id, ids));
   }
 
   function shortlistFor(
@@ -794,6 +819,55 @@ describe("substitution candidates", () => {
       expectedCandidates(anchor, owned, Number.MAX_SAFE_INTEGER).length + clones,
     ).toBeGreaterThan(12);
     expect(shortlist).toHaveLength(12);
+  });
+
+  /**
+   * The cap is spread across equipment families, not filled alphabetically.
+   *
+   * This is the difference between a picker somebody would use in a gym and one
+   * they would ignore, and the first shipped version got it wrong: on the real
+   * catalog a bench press offered twelve barbell permutations differing only by
+   * grip and bench angle, while the first dumbbell alternative ranked 27th and
+   * every ring variant ranked past 30. Somebody substitutes because the barbell
+   * is taken.
+   *
+   * Twenty clones on the anchor's own equipment, named to sort FIRST, against one
+   * clone on a different equipment named to sort LAST. Filled alphabetically, all
+   * twelve slots go to the first family and the outsider never appears.
+   *
+   * The clones are removed at the end rather than left to the shared reset. They
+   * are catalog rows this test invented, and leaving twenty-one of them behind
+   * made a later suite's own setup collide.
+   */
+  it("spreads the cap across equipment families rather than filling it alphabetically", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+    const otherKit = owned.find((slug) => slug !== anchor.equipmentSlug)!;
+
+    const sameKit = await seedClonesOf(anchor, 20, { prefix: "Aaa-same-kit" });
+    const otherFamily = await seedClonesOf(anchor, 1, {
+      prefix: "Zzz-other-kit",
+      equipmentSlug: otherKit,
+    });
+
+    try {
+      const shortlist = shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId);
+
+      expect(shortlist).toHaveLength(12);
+      // Sorts dead last and is carried anyway, because it is the only member of
+      // its family and the cap takes every family's best before any family's
+      // second.
+      expect(shortlist).toContain("Zzz-other-kit 000");
+      // And the first family did not take every remaining slot either.
+      expect(
+        shortlist.filter((name) => name.startsWith("Aaa-same-kit")).length,
+      ).toBeLessThan(12);
+    } finally {
+      await removeClones([...sameKit, ...otherFamily]);
+    }
   });
 
   /**
