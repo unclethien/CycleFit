@@ -28,6 +28,19 @@ import {
 export type WorkoutSnapshotResult = {
   snapshot: WorkoutSnapshotPayload | null;
   isPending: boolean;
+  /**
+   * Whether the live copy is being fetched right now, with a snapshot already in
+   * hand.
+   *
+   * Published because "the snapshot says no active session" and "the snapshot has
+   * not caught up yet" are different answers that look identical, and the drain
+   * makes the difference matter: the refresh below fires exactly when the queue
+   * empties, so the moment `start_session` is accepted there is a window where
+   * the queue no longer holds it and this snapshot still predates it. Anything
+   * reading `activeSession` has to be able to tell that window from a workout
+   * that is genuinely over. See `useActiveSession`.
+   */
+  isRefreshing: boolean;
 };
 
 async function refreshSnapshot(db: OfflineDb): Promise<WorkoutSnapshotPayload> {
@@ -80,6 +93,10 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
     // The disk copy is only ever replaced by a write this hook performs, so
     // refetching it on focus would re-read what the live query already wrote.
     staleTime: Infinity,
+    // A Dexie read, so being offline must not pause it — see the same note on
+    // the queue read in `useActiveSession`. This is the query an offline cold
+    // start renders the whole workout from.
+    networkMode: "always",
   });
 
   const live = useQuery({
@@ -91,8 +108,20 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
     retry: false,
   });
 
-  if (live.data) return { snapshot: live.data, isPending: false };
-  if (cached.data) return { snapshot: cached.data, isPending: live.isPending };
+  if (live.data) {
+    return { snapshot: live.data, isPending: false, isRefreshing: live.isFetching };
+  }
+  if (cached.data) {
+    return {
+      snapshot: cached.data,
+      isPending: live.isPending,
+      isRefreshing: live.isFetching,
+    };
+  }
 
-  return { snapshot: null, isPending: cached.isPending || live.isPending };
+  return {
+    snapshot: null,
+    isPending: cached.isPending || live.isPending,
+    isRefreshing: live.isFetching,
+  };
 }
