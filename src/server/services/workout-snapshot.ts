@@ -312,8 +312,35 @@ const SUBSTITUTION_CANDIDATES_PER_EXERCISE = 12;
  *   prevent. `exercise_equipment.role` is `primary`/`secondary`, not
  *   required/optional, so both count.
  *
- * Ordered by name, deterministically. An unstable ranking would hand back a
- * different shortlist on every refresh and rewrite the snapshot for no reason.
+ * **The cap is spread across equipment families, and ordered within each by how
+ * much muscle it shares with the anchor.** Ordering the whole pool by name looks
+ * neutral and is not, because a name begins with its equipment: measured on the
+ * real catalog, a bench press then offers twelve barbell permutations differing
+ * only by grip and bench angle, while the first dumbbell alternative ranks 27th
+ * and every ring variant ranks past 30 — all cut. Somebody substitutes because
+ * the barbell is taken, so that shortlist answers a question nobody asked, and
+ * the picker's filter box makes it worse by searching only the twelve.
+ *
+ * Muscle overlap is the tiebreak WITHIN a family, because a wide movement
+ * pattern is a coarse match on its own: the worst bucket offered ballistic
+ * thrusters and snatches as substitutes for a split squat, all sharing "Knee
+ * Dominant" and little else.
+ *
+ * It is deliberately NOT a filter, and the temptation to promote it to one is
+ * worth heading off. The muscle taxonomy is coarser than it looks: measured
+ * against a barbell bench press, "EZ Bar Close Grip Bench Press" shares ZERO
+ * primary muscles with it while "Battle Rope Power Slam to Burpee" shares one.
+ * A `shared >= 1` predicate would therefore drop an obviously good substitute
+ * and keep an obviously poor one. As a tiebreak the signal is free; as a gate it
+ * would be actively wrong until the taxonomy improves.
+ *
+ * So each family contributes its closest match before any family contributes a
+ * second. Fully deterministic — the id breaks every tie, and an unstable ranking
+ * would hand back a different shortlist on every refresh and rewrite the
+ * snapshot for no reason.
+ *
+ * The display order is unaffected: `withSubstitutionCandidates` sorts the merged
+ * list by name, so this decides WHICH twelve are carried, not how they read.
  *
  * A user who owns no equipment gets no candidates, because every exercise in the
  * catalog carries at least one equipment row. That is the honest answer and it
@@ -354,14 +381,22 @@ async function findSubstitutionCandidates(
       from user_equipment ue
       where ue.user_id = ${userId}::uuid
     ),
-    ranked as (
+    by_family as (
       select
         a.id as anchor_id,
         c.id,
         c.name,
         c.modality,
         c.laterality,
-        row_number() over (partition by a.id order by c.name, c.id) as rn
+        /*
+         * Rank inside this candidate's own equipment family, closest match
+         * first. The id breaks the tie so two exercises sharing a name and a
+         * muscle count cannot swap places between refreshes.
+         */
+        row_number() over (
+          partition by a.id, kit.equipment_id
+          order by shared.muscles desc, c.name, c.id
+        ) as within_family
       from anchor a
       join exercises c
         on c.active
@@ -392,11 +427,44 @@ async function findSubstitutionCandidates(
              where xe.exercise_id = c.id
                and xe.equipment_id not in (select equipment_id from owned)
            )
+      /*
+       * Left-joined, both of them: every catalog row carries a primary equipment
+       * and at least one primary muscle today, and an inner join would silently
+       * drop any that stopped doing so rather than ranking it last.
+       */
+      left join lateral (
+        select xe.equipment_id
+        from exercise_equipment xe
+        where xe.exercise_id = c.id and xe.role = 'primary'
+        limit 1
+      ) kit on true
+      left join lateral (
+        select count(*) as muscles
+        from exercise_muscles cm
+        join exercise_muscles am
+          on am.muscle_id = cm.muscle_id
+         and am.exercise_id = a.id
+         and am.role = 'primary'
+        where cm.exercise_id = c.id and cm.role = 'primary'
+      ) shared on true
+    ),
+    ranked as (
+      select
+        anchor_id,
+        id,
+        name,
+        modality,
+        laterality,
+        row_number() over (
+          partition by anchor_id
+          order by within_family, name, id
+        ) as rn
+      from by_family
     )
     select anchor_id, id, name, modality, laterality
     from ranked
     where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}
-    order by anchor_id, name
+    order by anchor_id, rn
   `);
 
   return rows.rows.map((row) => ({
