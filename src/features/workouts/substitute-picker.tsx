@@ -63,6 +63,7 @@ export function SubstitutePicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const recordedSets = log.setLogs.filter((set) => set.completed).length;
   const candidates = substitutionCandidatesFor(exerciseNames, log, plan);
   const revertTo = revertTargetFor(exerciseNames, log, plan);
   const shown =
@@ -83,9 +84,19 @@ export function SubstitutePicker({
         sessionId,
         exerciseLogId: log.id,
         exerciseId,
-        // Omitted rather than sent empty: the server writes the column only
-        // when the field is present, so "" would erase a reason already there.
-        ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
+        /*
+         * Always named, empty included — which is the opposite of the rule the
+         * pain note follows, deliberately.
+         *
+         * An absent field leaves the column alone, and for a durable annotation
+         * that is right. A reason belongs to ONE swap: substituting with "rack
+         * was taken" and then substituting again without a reason would leave
+         * that sentence displayed under a third exercise it was never about.
+         * `shortNote` admits the empty string and every reader treats it as
+         * absent by truthiness, so "" is how this payload says "no reason this
+         * time" without a change to the operation contract.
+         */
+        reason: reason.trim(),
       });
     } catch {
       setError("This device could not store that. The exercise is unchanged.");
@@ -106,6 +117,26 @@ export function SubstitutePicker({
       data-testid={`substitute-picker-${log.id}`}
     >
       <p className="text-sm font-medium">Instead of {name}:</p>
+
+      {/*
+        Said before the swap, not after, because the swap is what causes it.
+        The log keeps its set rows while its exercise changes, and previous
+        performance is attributed by the log's exercise — so sets already
+        recorded here start counting for whatever is chosen, and prefill the
+        NEXT session of it. PRODUCT_SPEC §17 says history is never silently
+        modified; this is the user's own act, so the fix is to say so rather
+        than to prevent it.
+      */}
+      {recordedSets === 0 ? null : (
+        <p
+          className="text-sm text-[var(--color-ink-muted)]"
+          data-testid={`substitute-history-${log.id}`}
+        >
+          {recordedSets === 1
+            ? "1 set already recorded here will count for whatever you pick."
+            : `${String(recordedSets)} sets already recorded here will count for whatever you pick.`}
+        </p>
+      )}
 
       {/*
         Offered first and outside the shortlist, because putting back what the

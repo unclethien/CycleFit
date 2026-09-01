@@ -56,9 +56,12 @@ function goOffline(): void {
   );
 }
 
-function snapshot(options: { candidates?: boolean } = {}) {
+function snapshot(
+  options: { candidates?: boolean; completedSets?: number; painFlag?: boolean } = {},
+) {
   setId = newOperationId();
   const withCandidates = options.candidates ?? true;
+  const recorded = options.completedSets ?? 0;
 
   return {
     activeSession: {
@@ -78,7 +81,7 @@ function snapshot(options: { candidates?: boolean } = {}) {
           position: 0,
           substituted: false,
           substitutionReason: null,
-          painFlag: false,
+          painFlag: options.painFlag ?? false,
           notes: null,
           setLogs: [
             {
@@ -86,7 +89,7 @@ function snapshot(options: { candidates?: boolean } = {}) {
               exerciseLogId: logId,
               setNumber: 1,
               isWarmup: false,
-              completed: false,
+              completed: recorded > 0,
               side: "both" as const,
               loadKg: null,
               addedLoadKg: null,
@@ -101,8 +104,32 @@ function snapshot(options: { candidates?: boolean } = {}) {
               rpe: null,
               effortScale: null,
               entryUnit: null,
-              completedAt: null,
+              completedAt: recorded > 0 ? "2026-09-01T15:05:00.000Z" : null,
             },
+            // Extra recorded rows so the notice counts something real rather
+            // than reporting the one row every case already has.
+            ...Array.from({ length: Math.max(0, recorded - 1) }, (_unused, index) => ({
+              id: newOperationId(),
+              exerciseLogId: logId,
+              setNumber: index + 2,
+              isWarmup: false,
+              completed: true,
+              side: "both" as const,
+              loadKg: null,
+              addedLoadKg: null,
+              assistedLoadKg: null,
+              bodyweightKg: null,
+              reps: 8,
+              durationSeconds: null,
+              distanceM: null,
+              speedKmh: null,
+              inclinePct: null,
+              rir: null,
+              rpe: null,
+              effortScale: null,
+              entryUnit: null,
+              completedAt: "2026-09-01T15:05:00.000Z",
+            })),
           ],
         },
       ],
@@ -241,12 +268,15 @@ describe("substituting an exercise", () => {
 
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
 
+    // Asserted on the NAME, not the card: the picker renders inside the card, so
+    // a candidate button labelled "Band Pull-up" satisfies a card-wide check the
+    // instant the picker opens, proving nothing about the name.
     await waitFor(() => {
-      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
         "Band Pull-up",
       );
     });
-    expect(screen.getByTestId(`exercise-${logId}`).textContent).not.toContain(
+    expect(screen.getByTestId(`exercise-name-${logId}`).textContent).not.toContain(
       "Assisted Pull-up",
     );
     expect(screen.getByTestId(`substituted-${logId}`)).toBeDefined();
@@ -255,7 +285,7 @@ describe("substituting an exercise", () => {
     const swap = ops.find((op) => op.kind === "substitute_exercise");
 
     expect(swap?.entityId).toBe(logId);
-    expect(swap?.payload).toEqual({ exerciseId: CANDIDATE_A });
+    expect(swap?.payload).toEqual({ exerciseId: CANDIDATE_A, reason: "" });
     expect(swap?.queueGroup).toBe(`session:${sessionId}`);
   });
 
@@ -275,7 +305,7 @@ describe("substituting an exercise", () => {
     await openPicker();
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
     await waitFor(() => {
-      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
         "Band Pull-up",
       );
     });
@@ -314,30 +344,77 @@ describe("substituting an exercise", () => {
   });
 
   /**
-   * An empty reason is omitted, not sent as "".
+   * A reason belongs to ONE swap, so a blank one clears rather than inherits.
    *
-   * The server writes `substitution_reason` only when the field is present, so a
-   * blank string would erase a reason already on the row rather than leave it.
+   * The opposite of the rule the pain note follows, deliberately: an absent field
+   * leaves the column alone, which is right for a durable annotation and wrong
+   * here. Without this, substituting with "rack was taken" and then substituting
+   * again without a reason leaves that sentence displayed under a third exercise
+   * it was never about.
    */
-  it("omits the reason rather than sending an empty one", async () => {
+  it("clears a previous swap's reason when the next one gives none", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await openPicker();
+    await userEvent.type(
+      screen.getByTestId(`substitute-reason-${logId}`),
+      "Rack was taken",
+    );
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
+    await waitFor(() =>
+      expect(screen.getByTestId(`substituted-${logId}`).textContent).toContain(
+        "Rack was taken",
+      ),
+    );
+
+    // A second swap, reason left blank.
+    await openPicker();
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_B}`));
+    await waitFor(() =>
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
+        "Lat Pulldown",
+      ),
+    );
+
+    expect(screen.getByTestId(`substituted-${logId}`).textContent).not.toContain(
+      "Rack was taken",
+    );
+
+    const payloads = (await listAllOps(getOfflineDb(userId)))
+      .filter((op) => op.kind === "substitute_exercise")
+      .map((op) => op.payload);
+
+    expect(payloads).toEqual([
+      { exerciseId: CANDIDATE_A, reason: "Rack was taken" },
+      { exerciseId: CANDIDATE_B, reason: "" },
+    ]);
+  });
+
+  /**
+   * §17: history is never silently modified.
+   *
+   * The log keeps its set rows while its exercise changes, and previous
+   * performance is attributed by the log's exercise — so sets already recorded
+   * start counting for whatever is chosen. The user's own act, so it is said
+   * rather than prevented.
+   */
+  it("says how many recorded sets the swap will reattribute", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+    await openPicker();
+
+    expect(screen.getByTestId(`substitute-history-${logId}`).textContent).toContain(
+      "3 sets already recorded",
+    );
+  });
+
+  it("says nothing about history when no set has been recorded", async () => {
     await cache(snapshot());
     renderLogger();
     await openPicker();
 
-    // Typed and then cleared, which is the case a trimmed-to-empty string comes
-    // from — not merely an untouched field.
-    await userEvent.type(screen.getByTestId(`substitute-reason-${logId}`), "  ");
-    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
-
-    await waitFor(async () => {
-      const ops = await listAllOps(getOfflineDb(userId));
-      expect(ops.find((op) => op.kind === "substitute_exercise")).toBeDefined();
-    });
-
-    const ops = await listAllOps(getOfflineDb(userId));
-    expect(
-      ops.find((op) => op.kind === "substitute_exercise")?.payload,
-    ).not.toHaveProperty("reason");
+    expect(screen.queryByTestId(`substitute-history-${logId}`)).toBeNull();
   });
 
   /**
@@ -371,7 +448,7 @@ describe("substituting an exercise", () => {
     renderLogger();
 
     expect(await screen.findByTestId(`substituted-${logId}`)).toBeDefined();
-    expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+    expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
       "Band Pull-up",
     );
   });
@@ -391,7 +468,7 @@ describe("substituting an exercise", () => {
 
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
     await waitFor(() => {
-      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
         "Band Pull-up",
       );
     });
@@ -401,7 +478,7 @@ describe("substituting an exercise", () => {
     expect(screen.getByTestId(`substitute-with-${CANDIDATE_B}`)).toBeDefined();
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_B}`));
     await waitFor(() => {
-      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
         "Lat Pulldown",
       );
     });
@@ -410,7 +487,7 @@ describe("substituting an exercise", () => {
     await openPicker();
     await userEvent.click(screen.getByTestId(`substitute-revert-${logId}`));
     await waitFor(() => {
-      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
         "Assisted Pull-up",
       );
     });
@@ -420,6 +497,39 @@ describe("substituting an exercise", () => {
       .map((op) => (op.payload as { exerciseId: string }).exerciseId);
 
     expect(kinds).toEqual([CANDIDATE_A, CANDIDATE_B, PLANNED_EXERCISE]);
+  });
+
+  /**
+   * A pain flag outlives a substitution, so the card must stop calling it this
+   * exercise's.
+   *
+   * Neither the projection nor the server clears `pain_flag` on a swap, and that
+   * is deliberate: substituting is often the remedy FOR the pain, so staying
+   * conservative in the slot is the safe reading. But pain felt doing back squats
+   * is not an observation about the leg press that replaced it, and a card saying
+   * otherwise would be reporting something nobody performed.
+   */
+  it("stops calling the pain flag this exercise's once something else is in the slot", async () => {
+    await cache(snapshot({ painFlag: true }));
+    renderLogger();
+
+    expect((await screen.findByTestId(`pain-flagged-${logId}`)).textContent).toContain(
+      "this exercise will not be progressed",
+    );
+
+    await openPicker();
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
+    await waitFor(() =>
+      expect(screen.getByTestId(`exercise-name-${logId}`).textContent).toContain(
+        "Band Pull-up",
+      ),
+    );
+
+    const marker = screen.getByTestId(`pain-flagged-${logId}`).textContent ?? "";
+
+    // Still flagged, and no longer claimed of the exercise now being performed.
+    expect(marker).toContain("earlier in this slot");
+    expect(marker).not.toContain("this exercise will not be progressed");
   });
 
   it("closes without enqueuing anything when cancelled", async () => {

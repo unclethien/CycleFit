@@ -436,6 +436,18 @@ async function findSubstitutionCandidates(
         select xe.equipment_id
         from exercise_equipment xe
         where xe.exercise_id = c.id and xe.role = 'primary'
+        /*
+         * Ordered, not merely limited, and this is load-bearing rather than
+         * tidy. The imported catalog gives every exercise exactly one primary
+         * equipment row, so an unordered LIMIT 1 looks deterministic — but
+         * insertCustomExercise writes EVERY equipment the user picked with
+         * role 'primary', so any custom exercise with two of them makes the
+         * partition key a choice between rows that Postgres is free to make
+         * differently across plans, vacuums and parallel workers. That would
+         * hand back a different shortlist on refreshes that changed nothing,
+         * which is the one property this ranking exists to guarantee.
+         */
+        order by xe.equipment_id
         limit 1
       ) kit on true
       left join lateral (
