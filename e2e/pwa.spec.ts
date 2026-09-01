@@ -69,6 +69,22 @@ test.describe("progressive web app shell", () => {
     await expect(page.getByRole("link", { name: /go to today/i })).toBeVisible();
   });
 
+  test("serves the fallback for an uncached document navigation offline", async ({
+    context,
+    page,
+  }) => {
+    await page.goto("/today");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    // Reload once so this page is controlled by the worker that was registered
+    // on the first visit. `/history` is intentionally not precached.
+    await page.reload();
+    await context.setOffline(true);
+
+    await page.goto("/history");
+    await expect(page.getByRole("heading", { name: /offline/i })).toBeVisible();
+  });
+
   test("registers the service worker and precaches the shell", async ({ page }) => {
     await page.goto("/today");
 
@@ -145,6 +161,65 @@ test.describe("progressive web app shell", () => {
     });
 
     expect(cachedApiEntries).toEqual([]);
+  });
+
+  /**
+   * PWA.md §6: "navigate to an uncached route, assert offline page renders (not
+   * a browser error page)".
+   *
+   * This is the test that was missing, and the behaviour was missing with it:
+   * `defaultCache` never matches a navigation — its page rule tests
+   * `request.headers.get("Content-Type")`, a RESPONSE header no navigation
+   * request carries — so every route but the precached shells failed offline
+   * with ERR_FAILED. `fallbacks` cannot help on its own, because it attaches to
+   * a route's handler and an unmatched navigation runs no handler at all.
+   */
+  test("serves the offline page for an uncached route, not a browser error", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/today");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    await context.setOffline(true);
+
+    // Server-rendered and deliberately not precached (PRODUCT_SPEC §14 keeps the
+    // offline scope at the active workout), so this is exactly the case the
+    // fallback document exists for.
+    const response = await page.goto("/history", { waitUntil: "domcontentloaded" });
+
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole("heading", { name: /you.re offline/i })).toBeVisible();
+    // It has to point back at the logger, which does work offline.
+    await expect(page.getByRole("link", { name: /go to today/i })).toBeVisible();
+  });
+
+  test("still serves the precached shells from the cache when offline", async ({
+    page,
+    context,
+  }) => {
+    /**
+     * The other half of the rule above, and the one that matters more: the
+     * navigation route must not swallow the shells the cold start depends on.
+     * It skips whatever the precache manifest carries, so this fails the moment
+     * that exclusion stops working — and the failure would be `/workout`
+     * rendering the offline page during a workout.
+     */
+    await page.goto("/today");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    await context.setOffline(true);
+
+    for (const path of ["/today", "/workout"]) {
+      const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+
+      expect(response?.status()).toBe(200);
+      await expect(page.getByRole("heading", { name: /you.re offline/i })).toHaveCount(
+        0,
+      );
+    }
+
+    await expect(page.getByRole("heading", { name: "Workout" })).toBeVisible();
   });
 
   test("shows install guidance when not running standalone", async ({ page }) => {

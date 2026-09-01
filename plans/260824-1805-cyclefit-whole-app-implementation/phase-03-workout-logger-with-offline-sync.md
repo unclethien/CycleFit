@@ -264,11 +264,23 @@ watching all 18 logger DOM tests stay green. No DOM test was added for either �
 would pass with and without the fix — and both fix sites say the e2e is the only
 guard.
 
-**Open gap, recorded not fixed:** navigating to a non-precached route offline
-fails outright instead of serving `/~offline`. `/history` is the first such route.
-`sw.ts` configures the fallback for document requests and PWA.md §2 says that is
-what it is for, so the hard failure contradicts the design. Deliberately not
-asserted in the e2e, since offline history is not a requirement (§14).
+**That gap was then closed** (same day, after the slice). `fallbacks` can only
+fire for a request some runtime route matched, and `defaultCache` never matches a
+navigation: its page rule tests `request.headers.get("Content-Type")`, a response
+header no navigation request carries. `sw.ts` now registers an explicit
+`NetworkOnly` route for same-origin navigations ahead of `defaultCache`, which
+keeps the precached shell as the only offline document source while giving the
+fallback something to attach to. PWA.md §2 records the caveat, because the config
+alone reads as though it were sufficient. Both halves — the fallback firing, and
+the precached shells still serving from cache — are asserted in `e2e/pwa.spec.ts`,
+the test PWA.md §6 had specified all along and nobody had written.
+
+Fixing it also exposed that **the D5 journey itself was flaky, about one run in
+five.** It waited for the logger to report no workout before reading history, but
+the resolver honours a queued end operation, so that is true before the server
+has been told; history then rendered "Still open · 3 sets". It now waits for the
+unsynced notice to clear — which means the operation left the queue, so the
+server has it — and then re-fetches the list.
 
 ### 2026-09-01 — pain is recorded, and an exercise can be swapped offline
 

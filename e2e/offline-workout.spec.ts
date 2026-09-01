@@ -285,6 +285,12 @@ test.describe("logging a workout offline and reading it back", () => {
       // --- back online: the queue drains --------------------------------
       await context.setOffline(false);
       await reopened.goto("/workout");
+      /*
+       * The logger agreeing there is no workout does NOT mean the server has
+       * heard about it: the resolver reads the end operation out of the queue, so
+       * this is already true while the finish is merely queued. Asserted because
+       * it is the right answer for the screen, not as a signal of delivery.
+       */
       await expect(reopened.getByTestId("workout-none")).toBeVisible({
         timeout: 30_000,
       });
@@ -294,12 +300,24 @@ test.describe("logging a workout offline and reading it back", () => {
 
       // --- journey 14: the workout reads back from the server -----------
       await reopened.goto("/history");
-      await expect(reopened.getByTestId("history-list")).toBeVisible({
+
+      /*
+       * Delivery is what this waits on, and the island is the honest signal for
+       * it: an operation leaves the queue only once the server has accepted it,
+       * so an absent notice means the finish landed. Waiting on the logger
+       * instead is what made this test flaky — roughly one run in five rendered
+       * history from a server that had the sets but not yet the finish, and read
+       * "Still open · 3 sets".
+       */
+      await expect(reopened.getByTestId("history-unsynced")).toHaveCount(0, {
         timeout: 30_000,
       });
 
-      // The drain finished, so nothing is left on the device to warn about.
-      await expect(reopened.getByTestId("history-unsynced")).toHaveCount(0);
+      // Server-rendered, so the list needs re-fetching now the finish has landed.
+      await reopened.reload();
+      await expect(reopened.getByTestId("history-list")).toBeVisible({
+        timeout: 30_000,
+      });
 
       const entry = reopened.getByTestId(/^history-session-/).first();
       await expect(entry).toContainText("Full body A");

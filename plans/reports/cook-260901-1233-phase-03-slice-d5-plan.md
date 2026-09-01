@@ -205,7 +205,37 @@ related bug and watching all 18 logger DOM tests stay green. A DOM test written
 for these would pass with and without the fix, so none was added; the e2e is the
 only honest guard and says so at both fix sites.
 
-### Open gap, not fixed here
+### Open gap — CLOSED 2026-09-01, after the slice
+
+**Navigating to a non-precached route offline no longer fails.** Fixed by giving
+the fallback a handler to attach to; see the section below this one for the
+original write-up, which stands as the diagnosis.
+
+`fallbacks` can only fire for a request some runtime route matched, and
+`defaultCache` never matches a navigation — its page rule tests
+`request.headers.get("Content-Type")`, a response header no navigation request
+carries. `sw.ts` now registers an explicit `NetworkOnly` route for same-origin
+navigations ahead of `defaultCache`. `NetworkOnly` keeps the precached shell as
+the only offline document source (PWA.md §2's own argument about stale JSON,
+applied to HTML).
+
+A first attempt also excluded the precached paths from that route, derived from
+the manifest. Removed: making the exclusion ineffective left all ten PWA e2e
+tests green, because the precache route is matched before any runtime route
+anyway. It was fifteen lines that no test could distinguish, which is the
+"asserts nothing" problem in code form. The behaviour is guarded instead by an
+e2e test that the shells still serve from cache offline — that one does
+discriminate, and would fail if route precedence ever changed.
+
+Also fixed: **the D5 journey was flaky, about one run in five, and it was my
+test's fault.** It waited for the logger to report no workout before reading
+history — but the resolver honours a queued end operation, so that is true
+before the server has been told. History then rendered "Still open · 3 sets". It
+now waits for the unsynced notice to clear, which means the operation actually
+left the queue, and then re-fetches the server-rendered list. Six consecutive
+full e2e runs green.
+
+### Original write-up of that gap
 
 **Navigating to a non-precached route offline fails outright rather than serving
 `/~offline`.** `/history` is the first such route, so this surfaced now.
