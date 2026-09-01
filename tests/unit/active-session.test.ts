@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveActiveSession } from "@/lib/workouts/active-session";
+import {
+  resolveActiveSession,
+  unsyncedEndedSessionIds,
+} from "@/lib/workouts/active-session";
 import { materializeSession } from "@/lib/workouts/materialize-session";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { PendingOp } from "@/lib/offline/db";
@@ -618,5 +621,104 @@ describe("projecting a queued pain flag", () => {
     ]);
 
     expect(server.exerciseLogs[0]?.painFlag).toBe(false);
+  });
+});
+
+/**
+ * Who owns the end state, pinned.
+ *
+ * The end of a workout is decided by `resolveBaseSession` reading the queue, and
+ * NOT by an applier in `projectPendingOps` — the projection never runs for an
+ * ended session, so an applier for `finish_session` would be unreachable. These
+ * are the cases that would start failing if someone moved that ownership down a
+ * level, which is the reading the absent applier invites.
+ */
+describe("a workout that has been ended on this device", () => {
+  it("stays ended even with set operations queued behind the end", () => {
+    // The realistic shape after a badly ordered write, and the one a projection
+    // that owned the end state would get wrong: the end is not the last thing in
+    // the queue, so a fold that applied kinds in `seq` order would see a live
+    // session again by the time it finished.
+    const server = serverSession();
+    const setId = server.exerciseLogs[0]!.setLogs[0]!.id;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "finish_session", server.id, { completedAt: "2026-08-29T16:00:00.000Z" }),
+        op(2, "complete_set", setId, {
+          completedAt: "2026-08-29T16:01:00.000Z",
+          reps: 5,
+        }),
+      ],
+    );
+
+    expect(session).toBeNull();
+  });
+
+  it("stays ended when a finish has been parked as failed", () => {
+    /*
+     * `projectPendingOps` deliberately ignores `status` so a failed operation
+     * keeps its effect on screen, and the same reasoning has to hold here: a
+     * finish the server refused is still the newest thing the user did, and
+     * reopening the workout under them would invite a second end operation for a
+     * session the recovery surface is already trying to resolve.
+     */
+    const server = serverSession();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [{ ...op(1, "finish_session", server.id), status: "failed" }],
+    );
+
+    expect(session).toBeNull();
+  });
+});
+
+describe("unsyncedEndedSessionIds", () => {
+  it("finds nothing in a queue holding no end operation", () => {
+    const queued = startOp(1);
+
+    expect(
+      unsyncedEndedSessionIds([queued, op(2, "complete_set", newOperationId())]),
+    ).toEqual([]);
+  });
+
+  it("names the session a queued finish ends", () => {
+    const queued = startOp(1);
+
+    expect(
+      unsyncedEndedSessionIds([queued, op(2, "finish_session", queued.entityId)]),
+    ).toEqual([queued.entityId]);
+  });
+
+  it("counts a finish and an abandon of the same session once", () => {
+    // One workout the server has not heard about, not two: a finish that parked
+    // as failed followed by an abandon to get out of it is the ordinary way this
+    // pair arises, and history must not report two lost workouts.
+    const queued = startOp(1);
+
+    expect(
+      unsyncedEndedSessionIds([
+        queued,
+        op(2, "finish_session", queued.entityId),
+        op(3, "abandon_session", queued.entityId),
+      ]),
+    ).toEqual([queued.entityId]);
+  });
+
+  it("names two sessions separately when two were ended", () => {
+    const first = startOp(1);
+    const second = startOp(3);
+
+    const ids = unsyncedEndedSessionIds([
+      first,
+      op(2, "abandon_session", first.entityId),
+      second,
+      op(4, "finish_session", second.entityId),
+    ]);
+
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids)).toEqual(new Set([first.entityId, second.entityId]));
   });
 });

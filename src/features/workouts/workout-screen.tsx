@@ -9,6 +9,7 @@ import { authKeys } from "@/lib/query/keys";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { FinishWorkout } from "@/features/workouts/finish-workout";
 import { TimerBar, type ActiveWork } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
@@ -363,6 +364,14 @@ function ActiveWorkout() {
           ),
         )}
       </ol>
+
+      {/*
+        Last on the screen, below the exercises, because that is the order the
+        workout happens in — and because a control that ends the session sitting
+        above the sets is one mis-tap away from ending a workout someone is
+        halfway through.
+      */}
+      <FinishWorkout session={active} />
     </Shell>
   );
 }
