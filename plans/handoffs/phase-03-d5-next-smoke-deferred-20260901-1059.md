@@ -2,13 +2,13 @@
 handoff-version: 1
 generated: 2026-09-01T15:59:00Z
 generator: ak:handoff
-focus: "Phase 3: D4.3 shipped and pushed; hardware smoke tunnel is live and configured; D5 is next"
+focus: "Phase 3: D4.3 shipped and pushed; D5 is next; the hardware smoke is deferred until the app is hosted on TrueNAS"
 workspace: /Users/thiennguyen/Documents/GitHub/CycleFit
 branch: main
 head: cd5eca2b6705d85e2850a0b248f44e1aad62a00f
 ---
 
-# HANDOFF: D4.3 is pushed, the phone can finally reach the app, nobody has trained on it yet
+# HANDOFF: D4.3 is pushed; D5 is next; the smoke waits for a real deployment
 
 Captured 2026-09-01 10:59 America/Chicago.
 
@@ -16,8 +16,13 @@ Captured 2026-09-01 10:59 America/Chicago.
 written ~40 minutes earlier in the same session. That file's timestamp is
 approximate and sorts after this one; this document is the newer of the two. Its
 §"Decisions and rationale" (nine D4.3 decisions) holds unchanged and is **not
-repeated here** — read it. What this file adds: the push, a live HTTPS tunnel, and
-the passkey constraint that makes the hardware smoke a two-account exercise.
+repeated here** — read it. What this file adds: the push, the passkey constraint that governs any
+non-localhost origin, and the user's decision to run the hardware smoke against
+the TrueNAS deployment rather than a tunnel.
+
+**A tunnel was built and then torn down.** It worked, and everything learned
+building it is recorded below because it applies unchanged to the TrueNAS
+deployment. Nothing from it is still running.
 
 ## Mission and current status
 
@@ -25,11 +30,13 @@ the passkey constraint that makes the hardware smoke a two-account exercise.
 executing `plans/260824-1805-cyclefit-whole-app-implementation/plan.md` phase by
 phase. MVP = Phases 1-5.
 
-**Focus for the successor:** _Phase 3: D4.3 shipped and pushed; hardware smoke
-tunnel is live and configured; D5 is next._
+**Focus for the successor:** _Phase 3: D4.3 shipped and pushed; D5 is next; the
+hardware smoke is deferred until the app is hosted on TrueNAS._
 
-The recommended order is **the hardware smoke first, then D5** — see risk 1. The
-tunnel exists specifically so that is possible today.
+**D5 is the work.** The hardware smoke was recommended first and the user decided
+otherwise — see decision 6 and risk 1. That decision is settled; do not reopen
+it, but do read risk 1 before writing D5's cold-start e2e, because it changes
+what those assertions are worth.
 
 **Done.**
 
@@ -93,32 +100,32 @@ origin/main...main` → `0 0`). This session's work was pushed as
 - `/workout` is still `○ (Static)`; route list unchanged; **three** precached
   routes (`/today`, `/workout`, `/~offline`).
 
-**Three processes are running and are NOT owned by the successor. Ask before
-killing any of them.**
+**Nothing is running except the database.** The tunnel and the reconfigured
+server were torn down when the smoke was deferred: `cloudflared` stopped, the
+standalone server stopped, port 3000 free, the invite revoked, and the token and
+URL files deleted. `cloudflared` remains installed (Homebrew) and is the tool to
+reach for if a tunnel is ever wanted again.
 
-1. **The production standalone server on port 3000** — started via
-   `pnpm start:standalone` with `DATABASE_URL` sourced from `.env.local` and
-   `APP_URL` / `PASSKEY_ORIGIN` / `PASSKEY_RP_ID` overridden to the tunnel host.
-   **This is a deliberately non-default configuration; it exists only for the
-   smoke test.** Restarting it without those overrides breaks passkeys on the
-   tunnel.
-2. **A `cloudflared` quick tunnel** giving the server a public HTTPS URL.
-3. OrbStack with `cyclefit-dev-postgres` healthy on 5433; `exercises` = 3240.
+- OrbStack with `cyclefit-dev-postgres` healthy on 5433; `exercises` = 3240.
+- No app server is running. `pnpm dev` is enough for anything that is not offline
+  behaviour; see the note below for why it is NOT enough for offline.
 
-**Why production mode and not `pnpm dev`.** The service worker is never
-registered in development —
+**Why any offline test needs production mode, not `pnpm dev`.** The service
+worker is never registered in development —
 `src/features/pwa/service-worker-registrar.tsx:20` returns early unless
 `NODE_ENV === "production"`. A tunnel over `next dev` would test nothing about
 offline behaviour, which is the entire point of the smoke. `next start` also
 refuses to serve `output: "standalone"` correctly (it warns and misbehaves), so
 `pnpm start:standalone` is the right artifact — it is what the container and the
-e2e suite both use.
+e2e suite both use. This applies to the TrueNAS deployment too, which serves the
+same standalone bundle.
 
 **Database contents.** 1 desktop user (1 credential, 1 profile, 13 equipment
 rows, 1 check-in), a 14-day active cycle starting 2026-09-01 with 16 planned
 exercises across training days 0/2/4/7/9/11, and **0 workout sessions** — nothing
-has been logged. One unused, unexpired invite exists, minted this session for the
-phone.
+has been logged. **0 invites**; the one minted for the tunnel was revoked on
+teardown. The seeded cycle was left in place deliberately: it makes the logger
+reachable at `localhost:3000` under `pnpm dev` for everything except offline.
 
 ## Decisions and rationale
 
@@ -137,7 +144,8 @@ present, so it resolved `.env`'s compose hostname and failed with
 `getaddrinfo ENOTFOUND postgres`. `playwright.config.ts:67` passes the variable
 for exactly this reason; this session does the same rather than editing `.env`.
 
-**3 — The phone registers a SECOND account, and that is unavoidable.** A passkey
+**3 — On any non-localhost origin the phone registers a SECOND account, unless
+the origin is permanent.** A passkey
 is bound to its WebAuthn Relying Party ID. The desktop credential is bound to
 `localhost`, so it cannot authenticate on any other origin —
 `src/server/env.ts:54` says outright that changing `PASSKEY_RP_ID` after passkeys
@@ -147,6 +155,11 @@ an already-signed-in session can add a credential). **Rejected: deleting the
 desktop user** to re-enter the first-user bootstrap window — destructive, and it
 would take the working desktop login with it.
 
+**This is the strongest argument for decision 6.** On a stable TrueNAS hostname
+the second account is registered ONCE and keeps working, so the workaround stops
+being a workaround and becomes simply "the phone has its own login" — which is
+what it would be in any real deployment.
+
 **4 — The invite was minted directly rather than through the UI.** Creating one
 through `/settings/invites` requires being signed in, which requires the
 localhost passkey, which requires the server still be configured for localhost —
@@ -155,9 +168,22 @@ HMAC-SHA256 keyed with `AUTH_SECRET` (`src/server/auth/invites.ts:19`), so the
 row was inserted with a locally computed hash and the plaintext token handed to
 the user once. No secret was printed to the transcript.
 
-**5 — The tunnel hostname and invite token are kept out of committed
-documentation.** They are a live entry point into a running local server. They
-are recorded in the session scratchpad instead.
+**5 — The tunnel hostname and invite token were kept out of committed
+documentation**, because they were a live entry point into a running local
+server and this repo is public. Both are now revoked or deleted, so the point is
+moot — but the rule stands for whatever replaces them.
+
+**6 — The hardware smoke waits for the TrueNAS deployment** (user,
+2026-09-01). The smoke had been recommended first, on the grounds that D5's
+cold-start e2e would otherwise encode unverified assumptions. The user chose to
+defer, and the reasoning holds up: a `cloudflared` quick tunnel hands out a new
+hostname on every restart, and because a passkey is bound to its Relying Party
+ID (decision 3), the phone's credential dies with the tunnel. Every restart would
+mean a fresh invite and a fresh account. A TrueNAS host is stable, serves the
+same standalone artifact the tunnel was serving, and is where the app has to run
+anyway — so the smoke performed there tests the real thing rather than a
+scaffold. **Accepted cost:** D5's cold-start e2e will be written before any
+device has been observed; see risk 1 for what that means in practice.
 
 ## Work performed
 
@@ -210,95 +236,98 @@ Not run, and why:
 
 ## Open risks and blockers
 
-1. **Nothing offline has EVER run on hardware, across slices A through D4.3.
-   Deferred three times.** `kongming`'s framing, and the reason for the ordering
-   recommendation: **D5's cold-start e2e will encode assumptions about Safari
-   IndexedDB persistence, PWA cookie behaviour and cold-start rendering that have
-   never once been observed on a device.** Write it first and you are writing
-   assertions against a simulation, then re-planning when the phone disagrees.
-   _Owner:_ user. The tunnel and a seeded cycle now remove every excuse except
-   time.
-2. **The tunnel hostname is ephemeral, and the passkey is bound to it.** A
-   `cloudflared` quick tunnel gets a new hostname on every restart. When it
-   changes, `PASSKEY_RP_ID` no longer matches and the phone's credential stops
-   working. **Do the whole smoke in one tunnel session.** If it must survive
-   restarts, use a named Cloudflare tunnel or Tailscale with a stable hostname
-   and set the three env vars to that instead.
-3. **The running server is deliberately misconfigured relative to normal local
-   development.** `APP_URL`, `PASSKEY_ORIGIN` and `PASSKEY_RP_ID` point at the
-   tunnel. Restart it without those and the tunnel's passkeys break; restart it
-   _with_ them and localhost sign-in breaks. Neither is wrong — they are two
-   different setups, and only one can be live at a time.
-4. **An unused invite is live for seven days.** It grants account creation on the
-   instance. Revoke it after the smoke (`delete from user_invites where used_at
-is null`) if it goes unused.
-5. **The phone's account starts empty** — no profile, no equipment, no cycle. The
-   logger would open to "no workout in progress" and the substitution picker would
-   correctly offer nothing, which is easy to mistake for a bug. Run the prepared
-   seed immediately after registration.
-6. **Mutation testing cannot catch a test that asserts on the wrong element.**
+1. **Nothing offline has EVER run on hardware, across slices A through D4.3, and
+   it now waits for the TrueNAS deployment** (decision 6). The consequence to
+   hold onto while writing D5: **its cold-start e2e will encode assumptions about
+   Safari IndexedDB persistence, PWA cookie behaviour and cold-start rendering
+   that no device has ever been observed to satisfy.** That does not make the
+   test worthless — it makes it a statement of intent that the first real device
+   session may contradict. Write it so those assumptions are named and easy to
+   revise, rather than scattered through unrelated assertions, and expect a
+   re-scope after the first phone session rather than treating one as a failure.
+   _Owner:_ user, gated on hosting.
+2. **Hosting is now on the MVP critical path, not after it.** The smoke, the
+   dogfood deploy (Step 10) and the 2026-10-15 contingency date all now depend on
+   TrueNAS being up. `docs/TRUENAS_DEPLOYMENT.md` is the authority; nothing in
+   this session touched it, and its `PASSKEY_RP_ID` warning is the one to read
+   first, because setting that wrong at deploy time and fixing it later breaks
+   every passkey registered in between.
+3. **A tunnel is still available if hosting slips.** `cloudflared` is installed,
+   and everything needed to redo the setup in about ten minutes is recorded in
+   decisions 1-5: production mode via `pnpm start:standalone`, `DATABASE_URL`
+   passed explicitly, and `APP_URL` / `PASSKEY_ORIGIN` / `PASSKEY_RP_ID` set to
+   the tunnel host. A named Cloudflare tunnel or Tailscale would give a stable
+   hostname and avoid the per-restart account churn.
+4. **The seeded cycle is dev-only data.** A 14-day cycle inserted by SQL, not by
+   a committed script, and never created through the app's own builder. It is
+   useful for looking at the logger; do not mistake it for evidence that
+   `/plan/new` produces the same shape.
+5. **Mutation testing cannot catch a test that asserts on the wrong element.**
    Two DOM assertions in D4.3 were satisfied by the picker's own markup rather
    than the card's name; a reviewer found it by reading. Where a child component
    renders inside a parent's testid, assert on a testid the child cannot satisfy.
-7. **`user_exercise_preferences` and `exercise_import_records` reference
+6. **`user_exercise_preferences` and `exercise_import_records` reference
    `exercises` and are cleared by neither `resetCatalog` nor `resetWorkouts`.**
    Nothing populates them in the integration suites today, so the order
    dependence `d51d4c5` fixed is one populated table away from returning.
-8. **`kongming`'s dissent on the pain flag is unresolved.** It argued for
+7. **`kongming`'s dissent on the pain flag is unresolved.** It argued for
    clearing the flag on substitution rather than relabeling the card, on the
    grounds that relabeling launders an observation. The user chose relabel; Phase
    4 must settle the flag's horizon regardless.
-9. **`flag_pain.note` writes to `exercise_logs.notes`** — the same column the
+8. **`flag_pain.note` writes to `exercise_logs.notes`** — the same column the
    exercise's own note uses. Decide separate column versus prefix before building
    a pain-note UI, or one will silently overwrite the other.
-10. **D6 is planned but not scheduled**, and its two internal blockers stand: who
-    defines the equipment categories, and whether the settings screen ships in the
-    same slice. `/inspiration` should stay out of the nav until Phase 6.
+9. **D6 is planned but not scheduled**, and its two internal blockers stand: who
+   defines the equipment categories, and whether the settings screen ships in the
+   same slice. `/inspiration` should stay out of the nav until Phase 6.
 
 ## Exact next actions
 
 1. **First safe step:** verify this document against the repo — `git status
---short` empty, `git rev-parse HEAD` → `cd5eca2`, and `git rev-list
---left-right --count origin/main...main` → `0 0`. Then confirm the three
-   processes from §"Current state" are still alive: `curl -s -o /dev/null -w
-'%{http_code}' http://localhost:3000/api/health` → 200, and `pgrep -f
-'cloudflared tunnel'` non-empty. **Do not kill either without asking.**
+--short` empty, `git rev-parse HEAD` matching the frontmatter, and `git
+rev-list --left-right --count origin/main...main` → `0 0`. Then `pnpm verify`
+   (expect exit 0, 52 files, 616 tests). Nothing should be listening on port
+   3000; if something is, it is not this session's.
 2. **Read the superseded handoff's §"Decisions and rationale"** —
    `plans/handoffs/phase-03-slice-d5-and-hardware-smoke-20260901-1100.md`. Its
-   nine D4.3 decisions are not repeated here, and several are load-bearing for
-   D5 (notably that Drizzle omits `undefined` from the `SET` clause, and the
-   modality/laterality invariant that keeps set rows stable across a swap).
-3. **If the smoke is going ahead**, read the tunnel URL and invite token from the
-   scratchpad (§"Source pointers"), then hand the user: the URL, the token, and
-   the sequence — open the URL on the phone, register at `/register?invite=<token>`
-   with a display name, Add to Home Screen, then say when registration is done.
-4. **Immediately after registration**, seed the phone's account:
-   `docker exec -i cyclefit-dev-postgres psql -U cyclefit -d cyclefit -v
-ON_ERROR_STOP=1 < <scratchpad>/seed-phone-user.sql`. It is idempotent and
-   targets the newest user without a cycle. Verify `/today` on the phone shows
-   "Upper A" before the user leaves for the gym.
-5. **The smoke itself** (owner: user; half a day): install to home screen, start a
-   session online, airplane mode, force-quit, cold-start reopen, log a strength
-   set and a timed set, rest timer through a two-minute screen lock, confirm Wake
-   Lock, substitute an exercise offline, flag pain, reconnect, watch the drain,
-   verify the ledger. Record what breaks; that list re-scopes D5.
-6. **Tear down when finished:** stop `cloudflared`, stop the standalone server,
-   and either revoke the invite or note it as used. If the user wants localhost
-   development back, restart without the three env overrides — plain
-   `pnpm dev` is enough for anything that is not offline behaviour.
-7. **If D5 instead:** `finish_session`/`abandon_session` are already applied
-   server-side, as D4.3's were. Both kinds will need adding to
-   `PROJECTED_OPERATION_KINDS` — but note `resolveBaseSession` **already** reads
-   end operations from the queue (`isEndedInQueue`), so a session resolves to null
-   before any projection runs. Check that interaction before writing an applier
-   that will never see its own operation.
-8. Keep `pnpm verify` green; run `pnpm format` before the gate; stage commits with
+   nine D4.3 decisions are not repeated here and several are load-bearing for D5,
+   notably that Drizzle omits `undefined` from the `SET` clause and the
+   modality/laterality invariant that keeps set rows stable across a swap.
+3. **Start D5.** `finish_session` and `abandon_session` are already applied
+   server-side, as D4.3's were, so this is again the client half plus the history
+   screens. Two things to check before writing an applier:
+   - Both kinds need adding to `PROJECTED_OPERATION_KINDS`
+     (`src/lib/workouts/active-session.ts`), **but** `resolveBaseSession` ALREADY
+     reads end operations from the queue via `isEndedInQueue`, so a session
+     resolves to null before any projection runs. An applier for those kinds may
+     never see its own operation. Establish which layer should own the end state
+     before adding code to both.
+   - `finish_session`'s payload carries `energy` and `soreness`
+     (`operations.ts`), which are the same 1-5 scales the check-in uses and which
+     D6 is scheduled to turn into button rows. Do not build a third control for
+     them.
+4. **Write the cold-start e2e with risk 1 in mind** — name the device
+   assumptions in one place so the first real phone session can revise them
+   cheaply.
+5. **When TrueNAS hosting happens** (Step 10, now gating the smoke): read
+   `docs/TRUENAS_DEPLOYMENT.md` first, and set `PASSKEY_RP_ID` to the final
+   hostname before anyone registers a passkey against it. Getting that wrong and
+   correcting it later invalidates every credential registered in between
+   (`src/server/env.ts:54`). Then run the smoke from risk 1 of the superseded
+   handoff: install to home screen, start a session online, airplane mode,
+   force-quit, cold-start reopen, log a strength set and a timed set, rest timer
+   through a two-minute screen lock, confirm Wake Lock, substitute an exercise
+   offline, flag pain, reconnect, watch the drain, verify the ledger.
+6. **Before any Phase 4 progression work:** the `kongming` dissent in risk 7,
+   the pain-flag horizon question, and the `flag_pain.note` column collision in
+   risk 8.
+7. Keep `pnpm verify` green; run `pnpm format` before the gate; stage commits with
    explicit paths and verify each in isolation.
-9. **Mutation-test every behavioural claim, and read the tests too** — risk 6.
-10. **Name working backups for what they hold.** An hour was lost this session to
-    a `cp` restore that clobbered a finished change and its test, leaving a
-    half-present state whose symptoms read like a database problem for several
-    runs. `git status` before believing any diagnosis.
+8. **Mutation-test every behavioural claim, and read the tests too** — risk 5.
+9. **Name working backups for what they hold.** An hour was lost this session to
+   a `cp` restore that clobbered a finished change and its test, leaving a
+   half-present state whose symptoms read like a database problem for several
+   runs. `git status` before believing any diagnosis.
 
 ## Source pointers
 
@@ -308,11 +337,11 @@ ON_ERROR_STOP=1 < <scratchpad>/seed-phone-user.sql`. It is idempotent and
 - `seed-phone-user.sql` — the post-registration seed (action 4).
 - `seed-cycle.sql` — the desktop account's cycle, for reference.
 - `cyclefit-dev-20260901-095924.sql` — 175 MB pre-seed database backup.
-- The tunnel URL and invite token were written to `/tmp/tunnel-url.txt`,
-  `/tmp/tunnel-host.txt` and `/tmp/invite-token.txt`. **These are in the system
-  temp directory and may not survive a reboot** — if they are gone, the tunnel
-  hostname is recoverable from the `cloudflared` process output and a new invite
-  can be minted the same way (decision 4).
+- `seed-phone-user.sql` is kept for whenever the smoke does happen: a phone
+  registering against ANY non-localhost origin, TrueNAS included, creates a new
+  account with no profile, equipment or cycle, and this gives it all three
+  (decision 3). The tunnel URL and invite token that existed alongside it were
+  deleted on teardown.
 
 **Plans and records**
 
