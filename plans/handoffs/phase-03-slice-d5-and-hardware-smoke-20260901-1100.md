@@ -2,10 +2,10 @@
 handoff-version: 1
 generated: 2026-09-01T16:00:00Z
 generator: manual
-focus: "D4.3 is complete and reviewed but UNPUSHED (12 commits); D5 is next, and the hardware smoke should come before D5's cold-start e2e is written"
+focus: "D4.3 is complete and reviewed; everything from 0876dba onward is UNPUSHED; D5 is next, and the hardware smoke should come before D5's cold-start e2e is written"
 workspace: /Users/thiennguyen/Documents/GitHub/CycleFit
 branch: main
-head: fc0c211
+head: "see git log; every commit from 0876dba onward is this session's"
 ---
 
 # HANDOFF: the logger is feature-complete for D4; nothing has ever run on a phone
@@ -36,8 +36,8 @@ recommendation with a reason, not a preference — see risk 1.
 - Slices D0-D1.5, D2 (strength flow), D3 (rest timer + Wake Lock), D4.1 (seven
   modality row variants, unilateral splitting), D4.2 (superset UI, work timer,
   one sticky-bar owner) — complete and PUSHED.
-- **D4.3 — `flag_pain` and `substitute_exercise`, reviewed and fixed. Twelve
-  commits `0876dba`..`fc0c211`, five of them source. NOT PUSHED.**
+- **D4.3 — `flag_pain` and `substitute_exercise`, reviewed and fixed. Five source
+  commits plus docs, all of them from `0876dba` onward. NOT PUSHED.**
 
 **Remaining in Phase 3.**
 
@@ -58,9 +58,12 @@ days out.
 
 Observed at capture time.
 
-- Branch `main`, HEAD `fc0c211`, **working tree clean**.
-- **Twelve commits ahead of `origin/main`, UNPUSHED.** Confirm with the user before
-  anything that rewrites them.
+- Branch `main`, **working tree clean**.
+- **Everything from `0876dba` onward is ahead of `origin/main` and UNPUSHED.**
+  A count is deliberately not given here: this document is itself committed, so
+  any number written in it is wrong by the time it is read. Run
+  `git rev-list --left-right --count origin/main...main`. Confirm with the user
+  before anything that rewrites these commits.
 - `pnpm verify` **exit 0 — 52 files, 616 tests**. `pnpm test:integration`
   **exit 0 — 20 files, 303 tests**, green on three consecutive runs.
 - `/workout` is still `○ (Static)`; the route list is unchanged; **three**
@@ -205,7 +208,7 @@ Not run, and why:
    Contingencies (Capacitor, the openGym stopgap) need weeks of lead time.
    _Owner:_ user. **A cycle is now seeded, so there is finally something to
    perform.**
-2. **The twelve commits are unpushed.** Ask before rewriting.
+2. **This session's commits are unpushed.** Ask before rewriting.
 3. **Mutation testing cannot catch a test that asserts on the wrong element.**
    Two DOM assertions in this slice were satisfied by the picker's own markup
    rather than by the card's name, and a reviewer found it by reading. Where a
@@ -237,10 +240,11 @@ Not run, and why:
 
 ## Exact next actions
 
-1. **First safe step:** verify this document — `git log --oneline -12` should show
-   `fc0c211` on top, the tree clean, and
-   `git rev-list --left-right --count origin/main...main` → `0 12`. Then
-   `pnpm verify` (expect exit 0, 52 files, 616 tests).
+1. **First safe step:** verify this document — `git log --oneline -15` should show
+   this session's commits from `0876dba` upward with `f440903`, `850296c`,
+   `9a1facd`, `c312030` and `a3a2229` among them, and the tree clean. Then
+   `pnpm verify` (expect exit 0, 52 files, 616 tests) and `pnpm test:integration`
+   (expect exit 0, 20 files, 303 tests).
 2. **Ask the user whether to push.**
 3. **Raise the hardware smoke with risk 1's framing BEFORE writing D5's
    cold-start e2e**, not after. This is the third deferral point.
