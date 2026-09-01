@@ -55,6 +55,23 @@ matcher({request}) { return request.destination === 'document' } }] }`
 [research, Serwist docs]. This is the standard app-shell/offline-page
 pattern; it is a static page, not a functional replacement for the logger.
 
+**That option is necessary but not sufficient, and the gap is not obvious.**
+`fallbacks` attaches to a runtime-caching route's handler, so it can only fire
+for a request some route actually matched — and `defaultCache` never matches a
+navigation. Its page rule tests `request.headers.get("Content-Type")`, which is
+a RESPONSE header that no navigation request carries. With only `fallbacks`
+configured, every route except the precached shells therefore failed offline
+with `ERR_FAILED` and the fallback document never rendered. `sw.ts` registers an
+explicit `NetworkOnly` route for same-origin navigations, ordered ahead of
+`defaultCache`, to give the fallback a handler to attach to. `NetworkOnly`
+rather than a caching strategy so the precached shell stays the only offline
+document source (see "What is NOT cached").
+
+The precached shells are not excluded from that route and do not need to be: the
+precache route is matched before any `runtimeCaching` route, so `/today` and
+`/workout` are still served from the cache offline. Both halves are asserted in
+`e2e/pwa.spec.ts`.
+
 ### Offline cold-start of critical routes (MVP-critical)
 
 `/~offline` alone is NOT enough for the core scenario (force-quit → no-internet
