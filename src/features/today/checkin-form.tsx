@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { FieldError } from "@/features/forms/fields";
+import { FivePointScaleField } from "@/features/forms/five-point-scale";
 import { nullableNumber } from "@/lib/forms/numbers";
 import { CHECKIN_QUEUE_GROUP, enqueueOperation } from "@/lib/offline/queue";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
@@ -144,26 +145,17 @@ export function CheckinForm({
         }}
       >
         {SCALES.map((scale) => (
-          <label key={scale.name} className="flex flex-col gap-2">
-            <span className="text-sm">{scale.label}</span>
-            <select
-              data-testid={`checkin-${scale.name}`}
-              className={INPUT_CLASS}
-              {...form.register(scale.name, {
-                // An unanswered question must reach the payload as absent, not
-                // as zero: a check-in replaces the whole row, so a zero would
-                // record "not sore at all" for someone who did not answer.
-                setValueAs: nullableNumber,
-              })}
-            >
-              <option value="">—</option>
-              {[1, 2, 3, 4, 5].map((score) => (
-                <option key={score} value={score}>
-                  {score}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FivePointScaleField
+            key={scale.name}
+            label={scale.label}
+            testId={`checkin-${scale.name}`}
+            registration={form.register(scale.name, {
+              // An unanswered question must reach the payload as absent, not as
+              // zero: a check-in replaces the whole row, so a zero would record
+              // "not sore at all" for someone who did not answer.
+              setValueAs: nullableNumber,
+            })}
+          />
         ))}
 
         <div className="flex items-end gap-2">
