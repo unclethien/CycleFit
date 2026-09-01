@@ -23,7 +23,7 @@ import type {
  *
  * The anchor comes from the PROJECTED session, so it works with no network: a
  * queued `complete_set` carries the `completedAt` minted when the user tapped
- * (`set-operations.ts`), and `projectSetOps` folds it onto the set. The rest
+ * (`set-operations.ts`), and `projectPendingOps` folds it onto the set. The rest
  * therefore starts at the tap, survives a refresh, and never waits on a drain.
  *
  * That instant is the device's own, at both ends. The applier stores the

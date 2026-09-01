@@ -514,3 +514,109 @@ describe("projecting queued set operations", () => {
     expect(session?.exerciseLogs[0]?.setLogs[1]?.completed).toBe(true);
   });
 });
+
+/**
+ * Pain, projected onto the exercise it was flagged on.
+ *
+ * PRODUCT_SPEC §17 makes the flag a value progression reads, which is why it
+ * cannot live in component state: a user who taps it and sees nothing change
+ * has no way to tell whether the thing that matters was recorded.
+ */
+describe("projecting a queued pain flag", () => {
+  it("shows the flag while its operation is still queued", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "flag_pain", logId, { painFlag: true })],
+    );
+
+    expect(session?.exerciseLogs[0]?.painFlag).toBe(true);
+  });
+
+  /**
+   * Ordering, not idempotence. Two flags on one exercise are the same field
+   * written twice, so the later `seq` has to win — a projection that took the
+   * queue in the order it was handed would leave a re-flagged exercise cleared.
+   *
+   * The operations are deliberately passed newest-first and the expected answer
+   * is deliberately NOT the base value: an assertion that agreed with the
+   * unprojected session would pass just as well against a projection that
+   * ignored `flag_pain` altogether, which is the trap the first draft of this
+   * test fell into.
+   */
+  it("lets the later operation win over the one handed to it first", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+
+    expect(server.exerciseLogs[0]?.painFlag).toBe(false);
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(2, "flag_pain", logId, { painFlag: true }),
+        op(1, "flag_pain", logId, { painFlag: false }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.painFlag).toBe(true);
+  });
+
+  /**
+   * The server's own behaviour, pinned.
+   *
+   * `flagPain` spreads `...(payload.note === undefined ? {} : {...})`, so an
+   * absent note leaves `exercise_logs.notes` alone. A projection written as
+   * `payload.note ?? null` would clear a note the server keeps, and nothing
+   * would notice until a drain replaced this answer with the server's.
+   */
+  it("leaves an existing note alone when the payload names none", () => {
+    const server = serverSession();
+    server.exerciseLogs[0]!.notes = "Felt fine last week";
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(1, "flag_pain", server.exerciseLogs[0]!.id, { painFlag: true })],
+    );
+
+    expect(session?.exerciseLogs[0]?.notes).toBe("Felt fine last week");
+    expect(session?.exerciseLogs[0]?.painFlag).toBe(true);
+  });
+
+  it("records the note when the payload carries one", () => {
+    const server = serverSession();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(1, "flag_pain", server.exerciseLogs[0]!.id, {
+          painFlag: true,
+          note: "Left shoulder pinch",
+        }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.notes).toBe("Left shoulder pinch");
+  });
+
+  it("skips an operation whose exercise log is not in this session", () => {
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: serverSession() },
+      [op(1, "flag_pain", newOperationId(), { painFlag: true })],
+    );
+
+    expect(session?.exerciseLogs[0]?.painFlag).toBe(false);
+  });
+
+  /** The snapshot React is holding is never mutated underneath it. */
+  it("does not write the flag onto the snapshot it was given", () => {
+    const server = serverSession();
+
+    resolveActiveSession({ ...emptySnapshot(), activeSession: server }, [
+      op(1, "flag_pain", server.exerciseLogs[0]!.id, { painFlag: true }),
+    ]);
+
+    expect(server.exerciseLogs[0]?.painFlag).toBe(false);
+  });
+});
