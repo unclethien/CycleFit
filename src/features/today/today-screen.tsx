@@ -116,6 +116,15 @@ export function TodayScreen() {
       <header className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">Today</h1>
         <nav className="flex items-center gap-4 text-sm">
+          {/*
+            Not the full bottom bar §13 describes — D6 owns the nav, and
+            `/inspiration` would open an empty screen before Phase 6. History
+            goes beside the links that already exist so a finished workout is
+            reachable from the screen the finish flow lands on.
+          */}
+          <Link href="/history" className="underline" data-testid="history-link">
+            History
+          </Link>
           <Link href="/library" className="underline" data-testid="library-link">
             Library
           </Link>
