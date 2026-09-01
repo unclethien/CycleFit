@@ -175,7 +175,13 @@ export function ExerciseCard({
       data-testid={`exercise-${log.id}`}
     >
       <div>
-        <p className="font-medium">
+        {/*
+          The name carries its own testid because the picker renders inside this
+          same card: a test asserting on the card's whole text is satisfied by a
+          candidate BUTTON's label, so it would pass without the name ever
+          changing. Assert on the name, not on the card.
+        */}
+        <p className="font-medium" data-testid={`exercise-name-${log.id}`}>
           {partnerLabel === null ? null : (
             <span
               className="mr-2 rounded bg-[var(--color-accent)] px-1.5 py-0.5 text-xs text-[var(--color-accent-ink)]"
@@ -201,13 +207,25 @@ export function ExerciseCard({
 
           PRODUCT_SPEC §17: pain blocks progression, and nothing here diagnoses
           anything or suggests working through it.
+
+          The wording says SLOT, not exercise, once something has been
+          substituted, and that is a correctness point rather than a nicety.
+          Neither the projection nor the server clears `painFlag` on a
+          substitution, so pain flagged doing back squats is still flagged after
+          swapping to a leg press — and "this exercise will not be progressed"
+          would then be a claim about an exercise nobody has performed. The flag
+          is deliberately kept, because substituting is often the remedy FOR the
+          pain and staying conservative in that slot is the safe reading; what
+          changes is only what the card claims about it.
         */}
         {log.painFlag ? (
           <p
             className="mt-1 text-sm font-medium text-[var(--color-danger)]"
             data-testid={`pain-flagged-${log.id}`}
           >
-            Pain flagged — this exercise will not be progressed.
+            {log.substituted
+              ? "Pain flagged earlier in this slot — it will not be progressed."
+              : "Pain flagged — this exercise will not be progressed."}
           </p>
         ) : null}
 
@@ -297,7 +315,8 @@ export function ExerciseCard({
           type="button"
           data-testid={`substitute-${log.id}`}
           aria-expanded={substituting}
-          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm"
+          disabled={busy}
+          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
           onClick={() => setSubstituting(!substituting)}
         >
           Substitute

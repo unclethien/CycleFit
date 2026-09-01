@@ -871,6 +871,54 @@ describe("substitution candidates", () => {
   });
 
   /**
+   * A candidate with TWO primary equipment rows, which the import never makes.
+   *
+   * `insertCustomExercise` writes every equipment the user picked with
+   * `role: 'primary'`, so a custom exercise with two of them is the one shape
+   * that makes the equipment-family partition key a choice. Unordered, Postgres
+   * is free to make that choice differently across plans and vacuums, and the
+   * shortlist would then change on a refresh that changed nothing — the single
+   * property the ranking exists to guarantee. The imported catalog cannot
+   * exercise this path, so the test builds it.
+   */
+  it("picks a stable equipment family for a candidate with two primary rows", async () => {
+    const owned = ["barbell", "dumbbell", "bodyweight"];
+    await own(owned);
+    const plan = await seedPlanStartingSoThat(0);
+    const anchorId = plannedForDay(plan, 0)[0]!.exerciseId;
+    const anchor = CATALOG[catalog.idByIndex.indexOf(anchorId)]!;
+    const second = owned.find((slug) => slug !== anchor.equipmentSlug)!;
+
+    const [multiKit] = await seedClonesOf(anchor, 1, { prefix: "Multi-kit" });
+    const [extra] = await db
+      .select({ id: equipment.id })
+      .from(equipment)
+      .where(eq(equipment.slug, second));
+    await db.insert(exerciseEquipment).values({
+      exerciseId: multiKit!,
+      equipmentId: extra!.id,
+      role: "primary",
+      quantity: 1,
+    });
+
+    try {
+      // Asked repeatedly: an unordered pick can differ between executions of the
+      // same statement, so one call proves nothing about stability.
+      const shortlists = [
+        shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId),
+        shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId),
+        shortlistFor(await getWorkoutSnapshot(userId, NOW), anchorId),
+      ];
+
+      expect(shortlists[0]).toContain("Multi-kit 000");
+      expect(shortlists[1]).toEqual(shortlists[0]);
+      expect(shortlists[2]).toEqual(shortlists[0]);
+    } finally {
+      await removeClones([multiKit!]);
+    }
+  });
+
+  /**
    * Retired exercises, seeded INTO the anchor's bucket.
    *
    * The catalog's own inactive rows sit at indices 55-59, which the modality,
