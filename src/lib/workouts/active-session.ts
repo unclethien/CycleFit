@@ -92,6 +92,7 @@ const PROJECTED_OPERATION_KINDS = new Set<PendingOp["kind"]>([
   "add_set",
   "remove_set",
   "flag_pain",
+  "substitute_exercise",
 ]);
 
 /**
@@ -160,6 +161,9 @@ export function projectPendingOps(
         break;
       case "flag_pain":
         applyFlagPain(exerciseLogs, op);
+        break;
+      case "substitute_exercise":
+        applySubstitute(exerciseLogs, op);
         break;
       default:
         break;
@@ -255,6 +259,41 @@ function applyFlagPain(exerciseLogs: ExerciseLog[], op: PendingOp): void {
 
   log.painFlag = payload.painFlag;
   if (payload.note !== undefined) log.notes = payload.note;
+}
+
+/**
+ * A different exercise on the same logged row, mirroring the server exactly.
+ *
+ * Three fields change and nothing else, because that is what `substituteExercise`
+ * does (`sessions.ts`): `plannedExerciseId` is never touched, so the substituted
+ * exercise keeps the targets, the rest length and the group of the row it
+ * replaced. The log object is mutated in place rather than re-minted for the same
+ * reason — `id`, `position` and `setLogs` all have to survive, and re-minting is
+ * how a superset comes to ungroup itself mid-set.
+ *
+ * What losing the plan link costs, concretely: rest falls back to the profile
+ * default, `targetAssistedLoadKg` goes so an assisted row renders as bodyweight,
+ * and `blocksFor` cannot resolve the group. Worse than any of those, a log whose
+ * `plannedExerciseId` was dropped falls through `plannedExerciseFor`'s
+ * `exerciseId` fallback — so substituting to an exercise another plan row happens
+ * to name would silently bind that other row.
+ *
+ * `substitutionReason` is written only when the payload names it, and this is the
+ * one place the obvious code is wrong. The applier passes
+ * `substitutionReason: payload.reason` straight to Drizzle, which omits an
+ * `undefined` value from the SET clause — so server-side an absent reason leaves
+ * the existing reason in place. Writing `payload.reason ?? null` here would clear
+ * it, and nothing would notice until a drain.
+ */
+function applySubstitute(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  const log = exerciseLogs.find((candidate) => candidate.id === op.entityId);
+  if (log === undefined) return;
+
+  const payload = op.payload as OperationOf<"substitute_exercise">["payload"];
+
+  log.exerciseId = payload.exerciseId;
+  log.substituted = true;
+  if (payload.reason !== undefined) log.substitutionReason = payload.reason;
 }
 
 function findSet(exerciseLogs: ExerciseLog[], setLogId: string): SetLog | null {
