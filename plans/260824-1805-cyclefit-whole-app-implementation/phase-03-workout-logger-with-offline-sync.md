@@ -214,9 +214,9 @@ is authoritative once synced. Mutation contract:
 
 ### 2026-09-01 — pain is recorded, and an exercise can be swapped offline
 
-Slice D4.3 landed in four source commits (`f440903`, `850296c`, `9a1facd`,
-`c312030`) plus one test-isolation fix (`d51d4c5`). `pnpm verify` exit 0 at each,
-rising from 48 files / 574 tests to 52 / 607; integration 20 files / 301 tests.
+Slice D4.3 landed in nine commits, `0876dba`..`a3a2229`. `pnpm verify` exit 0 at
+each, rising from 48 files / 574 tests to 52 / 616; integration 20 files / 303
+tests, green on three consecutive runs.
 `/workout` is still `○ (Static)` and the precached routes are still three.
 
 **Drizzle omits an `undefined` value from the `SET` clause, and both appliers
@@ -276,6 +276,55 @@ whenever the database still held a plan, depending on which file the runner
 scheduled first. Reproduced deliberately (seven failures, then seven passes) and
 fixed in `resetCatalog`, because the dependency belongs to the operation rather
 than to any one suite.
+
+**The review gate found four more, all in this slice's own new code.** A
+`code-reviewer` and a `kongming` pass ran, both at the user's explicit request.
+
+- **Two DOM assertions were vacuous, and no mutation could have revealed it.**
+  The picker renders inside the exercise card, so asserting the card's text
+  contains the new exercise's name was satisfied by a candidate BUTTON's label
+  the instant the picker opened. Mutation testing proves a test can fail when the
+  CODE is wrong; it says nothing about a test asserting on the wrong element.
+  Those need a reader. The name has its own testid now.
+- **The equipment-family partition key was genuinely unstable.** Every imported
+  exercise carries one primary equipment row, so an unordered `LIMIT 1` looked
+  deterministic — but `insertCustomExercise` writes EVERY equipment the user
+  picked with `role: 'primary'`. Any custom exercise with two of them left
+  Postgres free to choose differently across plans and vacuums, breaking the one
+  property the ranking exists to guarantee. Ordered now, pinned by a test that
+  builds the two-primary shape the catalog never produces.
+- **A pain flag outlives a substitution** and neither side clears it. Kept
+  deliberately, because substituting is often the remedy FOR the pain — but the
+  card no longer claims it of the exercise now being performed. `kongming`
+  argued for clearing the flag instead, on the grounds that relabeling launders
+  an observation; the decision to keep and relabel was the user's, and the
+  dissent is recorded here rather than settled.
+- **Recorded sets follow the swap.** `findPreviousPerformance` attributes sets by
+  `exercise_logs.exercise_id` (`sessions.ts:601`), so sets logged before a
+  substitution become the substitute's history and prefill it next session. §17
+  says history is never silently modified, so the picker says how many sets it
+  will move rather than preventing a legitimate act.
+
+**And the ranking, which only real data exposed.** `order by name` is
+deterministic, which the snapshot needs — but a name begins with its equipment,
+so alphabetical order concentrated all twelve slots on one family: a bench press
+offered twelve barbell permutations differing by grip and bench angle, while the
+first dumbbell alternative ranked 27th. Candidates are now ranked within their
+equipment family. **Muscle overlap is a tiebreak and never a gate**, and the
+reason is worth keeping: measured against a barbell bench press, `EZ Bar Close
+Grip Bench Press` shares ZERO primary muscles with it while `Battle Rope Power
+Slam to Burpee` shares one. A `shared >= 1` predicate would drop the good
+substitute and keep the poor one.
+
+**A reason is now always sent, empty included, so a blank one clears.**
+Absent-means-leave-alone is right for the pain note, a durable annotation, and
+wrong for a reason that belongs to one swap. No contract change: `shortNote`
+already admits `""` and every reader treats it as absent.
+
+**A second self-inflicted order dependence.** A test seeding twenty-one catalog
+clones left them behind and a later suite collided on its own unique names —
+alternating pass and fail across consecutive full runs, deterministic rather than
+a race. A test removes exactly what it creates now.
 
 **Deliberately not built.** No note input on the pain flag; the projection
 handles a note because the payload schema admits one, but the UI ships a toggle.
