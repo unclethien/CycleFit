@@ -212,6 +212,77 @@ is authoritative once synced. Mutation contract:
 
 ## Revision Log
 
+### 2026-09-01 — pain is recorded, and an exercise can be swapped offline
+
+Slice D4.3 landed in four source commits (`f440903`, `850296c`, `9a1facd`,
+`c312030`) plus one test-isolation fix (`d51d4c5`). `pnpm verify` exit 0 at each,
+rising from 48 files / 574 tests to 52 / 607; integration 20 files / 301 tests.
+`/workout` is still `○ (Static)` and the precached routes are still three.
+
+**Drizzle omits an `undefined` value from the `SET` clause, and both appliers
+depend on it.** `flagPain` and `substituteExercise` pass `payload.note` and
+`payload.reason` straight through, so server-side an absent note or reason
+LEAVES the existing column alone. The obvious client mirror — `payload.x ?? null`
+— clears it instead, and the projection and the server then disagree about the
+same row until a drain replaces one with the other. Nothing type-checks this and
+no test existed for it. Two tests exist now, and each is confirmed to fail
+against the `?? null` form. Any future applier taking an optional field inherits
+the same trap.
+
+**The substitution shortlist is the server's answer, carried per row.**
+`snapshotExerciseName` gained `substitutionFor: z.array(z.uuid()).default([])` —
+free under §2's rule, so a snapshot cached by an earlier build parses and reads
+back empty. Deriving candidacy on the device from modality and laterality reads
+as simpler and merges every anchor's shortlist into one array: a session holding
+a bench press and a squat would offer squat variations for the bench. Adding the
+movement pattern fixes that and breaks on the 62 exercises with no ranked
+pattern, where `null === null` matches every pattern-less row.
+
+**"Same modality and laterality" bounds nothing** — 1,534 rows for the commonest
+bucket, which is the IndexedDB replica §14 forbids. Measured against the live
+catalog with the predicate "every equipment this exercise needs is owned", 1,350
+of 3,240 active exercises are performable and the worst pre-cap pool is 259, so
+the cap (twelve per exercise, applied in SQL by a window function) is what does
+the bounding. The equipment predicate is "all owned", not "at least one": with a
+barbell and no rack, an exercise needing both is not one the user can perform.
+
+**The invariant that makes substituting safe mid-exercise:** candidates share the
+anchor's modality and laterality, so `setVariantFor` and `sidesFor` give the same
+answers after the swap and the set rows do not change shape under a set in
+progress. A DOM test compares the row's markup across a substitution. Widening
+the candidate rule later without preserving that would break the controls
+beneath a set someone is performing.
+
+**`projectSetOps` is now `projectPendingOps`.** It folds two exercise-log
+operations as well as the four set ones, in ONE `seq`-ordered pass so ordering
+stays global.
+
+**Four of this slice's own tests were worthless and the mutation pass caught all
+four.** The cap assertion held against an uncapped query, because no anchor's
+natural pool in the shared 60-row fixture reaches twelve. The inactive-exercise
+assertion held against a query with no `active` filter, because the catalog's
+retired rows sit in nobody's bucket. A pain-flag ordering assertion agreed with
+the unprojected session, so it passed against a projection that ignored
+`flag_pain` entirely. And an existing assertion that the snapshot names today's
+plan "and nothing more" was passing only because the fixture user owns no
+equipment. All four now bite; the first two seed clones into the anchor's own
+bucket, and the last gained a second case that bounds the list by the cap with a
+shortlist actually present.
+
+**A pre-existing order dependence was exposed and fixed** (`d51d4c5`). Six
+catalog-only suites call `resetCatalog` without clearing the workout tables, and
+`planned_exercises` references `exercises` — so they failed their own setup
+whenever the database still held a plan, depending on which file the runner
+scheduled first. Reproduced deliberately (seven failures, then seven passes) and
+fixed in `resetCatalog`, because the dependency belongs to the operation rather
+than to any one suite.
+
+**Deliberately not built.** No note input on the pain flag; the projection
+handles a note because the payload schema admits one, but the UI ships a toggle.
+The §17 marker reads "this exercise will not be progressed", which describes a
+Phase 4 behaviour that does not exist yet — it is the spec's rule and the honest
+promise, but if Phase 4 lands differently the copy must follow.
+
 ### 2026-08-29 — supersets read as one thing, and a timed set can be timed
 
 Slice D4.2 landed in four commits (`cfcc6ce`..`b24f4a1`). Three things are worth
