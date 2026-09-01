@@ -295,6 +295,7 @@ function ActiveWorkout() {
         partnerLabel={entry.partnerLabel}
         cue={cue}
         sessionId={activeSessionId}
+        exerciseNames={snapshot?.exerciseNames ?? []}
         ops={ops}
         unitSystem={unitSystem}
         unit={entryUnitFor(unitSystem)}

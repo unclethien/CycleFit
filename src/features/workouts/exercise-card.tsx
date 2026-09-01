@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { SetRow, type StoppedWork } from "@/features/workouts/set-row";
 import { flagPain } from "@/features/workouts/exercise-operations";
+import { SubstitutePicker } from "@/features/workouts/substitute-picker";
 import { addSet } from "@/features/workouts/set-operations";
 import {
   formatLoad,
@@ -17,6 +18,7 @@ import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
   SnapshotActiveSessionPayload,
+  SnapshotExerciseNamePayload,
   SnapshotTodayPlanPayload,
 } from "@/lib/workouts/snapshot";
 
@@ -48,6 +50,7 @@ export function ExerciseCard({
   partnerLabel,
   cue,
   sessionId,
+  exerciseNames,
   ops,
   unitSystem,
   unit,
@@ -69,6 +72,8 @@ export function ExerciseCard({
   /** The nudge to the next partner, shown only right after a set was completed. */
   cue: string | null;
   sessionId: string;
+  /** The snapshot's name list, which also carries this exercise's substitutes. */
+  exerciseNames: readonly SnapshotExerciseNamePayload[];
   ops: PendingOp[];
   unitSystem: UnitSystem;
   unit: EntryUnit;
@@ -83,6 +88,7 @@ export function ExerciseCard({
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [substituting, setSubstituting] = useState(false);
 
   const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
   const previous = planned?.previousPerformance ?? null;
@@ -203,6 +209,23 @@ export function ExerciseCard({
         ) : null}
 
         {/*
+          Said on the card because the name above it is now not what the plan
+          asked for, and a workout that silently renamed a row would leave the
+          user unable to tell a substitution from a mistake. The targets and the
+          rest come from the ORIGINAL plan row either way — that is what the
+          projection preserves.
+        */}
+        {log.substituted ? (
+          <p
+            className="mt-1 text-sm text-[var(--color-ink-muted)]"
+            data-testid={`substituted-${log.id}`}
+          >
+            Substituted
+            {log.substitutionReason ? ` — ${log.substitutionReason}` : null}
+          </p>
+        ) : null}
+
+        {/*
           Announced, because it is an instruction arriving at a moment the user
           may not be looking at this card — they have just tapped Complete and
           their eyes are as likely to be on the bar.
@@ -266,7 +289,27 @@ export function ExerciseCard({
         >
           {log.painFlag ? "Clear pain flag" : "Flag pain"}
         </button>
+
+        <button
+          type="button"
+          data-testid={`substitute-${log.id}`}
+          aria-expanded={substituting}
+          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm"
+          onClick={() => setSubstituting(!substituting)}
+        >
+          Substitute
+        </button>
       </div>
+
+      {substituting ? (
+        <SubstitutePicker
+          log={log}
+          name={name}
+          sessionId={sessionId}
+          exerciseNames={exerciseNames}
+          onDone={() => setSubstituting(false)}
+        />
+      ) : null}
 
       {error ? (
         <p
