@@ -296,6 +296,7 @@ function ActiveWorkout() {
         cue={cue}
         sessionId={activeSessionId}
         exerciseNames={snapshot?.exerciseNames ?? []}
+        plan={snapshot?.todayPlan ?? null}
         ops={ops}
         unitSystem={unitSystem}
         unit={entryUnitFor(unitSystem)}

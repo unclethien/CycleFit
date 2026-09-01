@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { substitutionCandidatesFor } from "@/lib/workouts/substitution";
+import {
+  revertTargetFor,
+  substitutionCandidatesFor,
+} from "@/lib/workouts/substitution";
 import { newOperationId } from "@/lib/offline/uuid";
-import type { SnapshotExerciseNamePayload } from "@/lib/workouts/snapshot";
+import type {
+  SnapshotExerciseNamePayload,
+  SnapshotTodayPlanPayload,
+} from "@/lib/workouts/snapshot";
 
 /**
  * Reading the substitution shortlist the snapshot carries.
@@ -15,6 +21,14 @@ import type { SnapshotExerciseNamePayload } from "@/lib/workouts/snapshot";
 
 const BENCH = newOperationId();
 const SQUAT = newOperationId();
+const PLAN_ROW = newOperationId();
+
+/** No plan, so every case below anchors on the log's own exercise. */
+const NO_PLAN = null;
+
+function log(exerciseId: string, plannedExerciseId: string | null = null) {
+  return { exerciseId, plannedExerciseId };
+}
 
 function row(
   overrides: Partial<SnapshotExerciseNamePayload> & { name: string },
@@ -37,7 +51,7 @@ describe("substitutionCandidatesFor", () => {
     ];
 
     expect(
-      substitutionCandidatesFor(names, { exerciseId: BENCH }).map((c) => c.name),
+      substitutionCandidatesFor(names, log(BENCH), NO_PLAN).map((c) => c.name),
     ).toEqual(["Dumbbell Bench Press", "Floor Press"]);
   });
 
@@ -57,10 +71,10 @@ describe("substitutionCandidatesFor", () => {
     ];
 
     expect(
-      substitutionCandidatesFor(names, { exerciseId: BENCH }).map((c) => c.name),
+      substitutionCandidatesFor(names, log(BENCH), NO_PLAN).map((c) => c.name),
     ).toEqual(["Floor Press"]);
     expect(
-      substitutionCandidatesFor(names, { exerciseId: SQUAT }).map((c) => c.name),
+      substitutionCandidatesFor(names, log(SQUAT), NO_PLAN).map((c) => c.name),
     ).toEqual(["Front Squat"]);
   });
 
@@ -72,8 +86,8 @@ describe("substitutionCandidatesFor", () => {
       row({ name: "Machine Something", substitutionFor: [BENCH, SQUAT] }),
     ];
 
-    expect(substitutionCandidatesFor(names, { exerciseId: BENCH })).toHaveLength(1);
-    expect(substitutionCandidatesFor(names, { exerciseId: SQUAT })).toHaveLength(1);
+    expect(substitutionCandidatesFor(names, log(BENCH), NO_PLAN)).toHaveLength(1);
+    expect(substitutionCandidatesFor(names, log(SQUAT), NO_PLAN)).toHaveLength(1);
   });
 
   it("never offers the exercise being replaced", () => {
@@ -85,7 +99,7 @@ describe("substitutionCandidatesFor", () => {
     ];
 
     expect(
-      substitutionCandidatesFor(names, { exerciseId: BENCH }).map((c) => c.name),
+      substitutionCandidatesFor(names, log(BENCH), NO_PLAN).map((c) => c.name),
     ).toEqual(["Floor Press"]);
   });
 
@@ -102,7 +116,76 @@ describe("substitutionCandidatesFor", () => {
       row({ name: "Floor Press" }),
     ];
 
-    expect(substitutionCandidatesFor(names, { exerciseId: BENCH })).toEqual([]);
+    expect(substitutionCandidatesFor(names, log(BENCH), NO_PLAN)).toEqual([]);
+  });
+
+  /**
+   * The two dead-ends that keying on the log's own exercise produced.
+   *
+   * The shortlist is computed per exercise the SNAPSHOT knows about, so after a
+   * queued substitution `log.exerciseId` is something that is not an anchor
+   * until a drain plus an online refresh. Keyed on the log, a SECOND swap found
+   * an empty picker — offline, in a gym, which is the only place this feature
+   * matters. Keyed on the plan slot, which the projection deliberately
+   * preserves, the same shortlist stays available for as long as the slot does.
+   */
+  describe("after one substitution has already been queued", () => {
+    const SUBBED = newOperationId();
+
+    const plan = {
+      plannedExercises: [
+        {
+          id: PLAN_ROW,
+          exerciseId: BENCH,
+        },
+      ],
+    } as unknown as SnapshotTodayPlanPayload;
+
+    const names = [
+      row({ name: "Bench Press", id: BENCH }),
+      row({ name: "Floor Press", id: SUBBED, substitutionFor: [BENCH] }),
+      row({ name: "Lat Pulldown", substitutionFor: [BENCH] }),
+    ];
+
+    it("still offers the slot's shortlist for a second swap", () => {
+      const offered = substitutionCandidatesFor(names, log(SUBBED, PLAN_ROW), plan);
+
+      // Lat Pulldown remains available; Floor Press does not, because it is
+      // what is being performed.
+      expect(offered.map((candidate) => candidate.name)).toEqual(["Lat Pulldown"]);
+    });
+
+    it("offers the planned exercise back once something else is in its slot", () => {
+      expect(
+        revertTargetFor(names, { ...log(SUBBED, PLAN_ROW), substituted: true }, plan)
+          ?.name,
+      ).toBe("Bench Press");
+    });
+
+    it("offers nothing back when the planned exercise is what is being done", () => {
+      expect(
+        revertTargetFor(names, { ...log(BENCH, PLAN_ROW), substituted: true }, plan),
+      ).toBeNull();
+    });
+
+    it("offers nothing back when nothing was substituted", () => {
+      expect(
+        revertTargetFor(names, { ...log(SUBBED, PLAN_ROW), substituted: false }, plan),
+      ).toBeNull();
+    });
+
+    /** A set added mid-workout has no plan row, so its own exercise is all there is. */
+    it("falls back to the log's own exercise with no plan row", () => {
+      const offered = substitutionCandidatesFor(names, log(BENCH), NO_PLAN);
+
+      expect(offered.map((candidate) => candidate.name)).toEqual([
+        "Floor Press",
+        "Lat Pulldown",
+      ]);
+      expect(
+        revertTargetFor(names, { ...log(BENCH), substituted: true }, NO_PLAN),
+      ).toBeNull();
+    });
   });
 
   it("keeps the order the snapshot gave, rather than re-sorting", () => {
@@ -114,7 +197,7 @@ describe("substitutionCandidatesFor", () => {
     ];
 
     expect(
-      substitutionCandidatesFor(names, { exerciseId: BENCH }).map((c) => c.name),
+      substitutionCandidatesFor(names, log(BENCH), NO_PLAN).map((c) => c.name),
     ).toEqual(["Alpha", "Zulu", "Mike"]);
   });
 });

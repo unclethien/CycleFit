@@ -4,10 +4,14 @@ import { useState } from "react";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { substituteExercise } from "@/features/workouts/exercise-operations";
-import { substitutionCandidatesFor } from "@/lib/workouts/substitution";
+import {
+  revertTargetFor,
+  substitutionCandidatesFor,
+} from "@/lib/workouts/substitution";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotExerciseNamePayload,
+  SnapshotTodayPlanPayload,
 } from "@/lib/workouts/snapshot";
 
 /**
@@ -41,6 +45,7 @@ export function SubstitutePicker({
   name,
   sessionId,
   exerciseNames,
+  plan,
   onDone,
 }: {
   log: ExerciseLog;
@@ -48,6 +53,8 @@ export function SubstitutePicker({
   name: string;
   sessionId: string;
   exerciseNames: readonly SnapshotExerciseNamePayload[];
+  /** Read for the plan slot behind the log, which is what the shortlist keys on. */
+  plan: SnapshotTodayPlanPayload | null;
   onDone: () => void;
 }) {
   const { engine, db } = useSyncEngine();
@@ -56,7 +63,8 @@ export function SubstitutePicker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const candidates = substitutionCandidatesFor(exerciseNames, log);
+  const candidates = substitutionCandidatesFor(exerciseNames, log, plan);
+  const revertTo = revertTargetFor(exerciseNames, log, plan);
   const shown =
     filter.trim() === ""
       ? candidates
@@ -99,6 +107,24 @@ export function SubstitutePicker({
     >
       <p className="text-sm font-medium">Instead of {name}:</p>
 
+      {/*
+        Offered first and outside the shortlist, because putting back what the
+        plan asked for is a different act from choosing a substitute — and the
+        original is never in its own shortlist, so without this the swap was
+        one-way.
+      */}
+      {revertTo === null ? null : (
+        <button
+          type="button"
+          disabled={busy}
+          data-testid={`substitute-revert-${log.id}`}
+          className="min-h-11 w-full rounded-lg border border-[var(--color-accent)] px-3 text-left text-sm disabled:opacity-60"
+          onClick={() => void choose(revertTo.id)}
+        >
+          Back to {revertTo.name}
+        </button>
+      )}
+
       {candidates.length === 0 ? (
         /*
           Said plainly rather than drawn as an empty box. Offline the shortlist
@@ -110,7 +136,7 @@ export function SubstitutePicker({
           className="text-sm text-[var(--color-ink-muted)]"
           data-testid={`substitute-none-${log.id}`}
         >
-          No substitutes for this exercise are stored on this device.
+          No other substitutes for this exercise are stored on this device.
         </p>
       ) : (
         <>

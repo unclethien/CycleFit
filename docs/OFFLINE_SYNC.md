@@ -110,8 +110,20 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   active cycle) **including per-planned-exercise previous performance**
   (latest relevant sets, server-embedded into the payload) so prefill works
   in an offline cold start.
-- `key = 'exerciseNames'` — `{id, name, modality}[]` for exercises referenced
-  by today's plan only (not the full library — keeps payload small).
+- `key = 'exerciseNames'` — `{id, name, modality, laterality, substitutionFor}[]`.
+  `modality` picks which controls a set row shows and `laterality` decides
+  whether a set is one row or a left/right pair, so both have to be on the device
+  before the network goes.
+  Rows cover the exercises today's plan references, the exercises the active
+  session references (a substitution puts one in the workout the plan never
+  mentioned), and a server-decided shortlist of substitutes — at most twelve per
+  exercise in the workout, each row naming the exercises it is offered FOR in
+  `substitutionFor`. Never the full library: a picker that browsed 3,240 rows on
+  a phone is the replica PRODUCT_SPEC §14 says this is not, and "every exercise
+  sharing this one's modality and laterality" is over 1,500 rows for the
+  commonest bucket, so the cap is what bounds it rather than the category.
+  `laterality` and `substitutionFor` both carry a Zod `.default()`, which is what
+  made adding them free under the field-versus-key rule below.
 - `key = 'preferences'` — `{unitSystem, effortScale, restTimerDefaultSeconds,
 wakeLockEnabled}` from `user_profiles`. The
   logger renders loads in the user's own unit and records RIR or RPE as they

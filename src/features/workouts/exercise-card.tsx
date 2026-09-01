@@ -51,6 +51,7 @@ export function ExerciseCard({
   cue,
   sessionId,
   exerciseNames,
+  plan,
   ops,
   unitSystem,
   unit,
@@ -74,6 +75,8 @@ export function ExerciseCard({
   sessionId: string;
   /** The snapshot's name list, which also carries this exercise's substitutes. */
   exerciseNames: readonly SnapshotExerciseNamePayload[];
+  /** Today's plan, read for the slot a substituted log still belongs to. */
+  plan: SnapshotTodayPlanPayload | null;
   ops: PendingOp[];
   unitSystem: UnitSystem;
   unit: EntryUnit;
@@ -307,6 +310,7 @@ export function ExerciseCard({
           name={name}
           sessionId={sessionId}
           exerciseNames={exerciseNames}
+          plan={plan}
           onDone={() => setSubstituting(false)}
         />
       ) : null}
