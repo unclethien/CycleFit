@@ -376,6 +376,52 @@ describe("substituting an exercise", () => {
     );
   });
 
+  /**
+   * The rack frees up, which is the day-one scenario the first version could not
+   * serve.
+   *
+   * Keyed on the log's own exercise, the picker went empty after one swap and the
+   * original was never in its own shortlist, so the swap was one-way. Keyed on
+   * the plan slot, both the shortlist and a way back survive.
+   */
+  it("can swap again, and swap back, with no network in between", async () => {
+    await cache(snapshot());
+    renderLogger();
+    await openPicker();
+
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
+    await waitFor(() => {
+      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+        "Band Pull-up",
+      );
+    });
+
+    // A second swap, still offline and still with nothing drained.
+    await openPicker();
+    expect(screen.getByTestId(`substitute-with-${CANDIDATE_B}`)).toBeDefined();
+    await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_B}`));
+    await waitFor(() => {
+      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+        "Lat Pulldown",
+      );
+    });
+
+    // And back to what the plan asked for.
+    await openPicker();
+    await userEvent.click(screen.getByTestId(`substitute-revert-${logId}`));
+    await waitFor(() => {
+      expect(screen.getByTestId(`exercise-${logId}`).textContent).toContain(
+        "Assisted Pull-up",
+      );
+    });
+
+    const kinds = (await listAllOps(getOfflineDb(userId)))
+      .filter((op) => op.kind === "substitute_exercise")
+      .map((op) => (op.payload as { exerciseId: string }).exerciseId);
+
+    expect(kinds).toEqual([CANDIDATE_A, CANDIDATE_B, PLANNED_EXERCISE]);
+  });
+
   it("closes without enqueuing anything when cancelled", async () => {
     await cache(snapshot());
     renderLogger();
