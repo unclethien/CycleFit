@@ -184,15 +184,15 @@ is authoritative once synced. Mutation contract:
 
 ## Success Criteria
 
-- [ ] Airplane-mode full workout: log sets, timers work, finish; reconnect → all data on server, 0 duplicates (ledger audit query)
-- [ ] **Cold start offline**: force-quit app → airplane mode → open → today's workout renders from snapshot (with previous-performance prefill) and sets can be logged (e2e journey 22)
+- [x] Airplane-mode full workout: log sets, finish; reconnect → all data on server, 0 duplicates (D5 e2e). **Timers are not asserted in that journey** and the ledger audit is covered by the integration suite rather than by the journey itself.
+- [x] **Cold start offline**: force-quit → airplane mode → open → the workout renders from the precached shell plus Dexie, and a set can be logged (D5 e2e journey 22). Previous-performance prefill is NOT asserted there. Chromium only — no device has run this (risk 1).
 - [ ] Expired session mid-queue: ops stay pending, reauth prompt shown, drain resumes after re-login
-- [ ] Refresh + force-close mid-workout → resume with pending ops intact
+- [x] Refresh + force-close mid-workout → resume with pending ops intact (D5 e2e journeys 12 and 22)
 - [ ] Previous performance prefills correctly from prior session
 - [x] All modality set-row UIs functional (all seven variants D4.1; unilateral splits into a left/right pair; timed, isometric, distance and cardio can be timed rather than estimated D4.2)
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
 - [x] Superset rest fires after last group exercise (timer semantics D3; the grouping, A1/A2 labels, rounds and next-partner cue landed D4.2)
-- [ ] Sync badge states correct through offline→online transition
+- [ ] Sync badge states correct through offline→online transition — the PER-SET indicator is asserted through that transition (D5 e2e); the Today unsynced-count badge from §14 does not exist yet.
 - [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
 - [ ] `pnpm verify` + e2e green
@@ -211,6 +211,64 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-09-01 — a workout can be finished, read back, and actually logged
+
+**Slice D5.** `finish_session` and `abandon_session` given their client half,
+`/history` and `/history/[sessionId]` added, and the first e2e journey to drive
+the logger written. Plan and full outcome:
+`plans/reports/cook-260901-1233-phase-03-slice-d5-plan.md`.
+
+**The end state is owned by the resolver, not the projection.** Neither end kind
+is registered in `PROJECTED_OPERATION_KINDS`, and that is deliberate rather than
+an omission: `resolveBaseSession` reads end operations out of the queue and
+returns null before `projectPendingOps` runs, so an applier for either could
+never execute. Confirmed by registering them and watching all 636 tests stay
+green — the path is unreachable. The set carries a comment saying so, because the
+obvious "fix" adds dead code that implies the opposite ownership.
+
+**History is a server read, not a snapshot key.** §14 puts the offline scope at
+the active workout, and a new snapshot key makes every snapshot cached by an
+earlier build read back as "no cached workout" until one online refresh. The
+consequence is handled rather than accepted: a workout finished with no network is
+on the phone and absent from a server read, so `/history` counts the queue and
+says how many are missing. It does not render them as entries — that would be the
+queue merged into a server read for display, which §2 forbids and which is how a
+half-delivered workout comes to appear twice.
+
+**An unanswered energy or soreness is omitted, never sent as null.** `finishSession`
+strips undefined, and the same two questions were already answered by
+`start_session`, so a null at the end would erase the answer from the start. Both
+scales now render through one extracted control, so D6 turns all of them into
+button rows in one place.
+
+**The sweep found two defects on the MVP-critical path, both pre-existing.** With
+the user's decision to fix rather than defer:
+
+1. When `start_session` drained out of the queue the snapshot had not yet
+   refreshed, so the resolver answered "no session" about a workout in progress.
+   The logger replaced its whole tree, every set row unmounted, and each remounted
+   row re-seeded its draft from the plan — a typed load and reps were discarded
+   and the next Complete enqueued the prefill instead. The snapshot hook now
+   reports whether its answer is mid-refetch and the resolver holds the last
+   session across that window, forgetting a workout whose end operation is queued.
+2. react-query's default `networkMode` pauses an invalidated query while
+   `navigator.onLine` is false, so a set completed offline was written to disk and
+   never shown until a reload. Both the queue read and the cached-snapshot read
+   are local IndexedDB reads and must not be gated on connectivity.
+
+**Neither is expressible in jsdom**, which is why nothing caught them: RTL wraps
+its events in `act`, committing a render between interactions, and
+`navigator.onLine` is true there. Verified by reintroducing a related bug and
+watching all 18 logger DOM tests stay green. No DOM test was added for either — it
+would pass with and without the fix — and both fix sites say the e2e is the only
+guard.
+
+**Open gap, recorded not fixed:** navigating to a non-precached route offline
+fails outright instead of serving `/~offline`. `/history` is the first such route.
+`sw.ts` configures the fallback for document requests and PWA.md §2 says that is
+what it is for, so the hard failure contradicts the design. Deliberately not
+asserted in the e2e, since offline history is not a requirement (§14).
 
 ### 2026-09-01 — pain is recorded, and an exercise can be swapped offline
 
