@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { workoutKeys } from "@/lib/query/keys";
 import { listAllOps } from "@/lib/offline/queue";
-import { resolveActiveSession } from "@/lib/workouts/active-session";
+import {
+  resolveActiveSession,
+  unsyncedEndedSessionIds,
+} from "@/lib/workouts/active-session";
 import type { PendingOp } from "@/lib/offline/db";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -35,7 +38,7 @@ export type ActiveSessionResult = {
 
 export function useActiveSession(): ActiveSessionResult {
   const { engine, db } = useSyncEngine();
-  const { snapshot, isPending } = useWorkoutSnapshot();
+  const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot();
   const queryClient = useQueryClient();
 
   /**
@@ -60,14 +63,138 @@ export function useActiveSession(): ActiveSessionResult {
     queryKey: workoutKeys.pendingOps(),
     queryFn: () => (db ? listAllOps(db) : []),
     enabled: db !== null,
+    /**
+     * A read of this device's own IndexedDB, so connectivity must not gate it.
+     *
+     * react-query's default `networkMode: "online"` PAUSES a query while
+     * `navigator.onLine` is false, so an invalidation raised offline leaves it
+     * paused and it never refetches. For a network query that is right; for the
+     * offline queue it is exactly backwards, and it is why a set completed in
+     * airplane mode was written to disk and then not shown — the row stayed on
+     * "Complete", no sync indicator appeared, and only a reload (a fresh query,
+     * which does run) brought it back. Measured: never within 30s, against 63ms
+     * with this.
+     */
+    networkMode: "always",
   });
 
   const pendingOps = ops.data ?? [];
 
+  const resolved = resolveActiveSession(snapshot, pendingOps);
+
+  /**
+   * The last session that resolved, kept so the drain-to-refresh gap does not
+   * read as "no workout". See `sessionToShow` for what the gap is and costs.
+   *
+   * Guarded on the QUERY VALUES, not on the resolved session, and that is the
+   * load-bearing detail: `projectPendingOps` builds a fresh object every render,
+   * so comparing against it would store state on every pass and never converge.
+   * `snapshot` and `ops.data` come from react-query and keep their identity
+   * between refetches, so this updates exactly when the underlying data changed
+   * and what it stores is the freshest projection there was.
+   *
+   * Adjusted DURING render rather than in an effect, which is React's own
+   * prescription for state that follows its inputs and the pattern the set row's
+   * timer seed already uses here. An effect would commit one render showing "No
+   * workout in progress" before correcting itself — and that flash unmounting
+   * every set row is the whole problem being fixed.
+   */
+  const [held, setHeld] = useState<HeldSession>(() => ({
+    from: [snapshot, ops.data],
+    session: resolved,
+  }));
+
+  const inputsChanged = held.from[0] !== snapshot || held.from[1] !== ops.data;
+
+  if (inputsChanged) {
+    setHeld({
+      from: [snapshot, ops.data],
+      /**
+       * Forgotten outright once an end operation is queued for it, while that
+       * operation is still IN the queue. This is the one transition where
+       * holding on would be wrong rather than merely stale: the user has
+       * finished, and the refresh that follows the drain must not bring the
+       * workout back and invite a second end operation for it.
+       */
+      session:
+        resolved ??
+        (unsyncedEndedSessionIds(pendingOps).length > 0 ? null : held.session),
+    });
+  }
+
   return {
-    session: resolveActiveSession(snapshot, pendingOps),
+    session: sessionToShow({
+      resolved,
+      pendingOps,
+      isRefreshing,
+      held: held.session,
+    }),
     snapshot,
     ops: pendingOps,
     isPending: isPending || ops.isPending,
   };
+}
+
+/** The remembered session, beside the inputs that produced it. */
+type HeldSession = {
+  from: readonly [WorkoutSnapshotPayload | null, PendingOp[] | undefined];
+  session: ActiveSession | null;
+};
+
+type ActiveSession = NonNullable<WorkoutSnapshotPayload["activeSession"]>;
+
+/**
+ * Keeps the workout on screen across the gap between the drain and the refresh.
+ *
+ * The gap is real and lands on the primary path. `start_session` is written to
+ * the queue and the logger renders from it; the drain then delivers it and
+ * REMOVES it from the queue; and only afterwards does the snapshot refetch bring
+ * the server's copy of the session back. In between, the queue holds no start and
+ * the snapshot still predates the workout, so `resolveActiveSession` correctly
+ * answers "no session" about a workout the user is standing in the middle of.
+ *
+ * What that cost, before this existed: the logger replaced its whole tree with
+ * "No workout in progress", every set row unmounted, and each row remounted
+ * re-seeding its draft from the plan — so a load and reps already typed were
+ * discarded and the next Complete enqueued the plan's prefill instead. Both
+ * symptoms were invisible to the DOM suite, which never simulates the drain, and
+ * to the resolver's unit tests, which are right about every state they are given.
+ *
+ * The discriminator is `isRefreshing`: while the live snapshot is in flight the
+ * current answer is known to be stale, so a null is "not known yet" rather than
+ * "over". Once it lands, the server's session is present and this stops
+ * mattering.
+ *
+ * **A workout that genuinely ended is not resurrected.** Ending it enqueues a
+ * `finish_session` or `abandon_session`, and the resolver goes null while that
+ * operation is still IN the queue — one render at least, since the writer awaits
+ * the Dexie write and the engine's state refresh before the drain can take it.
+ * This sees the end operation there, forgets the session, and never holds it
+ * again. The residual risk is a drain fast enough to beat that render, which
+ * would leave a finished workout on screen for the length of one refetch and
+ * then resolve on its own when the server's answer arrives — display staleness
+ * that corrects itself, against data loss that does not.
+ */
+function sessionToShow(input: {
+  resolved: ActiveSession | null;
+  pendingOps: PendingOp[];
+  isRefreshing: boolean;
+  held: ActiveSession | null;
+}): ActiveSession | null {
+  const { resolved, pendingOps, isRefreshing, held } = input;
+
+  // The resolver has an answer; it is always the better one.
+  if (resolved !== null) return resolved;
+
+  if (held === null) return null;
+
+  // Ended on this device. Asserted here as well as in the effect above, because
+  // this render has to be right before any effect has run.
+  if (unsyncedEndedSessionIds(pendingOps).includes(held.id)) return null;
+
+  // Stale rather than empty: hold what was there until the answer lands.
+  if (isRefreshing) return held;
+
+  // The snapshot is settled and says there is no workout. Believe it.
+  return null;
 }
