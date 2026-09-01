@@ -1,0 +1,334 @@
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { Pool } from "pg";
+
+import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
+import { addVirtualAuthenticator } from "./support/virtual-authenticator";
+
+/**
+ * PRODUCT_SPEC.md §27 journeys 7, 8, 12, 13, 14 and 22 — a workout logged,
+ * resumed, finished with no network, delivered, and read back.
+ *
+ * One test, because Playwright hands every test a fresh browser context: the
+ * session, the IndexedDB queue and the service-worker cache all live in the
+ * context, and a journey that spans them cannot be split across tests without
+ * re-registering a user for each fragment.
+ *
+ * ---------------------------------------------------------------------------
+ * DEVICE ASSUMPTIONS THIS TEST ENCODES — READ BEFORE TRUSTING IT
+ * ---------------------------------------------------------------------------
+ * At the time of writing, NO offline behaviour in this app has ever run on real
+ * hardware. Every assertion below passed against headless Chromium, and the
+ * target is an installed PWA on iOS Safari. These are the specific places the
+ * two can differ, gathered here rather than scattered through the assertions so
+ * that the first real phone session can revise them cheaply:
+ *
+ * 1. **IndexedDB survives a "force-quit".** Closing the page and opening a new
+ *    one in the same context is the closest automation gets. It is NOT the same
+ *    as iOS terminating an app: Safari may evict IndexedDB for a site under
+ *    storage pressure, and the installed-PWA exemption plus
+ *    `navigator.storage.persist()` are what this relies on instead.
+ * 2. **The precached shell serves a cold navigation while offline.** Chromium's
+ *    service worker is active immediately on the second navigation. iOS has
+ *    historically been slower to hand a cold-started PWA to its worker, and a
+ *    navigation that loses that race falls through to the network and fails.
+ * 3. **The session cookie is still present after the force-quit.** iOS clears
+ *    non-persistent cookies on app termination in some configurations, which is
+ *    exactly why the logger falls back to the client-readable `cyclefit_user`
+ *    cookie rather than trusting `/api/auth/session`.
+ * 4. **`context.setOffline(true)` resembles airplane mode.** It fails requests
+ *    at the network layer and fires `online`/`offline`. A real radio going away
+ *    produces slow timeouts before it produces failures, and iOS Safari's
+ *    `navigator.onLine` is documented as unreliable — the engine folds both
+ *    signals into `reachable` for that reason.
+ *
+ * Expect the first device session to contradict at least one of these. That is
+ * a re-scope, not a regression in this file.
+ * ---------------------------------------------------------------------------
+ */
+
+test.describe.configure({ mode: "serial" });
+
+test.beforeAll(async () => {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await resetIdentity(pool);
+  } finally {
+    await pool.end();
+  }
+});
+
+async function register(page: Page, displayName: string): Promise<void> {
+  await page.goto("/register");
+  await page.getByTestId("display-name-input").fill(displayName);
+  await page.getByTestId("register-button").click();
+}
+
+/** Onboarding, filled with the minimum that lets a cycle be built. */
+async function onboard(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await page.getByTestId("goal-input").fill("Get stronger");
+  await page.getByTestId("experience-select").selectOption("intermediate");
+  await page.getByTestId("unit-system-select").selectOption("metric");
+  await page.getByTestId("effort-scale-select").selectOption("rir");
+  await page.getByTestId("pick-day-1").click();
+  await page.getByTestId("pick-day-3").click();
+  await page.getByTestId("max-minutes-input").fill("60");
+  await page.getByTestId("save-onboarding").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+}
+
+/**
+ * A cycle whose FIRST day is a real training day, so `/today` has a workout the
+ * moment it is activated. A cycle starts on the day it is activated, so day 0 is
+ * today.
+ */
+async function buildAndActivateCycle(page: Page): Promise<void> {
+  await page.goto("/plan/new");
+  await expect(page.getByTestId("cycle-form")).toBeVisible();
+
+  await page.getByTestId("cycle-goal-input").fill("Base building");
+  await page.getByTestId("day-name-0").fill("Full body A");
+
+  await page.getByTestId("add-exercise-0").click();
+  await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+
+  const match = page.getByRole("button", { name: /Bench Variation 00/ });
+  await expect(match).toBeVisible({ timeout: 10_000 });
+  await match.click();
+
+  await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
+  await page.getByTestId("sets-0-0").fill("3");
+  await page.getByTestId("rep-min-0-0").fill("5");
+  await page.getByTestId("rep-max-0-0").fill("8");
+
+  await page.getByTestId("save-cycle").click();
+  await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+
+  await page.getByTestId("activate-cycle").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+}
+
+/**
+ * One measurement input inside a set row.
+ *
+ * Anchored on the full testid, because a stepper puts `-up` and `-down` buttons
+ * either side of every number and all three share the field's prefix — an
+ * unanchored match resolves to three elements and Playwright refuses it.
+ */
+function field(row: Locator, name: "load" | "reps"): Locator {
+  return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
+}
+
+/**
+ * Waits until the row's boxes are denominated in the user's own unit.
+ *
+ * Not politeness — correctness. The logger falls back to imperial until the
+ * Dexie snapshot carrying the profile arrives, and `unit` is part of the key the
+ * row re-seeds its draft on, so anything typed before the real unit lands is
+ * discarded when it does. Typing into an `lb` box and asserting on `kg` is a
+ * race this test would lose intermittently.
+ */
+async function waitForUnits(row: Locator): Promise<void> {
+  await expect(row.getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
+/** The service worker, actually in control — assumption 2 above. */
+async function waitForServiceWorker(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    if (registration.active === null) throw new Error("no active service worker");
+  });
+}
+
+test.describe("logging a workout offline and reading it back", () => {
+  test("logs, resumes, finishes offline, drains and appears in history", async ({
+    page,
+    context,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      // --- a user with an active cycle -----------------------------------
+      await register(page, "Logger");
+      await onboard(page);
+      await buildAndActivateCycle(page);
+
+      // The worker has to be in control BEFORE the network is taken away, or
+      // the offline navigation later has nothing to serve it.
+      await waitForServiceWorker(page);
+
+      // --- journey 7: start today's workout ------------------------------
+      await expect(page.getByTestId("today-workout")).toBeVisible();
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      const rows = page.getByTestId(/^set-row-/);
+      await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+
+      // --- journey 8: log a strength set, online -------------------------
+      const firstRow = rows.first();
+      await waitForUnits(firstRow);
+      await field(firstRow, "load").fill("60");
+      await field(firstRow, "reps").fill("8");
+      await firstRow.getByTestId(/^complete-set-/).click();
+
+      /*
+       * The indicator exists only while the set has operations in the queue, so
+       * a clean drain REMOVES it rather than setting it to "Saved". Its absence
+       * is therefore the assertion for delivered — and a stronger one than any
+       * label, because the only thing the row can say comes from the queue.
+       */
+      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect(firstRow.getByTestId(/^complete-set-/)).toHaveText("Done");
+
+      // --- journey 12: resume a partial workout across a reload ----------
+      await page.reload();
+      await expect(page.getByTestId("workout-exercise-list")).toBeVisible({
+        timeout: 20_000,
+      });
+      /*
+       * The set is still completed, and it came back from server truth via the
+       * snapshot rather than from component state, which the reload destroyed.
+       * Asserted on the recorded load and the button's own state: the sync
+       * indicator is gone by now, because the operation drained.
+       */
+      const resumedRow = page.getByTestId(/^set-row-/).first();
+      await expect(field(resumedRow, "load")).toHaveValue("60");
+      await expect(resumedRow.getByTestId(/^complete-set-/)).toHaveText("Done");
+
+      // --- airplane mode --------------------------------------------------
+      await context.setOffline(true);
+
+      // --- journey 22a: log a set with no network ------------------------
+      const secondRow = page.getByTestId(/^set-row-/).nth(1);
+      await waitForUnits(secondRow);
+      await field(secondRow, "load").fill("62.5");
+      await field(secondRow, "reps").fill("6");
+      await secondRow.getByTestId(/^complete-set-/).click();
+
+      // Offline, never "Saved": the set exists on this device only, and saying
+      // otherwise is the claim PRODUCT_SPEC §14 forbids.
+      await expect(secondRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
+        timeout: 20_000,
+      });
+
+      // --- journey 22b: force-quit, then a cold start still offline ------
+      // A new page in the same context: the queue and the precached shell
+      // survive, every scrap of component state does not. See assumption 1.
+      await page.close();
+      const reopened = await context.newPage();
+      await reopened.goto("/workout");
+
+      // The shell came from the service-worker cache, and the workout came from
+      // Dexie — no request in this navigation could have succeeded.
+      await expect(reopened.getByTestId("workout-exercise-list")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(reopened.getByTestId(/^set-row-/).first()).toBeVisible();
+
+      // Both sets survived the force-quit: the one delivered before the network
+      // went away, and the one that never left the phone — the second of which
+      // can only have come from the queue, since no request here could succeed.
+      await expect(
+        field(reopened.getByTestId(/^set-row-/).first(), "load"),
+      ).toHaveValue("60");
+      const survivor = reopened.getByTestId(/^set-row-/).nth(1);
+      await expect(field(survivor, "load")).toHaveValue("62.5");
+      await expect(survivor.getByTestId(/^set-sync-/)).toHaveText("Offline");
+
+      // --- journey 22c: log a third set after the cold start -------------
+      const thirdRow = reopened.getByTestId(/^set-row-/).nth(2);
+      await waitForUnits(thirdRow);
+      await field(thirdRow, "load").fill("65");
+      await field(thirdRow, "reps").fill("5");
+      await thirdRow.getByTestId(/^complete-set-/).click();
+      await expect(thirdRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
+        timeout: 20_000,
+      });
+
+      // --- journey 13: finish the workout, still with no network ---------
+      await reopened.getByTestId("finish-set-count").scrollIntoViewIfNeeded();
+      await expect(reopened.getByTestId("finish-set-count")).toContainText(
+        "3 sets logged",
+      );
+
+      await reopened.getByTestId("finish-energy").selectOption("2");
+      await reopened.getByTestId("finish-notes").fill("No signal in the basement");
+      await reopened.getByTestId("finish-session").click();
+
+      // It lands on Today rather than on a session the server has never heard
+      // of, and Today agrees the workout is over.
+      await expect(reopened).toHaveURL(/\/today/, { timeout: 20_000 });
+      await expect(reopened.getByTestId("today-workout-active")).toHaveCount(0);
+
+      /*
+       * NOT asserted here: `/history` opened while offline.
+       *
+       * History is explicitly outside the offline scope (§14), so the journey
+       * has no requirement to open it without a network — and an earlier draft
+       * of this test asserted that the service worker's navigation fallback
+       * answered instead. It does not: `/workout` is served from the precache
+       * offline, but `/history` is the first route that is NOT precached, and
+       * navigating to it offline fails outright rather than rendering
+       * `/~offline`. That contradicts what PWA.md §2 says the fallback is for
+       * ("served for document requests the service worker cannot fulfil"), and
+       * it is a real gap — just not this slice's, and not a requirement any
+       * journey states. Recorded rather than asserted, so that this test does
+       * not pin behaviour nobody asked for and the gap does not get lost.
+       */
+
+      // --- back online: the queue drains --------------------------------
+      await context.setOffline(false);
+      await reopened.goto("/workout");
+      await expect(reopened.getByTestId("workout-none")).toBeVisible({
+        timeout: 30_000,
+      });
+      // Nothing parked: every operation was accepted, so the recovery surface
+      // must not be offering to discard anything.
+      await expect(reopened.getByTestId("failed-operations")).toHaveCount(0);
+
+      // --- journey 14: the workout reads back from the server -----------
+      await reopened.goto("/history");
+      await expect(reopened.getByTestId("history-list")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      // The drain finished, so nothing is left on the device to warn about.
+      await expect(reopened.getByTestId("history-unsynced")).toHaveCount(0);
+
+      const entry = reopened.getByTestId(/^history-session-/).first();
+      await expect(entry).toContainText("Full body A");
+      await expect(entry).toContainText("Finished");
+      // Three sets performed of three planned — and the count is of what was
+      // performed, which is the only reason it can be trusted.
+      await expect(entry).toContainText("3 sets");
+
+      // --- and the detail carries what was recorded ---------------------
+      await entry.click();
+      await expect(reopened).toHaveURL(/\/history\/[0-9a-f-]{36}/, {
+        timeout: 20_000,
+      });
+
+      await expect(reopened.getByTestId("detail-exercise-list")).toBeVisible();
+      await expect(reopened.getByTestId(/^detail-name-/).first()).toContainText(
+        "Bench Variation 00",
+      );
+      // The note and the energy answered at the finish, and the loads typed in
+      // the user's own metric units.
+      await expect(reopened.getByTestId("detail-notes")).toContainText(
+        "No signal in the basement",
+      );
+      await expect(reopened.getByTestId("detail-scales")).toContainText("Energy 2/5");
+      await expect(reopened.getByTestId("detail-exercise-list")).toContainText(
+        "62.5 kg",
+      );
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});
