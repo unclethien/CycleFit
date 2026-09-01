@@ -372,7 +372,9 @@ export function SetRow({
                 data-testid={`set-effort-${set.id}`}
                 disabled={busy}
                 value={draft.effort}
-                onChange={(event) => setDraft({ ...draft, effort: event.target.value })}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, effort: event.target.value }))
+                }
               >
                 <option value="">—</option>
                 {(effortScale === "rpe" ? RPE_OPTIONS : RIR_OPTIONS).map((option) => (
@@ -389,7 +391,23 @@ export function SetRow({
               testId={`set-${fieldTestId(field)}-${set.id}`}
               value={draft[field]}
               step={FIELD_STEPS[field](increment)}
-              onChange={(value) => setDraft({ ...draft, [field]: value })}
+              /*
+               * Updated from the CURRENT draft, never from the one this render
+               * closed over. A strength set records a load AND reps (§13), so
+               * two boxes are always filled in succession, and reading a
+               * captured snapshot means the second entry can revert the first.
+               *
+               * Defence in depth rather than the cure: the data loss actually
+               * observed here — a load typed, then reverted, then enqueued as
+               * null — was caused by the whole row unmounting mid-entry, and is
+               * fixed in `useActiveSession`. This form is what the work timer's
+               * own seed already uses, and it removes the second way the same
+               * value could be lost. jsdom cannot exercise either: RTL wraps
+               * events in `act`, committing a render between the two changes.
+               */
+              onChange={(value) =>
+                setDraft((current) => ({ ...current, [field]: value }))
+              }
               disabled={busy}
             />
           ),
