@@ -4,9 +4,9 @@
 #
 #   ./scripts/restore.sh <database.dump> [media.tar.gz]
 #
-# DESTRUCTIVE: pg_restore runs with --clean --if-exists, which drops existing
-# objects before recreating them. Safe against an empty database, destructive
-# against one holding unrelated data — hence the confirmation gate below.
+# DESTRUCTIVE: the application schemas are replaced before the archive is
+# restored. Safe against an empty database, destructive against one holding
+# unrelated data — hence the confirmation gate below.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +23,21 @@ fi
 if [[ ! -f "${dump_path}" ]]; then
   echo "ERROR: no such dump: ${dump_path}" >&2
   exit 1
+fi
+
+# Validate every caller-supplied file before the database is touched. A typo in
+# the optional media path must not be discovered after a successful DB restore,
+# leaving the instance half-restored and stopped.
+if [[ -n "${media_path}" ]]; then
+  if [[ ! -f "${media_path}" ]]; then
+    echo "ERROR: no such media archive: ${media_path}" >&2
+    exit 1
+  fi
+
+  if ! tar -tzf "${media_path}" > /dev/null; then
+    echo "ERROR: media archive is not a readable gzip-compressed tar file: ${media_path}" >&2
+    exit 1
+  fi
 fi
 
 if [[ -f .env ]]; then
@@ -51,8 +66,16 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 
+# A corrupt or wrong-format dump must fail before the schema reset below. Run
+# the check inside the pinned Postgres container so inspection uses the same
+# pg_restore major as the actual restore.
+if ! docker compose exec -T postgres pg_restore --list < "${dump_path}" > /dev/null; then
+  echo "ERROR: database dump is not readable by pg_restore: ${dump_path}" >&2
+  exit 1
+fi
+
 existing_tables="$(docker compose exec -T postgres psql -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc \
-  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';" </dev/null | tr -d '[:space:]')"
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('public', 'drizzle');" </dev/null | tr -d '[:space:]')"
 
 if [[ "${existing_tables}" != "0" ]]; then
   echo
@@ -80,33 +103,47 @@ if [[ "${existing_tables}" != "0" ]]; then
   fi
 fi
 
+# Leave a declined restore running normally, but drain every application writer
+# after confirmation and before the first destructive database statement.
+echo "Stopping application writers…"
+docker compose stop web
+
+# `pg_restore --clean` only drops objects named in the archive. When an older
+# dump is restored after a newer migration, newer tables/types are absent from
+# the archive and survive, then collide when db:migrate replays that migration.
+# Reset both application-owned schemas first so the archive is restored into an
+# exact empty target. The confirmation above remains the destructive gate.
+echo "Resetting application schemas…"
+docker compose exec -T postgres psql \
+  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -v ON_ERROR_STOP=1 \
+  -c 'DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;' \
+  < /dev/null
+
 echo "Restoring database from ${dump_path} …"
 docker compose exec -T postgres pg_restore \
-  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" --clean --if-exists \
+  -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" \
   < "${dump_path}"
 
-if [[ -n "${media_path}" ]]; then
-  if [[ ! -f "${media_path}" ]]; then
-    echo "ERROR: no such media archive: ${media_path}" >&2
-    exit 1
-  fi
+# The dump captures the schema as of its own moment. Apply every newer
+# migration while the long-running web service is still stopped, so no older
+# writer can observe an expand/contract rollout halfway through.
+echo "Applying any migrations newer than the dump…"
+docker compose run --rm web pnpm db:migrate
 
+if [[ -n "${media_path}" ]]; then
   echo "Restoring media from ${media_path} …"
   if [[ -n "${CYCLEFIT_MEDIA_PATH:-}" && -d "${CYCLEFIT_MEDIA_PATH}" ]]; then
     tar -C "${CYCLEFIT_MEDIA_PATH}" -xzf "${media_path}"
   else
-    docker compose up -d web
-    docker compose exec -T web tar -C /app/data/media -xzf - < "${media_path}"
+    # A one-off container mounts the same named media volume without starting
+    # the application writer before migrations are complete.
+    docker compose run --rm --no-deps web \
+      tar -C /app/data/media -xzf - < "${media_path}"
   fi
 fi
 
 echo "Starting the full stack…"
 docker compose up -d
-
-# The dump captures the schema as of its own moment; migrations authored since
-# then still need applying.
-echo "Applying any migrations newer than the dump…"
-docker compose run --rm web pnpm db:migrate
 
 echo
 echo "Restore complete. Verify before trusting it:"

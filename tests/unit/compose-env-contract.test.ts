@@ -83,4 +83,19 @@ describe("compose environment contract", () => {
 
     expect(undocumented).toEqual([]);
   });
+
+  it("does not give production image builds a reusable fallback revision", () => {
+    const compose = readFileSync("docker-compose.yml", "utf8");
+    const dockerfile = readFileSync("Dockerfile", "utf8");
+    const buildScript = readFileSync("scripts/build-image.sh", "utf8");
+
+    expect(compose).not.toMatch(/GIT_SHA:\s*\$\{GIT_SHA:-dev\}/);
+    expect(compose).toContain("GIT_SHA: ${CYCLEFIT_BUILD_REVISION:-}");
+    expect(dockerfile).toContain('test -n "$GIT_SHA"');
+    expect(dockerfile).toContain('test "$GIT_SHA" != "dev"');
+    expect(buildScript).toContain("git rev-parse --verify HEAD");
+    expect(buildScript).toContain(
+      'CYCLEFIT_BUILD_REVISION="${revision}" docker compose build',
+    );
+  });
 });

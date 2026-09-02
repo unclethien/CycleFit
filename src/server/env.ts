@@ -1,4 +1,5 @@
 import "server-only";
+import { isIP } from "node:net";
 import { z } from "zod";
 
 /**
@@ -124,6 +125,13 @@ const envSchema = z
     ).optional(),
     /** Optional: a self-hosted endpoint on a trusted network may need no key. */
     AI_EMBEDDING_API_KEY: z.string().trim().min(1).optional(),
+    /** Deadline applied independently to the primary and fallback endpoints. */
+    AI_EMBEDDING_TIMEOUT_MS: z.coerce
+      .number()
+      .int("AI_EMBEDDING_TIMEOUT_MS must be a whole number")
+      .min(100, "AI_EMBEDDING_TIMEOUT_MS must be at least 100")
+      .max(300_000, "AI_EMBEDDING_TIMEOUT_MS cannot exceed 300000")
+      .default(30_000),
 
     DEFAULT_TIMEZONE: nonEmpty("DEFAULT_TIMEZONE").default("America/Chicago"),
 
@@ -134,6 +142,56 @@ const envSchema = z
     GIT_SHA: z.string().trim().min(1).default("dev"),
   })
   .superRefine((env, ctx) => {
+    const appUrl = new URL(env.APP_URL);
+    const passkeyOrigin = new URL(env.PASSKEY_ORIGIN);
+
+    for (const [key, value, parsed] of [
+      ["APP_URL", env.APP_URL, appUrl],
+      ["PASSKEY_ORIGIN", env.PASSKEY_ORIGIN, passkeyOrigin],
+    ] as const) {
+      if (parsed.origin !== value) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `${key} must be an origin only (scheme, host, and optional port)`,
+        });
+      }
+
+      const isLocalDevelopment =
+        parsed.protocol === "http:" && parsed.hostname === "localhost";
+      if (parsed.protocol !== "https:" && !isLocalDevelopment) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `${key} must use HTTPS except on localhost`,
+        });
+      }
+    }
+
+    if (appUrl.origin !== passkeyOrigin.origin) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PASSKEY_ORIGIN"],
+        message: "PASSKEY_ORIGIN must match APP_URL",
+      });
+    }
+
+    if (isIP(env.PASSKEY_RP_ID) !== 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PASSKEY_RP_ID"],
+        message: "PASSKEY_RP_ID must be a domain name, not an IP address",
+      });
+    } else if (
+      passkeyOrigin.hostname.toLowerCase() !== env.PASSKEY_RP_ID.toLowerCase()
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PASSKEY_RP_ID"],
+        message: "PASSKEY_RP_ID must match the PASSKEY_ORIGIN hostname",
+      });
+    }
+
     if (env.ENABLE_EMBEDDINGS) {
       // Semantic search is the only feature behind this flag, and it cannot
       // work without somewhere to send text and a model name to ask for.

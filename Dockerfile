@@ -48,7 +48,7 @@ FROM base AS builder
 
 # The deploy's git SHA. Becomes the service worker's precache revision
 # (PWA.md §2) so each deploy invalidates the cached app shell atomically.
-ARG GIT_SHA=dev
+ARG GIT_SHA
 ENV GIT_SHA=${GIT_SHA}
 
 ENV NODE_ENV=production
@@ -56,6 +56,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+
+# The route-shell cache key has to identify this exact checkout. The supported
+# deploy entry point (`scripts/build-image.sh`) supplies it and refuses a dirty
+# tree; failing here keeps a direct `docker compose build` from silently
+# producing every release with the same revision.
+RUN test -n "$GIT_SHA" && test "$GIT_SHA" != "dev"
 
 # `next build` then `serwist build` — the service worker is built in Serwist's
 # configurator mode, as a step after Next, because @serwist/next's webpack
@@ -87,7 +93,7 @@ ENV HOSTNAME=0.0.0.0
 # (pnpm 11 reads this setting from pnpm-workspace.yaml, not .npmrc.)
 RUN printf 'verifyDepsBeforeRun: false\n' > /app/pnpm-workspace.yaml
 
-ARG GIT_SHA=dev
+ARG GIT_SHA
 ENV GIT_SHA=${GIT_SHA}
 
 # Dedicated unprivileged user. The UID is fixed and documented because
