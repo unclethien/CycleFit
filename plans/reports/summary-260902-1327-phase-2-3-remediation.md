@@ -113,7 +113,8 @@ Contradicted by experiment:
 
 ## Unresolved Questions
 
-1. Correct the fallback rationale in `docs/PWA.md`, the Phase 3 revision log,
-   the `sw.ts` comment, and the two `e2e/pwa.spec.ts` comments? (Not done in
-   this review; awaiting user decision.)
-2. Source of the "74 URLs" precache figure.
+1. Source of the "74 URLs" precache figure.
+
+The fallback rationale in `docs/PWA.md`, the Phase 3 revision log, the `sw.ts`
+comment, and the two `e2e/pwa.spec.ts` comments was corrected in commit
+`373cbe3`.
