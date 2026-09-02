@@ -97,28 +97,26 @@ try {
       id: schema.exercises.id,
       name: schema.exercises.name,
       description: schema.exercises.description,
-      muscles: sql<
-        string[]
-      >`coalesce(array_agg(distinct ${schema.muscles.name}) filter (where ${schema.muscles.name} is not null), '{}')`,
+      muscles: sql<string[]>`coalesce((
+        select array_agg(distinct ${schema.muscles.name} order by ${schema.muscles.name})
+        from exercise_muscles em
+        join muscles on muscles.id = em.muscle_id
+        where em.exercise_id = exercises.id
+      ), '{}')`,
       equipment: sql<string[]>`coalesce((
-        select array_agg(distinct q.name)
+        select array_agg(distinct q.name order by q.name)
         from exercise_equipment ee join equipment q on q.id = ee.equipment_id
-        where ee.exercise_id = ${schema.exercises.id}
+        where ee.exercise_id = exercises.id
       ), '{}')`,
       movementPatterns: sql<string[]>`coalesce((
-        select array_agg(distinct mp.name)
+        select array_agg(mp.name order by emp.rank, mp.name)
         from exercise_movement_patterns emp
         join movement_patterns mp on mp.id = emp.movement_pattern_id
-        where emp.exercise_id = ${schema.exercises.id}
+        where emp.exercise_id = exercises.id
       ), '{}')`,
       storedHash: schema.exerciseEmbeddings.contentHash,
     })
     .from(schema.exercises)
-    .leftJoin(
-      schema.exerciseMuscles,
-      eq(schema.exerciseMuscles.exerciseId, schema.exercises.id),
-    )
-    .leftJoin(schema.muscles, eq(schema.muscles.id, schema.exerciseMuscles.muscleId))
     .leftJoin(
       schema.exerciseEmbeddings,
       and(
@@ -126,13 +124,7 @@ try {
         eq(schema.exerciseEmbeddings.embeddingModel, config.model),
       ),
     )
-    .where(options.all ? undefined : eq(schema.exercises.active, true))
-    .groupBy(
-      schema.exercises.id,
-      schema.exercises.name,
-      schema.exercises.description,
-      schema.exerciseEmbeddings.contentHash,
-    );
+    .where(options.all ? undefined : eq(schema.exercises.active, true));
 
   type Pending = { id: string; text: string; hash: string };
 

@@ -207,6 +207,24 @@ export function columnLetter(offset: number): string {
  */
 export function diffHeaders(sheet: XLSX.WorkSheet): HeaderDiffEntry[] {
   const diff: HeaderDiffEntry[] = [];
+  const usedRange = XLSX.utils.decode_range(sheet["!ref"] ?? "A1:A1");
+  const expectedLastColumn = FIRST_COLUMN_INDEX + EXPECTED_HEADERS.length - 1;
+
+  if (usedRange.s.c !== FIRST_COLUMN_INDEX) {
+    diff.push({
+      column: "used range start",
+      expected: XLSX.utils.encode_col(FIRST_COLUMN_INDEX),
+      actual: XLSX.utils.encode_col(usedRange.s.c),
+    });
+  }
+
+  if (usedRange.e.c !== expectedLastColumn) {
+    diff.push({
+      column: "used range end",
+      expected: XLSX.utils.encode_col(expectedLastColumn),
+      actual: XLSX.utils.encode_col(usedRange.e.c),
+    });
+  }
 
   for (let offset = 0; offset < EXPECTED_HEADERS.length; offset += 1) {
     const actual = cellText(cellAt(sheet, HEADER_ROW, offset));
@@ -215,18 +233,6 @@ export function diffHeaders(sheet: XLSX.WorkSheet): HeaderDiffEntry[] {
     if (actual !== expected) {
       diff.push({ column: columnLetter(offset), expected, actual });
     }
-  }
-
-  // A 32nd populated column means the sheet grew — positional mapping past
-  // AF would start reading data this importer knows nothing about.
-  const extra = cellText(cellAt(sheet, HEADER_ROW, EXPECTED_HEADERS.length));
-
-  if (extra !== null) {
-    diff.push({
-      column: columnLetter(EXPECTED_HEADERS.length),
-      expected: null,
-      actual: extra,
-    });
   }
 
   return diff;

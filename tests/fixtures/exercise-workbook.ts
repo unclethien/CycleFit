@@ -315,6 +315,13 @@ function buildWorkbook(
 
   const sheet = XLSX.utils.aoa_to_sheet(aoa);
 
+  // The real workbook's used range begins at B. `aoa_to_sheet` includes the
+  // leading null placeholder as column A in `!ref`, even though it writes no A
+  // cell, so normalize the fixture to the source workbook's actual extent.
+  const usedRange = XLSX.utils.decode_range(sheet["!ref"] ?? "B1:AF1");
+  usedRange.s.c = XLSX.utils.decode_col("B");
+  sheet["!ref"] = XLSX.utils.encode_range(usedRange);
+
   // Hyperlinks are attached after the fact: aoa_to_sheet only carries values,
   // and the URL lives on the cell's relationship, not its text.
   rows.forEach((row, index) => {
@@ -359,6 +366,57 @@ export function buildBrokenHeaderWorkbook(): Buffer {
   return buildWorkbook(FIXTURE_ROWS, (headers) => {
     headers[COLUMN.grip] = "Grip Style";
   });
+}
+
+/** A workbook whose declared used range stops before the required AF column. */
+export function buildShortExtentWorkbook(): Buffer {
+  const workbook = XLSX.read(buildFixtureWorkbook(), { type: "buffer" });
+  const sheet = workbook.Sheets[SHEET_NAME];
+  if (!sheet) throw new Error("fixture is missing its exercise sheet");
+
+  delete sheet[`AF${String(HEADER_ROW)}`];
+  const range = XLSX.utils.decode_range(sheet["!ref"] ?? "B1:AF1");
+  range.e.c = XLSX.utils.decode_col("AE");
+  sheet["!ref"] = XLSX.utils.encode_range(range);
+
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
+/**
+ * A valid B:AF workbook carrying one used cell outside the supported extent.
+ * `AH` deliberately leaves `AG` blank so a one-cell lookahead cannot miss it.
+ */
+export function buildOutOfRangeExtentWorkbook(column: "AG" | "AH"): Buffer {
+  const workbook = XLSX.read(buildFixtureWorkbook(), { type: "buffer" });
+  const sheet = workbook.Sheets[SHEET_NAME];
+  if (!sheet) throw new Error("fixture is missing its exercise sheet");
+
+  const address = `${column}${String(HEADER_ROW + 1)}`;
+  sheet[address] = { t: "s", v: "Unsupported trailing data" };
+
+  const range = XLSX.utils.decode_range(sheet["!ref"] ?? "B1:AF1");
+  range.e.c = XLSX.utils.decode_col(column);
+  sheet["!ref"] = XLSX.utils.encode_range(range);
+
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
+/** A valid B:AF workbook carrying one unexpected used cell in column A. */
+export function buildLeadingOutOfRangeExtentWorkbook(): Buffer {
+  const workbook = XLSX.read(buildFixtureWorkbook(), { type: "buffer" });
+  const sheet = workbook.Sheets[SHEET_NAME];
+  if (!sheet) throw new Error("fixture is missing its exercise sheet");
+
+  sheet[`A${String(HEADER_ROW + 1)}`] = {
+    t: "s",
+    v: "Unsupported leading data",
+  };
+
+  const range = XLSX.utils.decode_range(sheet["!ref"] ?? "B1:AF1");
+  range.s.c = XLSX.utils.decode_col("A");
+  sheet["!ref"] = XLSX.utils.encode_range(range);
+
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
 /** What the revised workbook changes the first row's join data to. */

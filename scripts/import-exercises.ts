@@ -45,7 +45,8 @@ function parseArgs(argv: string[]): CliOptions {
   const filePath = positional[0];
 
   // No default path on purpose: the workbook is a provenance artifact, not a
-  // build input, and is never committed (docs/DATA_SOURCES.md).
+  // build input. Its tracking and redistribution constraint is documented in
+  // docs/DATA_SOURCES.md; production images exclude every .xlsx file.
   if (!filePath) {
     console.error(`A workbook path is required.\n${USAGE}`);
     process.exit(1);
