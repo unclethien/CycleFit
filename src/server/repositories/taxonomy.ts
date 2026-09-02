@@ -30,6 +30,14 @@ export type MuscleOption = {
 
 export type TaxonomyOption = { id: string; name: string; slug: string };
 
+/**
+ * Equipment also carries its curated bucket (`commercial-gym`, `home-basic`,
+ * `specialty`, `bodyweight`), null for a row imported since the last curation
+ * pass. Only the onboarding picker groups by it; the library filter bar reads
+ * equipment as a plain `TaxonomyOption`, which this narrows to without a cast.
+ */
+export type EquipmentOption = TaxonomyOption & { category: string | null };
+
 export type ExerciseTaxonomy = {
   muscles: MuscleOption[];
   equipment: TaxonomyOption[];
@@ -51,9 +59,14 @@ export async function listMuscles(): Promise<MuscleOption[]> {
     .orderBy(asc(muscles.name));
 }
 
-export async function listEquipment(): Promise<TaxonomyOption[]> {
+export async function listEquipment(): Promise<EquipmentOption[]> {
   return db
-    .select({ id: equipment.id, name: equipment.name, slug: equipment.slug })
+    .select({
+      id: equipment.id,
+      name: equipment.name,
+      slug: equipment.slug,
+      category: equipment.category,
+    })
     .from(equipment)
     .orderBy(asc(equipment.name));
 }

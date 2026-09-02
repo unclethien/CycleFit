@@ -28,8 +28,8 @@ vi.mock("next/navigation", () => ({
 
 const CATALOGS: OnboardingCatalogs = {
   equipment: [
-    { id: "e1", name: "Barbell", slug: "barbell" },
-    { id: "e2", name: "Dumbbell", slug: "dumbbell" },
+    { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },
+    { id: "e2", name: "Dumbbell", slug: "dumbbell", category: "commercial-gym" },
   ],
   movementPatterns: [{ id: "p1", name: "Vertical Push", slug: "vertical-push" }],
 };
@@ -148,7 +148,10 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("pick-equipment-barbell"));
+    // Chips are hidden until a preset reveals their bucket; the designed flow
+    // is preset first, then trim.
+    await user.click(screen.getByTestId("equipment-preset-commercial"));
+    await user.click(screen.getByTestId("pick-equipment-dumbbell"));
     await user.click(screen.getByTestId("save-onboarding"));
 
     await waitFor(() => expect(sent).toHaveLength(1));

@@ -73,7 +73,9 @@ last_suggested_at, notes, updated_at.
 **muscles** — id, name unique, slug unique, region text, parent_id FK nullable
 (taxonomy tree: e.g. Rectus Abdominis → Abdominals).
 
-**equipment** — id, name unique, slug unique, category text.
+**equipment** — id, name unique, slug unique, category text — curated by hand
+(migration `0010`): `commercial-gym`, `home-basic`, `specialty`,
+`bodyweight`; null for a row imported since the last curation pass.
 
 **movement_patterns** — id, name unique, slug unique.
 
