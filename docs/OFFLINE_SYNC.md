@@ -124,8 +124,10 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   commonest bucket, so the cap is what bounds it rather than the category.
   `laterality` and `substitutionFor` both carry a Zod `.default()`, which is what
   made adding them free under the field-versus-key rule below.
-- `key = 'preferences'` — `{unitSystem, effortScale, restTimerDefaultSeconds,
-wakeLockEnabled}` from `user_profiles`. The
+- `key = 'preferences'` — `{unitSystem, effortScale, bodyweightKg,
+restTimerDefaultSeconds, wakeLockEnabled}`. Profile-owned fields come from
+  `user_profiles`; `bodyweightKg` is the latest dated `bodyweight_entries`
+  measurement and defaults to null for older cached snapshots. The
   logger renders loads in the user's own unit and records RIR or RPE as they
   chose, and a cold start has to get both right; the only other client path to
   them is `/api/onboarding/status`, which §7 keeps out of the service-worker
@@ -147,8 +149,9 @@ Adding a FIELD to an existing key is free, but only if it carries a Zod
 `.default()`. The whole snapshot is parsed as one object, so a newly required
 field fails the parse for every snapshot cached by an earlier build — and a
 failed parse reads back as "no cached workout", which is what an offline cold
-start would then render. `restTimerDefaultSeconds` and `wakeLockEnabled` are
-defaulted for exactly this reason, and anything joining them should be too.
+start would then render. `bodyweightKg`, `restTimerDefaultSeconds`, and
+`wakeLockEnabled` are defaulted for exactly this reason, and anything joining
+them should be too.
 
 Snapshot is overwritten wholesale on refresh; it is never the source of truth
 and never merged with pending ops for display (UI reads pendingOps + snapshot
@@ -179,6 +182,12 @@ substitute, flag pain, checkin, start/abandon session):
 
 Network is asked to persist AFTER disk. A crash/close between steps 2 and 4
 loses nothing — drain resumes on next app open (§5).
+
+A unilateral logical set is two physical operations carrying reciprocal
+`siblingSetLogId` metadata. Both operations are validated before one Dexie
+transaction writes them, for add and remove alike. Either remaining operation
+projects the complete logical pair while queued; a storage failure commits
+neither side. Older operations without sibling metadata remain valid.
 
 ## 5. Sync engine triggers
 
@@ -213,7 +222,8 @@ for op in pending ops (oldest first, per session):
   on 401/403 (auth expired — NOT a permanent failure of the op):
     keep op.status = 'pending'
     STOP draining, set app state = reauth-required
-    UI prompts passkey re-login; drain resumes automatically after auth
+    UI prompts passkey re-login; ordinary triggers remain gated
+    resume only after the returned session is verified as the queue owner
   on other 4xx (permanent — validation/conflict/not-found):
     mark op.status = 'failed', store lastError
     STOP draining this session's queue (later ops may depend on this one's
@@ -283,6 +293,23 @@ merge would mostly reconstruct what the phone already knows while risking a
 snapshot half from before the write and half from after; §2 overwrites the
 snapshot wholesale anyway.
 
+The reauthentication gate is enforced by the engine, not only by the prompt.
+Online and visibility events cannot reopen delivery after a 401/403; only the
+provider's same-user passkey flow calls `markReauthenticated()`. A discoverable
+passkey may select a different account, so the provider verifies
+`GET /api/auth/session` against the database owner first. A mismatch stops the
+old engine and leaves that user's IndexedDB untouched. That client check is not
+the authorization boundary: every operation POST carries the immutable queue
+owner in `x-cyclefit-queue-owner`, and both the operations and snapshot endpoints
+reject the request unless it matches the authenticated user. This closes the
+cross-tab windows where another tab changes the shared session cookie after
+verification but before delivery or reconciliation.
+
+The in-memory TanStack Query keys for cached snapshots, live snapshots, and
+pending operations include that same owner id. Per-user IndexedDB names prevent
+disk crossover; owner-scoped query keys prevent a shared QueryClient from
+briefly serving the previous account's workout after an account switch.
+
 ## 7. Idempotent Route Handler contract
 
 Every mutation Route Handler (`POST /api/sessions/[id]/sets`, etc.):
@@ -350,8 +377,11 @@ Sync Failed  -- an op has status='failed' (4xx) — needs user attention/retry
 ```
 
 Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today screen shows
-an unsynced-count badge = `pendingOps.count()` across all sessions. Logger
-shows per-set/per-op status inline where the interaction happened.
+the shared status and an unsynced-count badge = `pendingOps.count()` across all
+sessions. Its failed state opens the same retry/discard recovery surface as the
+logger. Before the first IndexedDB read completes, Today reports "Checking sync"
+rather than guessing that an unread queue is empty. Logger shows per-set/per-op
+status inline where the interaction happened.
 
 ## 9. Queue survival
 

@@ -41,10 +41,13 @@ corresponding dataset to it, e.g.:
 
 ```bash
 chown -R 999:999 /mnt/<pool>/apps/cyclefit/postgres
-chown -R 1000:1000 /mnt/<pool>/apps/cyclefit/media /mnt/<pool>/apps/cyclefit/backups
+chown -R 1001:1001 /mnt/<pool>/apps/cyclefit/media
+chown -R "$(id -u):$(id -g)" /mnt/<pool>/apps/cyclefit/backups
 ```
 
-(Adjust the `web`-owned UID to whatever non-root UID the Dockerfile creates.)
+UID 1001 is the `cyclefit` user created by `Dockerfile`. The backup dataset is
+host-written by `scripts/backup.sh`, so it belongs to the account that runs that
+script rather than to either container.
 
 ## First deploy
 
@@ -60,7 +63,7 @@ openssl rand -base64 32   # -> POSTGRES_PASSWORD
 # Paste both into .env (CHANGE_ME placeholders), then edit the rest of the
 # env reference table below (APP_URL, PASSKEY_*, AI_*, CYCLEFIT_*_PATH).
 
-docker compose build
+./scripts/build-image.sh
 docker compose run --rm web pnpm db:migrate
 docker compose up -d
 
@@ -93,8 +96,9 @@ All values are placeholders. Never commit a real `.env`.
 | `ENABLE_AI`                                                                    | `false` routes AiGateway to the Fake implementation and hides AI UI (ARCHITECTURE.md Env & config).                                                                                                      | `true` / `false`                                       |
 | `ENABLE_EMBEDDINGS`                                                            | `false` hides semantic exercise search. Independent of `ENABLE_AI` — embeddings are a separate boundary (docs/DECISIONS/0007).                                                                           | `true` / `false`                                       |
 | `AI_EMBEDDING_BASE_URL`                                                        | OpenAI-compatible `/v1` embeddings endpoint. Required when `ENABLE_EMBEDDINGS=true`. Ollama exposes one; it need not be OmniRouter.                                                                      | `http://10.0.0.5:11434/v1`                             |
-| `AI_EMBEDDING_FALLBACK_BASE_URL`                                               | Optional second endpoint, tried only when the primary is unreachable.                                                                                                                                    | `https://ollama.example.com/v1`                        |
+| `AI_EMBEDDING_FALLBACK_BASE_URL`                                               | Optional second endpoint, tried after a primary transport, non-2xx, or timeout failure. Invalid response contracts fail immediately instead.                                                             | `https://ollama.example.com/v1`                        |
 | `AI_EMBEDDING_API_KEY`                                                         | Optional. A self-hosted endpoint on a trusted network may need no key.                                                                                                                                   | `CHANGE_ME`                                            |
+| `AI_EMBEDDING_TIMEOUT_MS`                                                      | Per-endpoint embedding deadline, applied independently to primary and fallback. Caller cancellation stops the whole sequence.                                                                            | `30000`                                                |
 | `DEFAULT_TIMEZONE`                                                             | Default user timezone (spec §7).                                                                                                                                                                         | `America/Chicago`                                      |
 | `TRUSTED_PROXY_HOPS`                                                           | How many reverse proxies in front of the app append to `X-Forwarded-For`. Decides which hop the rate limiter trusts, counted from the right. `0` ignores the header entirely. See "Reverse proxy" below. | `1`                                                    |
 | `MEDIA_STORAGE_PATH`                                                           | In-container path media is written to (fixed app-side path, not a host path).                                                                                                                            | `/app/data/media`                                      |
@@ -207,13 +211,113 @@ without AI (spec §1).
 
 ```bash
 git pull
-docker compose build
+./scripts/build-image.sh
+docker compose stop web
 docker compose run --rm web pnpm db:migrate
 docker compose up -d
 ```
 
 Back up before every migration against real data — see
 `docs/BACKUP_RESTORE.md`.
+Stop the existing web container before migrating so an older writer cannot run
+against newly contracted columns while an expand/contract migration is being
+applied. `docker compose up -d` then starts only the newly built compatible
+writer.
+
+### One-time user-source uniqueness rollout
+
+Migration `0009_preserve-single-user-source` must run only after every old
+select-then-insert custom-exercise writer is gone. Its replacement writer is
+compatible with the pre-index schema, so deploy that writer first. This
+sequence assumes migrations through `0008` are already applied; deploy the
+preceding release first if they are not.
+
+```bash
+git pull
+./scripts/build-image.sh
+docker compose up -d web
+# Verify every app instance now runs the new image, then stop all writers.
+docker compose stop web
+# Back up here: see docs/BACKUP_RESTORE.md.
+docker compose run --rm web pnpm db:migrate
+docker compose up -d
+```
+
+The maintenance migration locks `exercise_sources` and all three current owner
+tables, repoints `exercises`, `exercise_media`, and `external_references` to one
+survivor, and then creates the partial unique index. It aborts on conflicting
+external references instead of deleting provenance.
+
+Before rolling back to the old writer, remove only the index while the web
+container is stopped:
+
+```bash
+docker compose stop web
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/rollback-user-source-uniqueness.sql
+docker compose up -d
+```
+
+Before returning to the current writer, stop the old image and reconsolidate
+any duplicates created during the rollback window:
+
+```bash
+docker compose stop web
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/recontract-user-source-uniqueness.sql
+docker compose up -d
+```
+
+If an application rollback crosses the history-snapshot writer change, keep the
+captured data and relax only its constraints before starting the old image:
+
+```bash
+docker compose stop web
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/rollback-history-snapshot-constraints.sql
+docker compose up -d
+```
+
+Compatibility triggers keep old start/substitution writers canonical during
+this window. Never drop the snapshot columns or clear captured values. Before
+returning to the current application image, stop the old writer and re-contract
+the columns with a fresh null audit:
+
+```bash
+docker compose stop web
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/recontract-history-snapshot-constraints.sql
+docker compose up -d
+```
+
+### Regenerate exercise embeddings
+
+Regeneration is a maintenance window because mixed old/new vectors must not be
+served as one semantic corpus. The executable owner is
+`scripts/backfill-embeddings.ts`; use its full-refresh and dry-run modes rather
+than deleting rows manually.
+
+```bash
+./scripts/backup.sh
+docker compose stop web
+
+# Keep semantic search disabled in every one-off process and do a full refresh.
+docker compose run --rm -e ENABLE_EMBEDDINGS=false web \
+  pnpm backfill:embeddings --all
+
+# This must report every exercise current, zero needing work, and full coverage.
+docker compose run --rm -e ENABLE_EMBEDDINGS=false web \
+  pnpm backfill:embeddings --dry-run
+
+# Restore the intended ENABLE_EMBEDDINGS setting only after both commands pass,
+# then start the application writer.
+docker compose up -d web
+```
+
+The backfill rejects a provider model mismatch or a vector width incompatible
+with the schema before writing that batch. Keep `web` stopped and leave
+`ENABLE_EMBEDDINGS=false` if either command fails; the batch commits are
+resumable after the provider or configuration is repaired.
 
 ## Health checks and logs
 
@@ -276,6 +380,7 @@ manual `INSERT` must supply one — `gen_random_uuid()` works for a recovery row
 | `web` exits at boot: `Invalid environment configuration`                                                                             | A required variable is missing or empty in `.env`. This is deliberate fail-fast, not a crash.                                                               | Read the listed variable names (values are never echoed) and fix `.env`. Note that variables left blank are treated as unset.                                                                                                                                                         |
 | Passkey prompt fails with `<host> is an invalid domain`                                                                              | `PASSKEY_RP_ID` is an IP address. WebAuthn requires a registrable domain; a bare IP is rejected outright.                                                   | Use a real domain (or `localhost` for local testing) — never `192.168.x.x` or `127.0.0.1`.                                                                                                                                                                                            |
 | `next start` warns it "does not work with output: standalone"                                                                        | `next start` is not the production entrypoint for this build.                                                                                               | The image runs `node server.js` from the standalone output. Locally, use `pnpm start:standalone`.                                                                                                                                                                                     |
+| A direct image build stops because `GIT_SHA` is empty or `dev`                                                                       | The service-worker shell revision would not identify the checkout being deployed.                                                                           | Run `./scripts/build-image.sh`; it requires a clean tree and supplies the full current commit SHA.                                                                                                                                                                                    |
 | `web` unhealthy; logs show `password authentication failed for user "cyclefit"`; browser shows an opaque `Minified React error #441` | `web` is talking to the **wrong** Postgres. React 441 just means "a Server Component render threw" — the real error is always in `docker compose logs web`. | Both compose files now declare explicit project names (`cyclefit` / `cyclefit-dev`) so they can never collide. Confirm with `docker network inspect cyclefit_default` that only `cyclefit-postgres-1` and `cyclefit-web-1` are attached. Never remove those `name:` keys — see below. |
 
 > **Why the compose files declare `name:`.** Compose derives a project name from
@@ -298,7 +403,7 @@ Run after first deploy and after any compose/Dockerfile change:
 
 ```bash
 docker compose config          # validates compose file + env interpolation
-docker compose build           # image builds clean
+./scripts/build-image.sh       # clean-tree image with a deploy-specific SW revision
 docker compose up -d
 docker compose ps              # both services healthy
 docker compose logs --tail=100 web

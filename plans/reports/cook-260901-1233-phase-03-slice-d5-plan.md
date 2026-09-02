@@ -205,19 +205,17 @@ related bug and watching all 18 logger DOM tests stay green. A DOM test written
 for these would pass with and without the fix, so none was added; the e2e is the
 only honest guard and says so at both fix sites.
 
-### Open gap — CLOSED 2026-09-01, after the slice
+### Open gap — resolved as a false positive 2026-09-01, after the slice
 
-**Navigating to a non-precached route offline no longer fails.** Fixed by giving
-the fallback a handler to attach to; see the section below this one for the
-original write-up, which stands as the diagnosis.
+**The reported failure did not reproduce under a controlled navigation.** The
+missing PWA.md §6 test passed against the original worker: Serwist's final
+same-origin `defaultCache` route matches navigations and gives the fallback a
+handler. The diagnosis in the original write-up below is therefore superseded.
 
-`fallbacks` can only fire for a request some runtime route matched, and
-`defaultCache` never matches a navigation — its page rule tests
-`request.headers.get("Content-Type")`, a response header no navigation request
-carries. `sw.ts` now registers an explicit `NetworkOnly` route for same-origin
-navigations ahead of `defaultCache`. `NetworkOnly` keeps the precached shell as
-the only offline document source (PWA.md §2's own argument about stale JSON,
-applied to HTML).
+`sw.ts` now registers an explicit `NetworkOnly` route for same-origin
+navigations ahead of `defaultCache` as a policy hardening. It prevents arbitrary
+HTML from entering the generic runtime cache and keeps the precached shell as
+the only offline document source.
 
 A first attempt also excluded the precached paths from that route, derived from
 the manifest. Removed: making the exclusion ineffective left all ten PWA e2e

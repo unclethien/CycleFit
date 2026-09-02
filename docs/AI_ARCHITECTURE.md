@@ -175,6 +175,11 @@ later using real data, not guesses.
 - Per-call timeout, role-specific default (video/media analysis allowed
   longer than fast/embedding): configurable via env, sane built-in defaults so
   omission doesn't hang a request indefinitely.
+- Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
+  and fallback calls (default 30 seconds). A primary request failure (transport,
+  non-2xx response, or endpoint-local timeout) may try the optional fallback.
+  Caller cancellation is authoritative and stops fallback; a structurally
+  invalid provider response fails immediately rather than trying another endpoint.
 - Exactly one repair attempt on schema validation failure (above) — not a
   network retry.
 - Network/5xx/timeout from OmniRouter: bounded retry (small fixed count,

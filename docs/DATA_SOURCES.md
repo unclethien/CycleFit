@@ -130,4 +130,6 @@ record here — not just in code — before the first import:
 User-created exercises (`kind='user'`) and Inspiration-approved exercises
 (`kind='inspiration'`, post-MVP per docs/PRODUCT_SPEC.md §19) don't need a
 license entry here — they're first-party, licensed under whatever terms the
-CycleFit instance owner already has over their own data.
+CycleFit instance owner already has over their own data. All hand-created
+exercises share one global `kind='user'` source row; the creating account is
+recorded separately by `exercises.created_by`.
