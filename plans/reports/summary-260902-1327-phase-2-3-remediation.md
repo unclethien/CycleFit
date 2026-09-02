@@ -83,6 +83,10 @@ Confirmed:
   embedding, 0 duplicate content hashes, all rows written 2026-09-02.
 - All four pre-change backups exist at the stated sizes.
 - The 18-row finding-to-test matrix names files that exist in the tree.
+- Flake chase from the D5 handoff: ten consecutive full `pnpm test:e2e` runs on
+  the clean tree, each captured to its own log, all 30/30 with exit 0. Neither
+  the `library.spec.ts` failure nor the unnamed unit failure reproduced; both
+  remain attributed to mid-run file copies, now unreproducible.
 
 Not reproduced:
 
