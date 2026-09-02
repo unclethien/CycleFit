@@ -16,7 +16,13 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import { equipment, exercises, movementPatterns } from "./exercises.ts";
+import {
+  equipment,
+  exerciseLaterality,
+  exerciseModality,
+  exercises,
+  movementPatterns,
+} from "./exercises.ts";
 import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
 import { effortScale } from "./profile.ts";
 import { planDrafts } from "./ai.ts";
@@ -292,6 +298,12 @@ export const workoutSessions = pgTable(
     energy: integer("energy"),
     soreness: integer("soreness"),
     notes: text("notes"),
+    /** Performed-history label; null for ad-hoc and legacy transition rows. */
+    dayNameSnapshot: text("day_name_snapshot"),
+    /** Distinguishes an intentionally snapshotted null from a legacy null. */
+    dayNameSnapshotCaptured: boolean("day_name_snapshot_captured")
+      .notNull()
+      .default(false),
   },
   (table) => [
     /** Serves the history list, newest first. */
@@ -330,6 +342,12 @@ export const exerciseLogs = pgTable(
     substitutionReason: text("substitution_reason"),
     painFlag: boolean("pain_flag").notNull().default(false),
     notes: text("notes"),
+    exerciseNameSnapshot: text("exercise_name_snapshot").notNull(),
+    exerciseSlugSnapshot: text("exercise_slug_snapshot").notNull(),
+    exerciseModalitySnapshot: exerciseModality("exercise_modality_snapshot").notNull(),
+    exerciseLateralitySnapshot: exerciseLaterality(
+      "exercise_laterality_snapshot",
+    ).notNull(),
   },
   (table) => [
     index("exercise_logs_session_id_idx").on(table.sessionId),

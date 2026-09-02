@@ -15,8 +15,40 @@ export default async function globalSetup(): Promise<void> {
   const pool = new Pool({ connectionString: databaseUrl, max: 1 });
 
   try {
-    // Also proves migrations have been applied, not just that Postgres answers.
-    await pool.query("select 1 from users limit 1");
+    // Probe the final rollout contracts, not merely the oldest table. A test
+    // database at migration 0007 has the snapshot columns but is still missing
+    // the compatibility triggers and singleton-source arbiter.
+    const current = await pool.query<{ ready: boolean }>(`
+      select exists (
+        select 1
+        from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'exercise_logs'
+          and column_name = 'exercise_laterality_snapshot'
+          and is_nullable = 'NO'
+      )
+      and exists (
+        select 1
+        from pg_trigger
+        where tgrelid = 'public.exercise_logs'::regclass
+          and tgname = 'exercise_logs_capture_performed_metadata'
+          and not tgisinternal
+          and tgenabled <> 'D'
+      )
+      and exists (
+        select 1
+        from pg_trigger
+        where tgrelid = 'public.workout_sessions'::regclass
+          and tgname = 'workout_sessions_capture_day_name'
+          and not tgisinternal
+          and tgenabled <> 'D'
+      )
+      and to_regclass('public.exercise_sources_one_user_idx') is not null
+      as ready
+    `);
+    if (current.rows[0]?.ready !== true) {
+      throw new Error("the latest workout rollout migrations are not applied");
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
 
