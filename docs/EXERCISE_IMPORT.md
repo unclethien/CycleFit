@@ -111,6 +111,9 @@ read or any DB write happens** — print a unified diff of expected vs actual
 headers and exit non-zero. No `exercise_import_records` are written on a
 header hard-fail; one `import_runs` row is still written with
 `status = 'failed'` and the diff in `report` jsonb, for audit history.
+The worksheet used range must span exactly B:AF. Data in A, AG, or any later
+column fails preflight even when intervening cells are blank, so an upstream
+column addition cannot bypass a one-cell lookahead.
 
 ## Column → table mapping
 

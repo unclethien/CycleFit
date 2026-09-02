@@ -110,7 +110,9 @@ relationship enum(`variation`,`progression`,`regression`,`equipment_swap`),
 unique(base_exercise_id, variant_exercise_id).
 
 **exercise_sources** — id, name, url, version, license, attribution, kind
-enum(`dataset`,`inspiration`,`user`,`importer`), created_at.
+enum(`dataset`,`inspiration`,`user`,`importer`), created_at. A partial unique
+index permits at most one global `kind='user'` provenance row; individual
+authors remain on `exercises.created_by`.
 
 **exercise_media** — id, exercise_id FK, kind enum(`thumbnail`,`image`,`gif`,
 `video`,`external_demo_url`), storage_path text nullable (local media),
@@ -188,12 +190,22 @@ fields (DB stays wide-nullable).
 **workout_sessions** — id (client UUIDv7), user_id FK, cycle_id FK nullable,
 workout_day_id FK nullable (null = ad-hoc workout), status enum(`active`,
 `completed`,`abandoned`), started_at, completed_at, timezone text (snapshot),
-energy int (1-5) nullable, soreness int (1-5) nullable, notes text.
+energy int (1-5) nullable, soreness int (1-5) nullable, notes text,
+day_name_snapshot text nullable (null for ad-hoc workouts; completed history
+does not follow later plan-label edits), day_name_snapshot_captured bool (so a
+captured null is distinct from a legacy row that needs read fallback).
 Index (user_id, started_at desc). Partial unique: one `active` session per user.
 
 **exercise_logs** — id (client UUIDv7), session_id FK, planned_exercise_id FK
 nullable, exercise_id FK (performed), position int, substituted bool,
 substitution_reason text, pain_flag bool default false, notes text.
+Immutable performed metadata: exercise_name_snapshot text,
+exercise_slug_snapshot text, exercise_modality_snapshot exercise_modality,
+exercise_laterality_snapshot exercise_laterality. These are populated from the
+canonical owner-scoped exercise row at start and substitution; history keeps a
+read fallback to current metadata during rollback compatibility.
+Database triggers populate these fields for an older start/substitution writer
+during the rollback window; catalog edits alone never fire them.
 Index (session_id). Previous-performance index (exercise_id, session_id).
 
 **set_logs** — id (client UUIDv7), exercise_log_id FK, set_number int,
@@ -324,7 +336,9 @@ user_agent text, created_at, last_used_at.
   `set_logs JOIN exercise_logs JOIN workout_sessions` with index
   workout_sessions(user_id, started_at desc) + exercise_logs(exercise_id).
 - One active cycle / one active session per user: partial unique indexes above.
-- Semantic search: exercise_embeddings HNSW cosine, WHERE embedding_model = $1.
+- Semantic search: exact cosine scan over exercise_embeddings, WHERE
+  embedding_model = $1. The configured 4,096-dimension vectors exceed
+  pgvector's ANN index limits; the measured corpus does not need one.
 - Library filtering: exercises(modality), exercises(active), join-table FKs.
 
 ## Migration policy

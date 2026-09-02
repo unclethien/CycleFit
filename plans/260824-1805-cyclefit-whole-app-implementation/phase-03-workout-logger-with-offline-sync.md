@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Workout Logger with Offline Sync (M2)"
-status: pending
+status: in-progress
 priority: P1
 effort: "4.5w"
 dependencies: [2]
@@ -186,13 +186,13 @@ is authoritative once synced. Mutation contract:
 
 - [x] Airplane-mode full workout: log sets, finish; reconnect → all data on server, 0 duplicates (D5 e2e). **Timers are not asserted in that journey** and the ledger audit is covered by the integration suite rather than by the journey itself.
 - [x] **Cold start offline**: force-quit → airplane mode → open → the workout renders from the precached shell plus Dexie, and a set can be logged (D5 e2e journey 22). Previous-performance prefill is NOT asserted there. Chromium only — no device has run this (risk 1).
-- [ ] Expired session mid-queue: ops stay pending, reauth prompt shown, drain resumes after re-login
+- [x] Expired session mid-queue: ops stay pending, reauth prompt shown, drain resumes after re-login (DOM and integration regressions; cross-user recovery is refused)
 - [x] Refresh + force-close mid-workout → resume with pending ops intact (D5 e2e journeys 12 and 22)
 - [ ] Previous performance prefills correctly from prior session
 - [x] All modality set-row UIs functional (all seven variants D4.1; unilateral splits into a left/right pair; timed, isometric, distance and cardio can be timed rather than estimated D4.2)
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
 - [x] Superset rest fires after last group exercise (timer semantics D3; the grouping, A1/A2 labels, rounds and next-partner cue landed D4.2)
-- [ ] Sync badge states correct through offline→online transition — the PER-SET indicator is asserted through that transition (D5 e2e); the Today unsynced-count badge from §14 does not exist yet.
+- [x] Sync badge states correct through offline→online transition — per-set state and the Today aggregate count/status cover pending, sending, offline, failed, and saved states.
 - [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
 - [ ] `pnpm verify` + e2e green
@@ -264,16 +264,13 @@ watching all 18 logger DOM tests stay green. No DOM test was added for either �
 would pass with and without the fix — and both fix sites say the e2e is the only
 guard.
 
-**That gap was then closed** (same day, after the slice). `fallbacks` can only
-fire for a request some runtime route matched, and `defaultCache` never matches a
-navigation: its page rule tests `request.headers.get("Content-Type")`, a response
-header no navigation request carries. `sw.ts` now registers an explicit
-`NetworkOnly` route for same-origin navigations ahead of `defaultCache`, which
-keeps the precached shell as the only offline document source while giving the
-fallback something to attach to. PWA.md §2 records the caveat, because the config
-alone reads as though it were sufficient. Both halves — the fallback firing, and
-the precached shells still serving from cache — are asserted in `e2e/pwa.spec.ts`,
-the test PWA.md §6 had specified all along and nobody had written.
+**The reported gap did not reproduce** (same day, after the slice). Serwist's
+final same-origin `defaultCache` route does match navigations, and the missing
+PWA.md §6 test passed against the original worker. The worker now registers an
+explicit `NetworkOnly` route for same-origin navigations ahead of `defaultCache`
+as a policy hardening: it prevents arbitrary HTML from entering the generic
+runtime cache while preserving the existing `/~offline` fallback. Both the
+fallback and the precached shells are asserted in `e2e/pwa.spec.ts`.
 
 Fixing it also exposed that **the D5 journey itself was flaky, about one run in
 five.** It waited for the logger to report no workout before reading history, but

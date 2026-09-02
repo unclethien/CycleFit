@@ -11,6 +11,11 @@
 > - `restore.sh` is confirmation-gated against a non-empty database. For
 >   scripted disaster recovery and restore drills, set `CYCLEFIT_RESTORE_YES=1`
 >   to skip the prompt.
+> - `restore.sh` validates both supplied archives before mutation and resets the
+>   application schemas before loading the dump, applies newer migrations while
+>   application writers remain stopped, then restores media and starts the
+>   stack. Objects introduced after an older backup cannot survive and collide
+>   with migration replay.
 >
 > Note: `docker compose exec -T` consumes stdin even when the command needs
 > none. Any script that mixes it with an interactive `read` must redirect those
@@ -59,14 +64,14 @@ rsync -a --delete "${CYCLEFIT_MEDIA_PATH}/" /mnt/<pool>/backups/cyclefit-media/
 
 ## scripts/backup.sh / scripts/restore.sh (M0 deliverable)
 
-Planned wrappers around the commands above so operators don't hand-type flags:
+Implemented wrappers around the commands above so operators don't hand-type flags:
 
 - `scripts/backup.sh` — runs the `pg_dump` and media `tar` commands, names
-  output with a timestamp, writes into `CYCLEFIT_BACKUP_PATH`, and should exit
+  output with a timestamp, writes into `CYCLEFIT_BACKUP_PATH`, and exits
   non-zero on any step failure (fail loud, don't leave a silent partial backup).
 - `scripts/restore.sh` — takes a dump path (and optionally a media archive
-  path) and drives the `pg_restore` / extract steps below against a target
-  Postgres, with a confirmation gate before touching a non-empty database.
+  path), validates both, and restores them against a target Postgres. It has a
+  confirmation gate before replacing a non-empty application schema.
 
 Run `scripts/backup.sh` before **every** migration against real data — a
 failed or bad migration is much cheaper to recover from with a same-day dump
@@ -77,20 +82,17 @@ than from a nightly cron backup.
 ### Fresh volume (disaster recovery / new host)
 
 ```bash
-docker compose up -d postgres
-docker compose exec -T postgres pg_restore \
-  -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists \
-  < /path/to/cyclefit-<timestamp>.dump
-
-tar -C "${CYCLEFIT_MEDIA_PATH}" -xzf /path/to/media-<timestamp>.tar.gz
-
-docker compose up -d
-docker compose run --rm web pnpm db:migrate   # apply any migrations newer than the dump
+./scripts/restore.sh \
+  /path/to/cyclefit-<timestamp>.dump \
+  /path/to/media-<timestamp>.tar.gz
 ```
 
-`--clean --if-exists` drops existing objects before recreating them — safe
-against an empty/fresh Postgres, destructive against one with unrelated data.
-Confirm you're pointed at the right target before running it.
+The script replaces the `public` and `drizzle` schemas before restoring, then
+applies migrations newer than the dump before starting any application writer.
+This is intentionally destructive and is what makes an older backup exact:
+`pg_restore --clean` alone only removes objects named in that archive, allowing
+objects from newer or failed migrations to survive. Confirm the target database
+name at the prompt.
 
 ### Restore drill (do this periodically, not just when something breaks)
 

@@ -7,9 +7,10 @@ own data, and uses AI only to choose among moves the engine already approved.
 Product authority: [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md).
 Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-> **Status: Phase 1 (M0 foundation) complete.** The app deploys, installs as a
-> PWA, and authenticates with passkeys. There is no workout logging yet —
-> that is Phase 2 onward. See
+> **Status:** Phases 1 and 2 are complete. Phase 3 now logs, resumes, finishes,
+> and reads workouts back, including the automated offline cold-start journey;
+> AI first-cycle generation, the UI finish pass, and real-device/TrueNAS
+> dogfooding remain. See
 > [`plans/260824-1805-cyclefit-whole-app-implementation/plan.md`](plans/260824-1805-cyclefit-whole-app-implementation/plan.md).
 
 ## Stack
@@ -95,10 +96,15 @@ Docker Compose, targeted at TrueNAS SCALE. Full runbook:
 
 ```bash
 cp .env.example .env    # then fill in every CHANGE_ME
-docker compose build
+./scripts/build-image.sh
 docker compose run --rm web pnpm db:migrate    # migrations never run on boot
 docker compose up -d
 ```
+
+That sequence is for a first deployment. Updates must follow the staged update
+workflow in the full runbook—especially the one-time writer-first rollout for
+the user-source uniqueness migration. Do not run pending production migrations
+under an older application writer.
 
 Passkeys need a stable HTTPS origin, so put a reverse proxy (Caddy, Nginx Proxy
 Manager, a Cloudflare Tunnel) in front and set `APP_URL`, `PASSKEY_ORIGIN`, and
@@ -125,7 +131,7 @@ src/
 drizzle/          generated SQL migrations
 docs/             authority documents
 e2e/  tests/      Playwright journeys; unit, component (jsdom) + integration tests
-scripts/          migrate, seed, backup, restore, icons
+scripts/          image build, migrate, seed, backup, restore, icons
 ```
 
 Rules that matter: domain logic never lives in components; route handlers stay
@@ -145,6 +151,8 @@ ships in Phase 5.
 
 ## Licensing note
 
-The Exercise Knowledge Base is imported from a personal-use-licensed Excel
-workbook that is **never committed** (`*.xlsx` is gitignored). Copy it to the
-host manually — see [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+The Exercise Knowledge Base comes from a personal-use-licensed Excel workbook.
+The current workbook predates the ignore rule and remains tracked in this
+private repository; do not make the repository public or redistribute derived
+catalog data without resolving that license. See
+[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).

@@ -42,10 +42,11 @@ granular cache-busting, but the practical floor is: **never ship a SW without
 an explicit revision/version string tied to the deploy**, or stale
 service-worker-cached shells can persist across deploys (classic
 Workbox-family footgun; Serwist shares that lineage [research]). CycleFit
-injects the deploy's git SHA (already needed for Docker image tagging per
-ARCHITECTURE.md deployment) into the SW build as the precache revision so
-every deploy invalidates the app-shell cache atomically. Do not depend on
-per-asset content hashing alone for the top-level shell entry.
+injects the deploy's git SHA into the SW build as the precache revision so every
+deploy invalidates the app-shell cache atomically. Production images are built
+through `scripts/build-image.sh`, which requires a clean tree and supplies the
+full current SHA; the Dockerfile rejects an empty or reusable `dev` revision.
+Do not depend on per-asset content hashing alone for the top-level shell entry.
 
 ### Offline fallback route
 
@@ -55,22 +56,17 @@ matcher({request}) { return request.destination === 'document' } }] }`
 [research, Serwist docs]. This is the standard app-shell/offline-page
 pattern; it is a static page, not a functional replacement for the logger.
 
-**That option is necessary but not sufficient, and the gap is not obvious.**
-`fallbacks` attaches to a runtime-caching route's handler, so it can only fire
-for a request some route actually matched — and `defaultCache` never matches a
-navigation. Its page rule tests `request.headers.get("Content-Type")`, which is
-a RESPONSE header that no navigation request carries. With only `fallbacks`
-configured, every route except the precached shells therefore failed offline
-with `ERR_FAILED` and the fallback document never rendered. `sw.ts` registers an
-explicit `NetworkOnly` route for same-origin navigations, ordered ahead of
-`defaultCache`, to give the fallback a handler to attach to. `NetworkOnly`
-rather than a caching strategy so the precached shell stays the only offline
+Serwist's final same-origin `defaultCache` route also matches document
+navigations, so the configured fallback is reachable. CycleFit nevertheless
+registers an explicit `NetworkOnly` route for same-origin navigations ahead of
+`defaultCache`: this prevents successful arbitrary HTML responses from entering
+the generic runtime cache and keeps the precached shell as the only offline
 document source (see "What is NOT cached").
 
 The precached shells are not excluded from that route and do not need to be: the
 precache route is matched before any `runtimeCaching` route, so `/today` and
-`/workout` are still served from the cache offline. Both halves are asserted in
-`e2e/pwa.spec.ts`.
+`/workout` are still served from the cache offline. Both behaviors are asserted
+in `e2e/pwa.spec.ts`.
 
 ### Offline cold-start of critical routes (MVP-critical)
 
