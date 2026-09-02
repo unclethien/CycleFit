@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
@@ -10,6 +10,7 @@ import {
   real,
   text,
   unique,
+  uniqueIndex,
   uuid,
   vector,
 } from "drizzle-orm/pg-core";
@@ -106,16 +107,24 @@ export const exerciseMediaKind = pgEnum("exercise_media_kind", [
  * Provenance registry (docs/DATA_SOURCES.md). One row per dataset, importer, or
  * origin; `kind='user'` covers exercises someone types in themselves.
  */
-export const exerciseSources = pgTable("exercise_sources", {
-  id: primaryKeyId(),
-  name: text("name").notNull(),
-  url: text("url"),
-  version: text("version"),
-  license: text("license"),
-  attribution: text("attribution"),
-  kind: exerciseSourceKind("kind").notNull(),
-  createdAt: createdAt(),
-});
+export const exerciseSources = pgTable(
+  "exercise_sources",
+  {
+    id: primaryKeyId(),
+    name: text("name").notNull(),
+    url: text("url"),
+    version: text("version"),
+    license: text("license"),
+    attribution: text("attribution"),
+    kind: exerciseSourceKind("kind").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("exercise_sources_one_user_idx")
+      .on(table.kind)
+      .where(sql`kind = 'user'`),
+  ],
+);
 
 /**
  * Taxonomy tree: `parent_id` links a specific muscle to its broad region (the

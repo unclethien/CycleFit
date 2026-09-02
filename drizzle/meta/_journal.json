@@ -43,6 +43,34 @@
       "when": 1787696143062,
       "tag": "0005_profile_onboarded_at",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1788360974417,
+      "tag": "0006_preserve-history-snapshots-nullable",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1788361004812,
+      "tag": "0007_require-history-exercise-snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788362789364,
+      "tag": "0008_preserve-null-day-and-legacy-writers",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788364774093,
+      "tag": "0009_preserve-single-user-source",
+      "breakpoints": true
     }
   ]
 }

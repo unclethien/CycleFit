@@ -54,6 +54,19 @@ let catalog: SeededCatalog;
 let userId: string;
 let otherUserId: string;
 
+function exerciseHistorySnapshots(exerciseId: string) {
+  const index = catalog.idByIndex.indexOf(exerciseId);
+  const spec = catalog.specByIndex[index];
+  if (!spec) throw new Error("fixture produced an unknown exercise");
+
+  return {
+    exerciseNameSnapshot: spec.name,
+    exerciseSlugSnapshot: spec.slug,
+    exerciseModalitySnapshot: spec.modality,
+    exerciseLateralitySnapshot: spec.laterality,
+  } as const;
+}
+
 beforeEach(async () => {
   await resetWorkouts();
   await resetCatalog();
@@ -205,6 +218,39 @@ describe("plan structure", () => {
 });
 
 describe("log integrity", () => {
+  it("captures canonical metadata for legacy insert and substitution writers", async () => {
+    const sessionId = await insertSession({ userId, status: "active" });
+    const firstId = catalog.idByIndex[0]!;
+    const secondId = catalog.idByIndex[1]!;
+    const first = catalog.specByIndex[0]!;
+    const second = catalog.specByIndex[1]!;
+    const logId = uuidv7();
+
+    await db.execute(sql`
+      insert into exercise_logs (id, session_id, exercise_id, position)
+      values (${logId}::uuid, ${sessionId}::uuid, ${firstId}::uuid, 0)
+    `);
+
+    let [row] = await db.select().from(exerciseLogs).where(eq(exerciseLogs.id, logId));
+    expect(row).toMatchObject({
+      exerciseNameSnapshot: first.name,
+      exerciseSlugSnapshot: first.slug,
+      exerciseModalitySnapshot: first.modality,
+      exerciseLateralitySnapshot: first.laterality,
+    });
+
+    await db.execute(sql`
+      update exercise_logs set exercise_id = ${secondId}::uuid where id = ${logId}::uuid
+    `);
+    [row] = await db.select().from(exerciseLogs).where(eq(exerciseLogs.id, logId));
+    expect(row).toMatchObject({
+      exerciseNameSnapshot: second.name,
+      exerciseSlugSnapshot: second.slug,
+      exerciseModalitySnapshot: second.modality,
+      exerciseLateralitySnapshot: second.laterality,
+    });
+  });
+
   it("refuses to delete an exercise that a log references", async () => {
     const plan = await seedPlan({ userId, catalog });
     const sessionId = await insertSession({ userId, status: "completed" });
@@ -216,6 +262,7 @@ describe("log integrity", () => {
       plannedExerciseId: planned.id,
       exerciseId: planned.exerciseId,
       position: 0,
+      ...exerciseHistorySnapshots(planned.exerciseId),
     });
 
     // History is not erasable by deleting the catalog row underneath it.
@@ -236,6 +283,7 @@ describe("log integrity", () => {
       sessionId,
       exerciseId: planned.exerciseId,
       position: 0,
+      ...exerciseHistorySnapshots(planned.exerciseId),
     });
     await db.insert(setLogs).values({ exerciseLogId, setNumber: 1 });
 
@@ -268,6 +316,7 @@ describe("log integrity", () => {
       plannedExerciseId: planned.id,
       exerciseId: planned.exerciseId,
       position: 0,
+      ...exerciseHistorySnapshots(planned.exerciseId),
     });
 
     // Editing a cycle must not delete the record of work already performed
