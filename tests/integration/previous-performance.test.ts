@@ -81,7 +81,16 @@ async function logDay(input: {
   if (started.status === "rejected") throw new Error(started.message);
 
   for (const log of operation.payload.exerciseLogs) {
+    const planned = plan.planned.find((row) => row.exerciseId === log.exerciseId);
+    if (!planned) throw new Error("fixture produced an unknown exercise log");
+
     for (const set of log.setLogs) {
+      const measurements =
+        planned.modality === "strength"
+          ? { reps: input.reps, loadKg: input.loadKg }
+          : planned.modality === "bodyweight"
+            ? { reps: input.reps }
+            : { durationSeconds: input.reps };
       const completed = await applyWorkoutOperation({
         userId,
         operation: {
@@ -90,8 +99,7 @@ async function logDay(input: {
           entityId: set.id,
           payload: {
             completedAt: input.startedAt,
-            reps: input.reps,
-            loadKg: input.loadKg,
+            ...measurements,
           },
         },
       });

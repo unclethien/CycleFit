@@ -7,7 +7,10 @@ import {
   bodyweightEntries,
   dailyCheckins,
   exerciseLogs,
+  exercises,
+  plannedExercises,
   setLogs,
+  trainingCycles,
   users,
   workoutSessions,
 } from "@/server/db/schema";
@@ -99,6 +102,76 @@ async function startToday(): Promise<ReturnType<typeof buildStartSession>> {
   return operation;
 }
 
+const SESSION_MUTATIONS = [
+  "complete_set",
+  "edit_set",
+  "add_set",
+  "remove_set",
+  "substitute_exercise",
+  "finish_session",
+  "abandon_session",
+  "flag_pain",
+] as const;
+
+function mutationForTerminalSession(
+  kind: (typeof SESSION_MUTATIONS)[number],
+  started: ReturnType<typeof buildStartSession>,
+): WorkoutOperation {
+  const log = started.payload.exerciseLogs[0];
+  const set = log?.setLogs[0];
+  if (!log || !set) throw new Error("fixture produced no session tree");
+
+  const operationId = uuidv7();
+  switch (kind) {
+    case "complete_set":
+      return {
+        operationId,
+        kind,
+        entityId: set.id,
+        payload: { completedAt: "2026-08-25T18:10:00Z", reps: 8 },
+      };
+    case "edit_set":
+      return { operationId, kind, entityId: set.id, payload: { reps: 9 } };
+    case "add_set":
+      return {
+        operationId,
+        kind,
+        entityId: uuidv7(),
+        payload: { exerciseLogId: log.id, setNumber: 9 },
+      };
+    case "remove_set":
+      return { operationId, kind, entityId: set.id, payload: {} };
+    case "substitute_exercise":
+      return {
+        operationId,
+        kind,
+        entityId: log.id,
+        payload: { exerciseId: log.exerciseId },
+      };
+    case "finish_session":
+      return {
+        operationId,
+        kind,
+        entityId: started.entityId,
+        payload: { completedAt: "2026-08-25T18:10:00Z" },
+      };
+    case "abandon_session":
+      return {
+        operationId,
+        kind,
+        entityId: started.entityId,
+        payload: { completedAt: "2026-08-25T18:10:00Z" },
+      };
+    case "flag_pain":
+      return {
+        operationId,
+        kind,
+        entityId: log.id,
+        payload: { painFlag: true },
+      };
+  }
+}
+
 describe("start_session", () => {
   it("materializes the tree with the ids the client minted", async () => {
     const operation = await startToday();
@@ -142,7 +215,12 @@ describe("start_session", () => {
       .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
       .where(eq(exerciseLogs.sessionId, operation.entityId));
 
-    expect(sets).toHaveLength(operation.payload.exerciseLogs.length * 3);
+    expect(sets).toHaveLength(
+      operation.payload.exerciseLogs.reduce(
+        (count, log) => count + log.setLogs.length,
+        0,
+      ),
+    );
     expect(sets.every((row) => row.completed === false)).toBe(true);
   });
 
@@ -267,9 +345,409 @@ describe("start_session", () => {
     if (outcome.status !== "rejected") return;
     expect(outcome.reason).toBe("not_found");
   });
+
+  it.for(["draft", "completed", "archived"] as const)(
+    "refuses to start a planned workout from a %s cycle",
+    async (status) => {
+      await db
+        .update(trainingCycles)
+        .set({ status })
+        .where(eq(trainingCycles.id, plan.cycleId));
+
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation: buildStartSession({ plan, dayOffset: 0 }),
+      });
+
+      expect(outcome.status).toBe("rejected");
+      if (outcome.status !== "rejected") return;
+      expect(outcome.reason).toBe("conflict");
+    },
+  );
+
+  it("refuses an inactive canonical exercise in a planned start", async () => {
+    const planned = plannedForDay(plan, 0)[0];
+    if (!planned) throw new Error("fixture produced no planned exercise");
+    await db
+      .update(exercises)
+      .set({ active: false })
+      .where(eq(exercises.id, planned.exerciseId));
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: buildStartSession({ plan, dayOffset: 0 }),
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses modality-inappropriate targets in a planned start", async () => {
+    const planned = plannedForDay(plan, 0)[0];
+    if (!planned) throw new Error("fixture produced no planned exercise");
+    await db
+      .update(plannedExercises)
+      .set({ targetDurationSeconds: 60 })
+      .where(eq(plannedExercises.id, planned.id));
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: buildStartSession({ plan, dayOffset: 0 }),
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("allows an ad-hoc start only with active canonical exercises", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const adHoc: WorkoutOperation = {
+      ...operation,
+      payload: {
+        ...operation.payload,
+        cycleId: null,
+        workoutDayId: null,
+        exerciseLogs: operation.payload.exerciseLogs
+          .slice(0, 1)
+          .map((log) => ({ ...log, plannedExerciseId: null })),
+      },
+    };
+
+    expect((await applyWorkoutOperation({ userId, operation: adHoc })).status).toBe(
+      "applied",
+    );
+  });
+
+  it("refuses an inactive canonical exercise in an ad-hoc start", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const [log] = operation.payload.exerciseLogs;
+    if (!log) throw new Error("fixture produced no exercise log");
+    await db
+      .update(exercises)
+      .set({ active: false })
+      .where(eq(exercises.id, log.exerciseId));
+    const adHoc: WorkoutOperation = {
+      ...operation,
+      payload: {
+        ...operation.payload,
+        cycleId: null,
+        workoutDayId: null,
+        exerciseLogs: [{ ...log, plannedExerciseId: null }],
+      },
+    };
+
+    const outcome = await applyWorkoutOperation({ userId, operation: adHoc });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a planned start missing one exercise from the day", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    operation.payload.exerciseLogs = operation.payload.exerciseLogs.slice(1);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses duplicate planned rows", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const first = operation.payload.exerciseLogs[0];
+    const second = operation.payload.exerciseLogs[1];
+    if (!first || !second) throw new Error("fixture produced no planned rows");
+    second.plannedExerciseId = first.plannedExerciseId;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a cross-day planned row", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const first = operation.payload.exerciseLogs[0];
+    const crossDay = plannedForDay(plan, 2)[0];
+    if (!first || !crossDay) throw new Error("fixture produced no planned rows");
+
+    operation.payload.exerciseLogs = [
+      ...operation.payload.exerciseLogs,
+      {
+        ...first,
+        id: uuidv7(),
+        plannedExerciseId: crossDay.id,
+        exerciseId: crossDay.exerciseId,
+        position: crossDay.position,
+        setLogs: first.setLogs.map((set) => ({ ...set, id: uuidv7() })),
+      },
+    ];
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it.for(["missing", "extra", "duplicate", "wrong unilateral side"] as const)(
+    "refuses %s planned set rows",
+    async (shape) => {
+      const operation = buildStartSession({ plan, dayOffset: 0 });
+      const bilateral = operation.payload.exerciseLogs[0];
+      const unilateral = operation.payload.exerciseLogs[1];
+      if (!bilateral || !unilateral) throw new Error("fixture produced no set tree");
+
+      if (shape === "missing") {
+        bilateral.setLogs.pop();
+      } else if (shape === "extra") {
+        bilateral.setLogs.push({ id: uuidv7(), setNumber: 4 });
+      } else if (shape === "duplicate") {
+        const second = bilateral.setLogs[1];
+        if (!second) throw new Error("fixture produced too few sets");
+        second.setNumber = 1;
+      } else {
+        const left = unilateral.setLogs.find((set) => set.side === "left");
+        if (!left) throw new Error("fixture produced no unilateral left row");
+        left.side = "right";
+      }
+
+      const outcome = await applyWorkoutOperation({ userId, operation });
+
+      expect(outcome.status).toBe("rejected");
+      if (outcome.status !== "rejected") return;
+      expect(outcome.reason).toBe("conflict");
+    },
+  );
+
+  it("refuses an exercise id that does not match its planned row", async () => {
+    const operation = buildStartSession({ plan, dayOffset: 0 });
+    const first = operation.payload.exerciseLogs[0];
+    if (!first) throw new Error("fixture produced no exercise logs");
+    first.exerciseId = catalog.idByIndex[30] as string;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
 });
 
 describe("set operations", () => {
+  it.for([
+    ["strength", "durationSeconds"],
+    ["bodyweight", "loadKg"],
+    ["timed", "reps"],
+    ["distance", "speedKmh"],
+    ["cardio", "loadKg"],
+    ["isometric", "reps"],
+  ] as const)("rejects %s sets carrying %s", async ([modality, field]) => {
+    const planned = plannedForDay(plan, 0)[0];
+    if (!planned) throw new Error("fixture produced no planned exercise");
+    const operation = await startToday();
+    await db
+      .update(exercises)
+      .set({ modality, laterality: "bilateral" })
+      .where(eq(exercises.id, planned.exerciseId));
+
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setLogId,
+        payload: {
+          completedAt: "2026-08-25T17:12:00Z",
+          [field]: 1,
+        },
+      } as WorkoutOperation,
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("rejects an incoherent effort scale", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setLogId,
+        payload: {
+          completedAt: "2026-08-25T17:12:00Z",
+          rir: 2,
+          effortScale: "rpe",
+        },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("replaces the prior effort scale instead of storing both", async () => {
+    const operation = await startToday();
+    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: setLogId,
+      payload: {
+        completedAt: "2026-08-25T17:12:00Z",
+        rir: 2,
+        effortScale: "rir",
+      },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "edit_set",
+      entityId: setLogId,
+      payload: { rpe: 8.5, effortScale: "rpe" },
+    });
+
+    const [row] = await db
+      .select({ rir: setLogs.rir, rpe: setLogs.rpe, effortScale: setLogs.effortScale })
+      .from(setLogs)
+      .where(eq(setLogs.id, setLogId));
+    expect(row).toEqual({ rir: null, rpe: "8.5", effortScale: "rpe" });
+  });
+
+  it("rejects a bilateral side for a unilateral exercise", async () => {
+    const operation = await startToday();
+    const unilateralLog = operation.payload.exerciseLogs[1];
+    const setLogId = unilateralLog?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no unilateral set");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: setLogId,
+        payload: {
+          completedAt: "2026-08-25T17:12:00Z",
+          side: "both",
+          reps: 8,
+        },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it.for(["complete_set", "edit_set"] as const)(
+    "does not let %s reclassify a unilateral row's side",
+    async (kind) => {
+      const operation = await startToday();
+      const unilateralLog = operation.payload.exerciseLogs[1];
+      const left = unilateralLog?.setLogs.find((set) => set.side === "left");
+      if (!left) throw new Error("fixture produced no unilateral left row");
+
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation:
+          kind === "complete_set"
+            ? {
+                operationId: uuidv7(),
+                kind,
+                entityId: left.id,
+                payload: {
+                  completedAt: "2026-08-25T17:12:00Z",
+                  side: "right",
+                  reps: 8,
+                },
+              }
+            : {
+                operationId: uuidv7(),
+                kind,
+                entityId: left.id,
+                payload: { side: "right" },
+              },
+      });
+
+      expect(outcome.status).toBe("rejected");
+      if (outcome.status !== "rejected") return;
+      expect(outcome.reason).toBe("conflict");
+
+      const [row] = await db
+        .select({ side: setLogs.side })
+        .from(setLogs)
+        .where(eq(setLogs.id, left.id));
+      expect(row?.side).toBe("left");
+    },
+  );
+
+  it("validates against canonical metadata locked after the session", async () => {
+    const operation = await startToday();
+    const strength = operation.payload.exerciseLogs[0];
+    const setLogId = strength?.setLogs[0]?.id;
+    if (!strength || !setLogId) throw new Error("fixture produced no strength set");
+
+    const holder = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("update exercises set modality = 'cardio' where id = $1", [
+        strength.exerciseId,
+      ]);
+
+      let settled = false;
+      const completion = applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: setLogId,
+          payload: {
+            completedAt: "2026-08-25T17:12:00Z",
+            loadKg: 60,
+            reps: 8,
+          },
+        },
+      }).then((outcome) => {
+        settled = true;
+        return outcome;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+
+      await holder.query("commit");
+      const outcome = await completion;
+      expect(outcome.status).toBe("rejected");
+      if (outcome.status !== "rejected") return;
+      expect(outcome.reason).toBe("conflict");
+
+      const [row] = await db
+        .select({ completed: setLogs.completed })
+        .from(setLogs)
+        .where(eq(setLogs.id, setLogId));
+      expect(row?.completed).toBe(false);
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+  });
+
   it("records what was performed on complete_set", async () => {
     const operation = await startToday();
     const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
@@ -377,38 +855,35 @@ describe("set operations", () => {
 
   it("records two rows for the two sides of a unilateral set", async () => {
     const operation = await startToday();
-    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
-    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
-    if (!exerciseLogId || !setLogId) throw new Error("fixture produced no logs");
+    const unilateralLog = operation.payload.exerciseLogs[1];
+    const left = unilateralLog?.setLogs.find(
+      (set) => set.setNumber === 1 && set.side === "left",
+    );
+    const right = unilateralLog?.setLogs.find(
+      (set) => set.setNumber === 1 && set.side === "right",
+    );
+    if (!unilateralLog || !left || !right) throw new Error("fixture produced no logs");
 
     await apply({
       operationId: uuidv7(),
       kind: "complete_set",
-      entityId: setLogId,
+      entityId: left.id,
       payload: { completedAt: "2026-08-25T17:12:00Z", reps: 8, side: "left" },
     });
 
-    const rightId = uuidv7();
     await apply({
       operationId: uuidv7(),
-      kind: "add_set",
-      entityId: rightId,
-      payload: {
-        exerciseLogId,
-        // Sharing the set number is the convention DATA_MODEL.md fixes —
-        // never one row with the reps doubled.
-        setNumber: 1,
-        side: "right",
-        completed: true,
-        completedAt: "2026-08-25T17:13:00Z",
-        reps: 7,
-      },
+      kind: "complete_set",
+      entityId: right.id,
+      payload: { completedAt: "2026-08-25T17:13:00Z", reps: 7, side: "right" },
     });
 
     const rows = await db
       .select({ side: setLogs.side, reps: setLogs.reps })
       .from(setLogs)
-      .where(and(eq(setLogs.exerciseLogId, exerciseLogId), eq(setLogs.setNumber, 1)));
+      .where(
+        and(eq(setLogs.exerciseLogId, unilateralLog.id), eq(setLogs.setNumber, 1)),
+      );
 
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.side).sort()).toEqual(["left", "right"]);
@@ -454,8 +929,20 @@ describe("exercise-log operations", () => {
     const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
     if (!exerciseLogId) throw new Error("fixture produced no logs");
 
-    const replacement = catalog.idByIndex[50];
-    if (!replacement) throw new Error("catalog is smaller than the fixture assumes");
+    const original = plannedForDay(plan, 0)[0];
+    if (!original) throw new Error("fixture produced no planned exercise");
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        spec.active &&
+        spec.index !== 0 &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality,
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
+    if (!replacement) throw new Error("catalog has no compatible replacement");
 
     await apply({
       operationId: uuidv7(),
@@ -504,6 +991,31 @@ describe("exercise-log operations", () => {
     expect(outcome.reason).toBe("not_found");
   });
 
+  it.for([
+    ["inactive", 55],
+    ["different modality", 1],
+    ["different laterality", 3],
+  ] as const)("refuses an %s substitute", async ([_label, catalogIndex]) => {
+    const operation = await startToday();
+    const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
+    const replacement = catalog.idByIndex[catalogIndex];
+    if (!exerciseLogId || !replacement) throw new Error("fixture is incomplete");
+
+    const outcome = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "substitute_exercise",
+        entityId: exerciseLogId,
+        payload: { exerciseId: replacement },
+      },
+    });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
   it("sets and clears the pain flag", async () => {
     const operation = await startToday();
     const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
@@ -541,6 +1053,79 @@ describe("exercise-log operations", () => {
 });
 
 describe("session lifecycle", () => {
+  it("serializes finish behind an in-flight set mutation", async () => {
+    const started = await startToday();
+    const setLogId = started.payload.exerciseLogs[0]?.setLogs[0]?.id;
+    if (!setLogId) throw new Error("fixture produced no set logs");
+
+    const holder = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select id from set_logs where id = $1 for update", [
+        setLogId,
+      ]);
+
+      let completionSettled = false;
+      const completion = applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: setLogId,
+          payload: {
+            completedAt: "2026-08-25T18:00:00Z",
+            reps: 8,
+            loadKg: 60,
+          },
+        },
+      }).then((outcome) => {
+        completionSettled = true;
+        return outcome;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(completionSettled).toBe(false);
+
+      let finishSettled = false;
+      const finish = applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "finish_session",
+          entityId: started.entityId,
+          payload: { completedAt: "2026-08-25T18:01:00Z" },
+        },
+      }).then((outcome) => {
+        finishSettled = true;
+        return outcome;
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The set transaction owns the parent-session lock while waiting on its
+      // child row, so finish cannot classify the session as terminal first.
+      expect(finishSettled).toBe(false);
+
+      await holder.query("commit");
+      const [completionOutcome, finishOutcome] = await Promise.all([
+        completion,
+        finish,
+      ]);
+      expect(completionOutcome.status).toBe("applied");
+      expect(finishOutcome.status).toBe("applied");
+
+      const [row] = await db
+        .select({ completed: setLogs.completed, status: workoutSessions.status })
+        .from(setLogs)
+        .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+        .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+        .where(eq(setLogs.id, setLogId));
+      expect(row).toEqual({ completed: true, status: "completed" });
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
+  });
+
   it("finishes a session and frees the next one to start", async () => {
     const first = await startToday();
 
@@ -604,6 +1189,41 @@ describe("session lifecycle", () => {
       .where(eq(exerciseLogs.sessionId, operation.entityId));
     expect(sets.length).toBeGreaterThan(0);
   });
+
+  it.for(
+    (["finish_session", "abandon_session"] as const).flatMap((terminalKind) =>
+      SESSION_MUTATIONS.map((mutationKind) => ({ terminalKind, mutationKind })),
+    ),
+  )(
+    "rejects $mutationKind after $terminalKind",
+    async ({ terminalKind, mutationKind }) => {
+      const started = await startToday();
+      await apply(
+        terminalKind === "finish_session"
+          ? {
+              operationId: uuidv7(),
+              kind: terminalKind,
+              entityId: started.entityId,
+              payload: { completedAt: "2026-08-25T18:00:00Z" },
+            }
+          : {
+              operationId: uuidv7(),
+              kind: terminalKind,
+              entityId: started.entityId,
+              payload: { completedAt: "2026-08-25T18:00:00Z" },
+            },
+      );
+
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation: mutationForTerminalSession(mutationKind, started),
+      });
+
+      expect(outcome.status).toBe("rejected");
+      if (outcome.status !== "rejected") return;
+      expect(outcome.reason).toBe("conflict");
+    },
+  );
 });
 
 describe("checkin", () => {
@@ -878,70 +1498,137 @@ describe("somebody else's rows", () => {
 describe("the numeric bounds", () => {
   it("stores the largest value each column can hold", async () => {
     const operation = await startToday();
-    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
-    if (!setLogId) throw new Error("fixture produced no set logs");
+    const strength = operation.payload.exerciseLogs[0];
+    const bodyweight = operation.payload.exerciseLogs[1];
+    const cardio = operation.payload.exerciseLogs[2];
+    const strengthRirSet = strength?.setLogs[0];
+    const strengthRpeSet = strength?.setLogs[1];
+    const bodyweightSet = bodyweight?.setLogs[0];
+    const assistedSet = bodyweight?.setLogs[2];
+    const cardioSet = cardio?.setLogs[0];
+    if (
+      !strength ||
+      !bodyweight ||
+      !cardio ||
+      !strengthRirSet ||
+      !strengthRpeSet ||
+      !bodyweightSet ||
+      !assistedSet ||
+      !cardioSet
+    ) {
+      throw new Error("fixture produced no set logs");
+    }
 
-    // Every one of these is the maximum its `numeric(p,s)` column can hold, and
-    // every one is exactly the ceiling the wire schema enforces. If a bound is
-    // ever loosened past its column, this insert raises a numeric overflow —
-    // which is a 500, and OFFLINE_SYNC.md §6 retries a 5xx forever, so the
-    // queue would never drain past that operation.
     await apply({
       operationId: uuidv7(),
       kind: "complete_set",
-      entityId: setLogId,
+      entityId: strengthRirSet.id,
       payload: {
         completedAt: "2026-08-25T17:12:00Z",
         loadKg: 9999.99,
-        addedLoadKg: 9999.99,
-        assistedLoadKg: 9999.99,
-        bodyweightKg: 999.99,
-        distanceM: 999999.99,
-        speedKmh: 999.99,
-        inclinePct: 999.9,
         reps: 10_000,
-        durationSeconds: 86_400,
         rir: 30,
+        effortScale: "rir",
+      },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: strengthRpeSet.id,
+      payload: {
+        completedAt: "2026-08-25T17:12:10Z",
         rpe: 10,
+        effortScale: "rpe",
+      },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: bodyweightSet.id,
+      payload: {
+        completedAt: "2026-08-25T17:12:20Z",
+        addedLoadKg: 9999.99,
+        bodyweightKg: 999.99,
+        reps: 10_000,
+        side: bodyweightSet.side,
       },
     });
 
-    const [row] = await db
-      .select({
-        loadKg: setLogs.loadKg,
-        addedLoadKg: setLogs.addedLoadKg,
-        assistedLoadKg: setLogs.assistedLoadKg,
-        bodyweightKg: setLogs.bodyweightKg,
-        distanceM: setLogs.distanceM,
-        speedKmh: setLogs.speedKmh,
-        inclinePct: setLogs.inclinePct,
-        reps: setLogs.reps,
-        durationSeconds: setLogs.durationSeconds,
-        rir: setLogs.rir,
-        rpe: setLogs.rpe,
-      })
-      .from(setLogs)
-      .where(eq(setLogs.id, setLogId));
+    await db
+      .update(plannedExercises)
+      .set({ targetAssistedLoadKg: "1.00" })
+      .where(eq(plannedExercises.id, bodyweight.plannedExerciseId));
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: assistedSet.id,
+      payload: {
+        completedAt: "2026-08-25T17:12:30Z",
+        assistedLoadKg: 9999.99,
+        side: assistedSet.side,
+      },
+    });
 
-    expect(row).toEqual({
+    await db
+      .update(exercises)
+      .set({ modality: "cardio" })
+      .where(eq(exercises.id, cardio.exerciseId));
+    await apply({
+      operationId: uuidv7(),
+      kind: "complete_set",
+      entityId: cardioSet.id,
+      payload: {
+        completedAt: "2026-08-25T17:12:40Z",
+        distanceM: 999999.99,
+        speedKmh: 999.99,
+        inclinePct: 999.9,
+        durationSeconds: 86_400,
+      },
+    });
+
+    // Each maximum is sent through a modality that can actually record it. If
+    // a wire bound ever exceeds its numeric column, one of these writes raises
+    // an overflow and would otherwise leave offline sync retrying forever.
+    const [strengthRir, strengthRpe, bodyweightRow, assistedRow, cardioRow] =
+      await Promise.all([
+        db.select().from(setLogs).where(eq(setLogs.id, strengthRirSet.id)).limit(1),
+        db.select().from(setLogs).where(eq(setLogs.id, strengthRpeSet.id)).limit(1),
+        db.select().from(setLogs).where(eq(setLogs.id, bodyweightSet.id)).limit(1),
+        db.select().from(setLogs).where(eq(setLogs.id, assistedSet.id)).limit(1),
+        db.select().from(setLogs).where(eq(setLogs.id, cardioSet.id)).limit(1),
+      ]);
+
+    expect(strengthRir[0]).toMatchObject({
       loadKg: "9999.99",
+      reps: 10_000,
+      rir: 30,
+      effortScale: "rir",
+    });
+    expect(strengthRpe[0]).toMatchObject({ rpe: "10.0", effortScale: "rpe" });
+    expect(bodyweightRow[0]).toMatchObject({
       addedLoadKg: "9999.99",
-      assistedLoadKg: "9999.99",
       bodyweightKg: "999.99",
+      reps: 10_000,
+    });
+    expect(assistedRow[0]).toMatchObject({ assistedLoadKg: "9999.99" });
+    expect(cardioRow[0]).toMatchObject({
       distanceM: "999999.99",
       speedKmh: "999.99",
       inclinePct: "999.9",
-      reps: 10_000,
       durationSeconds: 86_400,
-      rir: 30,
-      rpe: "10.0",
     });
   });
 
   it("stores a negative incline without losing the sign", async () => {
     const operation = await startToday();
-    const setLogId = operation.payload.exerciseLogs[0]?.setLogs[0]?.id;
-    if (!setLogId) throw new Error("fixture produced no set logs");
+    const cardio = operation.payload.exerciseLogs[2];
+    const setLogId = cardio?.setLogs[0]?.id;
+    if (!cardio || !setLogId) throw new Error("fixture produced no set logs");
+
+    await db
+      .update(exercises)
+      .set({ modality: "cardio" })
+      .where(eq(exercises.id, cardio.exerciseId));
 
     await apply({
       operationId: uuidv7(),
@@ -951,7 +1638,9 @@ describe("the numeric bounds", () => {
     });
 
     const [row] = await db
-      .select({ inclinePct: setLogs.inclinePct })
+      .select({
+        inclinePct: setLogs.inclinePct,
+      })
       .from(setLogs)
       .where(eq(setLogs.id, setLogId));
 

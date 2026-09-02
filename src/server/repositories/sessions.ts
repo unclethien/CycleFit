@@ -15,17 +15,21 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
+import {
+  expectedPlannedSetRows,
+  validatePlannedTargets,
+  validateSetPayload,
+} from "@/server/services/workout-domain-validation";
 
 /**
  * Every write the offline queue can make (docs/OFFLINE_SYNC.md §2).
  *
  * Two rules hold throughout.
  *
- * Ownership is a WHERE clause, never a pre-read. Each statement joins its way
- * back to `workout_sessions.user_id` and treats zero affected rows as "not
- * yours or not there" — one statement, so there is no window between deciding
- * and writing. A read followed by a write is the shape that had to be fixed in
- * the custom-exercise create.
+ * Ownership scopes every lookup and is repeated on every write. Session-tree
+ * writes first resolve an owner-scoped child, then lock its owner-scoped parent
+ * row and keep the final statement scoped as defense in depth. Cross-user and
+ * absent identifiers are deliberately indistinguishable.
  *
  * The client owns the ids. `workout_sessions`, `exercise_logs` and `set_logs`
  * all carry client UUIDv7s (DATA_MODEL.md), because a workout begun in airplane
@@ -88,6 +92,13 @@ function measurementValues(payload: SetMeasurements): Partial<SetLogValues> {
   });
 }
 
+/** Switching effort scales replaces the prior scale rather than combining them. */
+function opposingEffortValue(payload: SetMeasurements): Partial<SetLogValues> {
+  if (payload.effortScale === "rir") return { rpe: null };
+  if (payload.effortScale === "rpe") return { rir: null };
+  return {};
+}
+
 type SetLogValues = typeof setLogs.$inferInsert;
 
 /** Drops absent keys so a partial update never writes a null it was not given. */
@@ -120,6 +131,368 @@ function ownedExerciseLog(
     .where(and(eq(exerciseLogs.id, exerciseLogId), eq(workoutSessions.userId, userId)));
 }
 
+type LockedSession = { ok: true; sessionId: string } | ApplyFailure;
+
+/**
+ * Serializes every session-tree mutation on the owning session row.
+ *
+ * Child rows live in separate tables, so status predicates on their writes do
+ * not serialize against a concurrent finish. Locking the parent first gives
+ * every operation the same order and makes terminal state irreversible.
+ */
+async function lockOwnedActiveSession(
+  tx: TransactionRunner,
+  userId: string,
+  sessionId: string,
+): Promise<LockedSession> {
+  const [session] = await tx
+    .select({ id: workoutSessions.id, status: workoutSessions.status })
+    .from(workoutSessions)
+    .where(and(eq(workoutSessions.id, sessionId), eq(workoutSessions.userId, userId)))
+    .for("update")
+    .limit(1);
+
+  if (!session) return notFound("That workout session does not exist.");
+  if (session.status !== "active") {
+    return conflict("That workout session is already finalized.");
+  }
+
+  return { ok: true, sessionId: session.id };
+}
+
+type SetContext = {
+  sessionId: string;
+  exerciseId: string;
+  targetAssistedLoadKg: string | null;
+  side: "both" | "left" | "right";
+};
+
+async function findOwnedSetContext(
+  tx: TransactionRunner,
+  setLogId: string,
+  userId: string,
+): Promise<SetContext | undefined> {
+  const [row] = await tx
+    .select({
+      sessionId: workoutSessions.id,
+      exerciseId: exerciseLogs.exerciseId,
+      targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+      side: setLogs.side,
+    })
+    .from(setLogs)
+    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .leftJoin(plannedExercises, eq(plannedExercises.id, exerciseLogs.plannedExerciseId))
+    .where(and(eq(setLogs.id, setLogId), eq(workoutSessions.userId, userId)))
+    .limit(1);
+
+  return row;
+}
+
+type ExerciseLogContext = {
+  sessionId: string;
+  exerciseId: string;
+  targetAssistedLoadKg: string | null;
+};
+
+async function findOwnedExerciseLogContext(
+  tx: TransactionRunner,
+  exerciseLogId: string,
+  userId: string,
+): Promise<ExerciseLogContext | undefined> {
+  const [row] = await tx
+    .select({
+      sessionId: workoutSessions.id,
+      exerciseId: exerciseLogs.exerciseId,
+      targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+    })
+    .from(exerciseLogs)
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .leftJoin(plannedExercises, eq(plannedExercises.id, exerciseLogs.plannedExerciseId))
+    .where(and(eq(exerciseLogs.id, exerciseLogId), eq(workoutSessions.userId, userId)))
+    .limit(1);
+
+  return row;
+}
+
+type ExerciseRow = typeof exercises.$inferSelect;
+
+type LockedCanonicalExercise = {
+  id: string;
+  active: boolean;
+  name: string;
+  slug: string;
+  modality: ExerciseRow["modality"];
+  laterality: ExerciseRow["laterality"];
+};
+
+/** Locks canonical reference rows in one stable order after the session lock. */
+async function lockCanonicalExercises(
+  tx: TransactionRunner,
+  exerciseIds: string[],
+): Promise<Map<string, LockedCanonicalExercise>> {
+  const ids = [...new Set(exerciseIds)].sort();
+  if (ids.length === 0) return new Map();
+
+  const rows = await tx
+    .select({
+      id: exercises.id,
+      active: exercises.active,
+      name: exercises.name,
+      slug: exercises.slug,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+    })
+    .from(exercises)
+    .where(inArray(exercises.id, ids))
+    .for("share")
+    .orderBy(asc(exercises.id));
+
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+async function validateStartSession(
+  tx: TransactionRunner,
+  userId: string,
+  operation: OperationOf<"start_session">,
+): Promise<ApplyFailure | null> {
+  const { payload } = operation;
+  const exerciseLogIds = new Set<string>();
+  const setLogIds = new Set<string>();
+  const positions = new Set<number>();
+
+  for (const log of payload.exerciseLogs) {
+    if (exerciseLogIds.has(log.id) || positions.has(log.position)) {
+      return conflict("The workout contains duplicate exercise rows.");
+    }
+    exerciseLogIds.add(log.id);
+    positions.add(log.position);
+
+    for (const set of log.setLogs) {
+      if (setLogIds.has(set.id)) {
+        return conflict("The workout contains duplicate set rows.");
+      }
+      setLogIds.add(set.id);
+    }
+  }
+
+  if ((payload.cycleId == null) !== (payload.workoutDayId == null)) {
+    if (payload.cycleId) {
+      const [cycle] = await tx
+        .select({ id: trainingCycles.id })
+        .from(trainingCycles)
+        .where(
+          and(
+            eq(trainingCycles.id, payload.cycleId),
+            eq(trainingCycles.userId, userId),
+          ),
+        )
+        .limit(1);
+      if (!cycle) return notFound("That training cycle does not exist.");
+    }
+
+    if (payload.workoutDayId) {
+      const [day] = await tx
+        .select({ id: workoutDays.id })
+        .from(workoutDays)
+        .innerJoin(trainingCycles, eq(trainingCycles.id, workoutDays.cycleId))
+        .where(
+          and(
+            eq(workoutDays.id, payload.workoutDayId),
+            eq(trainingCycles.userId, userId),
+          ),
+        )
+        .limit(1);
+      if (!day) return notFound("That workout day does not exist.");
+    }
+
+    return conflict("A planned workout must name both its cycle and day.");
+  }
+
+  if (payload.cycleId == null || payload.workoutDayId == null) {
+    if (payload.exerciseLogs.some((log) => log.plannedExerciseId != null)) {
+      return conflict("An ad-hoc workout cannot claim planned exercise rows.");
+    }
+
+    const exerciseIds = [...new Set(payload.exerciseLogs.map((log) => log.exerciseId))];
+    const canonical =
+      exerciseIds.length === 0
+        ? []
+        : await tx
+            .select({
+              id: exercises.id,
+              active: exercises.active,
+              modality: exercises.modality,
+              laterality: exercises.laterality,
+            })
+            .from(exercises)
+            .where(inArray(exercises.id, exerciseIds))
+            .for("share");
+
+    if (canonical.length !== exerciseIds.length) {
+      return notFound("That exercise does not exist.");
+    }
+
+    const byId = new Map(canonical.map((exercise) => [exercise.id, exercise]));
+    for (const log of payload.exerciseLogs) {
+      const exercise = byId.get(log.exerciseId);
+      if (!exercise) return notFound("That exercise does not exist.");
+      if (!exercise.active) return conflict("That exercise is no longer active.");
+
+      for (const set of log.setLogs) {
+        const error = validateSetPayload(exercise, {
+          ...set,
+          side: set.side ?? "both",
+        });
+        if (error) return conflict(error);
+      }
+    }
+
+    return null;
+  }
+
+  const [cycle] = await tx
+    .select({ id: trainingCycles.id, status: trainingCycles.status })
+    .from(trainingCycles)
+    .where(
+      and(eq(trainingCycles.id, payload.cycleId), eq(trainingCycles.userId, userId)),
+    )
+    .for("update")
+    .limit(1);
+
+  if (!cycle) return notFound("That training cycle does not exist.");
+  if (cycle.status !== "active") {
+    return conflict("Only the active cycle can start a planned workout.");
+  }
+
+  const [day] = await tx
+    .select({ id: workoutDays.id, isRest: workoutDays.isRest })
+    .from(workoutDays)
+    .where(
+      and(
+        eq(workoutDays.id, payload.workoutDayId),
+        eq(workoutDays.cycleId, payload.cycleId),
+      ),
+    )
+    .limit(1);
+
+  if (!day) return notFound("That workout day does not exist.");
+  if (day.isRest) return conflict("A rest day cannot start a planned workout.");
+
+  const planned = await tx
+    .select({
+      id: plannedExercises.id,
+      exerciseId: plannedExercises.exerciseId,
+      position: plannedExercises.position,
+      sets: plannedExercises.sets,
+      repMin: plannedExercises.repMin,
+      repMax: plannedExercises.repMax,
+      targetLoadKg: plannedExercises.targetLoadKg,
+      targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+      targetRir: plannedExercises.targetRir,
+      targetRpe: plannedExercises.targetRpe,
+      targetDurationSeconds: plannedExercises.targetDurationSeconds,
+      targetDistanceM: plannedExercises.targetDistanceM,
+      active: exercises.active,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+    })
+    .from(plannedExercises)
+    .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+    .where(eq(plannedExercises.workoutDayId, payload.workoutDayId))
+    .for("share")
+    .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
+
+  if (planned.some((row) => !row.active)) {
+    return conflict("The plan contains an exercise that is no longer active.");
+  }
+  if (
+    planned.some((row) =>
+      validatePlannedTargets(row, {
+        repMin: row.repMin,
+        repMax: row.repMax,
+        targetLoadKg: row.targetLoadKg,
+        targetAssistedLoadKg: row.targetAssistedLoadKg,
+        targetRir: row.targetRir,
+        targetRpe: row.targetRpe,
+        targetDurationSeconds: row.targetDurationSeconds,
+        targetDistanceM: row.targetDistanceM,
+      }),
+    )
+  ) {
+    return conflict("The plan contains targets that do not match its exercises.");
+  }
+
+  const byPlannedId = new Map(planned.map((row) => [row.id, row]));
+  const suppliedPlannedIds = payload.exerciseLogs.map((log) => log.plannedExerciseId);
+  const unknownPlannedIds = [
+    ...new Set(
+      suppliedPlannedIds.filter(
+        (id): id is string => id !== null && id !== undefined && !byPlannedId.has(id),
+      ),
+    ),
+  ];
+  if (unknownPlannedIds.length > 0) {
+    const owned = await tx
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .innerJoin(trainingCycles, eq(trainingCycles.id, workoutDays.cycleId))
+      .where(
+        and(
+          inArray(plannedExercises.id, unknownPlannedIds),
+          eq(trainingCycles.userId, userId),
+        ),
+      );
+
+    if (owned.length !== unknownPlannedIds.length) {
+      return notFound("That planned exercise does not exist.");
+    }
+    return conflict("A planned exercise belongs to a different day.");
+  }
+
+  if (
+    payload.exerciseLogs.length !== planned.length ||
+    suppliedPlannedIds.some((id) => id == null) ||
+    new Set(suppliedPlannedIds).size !== planned.length
+  ) {
+    return conflict("The workout must contain every planned exercise exactly once.");
+  }
+
+  for (const log of payload.exerciseLogs) {
+    const row = log.plannedExerciseId
+      ? byPlannedId.get(log.plannedExerciseId)
+      : undefined;
+    if (!row) return conflict("A planned exercise belongs to a different day.");
+    if (log.exerciseId !== row.exerciseId || log.position !== row.position) {
+      return conflict("The workout exercise does not match its planned row.");
+    }
+
+    const expected = expectedPlannedSetRows(row.sets, row.laterality)
+      .map((set) => `${String(set.setNumber)}:${set.side}`)
+      .sort();
+    const supplied = log.setLogs
+      .map((set) => `${String(set.setNumber)}:${set.side ?? "both"}`)
+      .sort();
+    if (
+      expected.length !== supplied.length ||
+      expected.some((key, i) => key !== supplied[i])
+    ) {
+      return conflict("The workout set rows do not match the plan.");
+    }
+
+    for (const set of log.setLogs) {
+      const error = validateSetPayload(row, {
+        ...set,
+        side: set.side ?? "both",
+      });
+      if (error) return conflict(error);
+    }
+  }
+
+  return null;
+}
+
 /**
  * Materializes a whole session tree as the client generated it.
  *
@@ -135,64 +508,21 @@ export async function startSession(
   Applied<{ sessionId: string; exerciseLogIds: string[]; setLogIds: string[] }>
 > {
   const { payload } = operation;
+  const invalid = await validateStartSession(tx, userId, operation);
+  if (invalid) return invalid;
 
-  if (payload.cycleId) {
-    const owned = await tx
-      .select({ id: trainingCycles.id })
-      .from(trainingCycles)
-      .where(
-        and(eq(trainingCycles.id, payload.cycleId), eq(trainingCycles.userId, userId)),
-      )
-      .limit(1);
-
-    if (owned.length === 0) return notFound("That training cycle does not exist.");
-  }
-
-  if (payload.workoutDayId) {
-    const owned = await tx
-      .select({ id: workoutDays.id })
-      .from(workoutDays)
-      .innerJoin(trainingCycles, eq(trainingCycles.id, workoutDays.cycleId))
-      .where(
-        and(
-          eq(workoutDays.id, payload.workoutDayId),
-          eq(trainingCycles.userId, userId),
-          // Both ids arrive from the same snapshot, so a day belonging to a
-          // different cycle than the one named is a client bug, not a request
-          // to log against someone else's plan.
-          payload.cycleId ? eq(workoutDays.cycleId, payload.cycleId) : sql`true`,
-        ),
-      )
-      .limit(1);
-
-    if (owned.length === 0) return notFound("That workout day does not exist.");
-  }
-
-  const plannedIds = [
-    ...new Set(
-      payload.exerciseLogs
-        .map((log) => log.plannedExerciseId)
-        .filter((id): id is string => typeof id === "string"),
-    ),
-  ];
-
-  if (plannedIds.length > 0) {
-    const owned = await tx
-      .select({ id: plannedExercises.id })
-      .from(plannedExercises)
-      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
-      .innerJoin(trainingCycles, eq(trainingCycles.id, workoutDays.cycleId))
-      .where(
-        and(
-          inArray(plannedExercises.id, plannedIds),
-          eq(trainingCycles.userId, userId),
-        ),
-      );
-
-    if (owned.length !== plannedIds.length) {
-      return notFound("That planned exercise does not exist.");
-    }
-  }
+  const canonical = await lockCanonicalExercises(
+    tx,
+    payload.exerciseLogs.map((log) => log.exerciseId),
+  );
+  const [day] =
+    payload.workoutDayId === null || payload.workoutDayId === undefined
+      ? []
+      : await tx
+          .select({ name: workoutDays.name })
+          .from(workoutDays)
+          .where(eq(workoutDays.id, payload.workoutDayId))
+          .limit(1);
 
   try {
     await tx.insert(workoutSessions).values({
@@ -206,6 +536,8 @@ export async function startSession(
       energy: payload.energy,
       soreness: payload.soreness,
       notes: payload.notes,
+      dayNameSnapshot: day?.name ?? null,
+      dayNameSnapshotCaptured: true,
     });
   } catch (error) {
     // Either another workout is already active — the partial unique index, not
@@ -222,6 +554,8 @@ export async function startSession(
 
   for (const log of payload.exerciseLogs) {
     exerciseLogIds.push(log.id);
+    const performed = canonical.get(log.exerciseId);
+    if (!performed) return notFound("That exercise does not exist.");
 
     await tx.insert(exerciseLogs).values({
       id: log.id,
@@ -230,6 +564,10 @@ export async function startSession(
       exerciseId: log.exerciseId,
       position: log.position,
       notes: log.notes,
+      exerciseNameSnapshot: performed.name,
+      exerciseSlugSnapshot: performed.slug,
+      exerciseModalitySnapshot: performed.modality,
+      exerciseLateralitySnapshot: performed.laterality ?? "none",
     });
 
     for (const set of log.setLogs) {
@@ -260,6 +598,32 @@ export async function completeSet(
   userId: string,
   operation: OperationOf<"complete_set">,
 ): Promise<Applied<{ setLogId: string }>> {
+  let context = await findOwnedSetContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That set does not exist.");
+
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
+  context = await findOwnedSetContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That set does not exist.");
+
+  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
+    context.exerciseId,
+  );
+  if (!canonical) return notFound("That exercise does not exist.");
+  if (operation.payload.side !== undefined && operation.payload.side !== context.side) {
+    return conflict("A set row cannot change sides.");
+  }
+
+  const invalid = validateSetPayload(
+    { ...canonical, targetAssistedLoadKg: context.targetAssistedLoadKg },
+    {
+      ...operation.payload,
+      side: operation.payload.side ?? context.side,
+    },
+  );
+  if (invalid) return conflict(invalid);
+
   const updated = await tx
     .update(setLogs)
     .set({
@@ -269,6 +633,7 @@ export async function completeSet(
         ? {}
         : { isWarmup: operation.payload.isWarmup }),
       ...(operation.payload.side === undefined ? {} : { side: operation.payload.side }),
+      ...opposingEffortValue(operation.payload),
       ...measurementValues(operation.payload),
     })
     .where(inArray(setLogs.id, ownedSetLog(tx, operation.entityId, userId)))
@@ -291,6 +656,32 @@ export async function editSet(
 ): Promise<Applied<{ setLogId: string }>> {
   const { payload } = operation;
 
+  let context = await findOwnedSetContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That set does not exist.");
+
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
+  context = await findOwnedSetContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That set does not exist.");
+
+  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
+    context.exerciseId,
+  );
+  if (!canonical) return notFound("That exercise does not exist.");
+  if (payload.side !== undefined && payload.side !== context.side) {
+    return conflict("A set row cannot change sides.");
+  }
+
+  const invalid = validateSetPayload(
+    { ...canonical, targetAssistedLoadKg: context.targetAssistedLoadKg },
+    {
+      ...payload,
+      side: payload.side ?? context.side,
+    },
+  );
+  if (invalid) return conflict(invalid);
+
   const updated = await tx
     .update(setLogs)
     .set({
@@ -299,6 +690,7 @@ export async function editSet(
       ...(payload.completedAt === undefined
         ? {}
         : { completedAt: new Date(payload.completedAt) }),
+      ...opposingEffortValue(payload),
       ...measurementValues(payload),
     })
     .where(inArray(setLogs.id, ownedSetLog(tx, operation.entityId, userId)))
@@ -324,8 +716,28 @@ export async function addSet(
 ): Promise<Applied<{ setLogId: string }>> {
   const { payload } = operation;
 
-  const owned = await ownedExerciseLog(tx, payload.exerciseLogId, userId).limit(1);
-  if (owned.length === 0) return notFound("That exercise log does not exist.");
+  let context = await findOwnedExerciseLogContext(tx, payload.exerciseLogId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
+
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
+  context = await findOwnedExerciseLogContext(tx, payload.exerciseLogId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
+
+  const canonical = (await lockCanonicalExercises(tx, [context.exerciseId])).get(
+    context.exerciseId,
+  );
+  if (!canonical) return notFound("That exercise does not exist.");
+
+  const invalid = validateSetPayload(
+    { ...canonical, targetAssistedLoadKg: context.targetAssistedLoadKg },
+    {
+      ...payload,
+      side: payload.side ?? "both",
+    },
+  );
+  if (invalid) return conflict(invalid);
 
   try {
     await tx.insert(setLogs).values({
@@ -352,6 +764,12 @@ export async function removeSet(
   userId: string,
   operation: OperationOf<"remove_set">,
 ): Promise<Applied<{ setLogId: string }>> {
+  const context = await findOwnedSetContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That set does not exist.");
+
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
   const deleted = await tx
     .delete(setLogs)
     .where(inArray(setLogs.id, ownedSetLog(tx, operation.entityId, userId)))
@@ -370,16 +788,29 @@ export async function substituteExercise(
 ): Promise<Applied<{ exerciseLogId: string; exerciseId: string }>> {
   const { payload } = operation;
 
-  // Checked rather than left to the foreign key: an unknown exercise id is a
-  // 404 the client can surface, where the raw constraint violation would be a
-  // 500 that OFFLINE_SYNC.md §6 then retries forever.
-  const exercise = await tx
-    .select({ id: exercises.id })
-    .from(exercises)
-    .where(eq(exercises.id, payload.exerciseId))
-    .limit(1);
+  let context = await findOwnedExerciseLogContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
 
-  if (exercise.length === 0) return notFound("That exercise does not exist.");
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
+  context = await findOwnedExerciseLogContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
+
+  const canonical = await lockCanonicalExercises(tx, [
+    context.exerciseId,
+    payload.exerciseId,
+  ]);
+  const original = canonical.get(context.exerciseId);
+  const candidate = canonical.get(payload.exerciseId);
+  if (!original || !candidate) return notFound("That exercise does not exist.");
+  if (!candidate.active) return conflict("That exercise is no longer active.");
+  if (
+    candidate.modality !== original.modality ||
+    candidate.laterality !== original.laterality
+  ) {
+    return conflict("A substitute must match the exercise modality and laterality.");
+  }
 
   const updated = await tx
     .update(exerciseLogs)
@@ -387,6 +818,10 @@ export async function substituteExercise(
       exerciseId: payload.exerciseId,
       substituted: true,
       substitutionReason: payload.reason,
+      exerciseNameSnapshot: candidate.name,
+      exerciseSlugSnapshot: candidate.slug,
+      exerciseModalitySnapshot: candidate.modality,
+      exerciseLateralitySnapshot: candidate.laterality ?? "none",
     })
     .where(inArray(exerciseLogs.id, ownedExerciseLog(tx, operation.entityId, userId)))
     .returning({ id: exerciseLogs.id });
@@ -407,6 +842,9 @@ export async function finishSession(
 ): Promise<Applied<{ sessionId: string; status: "completed" }>> {
   const { payload } = operation;
 
+  const locked = await lockOwnedActiveSession(tx, userId, operation.entityId);
+  if (!locked.ok) return locked;
+
   const updated = await tx
     .update(workoutSessions)
     .set({
@@ -422,6 +860,7 @@ export async function finishSession(
       and(
         eq(workoutSessions.id, operation.entityId),
         eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "active"),
       ),
     )
     .returning({ id: workoutSessions.id });
@@ -437,6 +876,9 @@ export async function abandonSession(
   userId: string,
   operation: OperationOf<"abandon_session">,
 ): Promise<Applied<{ sessionId: string; status: "abandoned" }>> {
+  const locked = await lockOwnedActiveSession(tx, userId, operation.entityId);
+  if (!locked.ok) return locked;
+
   const updated = await tx
     .update(workoutSessions)
     .set({
@@ -447,6 +889,7 @@ export async function abandonSession(
       and(
         eq(workoutSessions.id, operation.entityId),
         eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "active"),
       ),
     )
     .returning({ id: workoutSessions.id });
@@ -535,6 +978,15 @@ export async function flagPain(
   operation: OperationOf<"flag_pain">,
 ): Promise<Applied<{ exerciseLogId: string; painFlag: boolean }>> {
   const { payload } = operation;
+
+  let context = await findOwnedExerciseLogContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
+
+  const locked = await lockOwnedActiveSession(tx, userId, context.sessionId);
+  if (!locked.ok) return locked;
+
+  context = await findOwnedExerciseLogContext(tx, operation.entityId, userId);
+  if (!context) return notFound("That exercise log does not exist.");
 
   const updated = await tx
     .update(exerciseLogs)

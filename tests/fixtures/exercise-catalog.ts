@@ -168,6 +168,8 @@ export type SeededCatalog = {
   /** Exercise id by spec index. */
   idByIndex: string[];
   idBySlug: Map<string, string>;
+  /** Canonical metadata parallel to idByIndex for cross-domain fixtures. */
+  specByIndex: readonly CatalogSpec[];
 };
 
 /**
@@ -320,7 +322,7 @@ export async function seedCatalog(): Promise<SeededCatalog> {
     });
   }
 
-  return { sourceId, idByIndex, idBySlug };
+  return { sourceId, idByIndex, idBySlug, specByIndex: CATALOG };
 }
 
 /**

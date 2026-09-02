@@ -96,8 +96,7 @@ function planWithSuperset(): CyclePlanInput {
         exerciseId: catalog.idByIndex[2] as string,
         groupId: null,
         sets: 4,
-        repMin: 5,
-        repMax: 5,
+        targetDurationSeconds: 45,
       },
       {
         id: uuidv7(),
@@ -503,6 +502,196 @@ describe("POST /api/cycles/[cycleId]/activate", () => {
     const response = await activateRoute(json("/", "POST"), context(cycleId));
     // A short cycle would activate and leave /today with nothing to schedule.
     expect(response.status).toBe(400);
+  });
+
+  it("revalidates retired exercises before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    await db
+      .update(exercises)
+      .set({ active: false })
+      .where(eq(exercises.id, catalog.idByIndex[0] as string));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+
+    expect(response.status).toBe(400);
+    const [cycle] = await db
+      .select({ status: trainingCycles.status })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle?.status).toBe("draft");
+  });
+
+  it("revalidates the rest-day invariant", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const [firstDay] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset))
+      .limit(1);
+    if (!firstDay) throw new Error("fixture produced no days");
+
+    await db
+      .update(workoutDays)
+      .set({ isRest: true })
+      .where(eq(workoutDays.id, firstDay.id));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+
+    expect(response.status).toBe(400);
+  });
+
+  it("revalidates that exercise groups belong to the same day", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const days = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset))
+      .limit(2);
+    const firstDay = days[0];
+    const secondDay = days[1];
+    if (!firstDay || !secondDay) throw new Error("fixture produced no days");
+
+    const wrongDayGroup = uuidv7();
+    await db.insert(exerciseGroups).values({
+      id: wrongDayGroup,
+      workoutDayId: secondDay.id,
+      kind: "superset",
+      position: 0,
+    });
+    const [planned] = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.workoutDayId, firstDay.id))
+      .limit(1);
+    await db
+      .update(plannedExercises)
+      .set({ groupId: wrongDayGroup })
+      .where(eq(plannedExercises.id, planned?.id as string));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+
+    expect(response.status).toBe(400);
+  });
+
+  it("revalidates stored exercise positions before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const [firstDay] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset))
+      .limit(1);
+    if (!firstDay) throw new Error("fixture produced no days");
+
+    const exercisesOnDay = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.workoutDayId, firstDay.id))
+      .orderBy(asc(plannedExercises.position));
+    const second = exercisesOnDay[1];
+    if (!second) throw new Error("fixture produced too few exercises");
+    await db
+      .update(plannedExercises)
+      .set({ position: 0 })
+      .where(eq(plannedExercises.id, second.id));
+
+    expect((await activateRoute(json("/", "POST"), context(cycleId))).status).toBe(400);
+  });
+
+  it("revalidates stored group positions before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const [firstDay] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(asc(workoutDays.dayOffset))
+      .limit(1);
+    if (!firstDay) throw new Error("fixture produced no days");
+
+    await db.insert(exerciseGroups).values({
+      id: uuidv7(),
+      workoutDayId: firstDay.id,
+      kind: "circuit",
+      position: 0,
+    });
+
+    expect((await activateRoute(json("/", "POST"), context(cycleId))).status).toBe(400);
+  });
+
+  it("revalidates stored positions within a group before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const [grouped] = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.exerciseId, catalog.idByIndex[0] as string))
+      .limit(1);
+    if (!grouped) throw new Error("fixture produced no grouped exercise");
+    await db
+      .update(plannedExercises)
+      .set({ groupPosition: null })
+      .where(eq(plannedExercises.id, grouped.id));
+
+    expect((await activateRoute(json("/", "POST"), context(cycleId))).status).toBe(400);
+  });
+
+  it("revalidates modality-appropriate targets before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const bodyweightExerciseId = catalog.idByIndex[1] as string;
+    const [planned] = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .where(eq(plannedExercises.exerciseId, bodyweightExerciseId))
+      .limit(1);
+    await db
+      .update(plannedExercises)
+      .set({ targetLoadKg: "20.00" })
+      .where(eq(plannedExercises.id, planned?.id as string));
+
+    const response = await activateRoute(json("/", "POST"), context(cycleId));
+
+    expect(response.status).toBe(400);
+  });
+
+  it("waits for a concurrent exercise retirement before activation", async () => {
+    const cycleId = await createPlan(planWithSuperset());
+    const exerciseId = catalog.idByIndex[0];
+    if (!exerciseId) throw new Error("fixture catalog is empty");
+
+    const holder = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("update exercises set active = false where id = $1", [
+        exerciseId,
+      ]);
+
+      let settled = false;
+      const activation = activateRoute(json("/", "POST"), context(cycleId)).then(
+        (response) => {
+          settled = true;
+          return response;
+        },
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Activation takes a shared lock on every canonical exercise before it
+      // validates. It cannot approve the stale pre-retirement catalog state.
+      expect(settled).toBe(false);
+
+      await holder.query("commit");
+      const response = await activation;
+      expect(response.status).toBe(400);
+
+      const [cycle] = await db
+        .select({ status: trainingCycles.status })
+        .from(trainingCycles)
+        .where(eq(trainingCycles.id, cycleId));
+      expect(cycle?.status).toBe("draft");
+    } finally {
+      await holder.query("rollback");
+      holder.release();
+    }
   });
 
   it("answers not-found for another user's cycle", async () => {
