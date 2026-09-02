@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import { users } from "@/server/db/schema";
 import { apiError, MAX_JSON_BODY_BYTES } from "@/server/http/request";
+import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
   resetCatalog,
   seedCatalog,
@@ -53,8 +54,18 @@ let otherUserId: string;
 function request(body: unknown, headers?: Record<string, string>): Request {
   return new Request("http://localhost/api/workouts/ops", {
     method: "POST",
-    headers: { "content-type": "application/json", ...headers },
+    headers: {
+      "content-type": "application/json",
+      [QUEUE_OWNER_HEADER]: signedInUser.id,
+      ...headers,
+    },
     body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+function snapshotRequest(ownerId: string = signedInUser.id): Request {
+  return new Request("http://localhost/api/workouts/snapshot", {
+    headers: { [QUEUE_OWNER_HEADER]: ownerId },
   });
 }
 
@@ -83,6 +94,22 @@ afterAll(async () => {
 });
 
 describe("POST /api/workouts/ops", () => {
+  it("rejects a queue whose owner differs from the authenticated user", async () => {
+    const operation = {
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-09-01", readiness: 4 },
+    };
+
+    const response = await postOperation(
+      request(operation, { [QUEUE_OWNER_HEADER]: otherUserId }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "forbidden" } });
+  });
+
   it("answers 200 with the stored result", async () => {
     const operation = buildStartSession({ plan, dayOffset: 0 });
 
@@ -206,7 +233,7 @@ describe("POST /api/workouts/ops", () => {
 
 describe("GET /api/workouts/snapshot", () => {
   it("answers 200 with the keys the offline cache stores", async () => {
-    const response = await getSnapshot();
+    const response = await getSnapshot(snapshotRequest());
 
     expect(response.status).toBe(200);
     expect(Object.keys((await response.json()) as object).sort()).toEqual([
@@ -220,8 +247,15 @@ describe("GET /api/workouts/snapshot", () => {
   it("answers 401 when the caller is not signed in", async () => {
     authenticated = false;
 
-    const response = await getSnapshot();
+    const response = await getSnapshot(snapshotRequest());
 
     expect(response.status).toBe(401);
+  });
+
+  it("rejects a cache owner that differs from the authenticated user", async () => {
+    const response = await getSnapshot(snapshotRequest(otherUserId));
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "forbidden" } });
   });
 });

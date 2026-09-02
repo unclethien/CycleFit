@@ -7,6 +7,7 @@ import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { workoutKeys } from "@/lib/query/keys";
 import { readSnapshot, writeSnapshot, type OfflineDb } from "@/lib/offline/db";
+import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
   workoutSnapshotSchema,
   type WorkoutSnapshotPayload,
@@ -43,12 +44,17 @@ export type WorkoutSnapshotResult = {
   isRefreshing: boolean;
 };
 
-async function refreshSnapshot(db: OfflineDb): Promise<WorkoutSnapshotPayload> {
+async function refreshSnapshot(
+  db: OfflineDb,
+  queueOwnerId: string,
+): Promise<WorkoutSnapshotPayload> {
   // Parsed, not cast: this is a trust boundary like any other, and a shape the
   // client does not understand must not reach Dexie where a later cold start
   // would read it back.
   const snapshot = workoutSnapshotSchema.parse(
-    await fetchJson<unknown>("/api/workouts/snapshot"),
+    await fetchJson<unknown>("/api/workouts/snapshot", {
+      headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+    }),
   );
 
   await writeSnapshot(db, snapshot);
@@ -56,7 +62,7 @@ async function refreshSnapshot(db: OfflineDb): Promise<WorkoutSnapshotPayload> {
 }
 
 export function useWorkoutSnapshot(): WorkoutSnapshotResult {
-  const { db, state } = useSyncEngine();
+  const { db, state, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
 
   /**
@@ -80,14 +86,16 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
       return;
     }
 
-    if (!hadPending.current) return;
+    if (!hadPending.current || queueOwnerId === null) return;
     hadPending.current = false;
 
-    void queryClient.invalidateQueries({ queryKey: workoutKeys.liveSnapshot() });
-  }, [state.pendingCount, queryClient]);
+    void queryClient.invalidateQueries({
+      queryKey: workoutKeys.liveSnapshot(queueOwnerId),
+    });
+  }, [state.pendingCount, queryClient, queueOwnerId]);
 
   const cached = useQuery({
-    queryKey: workoutKeys.cachedSnapshot(),
+    queryKey: workoutKeys.cachedSnapshot(queueOwnerId ?? "unavailable"),
     queryFn: () => (db ? readSnapshot(db) : null),
     enabled: db !== null,
     // The disk copy is only ever replaced by a write this hook performs, so
@@ -100,9 +108,9 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
   });
 
   const live = useQuery({
-    queryKey: workoutKeys.liveSnapshot(),
-    queryFn: () => (db ? refreshSnapshot(db) : null),
-    enabled: db !== null,
+    queryKey: workoutKeys.liveSnapshot(queueOwnerId ?? "unavailable"),
+    queryFn: () => (db && queueOwnerId ? refreshSnapshot(db, queueOwnerId) : null),
+    enabled: db !== null && queueOwnerId !== null,
     // Offline this rejects, and that is the expected state rather than an error
     // worth retrying into — the cached copy below is what the screen shows.
     retry: false,

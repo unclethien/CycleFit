@@ -144,6 +144,9 @@ describe("today screen", () => {
 
     expect(await screen.findByTestId("checkin")).toBeDefined();
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.getByTestId("today-sync-badge").textContent).toBe(
+      "Saved · 0 pending",
+    );
     expect(screen.getByTestId("today-plan-link")).toBeDefined();
     expect(router.replace).not.toHaveBeenCalled();
   });

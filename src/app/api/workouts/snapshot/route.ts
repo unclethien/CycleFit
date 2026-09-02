@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
+import { apiError } from "@/server/http/request";
 
 /**
  * `GET /api/workouts/snapshot` — everything the app needs to work with no
@@ -18,9 +20,13 @@ import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
+
+  if (request.headers.get(QUEUE_OWNER_HEADER) !== auth.user.id) {
+    return apiError("forbidden", "This offline cache belongs to a different account.");
+  }
 
   return NextResponse.json(await getWorkoutSnapshot(auth.user.id));
 }

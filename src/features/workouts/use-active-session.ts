@@ -37,7 +37,7 @@ export type ActiveSessionResult = {
 };
 
 export function useActiveSession(): ActiveSessionResult {
-  const { engine, db } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncEngine();
   const { snapshot, isPending, isRefreshing } = useWorkoutSnapshot();
   const queryClient = useQueryClient();
 
@@ -52,17 +52,19 @@ export function useActiveSession(): ActiveSessionResult {
    * failed-operation surface exists to show.
    */
   useEffect(() => {
-    if (engine === null) return;
+    if (engine === null || queueOwnerId === null) return;
 
     return engine.subscribe(() => {
-      void queryClient.invalidateQueries({ queryKey: workoutKeys.pendingOps() });
+      void queryClient.invalidateQueries({
+        queryKey: workoutKeys.pendingOps(queueOwnerId),
+      });
     });
-  }, [engine, queryClient]);
+  }, [engine, queryClient, queueOwnerId]);
 
   const ops = useQuery({
-    queryKey: workoutKeys.pendingOps(),
+    queryKey: workoutKeys.pendingOps(queueOwnerId ?? "unavailable"),
     queryFn: () => (db ? listAllOps(db) : []),
-    enabled: db !== null,
+    enabled: db !== null && queueOwnerId !== null,
     /**
      * A read of this device's own IndexedDB, so connectivity must not gate it.
      *
