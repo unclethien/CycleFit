@@ -1,0 +1,234 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import {
+  equipment,
+  movementRestrictions,
+  userEquipment,
+  userProfiles,
+  users,
+} from "@/server/db/schema";
+import { apiError } from "@/server/http/request";
+import { onboardingSchema } from "@/lib/onboarding/profile";
+import type { PreferencesInput } from "@/lib/settings/preferences";
+import { saveOnboarding } from "@/server/repositories/profile";
+import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
+
+/**
+ * Settings at the HTTP boundary, against real Postgres.
+ *
+ * What is worth proving: that one PUT replaces all five values together, that
+ * it touches nothing onboarding owns (the onboarded stamp, the goal, the
+ * restrictions), that the rest bounds are enforced server-side, and that the
+ * equipment writer it shares with onboarding refuses an unknown slug whole.
+ * Only the auth guard is mocked.
+ */
+
+const signedInUser = { id: "", displayName: "Lifter", isAdmin: false };
+let authenticated = true;
+
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () =>
+    Promise.resolve(
+      authenticated
+        ? { ok: true, user: signedInUser }
+        : { ok: false, response: apiError("unauthorized", "Sign in required.") },
+    ),
+}));
+
+const { GET, PUT } = await import("@/app/api/settings/preferences/route");
+
+function put(body: unknown): Request {
+  return new Request("http://localhost/api/settings/preferences", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function validInput(overrides: Partial<PreferencesInput> = {}): PreferencesInput {
+  return {
+    unitSystem: "metric",
+    effortScale: "rpe",
+    restTimerDefaultSeconds: 90,
+    wakeLockEnabled: false,
+    equipmentSlugs: ["dumbbell"],
+    ...overrides,
+  };
+}
+
+/** The answers onboarding wrote, so a settings save has something to leave alone. */
+async function onboard(): Promise<Date> {
+  const { onboardedAt } = await saveOnboarding(
+    signedInUser.id,
+    onboardingSchema.parse({
+      unitSystem: "imperial",
+      effortScale: "rir",
+      primaryGoal: "Get stronger",
+      trainingExperience: "intermediate",
+      availableDays: [1, 3, 5],
+      maxWorkoutMinutes: 60,
+      equipmentSlugs: ["barbell", "dumbbell"],
+      restrictions: [{ description: "No overhead pressing" }],
+    }),
+  );
+  return onboardedAt;
+}
+
+async function storedProfile() {
+  const [row] = await db
+    .select({
+      unitSystem: userProfiles.unitSystem,
+      effortScale: userProfiles.effortScale,
+      restTimerDefaultSeconds: userProfiles.restTimerDefaultSeconds,
+      wakeLockEnabled: userProfiles.wakeLockEnabled,
+      onboardedAt: userProfiles.onboardedAt,
+      primaryGoal: userProfiles.primaryGoal,
+    })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, signedInUser.id));
+  return row;
+}
+
+async function storedEquipmentSlugs(): Promise<string[]> {
+  const rows = await db
+    .select({ slug: equipment.slug })
+    .from(userEquipment)
+    .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+    .where(eq(userEquipment.userId, signedInUser.id))
+    .orderBy(equipment.slug);
+  return rows.map((row) => row.slug);
+}
+
+beforeEach(async () => {
+  await db.delete(users);
+  await resetCatalog();
+  await seedCatalog();
+
+  authenticated = true;
+  signedInUser.id = uuidv7();
+
+  await db.insert(users).values({
+    id: signedInUser.id,
+    displayName: "Lifter",
+    isAdmin: false,
+  });
+  // Registration creates this row; the tests insert users directly, so they
+  // create it too or every save would update zero rows and pass for the wrong
+  // reason.
+  await db.insert(userProfiles).values({ userId: signedInUser.id });
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("GET /api/settings/preferences", () => {
+  it("returns the registration defaults and the equipment catalog", async () => {
+    const body = await (await GET()).json();
+
+    expect(body.preferences).toEqual({
+      unitSystem: "imperial",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+      equipmentSlugs: [],
+    });
+    expect(body.equipment).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slug: "barbell", category: "commercial-gym" }),
+        expect.objectContaining({ slug: "bodyweight", category: "bodyweight" }),
+      ]),
+    );
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    expect((await GET()).status).toBe(401);
+  });
+});
+
+describe("PUT /api/settings/preferences", () => {
+  it("replaces the four columns and the equipment set together", async () => {
+    await onboard();
+
+    const response = await PUT(put(validInput()));
+    expect(response.status).toBe(200);
+    expect((await response.json()).preferences).toEqual(validInput());
+
+    expect(await storedProfile()).toMatchObject({
+      unitSystem: "metric",
+      effortScale: "rpe",
+      restTimerDefaultSeconds: 90,
+      wakeLockEnabled: false,
+    });
+    // Barbell was unticked: replaced as a set, so the row is gone.
+    expect(await storedEquipmentSlugs()).toEqual(["dumbbell"]);
+
+    const read = await (await GET()).json();
+    expect(read.preferences).toEqual(validInput());
+  });
+
+  it("leaves what onboarding owns untouched", async () => {
+    const onboardedAt = await onboard();
+
+    await PUT(put(validInput()));
+
+    const profile = await storedProfile();
+    // Changing a preference later must never read as "never onboarded" and send
+    // the user back through the setup screen.
+    expect(profile?.onboardedAt).toEqual(onboardedAt);
+    expect(profile?.primaryGoal).toBe("Get stronger");
+
+    const restrictions = await db
+      .select({ description: movementRestrictions.description })
+      .from(movementRestrictions)
+      .where(
+        and(
+          eq(movementRestrictions.userId, signedInUser.id),
+          eq(movementRestrictions.active, true),
+        ),
+      );
+    expect(restrictions).toEqual([{ description: "No overhead pressing" }]);
+  });
+
+  it("refuses a rest default outside one second to one hour", async () => {
+    expect((await PUT(put(validInput({ restTimerDefaultSeconds: 0 })))).status).toBe(
+      400,
+    );
+    expect((await PUT(put(validInput({ restTimerDefaultSeconds: 3601 })))).status).toBe(
+      400,
+    );
+    expect((await PUT(put(validInput({ restTimerDefaultSeconds: 3600 })))).status).toBe(
+      200,
+    );
+
+    // The two refusals wrote nothing; the accepted one is what stands.
+    expect((await storedProfile())?.restTimerDefaultSeconds).toBe(3600);
+  });
+
+  it("refuses the whole submission when an equipment slug is unknown", async () => {
+    await onboard();
+
+    const response = await PUT(
+      put(validInput({ equipmentSlugs: ["dumbbell", "trebuchet"] })),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual(["trebuchet"]);
+
+    // Same transaction as the column update: nothing moved.
+    expect(await storedProfile()).toMatchObject({
+      unitSystem: "imperial",
+      restTimerDefaultSeconds: 120,
+    });
+    expect(await storedEquipmentSlugs()).toEqual(["barbell", "dumbbell"]);
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    expect((await PUT(put(validInput()))).status).toBe(401);
+  });
+});

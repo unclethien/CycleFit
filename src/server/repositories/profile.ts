@@ -4,6 +4,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
+import type { Preferences } from "@/lib/settings/preferences";
 import {
   equipment,
   movementPatterns,
@@ -128,13 +129,8 @@ export async function findOnboardingState(
 
   if (!profile) return undefined;
 
-  const [equipmentRows, restrictionRows] = await Promise.all([
-    db
-      .select({ slug: equipment.slug })
-      .from(userEquipment)
-      .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
-      .where(eq(userEquipment.userId, userId))
-      .orderBy(equipment.slug),
+  const [equipmentSlugs, restrictionRows] = await Promise.all([
+    listUserEquipmentSlugs(userId),
     db
       .select({
         description: movementRestrictions.description,
@@ -156,9 +152,74 @@ export async function findOnboardingState(
 
   return {
     ...profile,
-    equipmentSlugs: equipmentRows.map((row) => row.slug),
+    equipmentSlugs,
     restrictions: restrictionRows,
   };
+}
+
+/** The user's equipment as sorted slugs — the shape both screens render and submit. */
+async function listUserEquipmentSlugs(userId: string): Promise<string[]> {
+  const rows = await db
+    .select({ slug: equipment.slug })
+    .from(userEquipment)
+    .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+    .where(eq(userEquipment.userId, userId))
+    .orderBy(equipment.slug);
+
+  return rows.map((row) => row.slug);
+}
+
+/**
+ * What the settings screen edits: the logger's preferences and the equipment
+ * set. The same columns the offline snapshot's `preferences` key is assembled
+ * from, so what Settings shows is what the logger will render after its next
+ * snapshot read.
+ */
+export async function findPreferences(
+  userId: string,
+): Promise<Preferences | undefined> {
+  const [profile] = await db
+    .select({
+      unitSystem: userProfiles.unitSystem,
+      effortScale: userProfiles.effortScale,
+      restTimerDefaultSeconds: userProfiles.restTimerDefaultSeconds,
+      wakeLockEnabled: userProfiles.wakeLockEnabled,
+    })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId))
+    .limit(1);
+
+  if (!profile) return undefined;
+
+  return { ...profile, equipmentSlugs: await listUserEquipmentSlugs(userId) };
+}
+
+/**
+ * Persist the settings screen.
+ *
+ * One transaction for the reason onboarding uses one: the four columns and the
+ * equipment set are one answer. Touches nothing onboarding owns — not the
+ * onboarded stamp, the goal, the days or the restrictions — because changing a
+ * preference later must never read as "this user never onboarded".
+ */
+export async function savePreferences(
+  userId: string,
+  input: Preferences,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .update(userProfiles)
+      .set({
+        unitSystem: input.unitSystem,
+        effortScale: input.effortScale,
+        restTimerDefaultSeconds: input.restTimerDefaultSeconds,
+        wakeLockEnabled: input.wakeLockEnabled,
+        updatedAt: new Date(),
+      })
+      .where(eq(userProfiles.userId, userId));
+
+    await replaceUserEquipment(tx, userId, input.equipmentSlugs);
+  });
 }
 
 /** A slug the user picked that no catalog row answers to. */
@@ -194,13 +255,11 @@ export async function saveOnboarding(
   const onboardedAt = new Date();
 
   await db.transaction(async (tx) => {
-    const equipmentIds = await resolveSlugs(
-      tx,
-      "equipment",
-      equipment.id,
-      equipment.slug,
-      input.equipmentSlugs,
-    );
+    // Equipment first, as it has always been: when a submission carries both an
+    // unknown equipment slug and an unknown movement-pattern slug, the error
+    // names the equipment slug. Order inside the transaction changes nothing
+    // else — every write here commits or rolls back together.
+    await replaceUserEquipment(tx, userId, input.equipmentSlugs);
 
     const patternSlugs = [
       ...new Set(
@@ -236,14 +295,6 @@ export async function saveOnboarding(
       })
       .where(eq(userProfiles.userId, userId));
 
-    await tx.delete(userEquipment).where(eq(userEquipment.userId, userId));
-
-    if (equipmentIds.size > 0) {
-      await tx
-        .insert(userEquipment)
-        .values([...equipmentIds.values()].map((id) => ({ userId, equipmentId: id })));
-    }
-
     await tx
       .update(movementRestrictions)
       .set({ active: false })
@@ -269,6 +320,37 @@ export async function saveOnboarding(
   });
 
   return { onboardedAt };
+}
+
+/**
+ * Replace the user's equipment as a set.
+ *
+ * Shared by onboarding and settings so the two writers cannot drift. Replaced
+ * rather than merged: both screens present every catalog row as a chip, so an
+ * unticked chip is a positive statement that the user does not have it, and
+ * merging would make removing anything impossible. An unknown slug refuses the
+ * whole write (`resolveSlugs`), inside the caller's transaction.
+ */
+async function replaceUserEquipment(
+  tx: TransactionRunner,
+  userId: string,
+  slugs: string[],
+): Promise<void> {
+  const equipmentIds = await resolveSlugs(
+    tx,
+    "equipment",
+    equipment.id,
+    equipment.slug,
+    slugs,
+  );
+
+  await tx.delete(userEquipment).where(eq(userEquipment.userId, userId));
+
+  if (equipmentIds.size > 0) {
+    await tx
+      .insert(userEquipment)
+      .values([...equipmentIds.values()].map((id) => ({ userId, equipmentId: id })));
+  }
 }
 
 /**

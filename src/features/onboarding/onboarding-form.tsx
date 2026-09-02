@@ -2,11 +2,13 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 
 import { ChipField, FieldError } from "@/features/forms/fields";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
+import { EFFORT_SCALE_LABELS, UNIT_SYSTEM_LABELS } from "@/lib/onboarding/labels";
 import {
   EFFORT_SCALES,
   MAX_GOAL_LENGTH,
@@ -49,11 +51,6 @@ const DAY_LABELS = [
   "Friday",
   "Saturday",
 ] as const;
-
-const EFFORT_SCALE_LABELS: Record<(typeof EFFORT_SCALES)[number], string> = {
-  rir: "RIR — reps left in the tank",
-  rpe: "RPE — rating of perceived exertion",
-};
 
 const INPUT_CLASS =
   "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3";
@@ -155,7 +152,11 @@ export function OnboardingForm({
           {state.onboardedAt === null ? "Set up CycleFit" : "Your training setup"}
         </h1>
         <p className="text-sm text-[var(--color-ink-muted)]">
-          Enough to plan a cycle around you. You can change any of it later.
+          Enough to plan a cycle around you. You can change any of it later in{" "}
+          <Link href="/settings" className="underline">
+            Settings
+          </Link>
+          .
         </p>
       </header>
 
@@ -216,7 +217,7 @@ export function OnboardingForm({
           >
             {UNIT_SYSTEMS.map((unit) => (
               <option key={unit} value={unit}>
-                {unit === "imperial" ? "Pounds (lb)" : "Kilograms (kg)"}
+                {UNIT_SYSTEM_LABELS[unit]}
               </option>
             ))}
           </select>

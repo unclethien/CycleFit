@@ -260,6 +260,23 @@ describe("PUT /api/onboarding", () => {
     expect(await storedRestrictions(signedInUser.id)).toEqual([]);
   });
 
+  it("names the equipment slug when both slug kinds are unknown", async () => {
+    // Equipment is validated before movement patterns, so a submission wrong
+    // in both places reports the equipment slug — pinned so the shared
+    // equipment writer cannot quietly reorder the checks.
+    const response = await PUT(
+      put(
+        validInput({
+          equipmentSlugs: ["barbell", "trebuchet"],
+          restrictions: [{ description: "No lunges", movementPatternSlug: "lunge" }],
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.details).toEqual(["trebuchet"]);
+  });
+
   it("keeps one user's onboarding out of another's", async () => {
     const otherId = uuidv7();
     await db.insert(users).values({ id: otherId, displayName: "Someone else" });
