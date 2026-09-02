@@ -48,23 +48,47 @@ export async function enqueueOperation(
   db: OfflineDb,
   input: { operation: WorkoutOperation; queueGroup: string; now?: number },
 ): Promise<PendingOp> {
-  const operation = workoutOperationSchema.parse(input.operation);
+  const [row] = await enqueueOperations(db, [input]);
+  if (!row) throw new Error("The operation was not queued.");
+  return row;
+}
 
-  const row: NewPendingOp = {
-    opId: operation.operationId,
-    kind: operation.kind,
-    queueGroup: input.queueGroup,
-    entityId: operation.entityId,
-    payload: operation.payload,
-    createdAt: input.now ?? Date.now(),
-    status: "pending",
-    attempts: 0,
-    lastError: null,
-    lastAttemptAt: null,
-  };
+/**
+ * Validates a logical batch before opening one transaction, then persists all
+ * rows or none. Unilateral add/remove uses this so a storage failure cannot
+ * leave only one side durable on the device.
+ */
+export async function enqueueOperations(
+  db: OfflineDb,
+  inputs: readonly { operation: WorkoutOperation; queueGroup: string; now?: number }[],
+): Promise<PendingOp[]> {
+  const rows = inputs.map((input) => {
+    const operation = workoutOperationSchema.parse(input.operation);
 
-  const seq = await db.pendingOps.add(row);
-  return { ...row, seq };
+    return {
+      opId: operation.operationId,
+      kind: operation.kind,
+      queueGroup: input.queueGroup,
+      entityId: operation.entityId,
+      payload: operation.payload,
+      createdAt: input.now ?? Date.now(),
+      status: "pending" as const,
+      attempts: 0,
+      lastError: null,
+      lastAttemptAt: null,
+    } satisfies NewPendingOp;
+  });
+
+  if (rows.length === 0) return [];
+
+  return db.transaction("rw", db.pendingOps, async () => {
+    const queued: PendingOp[] = [];
+    for (const row of rows) {
+      const seq = await db.pendingOps.add(row);
+      queued.push({ ...row, seq });
+    }
+    return queued;
+  });
 }
 
 /**

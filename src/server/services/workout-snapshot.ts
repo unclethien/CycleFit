@@ -1,8 +1,8 @@
 import "server-only";
-import { inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
-import { exercises } from "@/server/db/schema";
+import { bodyweightEntries, exercises } from "@/server/db/schema";
 import { env } from "@/server/env";
 import {
   findActiveCycle,
@@ -100,6 +100,7 @@ export type SnapshotExerciseName = {
 export type SnapshotPreferences = {
   unitSystem: "imperial" | "metric";
   effortScale: "rir" | "rpe";
+  bodyweightKg: string | null;
   /** How long the logger rests the user after a set, absent a per-exercise value. */
   restTimerDefaultSeconds: number;
   /** Whether the logger asks to hold the screen awake (PWA.md §3). */
@@ -117,6 +118,7 @@ export type WorkoutSnapshot = {
 const DEFAULT_PREFERENCES: SnapshotPreferences = {
   unitSystem: "imperial",
   effortScale: "rir",
+  bodyweightKg: null,
   restTimerDefaultSeconds: 120,
   wakeLockEnabled: true,
 };
@@ -134,7 +136,10 @@ export async function getWorkoutSnapshot(
   userId: string,
   now: Date = new Date(),
 ): Promise<WorkoutSnapshot> {
-  const settings = await findProfileSnapshotSettings(userId);
+  const [settings, bodyweightKg] = await Promise.all([
+    findProfileSnapshotSettings(userId),
+    findLatestBodyweight(userId),
+  ]);
   const timezone = resolveTimeZone(settings?.timezone);
   const today = localDate(now, timezone);
 
@@ -167,11 +172,23 @@ export async function getWorkoutSnapshot(
       ? {
           unitSystem: settings.unitSystem,
           effortScale: settings.effortScale,
+          bodyweightKg,
           restTimerDefaultSeconds: settings.restTimerDefaultSeconds,
           wakeLockEnabled: settings.wakeLockEnabled,
         }
-      : DEFAULT_PREFERENCES,
+      : { ...DEFAULT_PREFERENCES, bodyweightKg },
   };
+}
+
+async function findLatestBodyweight(userId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ weightKg: bodyweightEntries.weightKg })
+    .from(bodyweightEntries)
+    .where(eq(bodyweightEntries.userId, userId))
+    .orderBy(desc(bodyweightEntries.measuredOn), desc(bodyweightEntries.createdAt))
+    .limit(1);
+
+  return row?.weightKg ?? null;
 }
 
 async function buildActiveSession(

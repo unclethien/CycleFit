@@ -241,6 +241,7 @@ function snapshot(
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 90,
       wakeLockEnabled: options.wakeLockEnabled ?? true,
     },

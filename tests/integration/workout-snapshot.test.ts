@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import {
+  bodyweightEntries,
   equipment,
   exerciseEquipment,
   exerciseGroups,
@@ -127,9 +128,31 @@ describe("the snapshot's shape", () => {
     expect(snapshot.preferences).toEqual({
       unitSystem: "metric",
       effortScale: "rpe",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });
+  });
+
+  it("carries the latest dated bodyweight measurement", async () => {
+    await db.insert(bodyweightEntries).values([
+      {
+        id: uuidv7(),
+        userId,
+        measuredOn: "2026-08-20",
+        weightKg: "81.00",
+      },
+      {
+        id: uuidv7(),
+        userId,
+        measuredOn: "2026-08-24",
+        weightKg: "82.50",
+      },
+    ]);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.preferences.bodyweightKg).toBe("82.50");
   });
 
   /**
@@ -157,6 +180,7 @@ describe("the snapshot's shape", () => {
     expect(snapshot.preferences).toEqual({
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });
@@ -466,11 +490,24 @@ describe("exercise names", () => {
     await applyWorkoutOperation({ userId, operation });
 
     const exerciseLogId = operation.payload.exerciseLogs[0]?.id;
-    const replacement = catalog.idByIndex[50];
+    const original = plannedForDay(plan, 0)[0];
+    const plannedIds = new Set(plannedForDay(plan, 0).map((row) => row.exerciseId));
+    const replacementSpec = catalog.specByIndex.find(
+      (spec) =>
+        original !== undefined &&
+        spec.active &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality &&
+        !plannedIds.has(catalog.idByIndex[spec.index] as string),
+    );
+    const replacement =
+      replacementSpec === undefined
+        ? undefined
+        : catalog.idByIndex[replacementSpec.index];
     if (!exerciseLogId || !replacement)
-      throw new Error("fixture is smaller than assumed");
+      throw new Error("fixture has no compatible replacement");
 
-    await applyWorkoutOperation({
+    const substituted = await applyWorkoutOperation({
       userId,
       operation: {
         operationId: uuidv7(),
@@ -479,6 +516,7 @@ describe("exercise names", () => {
         payload: { exerciseId: replacement },
       },
     });
+    expect(substituted.status).toBe("applied");
 
     const snapshot = await getWorkoutSnapshot(userId, NOW);
 

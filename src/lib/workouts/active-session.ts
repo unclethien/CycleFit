@@ -40,6 +40,27 @@ export function resolveActiveSession(
   return projectPendingOps(base, pendingOps);
 }
 
+/** Newest queued measured check-in wins; otherwise use the cached server value. */
+export function resolveKnownBodyweightKg(
+  snapshot: WorkoutSnapshotPayload | null,
+  pendingOps: PendingOp[],
+): number | null {
+  let latest: PendingOp | null = null;
+  for (const op of pendingOps) {
+    if (op.kind !== "checkin") continue;
+    const payload = op.payload as OperationOf<"checkin">["payload"];
+    if (payload.bodyweightKg === undefined) continue;
+    if (latest === null || op.seq > latest.seq) latest = op;
+  }
+
+  if (latest !== null) {
+    return (latest.payload as OperationOf<"checkin">["payload"]).bodyweightKg ?? null;
+  }
+
+  const cached = snapshot?.preferences.bodyweightKg ?? null;
+  return cached === null ? null : Number(cached);
+}
+
 /**
  * Which session is under way, before any set operation is applied.
  *
@@ -215,34 +236,50 @@ function applyEditSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
 }
 
 function applyAddSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
-  // Already present: this is a re-delivery, not a second set.
-  if (findSet(exerciseLogs, op.entityId) !== null) return;
-
   const payload = op.payload as OperationOf<"add_set">["payload"];
   const log = exerciseLogs.find((candidate) => candidate.id === payload.exerciseLogId);
   if (log === undefined) return;
 
-  log.setLogs.push({
-    ...emptySetLog(op.entityId, payload.exerciseLogId, payload.setNumber),
-    ...measurementPatch(payload),
-    isWarmup: payload.isWarmup ?? false,
-    side: payload.side ?? "both",
-    completed: payload.completed ?? false,
-    completedAt: payload.completedAt ?? null,
-  });
+  if (findSet(exerciseLogs, op.entityId) === null) {
+    addProjectedSet(log, op.entityId, payload, payload.side ?? "both");
+  }
+
+  if (
+    payload.siblingSetLogId !== undefined &&
+    (payload.side === "left" || payload.side === "right")
+  ) {
+    const siblingSide = payload.side === "left" ? "right" : "left";
+    if (findSet(exerciseLogs, payload.siblingSetLogId) === null) {
+      addProjectedSet(log, payload.siblingSetLogId, payload, siblingSide);
+    }
+  }
 
   // Stable, so unilateral rows sharing a set number keep the order they were
   // added in rather than swapping between renders.
   log.setLogs.sort((a, b) => a.setNumber - b.setNumber);
 }
 
-function applyRemoveSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
-  for (const log of exerciseLogs) {
-    const index = log.setLogs.findIndex((set) => set.id === op.entityId);
-    if (index === -1) continue;
+function addProjectedSet(
+  log: ExerciseLog,
+  id: string,
+  payload: OperationOf<"add_set">["payload"],
+  side: SetLog["side"],
+): void {
+  log.setLogs.push({
+    ...emptySetLog(id, payload.exerciseLogId, payload.setNumber),
+    ...measurementPatch(payload),
+    isWarmup: payload.isWarmup ?? false,
+    side,
+    completed: payload.completed ?? false,
+    completedAt: payload.completedAt ?? null,
+  });
+}
 
-    log.setLogs.splice(index, 1);
-    return;
+function applyRemoveSet(exerciseLogs: ExerciseLog[], op: PendingOp): void {
+  const payload = op.payload as OperationOf<"remove_set">["payload"];
+  const ids = new Set([op.entityId, payload.siblingSetLogId].filter(Boolean));
+  for (const log of exerciseLogs) {
+    log.setLogs = log.setLogs.filter((set) => !ids.has(set.id));
   }
 }
 

@@ -19,6 +19,7 @@ import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
 import { restAnchorFor } from "@/lib/workouts/rest-timer";
 import { durationFrom } from "@/lib/workouts/work-timer";
+import { resolveKnownBodyweightKg } from "@/lib/workouts/active-session";
 import type { StoppedWork } from "@/features/workouts/set-row";
 import type { SessionUser } from "@/server/auth/session";
 
@@ -171,6 +172,7 @@ function ActiveWorkout() {
    */
   const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
   const effortScale = snapshot?.preferences.effortScale ?? "rir";
+  const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
 
   /** Built once rather than scanned per card, and read for three fields each. */
   const exercisesById = new Map(
@@ -302,6 +304,7 @@ function ActiveWorkout() {
         unitSystem={unitSystem}
         unit={entryUnitFor(unitSystem)}
         effortScale={effortScale}
+        bodyweightKg={bodyweightKg}
         timingSetId={timingSetId}
         stoppedWork={stopped}
         onStartWork={startWork}

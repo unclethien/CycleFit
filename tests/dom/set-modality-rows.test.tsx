@@ -54,6 +54,7 @@ function snapshot(options: {
   /** A target the modality does not show — the shape a substitution leaves behind. */
   targetLoadKg?: string | null;
   repMin?: number | null;
+  bodyweightKg?: string | null;
   /** One entry per row; a unilateral set is two rows sharing a set number. */
   sides?: readonly ("both" | "left" | "right")[];
 }): WorkoutSnapshotPayload {
@@ -151,6 +152,7 @@ function snapshot(options: {
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: options.bodyweightKg ?? null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: false,
     },
@@ -280,6 +282,20 @@ describe("the controls a modality poses", () => {
 });
 
 describe("what a row is allowed to record", () => {
+  it("snapshots the best known bodyweight with bodyweight work", async () => {
+    await cache(snapshot({ modality: "bodyweight", bodyweightKg: "82.50" }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ bodyweightKg: 82.5 });
+  });
+
   /**
    * The negative half of the contract. Nothing downstream would object to a
    * treadmill set carrying a load: the column is nullable, the schema is wide,
@@ -319,7 +335,13 @@ describe("what a row is allowed to record", () => {
   });
 
   it("records an assisted set's assistance as assistance, not as load", async () => {
-    await cache(snapshot({ modality: "bodyweight", targetAssistedLoadKg: "18.00" }));
+    await cache(
+      snapshot({
+        modality: "bodyweight",
+        targetAssistedLoadKg: "18.00",
+        bodyweightKg: "82.50",
+      }),
+    );
     renderLogger();
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
@@ -338,8 +360,32 @@ describe("what a row is allowed to record", () => {
      * a rounding fault — and it is finer than any band is manufactured to.
      */
     expect(payload.assistedLoadKg).toBe(18.01);
+    expect(payload.bodyweightKg).toBe(82.5);
     expect(payload).not.toHaveProperty("loadKg");
     expect(payload).not.toHaveProperty("addedLoadKg");
+  });
+
+  it("keeps the bodyweight snapshot when correcting completed bodyweight work", async () => {
+    const payload = snapshot({ modality: "bodyweight", bodyweightKg: "82.50" });
+    payload.activeSession!.exerciseLogs[0]!.setLogs[0]!.completed = true;
+    payload.activeSession!.exerciseLogs[0]!.setLogs[0]!.reps = 5;
+    await cache(payload);
+    renderLogger();
+
+    const reps = await screen.findByTestId(`set-reps-${setIds[0]}`);
+    await userEvent.clear(reps);
+    await userEvent.type(reps, "6");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op).toMatchObject({
+      kind: "edit_set",
+      payload: { reps: 6, bodyweightKg: 82.5 },
+    });
   });
 });
 
@@ -401,5 +447,18 @@ describe("a unilateral exercise", () => {
     // sides record different work.
     expect(payloads.every((payload) => payload.setNumber === 2)).toBe(true);
     expect(new Set(ops.map((op) => op.entityId)).size).toBe(2);
+  });
+
+  it("offers one explicit removal control per logical pair", async () => {
+    await cache(unilateral());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`add-set-${logId}`));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: "Remove both sides" })).toHaveLength(
+        2,
+      );
+    });
   });
 });

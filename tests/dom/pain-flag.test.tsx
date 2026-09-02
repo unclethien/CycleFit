@@ -144,6 +144,7 @@ function snapshot(options: { painFlag?: boolean; notes?: string } = {}) {
     preferences: {
       unitSystem: "imperial" as const,
       effortScale: "rir" as const,
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
