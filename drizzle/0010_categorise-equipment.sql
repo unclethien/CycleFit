@@ -1,0 +1,4 @@
+UPDATE "equipment" SET "category" = 'commercial-gym' WHERE "slug" IN ('barbell', 'dumbbell', 'kettlebell', 'ez-bar', 'trap-bar', 'weight-plate', 'cable', 'landmine', 'bench-flat', 'bench-incline', 'bench-decline', 'pull-up-bar', 'plyo-box', 'medicine-ball');--> statement-breakpoint
+UPDATE "equipment" SET "category" = 'home-basic' WHERE "slug" IN ('resistance-band', 'miniband', 'superband', 'suspension-trainer', 'ab-wheel', 'sliders', 'stability-ball', 'parallette-bars', 'gymnastic-rings');--> statement-breakpoint
+UPDATE "equipment" SET "category" = 'specialty' WHERE "slug" IN ('sled', 'tire', 'sledge-hammer', 'battle-ropes', 'climbing-rope', 'slam-ball', 'wall-ball', 'sandbag', 'heavy-sandbag', 'bulgarian-bag', 'macebell', 'indian-club', 'clubbell', 'gravity-boots', 'slant-board');--> statement-breakpoint
+UPDATE "equipment" SET "category" = 'bodyweight' WHERE "slug" IN ('bodyweight');

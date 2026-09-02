@@ -114,6 +114,13 @@ describe("GET /api/onboarding", () => {
     expect(body.equipment.map((row: { slug: string }) => row.slug)).toEqual(
       expect.arrayContaining(["barbell", "dumbbell", "bodyweight"]),
     );
+    // The picker groups by bucket, so the read has to carry it.
+    expect(body.equipment).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slug: "barbell", category: "commercial-gym" }),
+        expect.objectContaining({ slug: "bodyweight", category: "bodyweight" }),
+      ]),
+    );
     expect(body.movementPatterns.map((row: { slug: string }) => row.slug)).toEqual(
       expect.arrayContaining(["horizontal-push", "vertical-pull", "squat"]),
     );

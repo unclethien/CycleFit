@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 
 import { ChipField, FieldError } from "@/features/forms/fields";
+import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import {
   EFFORT_SCALES,
   MAX_GOAL_LENGTH,
@@ -23,6 +24,7 @@ import {
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
+import type { EquipmentOption } from "@/server/repositories/taxonomy";
 
 /**
  * Onboarding (PRODUCT_SPEC §1 journey 3, FRONTEND_DATA_ARCHITECTURE.md §6).
@@ -57,7 +59,7 @@ const INPUT_CLASS =
   "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3";
 
 export type OnboardingCatalogs = {
-  equipment: { id: string; name: string; slug: string }[];
+  equipment: EquipmentOption[];
   movementPatterns: { id: string; name: string; slug: string }[];
 };
 
@@ -142,17 +144,6 @@ export function OnboardingForm({
       : [...current, day];
 
     form.setValue("availableDays", next, {
-      shouldValidate: form.formState.isSubmitted,
-    });
-  }
-
-  function toggleEquipment(slug: string): void {
-    const current = form.getValues("equipmentSlugs");
-    const next = current.includes(slug)
-      ? current.filter((entry) => entry !== slug)
-      : [...current, slug];
-
-    form.setValue("equipmentSlugs", next, {
       shouldValidate: form.formState.isSubmitted,
     });
   }
@@ -284,15 +275,14 @@ export function OnboardingForm({
           />
         </label>
 
-        <ChipField
-          label="What equipment can you reach?"
-          testId="equipment"
-          options={catalogs.equipment.map((item) => ({
-            value: item.slug,
-            label: item.name,
-          }))}
+        <EquipmentPicker
+          catalog={catalogs.equipment}
           selected={equipmentSlugs}
-          onToggle={toggleEquipment}
+          onChange={(slugs) =>
+            form.setValue("equipmentSlugs", slugs, {
+              shouldValidate: form.formState.isSubmitted,
+            })
+          }
           error={form.formState.errors.equipmentSlugs?.message}
         />
 

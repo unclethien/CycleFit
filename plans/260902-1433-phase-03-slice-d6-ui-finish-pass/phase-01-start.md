@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Equipment categories and presets"
-status: pending
+status: completed
 priority: P1
 effort: "1d"
 dependencies: []
@@ -139,14 +139,14 @@ saved answers), reveal every bucket that contains a selected slug.
 
 ## Success Criteria
 
-- [ ] Dev DB: `select category, count(*) from equipment group by 1` →
+- [x] Dev DB: `select category, count(*) from equipment group by 1` →
       commercial-gym 14, home-basic 9, specialty 15, bodyweight 1, no NULL.
-- [ ] Unit test pins migration literals to `EQUIPMENT_CATEGORIES`.
-- [ ] DOM: preset replaces selection and reveals buckets; add-more reveals the
+- [x] Unit test pins migration literals to `EQUIPMENT_CATEGORIES`.
+- [x] DOM: preset replaces selection and reveals buckets; add-more reveals the
       rest unchecked; chip ids unchanged.
-- [ ] `tests/dom/onboarding-form.test.tsx` green with the preset-first flow;
+- [x] `tests/dom/onboarding-form.test.tsx` green with the preset-first flow;
       e2e onboarding specs unchanged and green.
-- [ ] Submitted `equipmentSlugs` shape unchanged (integration test unchanged).
+- [x] Submitted `equipmentSlugs` shape unchanged (integration test unchanged).
 
 ## Risk Assessment
 

@@ -1,7 +1,7 @@
 ---
 title: "Phase 3 slice D6: UI finish pass"
 description: "Equipment presets, a general settings screen, the bottom navigation, button check-in scales and readable labels — the last pre-dogfood slice of Phase 3."
-status: pending
+status: in-progress
 priority: P1
 effort: "4-5d"
 branch: main
@@ -104,19 +104,19 @@ Verified against the tree on 2026-09-02 (HEAD `e343031`, all suites green):
 
 ## Phases
 
-| #   | Phase                                                                                    | Status  | Depends on |
-| --- | ---------------------------------------------------------------------------------------- | ------- | ---------- |
-| 1   | [Equipment categories and presets](./phase-01-start.md)                                  | Pending | —          |
-| 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Pending | 1          |
-| 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Pending | —          |
-| 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Pending | 2          |
+| #   | Phase                                                                                    | Status    | Depends on |
+| --- | ---------------------------------------------------------------------------------------- | --------- | ---------- |
+| 1   | [Equipment categories and presets](./phase-01-start.md)                                  | Completed | —          |
+| 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Pending   | 1          |
+| 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Pending   | —          |
+| 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Pending   | 2          |
 
 Phases 1, 3 and 4's control work are independent; 4 is sequenced last because
 its label sweep and the parent-plan sync-back must see the finished slice.
 
 ## Success Criteria
 
-- [ ] Onboarding offers "Commercial gym", "Home / minimal" and "Everything";
+- [x] Onboarding offers "Commercial gym", "Home / minimal" and "Everything";
       choosing one checks that preset's equipment and shows it for unchecking;
       "Add more equipment" reveals the remaining buckets. All 39 dev rows carry
       a category.

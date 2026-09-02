@@ -71,9 +71,9 @@ export const MUSCLE_GROUPS = [
 ] as const;
 
 export const EQUIPMENT_ITEMS = [
-  { slug: "barbell", name: "Barbell" },
-  { slug: "dumbbell", name: "Dumbbell" },
-  { slug: "bodyweight", name: "Bodyweight" },
+  { slug: "barbell", name: "Barbell", category: "commercial-gym" },
+  { slug: "dumbbell", name: "Dumbbell", category: "commercial-gym" },
+  { slug: "bodyweight", name: "Bodyweight", category: "bodyweight" },
 ] as const;
 
 export const MOVEMENT_PATTERNS = [
@@ -247,7 +247,9 @@ export async function seedCatalog(): Promise<SeededCatalog> {
   for (const item of EQUIPMENT_ITEMS) {
     const id = uuidv7();
     equipmentIdBySlug.set(item.slug, id);
-    await db.insert(equipment).values({ id, name: item.name, slug: item.slug });
+    await db
+      .insert(equipment)
+      .values({ id, name: item.name, slug: item.slug, category: item.category });
   }
 
   const patternIdBySlug = new Map<string, string>();

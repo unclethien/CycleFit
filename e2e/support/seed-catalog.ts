@@ -34,8 +34,8 @@ const MUSCLES = [
 ] as const;
 
 const EQUIPMENT = [
-  { slug: "barbell", name: "Barbell" },
-  { slug: "bodyweight", name: "Bodyweight" },
+  { slug: "barbell", name: "Barbell", category: "commercial-gym" },
+  { slug: "bodyweight", name: "Bodyweight", category: "bodyweight" },
 ] as const;
 
 /**
@@ -119,11 +119,10 @@ export async function seedCatalog(pool: Pool): Promise<void> {
   const equipmentIds = new Map<string, string>();
   for (const item of EQUIPMENT) {
     const id = uuidv7();
-    await pool.query(`insert into equipment (id, name, slug) values ($1, $2, $3)`, [
-      id,
-      item.name,
-      item.slug,
-    ]);
+    await pool.query(
+      `insert into equipment (id, name, slug, category) values ($1, $2, $3, $4)`,
+      [id, item.name, item.slug, item.category],
+    );
     equipmentIds.set(item.slug, id);
   }
 
