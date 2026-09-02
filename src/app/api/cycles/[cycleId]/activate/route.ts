@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 const FAILURES = {
   not_found: ["not_found", "That cycle does not exist."],
   not_draft: ["conflict", "Only a draft cycle can be activated."],
-  incomplete: ["bad_request", "A cycle needs all fourteen days before it can start."],
+  invalid: ["bad_request", "Fix the invalid cycle plan before activating it."],
   already_active: ["conflict", "You already have an active cycle."],
 } as const;
 

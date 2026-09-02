@@ -18,6 +18,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import type { SeededCatalog } from "./exercise-catalog";
+import { sidesFor } from "@/lib/workouts/modality";
 
 /**
  * A deterministic fourteen-day cycle for the workout suites.
@@ -50,10 +51,12 @@ export type SeededPlannedExercise = {
   dayOffset: number;
   workoutDayId: string;
   exerciseId: string;
+  modality: string;
+  laterality: string | null;
   position: number;
   sets: number;
-  repMin: number;
-  repMax: number;
+  repMin: number | null;
+  repMax: number | null;
 };
 
 /**
@@ -136,7 +139,8 @@ export async function seedPlan(input: {
       // exercise; previous-performance assertions depend on that.
       const catalogIndex = trainingIndex * EXERCISES_PER_DAY + position;
       const exerciseId = input.catalog.idByIndex[catalogIndex];
-      if (exerciseId === undefined) {
+      const spec = input.catalog.specByIndex[catalogIndex];
+      if (exerciseId === undefined || spec === undefined) {
         throw new Error(`Catalog has no exercise at index ${catalogIndex}`);
       }
 
@@ -145,10 +149,12 @@ export async function seedPlan(input: {
         dayOffset: offset,
         workoutDayId,
         exerciseId,
+        modality: spec.modality,
+        laterality: spec.laterality,
         position,
         sets: 3,
-        repMin: 8,
-        repMax: 12,
+        repMin: spec.modality === "isometric" ? null : 8,
+        repMax: spec.modality === "isometric" ? null : 12,
       };
 
       await db.insert(plannedExercises).values({
@@ -159,7 +165,8 @@ export async function seedPlan(input: {
         sets: row.sets,
         repMin: row.repMin,
         repMax: row.repMax,
-        targetLoadKg: "60.00",
+        targetLoadKg: spec.modality === "strength" ? "60.00" : null,
+        targetDurationSeconds: spec.modality === "isometric" ? 60 : null,
         restSeconds: 120,
         progressionStrategy: "double_progression",
         sourceType: "established",
@@ -201,7 +208,6 @@ export function buildStartSession(input: {
   dayOffset: number;
   operationId?: string;
   sessionId?: string;
-  setsPerExercise?: number;
   startedAt?: string;
 }): {
   operationId: string;
@@ -217,7 +223,11 @@ export function buildStartSession(input: {
       plannedExerciseId: string;
       exerciseId: string;
       position: number;
-      setLogs: { id: string; setNumber: number }[];
+      setLogs: {
+        id: string;
+        setNumber: number;
+        side?: "both" | "left" | "right";
+      }[];
     }[];
   };
 } {
@@ -225,8 +235,6 @@ export function buildStartSession(input: {
   if (workoutDayId === undefined) {
     throw new Error(`Plan has no day at offset ${input.dayOffset}`);
   }
-
-  const setsPerExercise = input.setsPerExercise ?? 3;
 
   return {
     operationId: input.operationId ?? uuidv7(),
@@ -242,10 +250,13 @@ export function buildStartSession(input: {
         plannedExerciseId: planned.id,
         exerciseId: planned.exerciseId,
         position: planned.position,
-        setLogs: Array.from({ length: setsPerExercise }, (_unused, index) => ({
-          id: uuidv7(),
-          setNumber: index + 1,
-        })),
+        setLogs: Array.from({ length: planned.sets }, (_unused, index) =>
+          sidesFor(planned.laterality).map((side) => ({
+            id: uuidv7(),
+            setNumber: index + 1,
+            ...(side === "both" ? {} : { side }),
+          })),
+        ).flat(),
       })),
     },
   };

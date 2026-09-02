@@ -1,10 +1,17 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { cyclePlanSchema } from "@/lib/cycles/plan-input";
 import { db } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
-import { trainingCycles, workoutDays } from "@/server/db/schema";
+import {
+  exerciseGroups,
+  exercises,
+  plannedExercises,
+  trainingCycles,
+  workoutDays,
+} from "@/server/db/schema";
+import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
 
 /**
  * Making a cycle live.
@@ -19,7 +26,10 @@ import { trainingCycles, workoutDays } from "@/server/db/schema";
 
 export type ActivationOutcome =
   | { ok: true; activatedAt: Date }
-  | { ok: false; reason: "not_found" | "not_draft" | "incomplete" | "already_active" };
+  | {
+      ok: false;
+      reason: "not_found" | "not_draft" | "invalid" | "already_active";
+    };
 
 export async function activateCycle(
   userId: string,
@@ -30,22 +40,181 @@ export async function activateCycle(
   try {
     return await db.transaction(async (tx) => {
       const [cycle] = await tx
-        .select({ id: trainingCycles.id })
+        .select({
+          id: trainingCycles.id,
+          status: trainingCycles.status,
+          startsOn: trainingCycles.startsOn,
+          goal: trainingCycles.goal,
+        })
         .from(trainingCycles)
         .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
+        .for("update")
         .limit(1);
 
       if (!cycle) return { ok: false, reason: "not_found" } as const;
+      if (cycle.status !== "draft") return { ok: false, reason: "not_draft" } as const;
 
-      const [dayCount] = await tx
-        .select({ count: sql<number>`count(*)::int` })
+      const days = await tx
+        .select({
+          id: workoutDays.id,
+          dayOffset: workoutDays.dayOffset,
+          name: workoutDays.name,
+          isRest: workoutDays.isRest,
+          estimatedMinutes: workoutDays.estimatedMinutes,
+          notes: workoutDays.notes,
+        })
         .from(workoutDays)
-        .where(eq(workoutDays.cycleId, cycleId));
+        .where(eq(workoutDays.cycleId, cycleId))
+        .orderBy(asc(workoutDays.dayOffset), asc(workoutDays.id));
 
-      // A short cycle would activate and then leave /today with nothing to
-      // schedule on the days it is missing.
-      if (dayCount?.count !== CYCLE_DAY_COUNT) {
-        return { ok: false, reason: "incomplete" } as const;
+      const dayIds = days.map((day) => day.id);
+      const [groups, planned] =
+        dayIds.length === 0
+          ? [[], []]
+          : await Promise.all([
+              tx
+                .select({
+                  id: exerciseGroups.id,
+                  workoutDayId: exerciseGroups.workoutDayId,
+                  kind: exerciseGroups.kind,
+                  label: exerciseGroups.label,
+                  rounds: exerciseGroups.rounds,
+                  restSecondsAfter: exerciseGroups.restSecondsAfter,
+                  position: exerciseGroups.position,
+                })
+                .from(exerciseGroups)
+                .where(inArray(exerciseGroups.workoutDayId, dayIds))
+                .orderBy(asc(exerciseGroups.position), asc(exerciseGroups.id)),
+              tx
+                .select({
+                  id: plannedExercises.id,
+                  workoutDayId: plannedExercises.workoutDayId,
+                  exerciseId: plannedExercises.exerciseId,
+                  groupId: plannedExercises.groupId,
+                  position: plannedExercises.position,
+                  groupPosition: plannedExercises.groupPosition,
+                  sets: plannedExercises.sets,
+                  repMin: plannedExercises.repMin,
+                  repMax: plannedExercises.repMax,
+                  targetLoadKg: plannedExercises.targetLoadKg,
+                  targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+                  targetRir: plannedExercises.targetRir,
+                  targetRpe: plannedExercises.targetRpe,
+                  targetDurationSeconds: plannedExercises.targetDurationSeconds,
+                  targetDistanceM: plannedExercises.targetDistanceM,
+                  restSeconds: plannedExercises.restSeconds,
+                  progressionStrategy: plannedExercises.progressionStrategy,
+                  sourceType: plannedExercises.sourceType,
+                  note: plannedExercises.note,
+                })
+                .from(plannedExercises)
+                .where(inArray(plannedExercises.workoutDayId, dayIds))
+                .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
+            ]);
+
+      const storedOrderingIsValid = days.every((day) => {
+        const dayGroups = groups.filter((group) => group.workoutDayId === day.id);
+        const dayExercises = planned.filter((row) => row.workoutDayId === day.id);
+        if (
+          !hasContiguousPositions(dayGroups) ||
+          !hasContiguousPositions(dayExercises)
+        ) {
+          return false;
+        }
+
+        const nextGroupPosition = new Map<string, number>();
+        return dayExercises.every((row) => {
+          if (row.groupId === null) return row.groupPosition === null;
+
+          const expected = nextGroupPosition.get(row.groupId) ?? 0;
+          nextGroupPosition.set(row.groupId, expected + 1);
+          return row.groupPosition === expected;
+        });
+      });
+
+      if (!storedOrderingIsValid) {
+        return { ok: false, reason: "invalid" } as const;
+      }
+
+      const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
+      const canonical =
+        exerciseIds.length === 0
+          ? []
+          : await tx
+              .select({
+                id: exercises.id,
+                active: exercises.active,
+                modality: exercises.modality,
+                laterality: exercises.laterality,
+              })
+              .from(exercises)
+              .where(inArray(exercises.id, exerciseIds))
+              .for("share")
+              .orderBy(asc(exercises.id));
+      const canonicalById = new Map(canonical.map((row) => [row.id, row]));
+
+      const persistedPlan = cyclePlanSchema.safeParse({
+        startsOn: cycle.startsOn,
+        goal: cycle.goal,
+        days: days.map((day) => ({
+          dayOffset: day.dayOffset,
+          name: day.name,
+          isRest: day.isRest,
+          estimatedMinutes: day.estimatedMinutes,
+          notes: day.notes ?? undefined,
+          groups: groups
+            .filter((group) => group.workoutDayId === day.id)
+            .map((group) => ({
+              id: group.id,
+              kind: group.kind,
+              label: group.label,
+              rounds: group.rounds,
+              restSecondsAfter: group.restSecondsAfter,
+            })),
+          exercises: planned
+            .filter((row) => row.workoutDayId === day.id)
+            .map((row) => ({
+              id: row.id,
+              exerciseId: row.exerciseId,
+              groupId: row.groupId,
+              sets: row.sets,
+              repMin: row.repMin,
+              repMax: row.repMax,
+              targetLoadKg: numeric(row.targetLoadKg),
+              targetAssistedLoadKg: numeric(row.targetAssistedLoadKg),
+              targetRir: row.targetRir,
+              targetRpe: numeric(row.targetRpe),
+              targetDurationSeconds: row.targetDurationSeconds,
+              targetDistanceM: numeric(row.targetDistanceM),
+              restSeconds: row.restSeconds,
+              progressionStrategy: row.progressionStrategy,
+              sourceType: row.sourceType,
+              note: row.note ?? undefined,
+            })),
+        })),
+      });
+
+      if (!persistedPlan.success || canonical.length !== exerciseIds.length) {
+        return { ok: false, reason: "invalid" } as const;
+      }
+
+      for (const row of planned) {
+        const exercise = canonicalById.get(row.exerciseId);
+        if (
+          !exercise?.active ||
+          validatePlannedTargets(exercise, {
+            repMin: row.repMin,
+            repMax: row.repMax,
+            targetLoadKg: row.targetLoadKg,
+            targetAssistedLoadKg: row.targetAssistedLoadKg,
+            targetRir: row.targetRir,
+            targetRpe: row.targetRpe,
+            targetDurationSeconds: row.targetDurationSeconds,
+            targetDistanceM: row.targetDistanceM,
+          })
+        ) {
+          return { ok: false, reason: "invalid" } as const;
+        }
       }
 
       /**
@@ -77,4 +246,12 @@ export async function activateCycle(
     }
     throw error;
   }
+}
+
+function numeric(value: string | null): number | null {
+  return value === null ? null : Number(value);
+}
+
+function hasContiguousPositions(rows: readonly { position: number }[]): boolean {
+  return rows.every((row, index) => row.position === index);
 }
