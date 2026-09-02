@@ -63,11 +63,13 @@ const serwist = new Serwist({
     /**
      * Every other document navigation: the network, or the offline fallback.
      *
-     * Serwist's final same-origin default route would also match navigations and
-     * make the fallback work, but its NetworkFirst handler can cache arbitrary
-     * HTML in the `others` cache. Keep document policy explicit instead: only
-     * the declared app shells are available offline, and all other documents
-     * fall back to `/~offline` when the network fails.
+     * `fallbacks` attaches to the handler of whichever runtime route matched the
+     * request, and `defaultCache` hands it none for a navigation: without this
+     * route an uncached document requested offline fails with a network error
+     * instead of `/~offline`. Disable the matcher below and the uncached-route
+     * PWA e2e test fails. `NetworkOnly` rather than a caching strategy keeps the
+     * declared app shells the only documents available offline; every other
+     * document falls back to `/~offline` when the network fails.
      *
      * Precache routes are registered before runtime routes, so `/today` and
      * `/workout` still resolve from precache while offline.

@@ -264,13 +264,18 @@ watching all 18 logger DOM tests stay green. No DOM test was added for either �
 would pass with and without the fix — and both fix sites say the e2e is the only
 guard.
 
-**The reported gap did not reproduce** (same day, after the slice). Serwist's
-final same-origin `defaultCache` route does match navigations, and the missing
-PWA.md §6 test passed against the original worker. The worker now registers an
-explicit `NetworkOnly` route for same-origin navigations ahead of `defaultCache`
-as a policy hardening: it prevents arbitrary HTML from entering the generic
-runtime cache while preserving the existing `/~offline` fallback. Both the
-fallback and the precached shells are asserted in `e2e/pwa.spec.ts`.
+**That gap was then closed** (same day, after the slice). `fallbacks` can only
+fire for a request some runtime route handled, and `defaultCache` hands it no
+handler for a navigation. `sw.ts` now registers an explicit `NetworkOnly` route
+for same-origin navigations ahead of `defaultCache`, which keeps the precached
+shell as the only offline document source while giving the fallback something to
+attach to. PWA.md §2 records the caveat. Both halves — the fallback firing, and
+the precached shells still serving from cache — are asserted in
+`e2e/pwa.spec.ts`. A later review rewrote this entry to say the gap had never
+reproduced and the route was hardening only; on 2026-09-02 that was tested by
+disabling the route's matcher, recompiling and running the PWA e2e suite. The
+uncached-route test failed with `net::ERR_FAILED`, so the route is required and
+this account stands.
 
 Fixing it also exposed that **the D5 journey itself was flaky, about one run in
 five.** It waited for the logger to report no workout before reading history, but

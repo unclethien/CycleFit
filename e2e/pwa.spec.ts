@@ -149,8 +149,9 @@ test.describe("progressive web app shell", () => {
 
   /**
    * PWA.md §6: navigate to an uncached route and assert that the offline page
-   * renders instead of a browser error. This guards the fallback contract while
-   * the explicit navigation route keeps arbitrary HTML out of runtime caches.
+   * renders instead of a browser error. This is the test that proves the explicit
+   * navigation route in sw.ts is load-bearing: disable its matcher and this
+   * fails with net::ERR_FAILED.
    */
   test("serves the offline page for an uncached route, not a browser error", async ({
     page,
@@ -180,9 +181,10 @@ test.describe("progressive web app shell", () => {
     /**
      * The other half of the rule above, and the one that matters more: the
      * navigation route must not swallow the shells the cold start depends on.
-     * It skips whatever the precache manifest carries, so this fails the moment
-     * that exclusion stops working — and the failure would be `/workout`
-     * rendering the offline page during a workout.
+     * Nothing in sw.ts excludes them; the guarantee is that precache routes are
+     * matched before any runtime route. This fails the moment that precedence
+     * stops holding — and the failure would be `/workout` rendering the offline
+     * page during a workout.
      */
     await page.goto("/today");
     await page.evaluate(() => navigator.serviceWorker.ready);
