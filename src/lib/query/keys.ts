@@ -87,6 +87,16 @@ export const onboardingKeys = {
 };
 
 /**
+ * Settings. One key for the preferences read; a save primes it with the stored
+ * body and invalidates the snapshot and onboarding keys, which is where the
+ * logger and `/today` actually read these values from.
+ */
+export const settingsKeys = {
+  all: ["settings"] as const,
+  preferences: () => [...settingsKeys.all, "preferences"] as const,
+};
+
+/**
  * Training cycles. `detail` takes the cycle id; the builder edits one cycle at
  * a time and invalidates the list on every structural change, because a saved
  * day count or an activation both change how the list reads.

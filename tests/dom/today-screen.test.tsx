@@ -143,6 +143,8 @@ describe("today screen", () => {
     renderScreen(true);
 
     expect(await screen.findByTestId("checkin")).toBeDefined();
+    // Settings is the general screen, not the security sub-page.
+    expect(screen.getByTestId("settings-link").getAttribute("href")).toBe("/settings");
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();
     expect(screen.getByTestId("today-sync-badge").textContent).toBe(
       "Saved · 0 pending",

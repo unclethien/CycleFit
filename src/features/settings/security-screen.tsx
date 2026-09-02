@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -130,7 +131,14 @@ export function SecurityScreen({
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-8 px-6 py-10">
       <header>
-        <h1 className="text-2xl font-semibold">Security</h1>
+        <Link
+          href="/settings"
+          className="text-sm underline"
+          data-testid="settings-back-link"
+        >
+          ← Settings
+        </Link>
+        <h1 className="mt-2 text-2xl font-semibold">Security</h1>
         <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
           Signed in as {displayName}
           {isAdmin ? " · administrator" : ""}

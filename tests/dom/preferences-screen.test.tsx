@@ -1,0 +1,206 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PreferencesScreen } from "@/features/settings/preferences-screen";
+import { onboardingKeys, workoutKeys } from "@/lib/query/keys";
+
+/**
+ * The client half of the settings contract; the server half is
+ * tests/integration/preferences-route.test.ts.
+ *
+ * The screen seeds a form from one read and replaces everything with one PUT,
+ * so what is worth proving is the seeding, the wire body, and that the caches
+ * the logger and `/today` read from are invalidated when the save lands.
+ */
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+const PAYLOAD = {
+  preferences: {
+    unitSystem: "imperial",
+    effortScale: "rir",
+    restTimerDefaultSeconds: 120,
+    wakeLockEnabled: true,
+    equipmentSlugs: ["dumbbell"],
+  },
+  equipment: [
+    { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },
+    { id: "e2", name: "Dumbbell", slug: "dumbbell", category: "commercial-gym" },
+    {
+      id: "e3",
+      name: "Resistance Band",
+      slug: "resistance-band",
+      category: "home-basic",
+    },
+  ],
+};
+
+let sent: { method: string | undefined; body: unknown }[] = [];
+let putStatus = 200;
+let getStatus = 200;
+
+function json(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderScreen(): QueryClient {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
+        sent.push({ method: "PUT", body });
+        return Promise.resolve(
+          putStatus === 200
+            ? json({ preferences: body }, 200)
+            : json(
+                { error: { code: "internal", message: "Database unavailable." } },
+                500,
+              ),
+        );
+      }
+
+      if (url === "/api/settings/preferences") {
+        return Promise.resolve(
+          getStatus === 200
+            ? json(PAYLOAD, 200)
+            : json({ error: { code: "internal", message: "offline" } }, 503),
+        );
+      }
+
+      throw new Error(`unexpected fetch ${url}`);
+    }),
+  );
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <PreferencesScreen />
+    </QueryClientProvider>,
+  );
+
+  return queryClient;
+}
+
+beforeEach(() => {
+  sent = [];
+  putStatus = 200;
+  getStatus = 200;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("preferences screen", () => {
+  it("seeds every field from the read, equipment included", async () => {
+    renderScreen();
+
+    expect(
+      (await screen.findByTestId<HTMLSelectElement>("preferences-unit-system")).value,
+    ).toBe("imperial");
+    expect(
+      screen.getByTestId<HTMLSelectElement>("preferences-effort-scale").value,
+    ).toBe("rir");
+    expect(screen.getByTestId<HTMLInputElement>("preferences-rest-seconds").value).toBe(
+      "120",
+    );
+    expect(screen.getByTestId<HTMLInputElement>("preferences-wake-lock").checked).toBe(
+      true,
+    );
+    // The saved slug's bucket is revealed with the chip ticked, and the rest of
+    // that bucket is there to tick.
+    expect(
+      screen.getByTestId("pick-equipment-dumbbell").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("pick-equipment-barbell").getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(screen.queryByTestId("pick-equipment-resistance-band")).toBeNull();
+  });
+
+  it("refuses a rest default outside the bounds without sending", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const rest = await screen.findByTestId("preferences-rest-seconds");
+    await user.clear(rest);
+    await user.type(rest, "0");
+    await user.click(screen.getByTestId("save-preferences"));
+
+    expect(await screen.findByTestId("rest-seconds-error")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("PUTs the whole answer and invalidates what the logger reads", async () => {
+    const user = userEvent.setup();
+    const queryClient = renderScreen();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    await user.selectOptions(
+      await screen.findByTestId("preferences-unit-system"),
+      "metric",
+    );
+    const rest = screen.getByTestId("preferences-rest-seconds");
+    await user.clear(rest);
+    await user.type(rest, "90");
+    await user.click(screen.getByTestId("preferences-wake-lock"));
+    await user.click(screen.getByTestId("pick-equipment-barbell"));
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // One PUT with every field, not a patch of what changed.
+    expect(sent[0]?.body).toEqual({
+      unitSystem: "metric",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 90,
+      wakeLockEnabled: false,
+      equipmentSlugs: ["barbell", "dumbbell"],
+    });
+
+    expect(await screen.findByTestId("preferences-saved")).toBeDefined();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: workoutKeys.snapshots() });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: onboardingKeys.all });
+  });
+
+  it("surfaces a rejected save instead of pretending it worked", async () => {
+    const user = userEvent.setup();
+    putStatus = 500;
+    renderScreen();
+
+    await screen.findByTestId("preferences-form");
+    await user.click(screen.getByTestId("save-preferences"));
+
+    expect(await screen.findByTestId("submit-error")).toBeDefined();
+    expect(screen.queryByTestId("preferences-saved")).toBeNull();
+  });
+
+  it("shows the read failing rather than an empty form that would save blanks", async () => {
+    getStatus = 503;
+    renderScreen();
+
+    expect(await screen.findByTestId("preferences-load-error")).toBeDefined();
+    expect(screen.queryByTestId("preferences-form")).toBeNull();
+  });
+});

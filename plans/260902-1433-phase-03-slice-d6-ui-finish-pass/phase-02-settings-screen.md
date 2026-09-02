@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Settings screen"
-status: pending
+status: completed
 priority: P1
 effort: "1.5d"
 dependencies: [1]
@@ -126,13 +126,13 @@ Equipment (`EquipmentPicker`), Security link.
 
 ## Success Criteria
 
-- [ ] `/settings` renders current values and saves all five in one PUT.
-- [ ] Integration: 0 and 3601 seconds → 400; unknown slug → 400 with the
+- [x] `/settings` renders current values and saves all five in one PUT.
+- [x] Integration: 0 and 3601 seconds → 400; unknown slug → 400 with the
       offending slugs; `onboarded_at` untouched.
-- [ ] Unit: preferences bound and snapshot bound agree on 3600.
-- [ ] `saveOnboarding` behaviour unchanged (existing integration tests green
+- [x] Unit: preferences bound and snapshot bound agree on 3600.
+- [x] `saveOnboarding` behaviour unchanged (existing integration tests green
       after the extraction, before the new code lands).
-- [ ] Onboarding copy names Settings; Today links to `/settings`.
+- [x] Onboarding copy names Settings; Today links to `/settings`.
 
 ## Risk Assessment
 

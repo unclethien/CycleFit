@@ -107,7 +107,7 @@ Verified against the tree on 2026-09-02 (HEAD `e343031`, all suites green):
 | #   | Phase                                                                                    | Status    | Depends on |
 | --- | ---------------------------------------------------------------------------------------- | --------- | ---------- |
 | 1   | [Equipment categories and presets](./phase-01-start.md)                                  | Completed | —          |
-| 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Pending   | 1          |
+| 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Completed | 1          |
 | 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Pending   | —          |
 | 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Pending   | 2          |
 
@@ -120,10 +120,10 @@ its label sweep and the parent-plan sync-back must see the finished slice.
       choosing one checks that preset's equipment and shows it for unchecking;
       "Add more equipment" reveals the remaining buckets. All 39 dev rows carry
       a category.
-- [ ] `/settings` edits units, effort scale, rest default, Wake Lock default and
+- [x] `/settings` edits units, effort scale, rest default, Wake Lock default and
       equipment; a saved change is what the logger renders on its next snapshot
       read; rest seconds outside 1–3600 are refused server-side.
-- [ ] Onboarding copy names Settings as where answers change later.
+- [x] Onboarding copy names Settings as where answers change later.
 - [ ] A four-tab bottom bar (Today, Plan, Library, History) is present on every
       app screen with the current tab marked; `/today` and `/workout` still
       serve from precache offline (existing PWA e2e).

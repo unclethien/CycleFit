@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  MAX_REST_SECONDS,
+  MIN_REST_SECONDS,
+  preferencesSchema,
+} from "@/lib/settings/preferences";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
+
+/**
+ * The settings contract, checked without a database.
+ *
+ * The one claim that matters beyond shape: the rest-timer bounds Settings
+ * enforces are the bounds the offline snapshot enforces. A value Settings
+ * accepted but the snapshot refused would make the cached workout fail its
+ * parse and read back as "no cached workout" in airplane mode.
+ */
+
+const VALID = {
+  unitSystem: "metric",
+  effortScale: "rpe",
+  restTimerDefaultSeconds: 90,
+  wakeLockEnabled: false,
+  equipmentSlugs: ["dumbbell", "barbell", "dumbbell"],
+};
+
+const SNAPSHOT_PREFERENCES = {
+  unitSystem: "metric",
+  effortScale: "rpe",
+  bodyweightKg: null,
+  wakeLockEnabled: false,
+};
+
+function snapshotAccepts(restTimerDefaultSeconds: number): boolean {
+  return workoutSnapshotSchema.shape.preferences.safeParse({
+    ...SNAPSHOT_PREFERENCES,
+    restTimerDefaultSeconds,
+  }).success;
+}
+
+function settingsAccept(restTimerDefaultSeconds: number): boolean {
+  return preferencesSchema.safeParse({ ...VALID, restTimerDefaultSeconds }).success;
+}
+
+describe("preferences shape", () => {
+  it("accepts a complete answer and normalises the equipment set", () => {
+    const parsed = preferencesSchema.parse(VALID);
+
+    // De-duplicated and sorted, exactly as onboarding stores it — the two
+    // writers share the slug schema so a round trip through either is stable.
+    expect(parsed.equipmentSlugs).toEqual(["barbell", "dumbbell"]);
+    expect(parsed.wakeLockEnabled).toBe(false);
+  });
+
+  it("rejects a value outside an enum", () => {
+    expect(
+      preferencesSchema.safeParse({ ...VALID, unitSystem: "stones" }).success,
+    ).toBe(false);
+    expect(
+      preferencesSchema.safeParse({ ...VALID, effortScale: "vibes" }).success,
+    ).toBe(false);
+  });
+
+  it("requires a boolean for Wake Lock rather than coercing one", () => {
+    // A defaulted or coerced value here would silently turn the screen-awake
+    // behaviour on for someone who left the box alone.
+    expect(
+      preferencesSchema.safeParse({ ...VALID, wakeLockEnabled: "yes" }).success,
+    ).toBe(false);
+    expect(
+      preferencesSchema.safeParse({ ...VALID, wakeLockEnabled: undefined }).success,
+    ).toBe(false);
+  });
+
+  it("rejects a rest default that is not whole seconds", () => {
+    expect(settingsAccept(90.5)).toBe(false);
+    expect(settingsAccept(Number.NaN)).toBe(false);
+  });
+});
+
+describe("rest-timer bounds pinned against the snapshot schema", () => {
+  it("agree on the ceiling", () => {
+    expect(settingsAccept(MAX_REST_SECONDS)).toBe(true);
+    expect(snapshotAccepts(MAX_REST_SECONDS)).toBe(true);
+
+    expect(settingsAccept(MAX_REST_SECONDS + 1)).toBe(false);
+    expect(snapshotAccepts(MAX_REST_SECONDS + 1)).toBe(false);
+  });
+
+  it("agree on the floor", () => {
+    expect(settingsAccept(MIN_REST_SECONDS)).toBe(true);
+    expect(snapshotAccepts(MIN_REST_SECONDS)).toBe(true);
+
+    expect(settingsAccept(MIN_REST_SECONDS - 1)).toBe(false);
+    expect(snapshotAccepts(MIN_REST_SECONDS - 1)).toBe(false);
+  });
+});

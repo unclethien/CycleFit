@@ -26,6 +26,21 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/onboarding",
 }));
 
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
 const CATALOGS: OnboardingCatalogs = {
   equipment: [
     { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },

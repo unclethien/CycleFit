@@ -130,8 +130,9 @@ export function TodayScreen() {
             Library
           </Link>
           <Link
-            href="/settings/security"
+            href="/settings"
             className="text-[var(--color-ink-muted)] underline"
+            data-testid="settings-link"
           >
             Settings
           </Link>

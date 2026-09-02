@@ -65,6 +65,17 @@ const slug = z
   .max(120)
   .regex(/^[a-z0-9-]+$/, "must be a lowercase slug");
 
+/**
+ * The equipment set, as onboarding and Settings both submit it. May be empty:
+ * someone training at home with nothing but the floor still has a valid answer,
+ * and bodyweight work needs no equipment row to be plannable. De-duplicated and
+ * sorted so a round trip through either screen is stable.
+ */
+export const equipmentSlugsSchema = z
+  .array(slug)
+  .max(200)
+  .transform((slugs) => [...new Set(slugs)].sort());
+
 /** Day-of-week integers, 0 = Sunday, matching `user_profiles.available_days`. */
 const dayOfWeek = z.int().min(0).max(6);
 
@@ -122,14 +133,7 @@ export const onboardingSchema = z.object({
     .min(MIN_WORKOUT_MINUTES, "That is too short to fit a workout.")
     .max(MAX_WORKOUT_MINUTES, "That is longer than a session should run."),
 
-  /**
-   * May be empty. Someone training at home with nothing but the floor still has
-   * a valid answer, and bodyweight work needs no equipment row to be plannable.
-   */
-  equipmentSlugs: z
-    .array(slug)
-    .max(200)
-    .transform((slugs) => [...new Set(slugs)].sort()),
+  equipmentSlugs: equipmentSlugsSchema,
 
   restrictions: z.array(restriction).max(MAX_RESTRICTIONS).default([]),
 });
