@@ -18,6 +18,9 @@
 
 :root {
   color-scheme: dark;
+  /* The (app) layout pads content by this so the fixed bar hides nothing. The
+     bar adds the bottom safe-area inset itself; body already pads for it. */
+  --bottom-nav-height: 3.5rem;
 }
 
 html,
@@ -34,6 +37,14 @@ body {
   /* Respect the iPhone notch/home indicator in standalone display mode. */
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* Inside the signed-in shell a page's full-height main gives up the strip the
+   fixed bar covers, so a short screen fits without scrolling and a long one
+   still ends above the bar. Unlayered on purpose: it must win over the
+   utility that set the full height. */
+.app-shell > main {
+  min-height: calc(100dvh - var(--bottom-nav-height));
 }
 
 /* Gym use: taps land on gloved, sweaty hands. 44px is the iOS minimum. */

@@ -199,6 +199,8 @@ test.describe("progressive web app shell", () => {
       await expect(page.getByRole("heading", { name: /you.re offline/i })).toHaveCount(
         0,
       );
+      // The shell includes the (app) layout's bar, so it must precache with it.
+      await expect(page.getByTestId("nav-today")).toBeVisible();
     }
 
     await expect(page.getByRole("heading", { name: "Workout" })).toBeVisible();

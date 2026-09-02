@@ -132,7 +132,7 @@ describe("today screen", () => {
      * the click resolves. Leaving the nav up here is how a user ends up
      * somewhere they did not choose.
      */
-    expect(screen.queryByTestId("library-link")).toBeNull();
+    expect(screen.queryByTestId("settings-link")).toBeNull();
     expect(screen.queryByTestId("today-plan-link")).toBeNull();
     expect(screen.queryByTestId("today-workout-none")).toBeNull();
     expect(screen.queryByTestId("start-workout")).toBeNull();
