@@ -58,8 +58,10 @@ export const exerciseKeys = {
 export const workoutKeys = {
   all: ["workouts"] as const,
   snapshots: () => [...workoutKeys.all, "snapshot"] as const,
-  cachedSnapshot: () => [...workoutKeys.snapshots(), "cached"] as const,
-  liveSnapshot: () => [...workoutKeys.snapshots(), "live"] as const,
+  cachedSnapshot: (queueOwnerId: string) =>
+    [...workoutKeys.snapshots(), queueOwnerId, "cached"] as const,
+  liveSnapshot: (queueOwnerId: string) =>
+    [...workoutKeys.snapshots(), queueOwnerId, "live"] as const,
   /**
    * The queue rows themselves, read alongside the snapshot (§2).
    *
@@ -69,7 +71,8 @@ export const workoutKeys = {
    * so the key would not change and the screen would keep rendering rows from
    * before the failure. The engine's own notifications invalidate this instead.
    */
-  pendingOps: () => [...workoutKeys.all, "pending-ops"] as const,
+  pendingOps: (queueOwnerId: string) =>
+    [...workoutKeys.all, queueOwnerId, "pending-ops"] as const,
 };
 
 /**

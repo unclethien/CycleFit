@@ -313,8 +313,8 @@ test.describe("logging a workout offline and reading it back", () => {
         timeout: 30_000,
       });
 
-      // Server-rendered, so the list needs re-fetching now the finish has landed.
-      await reopened.reload();
+      // The unsynced island refreshes the server-rendered list when the final
+      // queued end operation lands; no manual page reload should be needed.
       await expect(reopened.getByTestId("history-list")).toBeVisible({
         timeout: 30_000,
       });

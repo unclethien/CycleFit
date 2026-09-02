@@ -84,6 +84,7 @@ function snapshotPayload(): WorkoutSnapshotPayload {
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
@@ -203,6 +204,75 @@ describe("a queue the server accepts", () => {
     expect(await readSnapshot(db)).toBeNull();
     warn.mockRestore();
   });
+
+  it("refreshes a fully drained group before a later group fails", async () => {
+    const db = freshDb();
+    const remote = server();
+    const fetchSnapshot = vi.fn(() => Promise.resolve(snapshotPayload()));
+    remote.willAnswer("ok", new HttpError(409, "Conflict."));
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, {
+      postOperation: remote.postOperation,
+      fetchSnapshot,
+    }).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(outcome.failedGroups).toEqual(["session-a"]);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(await readSnapshot(db)).toEqual(snapshotPayload());
+  });
+
+  it("does not refresh a group that only partially drained", async () => {
+    const db = freshDb();
+    const remote = server();
+    const fetchSnapshot = vi.fn(() => Promise.resolve(snapshotPayload()));
+    remote.willAnswer("ok", new HttpError(503, "Service unavailable."));
+    await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await enqueueOperation(db, {
+      operation: editSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, {
+      postOperation: remote.postOperation,
+      fetchSnapshot,
+    }).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(outcome.retryGroups).toEqual(["session-a"]);
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+    expect(await readSnapshot(db)).toBeNull();
+  });
+
+  it("continues draining later groups when a snapshot refresh fails", async () => {
+    const db = freshDb();
+    const remote = server();
+    const fetchSnapshot = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+    await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+
+    const outcome = await engineFor(db, {
+      postOperation: remote.postOperation,
+      fetchSnapshot,
+    }).drain();
+
+    expect(outcome.sent).toBe(2);
+    expect(outcome.failedGroups).toEqual([]);
+    expect(outcome.retryGroups).toEqual([]);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(await countPendingOps(db)).toBe(0);
+  });
 });
 
 describe("an expired session", () => {
@@ -278,6 +348,27 @@ describe("an expired session", () => {
     // one action, and the ledger is what makes that safe.
     expect(remote.ids()).toEqual([first.opId, first.opId, second.opId]);
     expect(await countPendingOps(db)).toBe(0);
+  });
+
+  it("ignores ordinary drain triggers until reauthentication is verified", async () => {
+    const db = freshDb();
+    const remote = server();
+    remote.willAnswer(new HttpError(401, "Sign in required."));
+    const queued = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    const engine = engineFor(db, remote);
+    await engine.drain();
+
+    const triggered = await engine.triggerDrain();
+
+    expect(triggered).toMatchObject({ sent: 0, reauthRequired: true });
+    expect(remote.ids()).toEqual([queued.opId]);
+    expect(await countPendingOps(db)).toBe(1);
+
+    expect((await engine.markReauthenticated()).sent).toBe(1);
+    expect(remote.ids()).toEqual([queued.opId, queued.opId]);
   });
 });
 

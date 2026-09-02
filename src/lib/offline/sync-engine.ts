@@ -22,6 +22,7 @@ import {
   toOperation,
 } from "./queue";
 import { deriveSyncStatus, type SyncStatus } from "./sync-status";
+import { QUEUE_OWNER_HEADER } from "./queue-owner";
 
 /**
  * The sync engine (docs/OFFLINE_SYNC.md §5, §6).
@@ -67,6 +68,8 @@ export function backoffDelayMs(failureCount: number): number {
 const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
 
 export type SyncEngineState = {
+  /** False until IndexedDB has been read at least once. */
+  initialized: boolean;
   status: SyncStatus;
   /** Every queued row, whatever its status — the Today badge's count (§8). */
   pendingCount: number;
@@ -87,6 +90,8 @@ export type DrainOutcome = {
 
 export type SyncEngineOptions = {
   db: OfflineDb;
+  /** Immutable owner of the per-user database, required for real network sends. */
+  queueOwnerId?: string;
   /**
    * Delivers one operation. Resolves on 2xx, throws `HttpError` otherwise; the
    * resolved value is ignored — see `refreshSnapshot`.
@@ -100,14 +105,19 @@ export type SyncEngineOptions = {
 
 type GroupHalt = "failed" | "retry" | "reauth" | null;
 
-const defaultPostOperation = (operation: WorkoutOperation): Promise<unknown> =>
-  fetchJson<unknown>("/api/workouts/ops", {
-    method: "POST",
-    body: JSON.stringify(operation),
-  });
+const defaultPostOperation =
+  (queueOwnerId: string) =>
+  (operation: WorkoutOperation): Promise<unknown> =>
+    fetchJson<unknown>("/api/workouts/ops", {
+      method: "POST",
+      headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+      body: JSON.stringify(operation),
+    });
 
-const defaultFetchSnapshot = (): Promise<unknown> =>
-  fetchJson<unknown>("/api/workouts/snapshot");
+const defaultFetchSnapshot = (queueOwnerId: string): Promise<unknown> =>
+  fetchJson<unknown>("/api/workouts/snapshot", {
+    headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+  });
 
 /**
  * `navigator.onLine` where there is a navigator.
@@ -141,6 +151,7 @@ export class SyncEngine {
   private networkFailed = false;
 
   private state: SyncEngineState = {
+    initialized: false,
     status: "saved",
     pendingCount: 0,
     reauthRequired: false,
@@ -149,8 +160,17 @@ export class SyncEngine {
 
   constructor(options: SyncEngineOptions) {
     this.db = options.db;
-    this.postOperation = options.postOperation ?? defaultPostOperation;
-    this.fetchSnapshot = options.fetchSnapshot ?? defaultFetchSnapshot;
+    if ((!options.postOperation || !options.fetchSnapshot) && !options.queueOwnerId) {
+      throw new Error("A queue owner is required for network delivery.");
+    }
+
+    if (options.postOperation) {
+      this.postOperation = options.postOperation;
+    } else {
+      this.postOperation = defaultPostOperation(options.queueOwnerId!);
+    }
+    this.fetchSnapshot =
+      options.fetchSnapshot ?? (() => defaultFetchSnapshot(options.queueOwnerId!));
     this.isOnline = options.isOnline ?? defaultIsOnline;
     this.now = options.now ?? (() => Date.now());
   }
@@ -366,6 +386,16 @@ export class SyncEngine {
   }
 
   private async runOnce(): Promise<DrainOutcome> {
+    if (this.reauthRequired) {
+      await this.notify();
+      return {
+        sent: 0,
+        reauthRequired: true,
+        failedGroups: [],
+        retryGroups: [],
+      };
+    }
+
     await reclaimStuckSends(this.db, this.now());
 
     const failedGroups: string[] = [];
@@ -376,6 +406,15 @@ export class SyncEngine {
       const result = await this.drainGroup(group);
       sent += result.sent;
 
+      if (result.sent > 0 && result.halt === null) {
+        try {
+          await this.refreshSnapshot();
+        } catch {
+          // A stale cache is not a drain failure — the group reached the
+          // server, and an independent group must still get its turn.
+        }
+      }
+
       if (result.halt === "reauth") {
         // Authentication is not per group. Nothing else can succeed either.
         break;
@@ -385,15 +424,6 @@ export class SyncEngine {
     }
 
     this.armBackoff(retryGroups);
-
-    if (sent > 0 && failedGroups.length === 0 && retryGroups.length === 0) {
-      try {
-        await this.refreshSnapshot();
-      } catch {
-        // A stale cache is not a drain failure — the work reached the server,
-        // which is what the queue exists to guarantee.
-      }
-    }
 
     await this.notify();
 
@@ -585,6 +615,7 @@ export class SyncEngine {
     const reachable = this.isOnline() && !this.networkFailed;
 
     this.state = {
+      initialized: true,
       status: deriveSyncStatus({ ops, reachable }),
       pendingCount: ops.length,
       reauthRequired: this.reauthRequired,

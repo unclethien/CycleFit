@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -28,33 +29,57 @@ import { unsyncedEndedSessionIds } from "@/lib/workouts/active-session";
  */
 
 export function UnsyncedSessions() {
-  const { engine, db } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const [, startRefresh] = useTransition();
 
   // Same subscription the logger uses, and for the same reason: a drain that
   // flips an operation's status leaves the pending COUNT untouched, so a query
   // keyed on that number would keep serving rows from before the change.
   useEffect(() => {
-    if (engine === null) return;
+    if (engine === null || queueOwnerId === null) return;
 
     return engine.subscribe(() => {
-      void queryClient.invalidateQueries({ queryKey: workoutKeys.pendingOps() });
+      void queryClient.invalidateQueries({
+        queryKey: workoutKeys.pendingOps(queueOwnerId),
+      });
     });
-  }, [engine, queryClient]);
+  }, [engine, queryClient, queueOwnerId]);
 
   const ops = useQuery({
-    queryKey: workoutKeys.pendingOps(),
+    queryKey: workoutKeys.pendingOps(queueOwnerId ?? "unavailable"),
     queryFn: () => (db ? listAllOps(db) : []),
-    enabled: db !== null,
+    enabled: db !== null && queueOwnerId !== null,
+    // History needs a queue observation from this mount. A fresh cached empty
+    // result could otherwise spend the one-shot server refresh before Dexie
+    // reveals an ended workout that is still waiting on this device.
+    refetchOnMount: "always",
   });
 
   const pending = unsyncedEndedSessionIds(ops.data ?? []);
+  const historyRefreshRequested = useRef(false);
+
+  useEffect(() => {
+    if (
+      !ops.isFetchedAfterMount ||
+      pending.length > 0 ||
+      historyRefreshRequested.current
+    ) {
+      return;
+    }
+
+    historyRefreshRequested.current = true;
+    startRefresh(() => router.refresh());
+  }, [ops.isFetchedAfterMount, pending.length, router]);
   if (pending.length === 0) return null;
 
   return (
     <p
       className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3 text-sm text-[var(--color-ink-muted)]"
       data-testid="history-unsynced"
+      role="status"
+      aria-live="polite"
     >
       {pending.length === 1
         ? "1 workout finished on this device has not reached the server yet, so it is not listed below."

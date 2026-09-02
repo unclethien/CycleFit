@@ -9,6 +9,7 @@ import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
 import { CheckinForm } from "@/features/today/checkin-form";
 import { WorkoutCard } from "@/features/today/workout-card";
+import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
@@ -170,6 +171,7 @@ export function TodayScreen() {
 
       {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
         <SyncEngineProvider userId={userId}>
+          <TodaySyncBadge />
           <WorkoutCard />
           {/*
             The check-in waits for the profile; the workout does not.

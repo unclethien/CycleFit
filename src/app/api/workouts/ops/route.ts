@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { workoutOperationSchema } from "@/lib/workouts/operations";
+import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import { requireApiUser } from "@/server/auth/middleware";
 import { apiError, parseJsonBody } from "@/server/http/request";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
@@ -28,6 +29,10 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
+
+  if (request.headers.get(QUEUE_OWNER_HEADER) !== auth.user.id) {
+    return apiError("forbidden", "This queued change belongs to a different account.");
+  }
 
   const body = await parseJsonBody(request, workoutOperationSchema);
   if (!body.ok) return body.response;

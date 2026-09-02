@@ -1,8 +1,15 @@
 "use client";
 
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { forgetOfflineDb, getOfflineDb, type OfflineDb } from "@/lib/offline/db";
+import { ReauthenticationPrompt } from "@/features/offline/reauthentication-prompt";
 import {
   createSyncEngine,
   type SyncEngine,
@@ -31,6 +38,7 @@ import {
  */
 
 const INITIAL_STATE: SyncEngineState = {
+  initialized: false,
   status: "saved",
   pendingCount: 0,
   reauthRequired: false,
@@ -57,7 +65,7 @@ export function getSyncEngine(userId: string): SyncEngine | null {
   if (engine !== null) resetSyncEngine();
 
   try {
-    engine = createSyncEngine({ db: getOfflineDb(userId) });
+    engine = createSyncEngine({ db: getOfflineDb(userId), queueOwnerId: userId });
     engineUserId = userId;
   } catch {
     // No IndexedDB — a locked-down browser, or a private window on an older
@@ -119,6 +127,7 @@ export function useSyncEngine(): {
   engine: SyncEngine | null;
   db: OfflineDb | null;
   state: SyncEngineState;
+  queueOwnerId: string | null;
 } {
   const userId = useContext(UserContext);
 
@@ -129,12 +138,17 @@ export function useSyncEngine(): {
   );
 
   if (typeof window === "undefined" || userId === null) {
-    return { engine: null, db: null, state };
+    return { engine: null, db: null, state, queueOwnerId: userId };
   }
 
   // Safe during render: both are module singletons and reading them never
   // schedules an update — the subscription above is what drives re-renders.
-  return { engine: getSyncEngine(userId), db: getSyncDb(userId), state };
+  return {
+    engine: getSyncEngine(userId),
+    db: getSyncDb(userId),
+    state,
+    queueOwnerId: userId,
+  };
 }
 
 /**
@@ -150,7 +164,53 @@ export function SyncEngineProvider({
   userId: string;
   children: React.ReactNode;
 }) {
-  useEffect(() => getSyncEngine(userId)?.start(), [userId]);
+  const [blockedUserId, setBlockedUserId] = useState<string | null>(null);
+  const identityMismatch = blockedUserId === userId;
 
-  return <UserContext.Provider value={userId}>{children}</UserContext.Provider>;
+  useEffect(() => {
+    const current = getSyncEngine(userId);
+
+    if (identityMismatch) {
+      current?.stop();
+      return;
+    }
+
+    return current?.start();
+  }, [identityMismatch, userId]);
+
+  return (
+    <UserContext.Provider value={userId}>
+      <SyncReauthentication
+        queueOwnerId={userId}
+        onIdentityMismatch={() => setBlockedUserId(userId)}
+        onIdentityConfirmed={() => setBlockedUserId(null)}
+      />
+      {children}
+    </UserContext.Provider>
+  );
+}
+
+function SyncReauthentication({
+  queueOwnerId,
+  onIdentityMismatch,
+  onIdentityConfirmed,
+}: {
+  queueOwnerId: string;
+  onIdentityMismatch: () => void;
+  onIdentityConfirmed: () => void;
+}) {
+  const { engine: current, state } = useSyncEngine();
+
+  if (current === null) return null;
+
+  return (
+    <ReauthenticationPrompt
+      queueOwnerId={queueOwnerId}
+      engine={current}
+      required={state.reauthRequired}
+      pendingCount={state.pendingCount}
+      onIdentityMismatch={onIdentityMismatch}
+      onIdentityConfirmed={onIdentityConfirmed}
+    />
+  );
 }

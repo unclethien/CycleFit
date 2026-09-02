@@ -86,7 +86,8 @@ export function FailedOperations({
             : `${failed.length} changes could not be saved`}
         </h2>
         <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-          Nothing after this will sync until it is retried or discarded.
+          Later changes in the affected workout are waiting. Retry or review the failed
+          change.
         </p>
       </div>
 

@@ -5,10 +5,14 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HistoryList } from "@/features/history/history-list";
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  getSyncEngine,
+  resetSyncEngine,
+} from "@/features/offline/sync-engine-provider";
 import { getOfflineDb } from "@/lib/offline/db";
 import { enqueueOperation } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
+import { workoutKeys } from "@/lib/query/keys";
 import type { SessionSummary } from "@/server/repositories/session-history";
 
 /**
@@ -40,6 +44,9 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
+
+const router = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 let userId: string;
 
@@ -81,19 +88,25 @@ async function queueEndedSession(
   return sessionId;
 }
 
-function renderHistory(sessions: SessionSummary[] = []): void {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+function queryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: 60_000 },
+      mutations: { retry: false },
+    },
   });
+}
 
+function renderHistory(sessions: SessionSummary[] = [], client = queryClient()): void {
   render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={client}>
       <HistoryList sessions={sessions} userId={userId} />
     </QueryClientProvider>,
   );
 }
 
 beforeEach(() => {
+  router.refresh.mockClear();
   userId = newOperationId();
   vi.stubGlobal(
     "fetch",
@@ -219,6 +232,86 @@ describe("history with a workout still on this device", () => {
     renderHistory([summary()]);
 
     expect(await screen.findByTestId("history-unsynced")).toBeDefined();
+  });
+
+  it("waits for Dexie despite a fresh empty cache, then refreshes after drain", async () => {
+    await queueEndedSession();
+    const client = queryClient();
+    client.setQueryData(workoutKeys.pendingOps(userId), []);
+    let releasePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/workouts/ops")) await postGate;
+
+        const body = url.includes("/api/workouts/snapshot")
+          ? {
+              activeSession: null,
+              todayPlan: null,
+              exerciseNames: [],
+              preferences: {
+                unitSystem: "imperial",
+                effortScale: "rir",
+                bodyweightKg: null,
+                restTimerDefaultSeconds: 120,
+                wakeLockEnabled: true,
+              },
+            }
+          : {};
+
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+    renderHistory([summary()], client);
+    await screen.findByTestId("history-unsynced");
+    expect(router.refresh).not.toHaveBeenCalled();
+
+    releasePost();
+
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
+    expect(await getOfflineDb(userId).pendingOps.count()).toBe(0);
+  });
+
+  it("refreshes when delivery finished before History observed the queue", async () => {
+    await queueEndedSession();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const body = String(input).includes("/api/workouts/snapshot")
+          ? {
+              activeSession: null,
+              todayPlan: null,
+              exerciseNames: [],
+              preferences: {
+                unitSystem: "imperial",
+                effortScale: "rir",
+                bodyweightKg: null,
+                restTimerDefaultSeconds: 120,
+                wakeLockEnabled: true,
+              },
+            }
+          : {};
+
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    await getSyncEngine(userId)?.drain();
+    expect(await getOfflineDb(userId).pendingOps.count()).toBe(0);
+
+    renderHistory([summary({ status: "active", completedAt: null })]);
+
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1));
   });
 });
 

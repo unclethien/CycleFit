@@ -23,6 +23,7 @@ import {
   seedPlan,
   type SeededPlan,
 } from "../fixtures/workout-plan";
+import { checkin } from "../fixtures/offline-operations";
 
 /**
  * The offline queue against the real endpoints (docs/OFFLINE_SYNC.md §6, §7).
@@ -72,7 +73,13 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
     );
   }
 
-  if (url === "/api/workouts/snapshot") return getSnapshotRoute();
+  if (url === "/api/workouts/snapshot") {
+    return getSnapshotRoute(
+      new Request("http://localhost/api/workouts/snapshot", {
+        ...(init?.headers ? { headers: init.headers } : {}),
+      }),
+    );
+  }
 
   return Promise.reject(new Error(`Unexpected request to ${url}`));
 }
@@ -117,10 +124,10 @@ afterAll(async () => {
   await pool.end();
 });
 
-function engine() {
+function engine(queueOwnerId: string = signedInUser.id) {
   // No injected network: the defaults are what production uses, and they are
   // what this file is here to exercise.
-  const created = createSyncEngine({ db: offline });
+  const created = createSyncEngine({ db: offline, queueOwnerId });
   engines.push(created);
   return created;
 }
@@ -135,7 +142,7 @@ async function ledgerRowsFor(operationId: string): Promise<number> {
 
 describe("a whole offline session reaching the server", () => {
   it("drains start-then-complete in order and empties the queue", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 2 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     const firstSetId = start.payload.exerciseLogs[0]?.setLogs[0]?.id;
     expect(firstSetId).toBeDefined();
 
@@ -176,7 +183,7 @@ describe("a whole offline session reaching the server", () => {
     // A training day, so the session carries exercise logs: `exerciseNames` is
     // built from the exercises the plan and session actually reference, and a
     // rest day would legitimately produce none.
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
 
     await engine().drain();
@@ -189,11 +196,55 @@ describe("a whole offline session reaching the server", () => {
     expect(cached?.activeSession?.exerciseLogs.length).toBeGreaterThan(0);
     expect(cached?.exerciseNames.length).toBeGreaterThan(0);
   });
+
+  it("caches a completed group before a later independent group is parked", async () => {
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
+
+    const rejectedGroup = uuidv7();
+    await enqueueOperation(offline, {
+      operation: {
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: uuidv7(),
+        payload: { completedAt: "2026-08-25T17:05:00.000Z", reps: 8 },
+      },
+      queueGroup: rejectedGroup,
+    });
+
+    const outcome = await engine().drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(outcome.failedGroups).toEqual([rejectedGroup]);
+    expect((await readSnapshot(offline))?.activeSession?.id).toBe(start.entityId);
+  });
+
+  it("does not cache another user's snapshot if the session changes after delivery", async () => {
+    const start = buildStartSession({ plan, dayOffset: 0 });
+    await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
+    const engineUnderTest = engine();
+    let switched = false;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await routeFetch(input, init);
+      if (!switched && String(input) === "/api/workouts/ops") {
+        switched = true;
+        signedInUser.id = uuidv7();
+      }
+      return response;
+    }) as typeof fetch;
+
+    const outcome = await engineUnderTest.drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(await countPendingOps(offline)).toBe(0);
+    expect(await readSnapshot(offline)).toBeNull();
+  });
 });
 
 describe("a delivery the client never heard the answer to", () => {
   it("re-sends it and the server applies it exactly once", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 2 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     const exerciseLogId = start.payload.exerciseLogs[0]?.id;
     expect(exerciseLogId).toBeDefined();
     await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
@@ -250,7 +301,7 @@ describe("a delivery the client never heard the answer to", () => {
   });
 
   it("recovers an operation left marked sending by a killed app", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     const queued = await enqueueOperation(offline, {
       operation: start,
       queueGroup: start.entityId,
@@ -267,8 +318,27 @@ describe("a delivery the client never heard the answer to", () => {
 });
 
 describe("what the real endpoint refuses", () => {
+  it("keeps the queue parked if the shared session changes users before delivery", async () => {
+    const queueOwnerId = signedInUser.id;
+    const queued = await enqueueOperation(offline, {
+      operation: checkin({ date: "2026-09-01" }),
+      queueGroup: "checkin",
+    });
+    const engineUnderTest = engine(queueOwnerId);
+    signedInUser.id = uuidv7();
+    await db.insert(users).values({ id: signedInUser.id, displayName: "Other" });
+
+    const outcome = await engineUnderTest.drain();
+
+    expect(outcome.reauthRequired).toBe(true);
+    expect(await offline.pendingOps.get(queued.seq)).toMatchObject({
+      status: "pending",
+    });
+    expect(await ledgerRowsFor(queued.opId)).toBe(0);
+  });
+
   it("parks an operation the server answers 404 to, and stops the group", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
     await engine().drain();
 
@@ -311,11 +381,11 @@ describe("what the real endpoint refuses", () => {
   });
 
   it("rejects a second active session with a conflict rather than a retry loop", async () => {
-    const first = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const first = buildStartSession({ plan, dayOffset: 0 });
     await enqueueOperation(offline, { operation: first, queueGroup: first.entityId });
     await engine().drain();
 
-    const second = buildStartSession({ plan, dayOffset: 2, setsPerExercise: 1 });
+    const second = buildStartSession({ plan, dayOffset: 2 });
     const queued = await enqueueOperation(offline, {
       operation: second,
       queueGroup: second.entityId,
@@ -333,7 +403,7 @@ describe("what the real endpoint refuses", () => {
   });
 
   it("holds the queue pending when the session has expired", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     const queued = await enqueueOperation(offline, {
       operation: start,
       queueGroup: start.entityId,
@@ -356,7 +426,7 @@ describe("what the real endpoint refuses", () => {
   });
 
   it("parks a payload the server will not validate", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 1 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });
     await engine().drain();
 
@@ -385,7 +455,7 @@ describe("what the real endpoint refuses", () => {
 
 describe("ordering the server can see", () => {
   it("applies a session's operations in the order they were queued", async () => {
-    const start = buildStartSession({ plan, dayOffset: 0, setsPerExercise: 2 });
+    const start = buildStartSession({ plan, dayOffset: 0 });
     const setId = start.payload.exerciseLogs[0]?.setLogs[0]?.id;
     const planned = plannedForDay(plan, 0);
     const substituteTo = planned[1]?.exerciseId;
