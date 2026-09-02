@@ -105,6 +105,7 @@ async function cacheAWorkout(): Promise<void> {
     preferences: {
       unitSystem: "imperial" as const,
       effortScale: "rir" as const,
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },

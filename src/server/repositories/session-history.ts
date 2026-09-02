@@ -133,7 +133,11 @@ export async function listRecentSessions(
       timezone: workoutSessions.timezone,
       energy: workoutSessions.energy,
       soreness: workoutSessions.soreness,
-      dayName: workoutDays.name,
+      dayName: sql<string | null>`case
+        when ${workoutSessions.dayNameSnapshotCaptured}
+          then ${workoutSessions.dayNameSnapshot}
+        else ${workoutDays.name}
+      end`,
       exerciseCount: sql<number>`(
         select count(*)::int from "exercise_logs" el
         where el."session_id" = "workout_sessions"."id"
@@ -187,7 +191,11 @@ export async function findSessionDetail(
       energy: workoutSessions.energy,
       soreness: workoutSessions.soreness,
       notes: workoutSessions.notes,
-      dayName: workoutDays.name,
+      dayName: sql<string | null>`case
+        when ${workoutSessions.dayNameSnapshotCaptured}
+          then ${workoutSessions.dayNameSnapshot}
+        else ${workoutDays.name}
+      end`,
     })
     .from(workoutSessions)
     .leftJoin(workoutDays, eq(workoutDays.id, workoutSessions.workoutDayId))
@@ -206,10 +214,12 @@ export async function findSessionDetail(
     .select({
       id: exerciseLogs.id,
       exerciseId: exerciseLogs.exerciseId,
-      name: exercises.name,
-      slug: exercises.slug,
-      modality: exercises.modality,
-      laterality: exercises.laterality,
+      name: sql<string>`coalesce(${exerciseLogs.exerciseNameSnapshot}, ${exercises.name})`,
+      slug: sql<string>`coalesce(${exerciseLogs.exerciseSlugSnapshot}, ${exercises.slug})`,
+      modality: sql<string>`coalesce(${exerciseLogs.exerciseModalitySnapshot}, ${exercises.modality})`,
+      laterality: sql<
+        string | null
+      >`coalesce(${exerciseLogs.exerciseLateralitySnapshot}, ${exercises.laterality})`,
       position: exerciseLogs.position,
       substituted: exerciseLogs.substituted,
       substitutionReason: exerciseLogs.substitutionReason,

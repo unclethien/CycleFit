@@ -1,6 +1,6 @@
 "use client";
 
-import { enqueueOperation } from "@/lib/offline/queue";
+import { enqueueOperation, enqueueOperations } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import { toKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
@@ -29,6 +29,8 @@ type SetContext = {
   effortScale: EffortScale;
   /** Which controls the row showed, and therefore which fields it may speak for. */
   variant: SetVariant;
+  /** Best known bodyweight, captured only by bodyweight-based variants. */
+  bodyweightKg: number | null;
 };
 
 type SetSide = (typeof SET_SIDES)[number];
@@ -52,7 +54,12 @@ type SetSide = (typeof SET_SIDES)[number];
  */
 function measurementsFrom(
   entry: SetEntry,
-  { unit, effortScale, variant }: Pick<SetContext, "unit" | "effortScale" | "variant">,
+  {
+    unit,
+    effortScale,
+    variant,
+    bodyweightKg,
+  }: Pick<SetContext, "unit" | "effortScale" | "variant" | "bodyweightKg">,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
@@ -100,6 +107,13 @@ function measurementsFrom(
         }
         break;
     }
+  }
+
+  if (
+    bodyweightKg !== null &&
+    (variant.kind === "bodyweight" || variant.kind === "assisted")
+  ) {
+    payload.bodyweightKg = bodyweightKg;
   }
 
   return payload;
@@ -175,42 +189,48 @@ export async function addSet(
     sides: readonly SetSide[];
   },
 ): Promise<string[]> {
-  const ids: string[] = [];
-
-  for (const side of input.sides) {
-    const setLogId = newOperationId();
-    ids.push(setLogId);
-
-    await enqueueOperation(db, {
+  const ids = input.sides.map(() => newOperationId());
+  const operations = input.sides.map((side, index) => {
+    const siblingSetLogId = ids.length === 2 ? ids[1 - index] : undefined;
+    return {
       operation: {
         operationId: newOperationId(),
         kind: "add_set",
-        entityId: setLogId,
+        entityId: ids[index]!,
         payload: {
           exerciseLogId: input.exerciseLogId,
           setNumber: input.setNumber,
           ...(side === "both" ? {} : { side }),
+          ...(siblingSetLogId === undefined ? {} : { siblingSetLogId }),
         },
       },
       queueGroup: sessionQueueGroup(input.sessionId),
-    });
-  }
+    } as const;
+  });
+
+  await enqueueOperations(db, operations);
 
   return ids;
 }
 
 export async function removeSet(
   db: OfflineDb,
-  input: Pick<SetContext, "sessionId"> & { setLogId: string },
+  input: Pick<SetContext, "sessionId"> & { setLogIds: readonly string[] },
 ): Promise<void> {
-  await enqueueOperation(db, {
-    operation: {
-      operationId: newOperationId(),
-      kind: "remove_set",
-      entityId: input.setLogId,
-      // Nothing to say beyond which set: the id is in the envelope.
-      payload: {},
-    },
-    queueGroup: sessionQueueGroup(input.sessionId),
-  });
+  await enqueueOperations(
+    db,
+    input.setLogIds.map((setLogId, index) => {
+      const siblingSetLogId =
+        input.setLogIds.length === 2 ? input.setLogIds[1 - index] : undefined;
+      return {
+        operation: {
+          operationId: newOperationId(),
+          kind: "remove_set",
+          entityId: setLogId,
+          payload: siblingSetLogId === undefined ? {} : { siblingSetLogId },
+        },
+        queueGroup: sessionQueueGroup(input.sessionId),
+      } as const;
+    }),
+  );
 }

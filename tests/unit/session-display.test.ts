@@ -31,11 +31,15 @@ function set(overrides: Partial<SummarizableSet> = {}): SummarizableSet {
     loadKg: null,
     addedLoadKg: null,
     assistedLoadKg: null,
+    bodyweightKg: null,
     reps: null,
     durationSeconds: null,
     distanceM: null,
     speedKmh: null,
     inclinePct: null,
+    rir: null,
+    rpe: null,
+    effortScale: null,
     ...overrides,
   };
 }
@@ -84,6 +88,25 @@ describe("summarizeSet", () => {
     );
     expect(summarizeSet(set({ reps: 8, assistedLoadKg: "20.00" }), "kg")).toBe(
       "8 reps · −20 kg",
+    );
+  });
+
+  it("includes snapshotted bodyweight and the explicit effort scale", () => {
+    expect(
+      summarizeSet(
+        set({
+          reps: 8,
+          bodyweightKg: "82.50",
+          addedLoadKg: "10.00",
+          rir: 2,
+          effortScale: "rir",
+        }),
+        "kg",
+      ),
+    ).toBe("8 reps · +10 kg · bodyweight 82.5 kg · RIR 2");
+
+    expect(summarizeSet(set({ reps: 5, rpe: "8.5", effortScale: "rpe" }), "kg")).toBe(
+      "5 reps · RPE 8.5",
     );
   });
 

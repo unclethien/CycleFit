@@ -70,6 +70,7 @@ function snapshotPayload(
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },

@@ -235,6 +235,8 @@ const snapshotExerciseName = z.object({
 const snapshotPreferences = z.object({
   unitSystem: z.enum(["imperial", "metric"]),
   effortScale: z.enum(EFFORT_SCALES),
+  /** Latest measured bodyweight; default keeps older cached snapshots valid. */
+  bodyweightKg: numericText.nullable().default(null),
   /** Mirrors `user_profiles.rest_timer_default_seconds`. */
   restTimerDefaultSeconds: z.int().positive().max(3600).default(120),
   /** Mirrors `user_profiles.wake_lock_enabled`. */

@@ -52,6 +52,7 @@ export function ExerciseCard({
   unitSystem,
   unit,
   effortScale,
+  bodyweightKg,
   timingSetId,
   stoppedWork,
   onStartWork,
@@ -77,6 +78,7 @@ export function ExerciseCard({
   unitSystem: UnitSystem;
   unit: EntryUnit;
   effortScale: EffortScale;
+  bodyweightKg: number | null;
   /** The set the work timer is running for, anywhere in the workout. */
   timingSetId: string | null;
   /** The duration the last Stop produced, for whichever set it was timing. */
@@ -259,30 +261,38 @@ export function ExerciseCard({
       </div>
 
       <ol className="flex flex-col gap-2">
-        {sets.map((set) => (
-          <SetRow
-            key={set.id}
-            set={set}
-            planned={planned}
-            variant={variant}
-            sessionId={sessionId}
-            ops={ops}
-            unitSystem={unitSystem}
-            unit={unit}
-            effortScale={effortScale}
-            timing={timingSetId === set.id}
-            // Handed down only to the row it names, so a row cannot seed its
-            // duration from a stop that timed one of its siblings.
-            stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}
-            onStartWork={() => onStartWork(set.id)}
-            onStopWork={onStopWork}
-            // The last set standing is not removable: an exercise with nothing
-            // to tap reads as a bug rather than as a choice. A unilateral
-            // exercise counts its pair as one set, so removing down to a lone
-            // left row is not a state the card offers either.
-            canRemove={sets.length > sides.length}
-          />
-        ))}
+        {sets.map((set) => {
+          const logicalSetLogIds = sets
+            .filter((candidate) => candidate.setNumber === set.setNumber)
+            .map((candidate) => candidate.id);
+
+          return (
+            <SetRow
+              key={set.id}
+              set={set}
+              planned={planned}
+              variant={variant}
+              sessionId={sessionId}
+              ops={ops}
+              unitSystem={unitSystem}
+              unit={unit}
+              effortScale={effortScale}
+              bodyweightKg={bodyweightKg}
+              logicalSetLogIds={logicalSetLogIds}
+              timing={timingSetId === set.id}
+              // Handed down only to the row it names, so a row cannot seed its
+              // duration from a stop that timed one of its siblings.
+              stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}
+              onStartWork={() => onStartWork(set.id)}
+              onStopWork={onStopWork}
+              // The last set standing is not removable: an exercise with nothing
+              // to tap reads as a bug rather than as a choice. A unilateral
+              // exercise counts its pair as one set, so removing down to a lone
+              // left row is not a state the card offers either.
+              canRemove={sets.length > sides.length && set.id === logicalSetLogIds[0]}
+            />
+          );
+        })}
       </ol>
 
       <div className="flex flex-wrap gap-2">
@@ -332,6 +342,7 @@ export function ExerciseCard({
 
       {error ? (
         <p
+          role="alert"
           className="text-sm text-[var(--color-danger)]"
           data-testid={`card-error-${log.id}`}
         >

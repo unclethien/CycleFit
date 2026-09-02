@@ -154,6 +154,8 @@ export function SetRow({
   unitSystem,
   unit,
   effortScale,
+  bodyweightKg,
+  logicalSetLogIds,
   canRemove,
   timing,
   stoppedWork,
@@ -170,6 +172,8 @@ export function SetRow({
   unitSystem: UnitSystem;
   unit: EntryUnit;
   effortScale: EffortScale;
+  bodyweightKg: number | null;
+  logicalSetLogIds: readonly string[];
   canRemove: boolean;
   /** Whether the work timer is running for THIS set. */
   timing: boolean;
@@ -284,6 +288,7 @@ export function SetRow({
    */
   async function write(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
+    failureMessage = "This device could not store that set. Nothing was recorded.",
   ): Promise<void> {
     // Re-entry guard, not just a disabled attribute: two taps landing in one
     // tick both read the pre-render `busy`, and each would file its own
@@ -311,7 +316,7 @@ export function SetRow({
         return;
       }
     } catch {
-      setError("This device could not store that. Nothing was recorded.");
+      setError(failureMessage);
       setBusy(false);
       return;
     }
@@ -458,6 +463,7 @@ export function SetRow({
                     unit,
                     effortScale,
                     variant,
+                    bodyweightKg,
                   })
                 : completeSet(database, {
                     sessionId,
@@ -466,6 +472,7 @@ export function SetRow({
                     unit,
                     effortScale,
                     variant,
+                    bodyweightKg,
                   }),
             )
           }
@@ -480,12 +487,17 @@ export function SetRow({
             disabled={busy}
             className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
             onClick={() =>
-              void write((database) =>
-                removeSet(database, { sessionId, setLogId: set.id }),
+              void write(
+                (database) =>
+                  removeSet(database, {
+                    sessionId,
+                    setLogIds: logicalSetLogIds,
+                  }),
+                "This device could not store that removal. The set is unchanged.",
               )
             }
           >
-            Remove
+            {logicalSetLogIds.length === 2 ? "Remove both sides" : "Remove set"}
           </button>
         ) : null}
 
@@ -501,6 +513,7 @@ export function SetRow({
 
       {error ? (
         <p
+          role="alert"
           className="text-sm text-[var(--color-danger)]"
           data-testid={`set-error-${set.id}`}
         >

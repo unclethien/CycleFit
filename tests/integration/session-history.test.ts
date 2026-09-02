@@ -1,8 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
-import { users } from "@/server/db/schema";
+import { exercises, trainingCycles, users, workoutDays } from "@/server/db/schema";
 import {
   findSessionDetail,
   listRecentSessions,
@@ -87,6 +88,7 @@ async function performWorkout(options: {
   startedAt?: string;
   end?: "finish" | "abandon" | null;
   painOnFirstExercise?: boolean;
+  detailedMeasurements?: boolean;
 }): Promise<{ sessionId: string; setIds: string[]; logIds: string[] }> {
   const start = buildStartSession({
     plan,
@@ -95,17 +97,42 @@ async function performWorkout(options: {
   });
   await apply(start);
 
-  const setIds = start.payload.exerciseLogs.flatMap((log) =>
-    log.setLogs.map((set) => set.id),
-  );
+  const sessionSets = start.payload.exerciseLogs.flatMap((log) => {
+    const planned = plan.planned.find((row) => row.exerciseId === log.exerciseId);
+    if (!planned) throw new Error("fixture produced an unknown exercise log");
+    return log.setLogs.map((set) => ({ id: set.id, modality: planned.modality }));
+  });
+  const setIds = sessionSets.map((set) => set.id);
   const logIds = start.payload.exerciseLogs.map((log) => log.id);
 
-  for (const setId of setIds.slice(0, options.completedSets ?? 0)) {
+  for (const set of sessionSets.slice(0, options.completedSets ?? 0)) {
+    const measurements =
+      set.modality === "strength"
+        ? {
+            reps: 5,
+            loadKg: 100,
+            ...(options.detailedMeasurements
+              ? { rir: 2, effortScale: "rir" as const }
+              : {}),
+          }
+        : set.modality === "bodyweight"
+          ? {
+              reps: 5,
+              ...(options.detailedMeasurements
+                ? {
+                    addedLoadKg: 10,
+                    bodyweightKg: 82.5,
+                    rpe: 8.5,
+                    effortScale: "rpe" as const,
+                  }
+                : {}),
+            }
+          : { durationSeconds: 5 };
     await apply({
       operationId: uuidv7(),
       kind: "complete_set",
-      entityId: setId,
-      payload: { completedAt: "2026-08-25T17:30:00Z", reps: 5, loadKg: 100 },
+      entityId: set.id,
+      payload: { completedAt: "2026-08-25T17:30:00Z", ...measurements },
     });
   }
 
@@ -245,6 +272,70 @@ describe("listRecentSessions", () => {
     expect(session?.dayName).not.toBeNull();
   });
 
+  it("keeps performed day and exercise metadata after catalog edits", async () => {
+    const { sessionId } = await performWorkout({ completedSets: 1, end: "finish" });
+    const before = await findSessionDetail(userId, sessionId);
+    const originalExercise = before?.exercises[0];
+    const originalDayName = before?.dayName;
+    if (!originalExercise || originalDayName === undefined) {
+      throw new Error("fixture produced no history metadata");
+    }
+
+    await db
+      .update(workoutDays)
+      .set({ name: "Renamed day" })
+      .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+    await db
+      .update(exercises)
+      .set({
+        name: "Renamed exercise",
+        slug: `renamed-${uuidv7()}`,
+        modality: "timed",
+        laterality: "none",
+      })
+      .where(eq(exercises.id, originalExercise.exerciseId));
+
+    const after = await findSessionDetail(userId, sessionId);
+    const [summary] = await listRecentSessions(userId);
+    expect(summary?.dayName).toBe(originalDayName);
+    expect(after?.dayName).toBe(originalDayName);
+    expect(after?.exercises[0]).toMatchObject({
+      name: originalExercise.name,
+      slug: originalExercise.slug,
+      modality: originalExercise.modality,
+      laterality: originalExercise.laterality,
+    });
+  });
+
+  it("keeps an intentionally unnamed performed day null after the plan is named", async () => {
+    await db
+      .update(workoutDays)
+      .set({ name: null })
+      .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+    const { sessionId } = await performWorkout({ end: "finish" });
+
+    await db
+      .update(workoutDays)
+      .set({ name: "Named later" })
+      .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+
+    expect((await listRecentSessions(userId))[0]?.dayName).toBeNull();
+    expect((await findSessionDetail(userId, sessionId))?.dayName).toBeNull();
+  });
+
+  it("keeps the performed day name when its source cycle is deleted", async () => {
+    const { sessionId } = await performWorkout({ end: "finish" });
+    const originalDayName = (await findSessionDetail(userId, sessionId))?.dayName;
+    if (originalDayName === null || originalDayName === undefined) {
+      throw new Error("fixture produced no performed day name");
+    }
+
+    await db.delete(trainingCycles).where(eq(trainingCycles.id, plan.cycleId));
+
+    expect((await listRecentSessions(userId))[0]?.dayName).toBe(originalDayName);
+    expect((await findSessionDetail(userId, sessionId))?.dayName).toBe(originalDayName);
+  });
+
   it("shows one user nothing of another's training", async () => {
     await performWorkout({ completedSets: 2, end: "finish" });
 
@@ -253,6 +344,54 @@ describe("listRecentSessions", () => {
 });
 
 describe("findSessionDetail", () => {
+  it("snapshots canonical metadata when an exercise is substituted", async () => {
+    const { sessionId, logIds } = await performWorkout({ end: null });
+    const before = await findSessionDetail(userId, sessionId);
+    const original = before?.exercises[0];
+    if (!original) throw new Error("fixture produced no exercise history");
+
+    const candidateIndex = catalog.specByIndex.findIndex(
+      (spec, index) =>
+        spec.active &&
+        catalog.idByIndex[index] !== original.exerciseId &&
+        spec.modality === original.modality &&
+        spec.laterality === original.laterality,
+    );
+    const candidate = catalog.specByIndex[candidateIndex];
+    const candidateId = catalog.idByIndex[candidateIndex];
+    if (!candidate || !candidateId) throw new Error("fixture produced no substitute");
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "substitute_exercise",
+      entityId: logIds[0]!,
+      payload: { exerciseId: candidateId },
+    });
+    await apply({
+      operationId: uuidv7(),
+      kind: "finish_session",
+      entityId: sessionId,
+      payload: { completedAt: "2026-08-25T18:15:00Z" },
+    });
+    await db
+      .update(exercises)
+      .set({
+        name: "Changed later",
+        slug: `changed-${uuidv7()}`,
+        modality: "cardio",
+        laterality: candidate.laterality === "none" ? "bilateral" : "none",
+      })
+      .where(eq(exercises.id, candidateId));
+
+    expect((await findSessionDetail(userId, sessionId))?.exercises[0]).toMatchObject({
+      exerciseId: candidateId,
+      name: candidate.name,
+      slug: candidate.slug,
+      modality: candidate.modality,
+      laterality: candidate.laterality,
+    });
+  });
+
   it("returns the workout with its exercises and the sets under each", async () => {
     const { sessionId } = await performWorkout({ completedSets: 4, end: "finish" });
 
@@ -295,6 +434,26 @@ describe("findSessionDetail", () => {
     // Numeric comes back as text, unparsed, so a load reads back at the scale
     // the column stores rather than as a float that prints differently.
     expect(set?.loadKg).toBe("100.00");
+  });
+
+  it("keeps bodyweight, added load, and explicit effort in completed history", async () => {
+    const { sessionId } = await performWorkout({
+      completedSets: 4,
+      detailedMeasurements: true,
+      end: "finish",
+    });
+
+    const detail = await findSessionDetail(userId, sessionId);
+    const bodyweight = detail?.exercises
+      .flatMap((exercise) => exercise.sets)
+      .find((set) => set.bodyweightKg !== null);
+
+    expect(bodyweight).toMatchObject({
+      bodyweightKg: "82.50",
+      addedLoadKg: "10.00",
+      rpe: "8.5",
+      effortScale: "rpe",
+    });
   });
 
   it("orders sets by number within an exercise", async () => {

@@ -29,11 +29,15 @@ export type SummarizableSet = {
   loadKg: string | null;
   addedLoadKg: string | null;
   assistedLoadKg: string | null;
+  bodyweightKg: string | null;
   reps: number | null;
   durationSeconds: number | null;
   distanceM: string | null;
   speedKmh: string | null;
   inclinePct: string | null;
+  rir: number | null;
+  rpe: string | null;
+  effortScale: "rir" | "rpe" | null;
 };
 
 /** One set, without its side prefix. */
@@ -45,15 +49,21 @@ export function summarizeSetMeasurements(
   const load = loadFromText(set.loadKg, unit);
   const added = loadFromText(set.addedLoadKg, unit);
   const assisted = loadFromText(set.assistedLoadKg, unit);
+  const bodyweight = loadFromText(set.bodyweightKg, unit);
 
   if (set.reps !== null) parts.push(`${String(set.reps)} reps`);
   if (load !== null) parts.push(`${formatLoad(load)} ${unit}`);
   if (added !== null) parts.push(`+${formatLoad(added)} ${unit}`);
   if (assisted !== null) parts.push(`−${formatLoad(assisted)} ${unit}`);
+  if (bodyweight !== null) parts.push(`bodyweight ${formatLoad(bodyweight)} ${unit}`);
   if (set.durationSeconds !== null) parts.push(`${String(set.durationSeconds)}s`);
   if (set.distanceM !== null) parts.push(`${set.distanceM} m`);
   if (set.speedKmh !== null) parts.push(`${set.speedKmh} km/h`);
   if (set.inclinePct !== null) parts.push(`${set.inclinePct}%`);
+  if (set.effortScale === "rir" && set.rir !== null) {
+    parts.push(`RIR ${String(set.rir)}`);
+  }
+  if (set.effortScale === "rpe" && set.rpe !== null) parts.push(`RPE ${set.rpe}`);
 
   return parts.length === 0 ? "—" : parts.join(" · ");
 }

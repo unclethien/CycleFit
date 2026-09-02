@@ -173,6 +173,7 @@ function snapshot(): WorkoutSnapshotPayload {
     preferences: {
       unitSystem: "imperial" as const,
       effortScale: "rir" as const,
+      bodyweightKg: null,
       restTimerDefaultSeconds: DEFAULT_REST,
       wakeLockEnabled: true,
     },

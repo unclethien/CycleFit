@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   resolveActiveSession,
+  resolveKnownBodyweightKg,
   unsyncedEndedSessionIds,
 } from "@/lib/workouts/active-session";
 import { materializeSession } from "@/lib/workouts/materialize-session";
@@ -61,6 +62,7 @@ function emptySnapshot(): WorkoutSnapshotPayload {
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
@@ -75,6 +77,33 @@ function startOp(seq: number): PendingOp {
 
   return op(seq, "start_session", session.sessionId, session.payload);
 }
+
+describe("known bodyweight resolution", () => {
+  it("uses the cached latest measurement when no measured check-in is queued", () => {
+    const snapshot = emptySnapshot();
+    snapshot.preferences.bodyweightKg = "82.50";
+    expect(resolveKnownBodyweightKg(snapshot, [])).toBe(82.5);
+  });
+
+  it("uses the newest measured queued check-in by seq over the cache", () => {
+    const snapshot = emptySnapshot();
+    snapshot.preferences.bodyweightKg = "80.00";
+
+    expect(
+      resolveKnownBodyweightKg(snapshot, [
+        op(9, "checkin", newOperationId(), { date: "2026-09-02" }),
+        op(4, "checkin", newOperationId(), {
+          date: "2026-09-01",
+          bodyweightKg: 81,
+        }),
+        op(10, "checkin", newOperationId(), {
+          date: "2026-08-31",
+          bodyweightKg: 82,
+        }),
+      ]),
+    ).toBe(82);
+  });
+});
 
 function op(
   seq: number,
@@ -382,6 +411,59 @@ describe("projecting queued set operations", () => {
     expect(sets[2]?.completed).toBe(false);
   });
 
+  it("projects a complete unilateral pair from either remaining add operation", () => {
+    const server = serverSession();
+    const logId = server.exerciseLogs[0]!.id;
+    const leftId = newOperationId();
+    const rightId = newOperationId();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(2, "add_set", rightId, {
+          exerciseLogId: logId,
+          setNumber: 3,
+          side: "right",
+          siblingSetLogId: leftId,
+        }),
+      ],
+    );
+
+    expect(
+      session?.exerciseLogs[0]?.setLogs
+        .filter((set) => set.setNumber === 3)
+        .map((set) => [set.id, set.side]),
+    ).toEqual([
+      [rightId, "right"],
+      [leftId, "left"],
+    ]);
+  });
+
+  it("fills a missing sibling when the queued add row is already in the snapshot", () => {
+    const server = serverSession();
+    const log = server.exerciseLogs[0]!;
+    const existing = log.setLogs[0]!;
+    existing.setNumber = 3;
+    existing.side = "left";
+    const siblingId = newOperationId();
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [
+        op(2, "add_set", existing.id, {
+          exerciseLogId: log.id,
+          setNumber: 3,
+          side: "left",
+          siblingSetLogId: siblingId,
+        }),
+      ],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs).toContainEqual(
+      expect.objectContaining({ id: siblingId, side: "right", setNumber: 3 }),
+    );
+  });
+
   it("keeps added sets in set-number order", () => {
     const server = serverSession();
     const logId = server.exerciseLogs[0]!.id;
@@ -411,6 +493,22 @@ describe("projecting queued set operations", () => {
     const sets = session?.exerciseLogs[0]?.setLogs ?? [];
     expect(sets).toHaveLength(1);
     expect(sets.some((set) => set.id === target.id)).toBe(false);
+  });
+
+  it("projects removal of a whole unilateral pair from either remaining operation", () => {
+    const server = serverSession();
+    const [left, right] = server.exerciseLogs[0]!.setLogs;
+    left!.setNumber = 1;
+    left!.side = "left";
+    right!.setNumber = 1;
+    right!.side = "right";
+
+    const session = resolveActiveSession(
+      { ...emptySnapshot(), activeSession: server },
+      [op(2, "remove_set", right!.id, { siblingSetLogId: left!.id })],
+    );
+
+    expect(session?.exerciseLogs[0]?.setLogs).toEqual([]);
   });
 
   it("applies operations in seq order, not array order", () => {

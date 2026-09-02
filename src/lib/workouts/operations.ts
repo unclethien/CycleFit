@@ -161,6 +161,8 @@ const editSetPayload = setMeasurements
 const addSetPayload = setMeasurements.extend({
   exerciseLogId: uuid,
   setNumber: z.int().min(1).max(100),
+  /** The other row in a unilateral logical set, absent on bilateral/old ops. */
+  siblingSetLogId: uuid.optional(),
   isWarmup: z.boolean().optional(),
   side: z.enum(SET_SIDES).optional(),
   completed: z.boolean().optional(),
@@ -168,7 +170,10 @@ const addSetPayload = setMeasurements.extend({
 });
 
 /** Nothing to say beyond which set: the id is in the envelope. */
-const removeSetPayload = z.object({});
+const removeSetPayload = z.object({
+  /** Lets either queued removal project the whole unilateral logical set. */
+  siblingSetLogId: uuid.optional(),
+});
 
 const substituteExercisePayload = z.object({
   /** What is actually being performed instead. */

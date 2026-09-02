@@ -154,6 +154,17 @@ describe("unknown keys", () => {
   });
 });
 
+describe("paired operation compatibility", () => {
+  it("still parses add/remove operations queued before sibling metadata existed", () => {
+    expect(workoutOperationSchema.safeParse(operationFor("add_set")).success).toBe(
+      true,
+    );
+    expect(workoutOperationSchema.safeParse(operationFor("remove_set")).success).toBe(
+      true,
+    );
+  });
+});
+
 describe("payload hashing", () => {
   it("is independent of key order", () => {
     expect(hashPayload({ reps: 8, loadKg: 60 })).toBe(

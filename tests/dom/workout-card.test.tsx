@@ -84,6 +84,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     preferences: {
       unitSystem: "imperial",
       effortScale: "rir",
+      bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
