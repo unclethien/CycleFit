@@ -56,11 +56,14 @@ matcher({request}) { return request.destination === 'document' } }] }`
 [research, Serwist docs]. This is the standard app-shell/offline-page
 pattern; it is a static page, not a functional replacement for the logger.
 
-Serwist's final same-origin `defaultCache` route also matches document
-navigations, so the configured fallback is reachable. CycleFit nevertheless
+The `fallbacks` entry alone is not sufficient. It attaches to the handler of
+whichever runtime route matched the request, and `defaultCache` does not hand
+it one for a document navigation, so an uncached route requested offline failed
+with a browser network error instead of `/~offline`. CycleFit therefore
 registers an explicit `NetworkOnly` route for same-origin navigations ahead of
-`defaultCache`: this prevents successful arbitrary HTML responses from entering
-the generic runtime cache and keeps the precached shell as the only offline
+`defaultCache`. That route is load-bearing, not a hardening: disable its matcher
+and the uncached-route e2e test fails with `net::ERR_FAILED`. `NetworkOnly`
+rather than a caching strategy keeps the precached shell as the only offline
 document source (see "What is NOT cached").
 
 The precached shells are not excluded from that route and do not need to be: the
