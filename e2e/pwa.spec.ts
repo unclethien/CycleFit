@@ -69,22 +69,6 @@ test.describe("progressive web app shell", () => {
     await expect(page.getByRole("link", { name: /go to today/i })).toBeVisible();
   });
 
-  test("serves the fallback for an uncached document navigation offline", async ({
-    context,
-    page,
-  }) => {
-    await page.goto("/today");
-    await page.evaluate(() => navigator.serviceWorker.ready);
-
-    // Reload once so this page is controlled by the worker that was registered
-    // on the first visit. `/history` is intentionally not precached.
-    await page.reload();
-    await context.setOffline(true);
-
-    await page.goto("/history");
-    await expect(page.getByRole("heading", { name: /offline/i })).toBeVisible();
-  });
-
   test("registers the service worker and precaches the shell", async ({ page }) => {
     await page.goto("/today");
 
@@ -164,15 +148,9 @@ test.describe("progressive web app shell", () => {
   });
 
   /**
-   * PWA.md §6: "navigate to an uncached route, assert offline page renders (not
-   * a browser error page)".
-   *
-   * This is the test that was missing, and the behaviour was missing with it:
-   * `defaultCache` never matches a navigation — its page rule tests
-   * `request.headers.get("Content-Type")`, a RESPONSE header no navigation
-   * request carries — so every route but the precached shells failed offline
-   * with ERR_FAILED. `fallbacks` cannot help on its own, because it attaches to
-   * a route's handler and an unmatched navigation runs no handler at all.
+   * PWA.md §6: navigate to an uncached route and assert that the offline page
+   * renders instead of a browser error. This guards the fallback contract while
+   * the explicit navigation route keeps arbitrary HTML out of runtime caches.
    */
   test("serves the offline page for an uncached route, not a browser error", async ({
     page,
@@ -180,6 +158,7 @@ test.describe("progressive web app shell", () => {
   }) => {
     await page.goto("/today");
     await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
 
     await context.setOffline(true);
 
@@ -207,6 +186,7 @@ test.describe("progressive web app shell", () => {
      */
     await page.goto("/today");
     await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
 
     await context.setOffline(true);
 

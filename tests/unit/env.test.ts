@@ -69,6 +69,33 @@ describe("env validation", () => {
     expect(env.AI_GATEWAY_BASE_URL).toBeUndefined();
   });
 
+  it("defaults an empty embedding timeout the way compose passes it", async () => {
+    setEnv({ ...VALID_ENV, AI_EMBEDDING_TIMEOUT_MS: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.AI_EMBEDDING_TIMEOUT_MS).toBe(30_000);
+  });
+
+  it("accepts a bounded embedding timeout override", async () => {
+    setEnv({ ...VALID_ENV, AI_EMBEDDING_TIMEOUT_MS: "4500" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.AI_EMBEDDING_TIMEOUT_MS).toBe(4_500);
+  });
+
+  it.each([
+    ["below the lower bound", "99"],
+    ["above the upper bound", "300001"],
+    ["not a whole number", "100.5"],
+    ["not numeric", "soon"],
+  ])("rejects an embedding timeout %s", async (_label, timeout) => {
+    setEnv({ ...VALID_ENV, AI_EMBEDDING_TIMEOUT_MS: timeout });
+
+    await expect(import("@/server/env")).rejects.toThrow(/AI_EMBEDDING_TIMEOUT_MS/);
+  });
+
   it("requires the AI settings when ENABLE_AI is true", async () => {
     setEnv({ ...VALID_ENV, ENABLE_AI: "true" });
 
@@ -103,6 +130,61 @@ describe("env validation", () => {
     setEnv({ ...VALID_ENV, PASSKEY_RP_ID: "https://cyclefit.example.com:3000" });
 
     await expect(import("@/server/env")).rejects.toThrow(/PASSKEY_RP_ID/);
+  });
+
+  it("rejects an IP address as the relying party id", async () => {
+    setEnv({
+      ...VALID_ENV,
+      APP_URL: "http://127.0.0.1:3000",
+      PASSKEY_ORIGIN: "http://127.0.0.1:3000",
+      PASSKEY_RP_ID: "127.0.0.1",
+    });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /PASSKEY_RP_ID must be a domain name, not an IP address/,
+    );
+  });
+
+  it("rejects plain HTTP away from localhost", async () => {
+    setEnv({
+      ...VALID_ENV,
+      APP_URL: "http://cyclefit.example.com",
+      PASSKEY_ORIGIN: "http://cyclefit.example.com",
+    });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /must use HTTPS except on localhost/,
+    );
+  });
+
+  it("rejects an origin carrying a path", async () => {
+    setEnv({
+      ...VALID_ENV,
+      APP_URL: "https://cyclefit.example.com/app",
+      PASSKEY_ORIGIN: "https://cyclefit.example.com/app",
+    });
+
+    await expect(import("@/server/env")).rejects.toThrow(/must be an origin only/);
+  });
+
+  it("requires the application and passkey origins to match", async () => {
+    setEnv({
+      ...VALID_ENV,
+      PASSKEY_ORIGIN: "https://login.example.com",
+      PASSKEY_RP_ID: "login.example.com",
+    });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /PASSKEY_ORIGIN must match APP_URL/,
+    );
+  });
+
+  it("requires the relying party id to match the passkey hostname", async () => {
+    setEnv({ ...VALID_ENV, PASSKEY_RP_ID: "example.com" });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /PASSKEY_RP_ID must match the PASSKEY_ORIGIN hostname/,
+    );
   });
 
   it("strips a trailing slash so WebAuthn origin comparison matches", async () => {

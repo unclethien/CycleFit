@@ -51,3 +51,16 @@ describe("service worker /api exclusion", () => {
     expect(exclusion).toBeLessThan(defaults);
   });
 });
+
+describe("service worker document navigation", () => {
+  it("keeps non-precached documents out of the runtime response cache", () => {
+    const text = source();
+    const documentRoute = text.indexOf('request.mode === "navigate"');
+    const defaults = text.indexOf("...defaultCache");
+
+    expect(documentRoute).toBeGreaterThan(-1);
+    expect(defaults).toBeGreaterThan(-1);
+    expect(text.slice(documentRoute, defaults)).toContain("new NetworkOnly()");
+    expect(documentRoute).toBeLessThan(defaults);
+  });
+});

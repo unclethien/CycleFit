@@ -63,27 +63,14 @@ const serwist = new Serwist({
     /**
      * Every other document navigation: the network, or the offline fallback.
      *
-     * `fallbacks` below cannot do this on its own. It attaches to a route's
-     * handler, and `defaultCache` never matches a navigation — its page rule
-     * tests `request.headers.get("Content-Type")`, a RESPONSE header that a
-     * navigation request does not carry. So navigations ran no handler at all
-     * and `/history`, `/plan` and `/library` failed offline with ERR_FAILED
-     * instead of rendering `/~offline`, which is precisely what PWA.md §2 says
-     * the fallback document is for.
+     * Serwist's final same-origin default route would also match navigations and
+     * make the fallback work, but its NetworkFirst handler can cache arbitrary
+     * HTML in the `others` cache. Keep document policy explicit instead: only
+     * the declared app shells are available offline, and all other documents
+     * fall back to `/~offline` when the network fails.
      *
-     * `NetworkOnly` rather than a caching strategy, on purpose: PWA.md §2 keeps
-     * the precached shell as the ONLY offline document source, and caching
-     * arbitrary HTML would add a second, silent one — the same argument the
-     * `/api/` rule above makes about stale JSON. Nothing is lost by not caching
-     * these: they are server-rendered and their data lives behind the network,
-     * so a cached copy could not function offline anyway.
-     *
-     * The precached shells are NOT excluded here, because they do not need to
-     * be: the precache route is matched before any `runtimeCaching` route, so
-     * `/today` and `/workout` are still served from the cache offline. That
-     * ordering is what the sibling e2e test asserts — an exclusion here would be
-     * belt-and-braces that no test could distinguish, and it was removed for
-     * that reason.
+     * Precache routes are registered before runtime routes, so `/today` and
+     * `/workout` still resolve from precache while offline.
      */
     {
       matcher({ request, url }) {

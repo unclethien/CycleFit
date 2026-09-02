@@ -20,7 +20,9 @@ services:
       args:
         # Precache revision for the service worker (PWA.md §2) — a deploy with
         # a new SHA invalidates the cached app shell atomically.
-        GIT_SHA: ${GIT_SHA:-dev}
+        # Supplied by scripts/build-image.sh. An empty value is rejected by the
+        # Dockerfile so a direct build cannot reuse one cache revision forever.
+        GIT_SHA: ${CYCLEFIT_BUILD_REVISION:-}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -44,10 +46,10 @@ services:
       AI_EMBEDDING_BASE_URL: ${AI_EMBEDDING_BASE_URL:-}
       AI_EMBEDDING_FALLBACK_BASE_URL: ${AI_EMBEDDING_FALLBACK_BASE_URL:-}
       AI_EMBEDDING_API_KEY: ${AI_EMBEDDING_API_KEY:-}
+      AI_EMBEDDING_TIMEOUT_MS: ${AI_EMBEDDING_TIMEOUT_MS:-30000}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-America/Chicago}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       MEDIA_STORAGE_PATH: ${MEDIA_STORAGE_PATH:-/app/data/media}
-      GIT_SHA: ${GIT_SHA:-dev}
     ports:
       - "${CYCLEFIT_PORT:-3000}:3000"
     volumes:
