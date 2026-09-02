@@ -116,27 +116,14 @@ export function TodayScreen() {
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
       <header className="flex items-baseline justify-between">
         <h1 className="text-2xl font-semibold">Today</h1>
-        <nav className="flex items-center gap-4 text-sm">
-          {/*
-            Not the full bottom bar §13 describes — D6 owns the nav, and
-            `/inspiration` would open an empty screen before Phase 6. History
-            goes beside the links that already exist so a finished workout is
-            reachable from the screen the finish flow lands on.
-          */}
-          <Link href="/history" className="underline" data-testid="history-link">
-            History
-          </Link>
-          <Link href="/library" className="underline" data-testid="library-link">
-            Library
-          </Link>
-          <Link
-            href="/settings"
-            className="text-[var(--color-ink-muted)] underline"
-            data-testid="settings-link"
-          >
-            Settings
-          </Link>
-        </nav>
+        {/* Settings stays separate from the bottom bar (PRODUCT_SPEC §13). */}
+        <Link
+          href="/settings"
+          className="text-sm text-[var(--color-ink-muted)] underline"
+          data-testid="settings-link"
+        >
+          Settings
+        </Link>
       </header>
 
       {offline ? (

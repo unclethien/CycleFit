@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Bottom navigation"
-status: pending
+status: completed
 priority: P1
 effort: "0.5d"
 dependencies: []
@@ -110,14 +110,16 @@ offline cold start (PWA.md §2).
 
 ## Success Criteria
 
-- [ ] Four tabs on every app screen; active tab correct on nested routes.
-- [ ] No bar on login, register, onboarding, offline page.
-- [ ] `/today` and `/workout` remain static in the route table and in
+- [x] Four tabs on every app screen; active tab correct on nested routes.
+- [x] No bar on login, register, onboarding, offline page.
+- [x] `/today` and `/workout` remain static in the route table and in
       `public/sw.js`; PWA e2e green, including the new bar-visible-offline
       assertion.
 - [ ] No content hidden behind the bar on `/workout` with the finish panel open
-      (manual check on a phone-width viewport).
-- [ ] `history-link` / `library-link` test ids resolve on the bar.
+      (manual check on a phone-width viewport). Not run on 2026-09-02: no
+      browser session was available; padding is `--bottom-nav-height` via the
+      layout.
+- [x] `history-link` / `library-link` test ids resolve on the bar.
 
 ## Risk Assessment
 

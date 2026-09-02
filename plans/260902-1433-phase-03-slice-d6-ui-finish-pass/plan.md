@@ -108,7 +108,7 @@ Verified against the tree on 2026-09-02 (HEAD `e343031`, all suites green):
 | --- | ---------------------------------------------------------------------------------------- | --------- | ---------- |
 | 1   | [Equipment categories and presets](./phase-01-start.md)                                  | Completed | —          |
 | 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Completed | 1          |
-| 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Pending   | —          |
+| 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Completed | —          |
 | 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Pending   | 2          |
 
 Phases 1, 3 and 4's control work are independent; 4 is sequenced last because
@@ -124,7 +124,7 @@ its label sweep and the parent-plan sync-back must see the finished slice.
       equipment; a saved change is what the logger renders on its next snapshot
       read; rest seconds outside 1–3600 are refused server-side.
 - [x] Onboarding copy names Settings as where answers change later.
-- [ ] A four-tab bottom bar (Today, Plan, Library, History) is present on every
+- [x] A four-tab bottom bar (Today, Plan, Library, History) is present on every
       app screen with the current tab marked; `/today` and `/workout` still
       serve from precache offline (existing PWA e2e).
 - [ ] Energy, soreness and sleep are answered with one tap on a five-button row
