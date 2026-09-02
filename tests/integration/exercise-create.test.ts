@@ -125,6 +125,78 @@ describe("createCustomExercise", () => {
     expect(sources).toHaveLength(1);
   });
 
+  it("uses a nonempty deterministic fallback slug for punctuation and non-Latin names", async () => {
+    for (const name of ["!!!", "動作"] as const) {
+      const first = await createCustomExercise({
+        name,
+        modality: "timed",
+        muscleSlugs: [MUSCLE.slug],
+        equipmentSlugs: [],
+        createdBy: userId,
+      });
+
+      expect(first.ok).toBe(true);
+      if (!first.ok) continue;
+      expect(first.slug).not.toBe("");
+
+      const duplicate = await createCustomExercise({
+        name,
+        modality: "timed",
+        muscleSlugs: [MUSCLE.slug],
+        equipmentSlugs: [],
+        createdBy: userId,
+      });
+
+      expect(duplicate.ok).toBe(false);
+      expect(duplicate.slug).toBe(first.slug);
+    }
+  });
+
+  it("leaves one global user source after distinct first creates race", async () => {
+    const otherUserId = uuidv7();
+    await db.insert(users).values({
+      id: otherUserId,
+      displayName: "Other Custom Author",
+    });
+
+    const inputs = [
+      ["Concurrent Custom One", userId],
+      ["Concurrent Custom Two", otherUserId],
+      ["Concurrent Custom Three", userId],
+      ["Concurrent Custom Four", otherUserId],
+    ] as const;
+
+    const outcomes = await Promise.all(
+      inputs.map(([name, createdBy]) =>
+        createCustomExercise({
+          name,
+          modality: "timed",
+          muscleSlugs: [MUSCLE.slug],
+          equipmentSlugs: [],
+          createdBy,
+        }),
+      ),
+    );
+
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+
+    const sources = await db
+      .select({ id: exerciseSources.id })
+      .from(exerciseSources)
+      .where(eq(exerciseSources.kind, "user"));
+    expect(sources).toHaveLength(1);
+
+    const createdIds = new Set(
+      outcomes.flatMap((outcome) => (outcome.ok ? [outcome.id] : [])),
+    );
+    const createdRows = (await db.select().from(exercises)).filter((row) =>
+      createdIds.has(row.id),
+    );
+    expect(new Set(createdRows.map((row) => row.sourceId))).toEqual(
+      new Set([sources[0]?.id]),
+    );
+  });
+
   it("links every selected muscle and equipment item", async () => {
     const created = await createCustomExercise({
       name: "Two Muscle Carry",

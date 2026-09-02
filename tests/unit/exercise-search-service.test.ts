@@ -227,7 +227,10 @@ describe("semanticSearchExercises", () => {
         status: 200,
         statusText: "OK",
         json: () =>
-          Promise.resolve({ data: [{ embedding: vector }], model: "served-by" }),
+          Promise.resolve({
+            data: [{ embedding: vector }],
+            model: "qwen3-embedding:8b",
+          }),
       }),
     );
 
@@ -249,9 +252,8 @@ describe("semanticSearchExercises", () => {
 
     expect(searchByEmbedding).toHaveBeenCalledWith({
       embedding: vector,
-      // The configured model, NOT the "served-by" string the endpoint
-      // reported — that is the value the backfill writes to embedding_model,
-      // and comparing vectors across models returns confident nonsense.
+      // This is also the identity the endpoint reported; a mismatch is rejected
+      // before a vector can reach this query.
       model: "qwen3-embedding:8b",
       limit: 5,
     });

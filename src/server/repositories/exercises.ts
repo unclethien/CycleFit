@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import {
   and,
   asc,
@@ -13,7 +14,7 @@ import {
 } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
-import { isUniqueViolation } from "@/server/db/errors";
+import { isUniqueViolation, uniqueViolationConstraint } from "@/server/db/errors";
 import {
   equipment,
   exerciseAliases,
@@ -671,6 +672,16 @@ async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]
 
 /** Provenance row every hand-created exercise points at (docs/DATA_SOURCES.md). */
 export const USER_SOURCE_NAME = "User created";
+export const USER_SOURCE_UNIQUE_INDEX = "exercise_sources_one_user_idx";
+
+function customExerciseSlug(name: string): string {
+  const derived = slugify(name);
+  if (derived !== "") return derived;
+
+  const identity = name.trim().normalize("NFKC").toLocaleLowerCase("en-US");
+  const suffix = createHash("sha256").update(identity).digest("hex").slice(0, 16);
+  return `exercise-${suffix}`;
+}
 
 export type CreateCustomExerciseResult =
   | { ok: true; slug: string; id: string }
@@ -703,19 +714,32 @@ export async function createCustomExercise(input: {
   equipmentSlugs: string[];
   createdBy: string;
 }): Promise<CreateCustomExerciseResult> {
-  const slug = slugify(input.name);
+  const slug = customExerciseSlug(input.name);
 
-  try {
-    return await insertCustomExercise(input, slug);
-  } catch (error) {
-    // The race above, arriving as SQLSTATE 23505. `isUniqueViolation` walks the
-    // cause chain because Drizzle wraps driver errors and the wrapper carries
-    // no code of its own — the same helper the passkey registration path uses.
-    if (isUniqueViolation(error)) {
-      return { ok: false, reason: "slug_taken", slug };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await insertCustomExercise(input, slug);
+    } catch (error) {
+      // If another compatible writer won the singleton-source insert, retry
+      // the whole transaction so it can reuse that row. The failed transaction
+      // wrote no exercise, and this must not be misreported as a slug conflict.
+      if (
+        attempt === 0 &&
+        uniqueViolationConstraint(error) === USER_SOURCE_UNIQUE_INDEX
+      ) {
+        continue;
+      }
+
+      // The slug race arrives as SQLSTATE 23505. Drizzle wraps the driver error,
+      // so the shared helper walks the cause chain.
+      if (isUniqueViolation(error)) {
+        return { ok: false, reason: "slug_taken", slug };
+      }
+      throw error;
     }
-    throw error;
   }
+
+  throw new Error("Custom exercise creation exhausted its source retry.");
 }
 
 /** The write itself, so the caller above stays a thin conflict boundary. */
@@ -798,12 +822,18 @@ async function insertCustomExercise(
  * that `exercises.created_by` already holds.
  */
 async function ensureUserSource(tx: TransactionRunner): Promise<string> {
+  // Stable two-key namespace ("CYFI", "USER"). This works before the unique
+  // index exists, is released automatically with the transaction, and keeps
+  // all compatible writers on the same acquisition boundary.
+  await tx.select({
+    acquired: sql`pg_advisory_xact_lock(1129924169, 1431520594)`,
+  });
+
   const [existing] = await tx
     .select({ id: exerciseSources.id })
     .from(exerciseSources)
-    .where(
-      and(eq(exerciseSources.kind, "user"), eq(exerciseSources.name, USER_SOURCE_NAME)),
-    )
+    .where(eq(exerciseSources.kind, "user"))
+    .orderBy(asc(exerciseSources.createdAt), asc(exerciseSources.id))
     .limit(1);
 
   if (existing) return existing.id;

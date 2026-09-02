@@ -37,13 +37,57 @@ function okResponse(count: number, length = EMBEDDING_DIMENSIONS): Response {
         embedding: vector(index, length),
         index,
       })),
-      model: "served-model",
+      model: config.model,
     }),
     { status: 200, headers: { "Content-Type": "application/json" } },
   );
 }
 
+function indexedResponse(
+  rows: readonly { seed: number; index?: number }[],
+  model: string | undefined = config.model,
+): Response {
+  return new Response(
+    JSON.stringify({
+      data: rows.map((row) => ({
+        embedding: vector(row.seed),
+        ...(row.index === undefined ? {} : { index: row.index }),
+      })),
+      ...(model === undefined ? {} : { model }),
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function pendingUntilAborted<T = Response>(
+  signal: AbortSignal | null | undefined,
+): Promise<T> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener(
+      "abort",
+      () => reject(signal.reason ?? new DOMException("Aborted", "AbortError")),
+      { once: true },
+    );
+  });
+}
+
+function responseWithPendingJson(
+  signal: AbortSignal | null | undefined,
+  onJsonStarted: () => void,
+): Response {
+  return {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    json: () => {
+      onJsonStarted();
+      return pendingUntilAborted<unknown>(signal);
+    },
+  } as Response;
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -58,6 +102,27 @@ describe("resolveEmbeddingConfig", () => {
     expect(resolved.baseUrl).toBe("http://host.invalid/v1");
     expect(resolved.fallbackBaseUrl).toBeUndefined();
     expect(resolved.apiKey).toBeUndefined();
+    expect(resolved.timeoutMs).toBe(30_000);
+  });
+
+  it("validates the CLI embedding timeout with the same bounds as app env", () => {
+    expect(
+      resolveEmbeddingConfig({
+        AI_EMBEDDING_BASE_URL: "http://host.invalid/v1",
+        AI_EMBEDDING_MODEL: "m",
+        AI_EMBEDDING_TIMEOUT_MS: "4500",
+      }).timeoutMs,
+    ).toBe(4_500);
+
+    for (const timeout of ["99", "300001", "100.5", "soon"]) {
+      expect(() =>
+        resolveEmbeddingConfig({
+          AI_EMBEDDING_BASE_URL: "http://host.invalid/v1",
+          AI_EMBEDDING_MODEL: "m",
+          AI_EMBEDDING_TIMEOUT_MS: timeout,
+        }),
+      ).toThrow(EmbeddingConfigError);
+    }
   });
 
   it("rejects a missing endpoint or model without echoing values", () => {
@@ -148,6 +213,96 @@ describe("createEmbeddings", () => {
     expect(result.embeddings).toHaveLength(2);
   });
 
+  it("reorders an exact indexed permutation into input order", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        indexedResponse([
+          { seed: 22, index: 1 },
+          { seed: 11, index: 0 },
+        ]),
+      ),
+    );
+
+    const result = await createEmbeddings(config, ["first", "second"]);
+
+    expect(result.embeddings).toEqual([vector(11), vector(22)]);
+  });
+
+  it("accepts an entirely unindexed response in provider response order", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(indexedResponse([{ seed: 22 }, { seed: 11 }])),
+    );
+
+    const result = await createEmbeddings(config, ["first", "second"]);
+
+    expect(result.embeddings).toEqual([vector(22), vector(11)]);
+  });
+
+  it.each([
+    ["mixed indexed and unindexed rows", [{ seed: 1, index: 0 }, { seed: 2 }]],
+    [
+      "duplicate indexes",
+      [
+        { seed: 1, index: 0 },
+        { seed: 2, index: 0 },
+      ],
+    ],
+    [
+      "an index above the input range",
+      [
+        { seed: 1, index: 0 },
+        { seed: 2, index: 2 },
+      ],
+    ],
+    [
+      "a negative index",
+      [
+        { seed: 1, index: -1 },
+        { seed: 2, index: 1 },
+      ],
+    ],
+    [
+      "a noninteger index",
+      [
+        { seed: 1, index: 0 },
+        { seed: 2, index: 1.5 },
+      ],
+    ],
+  ] as const)("rejects %s", async (_label, rows) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(indexedResponse(rows)));
+
+    await expect(createEmbeddings(config, ["first", "second"])).rejects.toThrow(
+      EmbeddingRequestError,
+    );
+  });
+
+  it("rejects a nonempty provider model that differs from configuration", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(indexedResponse([{ seed: 1, index: 0 }], "other-model")),
+    );
+
+    await expect(createEmbeddings(config, ["a"])).rejects.toThrow(/model/i);
+  });
+
+  it.each([
+    ["empty", ""],
+    ["omitted", undefined],
+  ] as const)("accepts an %s provider model identity", async (_label, model) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(indexedResponse([{ seed: 1, index: 0 }], model)),
+    );
+
+    await expect(createEmbeddings(config, ["a"])).resolves.toMatchObject({
+      embeddings: [vector(1)],
+    });
+  });
+
   it("omits the Authorization header when no key is configured", async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse(1));
     vi.stubGlobal("fetch", fetchMock);
@@ -194,6 +349,103 @@ describe("createEmbeddings", () => {
     expect(result.servedBy).toBe("http://fallback.invalid/v1");
   });
 
+  it("bounds each endpoint so a stalled primary can fall back", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init: RequestInit) =>
+        pendingUntilAborted(init.signal),
+      )
+      .mockResolvedValueOnce(okResponse(1));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = createEmbeddings(config, ["a"]);
+    const deadline = new Promise<{ servedBy: string }>((resolve) => {
+      setTimeout(() => resolve({ servedBy: "timeout-was-never-armed" }), 300_000);
+    });
+
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    await expect(Promise.race([request, deadline])).resolves.toMatchObject({
+      servedBy: config.fallbackBaseUrl,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps timeout and caller cancellation active while response JSON is pending", async () => {
+    vi.useFakeTimers();
+    let startTimedBody!: () => void;
+    let startCallerBody!: () => void;
+    const timedBodyStarted = new Promise<void>((resolve) => {
+      startTimedBody = resolve;
+    });
+    const callerBodyStarted = new Promise<void>((resolve) => {
+      startCallerBody = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init: RequestInit) =>
+        Promise.resolve(responseWithPendingJson(init.signal, startTimedBody)),
+      )
+      .mockResolvedValueOnce(okResponse(1))
+      .mockImplementationOnce((_url: string, init: RequestInit) =>
+        Promise.resolve(responseWithPendingJson(init.signal, startCallerBody)),
+      )
+      .mockResolvedValueOnce(okResponse(1));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const timedRequest = createEmbeddings({ ...config, timeoutMs: 100 }, ["a"]);
+    await timedBodyStarted;
+    const timedDeadline = new Promise<{ servedBy: string }>((resolve) => {
+      setTimeout(() => resolve({ servedBy: "body-timeout-was-cleared" }), 1_000);
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await expect(Promise.race([timedRequest, timedDeadline])).resolves.toMatchObject({
+      servedBy: config.fallbackBaseUrl,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const controller = new AbortController();
+    const callerRequest = createEmbeddings({ ...config, timeoutMs: 100 }, ["a"], {
+      signal: controller.signal,
+    });
+    await callerBodyStarted;
+    const callerOutcome = callerRequest.then(
+      () => ({ status: "resolved" as const }),
+      (error: unknown) => ({ status: "rejected" as const, error }),
+    );
+    const callerDeadline = new Promise<{ status: "hung" }>((resolve) => {
+      setTimeout(() => resolve({ status: "hung" }), 1_000);
+    });
+    controller.abort(new DOMException("Caller stopped body parsing", "AbortError"));
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const outcome = await Promise.race([callerOutcome, callerDeadline]);
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status === "rejected") {
+      expect(outcome.error).toBeInstanceOf(DOMException);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not try the fallback after the caller aborts", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init: RequestInit) =>
+        pendingUntilAborted(init.signal),
+      )
+      .mockResolvedValueOnce(okResponse(1));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = createEmbeddings(config, ["a"], { signal: controller.signal });
+    controller.abort(new DOMException("Caller stopped the request", "AbortError"));
+
+    await expect(request).rejects.toThrow(/abort|stopped/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports every endpoint it tried when all of them fail", async () => {
     const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
     vi.stubGlobal("fetch", fetchMock);
@@ -230,6 +482,25 @@ describe("createEmbeddings", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(createEmbeddings(config, ["a"])).rejects.toThrow(/OpenAI-compatible/);
+  });
+
+  it("treats malformed JSON as a response contract failure without fallback", async () => {
+    const malformed = {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: vi.fn().mockRejectedValue(new SyntaxError("Unexpected token")),
+    } as unknown as Response;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(malformed)
+      .mockResolvedValueOnce(okResponse(1));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createEmbeddings(config, ["a"])).rejects.toBeInstanceOf(
+      EmbeddingRequestError,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("works with no fallback configured", async () => {

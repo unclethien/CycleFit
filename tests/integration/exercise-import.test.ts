@@ -28,7 +28,10 @@ import {
   AFTER_TERMINATOR_NAME,
   buildBrokenHeaderWorkbook,
   buildFixtureWorkbook,
+  buildLeadingOutOfRangeExtentWorkbook,
+  buildOutOfRangeExtentWorkbook,
   buildRevisedFixtureWorkbook,
+  buildShortExtentWorkbook,
   FIXTURE_DATA_ROW_COUNT,
   FIXTURE_EXPECTED,
   FIXTURE_ROW_NUMBERS,
@@ -478,6 +481,60 @@ describe("header pre-flight", () => {
     expect(report.headerDiff).toEqual([
       expect.objectContaining({ column: "Q", expected: "Grip", actual: "Grip Style" }),
     ]);
+  });
+
+  it("rejects a used range that ends before AF", async () => {
+    const outcome = await runImport({
+      db: importerDb,
+      filePath: writeWorkbookFile(buildShortExtentWorkbook()),
+    });
+
+    expect(outcome.status).toBe("failed");
+    expect(await countExercises()).toBe(0);
+    expect(await db.select({ id: exerciseSources.id }).from(exerciseSources)).toEqual(
+      [],
+    );
+    expect(
+      await db.select({ id: exerciseImportRecords.id }).from(exerciseImportRecords),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["AG", "the immediately adjacent column"],
+    ["AH", "a later column while AG is blank"],
+  ] as const)(
+    "rejects data in %s (%s) before knowledge-base writes",
+    async (column, _description) => {
+      const outcome = await runImport({
+        db: importerDb,
+        filePath: writeWorkbookFile(buildOutOfRangeExtentWorkbook(column)),
+      });
+
+      expect(outcome.status).toBe("failed");
+      expect(await countExercises()).toBe(0);
+      expect(await db.select({ id: exerciseSources.id }).from(exerciseSources)).toEqual(
+        [],
+      );
+      expect(
+        await db.select({ id: exerciseImportRecords.id }).from(exerciseImportRecords),
+      ).toEqual([]);
+    },
+  );
+
+  it("rejects data in column A before knowledge-base writes", async () => {
+    const outcome = await runImport({
+      db: importerDb,
+      filePath: writeWorkbookFile(buildLeadingOutOfRangeExtentWorkbook()),
+    });
+
+    expect(outcome.status).toBe("failed");
+    expect(await countExercises()).toBe(0);
+    expect(await db.select({ id: exerciseSources.id }).from(exerciseSources)).toEqual(
+      [],
+    );
+    expect(
+      await db.select({ id: exerciseImportRecords.id }).from(exerciseImportRecords),
+    ).toEqual([]);
   });
 });
 
