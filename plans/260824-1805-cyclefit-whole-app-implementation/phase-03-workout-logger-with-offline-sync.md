@@ -195,7 +195,7 @@ is authoritative once synced. Mutation contract:
 - [x] Sync badge states correct through offline→online transition — per-set state and the Today aggregate count/status cover pending, sending, offline, failed, and saved states.
 - [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
-- [ ] `pnpm verify` + e2e green
+- [x] `pnpm verify` + e2e green (re-confirmed 2026-09-02 after D6: verify, integration and e2e all green)
 
 ## Risk Assessment
 
@@ -211,6 +211,52 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-09-02 — D6: the UI reads finished
+
+**Slice D6.** The last pre-dogfood polish pass, executed from
+`plans/260902-1433-phase-03-slice-d6-ui-finish-pass/` in four commits plus one
+pure move. Nothing new in the data model beyond a data-only backfill of
+`equipment.category`; no new snapshot key or operation kind.
+
+**Equipment is chosen from presets, then trimmed.** The 39 catalog rows carry
+one of four buckets (commercial gym, home basics, specialty, bodyweight — the
+last its own bucket so both presets include it without a slug exception).
+"Start from commercial gym" and the other two replace the selection and reveal
+the chosen buckets as chips; "Add more equipment" reveals the rest. Nothing is
+ever defaulted on.
+
+**`/settings` closes onboarding's promise.** Units, effort scale, rest default,
+Wake Lock and the equipment set save together in one PUT that re-validates with
+the form's schema; the rest bound is pinned to the snapshot schema by a unit
+test. Onboarding and Settings write equipment through one shared repository
+helper, and equipment is still validated before movement patterns — a test now
+pins which slug a doubly-wrong submission names. Settings is online and
+DB-authoritative; the logger sees a change on its next snapshot read, never
+through a snapshot write.
+
+**The bottom navigation lands, and the deferral below is closed.** An `(app)`
+route-group layout renders Today, Plan, Library and History on every signed-in
+screen, `/workout` included (revisit after the first phone session if it
+attracts taps mid-set). The layout reads no request data, so `/today` and
+`/workout` stay static, precached shells; the offline e2e asserts the bar is in
+that shell. Today's header keeps only Settings. Not yet done: a phone-width check
+that nothing on `/workout` hides behind the bar with the finish panel open.
+
+**Five buttons, no default, own polarity per scale.** The shared five-point
+control is a row of five pressed toggle buttons with end labels; a re-tap clears the answer so
+"unanswered" stays reachable, and the payload tests prove a skipped question is
+still absent. Two mutations were lethal before the commit: defaulting a scale to
+3 fails the check-in payload test, and a control that never emits null fails the
+control's own test. Review moved both controls off radio semantics (no arrow-key
+contract, and a radio must not clear when re-activated) onto `aria-pressed`,
+like the day and equipment pickers. Experience and variety are choice cards with a one-line
+explanation each; every enum a user reads now goes through a label map pinned to
+its tuple, including the cycle builder's group kinds and the locked-cycle notice.
+
+**Review gate.** `code-reviewer` and `tester` passes ran per phase; reports in
+`plans/reports/*-d6-phase-0{1,2,3}-*.md`. Working tree byte-identical after each
+tester pass.
 
 ### 2026-09-01 — a workout can be finished, read back, and actually logged
 
