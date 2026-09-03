@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
+
+import { Icon } from "@/components/icon";
+import { Button } from "@/components/controls";
 
 /**
  * Add-to-Home-Screen guidance (PWA.md §4).
@@ -86,6 +89,8 @@ export function isIos(): boolean {
   return /macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1;
 }
 
+const TILE_TINT = { "--tint": "var(--blue)" } as CSSProperties;
+
 export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
   const shouldShow = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
@@ -102,34 +107,31 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
   if (!forceOpen && !shouldShow) return null;
 
   return (
-    <aside
-      data-testid="install-guidance"
-      className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-4"
-    >
-      <h2 className="text-base font-medium">Install CycleFit</h2>
+    <aside className="card" data-testid="install-guidance">
+      <div className="row" style={{ gap: 10, marginBottom: 8 }}>
+        <span className="lrow-i" style={TILE_TINT}>
+          <Icon name="download" />
+        </span>
+        <div className="t-head">Install CycleFit</div>
+      </div>
 
       {isIos() ? (
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
+        <p className="muted small" style={{ marginBottom: 12 }}>
           Tap the Share button, then <strong>Add to Home Screen</strong>. Running from
           the Home Screen is what lets your workouts survive with no signal at the gym —
           a Safari tab doesn&rsquo;t get the same guarantees.
         </p>
       ) : (
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
+        <p className="muted small" style={{ marginBottom: 12 }}>
           Install CycleFit from your browser&rsquo;s menu (look for
           &ldquo;Install&rdquo; or &ldquo;Add to Home Screen&rdquo;) so it opens like an
           app and works offline.
         </p>
       )}
 
-      <button
-        type="button"
-        onClick={dismiss}
-        className="mt-3 text-sm underline"
-        data-testid="dismiss-install-guidance"
-      >
+      <Button onClick={dismiss} data-testid="dismiss-install-guidance">
         Got it
-      </button>
+      </Button>
     </aside>
   );
 }

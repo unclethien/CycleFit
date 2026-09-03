@@ -143,6 +143,7 @@ function plan(
   return {
     cycleId: "018f9c3a-0000-7000-8000-0000000000a8",
     cycleStartsOn: "2026-08-24",
+    progress: { sessionsDone: 0, streakWeeks: 0 },
     date: "2026-08-29",
     dayOffset: 5,
     workoutDayId: "018f9c3a-0000-7000-8000-0000000000a9",

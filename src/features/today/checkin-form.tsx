@@ -4,11 +4,22 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
 import { useController, useForm, type Control } from "react-hook-form";
 
+import {
+  Button,
+  NumberField,
+  Row,
+  Section,
+  Segmented,
+  TextField,
+  type SegmentedOption,
+} from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { FieldError } from "@/features/forms/fields";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
-import { nullableNumber } from "@/lib/forms/numbers";
+import { openSheet } from "@/features/ui/sheet-store";
+import type { OfflineDb } from "@/lib/offline/db";
 import { CHECKIN_QUEUE_GROUP, enqueueOperation } from "@/lib/offline/queue";
+import type { SyncEngine } from "@/lib/offline/sync-engine";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
 import { newOperationId } from "@/lib/offline/uuid";
 import {
@@ -16,12 +27,12 @@ import {
   isBodyweightInRange,
   MAX_CHECKIN_NOTE_LENGTH,
   toCheckinPayload,
-  type CheckinForm,
+  type CheckinForm as CheckinValues,
   type CheckinFormInput,
 } from "@/lib/workouts/checkin-form";
 
 /**
- * The daily check-in (phase step 4, PRODUCT_SPEC §14).
+ * The daily check-in (PRODUCT_SPEC §14): a row on Today that opens a sheet.
  *
  * The first surface that writes through the offline queue rather than posting
  * directly: OFFLINE_SYNC.md §4 requires every mutation to reach Dexie BEFORE the
@@ -30,17 +41,77 @@ import {
  *
  * That is also why there is no mutation and no success toast tied to a response.
  * The honest report is the queue's own status — claiming "Saved" for something
- * that only exists on the phone is exactly what PRODUCT_SPEC §14 forbids.
+ * that only exists on the phone is exactly what PRODUCT_SPEC §14 forbids. The
+ * row carries that status, because the row is what stays on screen once the
+ * sheet has closed.
+ *
+ * The sheet renders in the signed-in layout, outside this screen's
+ * `SyncEngineProvider`, so the form cannot reach the engine through context. It
+ * gets the engine and the queue as props from the row that opened it, which is
+ * inside the provider.
  */
-
-const INPUT_CLASS =
-  "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-2";
 
 const SCALES = [
   { name: "energy", ...SCALE_COPY.energy },
   { name: "soreness", ...SCALE_COPY.soreness },
   { name: "sleepQuality", ...SCALE_COPY.sleepQuality },
 ] as const;
+
+const UNIT_OPTIONS: readonly SegmentedOption<"kg" | "lb">[] = [
+  { value: "kg", label: "kg" },
+  { value: "lb", label: "lb" },
+];
+
+type CheckinControl = Control<CheckinFormInput, unknown, CheckinValues>;
+
+export function CheckinSection({
+  date,
+  unitSystem,
+}: {
+  /** The user's local calendar date — one check-in per day. */
+  date: string;
+  unitSystem: "imperial" | "metric";
+}) {
+  const { engine, db, state } = useSyncEngine();
+  const [queued, setQueued] = useState(false);
+
+  function open(): void {
+    openSheet((close) => (
+      <CheckinForm
+        date={date}
+        unitSystem={unitSystem}
+        engine={engine}
+        db={db}
+        queued={queued}
+        onQueued={() => {
+          setQueued(true);
+          close();
+        }}
+      />
+    ));
+  }
+
+  return (
+    <Section title="Check-in" testId="checkin-section">
+      <Row
+        icon="heart"
+        iconTint="var(--pink)"
+        title="How are you today?"
+        subtitle={
+          queued ? "Tap to update your answers" : "Energy, soreness, sleep, bodyweight"
+        }
+        value={
+          <span data-testid="checkin-sync-status">
+            {queued ? SYNC_STATUS_LABELS[state.status] : ""}
+          </span>
+        }
+        accessory="chevron"
+        onClick={open}
+        testId="checkin"
+      />
+    </Section>
+  );
+}
 
 /**
  * One scale bound to its field. A controller rather than `register`: the
@@ -51,7 +122,7 @@ function ScaleQuestion({
   control,
   scale,
 }: {
-  control: Control<CheckinFormInput, unknown, CheckinForm>;
+  control: CheckinControl;
   scale: (typeof SCALES)[number];
 }) {
   const { field } = useController({ control, name: scale.name });
@@ -69,18 +140,66 @@ function ScaleQuestion({
   );
 }
 
+function BodyweightQuestion({ control }: { control: CheckinControl }) {
+  const weight = useController({ control, name: "bodyweight" });
+  const unit = useController({ control, name: "bodyweightUnit" });
+
+  return (
+    <div className="q">
+      <span className="lbl" id="checkin-bodyweight-label">
+        Bodyweight (optional)
+      </span>
+      <div className="row" style={{ gap: 8 }}>
+        <NumberField
+          className="field"
+          aria-labelledby="checkin-bodyweight-label"
+          nullable
+          value={weight.field.value ?? null}
+          onChange={weight.field.onChange}
+          placeholder="—"
+          style={{ flex: 1 }}
+          data-testid="checkin-bodyweight"
+        />
+        <Segmented
+          className="seg-inline"
+          aria-label="Bodyweight unit"
+          testId="checkin-bodyweight-unit"
+          options={UNIT_OPTIONS}
+          value={unit.field.value ?? "kg"}
+          onChange={unit.field.onChange}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The check-in's local calendar date, spelled out for the sheet's subtitle. */
+function formatDate(date: string): string {
+  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+}
+
 export function CheckinForm({
   date,
   unitSystem,
+  engine,
+  db,
+  queued,
+  onQueued,
 }: {
-  /** The user's local calendar date — one check-in per day. */
   date: string;
   unitSystem: "imperial" | "metric";
+  engine: SyncEngine | null;
+  db: OfflineDb | null;
+  /** Whether a check-in for this date has already been queued this visit. */
+  queued: boolean;
+  /** Called once the write is durable and the engine has re-read the queue. */
+  onQueued: () => void;
 }) {
-  const { engine, db, state } = useSyncEngine();
-  const [queued, setQueued] = useState(false);
-
-  const form = useForm<CheckinFormInput, unknown, CheckinForm>({
+  const form = useForm<CheckinFormInput, unknown, CheckinValues>({
     resolver: zodResolver(checkinFormSchema),
     defaultValues: {
       energy: null,
@@ -92,7 +211,7 @@ export function CheckinForm({
     },
   });
 
-  async function submit(values: CheckinForm): Promise<void> {
+  async function submit(values: CheckinValues): Promise<void> {
     // Checked here rather than in the schema because the ceiling depends on the
     // unit, and the schema validates one field at a time.
     if (
@@ -133,7 +252,7 @@ export function CheckinForm({
     }
 
     /**
-     * Refresh before revealing the status line, not after.
+     * Refresh before revealing the status, not after.
      *
      * The engine derives its state from the queue, and until it re-reads it the
      * queue looks empty — which `deriveSyncStatus` reports as "Saved". Showing
@@ -141,91 +260,57 @@ export function CheckinForm({
      * phone, is precisely the claim PRODUCT_SPEC §14 forbids.
      */
     await engine?.refreshState();
-    setQueued(true);
+    onQueued();
 
     // Nudge the drain rather than awaiting it: the write is already durable and
-    // the status line reports whatever happens next on its own.
+    // the row reports whatever happens next on its own.
     void engine?.triggerDrain();
   }
 
   return (
-    <section
-      className="flex flex-col gap-4 rounded-xl border border-[var(--color-border-subtle)] px-4 py-5"
-      data-testid="checkin"
+    <form
+      noValidate
+      data-testid="checkin-form"
+      onSubmit={(event) => {
+        void form.handleSubmit(submit)(event);
+      }}
     >
-      <header className="flex items-baseline justify-between gap-2">
-        <h2 className="text-lg font-medium">How are you today?</h2>
-        <span
-          className="text-sm text-[var(--color-ink-muted)]"
-          data-testid="checkin-sync-status"
-        >
-          {queued ? SYNC_STATUS_LABELS[state.status] : ""}
-        </span>
-      </header>
+      <h3>How are you today?</h3>
+      <div className="muted small" style={{ marginBottom: 16 }}>
+        {formatDate(date)} · answer what you like and skip the rest.
+      </div>
 
-      <form
-        className="flex flex-col gap-4"
-        noValidate
-        data-testid="checkin-form"
-        onSubmit={(event) => {
-          void form.handleSubmit(submit)(event);
-        }}
-      >
-        {SCALES.map((scale) => (
-          <ScaleQuestion key={scale.name} control={form.control} scale={scale} />
-        ))}
+      {SCALES.map((scale) => (
+        <ScaleQuestion key={scale.name} control={form.control} scale={scale} />
+      ))}
 
-        <div className="flex items-end gap-2">
-          <label className="flex flex-1 flex-col gap-2">
-            <span className="text-sm">Bodyweight (optional)</span>
-            <input
-              type="number"
-              inputMode="decimal"
-              step="0.1"
-              min={0}
-              data-testid="checkin-bodyweight"
-              className={INPUT_CLASS}
-              {...form.register("bodyweight", { setValueAs: nullableNumber })}
-            />
-          </label>
-          <select
-            data-testid="checkin-bodyweight-unit"
-            className={INPUT_CLASS}
-            {...form.register("bodyweightUnit")}
-          >
-            <option value="kg">kg</option>
-            <option value="lb">lb</option>
-          </select>
-        </div>
-        <FieldError
-          message={form.formState.errors.bodyweight?.message}
-          testId="checkin-bodyweight-error"
+      <BodyweightQuestion control={form.control} />
+      <FieldError
+        message={form.formState.errors.bodyweight?.message}
+        testId="checkin-bodyweight-error"
+      />
+
+      <label className="q" style={{ display: "block" }}>
+        <span className="lbl">Notes</span>
+        <TextField
+          type="text"
+          maxLength={MAX_CHECKIN_NOTE_LENGTH}
+          placeholder="Anything worth remembering"
+          data-testid="checkin-notes"
+          {...form.register("notes")}
         />
+      </label>
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">Notes</span>
-          <input
-            type="text"
-            maxLength={MAX_CHECKIN_NOTE_LENGTH}
-            data-testid="checkin-notes"
-            className={INPUT_CLASS}
-            {...form.register("notes")}
-          />
-        </label>
+      <FieldError
+        message={form.formState.errors.root?.message}
+        testId="checkin-error"
+      />
 
-        <FieldError
-          message={form.formState.errors.root?.message}
-          testId="checkin-error"
-        />
-
-        <button
-          type="submit"
-          data-testid="save-checkin"
-          className="rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-accent-ink)]"
-        >
+      <div className="actions">
+        <Button type="submit" variant="primary" data-testid="save-checkin">
           {queued ? "Update check-in" : "Save check-in"}
-        </button>
-      </form>
-    </section>
+        </Button>
+      </div>
+    </form>
   );
 }

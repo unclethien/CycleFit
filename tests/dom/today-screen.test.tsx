@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { TodayScreen } from "@/features/today/today-screen";
+import { resetUi } from "@/features/ui/sheet-store";
 
 /**
  * What `/today` does before it has anything to show.
@@ -108,6 +109,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetSyncEngine();
+  resetUi();
   vi.unstubAllGlobals();
 });
 
@@ -149,8 +151,24 @@ describe("today screen", () => {
     expect(screen.getByTestId("today-sync-badge").textContent).toBe(
       "Saved · 0 pending",
     );
-    expect(screen.getByTestId("today-plan-link")).toBeDefined();
+    // The way to a first cycle lives on the empty card itself.
+    expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
+    // Nothing planned means no cycle to report progress on.
+    expect(screen.queryByTestId("cycle-progress")).toBeNull();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("greets the user by name under a date the device wrote", async () => {
+    renderScreen(true);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-greeting").textContent).toBe("Hi Planner"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
+        new Date().toLocaleDateString(undefined, { weekday: "long" }),
+      ),
+    );
   });
 
   it("stays put when the status cannot be read", async () => {

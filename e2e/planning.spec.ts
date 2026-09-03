@@ -86,8 +86,9 @@ test.describe("onboarding and manual planning", () => {
       await page.goBack();
       await expect(page).toHaveURL(/\/today/);
 
-      // --- the check-in is on Today now -----------------------------------
+      // --- the check-in is on Today now, as a row that opens a sheet -------
       await expect(page.getByTestId("checkin")).toBeVisible();
+      await page.getByTestId("checkin").click();
       await page.getByTestId("checkin-energy-4").click();
       // The selected button must actually paint: the scale colours are theme
       // tokens that only exist in the CSS when a utility class uses them. The
@@ -99,8 +100,10 @@ test.describe("onboarding and manual planning", () => {
       );
       await page.getByTestId("checkin-bodyweight").fill("82.5");
       await page.getByTestId("save-checkin").click();
-      // The queue reports its own state; it never claims "Saved" for something
-      // that has not reached the server.
+      // Saving closes the sheet; the row underneath carries the queue's own
+      // state, and it never claims "Saved" for something that has not reached
+      // the server.
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.getByTestId("checkin-sync-status")).not.toHaveText("");
 
       // --- build a cycle ---------------------------------------------------

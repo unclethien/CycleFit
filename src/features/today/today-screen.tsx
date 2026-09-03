@@ -1,3 +1,11 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Home.jsx, the header and card order), licensed
+ * AGPL-3.0-or-later; see NOTICE.md. Adapted: the cards read CycleFit's
+ * offline snapshot through the sync engine, the check-in and the sync pill
+ * are CycleFit's own, and the screen stays a static shell.
+ */
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
@@ -5,9 +13,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
-import { CheckinForm } from "@/features/today/checkin-form";
+import { CheckinSection } from "@/features/today/checkin-form";
+import { CycleProgress } from "@/features/today/cycle-progress";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
@@ -16,17 +26,15 @@ import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
- * Today screen — Phase 1 shell.
+ * Today — what to do now, and a glance at where the cycle stands.
  *
  * A CLIENT route on purpose (FRONTEND_DATA_ARCHITECTURE.md §1): the MVP-critical
  * scenario is force-quit → airplane mode → cold open, and a Server Component
  * cannot produce HTML without the server. The service worker precaches this
- * shell (PWA.md §2) so the cold open renders; Phase 3 fills it in from the
+ * shell (PWA.md §2) so the cold open renders, and the cards fill in from the
  * Dexie snapshot before the network is consulted.
- *
- * Phase 1 only proves the shell renders and the session resolves. There is no
- * workout to show yet.
  */
+
 /**
  * Today in the user's own zone. A UTC read is yesterday for anyone training in
  * the evening west of Greenwich, and `daily_checkins` is keyed on the calendar
@@ -37,6 +45,15 @@ function todayLocalDate(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
     .toISOString()
     .slice(0, 10);
+}
+
+/** The header's date line, in the device's own words. */
+function formatToday(): string {
+  return new Date().toLocaleDateString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
 }
 
 export function TodayScreen() {
@@ -102,65 +119,72 @@ export function TodayScreen() {
    */
   if (needsOnboarding) {
     return (
-      <main
-        className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10"
-        data-testid="today-onboarding-redirect"
-      >
-        <h1 className="text-2xl font-semibold">Today</h1>
-        <p className="text-[var(--color-ink-muted)]">Setting up your training…</p>
+      <main className="page" data-testid="today-onboarding-redirect">
+        <div className="hdr">
+          <div>
+            <h1>Today</h1>
+            <div className="sub">Setting up your training…</div>
+          </div>
+        </div>
       </main>
     );
   }
 
+  const user = session.data?.user ?? null;
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold">Today</h1>
+    <main className="page">
+      <div className="hdr">
+        <div>
+          <h1 data-testid="today-greeting">
+            {user ? `Hi ${user.displayName}` : "Today"}
+          </h1>
+          {/*
+            The date waits for the session query to settle. Rendering it on the
+            server would stamp the build's date into a static shell that is
+            hydrated on another day.
+          */}
+          {session.isPending ? null : <div className="sub">{formatToday()}</div>}
+        </div>
         {/* Settings stays separate from the bottom bar (PRODUCT_SPEC §13). */}
         <Link
           href="/settings"
-          className="text-sm text-[var(--color-ink-muted)] underline"
+          className="iconbtn"
+          aria-label="Settings"
           data-testid="settings-link"
         >
-          Settings
+          <Icon name="gear" />
         </Link>
-      </header>
+      </div>
 
       {offline ? (
         <p
-          className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3 text-sm text-[var(--color-ink-muted)]"
+          className="muted small"
+          style={{ margin: "-8px 0 12px" }}
           data-testid="today-offline-notice"
         >
-          Offline — showing the last version saved on this device.
+          Offline — showing what this device last saved.
         </p>
       ) : null}
 
-      {session.isPending ? (
-        <p className="text-[var(--color-ink-muted)]">Loading…</p>
-      ) : null}
+      {session.isPending ? <p className="muted small">Loading…</p> : null}
 
-      {session.data?.user ? (
-        <p data-testid="today-greeting">
-          Signed in as{" "}
-          <span className="font-medium">{session.data.user.displayName}</span>.
-        </p>
-      ) : null}
-
-      {!session.isPending && !offline && !session.data?.user ? (
-        <p>
-          <Link href="/login" className="underline">
+      {!session.isPending && !offline && !user ? (
+        <section className="card">
+          <p className="muted small" style={{ marginBottom: 12 }}>
+            Sign in to see today’s workout and log your check-in.
+          </p>
+          <Link href="/login" className="btn primary">
             Sign in
-          </Link>{" "}
-          to start training.
-        </p>
+          </Link>
+        </section>
       ) : null}
-
-      <InstallGuidance />
 
       {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
         <SyncEngineProvider userId={userId}>
           <TodaySyncBadge />
           <WorkoutCard />
+          <CycleProgress />
           {/*
             The check-in waits for the profile; the workout does not.
             Its bodyweight field is denominated in the user's own unit, and
@@ -170,7 +194,7 @@ export function TodayScreen() {
             either way — and it is the one the cold start exists for.
           */}
           {onboarding.data ? (
-            <CheckinForm
+            <CheckinSection
               date={todayLocalDate()}
               unitSystem={onboarding.data.unitSystem}
             />
@@ -178,11 +202,7 @@ export function TodayScreen() {
         </SyncEngineProvider>
       ) : null}
 
-      {signedIn ? (
-        <Link href="/plan" className="text-sm underline" data-testid="today-plan-link">
-          Go to plans
-        </Link>
-      ) : null}
+      <InstallGuidance />
     </main>
   );
 }

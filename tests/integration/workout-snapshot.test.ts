@@ -432,6 +432,92 @@ describe("the active session", () => {
   });
 });
 
+describe("cycle progress", () => {
+  /** Start on a training day and finish it, all inside one call. */
+  async function finishSession(
+    plan: SeededPlan,
+    dayOffset: number,
+    startedAt: string,
+    completedAt: string,
+  ): Promise<void> {
+    const start = buildStartSession({ plan, dayOffset, startedAt });
+    const started = await applyWorkoutOperation({ userId, operation: start });
+    const finished = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: start.entityId,
+        payload: { completedAt },
+      },
+    });
+    // Both have to land, or the assertions below measure the wrong thing.
+    expect(started.status).toBe("applied");
+    expect(finished.status).toBe("applied");
+  }
+
+  it("counts the finished sessions in this cycle and the unbroken weeks", async () => {
+    // NOW is Tuesday 25 August in Chicago. One session in each of the three
+    // weeks ending with this one.
+    const plan = await seedPlanStartingSoThat(11);
+    await finishSession(plan, 0, "2026-08-14T17:00:00Z", "2026-08-14T18:00:00Z");
+    await finishSession(plan, 4, "2026-08-18T17:00:00Z", "2026-08-18T18:00:00Z");
+    await finishSession(plan, 11, "2026-08-25T15:00:00Z", "2026-08-25T16:00:00Z");
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan?.progress).toEqual({ sessionsDone: 3, streakWeeks: 3 });
+  });
+
+  it("leaves a session still under way and an abandoned one out of the count", async () => {
+    const plan = await seedPlanStartingSoThat(4);
+
+    const abandoned = buildStartSession({
+      plan,
+      dayOffset: 0,
+      startedAt: "2026-08-21T17:00:00Z",
+    });
+    await applyWorkoutOperation({ userId, operation: abandoned });
+    await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "abandon_session",
+        entityId: abandoned.entityId,
+        payload: { completedAt: "2026-08-21T17:10:00Z" },
+      },
+    });
+
+    const active = buildStartSession({ plan, dayOffset: 4 });
+    await applyWorkoutOperation({ userId, operation: active });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan?.progress).toEqual({ sessionsDone: 0, streakWeeks: 0 });
+  });
+
+  it("keeps the streak across cycles while the sessions count starts over", async () => {
+    // A completed cycle whose last training day was last week, then a fresh one
+    // that began this Monday and has nothing logged yet.
+    const earlier = await seedPlan({
+      userId,
+      catalog,
+      startsOn: addDays(localDateIn("America/Chicago"), -15),
+    });
+    await finishSession(earlier, 11, "2026-08-21T17:00:00Z", "2026-08-21T18:00:00Z");
+    // Only the active cycle can start a workout, so it retires after the fact.
+    await db
+      .update(trainingCycles)
+      .set({ status: "completed" })
+      .where(eq(trainingCycles.id, earlier.cycleId));
+
+    await seedPlanStartingSoThat(1);
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan?.progress).toEqual({ sessionsDone: 0, streakWeeks: 1 });
+  });
+});
+
 describe("exercise names", () => {
   it("names today's plan and nothing more of the catalog", async () => {
     const plan = await seedPlanStartingSoThat(0);

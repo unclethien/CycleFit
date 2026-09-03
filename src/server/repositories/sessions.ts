@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, sql } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -1148,6 +1148,45 @@ export type SessionSetLogRow = {
 };
 
 /** The user's live session, or undefined when no workout is in progress. */
+/** Sessions of one cycle that were brought to an end rather than abandoned. */
+export async function countCompletedSessions(cycleId: string): Promise<number> {
+  const [row] = await db
+    .select({ count: count() })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.cycleId, cycleId),
+        eq(workoutSessions.status, "completed"),
+      ),
+    );
+
+  return row?.count ?? 0;
+}
+
+/**
+ * When the user's finished sessions began, with the zone each was logged in,
+ * so a caller can place them on the user's own calendar. Bounded by `since`:
+ * the streak that reads these looks back a year at most.
+ */
+export async function findCompletedSessionStarts(
+  userId: string,
+  since: Date,
+): Promise<{ startedAt: Date; timezone: string | null }[]> {
+  return db
+    .select({
+      startedAt: workoutSessions.startedAt,
+      timezone: workoutSessions.timezone,
+    })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "completed"),
+        gte(workoutSessions.startedAt, since),
+      ),
+    );
+}
+
 export async function findActiveSession(
   userId: string,
 ): Promise<ActiveSessionRow | undefined> {

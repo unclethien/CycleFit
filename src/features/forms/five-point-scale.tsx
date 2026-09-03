@@ -18,7 +18,9 @@
  * mean "not sore at all" in both places.
  *
  * Colour runs along each scale's own polarity — a high soreness is bad where a
- * high energy is good — and the end labels carry the meaning without it.
+ * high energy is good — and the end labels carry the meaning without it. The
+ * step is a data attribute the stylesheet reads (`.scale button[data-scale-step]`),
+ * so the five colours live in one place and no class name is built at runtime.
  *
  * The buttons are toggles (`aria-pressed`), not radios. A radio group promises
  * arrow-key movement and a checked option that stays checked when activated
@@ -42,20 +44,6 @@ export function scaleStep(
 ): FivePointScore {
   return polarity === "higher-is-better" ? score : ((6 - score) as FivePointScore);
 }
-
-/**
- * Colour classes per step, spelled out so Tailwind sees them. The theme only
- * emits a token that some utility actually uses, so building the class name
- * (or a `var()`) from the step at runtime leaves the token out of the CSS and
- * the selected button invisible.
- */
-const STEP_CLASSES: Record<FivePointScore, { border: string; fill: string }> = {
-  1: { border: "border-scale-1", fill: "bg-scale-1" },
-  2: { border: "border-scale-2", fill: "bg-scale-2" },
-  3: { border: "border-scale-3", fill: "bg-scale-3" },
-  4: { border: "border-scale-4", fill: "bg-scale-4" },
-  5: { border: "border-scale-5", fill: "bg-scale-5" },
-};
 
 /**
  * The words and polarity for each self-report scale, shared by every form that
@@ -103,17 +91,11 @@ export function FivePointScaleField({
   polarity: ScalePolarity;
 }) {
   return (
-    <fieldset
-      role="group"
-      aria-label={label}
-      data-testid={testId}
-      className="flex flex-col gap-2"
-    >
-      <legend className="text-sm">{label}</legend>
-      <div className="flex gap-2">
+    <fieldset role="group" aria-label={label} data-testid={testId} className="q">
+      <legend className="lbl">{label}</legend>
+      <div className="scale">
         {FIVE_POINT_SCORES.map((score) => {
           const selected = value === score;
-          const step = scaleStep(score, polarity);
 
           return (
             <button
@@ -121,20 +103,16 @@ export function FivePointScaleField({
               type="button"
               aria-pressed={selected}
               data-testid={`${testId}-${score}`}
-              data-scale-step={step}
+              data-scale-step={scaleStep(score, polarity)}
+              className={selected ? "on" : ""}
               onClick={() => onChange(selected ? null : score)}
-              className={`flex-1 rounded-lg border text-sm font-medium ${STEP_CLASSES[step].border} ${
-                selected
-                  ? `${STEP_CLASSES[step].fill} text-[var(--color-accent-ink)]`
-                  : "text-[var(--color-ink)]"
-              }`}
             >
               {score}
             </button>
           );
         })}
       </div>
-      <div className="flex justify-between text-xs text-[var(--color-ink-muted)]">
+      <div className="scale-ends">
         <span>{lowLabel}</span>
         <span>{highLabel}</span>
       </div>

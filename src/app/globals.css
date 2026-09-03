@@ -48,6 +48,15 @@
   --mint: #63e6e2;
   --brown: #ac8e68;
   --grey: #8e8e93;
+  /* CycleFit: the five-point scales, step 1 = the bad end of whichever scale.
+     Muted enough that the filled, selected button reads clearly beside the
+     outlined ones. Plain properties rather than Tailwind tokens because the
+     control picks its colour with a data attribute, not a utility class. */
+  --scale-1: oklch(0.62 0.19 25);
+  --scale-2: oklch(0.68 0.16 50);
+  --scale-3: oklch(0.75 0.15 85);
+  --scale-4: oklch(0.72 0.15 120);
+  --scale-5: oklch(0.72 0.16 145);
 
   /* accent (per-account, synced) */
   --acc: var(--green);
@@ -177,13 +186,6 @@
   --color-accent: var(--acc);
   --color-accent-ink: var(--on-acc);
   --color-danger: var(--red);
-  /* Five-point scales, step 1 = the bad end of whichever scale. Muted enough
-     that the filled, selected button reads clearly against the outlines. */
-  --color-scale-1: oklch(0.62 0.19 25);
-  --color-scale-2: oklch(0.68 0.16 50);
-  --color-scale-3: oklch(0.75 0.15 85);
-  --color-scale-4: oklch(0.72 0.15 120);
-  --color-scale-5: oklch(0.72 0.16 145);
 }
 
 :root {
@@ -440,6 +442,15 @@ body.resting .app-shell {
     color: var(--label-2);
     text-transform: none;
     margin: 0 0 12px;
+  }
+  h4.sec {
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: -0.004em;
+    color: var(--label-2);
+    text-transform: none;
+    margin: 22px 0 8px;
+    padding: 0 4px;
   }
   .divider {
     height: var(--hair);
@@ -1437,6 +1448,199 @@ body.resting .app-shell {
     box-shadow: 0 0 0 2px var(--label);
   }
 
+  /* --- home: today's session row --- */
+  .today-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: var(--r);
+    background: var(--surface-2);
+    transition: background var(--fast);
+    width: 100%;
+    text-align: left;
+    color: var(--label);
+  }
+  .today-row:active {
+    background: var(--surface-3);
+  }
+  .today-row .lbl2 {
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--label-3);
+  }
+  .today-row .ttl {
+    display: block;
+    font-weight: 500;
+    font-size: 17px;
+    line-height: 1.25;
+    letter-spacing: -0.012em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+  .tag.warn {
+    background: color-mix(in srgb, var(--orange) 16%, transparent);
+    color: var(--orange);
+  }
+  .tag.danger {
+    background: color-mix(in srgb, var(--red) 16%, transparent);
+    color: var(--red);
+  }
+
+  /* ------------------------------------------------ CycleFit: page and today -- */
+  /* The screen container: openGym's `#app` without the tab-bar clearance, which
+     the signed-in layout pads for on its own. */
+  .page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: calc(var(--sat) + 8px) var(--pad) 24px;
+  }
+  /* The sync pill under the title; a button when there is something to fix. */
+  .syncline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -6px 0 12px;
+  }
+  /* "0 pending", not "0 Pending": the pill carries a sentence, not a label. */
+  .syncline .tag {
+    text-transform: none;
+  }
+  .tagbtn {
+    display: inline-flex;
+    align-items: center;
+    background: none;
+    padding: 0;
+    min-height: 44px;
+  }
+  /* A card's headline figures side by side: the cycle's day, sessions, streak. */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .stat .l {
+    color: var(--label-2);
+    font-size: 13px;
+    letter-spacing: -0.004em;
+  }
+  .stat .v {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.021em;
+    line-height: 1.1;
+    margin-top: 3px;
+  }
+  .stat .v .unit {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--label-2);
+  }
+  /* Today's exercises: name left, prescription right, hairlines between. */
+  .plan-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .plan-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 0;
+    font-size: 15px;
+    letter-spacing: -0.006em;
+  }
+  .plan-list li + li {
+    border-top: var(--hair) solid var(--sep);
+  }
+  .plan-list .ss {
+    color: var(--label-2);
+    flex: none;
+  }
+  /* A question in a sheet: label, control, optional end labels. */
+  .q {
+    margin-bottom: 16px;
+  }
+  .q .lbl {
+    display: block;
+    font-size: 13px;
+    color: var(--label-2);
+    letter-spacing: -0.004em;
+    margin-bottom: 8px;
+    padding: 0 2px;
+  }
+  /* The five-point scale: outlined cells in the step's colour, filled when picked. */
+  .scale {
+    display: flex;
+    gap: 6px;
+  }
+  .scale button {
+    flex: 1;
+    min-height: 44px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    color: var(--label);
+    font-size: 15px;
+    font-weight: 500;
+    box-shadow: inset 0 0 0 1.5px var(--step);
+    transition:
+      background var(--fast),
+      color var(--fast);
+  }
+  .scale button.on {
+    background: var(--step);
+    color: #fff;
+  }
+  .scale button[data-scale-step="1"] {
+    --step: var(--scale-1);
+  }
+  .scale button[data-scale-step="2"] {
+    --step: var(--scale-2);
+  }
+  .scale button[data-scale-step="3"] {
+    --step: var(--scale-3);
+  }
+  .scale button[data-scale-step="4"] {
+    --step: var(--scale-4);
+  }
+  .scale button[data-scale-step="5"] {
+    --step: var(--scale-5);
+  }
+  .scale-ends {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--label-3);
+    margin-top: 5px;
+    padding: 0 2px;
+  }
+  .alert {
+    display: block;
+    color: var(--red);
+    font-size: 13px;
+    line-height: 1.38;
+    margin-top: 8px;
+  }
+  /* Sheet actions stack full width with a little air between them. */
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {
@@ -1496,6 +1700,14 @@ body.resting .app-shell {
   position: absolute;
   inset: -7px;
 }
+/* The 36px round icon button (the header's settings gear) grows to 44px the
+   same way. */
+.iconbtn::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+}
 .seg button::before {
   content: "";
   position: absolute;
@@ -1503,6 +1715,7 @@ body.resting .app-shell {
 }
 .sw,
 .chk,
+.iconbtn,
 .searchf .clear {
   position: relative;
 }

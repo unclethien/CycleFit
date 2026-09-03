@@ -9,6 +9,11 @@ import { listAllOps } from "@/lib/offline/queue";
 import { workoutKeys } from "@/lib/query/keys";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
 
+/**
+ * The queue's own word on where today's writes are, as a small pill under the
+ * title. A failed queue turns the pill into a button that opens the recovery
+ * list, since the pill is the only thing on this screen that knows about it.
+ */
 export function TodaySyncBadge() {
   const { engine, db, state, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
@@ -31,15 +36,15 @@ export function TodaySyncBadge() {
 
   if (!state.initialized) {
     return (
-      <section aria-label="Workout sync status">
-        <p
+      <section className="syncline" aria-label="Workout sync status">
+        <span
+          className="tag"
           aria-live="polite"
           aria-atomic="true"
-          className="self-start rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-1 text-sm text-[var(--color-ink-muted)]"
           data-testid="today-sync-badge"
         >
           Checking sync…
-        </p>
+        </span>
       </section>
     );
   }
@@ -48,24 +53,26 @@ export function TodaySyncBadge() {
   const label = `${SYNC_STATUS_LABELS[state.status]} · ${pendingLabel}`;
   const failed = state.status === "failed";
 
+  if (failed) {
+    return (
+      <FailedSyncBadge
+        label={label}
+        pendingCount={state.pendingCount}
+        ops={ops.data ?? []}
+      />
+    );
+  }
+
   return (
-    <section className="flex flex-col gap-3" aria-label="Workout sync status">
-      {failed ? (
-        <FailedSyncBadge
-          label={label}
-          pendingCount={state.pendingCount}
-          ops={ops.data ?? []}
-        />
-      ) : (
-        <p
-          aria-live="polite"
-          aria-atomic="true"
-          className="self-start rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-1 text-sm text-[var(--color-ink-muted)]"
-          data-testid="today-sync-badge"
-        >
-          {label}
-        </p>
-      )}
+    <section className="syncline" aria-label="Workout sync status">
+      <span
+        className="tag"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="today-sync-badge"
+      >
+        {label}
+      </span>
     </section>
   );
 }
@@ -82,26 +89,28 @@ function FailedSyncBadge({
   const [recoveryOpen, setRecoveryOpen] = useState(false);
 
   return (
-    <>
-      <button
-        type="button"
-        aria-expanded={recoveryOpen}
-        aria-controls="today-sync-recovery"
-        aria-label={`Sync failed. ${pendingCount} pending ${
-          pendingCount === 1 ? "change" : "changes"
-        }. Review sync problems.`}
-        onClick={() => setRecoveryOpen((open) => !open)}
-        className="min-h-11 self-start rounded-full border border-[var(--color-danger)] px-3 py-1 text-sm font-medium text-[var(--color-danger)]"
-        data-testid="today-sync-badge"
-      >
-        {label}
-      </button>
+    <section aria-label="Workout sync status">
+      <div className="syncline">
+        <button
+          type="button"
+          className="tagbtn"
+          aria-expanded={recoveryOpen}
+          aria-controls="today-sync-recovery"
+          aria-label={`Sync failed. ${pendingCount} pending ${
+            pendingCount === 1 ? "change" : "changes"
+          }. Review sync problems.`}
+          onClick={() => setRecoveryOpen((open) => !open)}
+          data-testid="today-sync-badge"
+        >
+          <span className="tag danger">{label}</span>
+        </button>
+      </div>
 
       {recoveryOpen ? (
-        <div id="today-sync-recovery">
+        <div id="today-sync-recovery" className="card">
           <FailedOperations ops={ops} />
         </div>
       ) : null}
-    </>
+    </section>
   );
 }

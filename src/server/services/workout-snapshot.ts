@@ -13,7 +13,9 @@ import {
   type PlannedExerciseRow,
 } from "@/server/repositories/cycles";
 import {
+  countCompletedSessions,
   findActiveSession,
+  findCompletedSessionStarts,
   findSessionExerciseLogs,
   findSessionSetLogs,
   type SessionExerciseLogRow,
@@ -24,6 +26,7 @@ import {
   type PreviousPerformance,
 } from "@/server/services/previous-performance";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
+import { weekStreak } from "@/lib/workouts/streak";
 
 /**
  * The offline read cache, assembled in one pass (docs/OFFLINE_SYNC.md §2).
@@ -65,6 +68,12 @@ export type SnapshotPlannedExercise = PlannedExerciseRow & {
   previousPerformance: PreviousPerformance | null;
 };
 
+/** Finished sessions in the cycle and the run of weeks with a workout. */
+export type SnapshotCycleProgress = {
+  sessionsDone: number;
+  streakWeeks: number;
+};
+
 export type SnapshotTodayPlan = {
   cycleId: string;
   cycleStartsOn: string;
@@ -78,6 +87,7 @@ export type SnapshotTodayPlan = {
   notes: string | null;
   groups: ExerciseGroupRow[];
   plannedExercises: SnapshotPlannedExercise[];
+  progress: SnapshotCycleProgress;
 };
 
 export type SnapshotExerciseName = {
@@ -126,6 +136,9 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
 /** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
 const CYCLE_LENGTH_DAYS = 14;
 
+/** How far back the week streak looks: a year of weeks is as long as it shows. */
+const STREAK_LOOKBACK_DAYS = 53 * 7;
+
 /**
  * `now` is a parameter rather than an ambient read because which day this
  * returns is a function of the instant AND the user's zone. Leaving the clock
@@ -145,7 +158,7 @@ export async function getWorkoutSnapshot(
 
   const [activeSession, todayPlan] = await Promise.all([
     buildActiveSession(userId),
-    buildTodayPlan(userId, today),
+    buildTodayPlan(userId, today, now, timezone),
   ]);
 
   const referenced = new Set<string>();
@@ -228,6 +241,8 @@ async function buildActiveSession(
 async function buildTodayPlan(
   userId: string,
   today: string,
+  now: Date,
+  timeZone: string,
 ): Promise<SnapshotTodayPlan | null> {
   const cycle = await findActiveCycle(userId);
   if (!cycle) return null;
@@ -241,9 +256,10 @@ async function buildTodayPlan(
   const day = await findWorkoutDay(cycle.id, dayOffset);
   if (!day) return null;
 
-  const [planned, groups] = await Promise.all([
+  const [planned, groups, progress] = await Promise.all([
     findPlannedExercises(day.id),
     findExerciseGroups(day.id),
+    buildCycleProgress(userId, cycle.id, now, timeZone),
   ]);
 
   const previous = await getPreviousPerformance(
@@ -266,7 +282,37 @@ async function buildTodayPlan(
       ...row,
       previousPerformance: previous.get(row.exerciseId) ?? null,
     })),
+    progress,
   };
+}
+
+/**
+ * Each session is placed on the calendar of the zone it was logged in, falling
+ * back to the profile's: a workout finished at 23:30 in Chicago belongs to that
+ * day, whatever UTC says.
+ */
+async function buildCycleProgress(
+  userId: string,
+  cycleId: string,
+  now: Date,
+  timeZone: string,
+): Promise<SnapshotCycleProgress> {
+  const since = new Date(now.getTime() - STREAK_LOOKBACK_DAYS * 86_400_000);
+  const [sessionsDone, starts] = await Promise.all([
+    countCompletedSessions(cycleId),
+    findCompletedSessionStarts(userId, since),
+  ]);
+
+  const dates = starts.map((session) =>
+    localDate(
+      session.startedAt,
+      session.timezone !== null && isUsableTimeZone(session.timezone)
+        ? session.timezone
+        : timeZone,
+    ),
+  );
+
+  return { sessionsDone, streakWeeks: weekStreak(dates, localDate(now, timeZone)) };
 }
 
 /**

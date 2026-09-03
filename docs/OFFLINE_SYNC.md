@@ -109,7 +109,9 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
 - `key = 'todayPlan'` — today's `workout_day` + `planned_exercises` (from
   active cycle) **including per-planned-exercise previous performance**
   (latest relevant sets, server-embedded into the payload) so prefill works
-  in an offline cold start.
+  in an offline cold start, and `progress` (finished sessions in the cycle,
+  week streak) for the Today screen's cycle card. `progress` carries a Zod
+  `.default()` so a snapshot cached before it existed still reads.
 - `key = 'exerciseNames'` — `{id, name, modality, laterality, substitutionFor}[]`.
   `modality` picks which controls a set row shows and `laterality` decides
   whether a set is one row or a left/right pair, so both have to be on the device

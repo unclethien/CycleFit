@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Gym screens: Today, Workout, Plan"
-status: pending
+status: in-progress
 priority: P1
 effort: "5d"
 dependencies: [2]
@@ -112,7 +112,7 @@ No component reads the snapshot except through `use-workout-snapshot.ts`.
 
 ## Implementation Steps
 
-1. Today: rebuild markup with Section/Row/card classes; move check-in into a
+1. ✅ Today: rebuild markup with Section/Row/card classes; move check-in into a
    sheet; DOM tests for hero states (session today / rest day / no cycle /
    resume); run `offline-workout.spec.ts`.
 2. Workout: `LogSetSheet` with per-modality fields and effort scale;
@@ -130,6 +130,29 @@ No component reads the snapshot except through `use-workout-snapshot.ts`.
    screen: `feat(today): rebuild the today screen in the openGym home
 grammar`, `feat(workout): guide set logging through sheets and timers`,
    `feat(plan): rebuild the cycle list and editor as day cards`.
+
+## Progress Notes
+
+- **Step 1 (Today) done, 2026-09-03.** The screen is the `Home.jsx` order:
+  `.hdr` greeting + device date + gear link, sync pill in `.syncline`, the
+  workout card (`.plan-list` exercises, `.today-row` Start / Resume / rest
+  tile, empty state keeps `today-plan-link` — the Today empty state never
+  carried `new-cycle-link`; that id lives on the cycle list and is untouched),
+  a "This cycle" card of `.stat` figures, the check-in as a `Section`/`Row`
+  that opens a sheet, then the install guidance card.
+- **Decisions.** (a) The cycle figures ride on the offline snapshot:
+  `todayPlan.progress { sessionsDone, streakWeeks }` computed server-side
+  (`buildCycleProgress`, Monday-based `weekStreak` over a 53-week lookback) and
+  defaulted client-side so a snapshot cached before the field existed still
+  parses. (b) The check-in sheet receives `engine`/`db` as props because
+  `<Sheets/>` mounts outside the screen's `SyncEngineProvider`; it closes on a
+  successful enqueue and stays open with the error otherwise. (c) The
+  five-point scale's colour steps moved from Tailwind `@theme` colours to plain
+  `--scale-1..5` tokens driven by `data-scale-step`, since Tailwind v4 only
+  emits theme tokens a utility references.
+- **Verification.** Unit + DOM 849 tests green; `tests/integration/workout-snapshot.test.ts`
+  41 green; `offline-workout`, `planning`, `pwa` e2e specs green against the
+  standalone build; both-theme screenshots in `reports/screens-phase-03/`.
 
 ## Success Criteria
 

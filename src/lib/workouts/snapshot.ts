@@ -140,6 +140,16 @@ const snapshotPlannedExercise = z.object({
   previousPerformance: previousPerformance.nullable(),
 });
 
+/**
+ * How far the cycle has come: finished sessions in it and the run of weeks
+ * with at least one workout. Defaulted so a snapshot cached before it existed
+ * still reads; the server always sends it.
+ */
+const snapshotCycleProgress = z.object({
+  sessionsDone: z.int().min(0),
+  streakWeeks: z.int().min(0),
+});
+
 const snapshotTodayPlan = z.object({
   cycleId: z.uuid(),
   cycleStartsOn: localDate,
@@ -153,6 +163,7 @@ const snapshotTodayPlan = z.object({
   notes: z.string().nullable(),
   groups: z.array(snapshotExerciseGroup),
   plannedExercises: z.array(snapshotPlannedExercise),
+  progress: snapshotCycleProgress.default({ sessionsDone: 0, streakWeeks: 0 }),
 });
 
 /**
@@ -253,6 +264,7 @@ export const workoutSnapshotSchema = z.object({
 export type WorkoutSnapshotPayload = z.infer<typeof workoutSnapshotSchema>;
 export type SnapshotActiveSessionPayload = z.infer<typeof snapshotActiveSession>;
 export type SnapshotTodayPlanPayload = z.infer<typeof snapshotTodayPlan>;
+export type SnapshotCycleProgressPayload = z.infer<typeof snapshotCycleProgress>;
 export type SnapshotExerciseNamePayload = z.infer<typeof snapshotExerciseName>;
 export type SnapshotPreferencesPayload = z.infer<typeof snapshotPreferences>;
 
