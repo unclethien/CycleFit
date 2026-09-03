@@ -1,6 +1,16 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/components/RestTimer.jsx), licensed AGPL-3.0-or-later; see
+ * NOTICE.md. Adapted: the bar body (label, clock, progress line, ±15 s,
+ * restart and skip) is openGym's markup; the timing behind it is CycleFit's
+ * timestamp-based rest timer, which never counts down.
+ */
 "use client";
 
 import { useState } from "react";
+
+import { Button } from "@/components/controls";
 
 import {
   formatRest,
@@ -121,7 +131,13 @@ export function useRestTimer({
   return { showing, state, addedSeconds: applied?.addedSeconds ?? 0, change };
 }
 
-/** The rest as the bar shows it. Rendered only when `useRestTimer` says so. */
+/**
+ * The rest as the bar shows it. Rendered only when `useRestTimer` says so.
+ *
+ * openGym's rest bar (DESIGN_SYSTEM.md §4): the clock and progress bar on the
+ * top row, the controls on their own row so three buttons and a clock never
+ * fight for one phone-width line. The label is announced, the number is not.
+ */
 export function RestTimerContent({
   state,
   change,
@@ -131,65 +147,71 @@ export function RestTimerContent({
   change: RestTimerView["change"];
   addedSeconds: number;
 }) {
+  const progress = state.isOver
+    ? 0
+    : Math.max(0, Math.min(100, (state.remainingSeconds / state.totalSeconds) * 100));
   return (
-    <div className="flex flex-col gap-2" data-testid="rest-timer">
-      <div className="flex items-baseline justify-between">
-        {/*
-          Announced, while the number beside it is not. The label changes twice
-          in a rest — once when it starts and once when it ends — and those are
-          the two things worth interrupting someone for. Putting `aria-live` on
-          the section instead would have VoiceOver read a new number every
-          second for the length of the rest, over the top of whatever else the
-          user is doing.
-        */}
-        <span className="text-sm text-[var(--color-ink-muted)]" aria-live="polite">
-          {state.isOver ? "Rest over" : "Rest"}
-        </span>
-        <span
-          className="text-2xl font-semibold tabular-nums"
-          data-testid="rest-remaining"
-        >
+    <div className="contents" data-testid="rest-timer">
+      {/*
+        Announced, while the number beside it is not. The label changes twice
+        in a rest — once when it starts and once when it ends — and those are
+        the two things worth interrupting someone for. Putting `aria-live` on
+        the section instead would have VoiceOver read a new number every
+        second for the length of the rest, over the top of whatever else the
+        user is doing.
+      */}
+      <div className="lbl" aria-live="polite">
+        {state.isOver ? "Rest over" : "Rest"}
+      </div>
+      <div className="head">
+        <div className="t" data-testid="rest-remaining">
           {state.isOver
             ? `+${formatRest(state.overrunSeconds)}`
             : formatRest(state.remainingSeconds)}
-        </span>
+        </div>
+        <div className="bar">
+          <i style={{ width: `${progress}%` }} />
+        </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
+      <div className="acts">
+        <Button
+          size="sm"
+          icon="minus"
           data-testid="rest-subtract"
-          className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
+          aria-label={`Take ${ADJUST_SECONDS} seconds off the rest`}
           onClick={() => change({ addedSeconds: addedSeconds - ADJUST_SECONDS })}
         >
-          −{ADJUST_SECONDS}s
-        </button>
-        <button
-          type="button"
+          {ADJUST_SECONDS}s
+        </Button>
+        <Button
+          size="sm"
+          icon="plus"
           data-testid="rest-add"
-          className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
+          aria-label={`Add ${ADJUST_SECONDS} seconds to the rest`}
           onClick={() => change({ addedSeconds: addedSeconds + ADJUST_SECONDS })}
         >
-          +{ADJUST_SECONDS}s
-        </button>
-        <button
-          type="button"
+          {ADJUST_SECONDS}s
+        </Button>
+        <Button
+          size="sm"
+          icon="reset"
           data-testid="rest-restart"
-          className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
           // An instant, not a reset counter: a restart is as immune to a
           // suspended tab as the original completion was.
           onClick={() => change({ startedAtMs: Date.now(), skipped: false })}
         >
           Restart
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          className="skip"
           data-testid="rest-skip"
-          className="min-h-11 flex-1 rounded-lg border border-[var(--color-border-subtle)] text-sm"
           onClick={() => change({ skipped: true })}
         >
           Skip
-        </button>
+        </Button>
       </div>
     </div>
   );

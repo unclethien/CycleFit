@@ -184,6 +184,8 @@ export async function findPreferences(
       effortScale: userProfiles.effortScale,
       restTimerDefaultSeconds: userProfiles.restTimerDefaultSeconds,
       wakeLockEnabled: userProfiles.wakeLockEnabled,
+      theme: userProfiles.theme,
+      accent: userProfiles.accent,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -197,7 +199,7 @@ export async function findPreferences(
 /**
  * Persist the settings screen.
  *
- * One transaction for the reason onboarding uses one: the four columns and the
+ * One transaction for the reason onboarding uses one: the columns and the
  * equipment set are one answer. Touches nothing onboarding owns — not the
  * onboarded stamp, the goal, the days or the restrictions — because changing a
  * preference later must never read as "this user never onboarded".
@@ -214,6 +216,8 @@ export async function savePreferences(
         effortScale: input.effortScale,
         restTimerDefaultSeconds: input.restTimerDefaultSeconds,
         wakeLockEnabled: input.wakeLockEnabled,
+        theme: input.theme,
+        accent: input.accent,
         updatedAt: new Date(),
       })
       .where(eq(userProfiles.userId, userId));

@@ -22,6 +22,8 @@ const VALID = {
   restTimerDefaultSeconds: 90,
   wakeLockEnabled: false,
   equipmentSlugs: ["dumbbell", "barbell", "dumbbell"],
+  theme: "light",
+  accent: "sky",
 };
 
 const SNAPSHOT_PREFERENCES = {
@@ -59,6 +61,20 @@ describe("preferences shape", () => {
     expect(
       preferencesSchema.safeParse({ ...VALID, effortScale: "vibes" }).success,
     ).toBe(false);
+  });
+
+  it("only accepts a theme and an accent the stylesheet has a block for", () => {
+    // An accent name with no `[data-accent]` rule would paint the app in the
+    // `:root` fallback, so a typo is refused rather than stored.
+    expect(preferencesSchema.safeParse({ ...VALID, theme: "sepia" }).success).toBe(
+      false,
+    );
+    expect(
+      preferencesSchema.safeParse({ ...VALID, accent: "chartreuse" }).success,
+    ).toBe(false);
+    expect(preferencesSchema.safeParse({ ...VALID, accent: undefined }).success).toBe(
+      false,
+    );
   });
 
   it("requires a boolean for Wake Lock rather than coercing one", () => {

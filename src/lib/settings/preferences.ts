@@ -5,6 +5,7 @@ import {
   equipmentSlugsSchema,
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
+import { ACCENTS, THEMES } from "@/lib/settings/appearance";
 
 /**
  * Settings input — one schema for the RHF form and the Route Handler
@@ -12,7 +13,8 @@ import {
  * schema it borrows its enums from.
  *
  * These are the logger's preferences: what the offline snapshot's `preferences`
- * key carries (OFFLINE_SYNC.md §2) plus the equipment set. Settings is online
+ * key carries (OFFLINE_SYNC.md §2), the equipment set, and the two appearance
+ * choices (theme, accent) the whole app is painted with. Settings is online
  * and DB-authoritative; a saved change reaches the logger on its next snapshot
  * read, never by writing the snapshot directly.
  */
@@ -39,6 +41,10 @@ export const preferencesSchema = z.object({
   wakeLockEnabled: z.boolean(),
 
   equipmentSlugs: equipmentSlugsSchema,
+
+  theme: z.enum(THEMES, { error: "Pick a theme." }),
+
+  accent: z.enum(ACCENTS, { error: "Pick an accent colour." }),
 });
 
 export type PreferencesInput = z.input<typeof preferencesSchema>;

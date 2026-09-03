@@ -78,6 +78,13 @@
       "when": 1788386279369,
       "tag": "0010_categorise-equipment",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1788450253883,
+      "tag": "0011_profile-theme-accent",
+      "breakpoints": true
     }
   ]
 }

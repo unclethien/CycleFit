@@ -16,7 +16,12 @@ exemptions in §4). Minimum fields:
 - `start_url` (scoped to app root; consider a query param to distinguish
   installed launches from browser-tab visits for analytics/eviction
   reasoning — not required for MVP)
-- `theme_color` / `background_color` matching app shell
+- `theme_color` / `background_color` matching app shell. Both are `#000000`,
+  openGym's dark `--bg`; the `theme-color` meta is then kept in step with the
+  user's theme (`#f2f2f7` in light) by the inline pre-paint script in
+  `src/app/layout.tsx` and by `applyAppearance` in `src/features/ui/theme.ts`
+  (DESIGN_SYSTEM.md §1.2). The script reads only `localStorage`, so `/today`
+  and `/workout` stay static shells.
 - `icons`: standard maskable set (192, 512 minimum; add 180 apple-touch-icon
   separately — iOS does not fully honor the manifest icons array the same
   way Chrome does, a plain `<link rel="apple-touch-icon">` is still needed)

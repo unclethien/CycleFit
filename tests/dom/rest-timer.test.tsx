@@ -489,6 +489,29 @@ describe("the rest between sets", () => {
     expect(screen.queryByTestId("rest-timer")).toBeNull();
   });
 
+  it("floats in the fixed bar above the tab bar and pads the page while it is up", async () => {
+    // The stylesheet finds the bar by `#timer.rest` and pads the page through
+    // `body.resting`; both names are load-bearing for the layout, not decoration.
+    await cache(snapshot());
+    renderLogger();
+    expect(screen.queryByTestId("timer-bar")).toBeNull();
+    expect(document.body.classList.contains("resting")).toBe(false);
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const bar = screen.getByTestId("timer-bar");
+    expect(bar.tagName).toBe("SECTION");
+    expect(bar.id).toBe("timer");
+    expect(bar.className).toBe("rest");
+    expect(document.body.classList.contains("resting")).toBe(true);
+
+    await userEvent.click(screen.getByTestId("rest-skip"));
+
+    expect(screen.queryByTestId("timer-bar")).toBeNull();
+    expect(document.body.classList.contains("resting")).toBe(false);
+  });
+
   it("brings the rest back when the next set is completed", async () => {
     // The skip belonged to the set it was made against, and this is the reason
     // the override is keyed on the set and the instant rather than held loose.

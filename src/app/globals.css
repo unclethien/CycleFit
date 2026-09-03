@@ -1,19 +1,182 @@
 @import "tailwindcss";
 
 /*
- * Tailwind v4 is CSS-first: theme tokens live here via @theme, not in a
- * tailwind.config.js (which v4 removed by default). Any snippet that edits a
- * JS config file is pre-v4 and does not apply.
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/index.css), licensed AGPL-3.0-or-later; see NOTICE.md and
+ * docs/DESIGN_SYSTEM.md.
+ *
+ * Two layers (DESIGN_SYSTEM.md §1). First openGym's custom properties, copied
+ * verbatim so the palette, geometry and motion are openGym's; then Tailwind's
+ * theme tokens aliased onto them so every utility already in the tree recolours
+ * without an edit. The component classes further down are copied from the same
+ * file; where a selector had to change for CycleFit's markup the rule says so
+ * inline. Tailwind v4 is CSS-first: tokens live here via @theme, not in a JS
+ * config.
  */
+
+/* ---------------------------------------------------------------- tokens -- */
+:root {
+  /* surfaces — dark is the default */
+  --bg: #000000;
+  --bg-el: #0e0e10; /* elevated backdrop (sheets, bars) */
+  --surface: #1c1c1e; /* card / grouped-list fill */
+  --surface-2: #2c2c2e; /* pressed + nested fill */
+  --surface-3: #3a3a3c; /* controls (segmented track, switch off) */
+
+  /* text */
+  --label: #ffffff;
+  --label-2: rgba(235, 235, 245, 0.6);
+  --label-3: rgba(235, 235, 245, 0.32);
+  --label-4: rgba(235, 235, 245, 0.18);
+
+  /* lines */
+  --sep: rgba(84, 84, 88, 0.6);
+  --sep-op: rgba(84, 84, 88, 0.34); /* for edges sitting over blur */
+  --hair: 0.5px;
+
+  /* system palette (iOS dark values) */
+  --blue: #0a84ff;
+  --green: #30d158;
+  --red: #ff453a;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --teal: #40c8e0;
+  --indigo: #5e5ce6;
+  --pink: #ff375f;
+  --purple: #bf5af2;
+  --mint: #63e6e2;
+  --brown: #ac8e68;
+  --grey: #8e8e93;
+
+  /* accent (per-account, synced) */
+  --acc: var(--green);
+  --acc-2: #248a3d;
+  --on-acc: #000000;
+  --acc-soft: color-mix(in srgb, var(--acc) 16%, transparent);
+  --acc-line: color-mix(in srgb, var(--acc) 38%, transparent);
+
+  /* geometry */
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-card: 14px;
+  --pad: 16px;
+  --icon-stroke: 1.7;
+
+  /* motion */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --fast: 140ms;
+  --med: 220ms;
+
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sat: env(safe-area-inset-top, 0px);
+}
+
+:root[data-theme="light"] {
+  --bg: #f2f2f7;
+  --bg-el: #f7f7fa;
+  --surface: #ffffff;
+  --surface-2: #ececef;
+  --surface-3: #e3e3e8;
+
+  --label: #000000;
+  --label-2: rgba(60, 60, 67, 0.6);
+  --label-3: rgba(60, 60, 67, 0.3);
+  --label-4: rgba(60, 60, 67, 0.16);
+
+  --sep: rgba(60, 60, 67, 0.29);
+  --sep-op: rgba(60, 60, 67, 0.2);
+
+  --blue: #007aff;
+  --green: #34c759;
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --yellow: #ffcc00;
+  --teal: #30b0c7;
+  --indigo: #5856d6;
+  --pink: #ff2d55;
+  --purple: #af52de;
+  --mint: #00c7be;
+  --brown: #a2845e;
+  --grey: #8e8e93;
+  --acc-2: #248a3d;
+  --on-acc: #ffffff;
+}
+
+/* accents — Apple's system colours, so a recolour never looks off-system */
+:root[data-accent="lime"] {
+  --acc: var(--green);
+  --acc-2: #248a3d;
+  --on-acc: #000;
+}
+:root[data-accent="sky"] {
+  --acc: var(--blue);
+  --acc-2: #0060df;
+  --on-acc: #fff;
+}
+:root[data-accent="orange"] {
+  --acc: var(--orange);
+  --acc-2: #c76b00;
+  --on-acc: #000;
+}
+:root[data-accent="violet"] {
+  --acc: var(--purple);
+  --acc-2: #8944ab;
+  --on-acc: #fff;
+}
+:root[data-accent="pink"] {
+  --acc: var(--pink);
+  --acc-2: #d70036;
+  --on-acc: #fff;
+}
+:root[data-accent="red"] {
+  --acc: var(--red);
+  --acc-2: #d70015;
+  --on-acc: #fff;
+}
+:root[data-accent="teal"] {
+  --acc: var(--teal);
+  --acc-2: #0071a4;
+  --on-acc: #000;
+}
+:root[data-accent="gold"] {
+  --acc: var(--yellow);
+  --acc-2: #b25000;
+  --on-acc: #000;
+}
+/* Label colour on a filled accent button is picked per accent by measured contrast,
+   not by taste. Button text is 17px/600, so the AA bar is 3:1 (large text). White on
+   the light-theme green is 2.22:1 and on teal 2.57:1 — both fail, and green is the
+   DEFAULT accent, so every primary button in light mode was failing. Black scores
+   9.46 / 8.16 there. Blue, purple, pink and red keep white (3.5–4.1:1), which both
+   passes and matches the platform convention. */
+:root[data-theme="light"][data-accent="lime"],
+:root[data-theme="light"][data-accent="teal"] {
+  --on-acc: #000;
+}
+:root[data-theme="light"][data-accent="sky"],
+:root[data-theme="light"][data-accent="violet"],
+:root[data-theme="light"][data-accent="pink"],
+:root[data-theme="light"][data-accent="red"] {
+  --on-acc: #fff;
+}
+
+/* ------------------------------------------------- Tailwind token aliases -- */
+/* CycleFit's. Each Tailwind colour token points at an openGym property, so
+   `bg-surface` and `bg-[var(--color-surface)]` both follow the theme and the
+   accent. Never put an opacity modifier on one of these (`bg-accent/50`): the
+   value behind it is itself a `var()`, so use `--acc-soft` or `--acc-line`. */
 @theme {
-  --color-surface: oklch(0.16 0.01 260);
-  --color-surface-raised: oklch(0.21 0.015 260);
-  --color-border-subtle: oklch(0.31 0.015 260);
-  --color-ink: oklch(0.97 0.005 260);
-  --color-ink-muted: oklch(0.72 0.015 260);
-  --color-accent: oklch(0.72 0.16 145);
-  --color-accent-ink: oklch(0.16 0.02 145);
-  --color-danger: oklch(0.65 0.19 25);
+  --color-surface: var(--bg);
+  --color-surface-raised: var(--surface);
+  --color-border-subtle: var(--sep);
+  --color-ink: var(--label);
+  --color-ink-muted: var(--label-2);
+  --color-accent: var(--acc);
+  --color-accent-ink: var(--on-acc);
+  --color-danger: var(--red);
   /* Five-point scales, step 1 = the bad end of whichever scale. Muted enough
      that the filled, selected button reads clearly against the outlines. */
   --color-scale-1: oklch(0.62 0.19 25);
@@ -29,21 +192,182 @@
      bar adds the bottom safe-area inset itself; body already pads for it. */
   --bottom-nav-height: 3.5rem;
 }
-
-html,
-body {
-  background-color: var(--color-surface);
-  color: var(--color-ink);
-  /* PRODUCT_SPEC §14: the app runs standalone on a phone; overscroll bounce
-     reads as a broken native app rather than a web page. */
-  overscroll-behavior-y: none;
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
-body {
-  min-height: 100dvh;
-  /* Respect the iPhone notch/home indicator in standalone display mode. */
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    env(safe-area-inset-bottom) env(safe-area-inset-left);
+/* ----------------------------------------------------------------- reset -- */
+/* openGym's reset and type, in Tailwind's base layer so a utility still wins.
+   `min-height: 100dvh` and the safe-area padding on body are CycleFit's. */
+@layer base {
+  html {
+    font-size: 16px;
+    background: var(--bg);
+    overscroll-behavior: none;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--bg);
+    color: var(--label);
+    font-family:
+      -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI",
+      Roboto, system-ui, sans-serif;
+    font-size: 17px;
+    line-height: 1.29;
+    letter-spacing: -0.01em;
+    min-height: 100dvh;
+    /* PRODUCT_SPEC §14: the app runs standalone on a phone; overscroll bounce
+       reads as a broken native app rather than a web page. */
+    overscroll-behavior-y: none;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
+    font-variant-numeric: tabular-nums;
+    /* Respect the iPhone notch/home indicator in standalone display mode. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+    letter-spacing: inherit;
+  }
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: var(--label);
+    letter-spacing: inherit;
+  }
+  img {
+    max-width: 100%;
+  }
+  a {
+    color: var(--acc);
+    text-decoration: none;
+  }
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2.5px solid var(--acc);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  button,
+  .chip,
+  .tile,
+  .item,
+  .swatch,
+  .lrow,
+  .seg button,
+  .stp button,
+  .sld {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Gym use: taps land on gloved, sweaty hands. 44px is the iOS minimum. The
+     copied controls below paint smaller and extend their hit area instead. */
+  button,
+  [role="button"] {
+    min-height: 44px;
+  }
+
+  /* icons inherit colour and optical size from their context */
+  .icn {
+    width: 1em;
+    height: 1em;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: var(--icon-stroke);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+
+  /* ------------------------------------------------------------ type scale -- */
+  .t-large {
+    font-size: 34px;
+    line-height: 1.06;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+  }
+  .t-title {
+    font-size: 28px;
+    line-height: 1.12;
+    font-weight: 700;
+    letter-spacing: -0.024em;
+  }
+  .t-title2 {
+    font-size: 22px;
+    line-height: 1.18;
+    font-weight: 700;
+    letter-spacing: -0.021em;
+  }
+  .t-head {
+    font-size: 17px;
+    line-height: 1.29;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+  }
+  .t-body {
+    font-size: 17px;
+    line-height: 1.29;
+    font-weight: 400;
+    letter-spacing: -0.012em;
+  }
+  .t-callout {
+    font-size: 16px;
+    line-height: 1.31;
+    font-weight: 400;
+    letter-spacing: -0.009em;
+  }
+  .t-sub {
+    font-size: 15px;
+    line-height: 1.33;
+    font-weight: 400;
+    letter-spacing: -0.006em;
+  }
+  .t-foot {
+    font-size: 13px;
+    line-height: 1.38;
+    font-weight: 400;
+    letter-spacing: -0.001em;
+  }
+  .t-cap {
+    font-size: 12px;
+    line-height: 1.33;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  .muted {
+    color: var(--label-2);
+  }
+  .dim {
+    color: var(--label-3);
+  }
+  .small {
+    font-size: 13px;
+    line-height: 1.38;
+  }
+  .accent {
+    color: var(--acc);
+  }
 }
 
 /* Inside the signed-in shell a page's full-height main gives up the strip the
@@ -53,9 +377,1181 @@ body {
 .app-shell > main {
   min-height: calc(100dvh - var(--bottom-nav-height));
 }
+/* While the timer bar floats above the tab bar, the page can scroll clear of it
+   (openGym: `body.resting #app`). Unlayered for the same reason as above. */
+body.resting .app-shell {
+  padding-bottom: calc(var(--bottom-nav-height) + 150px + var(--sab));
+}
 
-/* Gym use: taps land on gloved, sweaty hands. 44px is the iOS minimum. */
-button,
-[role="button"] {
-  min-height: 44px;
+/* ============================ COMPONENTS ================================== */
+/* Copied classes. In Tailwind's components layer so a utility on the same
+   element still wins, which is how a page nudges a copied control. */
+@layer components {
+  /* large title, the way a nav bar does it */
+  .hdr {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 8px 0 18px;
+  }
+  .hdr h1 {
+    font-size: 34px;
+    line-height: 1.06;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+  }
+  .hdr .sub {
+    color: var(--label-2);
+    font-size: 15px;
+    letter-spacing: -0.006em;
+    margin-top: 4px;
+  }
+
+  .iconbtn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--surface);
+    color: var(--label);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    transition:
+      background var(--fast),
+      transform var(--fast);
+  }
+  .iconbtn:active {
+    background: var(--surface-2);
+    transform: scale(0.92);
+  }
+  .iconbtn.on-ss {
+    background: var(--acc-soft);
+    color: var(--acc);
+  }
+
+  .card h2 {
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: -0.004em;
+    color: var(--label-2);
+    text-transform: none;
+    margin: 0 0 12px;
+  }
+  .divider {
+    height: var(--hair);
+    background: var(--sep);
+    margin: 14px 0;
+    border: 0;
+  }
+  .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .row.between {
+    justify-content: space-between;
+  }
+
+  /* ----------------------------------------------------------------- card -- */
+  .card {
+    background: var(--surface);
+    border-radius: var(--r-card);
+    padding: 16px;
+    margin-bottom: 12px;
+  }
+  .card .big {
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -0.026em;
+    line-height: 1.1;
+  }
+
+  /* ------------------------------------------------------ inset group list -- */
+  .sect {
+    margin-bottom: 22px;
+  }
+  .sect-t {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--label-2);
+    letter-spacing: -0.004em;
+    padding: 0 4px 7px;
+    display: block;
+  }
+  .sect-b {
+    background: var(--surface);
+    border-radius: var(--r-card);
+    overflow: hidden;
+  }
+  .sect-f {
+    font-size: 13px;
+    color: var(--label-2);
+    padding: 7px 4px 0;
+    line-height: 1.38;
+  }
+
+  .lrow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    padding: 11px 14px;
+    min-height: 46px;
+    position: relative;
+    color: var(--label);
+    background: none;
+  }
+  /* hairline starts after the icon rail so the list reads as one object */
+  .lrow + .lrow::before {
+    content: "";
+    position: absolute;
+    left: 14px;
+    right: 0;
+    top: 0;
+    height: var(--hair);
+    background: var(--sep);
+  }
+  .lrow:has(.lrow-i) + .lrow:has(.lrow-i)::before {
+    left: 55px;
+  }
+  .lrow.tap:active {
+    background: var(--surface-2);
+  }
+  .lrow-i {
+    width: 29px;
+    height: 29px;
+    border-radius: 7px;
+    flex: none;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--tint, var(--acc));
+    color: #fff;
+  }
+  .lrow-m {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .lrow-t {
+    font-size: 17px;
+    letter-spacing: -0.012em;
+    line-height: 1.25;
+  }
+  .lrow-s {
+    font-size: 13px;
+    color: var(--label-2);
+    line-height: 1.3;
+  }
+  /* flex:none would let a long value run straight through the title next to it,
+     since the title's column is already free to shrink to nothing. Letting the
+     value shrink and ellipsise instead keeps the two out of each other's way. */
+  .lrow-v {
+    color: var(--label-2);
+    font-size: 17px;
+    letter-spacing: -0.012em;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+  }
+  .lrow-c {
+    color: var(--label);
+    font-size: 15px;
+    flex: none;
+    --icon-stroke: 2.4;
+  }
+  .lrow-k {
+    color: var(--acc);
+    font-size: 17px;
+    flex: none;
+    --icon-stroke: 2.4;
+  }
+  .lrow.danger,
+  .lrow.danger .lrow-t {
+    color: var(--red);
+  }
+
+  /* -------------------------------------------------------------- buttons -- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    padding: 14px 18px;
+    border-radius: var(--r);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    background: var(--surface-2);
+    color: var(--label);
+    transition:
+      transform var(--fast) var(--ease),
+      background var(--fast),
+      opacity var(--fast);
+  }
+  .btn .icn {
+    font-size: 19px;
+  }
+  .btn:active {
+    transform: scale(0.975);
+  }
+  .btn.primary {
+    background: var(--acc);
+    color: var(--on-acc);
+  }
+  .btn.primary:active {
+    background: var(--acc-2);
+  }
+  .btn.tinted {
+    background: var(--acc-soft);
+    color: var(--acc);
+  }
+  .btn.danger {
+    background: color-mix(in srgb, var(--red) 15%, transparent);
+    color: var(--red);
+  }
+  .btn.ghost,
+  .btn.plain {
+    background: none;
+    color: var(--acc);
+    font-weight: 400;
+  }
+  .btn.ghost:active,
+  .btn.plain:active {
+    background: var(--surface-2);
+  }
+  .btn.sm {
+    padding: 8px 14px;
+    width: auto;
+    font-size: 15px;
+    border-radius: var(--r-sm);
+    gap: 5px;
+  }
+  .btn.sm .icn {
+    font-size: 16px;
+  }
+  .btn.xs {
+    padding: 5px 10px;
+    width: auto;
+    font-size: 13px;
+    border-radius: 7px;
+    gap: 4px;
+  }
+  .btn:disabled {
+    opacity: 0.32;
+    pointer-events: none;
+  }
+
+  /* ----------------------------------------------------------- tab bar ----- */
+  /* openGym's tabs are <button>s that navigate; CycleFit's are <a>s from
+     next/link, so every `#tabbar button` rule below reads `#tabbar > a,
+     #tabbar > button`. Nothing else changed. */
+  #tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    display: flex;
+    justify-content: space-around;
+    align-items: flex-end;
+    padding: 7px 6px calc(6px + var(--sab));
+    background: color-mix(in srgb, var(--bg-el) 72%, transparent);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-top: var(--hair) solid var(--sep-op);
+  }
+  :root[data-theme="light"] #tabbar {
+    background: rgba(249, 249, 251, 0.78);
+  }
+  #tabbar > a,
+  #tabbar > button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    color: var(--label-3);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.005em;
+    padding-top: 3px;
+    transition: color var(--fast);
+  }
+  /* The inactive tint is semi-transparent, so wherever two strokes cross inside an
+     icon the alpha doubled up and the icon read as a stack of loose layers. Carrying
+     the fade on the <svg> instead of in the stroke colour flattens the icon first and
+     fades it as one shape — and it does that for every icon, not just this one. */
+  #tabbar > a .icn,
+  #tabbar > button .icn {
+    font-size: 25px;
+    --icon-stroke: 1.65;
+    color: var(--label);
+  }
+  #tabbar > .on {
+    color: var(--acc);
+  }
+  #tabbar > .on .icn {
+    --icon-stroke: 2;
+    color: inherit;
+    opacity: 1;
+  }
+  #tabbar > .start {
+    margin-top: -24px;
+  }
+  #tabbar > .start .cir {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: var(--acc);
+    color: var(--on-acc);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--acc) 55%, transparent);
+    transition: transform var(--fast) var(--ease);
+  }
+  #tabbar > .start:active .cir {
+    transform: scale(0.93);
+  }
+  #tabbar > .start .cir .icn {
+    font-size: 26px;
+    --icon-stroke: 2;
+    color: inherit;
+    opacity: 1;
+  }
+  #tabbar > .start span {
+    color: var(--acc);
+    font-weight: 600;
+  }
+  /* `.cir` is itself a <span>, so the label rules above and below reach it too and
+     outrank the `.cir` block — which is how the running state ended up painting an
+     orange play glyph onto an orange disc. Both states restate their own colour.
+     The disc is orange in either theme, so its glyph is black, not `--on-acc`. */
+  #tabbar > .start .cir {
+    color: var(--on-acc);
+  }
+  #tabbar > .start.rec .cir {
+    background: var(--orange);
+    color: #000;
+    box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--orange) 55%, transparent);
+  }
+  #tabbar > .start.rec span {
+    color: var(--orange);
+  }
+  #tabbar > .start.rec .cir::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 2px solid var(--orange);
+    animation: ping 1.9s var(--ease) infinite;
+  }
+
+  /* ----------------------------------------------------------------- list -- */
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--surface);
+    border-radius: var(--r-card);
+    padding: 10px 12px;
+    min-height: 60px;
+    transition: background var(--fast);
+    text-align: left;
+    width: 100%;
+  }
+  .item:active {
+    background: var(--surface-2);
+  }
+  .thumb {
+    width: 50px;
+    height: 50px;
+    border-radius: 9px;
+    object-fit: cover;
+    background: #fff;
+    flex: none;
+  }
+  .thumb-x {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 21px;
+    background: var(--surface-2);
+    color: var(--label-2);
+  }
+  .item .tt {
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 1.25;
+    letter-spacing: -0.009em;
+  }
+  .item .ss {
+    color: var(--label-2);
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  .item .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .chev {
+    color: var(--label);
+    flex: none;
+    font-size: 15px;
+    --icon-stroke: 2.4;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: var(--surface-2);
+    color: var(--label-2);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: capitalize;
+  }
+  .tag.acc {
+    background: var(--acc-soft);
+    color: var(--acc);
+  }
+
+  /* ---------------------------------------------------------------- chips -- */
+  .chips {
+    display: flex;
+    gap: 7px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chips::-webkit-scrollbar {
+    display: none;
+  }
+  .chip {
+    flex: none;
+    padding: 6px 13px;
+    border-radius: 99px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--label);
+    text-transform: capitalize;
+    letter-spacing: -0.006em;
+    transition:
+      background var(--fast),
+      color var(--fast);
+  }
+  .chip:active {
+    background: var(--surface-2);
+  }
+  .chip.on {
+    background: var(--acc);
+    color: var(--on-acc);
+    font-weight: 500;
+  }
+
+  /* --- text field --- */
+  .field,
+  .input {
+    width: 100%;
+    background: var(--surface);
+    border: none;
+    border-radius: var(--r);
+    padding: 13px 15px;
+    font-size: 17px;
+    letter-spacing: -0.012em;
+    outline: none;
+    transition: box-shadow var(--fast);
+  }
+  .field::placeholder,
+  .input::placeholder {
+    color: var(--label-3);
+  }
+  .field:focus,
+  .input:focus {
+    box-shadow: inset 0 0 0 2px var(--acc);
+  }
+  .field.area,
+  textarea.input {
+    min-height: 92px;
+    resize: vertical;
+    line-height: 1.42;
+  }
+
+  /* --- search field --- */
+  .searchf {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .searchf .lead {
+    position: absolute;
+    left: 11px;
+    font-size: 16px;
+    color: var(--label-3);
+    pointer-events: none;
+    --icon-stroke: 2.1;
+    z-index: 1;
+  }
+  .searchf .field {
+    padding-left: 35px;
+    padding-right: 36px;
+    background: var(--surface-2);
+    border-radius: 10px;
+  }
+  :root[data-theme="light"] .searchf .field {
+    background: rgba(118, 118, 128, 0.12);
+  }
+  .searchf .clear {
+    position: absolute;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    min-height: 22px;
+    border-radius: 50%;
+    background: var(--label-3);
+    color: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    --icon-stroke: 3;
+  }
+
+  /* --- switch --- */
+  .sw {
+    width: 51px;
+    height: 31px;
+    min-height: 31px;
+    border-radius: 99px;
+    background: var(--surface-3);
+    flex: none;
+    padding: 2px;
+    display: flex;
+    align-items: center;
+    transition: background var(--med) var(--ease);
+  }
+  .sw .knob {
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+      0 3px 8px rgba(0, 0, 0, 0.15),
+      0 1px 1px rgba(0, 0, 0, 0.16);
+    transition:
+      transform var(--med) var(--ease),
+      width var(--fast) var(--ease);
+  }
+  .sw.on {
+    background: var(--acc);
+  }
+  .sw.on .knob {
+    transform: translateX(20px);
+  }
+  .sw:active .knob {
+    width: 31px;
+  }
+  .sw.on:active .knob {
+    transform: translateX(16px);
+  }
+  .sw:disabled {
+    opacity: 0.4;
+  }
+
+  /* --- segmented control --- */
+  /* flex, not grid: an absolutely-positioned child of a GRID container is placed
+     into a grid area, so the sliding thumb resolved top/bottom against the wrong
+     box and overflowed the track. A flex container leaves abspos children on the
+     padding box, which is what the thumb needs. */
+  .seg {
+    position: relative;
+    display: flex;
+    background: var(--surface-3);
+    border-radius: 9px;
+    padding: 2px;
+    isolation: isolate;
+  }
+  .seg > button {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  :root[data-theme="light"] .seg {
+    background: rgba(118, 118, 128, 0.12);
+  }
+  .seg-sel {
+    position: absolute;
+    z-index: 0;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / var(--n));
+    transform: translateX(calc(100% * var(--i)));
+    background: var(--surface);
+    border-radius: 7px;
+    box-shadow:
+      0 3px 8px rgba(0, 0, 0, 0.12),
+      0 1px 1px rgba(0, 0, 0, 0.06);
+    transition: transform var(--med) var(--ease);
+  }
+  :root[data-theme="light"] .seg-sel {
+    background: #fff;
+  }
+  .seg button {
+    position: relative;
+    z-index: 1;
+    padding: 6px 8px;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: -0.006em;
+    color: var(--label);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 30px;
+    transition: opacity var(--fast);
+  }
+  .seg button .icn {
+    font-size: 16px;
+  }
+  .seg button:not(.on) {
+    color: var(--label-2);
+    font-weight: 400;
+  }
+  .seg button:active {
+    opacity: 0.5;
+  }
+  /* sitting in a list row: shrink to content instead of filling the row */
+  .seg-inline {
+    flex: none;
+    min-width: 132px;
+  }
+  .seg-range {
+    margin-bottom: 10px;
+  }
+  .seg-inline button {
+    padding: 5px 10px;
+    font-size: 13px;
+    min-height: 28px;
+  }
+  .seg-inline button .icn {
+    font-size: 14px;
+  }
+
+  /* --- stepper --- */
+  .stp-w {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .stp-l {
+    font-size: 13px;
+    color: var(--label-2);
+    text-align: center;
+  }
+  .stp {
+    display: flex;
+    align-items: center;
+    background: var(--surface-2);
+    border-radius: 10px;
+    overflow: hidden;
+    min-width: 0;
+  }
+  .stp button {
+    width: 40px;
+    height: 44px;
+    flex: none;
+    color: var(--label);
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background var(--fast);
+    --icon-stroke: 2.2;
+  }
+  .stp button:active {
+    background: var(--surface-3);
+  }
+  .stp .val {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 3px;
+    padding: 0 2px;
+  }
+  .stp .val i {
+    font-style: normal;
+    font-size: 12px;
+    color: var(--label-2);
+    flex: none;
+  }
+  .stp .num {
+    width: 100%;
+    min-width: 0;
+    text-align: center;
+    background: none;
+    border: none;
+    outline: none;
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: -0.012em;
+    padding: 0;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .stp .num::-webkit-inner-spin-button {
+    display: none;
+  }
+
+  /* --- slider --- */
+  .sld {
+    position: relative;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .sld-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .sld-fill {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    border-radius: 99px;
+  }
+  .sld-knob {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #fff;
+    transform: translateX(-50%);
+    box-shadow:
+      0 4px 10px rgba(0, 0, 0, 0.22),
+      0 1px 2px rgba(0, 0, 0, 0.16);
+    transition: transform var(--fast) var(--ease);
+  }
+  .sld.dragging .sld-knob {
+    transform: translateX(-50%) scale(1.14);
+  }
+
+  /* --- checkbox --- */
+  .chk {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    border-radius: 50%;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    box-shadow: inset 0 0 0 1.8px var(--label-4);
+    color: transparent;
+    transition:
+      background var(--fast),
+      box-shadow var(--fast),
+      color var(--fast),
+      transform var(--fast);
+  }
+  .chk .icn {
+    font-size: 16px;
+    --icon-stroke: 2.6;
+  }
+  .chk.on {
+    background: var(--acc);
+    box-shadow: none;
+    color: var(--on-acc);
+  }
+  .chk:active {
+    transform: scale(0.9);
+  }
+
+  /* --- rest timer --- */
+  /* openGym fixes the bar 88px up, above its own tab bar; here it sits 12px
+     above `--bottom-nav-height`. The label rule is shared by both variants
+     (openGym had it on `.working` only) because CycleFit's rest bar announces
+     "Rest" / "Rest over" for screen readers. */
+  #timer {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--bottom-nav-height) + 12px + var(--sab));
+    z-index: 60;
+    /* nearly opaque: the set rows underneath were reading through the old 82% and
+       made the clock hard to pick out mid-set. The blur stays, so it still sits
+       above the page. */
+    background: color-mix(in srgb, var(--surface) 97%, transparent);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-radius: var(--r-lg);
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: 0 12px 34px -8px rgba(0, 0, 0, 0.55);
+    animation: slideup var(--med) var(--ease);
+  }
+  #timer .t {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.026em;
+    font-variant-numeric: tabular-nums;
+    min-width: 66px;
+  }
+  #timer .bar {
+    flex: 1;
+    height: 4px;
+    background: var(--surface-3);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  #timer .bar i {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    transition: width 1s linear;
+  }
+  #timer .lbl {
+    font-size: 12px;
+    color: var(--label-2);
+    margin-bottom: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* rest variant: −15/+15/Skip and the clock won't share one line on a phone, so
+     the clock and bar take the top row and the controls take their own. The work
+     timer keeps a single row — it only ever has two buttons. */
+  #timer.rest {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  #timer.rest .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  #timer.rest .acts {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #timer.rest .acts .btn {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  } /* sweaty hands, mid-set */
+  #timer.rest .acts .skip {
+    margin-left: auto;
+    min-width: 84px;
+  }
+  /* work timer: the same bar doing the opposite job — outlined and tinted so a
+     glance tells "you are holding this" apart from "you are recovering". */
+  #timer.working {
+    border: var(--hair) solid var(--acc);
+  }
+  #timer.working .t {
+    color: var(--acc);
+  }
+  #timer.working .grow {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* ---------------------------------------------------------------- modal -- */
+  #modal-root {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: none;
+  }
+  #modal-root.open {
+    display: block;
+  }
+  .mback {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+  .sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: var(--bg-el);
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    padding: 8px 18px calc(20px + var(--sab));
+    max-height: 90vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    animation: sheetup 0.34s var(--ease);
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    will-change: transform;
+  }
+  :root[data-theme="light"] .sheet {
+    background: var(--bg);
+  }
+  .sheet .grab {
+    width: 36px;
+    height: 5px;
+    border-radius: 99px;
+    background: var(--label-4);
+    margin: 6px auto 14px;
+  }
+  .sheet h3 {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.021em;
+    margin-bottom: 14px;
+  }
+  .center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(84vw, 300px);
+    background: var(--bg-el);
+    border-radius: var(--r-lg);
+    padding: 20px;
+    box-shadow: 0 20px 60px -12px rgba(0, 0, 0, 0.5);
+    animation: pop 0.28s var(--ease);
+  }
+  :root[data-theme="light"] .center {
+    background: #fff;
+  }
+
+  /* --- toast --- */
+  #toast {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%) translateY(6px);
+    bottom: calc(96px + var(--sab));
+    z-index: 200;
+    background: color-mix(in srgb, var(--surface-2) 88%, transparent);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-radius: 99px;
+    padding: 11px 20px;
+    font-size: 15px;
+    font-weight: 500;
+    box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--med),
+      transform var(--med) var(--ease);
+    max-width: 88vw;
+    text-align: center;
+  }
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ---------------------------------------------------------------- misc --- */
+  .empty {
+    text-align: center;
+    color: var(--label-2);
+    padding: 44px 20px;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .empty .ico {
+    font-size: 34px;
+    color: var(--label-2);
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: center;
+  }
+  .vfade {
+    animation: viewfade var(--med) var(--ease);
+  }
+
+  /* --- accent swatches --- */
+  .swatches {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .swatch {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    border-radius: 50%;
+    flex: none;
+    position: relative;
+    transition: transform var(--fast);
+  }
+  .swatch:active {
+    transform: scale(0.9);
+  }
+  .swatch.on::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--label);
+  }
+
+  /* --------------------------------------------------- desktop (≥1000px) --- */
+  @media (min-width: 1000px) {
+    #tabbar {
+      left: 50%;
+      right: auto;
+      bottom: 16px;
+      transform: translateX(-50%);
+      width: 520px;
+      border: var(--hair) solid var(--sep-op);
+      border-radius: var(--r-xl);
+      padding: 7px 10px 9px;
+      box-shadow: 0 12px 40px -10px rgba(0, 0, 0, 0.5);
+    }
+    #tabbar > .start {
+      margin-top: -26px;
+    }
+    .sheet {
+      left: 50%;
+      right: auto;
+      margin-left: -320px;
+      width: 640px;
+      border-radius: var(--r-xl) var(--r-xl) 0 0;
+    }
+    .center {
+      width: 340px;
+    }
+    #timer {
+      left: 50%;
+      right: auto;
+      margin-left: -260px;
+      width: 520px;
+      bottom: calc(var(--bottom-nav-height) + 36px);
+    }
+    /* 520px fits the clock, the bar and all three controls on one line again */
+    #timer.rest {
+      flex-direction: row;
+      align-items: center;
+      gap: 14px;
+    }
+    #timer.rest .head {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+}
+
+/* CycleFit's: the controls that paint smaller than 44px (switch, checkbox,
+   swatch, search clear) keep a finger-sized target through a transparent
+   pseudo-element, so the base rule above can be honest about the minimum
+   without distorting a 30px circle into a 44px oval. Segmented cells only
+   grow vertically — horizontally they already touch their neighbours. */
+.sw::before,
+.chk::before,
+.swatch::before,
+.searchf .clear::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.seg button::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+.sw,
+.chk,
+.searchf .clear {
+  position: relative;
+}
+
+@keyframes ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@keyframes slideup {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes sheetup {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes pop {
+  from {
+    transform: translate(-50%, -50%) scale(0.94);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes viewfade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }

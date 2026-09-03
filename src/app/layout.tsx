@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { ServiceWorkerRegistrar } from "@/features/pwa/service-worker-registrar";
+import { PREPAINT_SCRIPT } from "@/features/ui/prepaint-script";
+import { DEFAULT_ACCENT, DEFAULT_THEME, THEME_COLORS } from "@/lib/settings/appearance";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -30,7 +32,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0b0f14",
+  themeColor: THEME_COLORS[DEFAULT_THEME],
   width: "device-width",
   initialScale: 1,
   // A pinch-zoom during a set is always an accident on a phone-sized logger.
@@ -40,7 +42,17 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    // The inline script changes the two data attributes before hydration, so
+    // the server's defaults and the client's first render legitimately differ.
+    <html
+      lang="en"
+      data-theme={DEFAULT_THEME}
+      data-accent={DEFAULT_ACCENT}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: PREPAINT_SCRIPT }} />
+      </head>
       <body className="antialiased">
         <ServiceWorkerRegistrar />
         <Providers>{children}</Providers>

@@ -1,15 +1,20 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BottomNav } from "@/features/navigation/bottom-nav";
 
 /**
- * The bar is pure presentation over the current path, so what is worth pinning
- * is the tab set, the test ids the specs click, and the active-tab rule —
- * prefix match, so nested routes light their section.
+ * The bar is presentation over the current path plus one fact from the offline
+ * store — whether a workout is under way. Worth pinning: the five slots and the
+ * test ids the specs click, the active-tab rule (prefix match, so nested routes
+ * light their section), and that the centre button reads Start or Resume from
+ * the same resolver the logger uses.
  */
 
 let pathname = "/today";
+let cookieUserId: string | null = "user-1";
+let activeSession: object | null = null;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
@@ -30,6 +35,35 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+vi.mock("@/lib/auth/user-cookie", () => ({
+  readUserIdCookie: () => cookieUserId,
+}));
+
+vi.mock("@/lib/offline/db", () => ({
+  getOfflineDb: (userId: string) => ({ name: `db-${userId}` }),
+  readSnapshot: () => Promise.resolve({ activeSession }),
+}));
+
+vi.mock("@/lib/offline/queue", () => ({
+  listAllOps: () => Promise.resolve([]),
+}));
+
+vi.mock("@/lib/workouts/active-session", () => ({
+  resolveActiveSession: (snapshot: { activeSession: object | null } | null) =>
+    snapshot?.activeSession ?? null,
+}));
+
+function renderNav() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <BottomNav />
+    </QueryClientProvider>,
+  );
+}
+
 function activeLabels(): string[] {
   return screen
     .getAllByRole("link")
@@ -37,49 +71,76 @@ function activeLabels(): string[] {
     .map((link) => link.textContent ?? "");
 }
 
+beforeEach(() => {
+  pathname = "/today";
+  cookieUserId = "user-1";
+  activeSession = null;
+});
+
 describe("bottom nav", () => {
-  it("offers the four tabs with the ids the specs click", () => {
-    pathname = "/today";
-    render(<BottomNav />);
+  it("offers the five slots with the ids the specs click", () => {
+    renderNav();
 
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Today",
       "Plan",
+      "Start",
+      "Stats",
       "Library",
-      "History",
     ]);
     expect(screen.getByTestId("nav-today").getAttribute("href")).toBe("/today");
     expect(screen.getByTestId("nav-plan").getAttribute("href")).toBe("/plan");
+    expect(screen.getByTestId("nav-start").getAttribute("href")).toBe("/workout");
+    expect(screen.getByTestId("nav-stats").getAttribute("href")).toBe("/history");
     expect(screen.getByTestId("library-link").getAttribute("href")).toBe("/library");
-    expect(screen.getByTestId("history-link").getAttribute("href")).toBe("/history");
+    expect(screen.queryByTestId("history-link")).toBeNull();
   });
 
   it("marks exactly the current tab", () => {
     pathname = "/plan";
-    render(<BottomNav />);
+    renderNav();
 
     expect(activeLabels()).toEqual(["Plan"]);
   });
 
   it("lights a section from its nested routes", () => {
     pathname = "/history/01936b3c-0000-7000-8000-0000000000aa";
-    render(<BottomNav />);
+    renderNav();
 
-    expect(activeLabels()).toEqual(["History"]);
+    expect(activeLabels()).toEqual(["Stats"]);
   });
 
-  it("lights nothing on a route that belongs to no tab", () => {
+  it("lights only the centre button on the logger", () => {
     pathname = "/workout";
-    render(<BottomNav />);
+    renderNav();
 
-    expect(activeLabels()).toEqual([]);
+    expect(activeLabels()).toEqual(["Start"]);
+    expect(screen.getByTestId("nav-start").className).toBe("start");
   });
 
   it("does not light a tab from a route that merely shares its spelling", () => {
     // Prefix match must stop at a path boundary: /planning is not under /plan.
     pathname = "/planning";
-    render(<BottomNav />);
+    renderNav();
 
     expect(activeLabels()).toEqual([]);
+  });
+
+  it("says Resume, and pulses, while a workout is under way", async () => {
+    activeSession = { id: "session-1" };
+    renderNav();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("nav-start").textContent).toBe("Resume"),
+    );
+    expect(screen.getByTestId("nav-start").className).toBe("start rec");
+  });
+
+  it("says Start when nobody is signed in on this device", () => {
+    cookieUserId = null;
+    renderNav();
+
+    expect(screen.getByTestId("nav-start").textContent).toBe("Start");
+    expect(screen.getByTestId("nav-start").className).toBe("start");
   });
 });

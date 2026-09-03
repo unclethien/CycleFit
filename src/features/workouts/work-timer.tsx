@@ -1,5 +1,13 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/components/RestTimer.jsx), licensed AGPL-3.0-or-later; see
+ * NOTICE.md. Adapted: the bar body reuses openGym's rest bar layout; the work
+ * timer it shows is CycleFit's own and has no openGym counterpart.
+ */
 "use client";
 
+import { Button } from "@/components/controls";
 import { formatRest } from "@/lib/workouts/rest-timer";
 import type { WorkState } from "@/lib/workouts/work-timer";
 
@@ -28,9 +36,27 @@ export function WorkTimerContent({
   hasTarget: boolean;
   onStop: () => void;
 }) {
+  const progress =
+    !hasTarget || state.isOver
+      ? 100
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            (state.elapsedSeconds / (state.elapsedSeconds + state.remainingSeconds)) *
+              100,
+          ),
+        );
   return (
-    <div className="flex flex-col gap-2" data-testid="work-timer">
-      <div className="flex items-baseline justify-between">
+    <div className="contents" data-testid="work-timer">
+      <div className="t" data-testid="work-elapsed">
+        {!hasTarget
+          ? formatRest(state.elapsedSeconds)
+          : state.isOver
+            ? `+${formatRest(state.overrunSeconds)}`
+            : formatRest(state.remainingSeconds)}
+      </div>
+      <div className="grow">
         {/*
           Announced, while the number beside it is not — the same trade the rest
           timer makes. The label changes once, when the target is reached, and
@@ -38,19 +64,12 @@ export function WorkTimerContent({
           section would have VoiceOver read a new number every second over the
           top of a set the user is in the middle of.
         */}
-        <span className="text-sm text-[var(--color-ink-muted)]" aria-live="polite">
+        <div className="lbl" aria-live="polite">
           {hasTarget && state.isOver ? "Target reached" : `Working — ${exerciseName}`}
-        </span>
-        <span
-          className="text-2xl font-semibold tabular-nums"
-          data-testid="work-elapsed"
-        >
-          {!hasTarget
-            ? formatRest(state.elapsedSeconds)
-            : state.isOver
-              ? `+${formatRest(state.overrunSeconds)}`
-              : formatRest(state.remainingSeconds)}
-        </span>
+        </div>
+        <div className="bar">
+          <i style={{ width: `${progress}%` }} />
+        </div>
       </div>
 
       {/*
@@ -59,14 +78,15 @@ export function WorkTimerContent({
         is on a row that has gone off screen is a timer the user has to go
         looking for while performing.
       */}
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="primary"
+        icon="check"
         data-testid="work-stop"
-        className="min-h-11 rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-accent-ink)]"
         onClick={onStop}
       >
         Stop
-      </button>
+      </Button>
     </div>
   );
 }

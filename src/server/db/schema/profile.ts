@@ -1,6 +1,15 @@
-import { relations } from "drizzle-orm";
-import { boolean, integer, pgEnum, pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { relations, sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  uuid,
+} from "drizzle-orm/pg-core";
 
+import { ACCENTS, THEMES } from "../../../lib/settings/appearance.ts";
 import { timestampTz, updatedAt } from "./columns.ts";
 import { users } from "./auth.ts";
 
@@ -28,38 +37,59 @@ export const noveltyPreference = pgEnum("novelty_preference", [
 
 export const effortScale = pgEnum("effort_scale", ["rir", "rpe"]);
 
-export const userProfiles = pgTable("user_profiles", {
-  userId: uuid("user_id")
-    .primaryKey()
-    .references(() => users.id, { onDelete: "cascade" }),
-  timezone: text("timezone").notNull().default("America/Chicago"),
-  unitSystem: unitSystem("unit_system").notNull().default("imperial"),
-  primaryGoal: text("primary_goal"),
-  trainingExperience: trainingExperience("training_experience"),
-  /** Day-of-week integers, 0 = Sunday. */
-  preferredDays: integer("preferred_days").array(),
-  availableDays: integer("available_days").array(),
-  maxWorkoutMinutes: integer("max_workout_minutes"),
-  recoveryPreference: text("recovery_preference"),
-  noveltyPreference: noveltyPreference("novelty_preference")
-    .notNull()
-    .default("balanced"),
-  effortScale: effortScale("effort_scale").notNull().default("rir"),
-  /**
-   * PWA.md §3: Wake Lock is a UX nicety, never a correctness mechanism — the
-   * timers recompute from absolute timestamps regardless of this setting.
-   */
-  wakeLockEnabled: boolean("wake_lock_enabled").notNull().default(true),
-  restTimerDefaultSeconds: integer("rest_timer_default_seconds").notNull().default(120),
-  notes: text("notes"),
-  /**
-   * Stamped when onboarding is submitted. An explicit marker rather than a
-   * derivation from the answers themselves: clearing a goal in settings later
-   * must not read as "this user never onboarded" and send them back through it.
-   */
-  onboardedAt: timestampTz("onboarded_at"),
-  updatedAt: updatedAt(),
-});
+/** `'a', 'b'` — a tuple as SQL would list it inside `in (...)`. */
+const sqlList = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value}'`).join(", "));
+
+export const userProfiles = pgTable(
+  "user_profiles",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    timezone: text("timezone").notNull().default("America/Chicago"),
+    unitSystem: unitSystem("unit_system").notNull().default("imperial"),
+    primaryGoal: text("primary_goal"),
+    trainingExperience: trainingExperience("training_experience"),
+    /** Day-of-week integers, 0 = Sunday. */
+    preferredDays: integer("preferred_days").array(),
+    availableDays: integer("available_days").array(),
+    maxWorkoutMinutes: integer("max_workout_minutes"),
+    recoveryPreference: text("recovery_preference"),
+    noveltyPreference: noveltyPreference("novelty_preference")
+      .notNull()
+      .default("balanced"),
+    effortScale: effortScale("effort_scale").notNull().default("rir"),
+    /**
+     * PWA.md §3: Wake Lock is a UX nicety, never a correctness mechanism — the
+     * timers recompute from absolute timestamps regardless of this setting.
+     */
+    wakeLockEnabled: boolean("wake_lock_enabled").notNull().default(true),
+    restTimerDefaultSeconds: integer("rest_timer_default_seconds")
+      .notNull()
+      .default(120),
+    /**
+     * Appearance (DESIGN_SYSTEM.md §1). Text with a check constraint rather than
+     * a Postgres enum: the allowed accents are a design decision that may grow
+     * or shrink with the CSS, and a check is one migration to change where an
+     * enum value can never be dropped.
+     */
+    theme: text("theme", { enum: THEMES }).notNull().default("dark"),
+    accent: text("accent", { enum: ACCENTS }).notNull().default("lime"),
+    notes: text("notes"),
+    /**
+     * Stamped when onboarding is submitted. An explicit marker rather than a
+     * derivation from the answers themselves: clearing a goal in settings later
+     * must not read as "this user never onboarded" and send them back through it.
+     */
+    onboardedAt: timestampTz("onboarded_at"),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check("user_profiles_theme_check", sql`${table.theme} in (${sqlList(THEMES)})`),
+    check("user_profiles_accent_check", sql`${table.accent} in (${sqlList(ACCENTS)})`),
+  ],
+);
 
 export const userProfilesRelations = relations(userProfiles, ({ one }) => ({
   user: one(users, { fields: [userProfiles.userId], references: [users.id] }),

@@ -3,10 +3,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import { FieldError } from "@/features/forms/fields";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
+import { AppearanceSection } from "@/features/settings/appearance-section";
+import { applyAppearance } from "@/features/ui/theme";
 import { EFFORT_SCALE_LABELS, UNIT_SYSTEM_LABELS } from "@/lib/onboarding/labels";
 import { EFFORT_SCALES, UNIT_SYSTEMS } from "@/lib/onboarding/profile";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -97,6 +100,20 @@ function PreferencesForm({
   });
 
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
+  const theme = useWatch({ control: form.control, name: "theme" });
+  const accent = useWatch({ control: form.control, name: "accent" });
+
+  /**
+   * Appearance previews as it is picked, without touching the mirror the
+   * pre-paint script reads: an unsaved pick must not survive a reload. Leaving
+   * the screen puts the last SAVED choice back, so a preview never outlives
+   * the form that made it.
+   */
+  const saved = useRef({ theme: initial.theme, accent: initial.accent });
+  useEffect(() => {
+    applyAppearance({ theme, accent }, { mirror: false });
+  }, [theme, accent]);
+  useEffect(() => () => applyAppearance(saved.current), []);
 
   const save = useMutation({
     mutationFn: (input: Preferences) =>
@@ -104,10 +121,15 @@ function PreferencesForm({
         method: "PUT",
         body: JSON.stringify(input),
       }),
-    onSuccess: (saved) => {
+    onSuccess: (result) => {
       queryClient.setQueryData<PreferencesPayload>(settingsKeys.preferences(), (old) =>
-        old ? { ...old, preferences: saved.preferences } : old,
+        old ? { ...old, preferences: result.preferences } : old,
       );
+      saved.current = {
+        theme: result.preferences.theme,
+        accent: result.preferences.accent,
+      };
+      applyAppearance(saved.current);
       // The logger reads these from the snapshot and `/today` reads the unit
       // from the onboarding status; both are stale the moment this saved.
       void queryClient.invalidateQueries({ queryKey: workoutKeys.snapshots() });
@@ -194,6 +216,15 @@ function PreferencesForm({
           </span>
         </span>
       </label>
+
+      <AppearanceSection
+        theme={theme}
+        accent={accent}
+        onThemeChange={(value) => form.setValue("theme", value, { shouldDirty: true })}
+        onAccentChange={(value) =>
+          form.setValue("accent", value, { shouldDirty: true })
+        }
+      />
 
       <EquipmentPicker
         catalog={equipment}
