@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { Button, Row, SearchField, Section, TextField } from "@/components/controls";
 import { substituteExercise } from "@/features/workouts/exercise-operations";
+import type { OfflineDb } from "@/lib/offline/db";
+import type { SyncEngine } from "@/lib/offline/sync-engine";
 import {
   revertTargetFor,
   substitutionCandidatesFor,
@@ -30,9 +32,9 @@ import type {
  * change the controls beneath a set in progress, so it is not a free change to
  * make later.
  *
- * Its own component, and not folded into the card, because it owns a filter
- * string and a selection — state the card has no business holding, and which
- * would re-render every set row on every keystroke if it did.
+ * Rendered as a search sheet. The sheet renderer mounts outside the screen's
+ * `SyncEngineProvider`, so the engine and the store arrive as props from the
+ * card that opened it.
  */
 
 type ExerciseLog = SnapshotActiveSessionPayload["exerciseLogs"][number];
@@ -46,6 +48,8 @@ export function SubstitutePicker({
   sessionId,
   exerciseNames,
   plan,
+  engine,
+  db,
   onDone,
 }: {
   log: ExerciseLog;
@@ -55,9 +59,10 @@ export function SubstitutePicker({
   exerciseNames: readonly SnapshotExerciseNamePayload[];
   /** Read for the plan slot behind the log, which is what the shortlist keys on. */
   plan: SnapshotTodayPlanPayload | null;
+  engine: SyncEngine | null;
+  db: OfflineDb | null;
   onDone: () => void;
 }) {
-  const { engine, db } = useSyncEngine();
   const [filter, setFilter] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -112,11 +117,8 @@ export function SubstitutePicker({
   }
 
   return (
-    <div
-      className="flex flex-col gap-2 rounded-lg border border-[var(--color-border-subtle)] p-3"
-      data-testid={`substitute-picker-${log.id}`}
-    >
-      <p className="text-sm font-medium">Instead of {name}:</p>
+    <div data-testid={`substitute-picker-${log.id}`}>
+      <h3>Instead of {name}</h3>
 
       {/*
         Said before the swap, not after, because the swap is what causes it.
@@ -128,14 +130,11 @@ export function SubstitutePicker({
         than to prevent it.
       */}
       {recordedSets === 0 ? null : (
-        <p
-          className="text-sm text-[var(--color-ink-muted)]"
-          data-testid={`substitute-history-${log.id}`}
-        >
+        <div className="muted small" data-testid={`substitute-history-${log.id}`}>
           {recordedSets === 1
             ? "1 set already recorded here will count for whatever you pick."
             : `${String(recordedSets)} sets already recorded here will count for whatever you pick.`}
-        </p>
+        </div>
       )}
 
       {/*
@@ -145,15 +144,17 @@ export function SubstitutePicker({
         one-way.
       */}
       {revertTo === null ? null : (
-        <button
-          type="button"
-          disabled={busy}
-          data-testid={`substitute-revert-${log.id}`}
-          className="min-h-11 w-full rounded-lg border border-[var(--color-accent)] px-3 text-left text-sm disabled:opacity-60"
-          onClick={() => void choose(revertTo.id)}
-        >
-          Back to {revertTo.name}
-        </button>
+        <div style={{ margin: "12px 0 0" }}>
+          <Button
+            variant="tinted"
+            icon="reset"
+            disabled={busy}
+            data-testid={`substitute-revert-${log.id}`}
+            onClick={() => void choose(revertTo.id)}
+          >
+            Back to {revertTo.name}
+          </Button>
+        </div>
       )}
 
       {candidates.length === 0 ? (
@@ -163,78 +164,70 @@ export function SubstitutePicker({
           and not an error — a snapshot cached before this feature existed has no
           candidates at all until one online refresh.
         */
-        <p
-          className="text-sm text-[var(--color-ink-muted)]"
-          data-testid={`substitute-none-${log.id}`}
-        >
+        <p className="muted small" data-testid={`substitute-none-${log.id}`}>
           No other substitutes for this exercise are stored on this device.
         </p>
       ) : (
         <>
           {candidates.length > FILTER_THRESHOLD ? (
-            <input
-              type="text"
-              inputMode="search"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              placeholder="Filter"
-              aria-label="Filter substitutes"
-              data-testid={`substitute-filter-${log.id}`}
-              className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
-            />
+            <div style={{ margin: "12px 0 0" }}>
+              <SearchField
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onClear={() => setFilter("")}
+                placeholder="Filter"
+                aria-label="Filter substitutes"
+                data-testid={`substitute-filter-${log.id}`}
+              />
+            </div>
           ) : null}
 
-          <input
-            type="text"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="Why? (optional)"
-            aria-label="Reason for substituting"
-            data-testid={`substitute-reason-${log.id}`}
-            className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
-          />
+          <div style={{ margin: "12px 0 0" }}>
+            <TextField
+              type="text"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Why? (optional)"
+              aria-label="Reason for substituting"
+              data-testid={`substitute-reason-${log.id}`}
+            />
+          </div>
 
-          <ul className="flex flex-col gap-1">
+          <Section>
             {shown.map((candidate) => (
-              <li key={candidate.id}>
-                <button
-                  type="button"
-                  disabled={busy}
-                  data-testid={`substitute-with-${candidate.id}`}
-                  className="min-h-11 w-full rounded-lg border border-[var(--color-border-subtle)] px-3 text-left text-sm disabled:opacity-60"
-                  onClick={() => void choose(candidate.id)}
-                >
-                  {candidate.name}
-                </button>
-              </li>
+              <Row
+                key={candidate.id}
+                icon="shuffle"
+                title={candidate.name}
+                accessory="chevron"
+                onClick={() => void choose(candidate.id)}
+                testId={`substitute-with-${candidate.id}`}
+              />
             ))}
-          </ul>
+          </Section>
 
           {shown.length === 0 ? (
-            <p className="text-sm text-[var(--color-ink-muted)]">
-              Nothing stored here matches that.
-            </p>
+            <p className="muted small">Nothing stored here matches that.</p>
           ) : null}
         </>
       )}
 
-      <button
-        type="button"
-        data-testid={`substitute-cancel-${log.id}`}
-        className="min-h-11 self-start px-1 text-sm underline"
-        onClick={onDone}
-      >
-        Cancel
-      </button>
-
       {error ? (
-        <p
-          className="text-sm text-[var(--color-danger)]"
-          data-testid={`substitute-error-${log.id}`}
-        >
+        <p className="small err" data-testid={`substitute-error-${log.id}`}>
           {error}
         </p>
       ) : null}
+
+      <div style={{ marginTop: 8 }}>
+        <Button
+          variant="ghost"
+          className="dim"
+          data-testid={`substitute-cancel-${log.id}`}
+          onClick={onDone}
+        >
+          Cancel
+        </Button>
+      </div>
     </div>
   );
 }

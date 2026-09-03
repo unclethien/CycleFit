@@ -6,6 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
@@ -154,6 +157,7 @@ function snapshot(options: {
       unitSystem: "imperial",
       effortScale: "rir",
       bodyweightKg: options.bodyweightKg ?? null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: false,
     },
@@ -172,6 +176,8 @@ function renderLogger(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <WorkoutScreen />
+      <Sheets />
+      <Toast />
     </QueryClientProvider>,
   );
 }
@@ -180,8 +186,11 @@ function renderLogger(): void {
 function controlsOn(setId: string): string[] {
   const row = screen.getByTestId(`set-row-${setId}`);
 
-  return [...row.querySelectorAll("input[data-testid]")].map(
-    (input) => input.getAttribute("data-testid")?.replace(`-${setId}`, "") ?? "",
+  return (
+    [...row.querySelectorAll("input[data-testid]")]
+      .map((input) => input.getAttribute("data-testid")?.replace(`-${setId}`, "") ?? "")
+      // The effort rating is asked separately from the measurements.
+      .filter((id) => id !== "set-effort")
   );
 }
 
@@ -194,6 +203,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -450,15 +460,23 @@ describe("a unilateral exercise", () => {
     expect(new Set(ops.map((op) => op.entityId)).size).toBe(2);
   });
 
-  it("offers one explicit removal control per logical pair", async () => {
+  /**
+   * Removal pops the last logical set, and for a unilateral exercise that is a
+   * pair: one control, named for what it takes away, and none at all while the
+   * only pair left is the one that would empty the exercise.
+   */
+  it("offers one removal control, for the last logical pair", async () => {
     await cache(unilateral());
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId(`add-set-${logId}`));
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByRole("button", { name: "Remove both sides" })).toBeNull();
+
+    await userEvent.click(screen.getByTestId(`add-set-${logId}`));
 
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: "Remove both sides" })).toHaveLength(
-        2,
+        1,
       );
     });
   });

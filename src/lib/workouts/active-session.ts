@@ -62,6 +62,27 @@ export function resolveKnownBodyweightKg(
 }
 
 /**
+ * Whether a bodyweight was recorded for `date`, on the phone or on the server.
+ *
+ * A queued check-in for the day that carries a weight counts, and so does the
+ * snapshot's latest measurement when it was taken that day. Anything older is
+ * a stale answer the logger asks to refresh rather than reuse.
+ */
+export function hasBodyweightForDate(
+  snapshot: WorkoutSnapshotPayload | null,
+  pendingOps: PendingOp[],
+  date: string,
+): boolean {
+  for (const op of pendingOps) {
+    if (op.kind !== "checkin") continue;
+    const payload = op.payload as OperationOf<"checkin">["payload"];
+    if (payload.date === date && payload.bodyweightKg !== undefined) return true;
+  }
+
+  return snapshot?.preferences.bodyweightRecordedOn === date;
+}
+
+/**
  * Which session is under way, before any set operation is applied.
  *
  * The snapshot wins when the server knows of a session, because its copy

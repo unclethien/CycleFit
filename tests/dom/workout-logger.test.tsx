@@ -6,6 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { enqueueOperation, listAllOps, markFailed } from "@/lib/offline/queue";
@@ -206,6 +209,7 @@ function snapshot(
       unitSystem: options.unitSystem ?? "imperial",
       effortScale: options.effortScale ?? "rir",
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: options.restTimerDefaultSeconds ?? 120,
       wakeLockEnabled: options.wakeLockEnabled ?? true,
     },
@@ -224,6 +228,8 @@ function renderLogger(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <WorkoutScreen />
+      <Sheets />
+      <Toast />
     </QueryClientProvider>,
   );
 }
@@ -237,6 +243,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -412,8 +419,33 @@ describe("logging a set", () => {
     renderLogger();
 
     const effort = await screen.findByTestId(`set-effort-${setIds[0]}`);
-    expect(effort.textContent).toContain("9.5");
-    expect(effort.textContent).not.toContain("—0");
+    expect(effort.getAttribute("aria-label")).toBe("RPE");
+
+    // RPE steps by halves from a typical 8; RIR would have stepped by ones from 2.
+    await userEvent.clear(effort);
+    await userEvent.click(screen.getByTestId(`set-effort-${setIds[0]}-down`));
+    expect(effort).toHaveProperty("value", "8");
+    await userEvent.click(screen.getByTestId(`set-effort-${setIds[0]}-down`));
+    expect(effort).toHaveProperty("value", "7.5");
+  });
+
+  it("refuses an effort typed off its scale", async () => {
+    await cache(snapshot({ effortScale: "rpe" }));
+    renderLogger();
+
+    const effort = await screen.findByTestId(`set-effort-${setIds[1]}`);
+    await userEvent.clear(effort);
+    await userEvent.type(effort, "12");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+
+    expect((await screen.findByTestId(`set-error-${setIds[1]}`)).textContent).toBe(
+      "RPE runs 6 to 10.",
+    );
+    expect(
+      (await listAllOps(getOfflineDb(userId))).filter(
+        (op) => op.kind === "complete_set",
+      ),
+    ).toHaveLength(0);
   });
 });
 
@@ -539,6 +571,10 @@ describe("an operation the server refused", () => {
 
     const banner = await screen.findByTestId("failed-operations");
     expect(banner.textContent).toContain("complete set");
+    // Said once, the moment it happens, as well as left on the row.
+    expect(screen.getByTestId("toast").textContent).toBe(
+      "One change could not be saved",
+    );
     // The engine records the status rather than the body's own message; what
     // matters here is that the row's failure reached the screen at all.
     expect(banner.textContent).toContain("400");
@@ -548,9 +584,12 @@ describe("an operation the server refused", () => {
     const opId = await withFailedOp();
     renderLogger();
 
-    expect(await screen.findByTestId("failed-operations")).toBeDefined();
-    expect(screen.getByText(/That set does not exist/)).toBeDefined();
+    const row = await screen.findByTestId("failed-operations");
+    expect(row.textContent).toContain("That set does not exist");
+
     // §11: the payload has to be visible before it can be discarded.
+    await userEvent.click(row);
+    expect(await screen.findByTestId("failed-operations-sheet")).toBeDefined();
     expect(screen.getByTestId(`failed-payload-${opId}`).textContent).toContain(
       '"reps": 5',
     );
@@ -560,6 +599,7 @@ describe("an operation the server refused", () => {
     const opId = await withFailedOp();
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("failed-operations"));
     await userEvent.click(await screen.findByTestId("retry-failed"));
 
     await waitFor(async () => {
@@ -598,14 +638,15 @@ describe("an operation the server refused", () => {
     renderLogger();
 
     expect(await screen.findByTestId("workout-none")).toBeDefined();
-    expect(screen.getByTestId("failed-operations")).toBeDefined();
-    expect(screen.getByTestId(`discard-${op.opId}`)).toBeDefined();
+    await userEvent.click(screen.getByTestId("failed-operations"));
+    expect(await screen.findByTestId(`discard-${op.opId}`)).toBeDefined();
   });
 
   it("can discard it, which unblocks the rest of the session", async () => {
     const opId = await withFailedOp();
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("failed-operations"));
     await userEvent.click(await screen.findByTestId(`discard-${opId}`));
 
     await waitFor(async () => {

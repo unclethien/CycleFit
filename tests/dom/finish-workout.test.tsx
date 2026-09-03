@@ -6,6 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { Toast } from "@/features/ui/toast";
+import * as sessionOperations from "@/features/workouts/session-operations";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
@@ -34,6 +38,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/workout",
 }));
+
+vi.mock("@/features/workouts/session-operations", async (importOriginal) => {
+  const actual = await importOriginal<typeof sessionOperations>();
+  return { ...actual, abandonWorkout: vi.fn(actual.abandonWorkout) };
+});
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -152,6 +161,7 @@ function snapshot(options: { completedSets?: number } = {}) {
       unitSystem: "imperial" as const,
       effortScale: "rir" as const,
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
@@ -170,6 +180,8 @@ function renderLogger(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <WorkoutScreen />
+      <Sheets />
+      <Toast />
     </QueryClientProvider>,
   );
 }
@@ -195,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
   vi.unstubAllGlobals();
@@ -205,6 +218,7 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("finish-session"));
 
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
@@ -226,6 +240,7 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("finish-session"));
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
 
@@ -237,6 +252,7 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("finish-energy-2"));
     await userEvent.click(screen.getByTestId("finish-soreness-5"));
     await userEvent.type(screen.getByTestId("finish-notes"), "Knee tight");
@@ -261,6 +277,7 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("finish-session"));
     await waitFor(async () => expect(await endOperations()).toHaveLength(1));
 
@@ -278,6 +295,7 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     await userEvent.click(await screen.findByTestId("finish-session"));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/today"));
@@ -288,10 +306,25 @@ describe("finishing a workout", () => {
    * and one was performed, and the number that matters at the end of a workout
    * is the one that was recorded.
    */
+  it("summarises the workout in tiles before asking anything", async () => {
+    await cache(snapshot({ completedSets: 3 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+
+    expect((await screen.findByTestId("finish-duration")).textContent).toMatch(
+      /^\d+:\d\d$/,
+    );
+    expect(screen.getByTestId("finish-volume")).toBeDefined();
+    // Nothing to beat: the fixture has no previous session for the exercise.
+    expect(screen.getByTestId("finish-pr-count").textContent).toBe("—");
+  });
+
   it("reports how many sets were actually logged", async () => {
     await cache(snapshot({ completedSets: 1 }));
     renderLogger();
 
+    await userEvent.click(await screen.findByTestId("finish-workout"));
     expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
       "1 set logged",
     );
@@ -332,6 +365,28 @@ describe("abandoning a workout", () => {
     expect(await endOperations()).toHaveLength(0);
     // Still on the workout, still able to log.
     expect(screen.getByTestId("workout-exercise-list")).toBeDefined();
+  });
+
+  it("says so and stays open when the device could not store the abandon", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    vi.mocked(sessionOperations.abandonWorkout).mockRejectedValueOnce(
+      new Error("storage full"),
+    );
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-session"));
+
+    expect((await screen.findByTestId("abandon-error")).textContent).toContain(
+      "still open",
+    );
+    expect(screen.getByTestId("abandon-confirm")).toBeDefined();
+    expect(await endOperations()).toHaveLength(0);
+    expect(push).not.toHaveBeenCalled();
+
+    // The next tap goes through.
+    await userEvent.click(screen.getByTestId("abandon-session"));
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
   });
 
   it("queues an abandon that carries no answers to give", async () => {

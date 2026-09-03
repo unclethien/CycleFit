@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hasBodyweightForDate,
   resolveActiveSession,
   resolveKnownBodyweightKg,
   unsyncedEndedSessionIds,
@@ -64,6 +65,7 @@ function emptySnapshot(): WorkoutSnapshotPayload {
       unitSystem: "imperial",
       effortScale: "rir",
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
@@ -103,6 +105,51 @@ describe("known bodyweight resolution", () => {
         }),
       ]),
     ).toBe(82);
+  });
+});
+
+describe("hasBodyweightForDate", () => {
+  it("is false with nothing measured on the day", () => {
+    const snapshot = emptySnapshot();
+    snapshot.preferences.bodyweightKg = "82.50";
+    snapshot.preferences.bodyweightRecordedOn = "2026-09-01";
+
+    expect(hasBodyweightForDate(snapshot, [], "2026-09-02")).toBe(false);
+    expect(hasBodyweightForDate(null, [], "2026-09-02")).toBe(false);
+  });
+
+  it("is true when the cached latest measurement was taken that day", () => {
+    const snapshot = emptySnapshot();
+    snapshot.preferences.bodyweightKg = "82.50";
+    snapshot.preferences.bodyweightRecordedOn = "2026-09-02";
+
+    expect(hasBodyweightForDate(snapshot, [], "2026-09-02")).toBe(true);
+  });
+
+  it("counts a queued check-in for the day only when it carried a weight", () => {
+    const snapshot = emptySnapshot();
+
+    expect(
+      hasBodyweightForDate(
+        snapshot,
+        [op(1, "checkin", newOperationId(), { date: "2026-09-02", energy: 3 })],
+        "2026-09-02",
+      ),
+    ).toBe(false);
+    expect(
+      hasBodyweightForDate(
+        snapshot,
+        [op(1, "checkin", newOperationId(), { date: "2026-09-02", bodyweightKg: 81 })],
+        "2026-09-02",
+      ),
+    ).toBe(true);
+    expect(
+      hasBodyweightForDate(
+        snapshot,
+        [op(1, "checkin", newOperationId(), { date: "2026-09-01", bodyweightKg: 81 })],
+        "2026-09-02",
+      ),
+    ).toBe(false);
   });
 });
 

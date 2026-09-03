@@ -5,6 +5,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { createOfflineDb, type OfflineDb } from "@/lib/offline/db";
 import { enqueueOperation, markFailed } from "@/lib/offline/queue";
 import type { SyncEngineState } from "@/lib/offline/sync-engine";
@@ -41,6 +43,7 @@ function renderBadge(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <TodaySyncBadge />
+      <Sheets />
     </QueryClientProvider>,
   );
 }
@@ -59,6 +62,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  resetUi();
   db.close();
   await db.delete();
 });
@@ -103,7 +107,7 @@ describe("Today aggregate sync badge", () => {
 
     fireEvent.click(badge);
 
-    expect(await screen.findByTestId("failed-operations")).toBeDefined();
-    expect(screen.getByTestId(`discard-${queued.opId}`)).toBeDefined();
+    expect(await screen.findByTestId("failed-operations-sheet")).toBeDefined();
+    expect(await screen.findByTestId(`discard-${queued.opId}`)).toBeDefined();
   });
 });

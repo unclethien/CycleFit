@@ -2,17 +2,14 @@
  * Derived from openGym
  * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
  * frontend/src/components/RestTimer.jsx), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: the fixed `#timer` bar and its rest/working modes are
- * openGym's; the mode decision, the tick and the catch-up listeners are
- * CycleFit's own (PWA.md §3).
+ * NOTICE.md. Adapted: the fixed `#timer` bar is openGym's; the tick and the
+ * catch-up listeners are CycleFit's own (PWA.md §3).
  */
 "use client";
 
 import { useEffect, useState } from "react";
 
 import { RestTimerContent, useRestTimer } from "@/features/workouts/rest-timer";
-import { WorkTimerContent } from "@/features/workouts/work-timer";
-import { workStateAt } from "@/lib/workouts/work-timer";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -20,25 +17,15 @@ import type {
 
 /**
  * The one floating bar of the logger — fixed above the tab bar, where openGym
- * keeps it — and the one thing that decides what is in it.
+ * keeps it — carrying the rest between sets.
  *
- * Rest used to own the sticky container itself, which was fine while rest was
- * the only thing that wanted it. Work and rest are two modes of the same bar —
- * a person is either performing a set or recovering from one — so a second
- * component claiming the fixed slot would stack a second box rather than
- * replace the first, and the screen would have two clocks arguing about which
- * of them the user should be reading.
- *
- * A running work timer beats a live rest anchor. The previous set's rest ended
- * the moment the user started the next set, so a bar counting rest overrun at
- * somebody holding a plank is reporting on the past — and the rest anchor stays
- * live behind it, so stopping the timer hands the bar back to whatever rest is
- * still owed.
- *
- * The bar draws nothing at all when neither mode is active. An empty bordered
- * box pinned to the top of a workout is worse than no bar, which is why the
- * decision lives here and `useRestTimer` answers `showing` rather than the rest
+ * The bar draws nothing at all when no rest is live. An empty bordered box
+ * pinned above the tab bar is worse than no bar, which is why the decision
+ * lives here and `useRestTimer` answers `showing` rather than the rest
  * component simply returning null inside a container that was already drawn.
+ * The work timer for a held set is a centre sheet (`work-timer.tsx`) and not a
+ * second mode of this bar: a person performing a set is looking at one clock,
+ * and it should be the big one.
  *
  * The tick lives here and nowhere else. `useActiveSession` re-runs
  * `resolveActiveSession` on every render and hands back fresh object
@@ -54,40 +41,19 @@ import type {
  * return; they are not what makes the answer right.
  */
 
-/** The set being performed, as the screen knows it. */
-export type ActiveWork = {
-  startedAtMs: number;
-  exerciseName: string;
-  /** The plan's `targetDurationSeconds`, when it set one. */
-  targetSeconds: number | null;
-  onStop: () => void;
-};
-
 export function TimerBar({
   session,
   plan,
   defaultRestSeconds,
-  work,
 }: {
   session: SnapshotActiveSessionPayload;
   plan: SnapshotTodayPlanPayload | null;
   defaultRestSeconds: number;
-  work: ActiveWork | null;
 }) {
   const [now, setNow] = useState(() => Date.now());
 
   const rest = useRestTimer({ session, plan, defaultRestSeconds, now });
-
-  const workState =
-    work === null
-      ? null
-      : workStateAt({
-          startedAtMs: work.startedAtMs,
-          now,
-          targetSeconds: work.targetSeconds,
-        });
-
-  const showing = work !== null || rest.showing;
+  const showing = rest.showing;
 
   /**
    * Redraw for as long as the bar is on screen — which outlasts the rest.
@@ -100,10 +66,7 @@ export function TimerBar({
    *
    * A rest terminates this on its own: the overrun drives `isStale`, staleness
    * clears `showing`, and a cleared `showing` clears the interval — so it runs
-   * for at most twice the rest it was serving. A work timer has no such rule
-   * and is not given one; it was deliberately started, and a bar that retired
-   * itself mid-plank would be wrong about a set still being performed. Stop, or
-   * the set being completed, is what ends it.
+   * for at most twice the rest it was serving.
    *
    * The dependency is a boolean rather than the clock, so the interval is made
    * once when the bar appears rather than torn down and rebuilt every second.
@@ -148,31 +111,20 @@ export function TimerBar({
     return () => document.body.classList.remove("resting");
   }, [showing]);
 
-  if (!showing) return null;
-
-  const working = work !== null && workState !== null;
+  if (!showing || rest.state === null) return null;
 
   return (
     <section
       id="timer"
-      className={working ? "working" : "rest"}
-      aria-label={working ? "Work timer" : "Rest timer"}
+      className="rest"
+      aria-label="Rest timer"
       data-testid="timer-bar"
     >
-      {working ? (
-        <WorkTimerContent
-          state={workState}
-          exerciseName={work.exerciseName}
-          hasTarget={work.targetSeconds !== null && work.targetSeconds > 0}
-          onStop={work.onStop}
-        />
-      ) : rest.state !== null ? (
-        <RestTimerContent
-          state={rest.state}
-          change={rest.change}
-          addedSeconds={rest.addedSeconds}
-        />
-      ) : null}
+      <RestTimerContent
+        state={rest.state}
+        change={rest.change}
+        addedSeconds={rest.addedSeconds}
+      />
     </section>
   );
 }

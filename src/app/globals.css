@@ -1216,6 +1216,436 @@ body.resting .app-shell {
     transform: scale(0.9);
   }
 
+  /* ------------------------------------------------------------- workout --- */
+  .wprog {
+    height: 4px;
+    background: var(--surface-2);
+    border-radius: 99px;
+    overflow: hidden;
+    margin-bottom: 16px;
+  }
+  .wprog i {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    border-radius: 99px;
+    transition: width var(--med) var(--ease);
+  }
+
+  .sethead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 0 6px;
+    font-size: 11px;
+    color: var(--label-3);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.045em;
+  }
+  .sethead .n-sp {
+    width: 24px;
+    flex: none;
+  }
+  .sethead .w-sp {
+    flex: 1.4;
+    text-align: center;
+  }
+  .sethead .r-sp {
+    flex: 1;
+    text-align: center;
+  }
+  .sethead .eff-sp {
+    text-align: center;
+  }
+  .sethead .ck-sp {
+    width: 30px;
+    flex: none;
+  }
+  .setrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 0;
+    position: relative;
+  }
+  .setrow + .setrow::before {
+    content: "";
+    position: absolute;
+    left: 32px;
+    right: 0;
+    top: 0;
+    height: var(--hair);
+    background: var(--sep);
+  }
+  .setrow .n {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--surface-2);
+    color: var(--label-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 500;
+    flex: none;
+    transition:
+      background var(--fast),
+      color var(--fast);
+  }
+  .setrow .stp.w {
+    flex: 1.4;
+    min-width: 0;
+  }
+  .setrow .stp.r {
+    flex: 1;
+    min-width: 0;
+  }
+  .setrow .stp.eff {
+    flex: 1.1;
+    min-width: 0;
+  }
+  .setrow .stp button {
+    width: 32px;
+    height: 40px;
+  }
+  /* a 3rd stepper (RIR) needs narrower buttons and a tighter row gap to fit next to weight+reps
+     on narrow phones. RIR's own value is short ("1.5") so its buttons shrink the most, weight/reps
+     just enough to make room since their values ("82.5", "12") need more of what's left.
+     The header shares the numbers so its labels stay centred over the steppers they name. */
+  .setrow.eff3,
+  .sethead.eff3 {
+    gap: 6px;
+  }
+  .setrow.eff3 .stp.w,
+  .sethead.eff3 .w-sp {
+    flex: 1.2;
+  }
+  .setrow.eff3 .stp.r,
+  .sethead.eff3 .r-sp {
+    flex: 1;
+  }
+  .setrow.eff3 .stp.eff,
+  .sethead.eff3 .eff-sp {
+    flex: 0.85;
+  }
+  .setrow.eff3 .stp button {
+    width: 23px;
+  }
+  .setrow.eff3 .stp.eff button {
+    width: 20px;
+  }
+  .setrow.eff3 .stp .num {
+    font-size: 14px;
+  }
+  .setrow.done .n {
+    background: var(--acc);
+    color: var(--on-acc);
+  }
+  .setrow.done {
+    opacity: 0.45;
+  }
+
+  /* start a timed set — sits where you'd otherwise reach for the checkbox */
+  .setrow .setgo {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface-2);
+    color: var(--acc);
+    font-size: 14px;
+    transition:
+      background var(--fast),
+      opacity var(--fast);
+  }
+  .setrow .setgo:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  /* CycleFit: the row's controls sit in their own flex box so a row with more
+     measurements than fit (cardio: duration, distance, speed, incline) wraps
+     them two to a line with a small label over each, instead of a header row
+     whose labels would no longer sit over anything. openGym's rows never have
+     more than three. */
+  .setrow {
+    flex-wrap: wrap;
+  }
+  .setrow .setgo-sp {
+    width: 30px;
+    flex: none;
+  }
+  .setrow .cells {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: inherit;
+  }
+  .setrow.wrap {
+    align-items: flex-start;
+  }
+  .setrow.wrap .n,
+  .setrow.wrap .chk,
+  .setrow.wrap .setgo {
+    margin-top: 26px;
+  }
+  .setrow.wrap .cells {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .setrow.wrap .stp-w {
+    flex: 1 1 40%;
+  }
+  .setrow .n .side {
+    font-size: 9px;
+    line-height: 1;
+    margin-left: 1px;
+  }
+  /* CycleFit: a set already recorded whose boxes now differ from what was
+     logged — the check turns into a pencil and stays live until tapped. */
+  .chk.edit {
+    background: var(--acc-soft);
+    box-shadow: none;
+    color: var(--acc);
+  }
+  .setrow .rowline {
+    flex: 0 0 100%;
+    padding: 0 0 6px 32px;
+    font-size: 12px;
+    color: var(--label-2);
+  }
+  .setrow .rowline.err {
+    color: var(--red);
+  }
+  .setfoot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  /* --- superset card --- */
+  .ss-card {
+    border-radius: var(--r-lg);
+    padding: 14px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1.5px var(--acc-line);
+  }
+  .ss-hd {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--acc);
+    margin-bottom: 12px;
+    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .ss-ex {
+    position: relative;
+  }
+  .ss-amp {
+    text-align: center;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--acc);
+    margin: 14px 0 8px;
+  }
+
+  /* --- big weight readout --- */
+  .bwstep {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    margin: 14px 0 6px;
+  }
+  .bw-pm {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    background: var(--surface);
+    flex: none;
+    color: var(--label);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 19px;
+    transition:
+      background var(--fast),
+      transform var(--fast);
+    --icon-stroke: 2.2;
+  }
+  .bw-pm:active {
+    background: var(--surface-2);
+    transform: scale(0.92);
+  }
+  .bw-read {
+    font-size: 52px;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    min-width: 158px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  .bw-read .u {
+    font-size: 19px;
+    color: var(--label-2);
+    font-weight: 400;
+    letter-spacing: -0.01em;
+  }
+
+  /* --- stat tiles --- */
+  .tiles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .tile {
+    background: var(--surface);
+    border-radius: var(--r-card);
+    padding: 14px;
+  }
+  .tile .l {
+    color: var(--label-2);
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: -0.004em;
+    text-transform: none;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tile .l .icn {
+    font-size: 14px;
+    color: var(--label);
+  }
+  .tile .v {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.026em;
+    margin-top: 5px;
+    line-height: 1.1;
+  }
+
+  /* --- exercise block (CycleFit) --- */
+  .exblock {
+    margin-bottom: 18px;
+  }
+  .exblock > .exname {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin-bottom: 4px;
+  }
+  .exnote {
+    margin: 2px 0;
+  }
+  .exnote.warn {
+    color: var(--yellow);
+  }
+  .err {
+    color: var(--red);
+  }
+  .excard {
+    margin-top: 8px;
+  }
+  .ss-card .excard {
+    margin-bottom: 0;
+  }
+  .ss-card .exblock {
+    margin-bottom: 0;
+  }
+  .ss-card .exblock + .exblock {
+    margin-top: 12px;
+  }
+
+  /* --- workout header (CycleFit) --- */
+  .workhdr {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    align-items: center;
+    background: var(--bg);
+    margin: -8px 0 12px;
+    padding: max(8px, env(safe-area-inset-top)) 0 8px;
+  }
+  .workhdr-mid {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+  }
+  .workhdr-t {
+    font-weight: 600;
+    font-size: 17px;
+    letter-spacing: -0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .iconbtn.acc {
+    color: var(--acc);
+  }
+
+  /* --- work timer sheet (CycleFit) --- */
+  .worksheet {
+    text-align: center;
+  }
+  .worksheet .t {
+    font-size: 56px;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    margin: 12px 0 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .worksheet .bar {
+    height: 4px;
+    background: var(--surface-3);
+    border-radius: 99px;
+    overflow: hidden;
+    margin: 14px 0 18px;
+  }
+  .worksheet .bar i {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    transition: width 1s linear;
+  }
+
+  /* --- failed operations sheet (CycleFit) --- */
+  .faillist {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+  }
+  .faillist .payload {
+    font-size: 11px;
+    max-height: 160px;
+    overflow: auto;
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 8px;
+    margin: 6px 0;
+  }
+  .faillist details {
+    margin: 4px 0 8px;
+  }
+
   /* --- rest timer --- */
   /* openGym fixes the bar 88px up, above its own tab bar; here it sits 12px
      above `--bottom-nav-height`. The label rule is shared by both variants
@@ -1295,19 +1725,6 @@ body.resting .app-shell {
     margin-left: auto;
     min-width: 84px;
   }
-  /* work timer: the same bar doing the opposite job — outlined and tinted so a
-     glance tells "you are holding this" apart from "you are recovering". */
-  #timer.working {
-    border: var(--hair) solid var(--acc);
-  }
-  #timer.working .t {
-    color: var(--acc);
-  }
-  #timer.working .grow {
-    flex: 1;
-    min-width: 0;
-  }
-
   /* ---------------------------------------------------------------- modal -- */
   #modal-root {
     position: fixed;
@@ -1713,9 +2130,30 @@ body.resting .app-shell {
   position: absolute;
   inset: -7px 0;
 }
+/* Set-row steppers paint 32×40 (23 and 20 wide when three share a row) so the
+   row fits a phone; their targets grow into the number box beside them, which
+   keeps its own middle. The 30px play disc grows like the checkbox. */
+.setrow .stp button::before {
+  content: "";
+  position: absolute;
+  inset: -2px -6px;
+}
+.setrow.eff3 .stp button::before {
+  inset: -2px -11px;
+}
+.setrow.eff3 .stp.eff button::before {
+  inset: -2px -12px;
+}
+.setrow .setgo::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
 .sw,
 .chk,
 .iconbtn,
+.setrow .stp button,
+.setrow .setgo,
 .searchf .clear {
   position: relative;
 }

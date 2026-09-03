@@ -111,6 +111,8 @@ export type SnapshotPreferences = {
   unitSystem: "imperial" | "metric";
   effortScale: "rir" | "rpe";
   bodyweightKg: string | null;
+  /** The local date that bodyweight was measured on, so the logger can tell today's from an old one. */
+  bodyweightRecordedOn: string | null;
   /** How long the logger rests the user after a set, absent a per-exercise value. */
   restTimerDefaultSeconds: number;
   /** Whether the logger asks to hold the screen awake (PWA.md §3). */
@@ -129,6 +131,7 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   unitSystem: "imperial",
   effortScale: "rir",
   bodyweightKg: null,
+  bodyweightRecordedOn: null,
   restTimerDefaultSeconds: 120,
   wakeLockEnabled: true,
 };
@@ -149,7 +152,7 @@ export async function getWorkoutSnapshot(
   userId: string,
   now: Date = new Date(),
 ): Promise<WorkoutSnapshot> {
-  const [settings, bodyweightKg] = await Promise.all([
+  const [settings, bodyweight] = await Promise.all([
     findProfileSnapshotSettings(userId),
     findLatestBodyweight(userId),
   ]);
@@ -185,23 +188,38 @@ export async function getWorkoutSnapshot(
       ? {
           unitSystem: settings.unitSystem,
           effortScale: settings.effortScale,
-          bodyweightKg,
+          bodyweightKg: bodyweight?.weightKg ?? null,
+          bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
           restTimerDefaultSeconds: settings.restTimerDefaultSeconds,
           wakeLockEnabled: settings.wakeLockEnabled,
         }
-      : { ...DEFAULT_PREFERENCES, bodyweightKg },
+      : {
+          ...DEFAULT_PREFERENCES,
+          bodyweightKg: bodyweight?.weightKg ?? null,
+          bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
+        },
   };
 }
 
-async function findLatestBodyweight(userId: string): Promise<string | null> {
+/**
+ * The newest measurement and the day it was taken. The date rides along so
+ * the logger can ask for a fresh weigh-in on a day that has none without a
+ * network round trip — the check-in that would answer it is queued offline.
+ */
+async function findLatestBodyweight(
+  userId: string,
+): Promise<{ weightKg: string; measuredOn: string } | null> {
   const [row] = await db
-    .select({ weightKg: bodyweightEntries.weightKg })
+    .select({
+      weightKg: bodyweightEntries.weightKg,
+      measuredOn: bodyweightEntries.measuredOn,
+    })
     .from(bodyweightEntries)
     .where(eq(bodyweightEntries.userId, userId))
     .orderBy(desc(bodyweightEntries.measuredOn), desc(bodyweightEntries.createdAt))
     .limit(1);
 
-  return row?.weightKg ?? null;
+  return row ?? null;
 }
 
 async function buildActiveSession(

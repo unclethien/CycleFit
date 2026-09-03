@@ -129,6 +129,7 @@ describe("the snapshot's shape", () => {
       unitSystem: "metric",
       effortScale: "rpe",
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });
@@ -153,6 +154,9 @@ describe("the snapshot's shape", () => {
     const snapshot = await getWorkoutSnapshot(userId, NOW);
 
     expect(snapshot.preferences.bodyweightKg).toBe("82.50");
+    // And the day it was taken, so the logger can tell a fresh weigh-in from
+    // last week's without asking the server.
+    expect(snapshot.preferences.bodyweightRecordedOn).toBe("2026-08-24");
   });
 
   /**
@@ -181,6 +185,7 @@ describe("the snapshot's shape", () => {
       unitSystem: "imperial",
       effortScale: "rir",
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });

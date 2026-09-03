@@ -252,7 +252,7 @@ test.describe("logging a workout offline and reading it back", () => {
       });
 
       // --- journey 13: finish the workout, still with no network ---------
-      await reopened.getByTestId("finish-set-count").scrollIntoViewIfNeeded();
+      await reopened.getByTestId("finish-workout").click();
       await expect(reopened.getByTestId("finish-set-count")).toContainText(
         "3 sets logged",
       );

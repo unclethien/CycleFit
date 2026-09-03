@@ -1,15 +1,32 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Workout.jsx `ExerciseBlock`), licensed AGPL-3.0-or-later;
+ * see NOTICE.md. Adapted: the block — name row, "Last time" line, `.card`
+ * with `.sethead` and set rows, Remove/Add set — is openGym's; the pain flag,
+ * substitution, the modality-driven columns and every queue write are
+ * CycleFit's own.
+ */
 "use client";
 
 import { useState } from "react";
 
+import { Button } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { SetRow, type StoppedWork } from "@/features/workouts/set-row";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { flagPain } from "@/features/workouts/exercise-operations";
+import {
+  columnFor,
+  FIELD_HEADINGS,
+  SetRow,
+  type StoppedWork,
+} from "@/features/workouts/set-row";
+import { addSet, removeSet } from "@/features/workouts/set-operations";
 import { SubstitutePicker } from "@/features/workouts/substitute-picker";
-import { addSet } from "@/features/workouts/set-operations";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
-import { setVariantFor, sidesFor } from "@/lib/workouts/modality";
+import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
+import { recordThresholdKg } from "@/lib/workouts/workout-summary";
 import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
@@ -37,6 +54,9 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
  */
 const MAX_SETS_PER_EXERCISE = 40;
 
+/** openGym's rows hold at most three measurements abreast; beyond that they wrap. */
+const COMPACT_FIELD_LIMIT = 3;
+
 export function ExerciseCard({
   log,
   planned,
@@ -45,6 +65,7 @@ export function ExerciseCard({
   laterality,
   partnerLabel,
   cue,
+  joinedToPrevious = false,
   sessionId,
   exerciseNames,
   plan,
@@ -69,6 +90,8 @@ export function ExerciseCard({
   partnerLabel: string | null;
   /** The nudge to the next partner, shown only right after a set was completed. */
   cue: string | null;
+  /** Inside a superset card, every partner after the first is joined by a `+`. */
+  joinedToPrevious?: boolean;
   sessionId: string;
   /** The snapshot's name list, which also carries this exercise's substitutes. */
   exerciseNames: readonly SnapshotExerciseNamePayload[];
@@ -89,7 +112,7 @@ export function ExerciseCard({
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [substituting, setSubstituting] = useState(false);
+  const [picker, setPicker] = useState<SheetHandle | null>(null);
 
   const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
   const previous = planned?.previousPerformance ?? null;
@@ -104,26 +127,45 @@ export function ExerciseCard({
     targetAssistedLoadKg: planned?.targetAssistedLoadKg,
   });
   const sides = sidesFor(laterality);
+  const compact = variant.fields.length <= COMPACT_FIELD_LIMIT;
+  const eff3 = compact && variant.fields.length === 3;
+  const timeable = variantHasField(variant, "duration");
 
-  async function add(): Promise<void> {
+  /**
+   * The last set standing is not removable: an exercise with nothing to tap
+   * reads as a bug rather than as a choice. A unilateral exercise counts its
+   * pair as one set, so removing down to a lone left row is not offered either.
+   * Removal pops the LAST set, openGym's way — the one most likely to have been
+   * added by mistake.
+   */
+  const lastSet = sets[sets.length - 1] ?? null;
+  const lastSetRowIds =
+    lastSet === null
+      ? []
+      : sets.filter((set) => set.setNumber === lastSet.setNumber).map((set) => set.id);
+  const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
+
+  const threshold = recordThresholdKg(log, planned);
+
+  /**
+   * One write, then the same refresh-and-nudge every mutation in the logger
+   * does. A failure is said out loud rather than swallowed: the tap did
+   * nothing, and a button that silently fails is how a user comes to distrust
+   * the whole screen.
+   */
+  async function run(
+    action: (database: NonNullable<typeof db>) => Promise<unknown>,
+    failure: string,
+  ): Promise<void> {
     if (db === null || busy) return;
 
     setBusy(true);
     setError(null);
 
     try {
-      await addSet(db, {
-        sessionId,
-        exerciseLogId: log.id,
-        // One past the highest, so an added set follows the ones already there
-        // even after an earlier one was removed.
-        setNumber: Math.max(0, ...sets.map((set) => set.setNumber)) + 1,
-        sides,
-      });
+      await action(db);
     } catch {
-      // Said out loud rather than swallowed: the tap did nothing, and a button
-      // that silently fails is how a user comes to distrust the whole screen.
-      setError("This device could not store that set. Nothing was added.");
+      setError(failure);
       setBusy(false);
       return;
     }
@@ -132,6 +174,28 @@ export function ExerciseCard({
     setBusy(false);
 
     void engine?.triggerDrain();
+  }
+
+  function add(): Promise<void> {
+    return run(
+      (database) =>
+        addSet(database, {
+          sessionId,
+          exerciseLogId: log.id,
+          // One past the highest, so an added set follows the ones already there
+          // even after an earlier one was removed.
+          setNumber: Math.max(0, ...sets.map((set) => set.setNumber)) + 1,
+          sides,
+        }),
+      "This device could not store that set. Nothing was added.",
+    );
+  }
+
+  function remove(): Promise<void> {
+    return run(
+      (database) => removeSet(database, { sessionId, setLogIds: lastSetRowIds }),
+      "This device could not store that removal. The set is unchanged.",
+    );
   }
 
   /**
@@ -143,207 +207,221 @@ export function ExerciseCard({
    * something was recorded. PRODUCT_SPEC §17 makes this a value progression
    * reads, which is exactly the kind of thing that must not be only on screen.
    */
-  async function togglePain(): Promise<void> {
-    if (db === null || busy) return;
+  function togglePain(): Promise<void> {
+    return run(
+      (database) =>
+        flagPain(database, {
+          sessionId,
+          exerciseLogId: log.id,
+          painFlag: !log.painFlag,
+        }),
+      "This device could not store that. The flag is unchanged.",
+    );
+  }
 
-    setBusy(true);
-    setError(null);
-
-    try {
-      await flagPain(db, {
-        sessionId,
-        exerciseLogId: log.id,
-        painFlag: !log.painFlag,
-      });
-    } catch {
-      setError("This device could not store that. The flag is unchanged.");
-      setBusy(false);
+  /**
+   * The substitute picker is a sheet, so it gets the engine and the store as
+   * props: the sheet renderer mounts outside this screen's provider.
+   */
+  function openPicker(): void {
+    if (picker !== null) {
+      picker.close();
+      setPicker(null);
       return;
     }
 
-    await engine?.refreshState();
-    setBusy(false);
-
-    void engine?.triggerDrain();
+    const handle = openSheet((close) => (
+      <SubstitutePicker
+        log={log}
+        name={name}
+        sessionId={sessionId}
+        exerciseNames={exerciseNames}
+        plan={plan}
+        engine={engine}
+        db={db}
+        onDone={() => {
+          close();
+          setPicker(null);
+        }}
+      />
+    ));
+    setPicker(handle);
   }
 
   return (
     <li
-      className="flex flex-col gap-3 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
+      className={`exblock${joinedToPrevious ? " ss-ex" : ""}`}
       data-testid={`exercise-${log.id}`}
     >
-      <div>
-        {/*
-          The name carries its own testid because the picker renders inside this
-          same card: a test asserting on the card's whole text is satisfied by a
-          candidate BUTTON's label, so it would pass without the name ever
-          changing. Assert on the name, not on the card.
-        */}
-        <p className="font-medium" data-testid={`exercise-name-${log.id}`}>
-          {partnerLabel === null ? null : (
-            <span
-              className="mr-2 rounded bg-[var(--color-accent)] px-1.5 py-0.5 text-xs text-[var(--color-accent-ink)]"
-              data-testid={`partner-${log.id}`}
-            >
-              {partnerLabel}
-            </span>
-          )}
-          {name}
-        </p>
-        {previous ? (
-          <p
-            className="mt-1 text-sm text-[var(--color-ink-muted)]"
-            data-testid={`previous-${log.id}`}
-          >
-            Last time: {summarizeWorkingSets(previous.sets, unit)}
-          </p>
-        ) : null}
+      {joinedToPrevious ? <div className="ss-amp">+</div> : null}
 
-        {/*
-          Sits with the exercise's identity rather than beside its button,
-          because it is a fact about the exercise and not about the control.
-
-          PRODUCT_SPEC §17: pain blocks progression, and nothing here diagnoses
-          anything or suggests working through it.
-
-          The wording says SLOT, not exercise, once something has been
-          substituted, and that is a correctness point rather than a nicety.
-          Neither the projection nor the server clears `painFlag` on a
-          substitution, so pain flagged doing back squats is still flagged after
-          swapping to a leg press — and "this exercise will not be progressed"
-          would then be a claim about an exercise nobody has performed. The flag
-          is deliberately kept, because substituting is often the remedy FOR the
-          pain and staying conservative in that slot is the safe reading; what
-          changes is only what the card claims about it.
-        */}
-        {log.painFlag ? (
-          <p
-            className="mt-1 text-sm font-medium text-[var(--color-danger)]"
-            data-testid={`pain-flagged-${log.id}`}
-          >
-            {log.substituted
-              ? "Pain flagged earlier in this slot — it will not be progressed."
-              : "Pain flagged — this exercise will not be progressed."}
-          </p>
-        ) : null}
-
-        {/*
-          Said on the card because the name above it is now not what the plan
-          asked for, and a workout that silently renamed a row would leave the
-          user unable to tell a substitution from a mistake. The targets and the
-          rest come from the ORIGINAL plan row either way — that is what the
-          projection preserves.
-        */}
-        {log.substituted ? (
-          <p
-            className="mt-1 text-sm text-[var(--color-ink-muted)]"
-            data-testid={`substituted-${log.id}`}
-          >
-            Substituted
-            {log.substitutionReason ? ` — ${log.substitutionReason}` : null}
-          </p>
-        ) : null}
-
-        {/*
-          Announced, because it is an instruction arriving at a moment the user
-          may not be looking at this card — they have just tapped Complete and
-          their eyes are as likely to be on the bar.
-        */}
-        {cue === null ? null : (
-          <p
-            className="mt-1 text-sm font-medium text-[var(--color-accent)]"
-            aria-live="polite"
-            data-testid={`cue-${log.id}`}
-          >
-            {cue}
-          </p>
+      {/*
+        The name carries its own testid because a candidate's label in the
+        substitute sheet could otherwise satisfy an assertion on the card's
+        whole text. Assert on the name, not on the card.
+      */}
+      <div className="exname" data-testid={`exercise-name-${log.id}`}>
+        {partnerLabel === null ? null : (
+          <span className="tag acc" data-testid={`partner-${log.id}`}>
+            {partnerLabel}
+          </span>
         )}
+        {name}
       </div>
 
-      <ol className="flex flex-col gap-2">
-        {sets.map((set) => {
-          const logicalSetLogIds = sets
-            .filter((candidate) => candidate.setNumber === set.setNumber)
-            .map((candidate) => candidate.id);
+      {previous ? (
+        <div className="small dim exnote" data-testid={`previous-${log.id}`}>
+          Last time: {summarizeWorkingSets(previous.sets, unit)}
+        </div>
+      ) : null}
 
-          return (
+      {/*
+        Sits with the exercise's identity rather than beside its button,
+        because it is a fact about the exercise and not about the control.
+
+        PRODUCT_SPEC §17: pain blocks progression, and nothing here diagnoses
+        anything or suggests working through it.
+
+        The wording says SLOT, not exercise, once something has been
+        substituted, and that is a correctness point rather than a nicety.
+        Neither the projection nor the server clears `painFlag` on a
+        substitution, so pain flagged doing back squats is still flagged after
+        swapping to a leg press — and "this exercise will not be progressed"
+        would then be a claim about an exercise nobody has performed. The flag
+        is deliberately kept, because substituting is often the remedy FOR the
+        pain and staying conservative in that slot is the safe reading; what
+        changes is only what the card claims about it.
+      */}
+      {log.painFlag ? (
+        <div className="small exnote warn" data-testid={`pain-flagged-${log.id}`}>
+          {log.substituted
+            ? "Pain flagged earlier in this slot — it will not be progressed."
+            : "Pain flagged — this exercise will not be progressed."}
+        </div>
+      ) : null}
+
+      {/*
+        Said on the card because the name above it is now not what the plan
+        asked for, and a workout that silently renamed a row would leave the
+        user unable to tell a substitution from a mistake. The targets and the
+        rest come from the ORIGINAL plan row either way — that is what the
+        projection preserves.
+      */}
+      {log.substituted ? (
+        <div className="small dim exnote" data-testid={`substituted-${log.id}`}>
+          Substituted
+          {log.substitutionReason ? ` — ${log.substitutionReason}` : null}
+        </div>
+      ) : null}
+
+      {/*
+        Announced, because it is an instruction arriving at a moment the user
+        may not be looking at this card — they have just tapped the check and
+        their eyes are as likely to be on the rest bar.
+      */}
+      {cue === null ? null : (
+        <div
+          className="small accent exnote"
+          aria-live="polite"
+          data-testid={`cue-${log.id}`}
+        >
+          {cue}
+        </div>
+      )}
+
+      <div className="card excard">
+        {compact ? (
+          <div className={`sethead${eff3 ? " eff3" : ""}`}>
+            <span className="n-sp">Set</span>
+            {variant.fields.map((field) => (
+              <span key={field} className={`${columnFor(field)}-sp`}>
+                {field === "effort"
+                  ? effortScale.toUpperCase()
+                  : FIELD_HEADINGS[field](unit)}
+              </span>
+            ))}
+            {timeable ? <span className="ck-sp" /> : null}
+            <span className="ck-sp" />
+          </div>
+        ) : null}
+
+        <ol>
+          {sets.map((set) => (
             <SetRow
               key={set.id}
               set={set}
               planned={planned}
               variant={variant}
+              compact={compact}
               sessionId={sessionId}
+              exerciseName={name}
               ops={ops}
               unitSystem={unitSystem}
               unit={unit}
               effortScale={effortScale}
               bodyweightKg={bodyweightKg}
-              logicalSetLogIds={logicalSetLogIds}
+              recordThresholdKg={threshold}
               timing={timingSetId === set.id}
               // Handed down only to the row it names, so a row cannot seed its
               // duration from a stop that timed one of its siblings.
               stoppedWork={stoppedWork?.setId === set.id ? stoppedWork : null}
               onStartWork={() => onStartWork(set.id)}
               onStopWork={onStopWork}
-              // The last set standing is not removable: an exercise with nothing
-              // to tap reads as a bug rather than as a choice. A unilateral
-              // exercise counts its pair as one set, so removing down to a lone
-              // left row is not a state the card offers either.
-              canRemove={sets.length > sides.length && set.id === logicalSetLogIds[0]}
             />
-          );
-        })}
-      </ol>
+          ))}
+        </ol>
 
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          data-testid={`add-set-${log.id}`}
-          disabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
-          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
-          onClick={() => void add()}
-        >
-          Add set
-        </button>
+        <div className="setfoot">
+          {canRemove && lastSetRowIds[0] !== undefined ? (
+            <Button
+              size="sm"
+              icon="minus"
+              data-testid={`remove-set-${lastSetRowIds[0]}`}
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {lastSetRowIds.length === 2 ? "Remove both sides" : "Remove set"}
+            </Button>
+          ) : null}
 
-        <button
-          type="button"
-          data-testid={`pain-${log.id}`}
-          aria-pressed={log.painFlag}
-          disabled={busy}
-          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60 aria-pressed:border-[var(--color-danger)] aria-pressed:text-[var(--color-danger)]"
-          onClick={() => void togglePain()}
-        >
-          {log.painFlag ? "Clear pain flag" : "Flag pain"}
-        </button>
+          <Button
+            size="sm"
+            icon="plus"
+            data-testid={`add-set-${log.id}`}
+            disabled={busy || sets.length + sides.length > MAX_SETS_PER_EXERCISE}
+            onClick={() => void add()}
+          >
+            Add set
+          </Button>
 
-        <button
-          type="button"
-          data-testid={`substitute-${log.id}`}
-          aria-expanded={substituting}
-          disabled={busy}
-          className="min-h-11 rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm disabled:opacity-60"
-          onClick={() => setSubstituting(!substituting)}
-        >
-          Substitute
-        </button>
+          <Button
+            size="sm"
+            variant={log.painFlag ? "danger" : "plain"}
+            data-testid={`pain-${log.id}`}
+            aria-pressed={log.painFlag}
+            disabled={busy}
+            onClick={() => void togglePain()}
+          >
+            {log.painFlag ? "Clear pain flag" : "Flag pain"}
+          </Button>
+
+          <Button
+            size="sm"
+            icon="shuffle"
+            data-testid={`substitute-${log.id}`}
+            aria-expanded={picker !== null}
+            disabled={busy}
+            onClick={openPicker}
+          >
+            Substitute
+          </Button>
+        </div>
       </div>
-
-      {substituting ? (
-        <SubstitutePicker
-          log={log}
-          name={name}
-          sessionId={sessionId}
-          exerciseNames={exerciseNames}
-          plan={plan}
-          onDone={() => setSubstituting(false)}
-        />
-      ) : null}
 
       {error ? (
         <p
           role="alert"
-          className="text-sm text-[var(--color-danger)]"
+          className="small err exnote"
           data-testid={`card-error-${log.id}`}
         >
           {error}

@@ -6,6 +6,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { newOperationId } from "@/lib/offline/uuid";
@@ -16,7 +19,7 @@ import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
  *
  * The arithmetic is covered in `tests/unit/work-timer.test.ts`; what is left
  * here is the part only a rendered tree can answer — which rows offer to time a
- * set at all, that the bar shows work rather than the rest it displaces, and
+ * set at all, that the timer opens over the rest rather than displacing it, and
  * that stopping puts the seconds in the box the user is about to send.
  */
 
@@ -147,6 +150,7 @@ function snapshot(options: {
       unitSystem: "imperial",
       effortScale: "rir",
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: false,
     },
@@ -165,6 +169,8 @@ function renderLogger(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <WorkoutScreen />
+      <Sheets />
+      <Toast />
     </QueryClientProvider>,
   );
 }
@@ -201,6 +207,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
   vi.restoreAllMocks();
@@ -405,15 +412,14 @@ describe("stopping a timed set", () => {
 });
 
 /**
- * One bar, two modes, and a rule about which wins.
+ * The work timer is a sheet over the workout, and the rest bar stays behind it.
  *
- * The previous set's rest ended the moment the user started the next set, so a
- * bar counting rest overrun at somebody holding a plank is reporting on the
- * past. The rest anchor stays live behind the work timer, which is why stopping
- * hands the bar back rather than leaving it blank.
+ * The rest anchor is live for as long as the rest it measures, whatever is being
+ * performed on top of it — so starting the next set does not blank the bar, and
+ * stopping the set finds the rest still where it was.
  */
-describe("work and rest in one bar", () => {
-  it("shows the work timer over a rest that is still running", async () => {
+describe("work and rest together", () => {
+  it("opens the work timer over a rest that is still running", async () => {
     await cache(snapshot({ modality: "isometric", sets: 2 }));
     renderLogger();
 
@@ -423,7 +429,7 @@ describe("work and rest in one bar", () => {
     await userEvent.click(screen.getByTestId(`work-toggle-${setIds[1]}`));
 
     expect(screen.getByTestId("work-timer")).toBeTruthy();
-    expect(screen.queryByTestId("rest-timer")).toBeNull();
+    expect(screen.getByTestId("rest-timer")).toBeTruthy();
   });
 
   it("hands the bar back to the rest when the set is stopped", async () => {

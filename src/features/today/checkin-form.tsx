@@ -14,14 +14,13 @@ import {
   type SegmentedOption,
 } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { queueCheckin } from "@/features/today/checkin-operation";
 import { FieldError } from "@/features/forms/fields";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { openSheet } from "@/features/ui/sheet-store";
 import type { OfflineDb } from "@/lib/offline/db";
-import { CHECKIN_QUEUE_GROUP, enqueueOperation } from "@/lib/offline/queue";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
-import { newOperationId } from "@/lib/offline/uuid";
 import {
   checkinFormSchema,
   isBodyweightInRange,
@@ -230,20 +229,7 @@ export function CheckinForm({
     }
 
     try {
-      await enqueueOperation(db, {
-        operation: {
-          operationId: newOperationId(),
-          kind: "checkin",
-          // Client-minted: a check-in written in airplane mode already refers to
-          // an id no server has seen, and the applier upserts on (user, date).
-          entityId: newOperationId(),
-          payload: toCheckinPayload(values, date),
-        },
-        // The group key is never the entity id — a check-in belongs to no
-        // session, and IndexedDB does not index an absent key, so a row keyed
-        // that way would be invisible to the drain and never send.
-        queueGroup: CHECKIN_QUEUE_GROUP,
-      });
+      await queueCheckin(db, toCheckinPayload(values, date));
     } catch {
       form.setError("root", {
         message: "This device could not store the check-in. Nothing was recorded.",
