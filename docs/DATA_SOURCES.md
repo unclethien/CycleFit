@@ -105,9 +105,10 @@ distinct license domain from the workbook's own metadata:
 
 Referenced in docs/PRODUCT_SPEC.md §4 and §26 as a possible future exercise
 Knowledge Base import source and lower-priority workout-history importer
-(`WorkoutImporter`, `import_runs.kind = 'wger'` for the history path). AGPL —
-same "study for ideas, never copy source/data wholesale" boundary as openGym
-applies to code; the _data_ license question (exercise names/descriptions
+(`WorkoutImporter`, `import_runs.kind = 'wger'` for the history path). AGPL,
+so its code could in principle be copied with an origin header the way
+openGym's is (PRODUCT_SPEC §4), but nothing from wger is copied today; the
+_data_ license question (exercise names/descriptions
 under wger's own data license) is separate and unresolved — do not import
 wger's exercise data until that's checked. No `exercise_sources` row exists
 for wger yet; this entry exists so the boundary is written down before anyone

@@ -53,10 +53,27 @@ App remains fully useful when AI is unavailable.
 
 ## 4. openGym boundary
 
-Study `github.com/arvids-unavailable/openGym` for product/UX ideas ONLY (logging
-flow, prefilling, timers, PR detection, Wake Lock, PWA behavior, passkeys). Never
-copy source, progression functions, UI components, tests, or assets; never fork it.
-Same rule for wger (also AGPL; possible future import source only).
+openGym (`github.com/arvids-unavailable/openGym`, AGPL-3.0) is CycleFit's design
+source (decided 2026-09-03; this supersedes the earlier "ideas only" rule and the
+2026-08-24 build-vs-openGym verdict). CycleFit is therefore licensed
+AGPL-3.0-or-later and credits openGym in `NOTICE.md`.
+
+- **Copy, with a header.** Design tokens, component CSS, icon paths, controls,
+  sheet and toast behaviour, the tab bar, the rest-timer bar and the progression
+  module (`progression.js`, the session-reading half of `history.js`, `onerm.js`,
+  `effort.js`, with their tests) are copied or translated from one pinned commit.
+  Every derived file starts with a comment naming the openGym path, the commit and
+  the licence; `tests/unit/derived-file-headers.test.ts` enforces it. The
+  inventory of what is copied lives in `docs/DESIGN_SYSTEM.md`.
+- **Never fork.** openGym's server, Zustand store, React Router, Vite, Capacitor,
+  service worker, i18n, importers and admin dashboard are not used. CycleFit's
+  data model (14-day cycles, `set_logs`, cycle reviews), backend, offline sync and
+  AI layers stay CycleFit's; copied UI is rebuilt against CycleFit's queries and
+  mutations.
+- **Data and media are not code.** openGym's exercise dataset is not copied; the
+  matched-exercise media pipeline fetches from `hasaneyldrm/exercises-dataset`
+  under that dataset's own terms (see §4 of `NOTICE.md`, `docs/DATA_SOURCES.md`).
+- wger (also AGPL) remains a possible future import source only.
 
 ## 5. AI infrastructure boundary
 

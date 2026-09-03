@@ -16,6 +16,18 @@ PRs, e1RM, cycle review (core 6 metrics), allowed-actions generation with
 explanations. Built DURING the Phase 3 dogfooding window so the first real
 14-day review lands as soon as data exists.
 
+Scope change (2026-09-03): the progression engine half of this phase (the
+strategy registry, stall counting, deload generation, e1RM and effort
+functions, workout prefill) is delivered by Phase 4 of
+`plans/260903-0934-opengym-look-on-cyclefit/`, which ports openGym's
+`progression.js`, `history.js` (session reading), `onerm.js` and `effort.js`
+to `src/domain/progression/` with openGym's tests translated one for one. The
+`ProgressionStrategy` interface in `docs/PROGRESSION_ENGINE.md` is rewritten
+there to describe the ported policies and the `set_logs` adapter. What remains
+in this phase is the cycle review: the core six metrics, `cycle_reviews`,
+allowed-actions generation and the review UI, all consuming the ported
+functions.
+
 ## Assumptions
 
 - docs/PROGRESSION_ENGINE.md is the design authority (strategies, guards,
@@ -33,10 +45,12 @@ explanations. Built DURING the Phase 3 dogfooding window so the first real
 
 ## Requirements
 
-- Functional: ProgressionStrategy registry (manual, linear, double,
-  bodyweight, time, amrap, repetition); global guards (pain, insufficient
-  history); per-set-completion PR + e1RM detection (on sync, server-side);
-  stall counting; deload option generation; cycle review computation →
+- Functional: consume the ported progression module in
+  `src/domain/progression/` (policies, stall counting, deload generation,
+  e1RM and effort functions arrive from the openGym look plan's Phase 4; not
+  rebuilt here); global guards (pain, insufficient history);
+  per-set-completion PR + e1RM detection (on sync, server-side, using the
+  ported `onerm` functions); cycle review computation →
   cycle_reviews row; allowed_actions generation (all 13 action kinds, blocked
   flags, reasons); progression explanations (template per reasonCode);
   next-cycle deterministic draft ("Use Deterministic Plan" path — apply
@@ -57,9 +71,11 @@ evaluation → allowed-actions assembly → persistence → UI.
 - Create: schema — progression_decisions, personal_records, estimated_1rms,
   cycle_reviews, allowed_actions (DATA_MODEL.md). (ai_runs + plan_drafts +
   the plan_draft_id FK now ship in Phase 3 with the AI first cycle.)
-- Create: `src/domain/progression/{types.ts,registry.ts,guards.ts,`
-  `strategies/{linear,double,bodyweight,time,amrap,repetition,manual}.ts,`
-  `stall.ts,deload.ts,explanations.ts}` + exhaustive `__tests__/`
+- Reuse (delivered by the openGym look plan's Phase 4, not created here):
+  `src/domain/progression/*` — ported policies, strategy map, `set_logs`
+  adapter, `onerm`, `effort` and their translated tests. This phase adds only
+  `src/domain/progression/guards.ts` (pain, insufficient history) if the
+  port does not already cover it.
 - Create: `src/domain/metrics/{adherence.ts,completion.ts,trends.ts,`
   `effort.ts,review.ts}` + tests
 - Create: `src/domain/records/{prs.ts,e1rm.ts}` + tests
@@ -71,10 +87,11 @@ evaluation → allowed-actions assembly → persistence → UI.
 
 ## Implementation Steps
 
-1. Domain types + registry + guards; strategy implementations one by one with
-   tests written alongside (test matrix in PROGRESSION_ENGINE.md).
-2. Stall/deload + explanations (exhaustiveness test: every reasonCode has
-   template).
+1. Confirm the ported progression module (openGym look plan, Phase 4) is in
+   place; add guards (pain, insufficient history) where the port has none,
+   with tests.
+2. Explanations for the review (exhaustiveness test: every reasonCode has a
+   template), mapping the port's `why` tuples to CycleFit reason codes.
 3. PR + e1RM detection wired into op apply path; backfill command for the
    dogfood data already logged (`scripts/backfill-records.ts`).
 4. Metrics: core 6, versioned jsonb envelope; unit tests incl. timezone/
@@ -93,9 +110,9 @@ evaluation → allowed-actions assembly → persistence → UI.
 
 ## Success Criteria
 
-- [ ] All strategies pass the PROGRESSION_ENGINE.md test matrix (incl. lb/kg increments, rounding, missed-workout exclusion)
+- [ ] The ported progression module's translated openGym tests stay green and PROGRESSION_ENGINE.md describes the ported policies (the strategy test matrix is owned by the openGym look plan's Phase 4)
 - [ ] Pain flag on an exercise blocks all progression options except substitute/recovery/no_change
-- [ ] PR + e1RM rows appear from real logged sets; categories correct per modality
+- [ ] PR + e1RM rows appear from real logged sets via the ported `onerm` functions; categories correct per modality
 - [ ] Cycle review on real 14-day data: adherence/set-completion match hand-computed values exactly
 - [ ] Every allowed action carries reasonCode + explanation; blocked actions carry reasons
 - [ ] Deterministic draft produced AND transactionally approved with ENABLE_AI=false — cycle 2 activates without AI (goal 3)

@@ -1,16 +1,29 @@
 # CycleFit
 
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-a3e635?style=flat-square)](LICENSE)
+
 Self-hosted, offline-first workout tracker built around 14-day training cycles.
 Logs sets at a gym with no signal, reviews the cycle deterministically from your
 own data, and uses AI only to choose among moves the engine already approved.
 
 Product authority: [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md).
 Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Design system: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
 
-> **Status:** Phases 1 and 2 are complete. Phase 3 now logs, resumes, finishes,
-> and reads workouts back, including the automated offline cold-start journey;
-> AI first-cycle generation, the UI finish pass, and real-device/TrueNAS
-> dogfooding remain. See
+CycleFit's look and its progression engine are derived from
+[openGym](https://github.com/arvids-unavailable/openGym) (Duarte Santos, AGPL-3.0):
+the design tokens, component styles, icons, controls, sheets and tab bar are
+copied from a pinned openGym commit and ported to TypeScript, and openGym's
+progression policies are translated one for one. Every derived file carries an
+origin header; [`NOTICE.md`](NOTICE.md) records the commit and the third-party
+notices. CycleFit is not a fork: the server, data model, offline sync and AI
+layers are its own.
+
+> **Status:** Phases 1 and 2 are complete. Phase 3 logs, resumes, finishes and
+> reads workouts back, including the automated offline cold-start journey. The
+> frontend is being rebuilt in openGym's design language before dogfooding
+> ([`plans/260903-0934-opengym-look-on-cyclefit/plan.md`](plans/260903-0934-opengym-look-on-cyclefit/plan.md));
+> AI first-cycle generation and real-device/TrueNAS dogfooding remain. See
 > [`plans/260824-1805-cyclefit-whole-app-implementation/plan.md`](plans/260824-1805-cyclefit-whole-app-implementation/plan.md).
 
 ## Stack
@@ -150,6 +163,10 @@ for it (`AI_GATEWAY_API_KEY`). Model env vars name a _role_
 ships in Phase 5.
 
 ## Licensing note
+
+CycleFit is licensed under the GNU AGPL-3.0-or-later ([`LICENSE`](LICENSE))
+because it derives from openGym; see [`NOTICE.md`](NOTICE.md) for the openGym
+commit, the MuscleMap (MIT) body geometry and the exercise-media terms.
 
 The Exercise Knowledge Base comes from a personal-use-licensed Excel workbook.
 The current workbook predates the ignore rule and remains tracked in this
