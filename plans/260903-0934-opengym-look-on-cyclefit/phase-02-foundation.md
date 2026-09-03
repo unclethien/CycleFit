@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Design foundation: tokens, icons, primitives, sheets, tab bar"
-status: pending
+status: completed
 priority: P1
 effort: "3d"
 dependencies: [1]
@@ -39,7 +39,8 @@ default 'dark'` and `accent text not null default 'lime'` (check
     openGym's grammar. `src/features/ui/theme.ts` mirrors the values to
     `localStorage` (`cyclefit.theme`, `cyclefit.accent`) and sets
     `document.documentElement.dataset.theme/accent` plus the `theme-color`
-    meta. `src/app/layout.tsx` inlines a ≤ 300-byte script that reads the
+    meta. `src/app/layout.tsx` inlines a script of a few hundred bytes (pinned at ≤ 350 in
+    `tests/dom/theme.test.tsx`) that reads the
     two keys before paint and sets the attributes (no request data, so the
     static shells stay static).
   - Icons: `src/components/icon.tsx` ported from `Icon.jsx` (all paths,
@@ -99,17 +100,27 @@ the query result wins and re-applies.
 
 ## Related Code Files
 
-- Create: `src/components/icon.tsx`, `src/components/controls.tsx`,
-  `src/features/ui/theme.ts`, `src/features/ui/sheet-store.ts`,
+- Create: `src/components/icon.tsx`, `src/components/controls/` (one file
+  per control plus `index.ts`; `controls.tsx` would have passed 300 lines),
+  `src/features/ui/theme.ts`, `src/features/ui/prepaint-script.ts` (the
+  inline script as an exported string so a test can run it),
+  `src/features/ui/appearance-sync.tsx`, `src/features/ui/sheet-store.ts`,
   `src/features/ui/sheets.tsx`, `src/features/ui/toast.tsx`,
-  migration via `pnpm db:generate`
+  `src/features/settings/appearance-section.tsx`,
+  migration via `pnpm db:generate` (`drizzle/0011_profile-theme-accent.sql`)
 - Create tests: `tests/dom/icon.test.tsx`, `tests/dom/controls.test.tsx`,
-  `tests/dom/sheets.test.tsx`, `tests/dom/theme-prepaint.test.tsx`,
-  `tests/dom/bottom-nav.test.tsx` (extend if it exists),
-  `tests/integration/profile-theme.test.ts`
-- Modify: `src/app/globals.css`, `src/app/layout.tsx`,
-  `src/app/(app)/layout.tsx`, `src/features/navigation/bottom-nav.tsx`,
-  `src/features/workouts/rest-timer.tsx`,
+  `tests/dom/sheets.test.tsx`, `tests/dom/theme.test.tsx` (theme helpers,
+  pre-paint script, `AppearanceSync`), `tests/dom/bottom-nav.test.tsx`
+  (rewritten). The theme/accent round trip and the check-constraint test
+  live in the existing `tests/integration/preferences-route.test.ts` rather
+  than a new `profile-theme.test.ts`: it already owns that route.
+- Modify: `src/app/globals.css`, `src/app/layout.tsx`, `src/app/manifest.ts`
+  (colours to `#000000`), `src/app/(app)/layout.tsx`,
+  `src/features/navigation/bottom-nav.tsx`,
+  `src/features/workouts/rest-timer.tsx`, `work-timer.tsx`, `timer-bar.tsx`
+  (the bar is `#timer`, fixed above the tab bar, and toggles `body.resting`),
+  `tests/dom/setup.ts` (stub `window.scrollTo`),
+  `tests/dom/preferences-screen.test.tsx`,
   `src/features/settings/preferences-screen.tsx` (Appearance section),
   `src/server/db/schema/profile.ts`,
   `src/app/api/settings/preferences/route.ts`,
@@ -149,15 +160,41 @@ and tab bar`.
 
 ## Success Criteria
 
-- [ ] Every existing screen renders in openGym's palette with zero component
-      edits beyond the tab bar and rest timer (visual check + screenshots).
-- [ ] Theme and accent persist on the profile and apply before first paint.
-- [ ] Icon, controls, sheets, toast have DOM tests; the header-guard test
-      sees the origin header on each copied file.
-- [ ] Five-slot bar with icons; centre start/resume works; `nav-stats`
+- [x] Every existing screen renders in openGym's palette with zero component
+      edits beyond the tab bar and rest timer (visual check + screenshots:
+      `reports/screens/after-*.png`, iPhone 13 viewport — onboarding, Today
+      dark, Settings dark, Settings light/sky preview, Today light/sky. No
+      "before" pair: the old palette is in commit `8fe34d2` if one is wanted).
+- [x] Theme and accent persist on the profile and apply before first paint
+      (`tests/dom/theme.test.tsx` runs the inline script against a seeded
+      `localStorage`; `tests/integration/preferences-route.test.ts` round
+      trips both columns and hits the check constraint).
+- [x] Icon, controls, sheets, toast have DOM tests; the header-guard test
+      sees the origin header on each copied file (21 headed files).
+- [x] Five-slot bar with icons; centre start/resume works; `nav-stats`
       reaches history.
-- [ ] `/today` and `/workout` still static; offline cold-start e2e green.
-- [ ] All suites green.
+- [x] `/today` and `/workout` still static (`pnpm verify` output lists both
+      as ○ Static); offline cold-start e2e green.
+- [x] All suites green: `pnpm verify`, `pnpm test:integration` (403),
+      `pnpm test:e2e` (30, after `db:migrate` on the e2e database — the new
+      migration has to be applied there too; `reset-database.ts` already says
+      so).
+
+## Notes from the build
+
+- `NumberField` keeps the committed value inside the draft state rather than a
+  ref: the copied ref-during-render pattern trips `react-hooks/refs`, and the
+  behaviour (a value changed underneath a draft drops the draft) is the same.
+- `TimerBar` is now `section#timer` fixed above the tab bar and toggles
+  `body.resting`; the two timer bodies render as `display: contents` so
+  openGym's `#timer.rest` / `#timer.working` flex rules lay them out directly.
+- The Start button's active-session read shares the logger's query keys and
+  functions (`readSnapshot`, `listAllOps`, `resolveActiveSession`) without a
+  second `SyncEngineProvider`; the user id comes from the cookie through
+  `useSyncExternalStore` so the server render (no cookie) and the client's
+  first answer differ without a hydration mismatch.
+- `Segmented` moves the selection with the arrow keys (DESIGN_SYSTEM.md §3
+  promised it); openGym's has none.
 
 ## Risk Assessment
 

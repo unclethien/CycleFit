@@ -11,3 +11,10 @@ import { afterEach } from "vitest";
 afterEach(() => {
   cleanup();
 });
+
+/**
+ * jsdom has no layout, so `window.scrollTo` only logs "not implemented". The
+ * sheet stack calls it when it hands the page its scroll position back, which
+ * is worth keeping in the component and not worth a warning per test.
+ */
+window.scrollTo = () => undefined;

@@ -1,3 +1,11 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/components/RestTimer.jsx), licensed AGPL-3.0-or-later; see
+ * NOTICE.md. Adapted: the fixed `#timer` bar and its rest/working modes are
+ * openGym's; the mode decision, the tick and the catch-up listeners are
+ * CycleFit's own (PWA.md §3).
+ */
 "use client";
 
 import { useEffect, useState } from "react";
@@ -11,13 +19,13 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * The one sticky bar at the top of the logger, and the one thing that decides
- * what is in it.
+ * The one floating bar of the logger — fixed above the tab bar, where openGym
+ * keeps it — and the one thing that decides what is in it.
  *
  * Rest used to own the sticky container itself, which was fine while rest was
  * the only thing that wanted it. Work and rest are two modes of the same bar —
  * a person is either performing a set or recovering from one — so a second
- * component claiming `sticky top-0` would stack a second box rather than
+ * component claiming the fixed slot would stack a second box rather than
  * replace the first, and the screen would have two clocks arguing about which
  * of them the user should be reading.
  *
@@ -131,16 +139,27 @@ export function TimerBar({
     };
   }, []);
 
+  /**
+   * The bar floats over the page above the tab bar (openGym's `#timer`), so
+   * while it is up the page gets extra bottom padding to scroll clear of it.
+   */
+  useEffect(() => {
+    document.body.classList.toggle("resting", showing);
+    return () => document.body.classList.remove("resting");
+  }, [showing]);
+
   if (!showing) return null;
+
+  const working = work !== null && workState !== null;
 
   return (
     <section
-      // Sticky rather than in the flow: whatever the bar is saying is the one
-      // thing on this screen worth reading without first finding it.
-      className="sticky top-0 z-10 flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
+      id="timer"
+      className={working ? "working" : "rest"}
+      aria-label={working ? "Work timer" : "Rest timer"}
       data-testid="timer-bar"
     >
-      {work !== null && workState !== null ? (
+      {working ? (
         <WorkTimerContent
           state={workState}
           exerciseName={work.exerciseName}

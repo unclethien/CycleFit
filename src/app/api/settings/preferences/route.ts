@@ -15,7 +15,7 @@ import { listEquipment } from "@/server/repositories/taxonomy";
  * The settings screen's read and write.
  *
  * `GET` returns the current preferences alongside the equipment catalog the
- * picker renders from. `PUT` replaces all five in one transaction — the same
+ * picker renders from. `PUT` replaces every field in one transaction — the same
  * idempotent shape as onboarding, and the same equipment writer underneath it,
  * so the two screens cannot disagree about what "the user's equipment" means.
  */

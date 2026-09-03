@@ -19,7 +19,7 @@ import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 /**
  * Settings at the HTTP boundary, against real Postgres.
  *
- * What is worth proving: that one PUT replaces all five values together, that
+ * What is worth proving: that one PUT replaces every value together, that
  * it touches nothing onboarding owns (the onboarded stamp, the goal, the
  * restrictions), that the rest bounds are enforced server-side, and that the
  * equipment writer it shares with onboarding refuses an unknown slug whole.
@@ -55,6 +55,8 @@ function validInput(overrides: Partial<PreferencesInput> = {}): PreferencesInput
     restTimerDefaultSeconds: 90,
     wakeLockEnabled: false,
     equipmentSlugs: ["dumbbell"],
+    theme: "light",
+    accent: "sky",
     ...overrides,
   };
 }
@@ -84,6 +86,8 @@ async function storedProfile() {
       effortScale: userProfiles.effortScale,
       restTimerDefaultSeconds: userProfiles.restTimerDefaultSeconds,
       wakeLockEnabled: userProfiles.wakeLockEnabled,
+      theme: userProfiles.theme,
+      accent: userProfiles.accent,
       onboardedAt: userProfiles.onboardedAt,
       primaryGoal: userProfiles.primaryGoal,
     })
@@ -135,6 +139,8 @@ describe("GET /api/settings/preferences", () => {
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
       equipmentSlugs: [],
+      theme: "dark",
+      accent: "lime",
     });
     expect(body.equipment).toEqual(
       expect.arrayContaining([
@@ -151,7 +157,7 @@ describe("GET /api/settings/preferences", () => {
 });
 
 describe("PUT /api/settings/preferences", () => {
-  it("replaces the four columns and the equipment set together", async () => {
+  it("replaces the columns and the equipment set together", async () => {
     await onboard();
 
     const response = await PUT(put(validInput()));
@@ -163,6 +169,8 @@ describe("PUT /api/settings/preferences", () => {
       effortScale: "rpe",
       restTimerDefaultSeconds: 90,
       wakeLockEnabled: false,
+      theme: "light",
+      accent: "sky",
     });
     // Barbell was unticked: replaced as a set, so the row is gone.
     expect(await storedEquipmentSlugs()).toEqual(["dumbbell"]);
@@ -207,6 +215,35 @@ describe("PUT /api/settings/preferences", () => {
 
     // The two refusals wrote nothing; the accepted one is what stands.
     expect((await storedProfile())?.restTimerDefaultSeconds).toBe(3600);
+  });
+
+  it("refuses an accent the stylesheet has no block for", async () => {
+    await onboard();
+
+    const response = await PUT(put({ ...validInput(), accent: "chartreuse" }));
+
+    expect(response.status).toBe(400);
+    // Refused at the validator, so the check constraint never fired and the
+    // row still carries the registration defaults.
+    expect(await storedProfile()).toMatchObject({
+      theme: "dark",
+      accent: "lime",
+      unitSystem: "imperial",
+    });
+  });
+
+  it("is backed by a check constraint for writers that skip the validator", async () => {
+    // The validator is the first line; the database is the last. A future
+    // writer that bypasses `preferencesSchema` still cannot store a name the
+    // CSS has no block for.
+    // Straight through `pg`, so the message is Postgres's own rather than the
+    // query wrapper's.
+    await expect(
+      pool.query("update user_profiles set accent = $1 where user_id = $2", [
+        "chartreuse",
+        signedInUser.id,
+      ]),
+    ).rejects.toThrow(/user_profiles_accent_check/);
   });
 
   it("refuses the whole submission when an equipment slug is unknown", async () => {

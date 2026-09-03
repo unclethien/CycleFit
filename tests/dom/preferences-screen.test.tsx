@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,6 +37,8 @@ const PAYLOAD = {
     restTimerDefaultSeconds: 120,
     wakeLockEnabled: true,
     equipmentSlugs: ["dumbbell"],
+    theme: "dark",
+    accent: "lime",
   },
   equipment: [
     { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },
@@ -107,6 +109,9 @@ beforeEach(() => {
   sent = [];
   putStatus = 200;
   getStatus = 200;
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.accent;
 });
 
 afterEach(() => {
@@ -167,6 +172,8 @@ describe("preferences screen", () => {
     await user.type(rest, "90");
     await user.click(screen.getByTestId("preferences-wake-lock"));
     await user.click(screen.getByTestId("pick-equipment-barbell"));
+    await user.click(screen.getByTestId("pick-theme-light"));
+    await user.click(screen.getByTestId("pick-accent-sky"));
     await user.click(screen.getByTestId("save-preferences"));
 
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -177,11 +184,42 @@ describe("preferences screen", () => {
       restTimerDefaultSeconds: 90,
       wakeLockEnabled: false,
       equipmentSlugs: ["barbell", "dumbbell"],
+      theme: "light",
+      accent: "sky",
     });
 
     expect(await screen.findByTestId("preferences-saved")).toBeDefined();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: workoutKeys.snapshots() });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: onboardingKeys.all });
+  });
+
+  it("previews an appearance pick at once but only mirrors it once saved", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("pick-theme-light"));
+    await user.click(screen.getByTestId("pick-accent-sky"));
+
+    // The page recolours as you pick…
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.accent).toBe("sky");
+    expect(screen.getByTestId("pick-accent-sky").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    // …but a reload would still show the stored choice.
+    expect(localStorage.getItem("cyclefit.theme")).toBeNull();
+
+    await user.click(screen.getByTestId("save-preferences"));
+    await screen.findByTestId("preferences-saved");
+
+    expect(localStorage.getItem("cyclefit.theme")).toBe("light");
+    expect(localStorage.getItem("cyclefit.accent")).toBe("sky");
+
+    // Leaving the screen keeps what was saved, not what was last previewed.
+    await user.click(screen.getByTestId("pick-accent-red"));
+    expect(document.documentElement.dataset.accent).toBe("red");
+    cleanup();
+    expect(document.documentElement.dataset.accent).toBe("sky");
   });
 
   it("surfaces a rejected save instead of pretending it worked", async () => {

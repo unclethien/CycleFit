@@ -92,9 +92,13 @@ contrast (button text is 17px/600, so the bar is 3:1), not by taste.
 
 Defaults: `data-theme="dark"`, `data-accent="lime"`. Both live on
 `user_profiles.theme` / `.accent`, are mirrored to `localStorage`
-(`cyclefit.theme`, `cyclefit.accent`) and applied by an inline pre-paint script
-in `src/app/layout.tsx` so the static `/today` and `/workout` shells never flash
-(`docs/PWA.md`).
+(`cyclefit.theme`, `cyclefit.accent`) by `src/features/ui/theme.ts` and applied
+by an inline pre-paint script (`src/features/ui/prepaint-script.ts`, inlined in
+`src/app/layout.tsx`) so the static `/today` and `/workout` shells never flash
+(`docs/PWA.md`). After hydration `src/features/ui/appearance-sync.tsx`, mounted
+in the `(app)` layout, re-applies whatever the profile says. The Settings
+"Appearance" section (`src/features/settings/appearance-section.tsx`) previews a
+pick without touching the mirror; only a save writes it.
 
 ### 1.3 Type scale
 
@@ -174,16 +178,21 @@ picker: Strength `figureStrength arm abs legs pullup`; Equipment
 `figureRun bike swim boxing timer`; Recovery `stretch moon heart flame bolt`.
 CycleFit's cycle editor uses the same groups for a day's glyph.
 
-## 3. Primitives (`components/ui.jsx` → `src/components/controls.tsx`)
+## 3. Primitives (`components/ui.jsx` → `src/components/controls/`)
 
 All controls are `(value, onChange)` driven, ≥ 44px hit targets, `:active`
-scale/tint, focus ring on `:focus-visible` only. Split into one file per control
-if the port exceeds ~300 lines.
+scale/tint, focus ring on `:focus-visible` only. One file per control
+(`number-field.tsx`, `text-field.tsx` for the three text fields, `switch.tsx`,
+`segmented.tsx`, `stepper.tsx`, `slider.tsx`, `check.tsx`, `list.tsx` for
+`Section` and `Row`, `select-row.tsx`, `button.tsx`) behind the
+`src/components/controls/index.ts` barrel. Controls that paint smaller than 44px
+(`sw`, `chk`, `swatch`, the search clear button, `seg` cells) extend their hit
+area with a transparent `::before` rather than growing the painted shape.
 
 | openGym export | Props (ported)                                                                                                                  | Notes                                                                                                                       |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `NumberField`  | `value, onChange, decimal=true, nullable=false, className, ...input`                                                            | `type=text inputMode=decimal/numeric`; accepts `,`; keeps a string draft while focused; `nullable` clears to `null` not `0` |
-| `TextField`    | `...input` (forwardRef)                                                                                                         | class `field`                                                                                                               |
+| `TextField`    | `...input` (`ref` is a plain prop in React 19)                                                                                  | class `field`                                                                                                               |
 | `TextArea`     | `...textarea`                                                                                                                   | class `field area`                                                                                                          |
 | `SearchField`  | `value, onChange, onClear, ...input`                                                                                            | leading `magnifier`, clear button `xmark` when non-empty                                                                    |
 | `Switch`       | `checked, onChange, disabled`                                                                                                   | `role=switch aria-checked`, class `sw` + `on`                                                                               |
@@ -192,7 +201,7 @@ if the port exceeds ~300 lines.
 | `Slider`       | `value, min=0, max=100, step=1, onChange, className`                                                                            | pointer-driven, `role=slider`, arrow keys, `data-nodrag` so a sheet does not swipe-dismiss                                  |
 | `Check`        | `checked, onChange, className, size`                                                                                            | `role=checkbox`, class `chk` + `on`                                                                                         |
 | `Section`      | `title, footer, children, className`                                                                                            | `section.sect > h2.sect-t + div.sect-b + p.sect-f`                                                                          |
-| `Row`          | `icon, iconTint, title, subtitle, value, accessory='none' \| 'chevron' \| 'check', onClick, danger, children`                   | renders `button` when `onClick`, else `div`; class `lrow` (+`tap`, +`danger`)                                               |
+| `Row`          | `icon, iconTint, title, subtitle, value, accessory='none' \| 'chevron' \| 'check', onClick, href, danger, children`             | renders `button` when `onClick`, a `next/link` when `href`, else `div`; class `lrow` (+`tap`, +`danger`)                    |
 | `SelectRow`    | `icon, iconTint, title, value, options: {value,label,subtitle?}[], onChange, sheetTitle`                                        | a `Row` with `chevron` that opens a check-list sheet; CycleFit calls the sheet store directly (no `bindUI`)                 |
 | `Button`       | `variant='plain' \| 'primary' \| 'tinted' \| 'danger' \| 'ghost', size?: 'sm' \| 'xs', icon, trailingIcon, children, ...button` | class `btn <variant> <size>`; full width unless `sm`/`xs`                                                                   |
 
@@ -207,8 +216,8 @@ Zustand), `sheets.tsx` and `toast.tsx`, mounted once in `(app)/layout.tsx`.
 
 ```ts
 openSheet(render: (close: () => void) => ReactNode, opts?: { kind?: "sheet" | "center"; locked?: boolean })
-  → { id: string; close(): void; lock(v: boolean): void }
-closeSheet(id: string); closeAll(); toast(msg: string)   // toast hides after 2200 ms
+  → { id: number; close(): void; lock(v: boolean): void }
+closeSheet(id: number); closeAll(); toast(msg: string)   // toast hides after 2200 ms
 ```
 
 Behaviour copied from openGym: the stack renders in `#modal-root.open`; each entry
@@ -241,16 +250,24 @@ Rest and work timers stay in CycleFit's `use-active-session` / `rest-timer`
 | 4      | `chart`             | Stats          | `/history` until Phase 6, then `/stats` | `nav-stats`    |
 | 5      | `list`              | Library        | `/library`                              | `library-link` |
 
-The centre button (`button.start`, `.cir` 52px disc in `--acc`) reads
-`use-active-session`: with an active session it shows `play` "Resume" and the
-`rec` class (orange disc, `ping` ring). Active-tab rule copied: `/history` lights
-Stats, `/settings` lights Today. `history-link` leaves the bar; History is
-reached from Stats. The `(app)` layout reads no request data (`docs/PWA.md`).
+The tabs are `next/link` anchors, so openGym's `#tabbar button` rules are
+copied as `#tabbar > a, #tabbar > button`. The centre button (`a.start`, `.cir`
+52px disc in `--acc`) answers "is a workout under way?" the way the logger
+does — cached snapshot plus queue through `resolveActiveSession`, read with the
+logger's own query keys — without mounting a second `SyncEngineProvider`: with
+an active session it shows `play` "Resume" and the `rec` class (orange disc,
+`ping` ring). Active-tab rule: prefix match, so `/history/…` lights Stats and
+`/workout` marks the centre button current. `history-link` leaves the bar;
+History is reached from Stats. The `(app)` layout reads no request data
+(`docs/PWA.md`).
 
-**Rest timer bar** (`components/RestTimer.jsx` → `src/features/workouts/rest-timer.tsx`):
-`#timer.rest` fixed at `bottom: calc(88px + --sab)`, clock 26px/600 + progress
-`.bar`, second row `−15s`, `+15s`, `Skip` (`btn sm`, Skip pushed right).
-`body.resting` adds bottom padding so the page scrolls clear.
+**Rest timer bar** (`components/RestTimer.jsx` → `src/features/workouts/timer-bar.tsx`
+with `rest-timer.tsx` / `work-timer.tsx` as its two bodies): `section#timer.rest`
+or `.working`, fixed at `bottom: calc(var(--bottom-nav-height) + 12px + --sab)`,
+clock 26px/600 + progress `.bar`; the rest variant's second row is `−15s`,
+`+15s`, `Restart`, `Skip` (`btn sm`, Skip pushed right), the work variant is one
+row with a primary `Stop`. `body.resting` adds bottom padding so the page
+scrolls clear. The clock stays timestamp-based (PWA.md §3).
 
 ## 6. Screen grammar
 
