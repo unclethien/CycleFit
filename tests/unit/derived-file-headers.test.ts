@@ -1,0 +1,67 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * Every file that carries code copied or translated from openGym must say so
+ * in its first comment: the openGym path, the pinned commit and the licence.
+ *
+ * CycleFit is AGPL-3.0 because of that derivation (NOTICE.md). The licence
+ * asks that copied work stays attributable, and the per-file header is how a
+ * reader — or a future licence audit — tells a copied control from one CycleFit
+ * wrote. A header that names the derivation but not where it came from is the
+ * failure mode this guards against: it looks compliant and points nowhere.
+ */
+
+const ROOT = "src";
+const EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
+const MARKER = "Derived from openGym";
+const COMMIT = /arvids-unavailable\/openGym@[0-9a-f]{40}\b/;
+const SOURCE_PATH = /\b(frontend\/src\/[\w./-]+|LICENSE|NOTICE\.md)\b/;
+const LICENCE = /AGPL-3\.0/;
+
+function sourceFiles(): string[] {
+  return readdirSync(ROOT, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => EXTENSIONS.has(path.slice(path.lastIndexOf("."))));
+}
+
+/** The first block comment in the file, or null when the file has none. */
+function firstComment(source: string): string | null {
+  return /\/\*[\s\S]*?\*\//.exec(source)?.[0] ?? null;
+}
+
+describe("derived file headers", () => {
+  const derived = sourceFiles()
+    .map((path) => ({ path, header: firstComment(readFileSync(path, "utf8")) }))
+    .filter(({ header }) => header?.includes(MARKER));
+
+  it("names the openGym path, the pinned commit and the licence in every header", () => {
+    const incomplete = derived
+      .filter(
+        ({ header }) =>
+          !COMMIT.test(header!) || !SOURCE_PATH.test(header!) || !LICENCE.test(header!),
+      )
+      .map(({ path }) => path);
+
+    expect(incomplete).toEqual([]);
+  });
+
+  it("carries the marker on every header that names an openGym source path or its licence", () => {
+    // A header that points at `frontend/src/…` or cites the AGPL next to
+    // openGym is a derivation header; prose that merely mentions openGym is not.
+    const unmarked = sourceFiles()
+      .map((path) => ({ path, header: firstComment(readFileSync(path, "utf8")) }))
+      .filter(
+        ({ header }) =>
+          header !== null &&
+          /openGym/.test(header) &&
+          (SOURCE_PATH.test(header) || LICENCE.test(header)) &&
+          !header.includes(MARKER),
+      )
+      .map(({ path }) => path);
+
+    expect(unmarked).toEqual([]);
+  });
+});

@@ -1,0 +1,285 @@
+# CycleFit design system
+
+CycleFit's look is openGym's, copied under the AGPL (PRODUCT_SPEC §4, `NOTICE.md`).
+This document is the inventory: what is copied from where, how openGym's tokens
+map onto CycleFit's Tailwind theme, which primitives exist and what they accept,
+and the screen grammar every rebuilt screen follows. It is a living document;
+later phases add the classes and controls they discover.
+
+**Source pin:** `arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670`
+(pushed 2026-08-03). Read files through the GitHub API at that commit; nothing
+from openGym is vendored outside `src/`. openGym paths below are relative to
+`frontend/src/`.
+
+**Header convention.** Every file with copied or translated openGym code starts
+with this comment, and `tests/unit/derived-file-headers.test.ts` checks it:
+
+```ts
+/**
+ * Derived from openGym (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670)
+ * frontend/src/components/Icon.jsx — GNU AGPL-3.0-or-later.
+ * Copyright (C) 2026 Duarte Santos; modifications Copyright (C) 2026 CycleFit.
+ */
+```
+
+## 1. Two-layer CSS
+
+openGym's custom properties are copied verbatim into `src/app/globals.css`, then
+Tailwind's `@theme` tokens are re-pointed at them so every existing utility class
+recolours at once. openGym's component classes are copied as a plain
+`@layer components` block and used by the ported primitives; Tailwind utilities
+stay for layout only.
+
+Two consequences:
+
+- `@theme` values that are `var()` references cannot take opacity modifiers
+  (`bg-accent/20` breaks). Use `--acc-soft` (16 % accent) and `--acc-line` (38 %)
+  instead.
+- `color-scheme` follows `data-theme` on `<html>`, not a fixed `dark`.
+
+### 1.1 Tokens (`index.css` lines 20-113)
+
+| openGym token | Dark                    | Light                | CycleFit `@theme` alias  |
+| ------------- | ----------------------- | -------------------- | ------------------------ |
+| `--bg`        | `#000000`               | `#f2f2f7`            | `--color-surface`        |
+| `--bg-el`     | `#0e0e10`               | `#f7f7fa`            | —                        |
+| `--surface`   | `#1c1c1e`               | `#ffffff`            | `--color-surface-raised` |
+| `--surface-2` | `#2c2c2e`               | `#ececef`            | —                        |
+| `--surface-3` | `#3a3a3c`               | `#e3e3e8`            | —                        |
+| `--label`     | `#ffffff`               | `#000000`            | `--color-ink`            |
+| `--label-2`   | `rgba(235,235,245,.6)`  | `rgba(60,60,67,.6)`  | `--color-ink-muted`      |
+| `--label-3`   | `rgba(235,235,245,.32)` | `rgba(60,60,67,.3)`  | —                        |
+| `--label-4`   | `rgba(235,235,245,.18)` | `rgba(60,60,67,.16)` | —                        |
+| `--sep`       | `rgba(84,84,88,.6)`     | `rgba(60,60,67,.29)` | `--color-border-subtle`  |
+| `--sep-op`    | `rgba(84,84,88,.34)`    | `rgba(60,60,67,.2)`  | —                        |
+| `--hair`      | `.5px`                  | same                 | —                        |
+| `--acc`       | per accent              | per accent           | `--color-accent`         |
+| `--acc-2`     | per accent (pressed)    | per accent           | —                        |
+| `--on-acc`    | per accent              | per accent           | `--color-accent-ink`     |
+| `--acc-soft`  | 16 % of `--acc`         | same                 | —                        |
+| `--acc-line`  | 38 % of `--acc`         | same                 | —                        |
+| `--red`       | `#ff453a`               | `#ff3b30`            | `--color-danger`         |
+
+System palette (iOS values, dark / light): `--blue #0a84ff/#007aff`,
+`--green #30d158/#34c759`, `--orange #ff9f0a/#ff9500`, `--yellow #ffd60a/#ffcc00`,
+`--teal #40c8e0/#30b0c7`, `--indigo #5e5ce6/#5856d6`, `--pink #ff375f/#ff2d55`,
+`--purple #bf5af2/#af52de`, `--mint #63e6e2/#00c7be`, `--brown #ac8e68/#a2845e`,
+`--grey #8e8e93`. The five `--color-scale-*` tokens CycleFit already has stay as
+they are.
+
+Geometry: `--r-sm 8px`, `--r 12px`, `--r-lg 16px`, `--r-xl 22px`,
+`--r-card 14px`, `--pad 16px`, `--icon-stroke 1.7`. Motion:
+`--ease cubic-bezier(.32,.72,0,1)`, `--fast 140ms`, `--med 220ms`. Safe areas:
+`--sab`, `--sat` from `env(safe-area-inset-*)`. Reduced motion: openGym's rule
+(`@media (prefers-reduced-motion: reduce) { * { animation: none; transition: none } }`)
+is copied.
+
+### 1.2 Accents
+
+Switched by `<html data-accent="…">`. `--on-acc` is picked per accent by measured
+contrast (button text is 17px/600, so the bar is 3:1), not by taste.
+
+| Accent   | `--acc`    | `--acc-2` | `--on-acc` dark | `--on-acc` light |
+| -------- | ---------- | --------- | --------------- | ---------------- |
+| `lime`   | `--green`  | `#248a3d` | `#000`          | `#000`           |
+| `sky`    | `--blue`   | `#0060df` | `#fff`          | `#fff`           |
+| `orange` | `--orange` | `#c76b00` | `#000`          | `#000`           |
+| `violet` | `--purple` | `#8944ab` | `#fff`          | `#fff`           |
+| `pink`   | `--pink`   | `#d70036` | `#fff`          | `#fff`           |
+| `red`    | `--red`    | `#d70015` | `#fff`          | `#fff`           |
+| `teal`   | `--teal`   | `#0071a4` | `#000`          | `#000`           |
+| `gold`   | `--yellow` | `#b25000` | `#000`          | `#000`           |
+
+Defaults: `data-theme="dark"`, `data-accent="lime"`. Both live on
+`user_profiles.theme` / `.accent`, are mirrored to `localStorage`
+(`cyclefit.theme`, `cyclefit.accent`) and applied by an inline pre-paint script
+in `src/app/layout.tsx` so the static `/today` and `/workout` shells never flash
+(`docs/PWA.md`).
+
+### 1.3 Type scale
+
+Body is 17px/1.29, system font stack, `-.01em` tracking, tabular numerals.
+Weight carries meaning: 600 for a title, 400 for content.
+
+| Class        | Size / line / weight | Use                              |
+| ------------ | -------------------- | -------------------------------- |
+| `.t-large`   | 34 / 1.06 / 700      | screen title (`.hdr h1`)         |
+| `.t-title`   | 28 / 1.12 / 700      |                                  |
+| `.t-title2`  | 22 / 1.18 / 700      | card heading, welcome            |
+| `.t-head`    | 17 / 1.29 / 600      | row title emphasised             |
+| `.t-body`    | 17 / 1.29 / 400      | default                          |
+| `.t-callout` | 16 / 1.31 / 400      |                                  |
+| `.t-sub`     | 15 / 1.33 / 400      | `.hdr .sub`, empty states        |
+| `.t-foot`    | 13 / 1.38 / 400      | section titles/footers, `.small` |
+| `.t-cap`     | 12 / 1.33 / 400      | superset labels, stepper units   |
+
+Modifiers: `.muted` (`--label-2`), `.dim` (`--label-3`), `.small` (13px),
+`.accent`, `.capitalize`, `.nocap`.
+
+### 1.4 Component classes copied into `@layer components`
+
+Copied by section of `index.css`, with the header comment on the block. Phase 2
+copies the sections the primitives need; Phases 3-6 add the rest.
+
+| Section (line)         | Classes                                                                                                                              | Phase |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----- |
+| reset (108)            | `*`, `html`, `body`, `button`, `input`, reduced-motion                                                                               | 2     |
+| type scale (141)       | `.t-*`, `.muted`, `.dim`, `.small`, `.accent`, `.capitalize`, `.nocap`                                                               | 2     |
+| layout (163)           | `#app` (→ `.app-shell > main`), `body.resting`, `.vfade`, `.hdr`, `.iconbtn`, `h4.sec`, `.divider`, `.grid2`, `.row`, `.row.between` | 2     |
+| card (201)             | `.card`, `.card .big`, `.card h2`                                                                                                    | 2     |
+| inset group list (208) | `.sect`, `.sect-t`, `.sect-b`, `.sect-f`, `.lrow`, `.lrow-i/-m/-t/-s/-v/-c/-k`, `.lrow.tap`, `.lrow.danger`, `.helpbtn`              | 2     |
+| buttons (254)          | `.btn`, `.primary`, `.tinted`, `.danger`, `.ghost`, `.plain`, `.sm`, `.xs`, `:disabled`                                              | 2     |
+| tab bar (274)          | `#tabbar`, `button.on`, `button.start`, `.cir`, `.rec` + `ping`                                                                      | 2     |
+| week strip (320)       | `.week`, `.wday`                                                                                                                     | 3     |
+| list (339)             | `.list`, `.item`, `.tt`, `.ss`, `.grow`, `.chev`, `.ico`                                                                             | 3     |
+| chips (363)            | `.chips`, `.chip`, `.tag`, `.mchips`, `.mchip`                                                                                       | 3     |
+| controls (379-530)     | `.field`, `.area`, `.exnote`, `.searchf`, `.sw`, `.seg`, `.seg-sel`, `.seg-inline`, `.seg-range`, `.timef`, `.stp*`, `.sld*`, `.chk` | 2     |
+| workout (530)          | `.wprog`, `.exmedia`, `.sethead`, `.setrow`, `.eff3`, `.done`, `.progline`, `.setgo`, `.cfgrow`                                      | 3     |
+| rest timer (608)       | `#timer`, `.rest`, `.working`, `.head`, `.acts`, `.skip`, `.bar`                                                                     | 2     |
+| modal (642)            | `#modal-root`, `.mback`, `.sheet`, `.grab`, `.sheet h3`, `.center`                                                                   | 2     |
+| effort table (671)     | `.efftbl`                                                                                                                            | 3     |
+| glyph picker (697)     | `.glyph-grid`, `.glyph-cell`                                                                                                         | 3     |
+| weight readout (707)   | `.bw-read`, `.bw-pm`, `.bwin`, `.bwstep`                                                                                             | 3     |
+| charts (727-817)       | `.chart`, `.hm-*`, `.bodymap`, `.bm-*`, `.tiles`, `.tile`, `.stat-v`, `.pr`                                                          | 6     |
+| toast (817)            | `#toast`, `.show`                                                                                                                    | 2     |
+| misc (830)             | `.empty`, `.steps-list`                                                                                                              | 2     |
+| calendar (839)         | `.cal-*`                                                                                                                             | 3     |
+| swatches (857)         | `.swatches`, `.swatch`, `.swatch.on`                                                                                                 | 2     |
+| supersets (863)        | `.ss-label`, `.item.in-ss`, `.ss-card`, `.ss-hd`, `.ss-ex`, `.ss-amp`                                                                | 3     |
+| home today row (881)   | `.today-row`, `.lbl2`, `.ttl`                                                                                                        | 3     |
+| desktop (894)          | `@media (min-width: 1000px)` widening                                                                                                | 5     |
+
+`#app` is openGym's page container (`max-width: 560px`, `padding: calc(--sat +
+8px) --pad calc(128px + --sab)`); CycleFit applies the same rules to the `(app)`
+layout's `main`.
+
+## 2. Icons
+
+`components/Icon.jsx` → `src/components/icon.tsx`. Stroke icons drawn in a 24-box
+at `1em`, `stroke-width: var(--icon-stroke)`, class `icn`; `ICON_NAMES` becomes a
+string-literal union `IconName`. 77 names:
+
+`house calendar chart magnifier gear dumbbell barbell figureRun figureStrength
+scale flame timer clock trophy medal target star starFill crown bolt shield
+heart rocket sparkles lightbulb arm abs legs pullup kettlebell plate machine
+bike swim boxing stretch plus minus check checkCircle xmark pencil trash link
+play pause reset bell bellSlash chevronRight chevronLeft chevronDown chevronUp
+arrowUp arrowDown expand minimize person personCircle clipboard list folder
+globe moon sun key lock download upload wrench flag chartLine dot history
+signOut shuffle info`
+
+Routine glyphs (`lib/glyphs.js`, default `figureStrength`) are grouped for the
+picker: Strength `figureStrength arm abs legs pullup`; Equipment
+`dumbbell barbell kettlebell plate machine`; Cardio
+`figureRun bike swim boxing timer`; Recovery `stretch moon heart flame bolt`.
+CycleFit's cycle editor uses the same groups for a day's glyph.
+
+## 3. Primitives (`components/ui.jsx` → `src/components/controls.tsx`)
+
+All controls are `(value, onChange)` driven, ≥ 44px hit targets, `:active`
+scale/tint, focus ring on `:focus-visible` only. Split into one file per control
+if the port exceeds ~300 lines.
+
+| openGym export | Props (ported)                                                                                                                  | Notes                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `NumberField`  | `value, onChange, decimal=true, nullable=false, className, ...input`                                                            | `type=text inputMode=decimal/numeric`; accepts `,`; keeps a string draft while focused; `nullable` clears to `null` not `0` |
+| `TextField`    | `...input` (forwardRef)                                                                                                         | class `field`                                                                                                               |
+| `TextArea`     | `...textarea`                                                                                                                   | class `field area`                                                                                                          |
+| `SearchField`  | `value, onChange, onClear, ...input`                                                                                            | leading `magnifier`, clear button `xmark` when non-empty                                                                    |
+| `Switch`       | `checked, onChange, disabled`                                                                                                   | `role=switch aria-checked`, class `sw` + `on`                                                                               |
+| `Segmented`    | `options: {value,label,icon?}[], value, onChange, className`                                                                    | sliding `.seg-sel` via `--n`/`--i`; `aria-pressed`; CycleFit adds arrow-key movement                                        |
+| `Stepper`      | `value, step=1, onChange, decimal=true, className, label, unit`                                                                 | `minus`/`plus` buttons round to 2 dp, floor 0; wraps a `NumberField`                                                        |
+| `Slider`       | `value, min=0, max=100, step=1, onChange, className`                                                                            | pointer-driven, `role=slider`, arrow keys, `data-nodrag` so a sheet does not swipe-dismiss                                  |
+| `Check`        | `checked, onChange, className, size`                                                                                            | `role=checkbox`, class `chk` + `on`                                                                                         |
+| `Section`      | `title, footer, children, className`                                                                                            | `section.sect > h2.sect-t + div.sect-b + p.sect-f`                                                                          |
+| `Row`          | `icon, iconTint, title, subtitle, value, accessory='none' \| 'chevron' \| 'check', onClick, danger, children`                   | renders `button` when `onClick`, else `div`; class `lrow` (+`tap`, +`danger`)                                               |
+| `SelectRow`    | `icon, iconTint, title, value, options: {value,label,subtitle?}[], onChange, sheetTitle`                                        | a `Row` with `chevron` that opens a check-list sheet; CycleFit calls the sheet store directly (no `bindUI`)                 |
+| `Button`       | `variant='plain' \| 'primary' \| 'tinted' \| 'danger' \| 'ghost', size?: 'sm' \| 'xs', icon, trailingIcon, children, ...button` | class `btn <variant> <size>`; full width unless `sm`/`xs`                                                                   |
+
+Where a ported control replaces a `src/features/forms/fields.tsx` option control it
+keeps emitting the `pick-<field>-<value>` test id. `fields.tsx` and
+`five-point-scale.tsx` remain until Phase 5 removes them.
+
+## 4. Sheets and toast (`store/useUI.js`, `components/Modals.jsx`, `Toast.jsx`)
+
+Ported to `src/features/ui/sheet-store.ts` (a `useSyncExternalStore` store, no
+Zustand), `sheets.tsx` and `toast.tsx`, mounted once in `(app)/layout.tsx`.
+
+```ts
+openSheet(render: (close: () => void) => ReactNode, opts?: { kind?: "sheet" | "center"; locked?: boolean })
+  → { id: string; close(): void; lock(v: boolean): void }
+closeSheet(id: string); closeAll(); toast(msg: string)   // toast hides after 2200 ms
+```
+
+Behaviour copied from openGym: the stack renders in `#modal-root.open`; each entry
+is a `.mback` backdrop plus `.sheet` (slides up, grab handle, `max-height: 90vh`,
+swipe-down past 90px dismisses unless `locked`) or `.center` (modal card,
+`min(84vw, 300px)`); a backdrop tap closes an unlocked sheet; body scroll is
+locked while any sheet is open (`position: fixed` with the scroll offset restored
+on close). Touches that start on `[data-nodrag]` belong to the control.
+
+Written by CycleFit (openGym has none): the top sheet is `role="dialog"
+aria-modal="true"`, focus moves into it on open and returns on close, Tab is
+trapped inside it, Escape closes an unlocked sheet.
+
+Rule (validation V3): input flows are sheets (exercise picker, substitute picker,
+finish workout, check-in, bodyweight, exercise config, confirmations); detail
+pages (`/history/[sessionId]`, `/library/[id]`) stay routes.
+
+Rest and work timers stay in CycleFit's `use-active-session` / `rest-timer`
+(timestamp-based); openGym's `startRest`/`startWork` are not copied.
+
+## 5. Tab bar (`components/TabBar.jsx` → `src/features/navigation/bottom-nav.tsx`)
+
+`nav#tabbar`, fixed, blurred `--bg-el` at 72 %, hairline top, five slots:
+
+| Slot   | Icon                | Label          | Route                                   | Test id        |
+| ------ | ------------------- | -------------- | --------------------------------------- | -------------- |
+| 1      | `house`             | Today          | `/today`                                | `nav-today`    |
+| 2      | `calendar`          | Plan           | `/plan`                                 | `nav-plan`     |
+| centre | `dumbbell` / `play` | Start / Resume | `/workout`                              | `nav-start`    |
+| 4      | `chart`             | Stats          | `/history` until Phase 6, then `/stats` | `nav-stats`    |
+| 5      | `list`              | Library        | `/library`                              | `library-link` |
+
+The centre button (`button.start`, `.cir` 52px disc in `--acc`) reads
+`use-active-session`: with an active session it shows `play` "Resume" and the
+`rec` class (orange disc, `ping` ring). Active-tab rule copied: `/history` lights
+Stats, `/settings` lights Today. `history-link` leaves the bar; History is
+reached from Stats. The `(app)` layout reads no request data (`docs/PWA.md`).
+
+**Rest timer bar** (`components/RestTimer.jsx` → `src/features/workouts/rest-timer.tsx`):
+`#timer.rest` fixed at `bottom: calc(88px + --sab)`, clock 26px/600 + progress
+`.bar`, second row `−15s`, `+15s`, `Skip` (`btn sm`, Skip pushed right).
+`body.resting` adds bottom padding so the page scrolls clear.
+
+## 6. Screen grammar
+
+Every screen: `.hdr` large title (+ `.sub`, optional `.iconbtn` at the right), then
+cards and inset-grouped lists, 12px apart, inside the 560px container. Buttons are
+full width; `primary` is the one thing to do next. Empty states use `.empty` with
+a 34px icon. CycleFit-only screens use the same grammar without pixel parity.
+
+| Screen           | openGym view                  | Structure                                                                                                                                                                                                                                                        |
+| ---------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Today            | `Home.jsx`                    | `.hdr` greeting + date + gear; card with week strip (`.week`/`.wday`) and `.today-row` (Today · routine or "in progress"); body-weight card (`.big`, delta, `LineChart`, Log button); tappable calendar card. CycleFit adds the check-in and sync badge as rows. |
+| Plan             | `Plan.jsx`, `RoutineEdit.jsx` | `.hdr` + `.list` of `.item` (glyph `.ico`, `.tt`, `.ss`, `.chev`); editor: exercise list, `SelectRow` Progression, superset link, BodyMap preview. CycleFit: 14-day cycle editor, AI draft banner.                                                               |
+| Workout (idle)   | `Workout.jsx` start           | `.hdr` "Start workout"; card `h2.accent` "Today's plan", `.big` routine name, `primary play` Start; other routines list; Freestyle button.                                                                                                                       |
+| Workout (active) | `Workout.jsx` active          | `.hdr` with routine name centred; `.wprog`; exercise card: title row, chips, `.sethead` + `.setrow` (n, weight `stp.w`, reps `stp.r`, effort `stp.eff`, `Check`), Remove/Add set; `.progline` under targets; prev/next; Add exercise; Finish.                    |
+| Stats            | `Stats.jsx`, `History.jsx`    | `Segmented` range; `.tiles` of `.tile`/`.stat-v`; `Heatmap`; `BodyMap` front/back + untrained `.mchips`; per-exercise `LineChart` (e1RM); history list.                                                                                                          |
+| Library          | `Library.jsx`                 | `SearchField`, `.chips` filters, `.list` of `.item` with `.thumb`; detail is a route.                                                                                                                                                                            |
+| Settings         | `Settings.jsx`                | `Section` × 9 with `Row`/`SelectRow`/`Switch`/`Segmented` inline; Appearance = Theme `seg-inline` + `.swatches`. CycleFit sections: Account, Appearance, Training, Timers, Data, About.                                                                          |
+| Login            | `Login.jsx`                   | centred `.card` with title, `.muted small` copy, `primary` passkey button, secondary actions.                                                                                                                                                                    |
+
+## 7. What is copied vs rebuilt
+
+| Phase | Copied (with header)                                                                                                                                      | Rebuilt against CycleFit                                                                 |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 2     | tokens, component CSS sections listed above, `Icon.jsx`, `ui.jsx`, `useUI.js` sheet/toast slice, `Modals.jsx`, `Toast.jsx`, `TabBar.jsx`, `RestTimer.jsx` | theme/accent persistence, pre-paint script, sheet accessibility, tab bar routing         |
+| 3     | workout/list/chip/calendar/superset CSS; `Home`, `Plan`, `Workout` structure and copy                                                                     | Today, Workout, Plan screens on CycleFit queries; check-in, cycle editor, snapshot logic |
+| 4     | `lib/progression.js`, session half of `lib/history.js`, `lib/onerm.js`, `lib/effort.js` and their tests                                                   | `set_logs` adapter, strategy map, snapshot `prescription` field, workout prefill         |
+| 5     | `Library`, `Settings`, `Login` structure; desktop media query                                                                                             | preferences, passkeys, nine onboarding groups                                            |
+| 6     | `Heatmap.jsx`, `BodyMap.jsx`, `LineChart.jsx`, `lib/body-paths.js` (MIT via MuscleMap), chart CSS                                                         | Stats aggregates over `set_logs`, history routes                                         |
+| 7     | `Media.jsx`, `.exmedia` CSS, the fetch posture of `fetch-media.sh`                                                                                        | media matcher, storage under `MEDIA_STORAGE_PATH`, attribution                           |
+
+Not copied: openGym's server, Zustand, React Router, Vite, Capacitor, service
+worker, i18n, importers, admin dashboard, push, plan sharing, exercise dataset.

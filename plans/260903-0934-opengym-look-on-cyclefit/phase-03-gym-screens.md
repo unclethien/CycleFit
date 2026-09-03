@@ -1,0 +1,158 @@
+---
+phase: 3
+title: "Gym screens: Today, Workout, Plan"
+status: pending
+priority: P1
+effort: "5d"
+dependencies: [2]
+---
+
+# Phase 3: Gym screens: Today, Workout, Plan
+
+## Overview
+
+Rebuild the three screens a user touches every training day in openGym's
+grammar: Today as openGym's Home, the guided Workout flow with sheets and
+timers, and the Plan screens (cycle list, cycle editor, day cards) as
+openGym's Plan and RoutineEdit. Same data, same queries, same offline
+behaviour, new markup and interaction patterns. This phase ends the
+"gym screens" leg of the sequence; the 4b UI phase then renders its banner
+and draft review with the primitives established here.
+
+## Requirements
+
+- Functional:
+  - **Today (`today-screen.tsx`)** as openGym `Home.jsx`: greeting + date
+    header, hero card for today's session (day label, exercise summary,
+    est. duration, `Start`/`Resume` button, `start-workout` test id kept),
+    check-in as a compact Row list (`checkin-form.tsx` moves into a sheet
+    opened from a Row: energy, soreness, sleep quality scales and
+    bodyweight, as today), "This cycle"
+    strip (day 3/14, sessions done, streak), rest-day and no-cycle cards
+    (`new-cycle-link` kept on the empty state), sync badge as a small
+    status pill. Still a `force-static` shell hydrating from the offline
+    snapshot; no server components introduced.
+  - **Workout (`workout-screen.tsx` and children)** as openGym `Workout.jsx`
+    and its sheets: sticky header (day label, elapsed clock, `Finish`), one
+    `ExerciseCard` per planned exercise with `.set-grid` rows, tap a set →
+    `LogSetSheet` (NumberField weight/reps/seconds/distance by modality,
+    effort segmented RIR or RPE per profile, warm-up toggle, `Done`);
+    supersets/circuits rendered as a grouped card with the connector strip;
+    bodyweight prompt as a `center` sheet on the first bodyweight set when
+    `bodyweight_entries` has no row for today (the check-in writes that
+    table; the sheet reuses its mutation); rest timer auto-starts after a logged
+    <!-- Updated: Validation Session 1 - bodyweight source verified -->
+    set (existing behaviour) in the Phase 2 bar; work timer for timed sets
+    (`work-timer.tsx`) becomes openGym's `WorkTimer` centre sheet;
+    substitute picker (`substitute-picker.tsx`) becomes a search sheet;
+    failed operations list becomes a toast + Row detail; Finish → `center`
+    summary sheet (volume, sets, PRs, note) with `finish-workout` test id
+    kept; PR toast using the existing session summary data. All writes stay
+    on `set-operations.ts` / `session-operations.ts` / Dexie queue; the
+    snapshot is never written by the UI.
+  - **Plan (`cycle-list.tsx`, `cycle-editor.tsx`, `day-card.tsx`,
+    `exercise-picker.tsx`)** as openGym `Plan.jsx` and `RoutineEdit.jsx`:
+    cycle list as cards with status pill and `Active`/`Draft`/`Done`
+    sections; editor as a 14-slot day list (two-week grid, openGym's
+    `.day-row` look) where each day card expands to its exercises; exercise
+    row shows sets×reps/time and strategy chip; add exercise → search sheet
+    (`exercise-picker.tsx` moves into a sheet with the same result test
+    ids); per-exercise settings → sheet with Stepper/Segmented for sets,
+    reps, rest, strategy, effort target; superset/circuit grouping via
+    the existing group operations rendered as openGym's group bracket;
+    activate/duplicate/delete in a `SelectRow` action sheet. Test ids for
+    the planning e2e journey preserved (`grep -n getByTestId
+e2e/planning.spec.ts`), any renamed id changed in the spec in the same
+    commit.
+  - Screenshots of all three screens in both themes into
+    `plans/260903-0934-opengym-look-on-cyclefit/reports/screens-phase-03/`.
+- Non-functional: `/today` and `/workout` still static and precached;
+  `offline-workout.spec.ts` green; all tap targets ≥ 44 px; every existing
+  DOM test updated rather than deleted; no new client state library.
+
+## Architecture
+
+```
+today-screen.tsx      Home grammar; checkin → sheet; hero → /workout
+workout-screen.tsx    header + ExerciseCard list + FinishSheet
+  exercise-card.tsx   .set-grid, opens LogSetSheet per set
+  log-set-sheet.tsx   NEW: modality field set + effort + warm-up
+  bodyweight-sheet.tsx NEW: center prompt, writes via the check-in bodyweight mutation
+  work-timer.tsx      center sheet
+  substitute-picker.tsx  search sheet
+  finish-workout.tsx  center summary sheet
+cycles/cycle-list.tsx, cycle-editor.tsx, day-card.tsx
+  exercise-picker.tsx    search sheet
+  exercise-settings-sheet.tsx NEW
+```
+
+Sheets are opened through the Phase 2 store; each sheet receives the
+mutation callbacks it needs as props so the offline queue path is unchanged.
+No component reads the snapshot except through `use-workout-snapshot.ts`.
+
+## Related Code Files
+
+- Create: `src/features/workouts/log-set-sheet.tsx`,
+  `src/features/workouts/bodyweight-sheet.tsx`,
+  `src/features/cycles/exercise-settings-sheet.tsx`
+- Create tests: `tests/dom/log-set-sheet.test.tsx`,
+  `tests/dom/bodyweight-sheet.test.tsx`,
+  `tests/dom/exercise-settings-sheet.test.tsx`
+- Modify: `src/features/today/*.tsx`, `src/features/workouts/*.tsx`
+  (screen, exercise-card, set-row, work-timer, substitute-picker,
+  finish-workout, failed-operations, timer-bar), `src/features/cycles/*.tsx`,
+  `src/app/(app)/today/page.tsx`, `src/app/(app)/workout/page.tsx`,
+  `src/app/(app)/plan/**/page.tsx`, existing DOM tests for these screens,
+  `e2e/workouts.spec.ts`, `e2e/planning.spec.ts`,
+  `e2e/offline-workout.spec.ts` (only if ids changed),
+  `docs/DESIGN_SYSTEM.md` (screen grammar), `docs/PWA.md` if shell markup
+  moves
+- Delete: `src/features/workouts/set-row.tsx` only if fully absorbed by the
+  grid (otherwise keep)
+
+## Implementation Steps
+
+1. Today: rebuild markup with Section/Row/card classes; move check-in into a
+   sheet; DOM tests for hero states (session today / rest day / no cycle /
+   resume); run `offline-workout.spec.ts`.
+2. Workout: `LogSetSheet` with per-modality fields and effort scale;
+   `ExerciseCard` grid; PR toast; bodyweight prompt; finish sheet. DOM
+   tests: set logging round-trip through the mocked operations, warm-up
+   flag, superset grouping, bodyweight prompt appears once, finish sheet
+   totals. Run `workouts.spec.ts` and `offline-workout.spec.ts`.
+3. Plan: cycle list cards; editor day list; exercise settings sheet;
+   exercise picker sheet; action sheet. DOM tests updated
+   (`tests/dom/cycle-editor.test.tsx` and siblings); run
+   `planning.spec.ts`.
+4. Both-theme screenshots via Playwright into `reports/screens-phase-03/`;
+   side-by-side note against openGym's demo in the report.
+5. `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e`. Commit per
+   screen: `feat(today): rebuild the today screen in the openGym home
+grammar`, `feat(workout): guide set logging through sheets and timers`,
+   `feat(plan): rebuild the cycle list and editor as day cards`.
+
+## Success Criteria
+
+- [ ] Today, Workout and Plan visually match openGym's Home, Workout and
+      Plan/RoutineEdit at 390 px in both themes (screenshots in reports).
+- [ ] Set logging, supersets, timed and bodyweight sets, substitution,
+      finish and PR toast all work offline (e2e green).
+- [ ] Planning journey e2e green with the editor as day cards.
+- [ ] `/today`, `/workout` still `force-static`; PWA spec green.
+- [ ] No component writes the offline snapshot; queue path untouched (diff
+      of `set-operations.ts`/`session-operations.ts` limited to signatures if
+      any).
+
+## Risk Assessment
+
+- **Sheets inside a static shell.** Assumption: the sheet renderer mounts in
+  `(app)/layout.tsx` without making the route dynamic. Signal: `/workout`
+  disappears from the static list. Response: move the renderer into the
+  client component tree of each page.
+- **Effort scale semantics.** RIR vs RPE per profile already exists; the
+  sheet must not invert them. Signal: DOM test with both profiles.
+- **Editor test ids drift.** Response: change spec and component in the same
+  commit; `planning.spec.ts` run after step 3, not at the end.
+- **Time.** Five days is the largest phase. If Workout runs long, ship Today
+  - Workout first and let Plan cards land as a follow-up commit before the
+    4b UI phase starts (Plan is where 4b renders its review).
