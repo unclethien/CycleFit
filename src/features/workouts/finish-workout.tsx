@@ -3,13 +3,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useController, useForm } from "react-hook-form";
 
 import { FieldError } from "@/features/forms/fields";
-import { FivePointScaleField } from "@/features/forms/five-point-scale";
+import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
-import { nullableNumber } from "@/lib/forms/numbers";
 import {
   finishFormSchema,
   MAX_SESSION_NOTE_LENGTH,
@@ -59,6 +58,8 @@ export function FinishWorkout({ session }: { session: SnapshotActiveSessionPaylo
     resolver: zodResolver(finishFormSchema),
     defaultValues: { energy: null, soreness: null, notes: "" },
   });
+  const energy = useController({ control: form.control, name: "energy" });
+  const soreness = useController({ control: form.control, name: "soreness" });
 
   /**
    * What is actually recorded, counted over the projection the screen is already
@@ -166,14 +167,22 @@ export function FinishWorkout({ session }: { session: SnapshotActiveSessionPaylo
           whatever was recorded at the start of the workout alone.
         */}
         <FivePointScaleField
-          label="Energy now"
+          label={`${SCALE_COPY.energy.label} now`}
           testId="finish-energy"
-          registration={form.register("energy", { setValueAs: nullableNumber })}
+          value={energy.field.value ?? null}
+          onChange={energy.field.onChange}
+          lowLabel={SCALE_COPY.energy.lowLabel}
+          highLabel={SCALE_COPY.energy.highLabel}
+          polarity={SCALE_COPY.energy.polarity}
         />
         <FivePointScaleField
-          label="Soreness now"
+          label={`${SCALE_COPY.soreness.label} now`}
           testId="finish-soreness"
-          registration={form.register("soreness", { setValueAs: nullableNumber })}
+          value={soreness.field.value ?? null}
+          onChange={soreness.field.onChange}
+          lowLabel={SCALE_COPY.soreness.lowLabel}
+          highLabel={SCALE_COPY.soreness.highLabel}
+          polarity={SCALE_COPY.soreness.polarity}
         />
 
         <label className="flex flex-col gap-2">

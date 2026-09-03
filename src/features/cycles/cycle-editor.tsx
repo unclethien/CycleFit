@@ -9,6 +9,7 @@ import { FormProvider, useForm, useWatch } from "react-hook-form";
 
 import { DayCard } from "./day-card";
 import { FieldError } from "@/features/forms/fields";
+import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";
 import {
   CYCLE_DAY_COUNT,
   cycleEndDate,
@@ -176,13 +177,13 @@ export function CycleEditor({ cycle }: { cycle?: EditableCycle }) {
         <h1 className="text-2xl font-semibold">
           {cycle === undefined ? "New cycle" : "Edit cycle"}
         </h1>
-        {!isDraft ? (
+        {!isDraft && cycle !== undefined ? (
           <p
             className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm text-[var(--color-ink-muted)]"
             data-testid="cycle-locked-notice"
           >
-            This cycle is {cycle?.status}. Sessions are logged against its exercises, so
-            it can no longer be edited.
+            This cycle is {TRAINING_CYCLE_STATUS_LABELS[cycle.status]}. Sessions are
+            logged against its exercises, so it can no longer be edited.
           </p>
         ) : null}
       </header>

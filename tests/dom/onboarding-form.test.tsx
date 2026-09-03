@@ -84,7 +84,7 @@ async function fillValidForm(
   if (!skip.goal) {
     await user.type(screen.getByTestId("goal-input"), "Squat 405");
   }
-  await user.selectOptions(screen.getByTestId("experience-select"), "intermediate");
+  await user.click(screen.getByTestId("experience-select-intermediate"));
   if (!skip.days) {
     await user.click(screen.getByTestId("pick-day-1"));
     await user.click(screen.getByTestId("pick-day-4"));

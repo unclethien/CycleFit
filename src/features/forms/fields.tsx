@@ -1,13 +1,14 @@
 "use client";
 
 /**
- * The two form primitives every RHF surface in the app repeats.
+ * The form primitives every RHF surface in the app repeats.
  *
  * Extracted from the create-custom-exercise form once onboarding and the cycle
- * builder needed the same two: an error line that renders nothing when there is
- * no error, and a multi-select chip group. Both are presentation only — they
+ * builder needed the same ones: an error line that renders nothing when there
+ * is no error, a multi-select chip group, and a single-choice group whose
+ * options each carry a one-line explanation. All are presentation only — they
  * take a value and a callback and know nothing about RHF, so a caller is free
- * to drive them from `setValue`, from local state, or from a field array.
+ * to drive them from `setValue`, from a controller, or from local state.
  */
 
 export function FieldError({
@@ -30,6 +31,64 @@ export function FieldError({
     >
       {message}
     </span>
+  );
+}
+
+/**
+ * One choice among a few, each explained. Used where the option shapes the
+ * programme (training experience, variety) so every explanation is visible at
+ * once rather than one at a time in a select. Pressed buttons rather than
+ * radios: each is its own tab stop and there is no arrow-key movement, so the
+ * control should not announce itself as a radio group.
+ */
+export function ChoiceField<Value extends string>({
+  label,
+  testId,
+  options,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  testId: string;
+  options: { value: Value; label: string; description: string }[];
+  value: Value | undefined;
+  onChange: (value: Value) => void;
+  error?: string | undefined;
+}) {
+  return (
+    <fieldset
+      role="group"
+      aria-label={label}
+      data-testid={testId}
+      className="flex flex-col gap-2"
+    >
+      <legend className="text-sm">{label}</legend>
+      {options.map((option) => {
+        const selected = option.value === value;
+
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(option.value)}
+            data-testid={`${testId}-${option.value}`}
+            className={`flex flex-col items-start gap-1 rounded-lg border px-4 py-3 text-left ${
+              selected
+                ? "border-[var(--color-accent)] bg-[var(--color-surface-raised)]"
+                : "border-[var(--color-border-subtle)]"
+            }`}
+          >
+            <span className="text-sm font-medium">{option.label}</span>
+            <span className="text-xs text-[var(--color-ink-muted)]">
+              {option.description}
+            </span>
+          </button>
+        );
+      })}
+      <FieldError message={error} testId={`${testId}-error`} />
+    </fieldset>
   );
 }
 

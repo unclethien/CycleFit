@@ -57,7 +57,7 @@ test.describe("onboarding and manual planning", () => {
 
       // --- fill it in ------------------------------------------------------
       await page.getByTestId("goal-input").fill("Get stronger");
-      await page.getByTestId("experience-select").selectOption("intermediate");
+      await page.getByTestId("experience-select-intermediate").click();
       await page.getByTestId("unit-system-select").selectOption("metric");
       await page.getByTestId("effort-scale-select").selectOption("rir");
       await page.getByTestId("pick-day-1").click();
@@ -88,7 +88,7 @@ test.describe("onboarding and manual planning", () => {
 
       // --- the check-in is on Today now -----------------------------------
       await expect(page.getByTestId("checkin")).toBeVisible();
-      await page.getByTestId("checkin-energy").selectOption("4");
+      await page.getByTestId("checkin-energy-4").click();
       await page.getByTestId("checkin-bodyweight").fill("82.5");
       await page.getByTestId("save-checkin").click();
       // The queue reports its own state; it never claims "Saved" for something

@@ -6,6 +6,7 @@ import { uuidv7 } from "uuidv7";
 
 import { ExercisePicker } from "./exercise-picker";
 import { FieldError } from "@/features/forms/fields";
+import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
 import { nullableNumber } from "@/lib/forms/numbers";
 import {
   EXERCISE_GROUP_KINDS,
@@ -138,7 +139,7 @@ export function DayCard({
                   >
                     {EXERCISE_GROUP_KINDS.map((kind) => (
                       <option key={kind} value={kind}>
-                        {kind}
+                        {EXERCISE_GROUP_KIND_LABELS[kind]}
                       </option>
                     ))}
                   </select>

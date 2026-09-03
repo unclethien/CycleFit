@@ -4,11 +4,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useFieldArray, useForm, useWatch } from "react-hook-form";
+import { useController, useFieldArray, useForm, useWatch } from "react-hook-form";
 
-import { ChipField, FieldError } from "@/features/forms/fields";
+import { ChipField, ChoiceField, FieldError } from "@/features/forms/fields";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
-import { EFFORT_SCALE_LABELS, UNIT_SYSTEM_LABELS } from "@/lib/onboarding/labels";
+import {
+  EFFORT_SCALE_LABELS,
+  NOVELTY_PREFERENCE_LABELS,
+  TRAINING_EXPERIENCE_LABELS,
+  UNIT_SYSTEM_LABELS,
+} from "@/lib/onboarding/labels";
 import {
   EFFORT_SCALES,
   MAX_GOAL_LENGTH,
@@ -99,6 +104,13 @@ export function OnboardingForm({
    */
   const availableDays = useWatch({ control: form.control, name: "availableDays" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
+  // Controllers rather than `register`: the choice cards are buttons, not a
+  // select, so there is no native input for RHF to listen to.
+  const experience = useController({
+    control: form.control,
+    name: "trainingExperience",
+  });
+  const novelty = useController({ control: form.control, name: "noveltyPreference" });
 
   const restrictions = useFieldArray({ control: form.control, name: "restrictions" });
 
@@ -189,24 +201,17 @@ export function OnboardingForm({
           />
         </label>
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">How long have you been training?</span>
-          <select
-            data-testid="experience-select"
-            className={INPUT_CLASS}
-            {...form.register("trainingExperience")}
-          >
-            {TRAINING_EXPERIENCES.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
-          <FieldError
-            message={form.formState.errors.trainingExperience?.message}
-            testId="experience-error"
-          />
-        </label>
+        <ChoiceField
+          label="How long have you been training?"
+          testId="experience-select"
+          options={TRAINING_EXPERIENCES.map((level) => ({
+            value: level,
+            ...TRAINING_EXPERIENCE_LABELS[level],
+          }))}
+          value={experience.field.value}
+          onChange={experience.field.onChange}
+          error={form.formState.errors.trainingExperience?.message}
+        />
 
         <label className="flex flex-col gap-2">
           <span className="text-sm">Units</span>
@@ -287,20 +292,17 @@ export function OnboardingForm({
           error={form.formState.errors.equipmentSlugs?.message}
         />
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">How much variety do you want?</span>
-          <select
-            data-testid="novelty-select"
-            className={INPUT_CLASS}
-            {...form.register("noveltyPreference")}
-          >
-            {NOVELTY_PREFERENCES.map((preference) => (
-              <option key={preference} value={preference}>
-                {preference}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChoiceField
+          label="How much variety do you want?"
+          testId="novelty-select"
+          options={NOVELTY_PREFERENCES.map((preference) => ({
+            value: preference,
+            ...NOVELTY_PREFERENCE_LABELS[preference],
+          }))}
+          value={novelty.field.value}
+          onChange={novelty.field.onChange}
+          error={form.formState.errors.noveltyPreference?.message}
+        />
 
         <fieldset className="flex flex-col gap-3">
           <legend className="text-sm">Anything you need to avoid?</legend>

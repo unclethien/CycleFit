@@ -68,7 +68,7 @@ async function register(page: Page, displayName: string): Promise<void> {
 async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select").selectOption("intermediate");
+  await page.getByTestId("experience-select-intermediate").click();
   await page.getByTestId("unit-system-select").selectOption("metric");
   await page.getByTestId("effort-scale-select").selectOption("rir");
   await page.getByTestId("pick-day-1").click();
@@ -257,7 +257,7 @@ test.describe("logging a workout offline and reading it back", () => {
         "3 sets logged",
       );
 
-      await reopened.getByTestId("finish-energy").selectOption("2");
+      await reopened.getByTestId("finish-energy-2").click();
       await reopened.getByTestId("finish-notes").fill("No signal in the basement");
       await reopened.getByTestId("finish-session").click();
 

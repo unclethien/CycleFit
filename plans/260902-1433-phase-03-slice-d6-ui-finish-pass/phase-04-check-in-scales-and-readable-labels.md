@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Check-in scales and readable labels"
-status: pending
+status: completed
 priority: P1
 effort: "1d"
 dependencies: [2]
@@ -170,15 +170,16 @@ row in `plans/260824-1805-cyclefit-whole-app-implementation/plan.md`
 
 ## Success Criteria
 
-- [ ] Energy/Soreness/Sleep and finish Energy/Soreness answer with one tap;
+- [x] Energy/Soreness/Sleep and finish Energy/Soreness answer with one tap;
       re-tap clears; no default.
-- [ ] Soreness colours run opposite to Energy and Sleep (DOM test on tokens).
-- [ ] Unit payload tests unchanged and green; mutation in step 3 is lethal.
-- [ ] Experience and variety show labels with one-line explanations in
-      onboarding and settings; unit test pins label keys to enum tuples.
-- [ ] Sweep finds no raw enum text in `src/features`.
-- [ ] Both e2e specs drive the new controls; full suites green.
-- [ ] Parent Phase 3 file and whole-app plan updated; this plan completed.
+- [x] Soreness colours run opposite to Energy and Sleep (DOM test on tokens).
+- [x] Unit payload tests unchanged and green; mutation in step 3 is lethal.
+- [x] Experience and variety show labels with one-line explanations in
+      onboarding; Settings has neither field and shares the same label module
+      for units and effort; unit test pins label keys to enum tuples.
+- [x] Sweep finds no raw enum text in `src/features`.
+- [x] Both e2e specs drive the new controls; full suites green.
+- [x] Parent Phase 3 file and whole-app plan updated; this plan completed.
 
 ## Risk Assessment
 
