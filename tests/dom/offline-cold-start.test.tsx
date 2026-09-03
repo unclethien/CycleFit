@@ -5,6 +5,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { newOperationId } from "@/lib/offline/uuid";
@@ -106,6 +109,7 @@ async function cacheAWorkout(): Promise<void> {
       unitSystem: "imperial" as const,
       effortScale: "rir" as const,
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     },
@@ -120,6 +124,8 @@ function renderLogger(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <WorkoutScreen />
+      <Sheets />
+      <Toast />
     </QueryClientProvider>,
   );
 }
@@ -130,6 +136,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();
   vi.unstubAllGlobals();

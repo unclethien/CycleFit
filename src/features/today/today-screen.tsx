@@ -23,6 +23,7 @@ import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
+import { todayLocalDate } from "@/lib/dates/local-date";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -34,18 +35,6 @@ import type { SessionUser } from "@/server/auth/session";
  * shell (PWA.md §2) so the cold open renders, and the cards fill in from the
  * Dexie snapshot before the network is consulted.
  */
-
-/**
- * Today in the user's own zone. A UTC read is yesterday for anyone training in
- * the evening west of Greenwich, and `daily_checkins` is keyed on the calendar
- * date rather than an instant.
- */
-function todayLocalDate(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 10);
-}
 
 /** The header's date line, in the device's own words. */
 function formatToday(): string {

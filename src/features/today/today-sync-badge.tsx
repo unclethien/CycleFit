@@ -1,10 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { FailedOperations } from "@/features/workouts/failed-operations";
+import { openFailedOperations } from "@/features/workouts/failed-operations";
+import type { PendingOp } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { workoutKeys } from "@/lib/query/keys";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
@@ -84,33 +85,31 @@ function FailedSyncBadge({
 }: {
   label: string;
   pendingCount: number;
-  ops: Parameters<typeof FailedOperations>[0]["ops"];
+  ops: PendingOp[];
 }) {
-  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const { engine, db } = useSyncEngine();
+  const failed = ops.filter((op) => op.status === "failed");
 
   return (
     <section aria-label="Workout sync status">
       <div className="syncline">
+        {/*
+          Opens the same recovery sheet the workout screen uses, over every
+          queue group: a parked check-in belongs to no workout, and a refused
+          end operation has already resolved the session away.
+        */}
         <button
           type="button"
           className="tagbtn"
-          aria-expanded={recoveryOpen}
-          aria-controls="today-sync-recovery"
           aria-label={`Sync failed. ${pendingCount} pending ${
             pendingCount === 1 ? "change" : "changes"
           }. Review sync problems.`}
-          onClick={() => setRecoveryOpen((open) => !open)}
+          onClick={() => openFailedOperations({ failed, group: null, engine, db })}
           data-testid="today-sync-badge"
         >
           <span className="tag danger">{label}</span>
         </button>
       </div>
-
-      {recoveryOpen ? (
-        <div id="today-sync-recovery" className="card">
-          <FailedOperations ops={ops} />
-        </div>
-      ) : null}
     </section>
   );
 }

@@ -1,25 +1,52 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Workout.jsx `ActiveWorkout`), licensed AGPL-3.0-or-later;
+ * see NOTICE.md. Adapted: the header (discard, name and elapsed, finish),
+ * the `.wprog` progress line, the superset card and the finish button are
+ * openGym's; everything the screen knows comes from CycleFit's offline
+ * snapshot and queue.
+ */
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { Button } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
-import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
+import {
+  SyncEngineProvider,
+  useSyncEngine,
+} from "@/features/offline/sync-engine-provider";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
-import { FinishWorkout } from "@/features/workouts/finish-workout";
-import { TimerBar, type ActiveWork } from "@/features/workouts/timer-bar";
+import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
+import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
+import { WorkTimerSheet } from "@/features/workouts/work-timer";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
+import { todayLocalDate } from "@/lib/dates/local-date";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
+import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
-import { restAnchorFor } from "@/lib/workouts/rest-timer";
+import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
 import { durationFrom } from "@/lib/workouts/work-timer";
-import { resolveKnownBodyweightKg } from "@/lib/workouts/active-session";
+import {
+  hasBodyweightForDate,
+  resolveKnownBodyweightKg,
+} from "@/lib/workouts/active-session";
+import {
+  completedSetCount,
+  elapsedSeconds,
+  personalRecords,
+} from "@/lib/workouts/workout-summary";
 import type { StoppedWork } from "@/features/workouts/set-row";
 import type { SessionUser } from "@/server/auth/session";
 
@@ -27,10 +54,12 @@ import type { SessionUser } from "@/server/auth/session";
  * The logger.
  *
  * D1 landed the route, its precache entry and the session read — the shell an
- * offline cold start has to be able to open. D2 fills it in: set rows that
+ * offline cold start has to be able to open. D2 filled it in with set rows that
  * write through the queue, so a workout begun in airplane mode can be performed
- * as well as resumed. D3 adds the rest between those sets, and asks the phone
- * not to fall asleep during it.
+ * as well as resumed. D3 added the rest between those sets, and asked the phone
+ * not to fall asleep during it. This is the same screen in openGym's grammar:
+ * a centred header with the day and the clock, a progress line, one block per
+ * exercise, and sheets for what interrupts a set.
  *
  * Everything the screen needs comes from the Dexie snapshot and the queue, read
  * together (OFFLINE_SYNC.md §2). Nothing here waits on a network, including the
@@ -66,7 +95,7 @@ export function WorkoutScreen() {
   if (userId === null) {
     return (
       <Shell>
-        <p className="text-[var(--color-ink-muted)]">
+        <p className="muted">
           {session.isPending ? "Loading…" : "Sign in to see your workout."}
         </p>
       </Shell>
@@ -81,6 +110,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
+  const { engine, db } = useSyncEngine();
   const { session: active, snapshot, ops, isPending } = useActiveSession();
 
   /**
@@ -95,9 +125,9 @@ function ActiveWorkout() {
    *
    * The tap is for this workout only. Making it durable would mean an online
    * profile write (in a gym with no signal), an eleventh operation kind, or
-   * localStorage shadowing a column the coming settings screen will own — and
-   * the setting already defaults to on, so the cost of the simple thing is one
-   * tap by whoever dislikes it.
+   * localStorage shadowing a column the settings screen owns — and the setting
+   * already defaults to on, so the cost of the simple thing is one tap by
+   * whoever dislikes it.
    */
   const [wakeLockChoice, setWakeLockChoice] = useState<boolean | null>(null);
   const wakeLockWanted =
@@ -122,20 +152,176 @@ function ActiveWorkout() {
    *
    * The stop is kept rather than pushed, because the row owns its own draft —
    * a cardio set records distance, speed and incline beside the duration, so
-   * the bar filling in a payload directly would either drop those or fork the
+   * the sheet filling in a payload directly would either drop those or fork the
    * write path the row already owns. The row reads the stop and seeds its
    * duration box from it.
    */
-  const [running, setRunning] = useState<{
-    setId: string;
-    startedAtMs: number;
-  } | null>(null);
+  const [running, setRunning] = useState<{ setId: string; startedAtMs: number } | null>(
+    null,
+  );
   const [stopped, setStopped] = useState<StoppedWork | null>(null);
+
+  /**
+   * The column defaults, for the case where there is no cached snapshot at all
+   * — a workout begun from a queued `start_session` on a device whose cache was
+   * cleared, or one written by a build from before `preferences` existed.
+   *
+   * A metric user would then be shown pounds until the next online refresh.
+   * Accepted rather than guessed around: there is nowhere offline to learn the
+   * real answer, and the alternative is refusing to render a workout that is
+   * under way.
+   */
+  const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
+  const unit = entryUnitFor(unitSystem);
+  const effortScale = snapshot?.preferences.effortScale ?? "rir";
+  const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
+  const plan = snapshot?.todayPlan ?? null;
+
+  /** Built once rather than scanned per card, and read for three fields each. */
+  const exercisesById = new Map(
+    (snapshot?.exerciseNames ?? []).map((row) => [row.id, row]),
+  );
+  const nameFor = (exerciseId: string): string =>
+    exercisesById.get(exerciseId)?.name ?? "Unnamed exercise";
+
+  function startWork(setId: string): void {
+    setRunning({ setId, startedAtMs: Date.now() });
+  }
+
+  function stopWork(): void {
+    if (running === null) return;
+
+    const stoppedAtMs = Date.now();
+
+    setStopped({
+      setId: running.setId,
+      stoppedAtMs,
+      durationSeconds: durationFrom({ startedAtMs: running.startedAtMs, stoppedAtMs }),
+    });
+    setRunning(null);
+  }
+
+  /**
+   * The running timer, resolved against the workout it belongs to.
+   *
+   * Derived during render rather than cleared in an effect, on the same
+   * reasoning the rest override's key comparison follows: completing a set that
+   * is being timed must not leave one frame in which the clock is still
+   * counting a set that is already done. A set that has gone entirely —
+   * removed, or absent from a drained projection — ends the timer for the same
+   * reason.
+   */
+  const runningLog =
+    running === null || active === null
+      ? null
+      : (active.exerciseLogs.find((log) =>
+          log.setLogs.some((set) => set.id === running.setId),
+        ) ?? null);
+  const timedSet =
+    running === null || runningLog === null
+      ? null
+      : (runningLog.setLogs.find((set) => set.id === running.setId) ?? null);
+  const work =
+    running === null || runningLog === null || timedSet === null || timedSet.completed
+      ? null
+      : {
+          startedAtMs: running.startedAtMs,
+          // Named so the sheet says what is being performed, not merely that
+          // something is. Falls back rather than hiding the timer: a missing
+          // name is not a reason to stop counting a set someone is holding.
+          exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
+          targetSeconds:
+            plannedExerciseFor(plan, runningLog)?.targetDurationSeconds ?? null,
+        };
+
+  /**
+   * The work timer is a locked centre sheet for as long as `work` resolves.
+   *
+   * Opened and closed from here rather than by the row, because what ends it is
+   * not only Stop: the set being completed, removed or drained away all derive
+   * `work` back to null, and the sheet has to go with it. Stop reads the
+   * CURRENT `stopWork` through a ref, so a sheet opened one render ago cannot
+   * stop a timer that has since been replaced.
+   */
+  const stopWorkRef = useRef(stopWork);
+  useEffect(() => {
+    stopWorkRef.current = stopWork;
+  });
+  const workSheet = useRef<SheetHandle | null>(null);
+  const workKey = work === null ? null : `${work.startedAtMs}:${work.exerciseName}`;
+
+  useEffect(() => {
+    if (work === null) {
+      workSheet.current?.close();
+      workSheet.current = null;
+      return;
+    }
+    if (workSheet.current !== null) return;
+
+    workSheet.current = openSheet(
+      () => (
+        <WorkTimerSheet
+          startedAtMs={work.startedAtMs}
+          exerciseName={work.exerciseName}
+          targetSeconds={work.targetSeconds}
+          onStop={() => stopWorkRef.current()}
+        />
+      ),
+      { kind: "center", locked: true },
+    );
+    // `workKey` is the value identity of `work`, which is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workKey]);
+
+  // A sheet left open by an unmount mid-set would sit over Today.
+  useEffect(() => () => workSheet.current?.close(), []);
+
+  /**
+   * The weigh-in, asked once per visit and only when today needs one: the
+   * workout has bodyweight or assisted sets, and neither the queue nor the
+   * snapshot has a measurement for today (`hasBodyweightForDate`). Asked from
+   * here rather than from the first such row so it comes before the first set,
+   * not in the middle of it.
+   */
+  const today = todayLocalDate();
+  const needsBodyweight =
+    active !== null &&
+    !hasBodyweightForDate(snapshot, ops, today) &&
+    active.exerciseLogs.some((log) => {
+      const kind = setVariantFor({
+        modality: exercisesById.get(log.exerciseId)?.modality ?? "strength",
+        targetAssistedLoadKg: plannedExerciseFor(plan, log)?.targetAssistedLoadKg,
+      }).kind;
+      return kind === "bodyweight" || kind === "assisted";
+    });
+  const bodyweightAsked = useRef(false);
+
+  useEffect(() => {
+    if (!needsBodyweight || bodyweightAsked.current || isPending) return;
+    bodyweightAsked.current = true;
+
+    openSheet(
+      (close) => (
+        <BodyweightSheet
+          knownKg={bodyweightKg}
+          unit={unitSystem === "metric" ? "kg" : "lb"}
+          date={today}
+          engine={engine}
+          db={db}
+          close={close}
+        />
+      ),
+      { kind: "center" },
+    );
+    // Opened for the values at the moment it is first needed; later changes
+    // are what the sheet itself writes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsBodyweight, isPending]);
 
   if (isPending) {
     return (
       <Shell>
-        <p className="text-[var(--color-ink-muted)]">Loading your workout…</p>
+        <p className="muted">Loading your workout…</p>
       </Shell>
     );
   }
@@ -152,98 +338,47 @@ function ActiveWorkout() {
           when it was the only way out.
         */}
         <FailedOperations ops={ops} />
-        <p data-testid="workout-none">No workout in progress.</p>
-        <Link href="/today" className="underline" data-testid="workout-today-link">
+        <div className="empty" data-testid="workout-none">
+          <div className="ico">
+            <Icon name="dumbbell" />
+          </div>
+          No workout in progress.
+        </div>
+        <Link href="/today" className="btn" data-testid="workout-today-link">
           Back to today
         </Link>
       </Shell>
     );
   }
 
-  /**
-   * The column defaults, for the case where there is no cached snapshot at all
-   * — a workout begun from a queued `start_session` on a device whose cache was
-   * cleared, or one written by a build from before `preferences` existed.
-   *
-   * A metric user would then be shown pounds until the next online refresh.
-   * Accepted rather than guessed around: there is nowhere offline to learn the
-   * real answer, and the alternative is refusing to render a workout that is
-   * under way.
-   */
-  const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
-  const effortScale = snapshot?.preferences.effortScale ?? "rir";
-  const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
-
-  /** Built once rather than scanned per card, and read for three fields each. */
-  const exercisesById = new Map(
-    (snapshot?.exerciseNames ?? []).map((row) => [row.id, row]),
-  );
-
-  function startWork(setId: string): void {
-    setRunning({ setId, startedAtMs: Date.now() });
-  }
-
-  function stopWork(): void {
-    if (running === null) return;
-
-    const stoppedAtMs = Date.now();
-
-    setStopped({
-      setId: running.setId,
-      stoppedAtMs,
-      durationSeconds: durationFrom({
-        startedAtMs: running.startedAtMs,
-        stoppedAtMs,
-      }),
-    });
-    setRunning(null);
-  }
-
-  /**
-   * The running timer, resolved against the workout it belongs to.
-   *
-   * Derived during render rather than cleared in an effect, on the same
-   * reasoning the rest override's key comparison follows: completing a set that
-   * is being timed must not leave one frame in which the bar is still counting
-   * a set that is already done. A set that has gone entirely — removed, or
-   * absent from a drained projection — ends the timer for the same reason.
-   */
-  const runningLog =
-    running === null
-      ? null
-      : (active.exerciseLogs.find((log) =>
-          log.setLogs.some((set) => set.id === running.setId),
-        ) ?? null);
-
-  const timedSet =
-    running === null || runningLog === null
-      ? null
-      : (runningLog.setLogs.find((set) => set.id === running.setId) ?? null);
-
-  const work: ActiveWork | null =
-    running === null || runningLog === null || timedSet === null || timedSet.completed
-      ? null
-      : {
-          startedAtMs: running.startedAtMs,
-          // Named so the bar says what is being performed, not merely that
-          // something is. Falls back rather than hiding the timer: a missing
-          // name is not a reason to stop counting a set someone is holding.
-          exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
-          targetSeconds:
-            plannedExerciseFor(snapshot?.todayPlan ?? null, runningLog)
-              ?.targetDurationSeconds ?? null,
-          onStop: stopWork,
-        };
-
-  /** The row's Stop and the bar's Stop agree because both read this. */
+  /** The row's Stop and the sheet's Stop agree because both read this. */
   const timingSetId = work === null ? null : (running?.setId ?? null);
 
   /** The workout as it is performed: supersets and circuits as single blocks. */
-  const blocks = blocksFor({ session: active, plan: snapshot?.todayPlan ?? null });
+  const blocks = blocksFor({ session: active, plan });
 
   // Read out here because `card` is a declaration, and TypeScript will not carry
   // the null check above into a function it cannot see the call sites of.
-  const activeSessionId = active.id;
+  const activeSession = active;
+
+  const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
+  const doneSets = completedSetCount(active);
+  const exercisesDone = active.exerciseLogs.filter(
+    (log) => log.setLogs.length > 0 && log.setLogs.every((set) => set.completed),
+  ).length;
+  const allDone =
+    active.exerciseLogs.length > 0 && exercisesDone === active.exerciseLogs.length;
+
+  /**
+   * The day's name, when the workout is the plan's. A freestyle or resumed
+   * session whose day the snapshot no longer carries is simply a workout.
+   */
+  const title =
+    plan !== null &&
+    active.workoutDayId !== null &&
+    plan.workoutDayId === active.workoutDayId
+      ? (plan.name ?? "Workout")
+      : "Workout";
 
   /**
    * The exercise the most recently completed set belongs to, which is where the
@@ -258,11 +393,42 @@ function ActiveWorkout() {
   const anchorLogId =
     restAnchorFor({
       session: active,
-      plan: snapshot?.todayPlan ?? null,
+      plan,
       defaultRestSeconds: snapshot?.preferences.restTimerDefaultSeconds ?? 120,
     })?.exerciseLogId ?? null;
 
-  function card(entry: WorkoutEntry, next: WorkoutEntry | null) {
+  function openAbandon(): void {
+    openSheet(
+      (close) => (
+        <AbandonConfirm session={activeSession} engine={engine} db={db} close={close} />
+      ),
+      { kind: "center" },
+    );
+  }
+
+  function openFinish(): void {
+    const records = personalRecords({
+      session: activeSession,
+      plannedFor: (log) => plannedExerciseFor(plan, log),
+      nameFor: (log) => nameFor(log.exerciseId),
+    });
+
+    openSheet(
+      (close) => (
+        <FinishSheet
+          session={activeSession}
+          records={records}
+          unit={unit}
+          engine={engine}
+          db={db}
+          close={close}
+        />
+      ),
+      { kind: "center" },
+    );
+  }
+
+  function card(entry: WorkoutEntry, next: WorkoutEntry | null, joined: boolean) {
     /**
      * The exercise behind the log row, which carries the two columns that
      * decide what the card renders: `modality` picks the controls and
@@ -283,9 +449,7 @@ function ActiveWorkout() {
     const cue =
       next === null || entry.log.id !== anchorLogId
         ? null
-        : `Go to ${next.partnerLabel ?? "the next exercise"} now — ${
-            exercisesById.get(next.log.exerciseId)?.name ?? "next exercise"
-          }`;
+        : `Go to ${next.partnerLabel ?? "the next exercise"} now — ${nameFor(next.log.exerciseId)}`;
 
     return (
       <ExerciseCard
@@ -297,12 +461,13 @@ function ActiveWorkout() {
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}
         cue={cue}
-        sessionId={activeSessionId}
+        joinedToPrevious={joined}
+        sessionId={activeSession.id}
         exerciseNames={snapshot?.exerciseNames ?? []}
-        plan={snapshot?.todayPlan ?? null}
+        plan={plan}
         ops={ops}
         unitSystem={unitSystem}
-        unit={entryUnitFor(unitSystem)}
+        unit={unit}
         effortScale={effortScale}
         bodyweightKg={bodyweightKg}
         timingSetId={timingSetId}
@@ -314,36 +479,72 @@ function ActiveWorkout() {
   }
 
   return (
-    <Shell>
-      <FailedOperations sessionId={activeSessionId} ops={ops} />
+    <main className="page">
+      <div className="hdr workhdr">
+        <button
+          type="button"
+          className="iconbtn"
+          aria-label="Abandon workout"
+          data-testid="abandon-workout"
+          onClick={openAbandon}
+        >
+          <Icon name="xmark" />
+        </button>
+        <div className="workhdr-mid">
+          <div className="workhdr-t" data-testid="workout-title">
+            {title}
+          </div>
+          <div className="sub">
+            <Elapsed startedAt={active.startedAt} /> · {doneSets}/{totalSets} sets
+          </div>
+        </div>
+        <button
+          type="button"
+          className="iconbtn acc"
+          aria-label="Finish workout"
+          data-testid="finish-workout"
+          onClick={openFinish}
+        >
+          <Icon name="check" />
+        </button>
+      </div>
+      <div className="wprog">
+        <i
+          style={{ width: `${totalSets === 0 ? 0 : (doneSets / totalSets) * 100}%` }}
+        />
+      </div>
+
+      <FailedOperations sessionId={activeSession.id} ops={ops} />
 
       <TimerBar
         session={active}
-        plan={snapshot?.todayPlan ?? null}
+        plan={plan}
         defaultRestSeconds={snapshot?.preferences.restTimerDefaultSeconds ?? 120}
-        work={work}
       />
 
       {wakeLock.supported ? (
-        <button
-          type="button"
-          data-testid="wake-lock-toggle"
-          aria-pressed={wakeLockWanted}
-          className="min-h-11 self-start rounded-lg border border-[var(--color-border-subtle)] px-4 text-sm"
-          onClick={() => setWakeLockChoice(!wakeLockWanted)}
-        >
-          {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
-        </button>
+        <div className="row" style={{ marginBottom: 14 }}>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={wakeLockWanted ? "sun" : "moon"}
+            data-testid="wake-lock-toggle"
+            aria-pressed={wakeLockWanted}
+            onClick={() => setWakeLockChoice(!wakeLockWanted)}
+          >
+            {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
+          </Button>
+        </div>
       ) : null}
 
-      <ol className="flex flex-col gap-3" data-testid="workout-exercise-list">
+      <ol data-testid="workout-exercise-list">
         {blocks.map((block) =>
           block.group === null ? (
-            block.entries.map((entry) => card(entry, null))
+            block.entries.map((entry) => card(entry, null, false))
           ) : (
             <li
               key={block.key}
-              className="flex flex-col gap-2 rounded-xl border border-[var(--color-accent)] px-2 py-2"
+              className="ss-card exblock"
               data-testid={`group-${block.group.id}`}
             >
               {/*
@@ -351,16 +552,18 @@ function ActiveWorkout() {
                 repeated on each. A superset is one thing the user walks
                 through, and its rounds belong to the whole of it.
               */}
-              <p className="px-2 text-sm font-medium">
+              <div className="ss-hd">
+                <Icon name="link" />
                 <span data-testid={`group-label-${block.group.id}`}>{block.label}</span>
                 {" · "}
                 {block.group.kind === "circuit" ? "Circuit" : "Superset"}
                 {block.group.rounds === null ? null : ` · ${block.group.rounds} rounds`}
-              </p>
+                {" · back-to-back, rest after all"}
+              </div>
 
-              <ol className="flex flex-col gap-3">
+              <ol>
                 {block.entries.map((entry, index) =>
-                  card(entry, block.entries[index + 1] ?? null),
+                  card(entry, block.entries[index + 1] ?? null, index > 0),
                 )}
               </ol>
             </li>
@@ -370,24 +573,56 @@ function ActiveWorkout() {
 
       {/*
         Last on the screen, below the exercises, because that is the order the
-        workout happens in — and because a control that ends the session sitting
-        above the sets is one mis-tap away from ending a workout someone is
-        halfway through.
+        workout happens in. Loud only once every exercise is done; before that
+        it is the quiet way out for a workout cut short.
       */}
-      <FinishWorkout session={active} />
-    </Shell>
+      <div style={{ height: 10 }} />
+      <Button
+        variant={allDone ? "primary" : "ghost"}
+        className={allDone ? "" : "dim"}
+        icon="flag"
+        data-testid="finish-workout-bottom"
+        onClick={openFinish}
+      >
+        {allDone
+          ? "Finish workout"
+          : `Finish workout early · ${exercisesDone}/${active.exerciseLogs.length} exercises`}
+      </Button>
+      <div style={{ height: 40 }} />
+    </main>
+  );
+}
+
+/**
+ * The header's running clock, its own component so the one-second tick
+ * redraws a few characters and not the workout.
+ */
+function Elapsed({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <span data-testid="workout-elapsed">
+      {formatRest(elapsedSeconds(startedAt, now))}
+    </span>
   );
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold">Workout</h1>
-        <Link href="/today" className="text-sm text-[var(--color-ink-muted)] underline">
-          Today
+    <main className="page">
+      <div className="hdr">
+        <div>
+          <h1>Workout</h1>
+        </div>
+        <Link href="/today" className="iconbtn" aria-label="Back to today">
+          <Icon name="house" />
         </Link>
-      </header>
+      </div>
       {children}
     </main>
   );

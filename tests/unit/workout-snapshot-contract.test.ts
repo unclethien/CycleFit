@@ -171,6 +171,7 @@ const populated: WorkoutSnapshot = {
     unitSystem: "imperial",
     effortScale: "rir",
     bodyweightKg: null,
+    bodyweightRecordedOn: null,
     restTimerDefaultSeconds: 150,
     wakeLockEnabled: false,
   },
@@ -202,6 +203,7 @@ describe("the snapshot wire contract", () => {
         unitSystem: "imperial",
         effortScale: "rir",
         bodyweightKg: null,
+        bodyweightRecordedOn: null,
         restTimerDefaultSeconds: 120,
         wakeLockEnabled: true,
       },
@@ -249,6 +251,7 @@ describe("the snapshot wire contract", () => {
       effortScale: "rpe",
       // The same values `user_profiles` would have given them.
       bodyweightKg: null,
+      bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });

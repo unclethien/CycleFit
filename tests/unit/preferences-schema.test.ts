@@ -30,6 +30,7 @@ const SNAPSHOT_PREFERENCES = {
   unitSystem: "metric",
   effortScale: "rpe",
   bodyweightKg: null,
+  bodyweightRecordedOn: null,
   wakeLockEnabled: false,
 };
 

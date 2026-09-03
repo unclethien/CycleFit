@@ -115,7 +115,7 @@ No component reads the snapshot except through `use-workout-snapshot.ts`.
 1. ✅ Today: rebuild markup with Section/Row/card classes; move check-in into a
    sheet; DOM tests for hero states (session today / rest day / no cycle /
    resume); run `offline-workout.spec.ts`.
-2. Workout: `LogSetSheet` with per-modality fields and effort scale;
+2. ✅ Workout: `LogSetSheet` with per-modality fields and effort scale;
    `ExerciseCard` grid; PR toast; bodyweight prompt; finish sheet. DOM
    tests: set logging round-trip through the mocked operations, warm-up
    flag, superset grouping, bodyweight prompt appears once, finish sheet
@@ -153,6 +153,56 @@ grammar`, `feat(workout): guide set logging through sheets and timers`,
 - **Verification.** Unit + DOM 849 tests green; `tests/integration/workout-snapshot.test.ts`
   41 green; `offline-workout`, `planning`, `pwa` e2e specs green against the
   standalone build; both-theme screenshots in `reports/screens-phase-03/`.
+
+- **Step 2 (Workout) done, 2026-09-03.** The screen is `Workout.jsx`'s
+  `ActiveWorkout` order: a sticky centred `.hdr` (xmark = abandon, day name +
+  elapsed · done/total sets, check = finish), the `.wprog` line, one `.exblock`
+  per exercise (name row, "Last time", pain / substituted / cue notes, then a
+  `.card` with `.sethead` + `.setrow` rows and a `.setfoot` of Remove set / Add
+  set / Flag pain / Substitute), supersets as one `.ss-card` with the `+`
+  connector, and a bottom "Finish workout" button that is `primary` only once
+  every exercise is done.
+- **Deviation from the plan text: no `LogSetSheet`.** Set logging stays inline,
+  openGym's own way (`.stp` steppers for load / reps / effort and a `.chk`
+  check), decided with the user before this step. Every set-row test id is kept;
+  a 4-field cardio row wraps (`.setrow.wrap` with labelled `.stp-w` cells)
+  instead of opening a sheet. Sheets carry only what interrupts a set: the
+  weigh-in prompt, the work timer (locked centre sheet), the substitute picker
+  (search sheet), the finish summary (tiles for duration / volume / sets / PRs
+  plus the two five-point questions and a note), the abandon confirm, and the
+  failed-operations recovery (toast + `Row` + sheet, also opened from the Today
+  sync badge). `src/features/workouts/log-set-sheet.tsx` and its test were not
+  created; `tests/dom/workout-prompts.test.tsx` covers the weigh-in prompt and
+  the PR toast instead of `tests/dom/bodyweight-sheet.test.tsx`.
+- **Decisions.** (a) Removing a set pops the LAST logical set (both sides of a
+  unilateral pair) from the card footer, never from a row; the control is absent
+  while removing would empty the exercise. (b) The PR toast fires from the row
+  on `completeSet` when the load beats `recordThresholdKg` (previous session's
+  best or today's best so far), so a record toasts once. (c) The weigh-in prompt
+  is gated on `hasBodyweightForDate`, which needed one additive server contract
+  change: `preferences.bodyweightRecordedOn` (the `measured_on` of the latest
+  entry) rides on the snapshot, defaulted to null client-side so older caches
+  still parse. It writes the Today sheet's own `checkin` operation
+  (`queueCheckin`). (d) The work timer left the `#timer` bar, which is rest-only
+  again; the timer's own one-second tick lives in the sheet.
+- **Review fixes.** The code-reviewer report
+  (`plans/reports/code-reviewer-260903-workout-slice.md`) found the empty
+  effort stepper seeding on an end of the scale, which for RIR is failure;
+  the first press now lands on a typical effort (RIR 2 / RPE 8) either way,
+  and a typed effort off its scale is refused at write time with a row error.
+  The recovery sheet now says so and stays open when a discard or retry could
+  not be stored; the weigh-in Skip button names the weight it keeps; the work
+  timer sheet carries its openGym attribution again. Declined: resync
+  listeners on the header clock (it recomputes from `Date.now()` on the next
+  tick) and the failed-ops toast re-firing across a session-state remount (one
+  extra toast, only when the workout resolves away while a failure is parked).
+  The tester report (`plans/reports/tester-260903-workout-slice.md`) asked
+  for the abandon error path, the finish tiles and the failure toast to be
+  asserted; those tests were added.
+- **Verification.** Unit + DOM 873 green; integration 406 green; `pnpm verify`
+  green with `/today` and `/workout` still static; e2e `offline-workout`,
+  `workouts`, `pwa`, `planning` 15 green; both-theme screenshots of the workout,
+  weigh-in, finish and substitute sheets in `reports/screens-phase-03/`.
 
 ## Success Criteria
 
