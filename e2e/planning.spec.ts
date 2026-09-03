@@ -89,6 +89,14 @@ test.describe("onboarding and manual planning", () => {
       // --- the check-in is on Today now -----------------------------------
       await expect(page.getByTestId("checkin")).toBeVisible();
       await page.getByTestId("checkin-energy-4").click();
+      // The selected button must actually paint: the scale colours are theme
+      // tokens that only exist in the CSS when a utility class uses them. The
+      // browser serialises the colour space its own way, so assert only that
+      // the fill is no longer transparent.
+      await expect(page.getByTestId("checkin-energy-4")).not.toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+      );
       await page.getByTestId("checkin-bodyweight").fill("82.5");
       await page.getByTestId("save-checkin").click();
       // The queue reports its own state; it never claims "Saved" for something

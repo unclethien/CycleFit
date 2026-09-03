@@ -1,7 +1,5 @@
 "use client";
 
-import type { CSSProperties } from "react";
-
 /**
  * A 1-5 self-report question, with "unanswered" as a real answer.
  *
@@ -44,6 +42,20 @@ export function scaleStep(
 ): FivePointScore {
   return polarity === "higher-is-better" ? score : ((6 - score) as FivePointScore);
 }
+
+/**
+ * Colour classes per step, spelled out so Tailwind sees them. The theme only
+ * emits a token that some utility actually uses, so building the class name
+ * (or a `var()`) from the step at runtime leaves the token out of the CSS and
+ * the selected button invisible.
+ */
+const STEP_CLASSES: Record<FivePointScore, { border: string; fill: string }> = {
+  1: { border: "border-scale-1", fill: "bg-scale-1" },
+  2: { border: "border-scale-2", fill: "bg-scale-2" },
+  3: { border: "border-scale-3", fill: "bg-scale-3" },
+  4: { border: "border-scale-4", fill: "bg-scale-4" },
+  5: { border: "border-scale-5", fill: "bg-scale-5" },
+};
 
 /**
  * The words and polarity for each self-report scale, shared by every form that
@@ -111,10 +123,9 @@ export function FivePointScaleField({
               data-testid={`${testId}-${score}`}
               data-scale-step={step}
               onClick={() => onChange(selected ? null : score)}
-              style={{ "--scale-color": `var(--color-scale-${step})` } as CSSProperties}
-              className={`flex-1 rounded-lg border border-[var(--scale-color)] text-sm font-medium ${
+              className={`flex-1 rounded-lg border text-sm font-medium ${STEP_CLASSES[step].border} ${
                 selected
-                  ? "bg-[var(--scale-color)] text-[var(--color-accent-ink)]"
+                  ? `${STEP_CLASSES[step].fill} text-[var(--color-accent-ink)]`
                   : "text-[var(--color-ink)]"
               }`}
             >
