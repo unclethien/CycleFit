@@ -98,12 +98,14 @@ describe("five-point scale", () => {
     const { unmount } = render(<Harness polarity="higher-is-better" />);
     expect(screen.getByTestId("scale-1").getAttribute("data-scale-step")).toBe("1");
     expect(screen.getByTestId("scale-5").getAttribute("data-scale-step")).toBe("5");
+    expect(screen.getByTestId("scale-5").className).toContain("border-scale-5");
     unmount();
 
     // Soreness: a high score is the bad end, so it takes the red step.
     render(<Harness polarity="higher-is-worse" />);
     expect(screen.getByTestId("scale-1").getAttribute("data-scale-step")).toBe("5");
     expect(screen.getByTestId("scale-5").getAttribute("data-scale-step")).toBe("1");
+    expect(screen.getByTestId("scale-5").className).toContain("border-scale-1");
   });
 
   it("maps every score to a distinct step under both polarities", () => {
