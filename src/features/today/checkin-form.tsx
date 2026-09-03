@@ -2,11 +2,11 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useController, useForm, type Control } from "react-hook-form";
 
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { FieldError } from "@/features/forms/fields";
-import { FivePointScaleField } from "@/features/forms/five-point-scale";
+import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { nullableNumber } from "@/lib/forms/numbers";
 import { CHECKIN_QUEUE_GROUP, enqueueOperation } from "@/lib/offline/queue";
 import { SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
@@ -37,10 +37,37 @@ const INPUT_CLASS =
   "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-2";
 
 const SCALES = [
-  { name: "energy", label: "Energy" },
-  { name: "soreness", label: "Soreness" },
-  { name: "sleepQuality", label: "Sleep" },
+  { name: "energy", ...SCALE_COPY.energy },
+  { name: "soreness", ...SCALE_COPY.soreness },
+  { name: "sleepQuality", ...SCALE_COPY.sleepQuality },
 ] as const;
+
+/**
+ * One scale bound to its field. A controller rather than `register`: the
+ * control reports a number or null directly, so there is no input string to
+ * parse and an unanswered question stays null all the way to the payload.
+ */
+function ScaleQuestion({
+  control,
+  scale,
+}: {
+  control: Control<CheckinFormInput, unknown, CheckinForm>;
+  scale: (typeof SCALES)[number];
+}) {
+  const { field } = useController({ control, name: scale.name });
+
+  return (
+    <FivePointScaleField
+      label={scale.label}
+      testId={`checkin-${scale.name}`}
+      value={field.value ?? null}
+      onChange={field.onChange}
+      lowLabel={scale.lowLabel}
+      highLabel={scale.highLabel}
+      polarity={scale.polarity}
+    />
+  );
+}
 
 export function CheckinForm({
   date,
@@ -145,17 +172,7 @@ export function CheckinForm({
         }}
       >
         {SCALES.map((scale) => (
-          <FivePointScaleField
-            key={scale.name}
-            label={scale.label}
-            testId={`checkin-${scale.name}`}
-            registration={form.register(scale.name, {
-              // An unanswered question must reach the payload as absent, not as
-              // zero: a check-in replaces the whole row, so a zero would record
-              // "not sore at all" for someone who did not answer.
-              setValueAs: nullableNumber,
-            })}
-          />
+          <ScaleQuestion key={scale.name} control={form.control} scale={scale} />
         ))}
 
         <div className="flex items-end gap-2">

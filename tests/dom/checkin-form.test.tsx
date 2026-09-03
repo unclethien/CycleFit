@@ -94,7 +94,7 @@ describe("daily check-in", () => {
     const user = userEvent.setup();
     renderForm("metric");
 
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "4");
+    await user.click(screen.getByTestId("checkin-energy-4"));
     await user.click(screen.getByTestId("save-checkin"));
 
     await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
@@ -118,7 +118,7 @@ describe("daily check-in", () => {
     const user = userEvent.setup();
     renderForm("metric");
 
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "3");
+    await user.click(screen.getByTestId("checkin-energy-3"));
     await user.click(screen.getByTestId("save-checkin"));
 
     await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
@@ -195,7 +195,7 @@ describe("daily check-in", () => {
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     calls.length = 0;
 
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "2");
+    await user.click(screen.getByTestId("checkin-energy-2"));
     await user.click(screen.getByTestId("save-checkin"));
 
     await waitFor(() =>
@@ -220,7 +220,7 @@ describe("daily check-in", () => {
     const user = userEvent.setup();
 
     const first = renderForm("metric", USER_ID);
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "4");
+    await user.click(screen.getByTestId("checkin-energy-4"));
     await user.click(screen.getByTestId("save-checkin"));
     await waitFor(async () => expect(await queuedOps(USER_ID)).toHaveLength(1));
     first.unmount();
@@ -230,7 +230,7 @@ describe("daily check-in", () => {
     // shared store would file the first user's check-in and bodyweight against
     // the second one.
     renderForm("metric", OTHER_USER_ID);
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "1");
+    await user.click(screen.getByTestId("checkin-energy-1"));
     await user.click(screen.getByTestId("save-checkin"));
 
     await waitFor(async () => expect(await queuedOps(OTHER_USER_ID)).toHaveLength(1));
@@ -253,7 +253,7 @@ describe("daily check-in", () => {
       .mockRejectedValue(new Error("QuotaExceededError"));
 
     renderForm("metric");
-    await user.selectOptions(screen.getByTestId("checkin-energy"), "5");
+    await user.click(screen.getByTestId("checkin-energy-5"));
     await user.click(screen.getByTestId("save-checkin"));
 
     expect(await screen.findByTestId("checkin-error")).toBeDefined();

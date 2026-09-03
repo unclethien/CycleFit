@@ -1,7 +1,7 @@
 ---
 title: "Phase 3 slice D6: UI finish pass"
 description: "Equipment presets, a general settings screen, the bottom navigation, button check-in scales and readable labels — the last pre-dogfood slice of Phase 3."
-status: in-progress
+status: completed
 priority: P1
 effort: "4-5d"
 branch: main
@@ -109,7 +109,7 @@ Verified against the tree on 2026-09-02 (HEAD `e343031`, all suites green):
 | 1   | [Equipment categories and presets](./phase-01-start.md)                                  | Completed | —          |
 | 2   | [Settings screen](./phase-02-settings-screen.md)                                         | Completed | 1          |
 | 3   | [Bottom navigation](./phase-03-bottom-navigation.md)                                     | Completed | —          |
-| 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Pending   | 2          |
+| 4   | [Check-in scales and readable labels](./phase-04-check-in-scales-and-readable-labels.md) | Completed | 2          |
 
 Phases 1, 3 and 4's control work are independent; 4 is sequenced last because
 its label sweep and the parent-plan sync-back must see the finished slice.
@@ -127,13 +127,13 @@ its label sweep and the parent-plan sync-back must see the finished slice.
 - [x] A four-tab bottom bar (Today, Plan, Library, History) is present on every
       app screen with the current tab marked; `/today` and `/workout` still
       serve from precache offline (existing PWA e2e).
-- [ ] Energy, soreness and sleep are answered with one tap on a five-button row
+- [x] Energy, soreness and sleep are answered with one tap on a five-button row
       with end labels and per-scale colour direction; an unanswered scale is
       still absent from the payload; the DOM and e2e tests drive the buttons.
-- [ ] No raw enum value (`beginner`, `balanced`, …) is rendered anywhere a user
+- [x] No raw enum value (`beginner`, `balanced`, …) is rendered anywhere a user
       reads it.
-- [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` all green.
-- [ ] Phase 3 parent file: revision-log entry for D6, success criteria
+- [x] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` all green.
+- [x] Phase 3 parent file: revision-log entry for D6, success criteria
       re-marked; whole-app `plan.md` Phase 3 row updated.
 
 ## Docs impact
@@ -209,7 +209,10 @@ change; (b) test ids drive three e2e specs — update spec and control together.
 - Data path: migration `0010_categorise-equipment.sql` — as planned.
 - Bodyweight: own bucket, presets are bucket unions — as planned.
 - Nav on `/workout`: shown — as planned (plan.md decision 6).
-- Enum control: radio cards (`ChoiceField`) — as planned.
+- Enum control: choice cards (`ChoiceField`) — as planned, but rendered as
+  `aria-pressed` toggle buttons rather than ARIA radios after review: the
+  controls have no arrow-key navigation and the scale clears on re-tap, which a
+  radio must not do.
 - Clear answer: re-tap — as planned.
 - Settings includes equipment — as planned.
 

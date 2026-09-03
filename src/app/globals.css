@@ -14,6 +14,13 @@
   --color-accent: oklch(0.72 0.16 145);
   --color-accent-ink: oklch(0.16 0.02 145);
   --color-danger: oklch(0.65 0.19 25);
+  /* Five-point scales, step 1 = the bad end of whichever scale. Muted enough
+     that the filled, selected button reads clearly against the outlines. */
+  --color-scale-1: oklch(0.62 0.19 25);
+  --color-scale-2: oklch(0.68 0.16 50);
+  --color-scale-3: oklch(0.75 0.15 85);
+  --color-scale-4: oklch(0.72 0.15 120);
+  --color-scale-5: oklch(0.72 0.16 145);
 }
 
 :root {

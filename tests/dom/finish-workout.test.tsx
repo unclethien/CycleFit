@@ -236,8 +236,8 @@ describe("finishing a workout", () => {
     await cache(snapshot({ completedSets: 3 }));
     renderLogger();
 
-    await userEvent.selectOptions(await screen.findByTestId("finish-energy"), "2");
-    await userEvent.selectOptions(screen.getByTestId("finish-soreness"), "5");
+    await userEvent.click(await screen.findByTestId("finish-energy-2"));
+    await userEvent.click(screen.getByTestId("finish-soreness-5"));
     await userEvent.type(screen.getByTestId("finish-notes"), "Knee tight");
     await userEvent.click(screen.getByTestId("finish-session"));
 
