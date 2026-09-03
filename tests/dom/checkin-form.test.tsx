@@ -4,12 +4,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CheckinForm } from "@/features/today/checkin-form";
+import { CheckinSection } from "@/features/today/checkin-form";
 import {
   getSyncEngine,
   resetSyncEngine,
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import {
   createOfflineDb,
   getOfflineDb,
@@ -25,6 +27,10 @@ import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
  * reaches Dexie BEFORE any network call, and nothing about the network can
  * affect whether that local write lands. Which is why the fetch stub here
  * rejects — a check-in typed in a gym basement has to be durable anyway.
+ *
+ * The form lives in a sheet opened from a row, and the sheet renders outside
+ * the screen's provider the way the signed-in layout mounts it — so the tests
+ * go through the row, and the status they read back is the row's.
  */
 
 const DATE = "2026-09-07";
@@ -65,12 +71,21 @@ async function clearQueue(): Promise<void> {
   }
 }
 
-function renderForm(unitSystem: "imperial" | "metric", userId = USER_ID) {
+function renderSection(unitSystem: "imperial" | "metric", userId = USER_ID) {
   return render(
-    <SyncEngineProvider userId={userId}>
-      <CheckinForm date={DATE} unitSystem={unitSystem} />
-    </SyncEngineProvider>,
+    <>
+      <SyncEngineProvider userId={userId}>
+        <CheckinSection date={DATE} unitSystem={unitSystem} />
+      </SyncEngineProvider>
+      <Sheets />
+    </>,
   );
+}
+
+/** Taps the row, which is the only way into the form. */
+async function openCheckin(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByTestId("checkin"));
+  await screen.findByTestId("checkin-form");
 }
 
 beforeEach(async () => {
@@ -85,14 +100,19 @@ beforeEach(async () => {
 
 afterEach(async () => {
   resetSyncEngine();
+  resetUi();
   vi.unstubAllGlobals();
   await clearQueue();
 });
 
 describe("daily check-in", () => {
-  it("writes to the queue with nothing on the network", async () => {
+  it("opens in a sheet from the row and writes to the queue with nothing on the network", async () => {
     const user = userEvent.setup();
-    renderForm("metric");
+    renderSection("metric");
+
+    expect(screen.queryByTestId("checkin-form")).toBeNull();
+    await openCheckin(user);
+    expect(screen.getByRole("dialog")).toBeDefined();
 
     await user.click(screen.getByTestId("checkin-energy-4"));
     await user.click(screen.getByTestId("save-checkin"));
@@ -107,6 +127,10 @@ describe("daily check-in", () => {
     expect(op?.queueGroup).toBe(CHECKIN_QUEUE_GROUP);
     expect(op?.payload).toMatchObject({ date: DATE, energy: 4 });
 
+    // Saving closes the sheet; the row is what stays on screen.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("checkin")).toBeDefined();
+
     // Still there after the drain has had its attempt and the network refused
     // it. Status is deliberately not asserted — it moves as the drain works —
     // but the row surviving a failed send is the whole durability claim.
@@ -114,9 +138,24 @@ describe("daily check-in", () => {
     expect(await queuedOps()).toHaveLength(1);
   });
 
+  it("offers to update rather than save once a check-in has been queued", async () => {
+    const user = userEvent.setup();
+    renderSection("metric");
+
+    await openCheckin(user);
+    expect(screen.getByTestId("save-checkin").textContent).toBe("Save check-in");
+    await user.click(screen.getByTestId("checkin-energy-4"));
+    await user.click(screen.getByTestId("save-checkin"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await openCheckin(user);
+    expect(screen.getByTestId("save-checkin").textContent).toBe("Update check-in");
+  });
+
   it("omits a question the user did not answer", async () => {
     const user = userEvent.setup();
-    renderForm("metric");
+    renderSection("metric");
+    await openCheckin(user);
 
     await user.click(screen.getByTestId("checkin-energy-3"));
     await user.click(screen.getByTestId("save-checkin"));
@@ -131,7 +170,8 @@ describe("daily check-in", () => {
 
   it("queues bodyweight in kilograms whatever the user typed", async () => {
     const user = userEvent.setup();
-    renderForm("imperial");
+    renderSection("imperial");
+    await openCheckin(user);
 
     await user.type(screen.getByTestId("checkin-bodyweight"), "185");
     await user.click(screen.getByTestId("save-checkin"));
@@ -145,17 +185,27 @@ describe("daily check-in", () => {
     );
   });
 
-  it("defaults the unit to what the profile says", () => {
-    renderForm("metric");
+  it("defaults the unit to what the profile says", async () => {
+    const user = userEvent.setup();
+    renderSection("metric");
+    await openCheckin(user);
 
-    expect(screen.getByTestId<HTMLSelectElement>("checkin-bodyweight-unit").value).toBe(
-      "kg",
-    );
+    expect(
+      screen
+        .getByTestId("pick-checkin-bodyweight-unit-kg")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("pick-checkin-bodyweight-unit-lb")
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 
   it("refuses a weight the column could not hold, and queues nothing", async () => {
     const user = userEvent.setup();
-    renderForm("metric");
+    renderSection("metric");
+    await openCheckin(user);
 
     await user.type(screen.getByTestId("checkin-bodyweight"), "1500");
     await user.click(screen.getByTestId("save-checkin"));
@@ -164,10 +214,12 @@ describe("daily check-in", () => {
     // Left to reach Postgres it would be a numeric overflow, which the drain
     // maps to a 5xx and retries forever on a value never going to be accepted.
     expect(await queuedOps()).toHaveLength(0);
+    // And the sheet stays open for the correction.
+    expect(screen.getByRole("dialog")).toBeDefined();
   });
 
-  it("shows no status at all until something has been queued", async () => {
-    renderForm("metric");
+  it("shows no status at all until something has been queued", () => {
+    renderSection("metric");
 
     expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
   });
@@ -189,12 +241,13 @@ describe("daily check-in", () => {
       return { sent: 0, reauthRequired: false, failedGroups: [], retryGroups: [] };
     });
 
-    renderForm("metric");
+    renderSection("metric");
     // The provider's own start() refreshes and drains on mount; this test is
     // about what submitting does, so only what follows it is counted.
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     calls.length = 0;
 
+    await openCheckin(user);
     await user.click(screen.getByTestId("checkin-energy-2"));
     await user.click(screen.getByTestId("save-checkin"));
 
@@ -219,17 +272,20 @@ describe("daily check-in", () => {
   it("keeps one user's queue out of the next user's on the same browser", async () => {
     const user = userEvent.setup();
 
-    const first = renderForm("metric", USER_ID);
+    const first = renderSection("metric", USER_ID);
+    await openCheckin(user);
     await user.click(screen.getByTestId("checkin-energy-4"));
     await user.click(screen.getByTestId("save-checkin"));
     await waitFor(async () => expect(await queuedOps(USER_ID)).toHaveLength(1));
     first.unmount();
+    resetUi();
 
     // Signing out and back in as somebody else on a shared device. The server
     // takes the user from the session cookie, not from the operation, so a
     // shared store would file the first user's check-in and bodyweight against
     // the second one.
-    renderForm("metric", OTHER_USER_ID);
+    renderSection("metric", OTHER_USER_ID);
+    await openCheckin(user);
     await user.click(screen.getByTestId("checkin-energy-1"));
     await user.click(screen.getByTestId("save-checkin"));
 
@@ -252,14 +308,17 @@ describe("daily check-in", () => {
       .spyOn(db.pendingOps, "add")
       .mockRejectedValue(new Error("QuotaExceededError"));
 
-    renderForm("metric");
+    renderSection("metric");
+    await openCheckin(user);
     await user.click(screen.getByTestId("checkin-energy-5"));
     await user.click(screen.getByTestId("save-checkin"));
 
     expect(await screen.findByTestId("checkin-error")).toBeDefined();
-    // The button must not flip to "Update check-in" for something that was
-    // never recorded anywhere.
+    // The sheet must not close and the button must not flip to "Update
+    // check-in" for something that was never recorded anywhere.
+    expect(screen.getByRole("dialog")).toBeDefined();
     expect(screen.getByTestId("save-checkin").textContent).toBe("Save check-in");
+    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
 
     add.mockRestore();
   });

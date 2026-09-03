@@ -1,23 +1,37 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Home.jsx, the today row and its Start / Resume / rest
+ * states), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: the routine is
+ * CycleFit's planned day from the offline snapshot, the row is a real button,
+ * and starting writes `start_session` to the queue before it navigates.
+ */
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 
+import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { startWorkout } from "@/features/workouts/start-workout";
+import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
 
 /**
- * Today's workout (phase step 5, PRODUCT_SPEC §14).
+ * Today's workout (PRODUCT_SPEC §14).
  *
  * Renders from the Dexie snapshot before the network is consulted
  * (FRONTEND_DATA_ARCHITECTURE.md §1) — this is the screen a force-quit into
  * airplane mode opens onto, so what it shows must never depend on a request.
  */
 
-const CARD_CLASS =
-  "rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-5";
+const IN_PROGRESS_TILE: CSSProperties = { background: "var(--orange)" };
+const REST_TILE: CSSProperties = {
+  background: "var(--surface-3)",
+  color: "var(--label-2)",
+};
 
 export function WorkoutCard() {
   const router = useRouter();
@@ -28,8 +42,9 @@ export function WorkoutCard() {
 
   if (isPending) {
     return (
-      <section className={CARD_CLASS} data-testid="today-workout-loading">
-        <p className="text-[var(--color-ink-muted)]">Loading today’s workout…</p>
+      <section className="card" data-testid="today-workout-loading">
+        <h2>Today</h2>
+        <p className="muted">Loading today’s workout…</p>
       </section>
     );
   }
@@ -38,18 +53,25 @@ export function WorkoutCard() {
   // or a force-quit mid-workout has to land on.
   if (session) {
     return (
-      <section className={CARD_CLASS} data-testid="today-workout-active">
-        <h2 className="text-lg font-medium">Workout in progress</h2>
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Started {formatStartedAt(session.startedAt)}.
-        </p>
+      <section className="card" data-testid="today-workout-active">
+        <h2>Started {formatStartedAt(session.startedAt)}</h2>
         <button
           type="button"
+          className="today-row"
+          style={{ marginTop: 0 }}
           onClick={() => router.push("/workout")}
-          className="mt-4 w-full rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-on-accent)]"
           data-testid="resume-workout"
         >
-          Resume workout
+          <span className="row" style={{ gap: 9, minWidth: 0 }}>
+            <span className="lrow-i" style={IN_PROGRESS_TILE}>
+              <Icon name="timer" />
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <span className="lbl2">Today</span>
+              <span className="ttl">Workout in progress</span>
+            </span>
+          </span>
+          <span className="tag warn">Resume</span>
         </button>
       </section>
     );
@@ -59,21 +81,43 @@ export function WorkoutCard() {
 
   if (plan === null) {
     return (
-      <section className={CARD_CLASS} data-testid="today-workout-none">
-        <h2 className="text-lg font-medium">Nothing planned today</h2>
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Build a fourteen-day cycle and today’s workout shows up here.
-        </p>
+      <section className="card" data-testid="today-workout-none">
+        <div className="empty" style={{ padding: "18px 8px 16px" }}>
+          <div className="ico">
+            <Icon name="calendar" />
+          </div>
+          Nothing planned today
+          <div className="muted small" style={{ marginTop: 4 }}>
+            Build a fourteen-day cycle and today’s workout shows up here.
+          </div>
+        </div>
+        <Link href="/plan" className="btn primary" data-testid="today-plan-link">
+          <Icon name="plus" />
+          <span>Plan a cycle</span>
+        </Link>
       </section>
     );
   }
 
   if (plan.isRest) {
     return (
-      <section className={CARD_CLASS} data-testid="today-workout-rest">
-        <h2 className="text-lg font-medium">Rest day</h2>
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          Day {plan.dayOffset + 1} of the cycle. Nothing to log.
+      <section className="card" data-testid="today-workout-rest">
+        <h2>
+          Day {plan.dayOffset + 1} of {CYCLE_DAY_COUNT}
+        </h2>
+        <div className="today-row" style={{ marginTop: 0 }}>
+          <span className="row" style={{ gap: 9, minWidth: 0 }}>
+            <span className="lrow-i" style={REST_TILE}>
+              <Icon name="moon" />
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <span className="lbl2">Today</span>
+              <span className="ttl">Rest day</span>
+            </span>
+          </span>
+        </div>
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Nothing to log. Recovery is part of the cycle.
         </p>
       </section>
     );
@@ -107,46 +151,56 @@ export function WorkoutCard() {
     router.push("/workout");
   }
 
-  return (
-    <section className={CARD_CLASS} data-testid="today-workout">
-      <h2 className="text-lg font-medium">{plan.name ?? "Today’s workout"}</h2>
-      <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-        Day {plan.dayOffset + 1} · {plan.plannedExercises.length}{" "}
-        {plan.plannedExercises.length === 1 ? "exercise" : "exercises"}
-        {plan.estimatedMinutes === null ? "" : ` · ~${plan.estimatedMinutes} min`}
-      </p>
+  const count = plan.plannedExercises.length;
 
-      <ul className="mt-4 flex flex-col gap-2" data-testid="today-exercise-list">
+  return (
+    <section className="card" data-testid="today-workout">
+      <h2>
+        Day {plan.dayOffset + 1} of {CYCLE_DAY_COUNT} · {count}{" "}
+        {count === 1 ? "exercise" : "exercises"}
+        {plan.estimatedMinutes === null ? "" : ` · ~${plan.estimatedMinutes} min`}
+      </h2>
+
+      <ul className="plan-list" data-testid="today-exercise-list">
         {[...plan.plannedExercises]
           .sort((a, b) => a.position - b.position)
           .map((planned) => (
-            <li key={planned.id} className="flex justify-between gap-3 text-sm">
+            <li key={planned.id}>
               <span>{exerciseName(snapshot, planned.exerciseId)}</span>
-              <span className="shrink-0 text-[var(--color-ink-muted)]">
-                {setsAndReps(planned)}
-              </span>
+              <span className="ss">{setsAndReps(planned)}</span>
             </li>
           ))}
       </ul>
 
       {plan.notes === null ? null : (
-        <p className="mt-3 text-sm text-[var(--color-ink-muted)]">{plan.notes}</p>
+        <p className="muted small" style={{ marginTop: 10 }}>
+          {plan.notes}
+        </p>
       )}
 
       <button
         type="button"
+        className="today-row"
         onClick={() => void start()}
         disabled={starting}
-        className="mt-4 w-full rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-on-accent)] disabled:opacity-60"
         data-testid="start-workout"
       >
-        {starting ? "Starting…" : "Start workout"}
+        <span className="row" style={{ gap: 9, minWidth: 0 }}>
+          <span className="lrow-i">
+            <Icon name="dumbbell" />
+          </span>
+          <span style={{ minWidth: 0 }}>
+            <span className="lbl2">Today</span>
+            <span className="ttl">{plan.name ?? "Today’s workout"}</span>
+          </span>
+        </span>
+        <span className="tag acc">{starting ? "Starting…" : "Start"}</span>
       </button>
 
       {error === null ? null : (
-        <p className="mt-2 text-sm text-[var(--color-danger)]" role="alert">
+        <span className="alert" role="alert">
           {error}
-        </p>
+        </span>
       )}
     </section>
   );

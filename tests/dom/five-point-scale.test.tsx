@@ -95,17 +95,27 @@ describe("five-point scale", () => {
   });
 
   it("runs the colour along the scale's own polarity", () => {
+    // The step is what the stylesheet colours by, so it is the whole of the
+    // contract here: `.scale button[data-scale-step="1"]` is always the red end.
     const { unmount } = render(<Harness polarity="higher-is-better" />);
     expect(screen.getByTestId("scale-1").getAttribute("data-scale-step")).toBe("1");
     expect(screen.getByTestId("scale-5").getAttribute("data-scale-step")).toBe("5");
-    expect(screen.getByTestId("scale-5").className).toContain("border-scale-5");
     unmount();
 
     // Soreness: a high score is the bad end, so it takes the red step.
     render(<Harness polarity="higher-is-worse" />);
     expect(screen.getByTestId("scale-1").getAttribute("data-scale-step")).toBe("5");
     expect(screen.getByTestId("scale-5").getAttribute("data-scale-step")).toBe("1");
-    expect(screen.getByTestId("scale-5").className).toContain("border-scale-1");
+  });
+
+  it("fills only the selected cell", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByTestId("scale-4"));
+
+    expect(screen.getByTestId("scale-4").className).toBe("on");
+    expect(screen.getByTestId("scale-3").className).toBe("");
   });
 
   it("maps every score to a distinct step under both polarities", () => {

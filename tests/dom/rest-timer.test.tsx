@@ -196,6 +196,7 @@ function snapshot(
     todayPlan: {
       cycleId: newOperationId(),
       cycleStartsOn: "2026-08-24",
+      progress: { sessionsDone: 0, streakWeeks: 0 },
       date: "2026-08-29",
       dayOffset: 5,
       workoutDayId: newOperationId(),

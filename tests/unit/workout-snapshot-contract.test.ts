@@ -156,6 +156,7 @@ const populated: WorkoutSnapshot = {
         },
       },
     ],
+    progress: { sessionsDone: 4, streakWeeks: 2 },
   },
   exerciseNames: [
     {
@@ -250,6 +251,19 @@ describe("the snapshot wire contract", () => {
       bodyweightKg: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
+    });
+  });
+
+  it("still reads a snapshot cached before the cycle progress existed", () => {
+    const { progress: _omitted, ...planWithout } = populated.todayPlan!;
+    const cached: unknown = { ...populated, todayPlan: planWithout };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.todayPlan?.progress).toEqual({
+      sessionsDone: 0,
+      streakWeeks: 0,
     });
   });
 
