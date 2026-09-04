@@ -15,6 +15,10 @@ blocks: []
 
 ## Overview
 
+**Progress (2026-09-03): 3 of 7 phases done** — Phase 1 (licence/docs,
+`8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3 (Today/Workout/Plan
+screens, `4bf4b03`+`38dd708`+`831b61c`). Phases 4-7 not started.
+
 Executes the accepted brainstorm
 `plans/reports/brainstorm-260903-0928-opengym-look-on-cyclefit.md`. The user
 wants openGym's UI and UX on the phone and CycleFit's backend behind it.
@@ -198,45 +202,77 @@ weight?, reps?, sets?, sec?, why: [template, ...args] }`, `applyPrescription`;
 
 | #   | Phase                                                                                        | Status  | Depends on |
 | --- | -------------------------------------------------------------------------------------------- | ------- | ---------- |
-| 1   | [Licence, inventory and design-system doc](./phase-01-start.md)                              | Pending | —          |
-| 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Pending | 1          |
-| 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Pending | 2          |
+| 1   | [Licence, inventory and design-system doc](./phase-01-start.md)                              | Done    | —          |
+| 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Done    | 1          |
+| 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done    | 2          |
 | 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Pending | 3          |
 | 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Pending | 2          |
 | 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Pending | 4, 5       |
 | 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Pending | 3, 5       |
 
+Phases 4-7 have not started; there is no `src/domain/` yet. Phase 3 finished on
+2026-09-03, before the 2026-09-26 timebox cut in decision 9, so the cut is not
+triggered.
+
 Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4, 5, 6, 7.
-Phase 5 depends only on Phase 2 and may be pulled earlier if Phase 3 is
-blocked. Phase 7 is P3 and the first thing dropped after the timebox cut.
+Phase 5 depends only on Phase 2 and could have been pulled earlier if Phase 3
+was blocked — moot now, Phase 3 shipped. Phase 7 is P3 and the first thing
+dropped after the timebox cut.
 
 ## Success Criteria
 
-- [ ] `LICENSE` AGPL-3.0, `NOTICE.md`, README derivation statement, spec §4
+- [x] `LICENSE` AGPL-3.0, `NOTICE.md`, README derivation statement, spec §4
       rewritten; every copied file carries its origin header (grep test).
-- [ ] Both themes and all eight accents switch from Settings, persist on the
+      Met in Phase 1 (`8fe34d2`): `LICENSE` is the AGPL-3.0 text,
+      `package.json` `license: "AGPL-3.0-or-later"`, `NOTICE.md` exists,
+      `README.md` states the derivation, `docs/DESIGN_SYSTEM.md` and
+      `tests/unit/derived-file-headers.test.ts` exist (verified by reading
+      the files).
+- [x] Both themes and all eight accents switch from Settings, persist on the
       profile, survive reload without a flash on `/today` (DOM test for the
       pre-paint script; e2e toggles theme and reloads).
+      Met in Phase 2 (`3b7f2c3`): `src/features/settings/appearance-section.tsx`
+      exists; `phase-02-foundation.md` success criteria confirm
+      `tests/dom/theme.test.tsx` and `tests/integration/preferences-route.test.ts`
+      pass and `/today`/`/workout` stay static.
 - [ ] Phone-width screenshots of Today, Workout (idle, active set, rest
       running, complete), Plan, Library, Settings, Login next to the openGym
       demo in `plans/260903-0934-opengym-look-on-cyclefit/reports/`; layout,
       spacing, radii, type sizes and colours match by inspection.
-- [ ] Five-slot tab bar with icons; centre button starts today's workout or
+      Partly met: 23 both-theme screenshots of Today, Workout and Plan sit in
+      `reports/screens-phase-03/` with a class-by-class comparison note
+      (Phase 3). Library, Settings and Login shots do not exist yet — they
+      ship with Phase 5.
+- [x] Five-slot tab bar with icons; centre button starts today's workout or
       resumes the active one; rest timer bar sits above it while resting.
+      Met in Phase 2 (`3b7f2c3`): `bottom-nav.tsx` has `nav-today`, `nav-plan`,
+      `nav-start` (dumbbell/play icon), `nav-stats`, `library-link`;
+      `rest-timer.tsx` restyled as the fixed bar above it.
 - [ ] Progression port: every case of openGym's `progression.test.js`,
       `onerm.test.js` and the effort tests passes in TypeScript; the workout
       screen prefills targets from `nextPrescription` and shows `why`.
+      Not met: Phase 4 has not started, `src/domain/` does not exist.
 - [ ] Stats: activity heatmap, muscle map (front/back, week/month/all,
       untrained list), per-exercise e1RM curve, history list reachable from
       Stats.
+      Not met: Phase 6 has not started.
 - [ ] Media: matched exercises show the dataset animation in Library,
       detail and Workout with the Gym visual attribution; no media file in
       git or in the image.
+      Not met: Phase 7 has not started.
 - [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
       every phase; offline cold-start journey unchanged.
+      Not fully met: true through Phase 3 (`pnpm verify` exit 0 with
+      `/today`/`/workout` static, `pnpm test` 900/85, `pnpm test:integration`
+      406, `pnpm test:e2e` 30, at `831b61c`) but the criterion covers every
+      phase and Phases 4-7 have not run.
 - [ ] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
       dependency; whole-app plan Phase 4 row and `docs/PROGRESSION_ENGINE.md`
       point at the port.
+      Partly met: the AI first cycle plan's `plan.md` (line 143-147) and
+      whole-app plan's `plan.md` (line 44) both already reference this plan's
+      Phase 2/4. `docs/PROGRESSION_ENGINE.md` does not yet mention the port or
+      this plan (grepped, no hits) — that rewrite is Phase 4 work.
 
 ## Docs impact
 

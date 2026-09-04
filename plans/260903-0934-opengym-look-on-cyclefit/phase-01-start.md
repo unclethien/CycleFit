@@ -101,6 +101,15 @@ clone is kept in the repo and no directory of openGym source is vendored.
 6. `pnpm verify`. Commit: `docs(license): derive CycleFit from openGym under
 AGPL and document the design system`.
 
+## Progress Notes
+
+- **Done, 2026-09-03, commit `8fe34d2`.** The commit adds the full AGPL-3.0
+  `LICENSE` (661 lines), `NOTICE.md`, the `license: "AGPL-3.0-or-later"` field
+  in `package.json`, the AGPL badge and derivation paragraph in `README.md`,
+  `docs/DESIGN_SYSTEM.md`, and the rewritten spec section, alongside
+  `tests/unit/derived-file-headers.test.ts` which enforces the origin header on
+  every derived file.
+
 ## Success Criteria
 
 - [x] `LICENSE` is AGPL-3.0; `NOTICE.md` names openGym, the commit and

@@ -124,9 +124,9 @@ No component reads the snapshot except through `use-workout-snapshot.ts`.
    exercise picker sheet; action sheet. DOM tests updated
    (`tests/dom/cycle-editor.test.tsx` and siblings); run
    `planning.spec.ts`.
-4. Both-theme screenshots via Playwright into `reports/screens-phase-03/`;
+4. ✅ Both-theme screenshots via Playwright into `reports/screens-phase-03/`;
    side-by-side note against openGym's demo in the report.
-5. `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e`. Commit per
+5. ✅ `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e`. Commit per
    screen: `feat(today): rebuild the today screen in the openGym home
 grammar`, `feat(workout): guide set logging through sheets and timers`,
    `feat(plan): rebuild the cycle list and editor as day cards`.
@@ -203,6 +203,9 @@ grammar`, `feat(workout): guide set logging through sheets and timers`,
   green with `/today` and `/workout` still static; e2e `offline-workout`,
   `workouts`, `pwa`, `planning` 15 green; both-theme screenshots of the workout,
   weigh-in, finish and substitute sheets in `reports/screens-phase-03/`.
+- **Steps 4 and 5 done, 2026-09-03.** 23 both-theme screenshots and the
+  class-by-class comparison note sit in `reports/screens-phase-03/`. Phase 3
+  ships as three commits: `4bf4b03` Today, `38dd708` Workout, `831b61c` Plan.
 - **Step 3 (Plan) done, 2026-09-03.** The list is `Plan.jsx`'s routines
   list: `.hdr` "Plan" with a house link, cycles as `.item` links grouped under
   Active / Drafts / Done with a status `.tag`, the `.empty` state keeps
@@ -255,15 +258,19 @@ grammar`, `feat(workout): guide set logging through sheets and timers`,
 
 ## Success Criteria
 
-- [ ] Today, Workout and Plan visually match openGym's Home, Workout and
+- [x] Today, Workout and Plan visually match openGym's Home, Workout and
       Plan/RoutineEdit at 390 px in both themes (screenshots in reports).
-- [ ] Set logging, supersets, timed and bodyweight sets, substitution,
+      23 shots in `reports/screens-phase-03/`, compared class by class in
+      `reports/screens-phase-03/comparison.md`; openGym's demo no longer
+      resolves, so the comparison is against its markup and stylesheet at the
+      pinned commit.
+- [x] Set logging, supersets, timed and bodyweight sets, substitution,
       finish and PR toast all work offline (e2e green).
-- [ ] Planning journey e2e green with the editor as day cards.
-- [ ] `/today`, `/workout` still `force-static`; PWA spec green.
-- [ ] No component writes the offline snapshot; queue path untouched (diff
-      of `set-operations.ts`/`session-operations.ts` limited to signatures if
-      any).
+- [x] Planning journey e2e green with the editor as day cards.
+- [x] `/today`, `/workout` still `force-static`; PWA spec green.
+- [x] No component writes the offline snapshot; queue path untouched: a diff
+      of `src/lib/offline/`, `set-operations.ts` and `session-operations.ts`
+      across the whole phase (`3b7f2c3..831b61c`) comes back empty.
 
 ## Risk Assessment
 
