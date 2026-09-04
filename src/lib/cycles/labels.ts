@@ -1,5 +1,6 @@
 import type {
   EXERCISE_GROUP_KINDS,
+  PROGRESSION_STRATEGIES,
   TRAINING_CYCLE_STATUSES,
 } from "@/lib/cycles/plan-input";
 
@@ -27,4 +28,41 @@ export const TRAINING_CYCLE_STATUS_LABELS: Record<
   active: "active",
   completed: "completed",
   archived: "archived",
+};
+
+/** The progression rules as the builder names them, with a one-line hint each. */
+export const PROGRESSION_STRATEGY_LABELS: Record<
+  (typeof PROGRESSION_STRATEGIES)[number],
+  string
+> = {
+  manual: "Manual",
+  linear: "Linear",
+  double_progression: "Double progression",
+  amrap_based: "AMRAP-based",
+  time_progression: "Time progression",
+  bodyweight_progression: "Bodyweight progression",
+  repetition_progression: "Repetition progression",
+};
+
+export const PROGRESSION_STRATEGY_HINTS: Record<
+  (typeof PROGRESSION_STRATEGIES)[number],
+  string
+> = {
+  manual: "Targets never move on their own.",
+  linear: "Add load once every set hits its reps.",
+  double_progression: "Fill the rep range, then add load.",
+  amrap_based: "The last set is open; beat the threshold to add load.",
+  time_progression: "Hold a little longer each time.",
+  bodyweight_progression: "More reps, then more sets, then added load.",
+  repetition_progression: "Fixed load; the reps climb.",
+};
+
+/** One line under each group kind in the builder's picker. */
+export const EXERCISE_GROUP_KIND_HINTS: Record<
+  (typeof EXERCISE_GROUP_KINDS)[number],
+  string
+> = {
+  normal: "Sets with rest between, as usual.",
+  superset: "Back-to-back exercises, rest after the pair.",
+  circuit: "Rounds through every exercise in turn.",
 };

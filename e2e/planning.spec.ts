@@ -133,10 +133,16 @@ test.describe("onboarding and manual planning", () => {
       await match.click();
 
       await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
-      await page.getByTestId("sets-0-0").fill("4");
-      await page.getByTestId("rep-min-0-0").fill("5");
-      await page.getByTestId("rep-max-0-0").fill("8");
-      await page.getByTestId("progression-0-0").selectOption("double_progression");
+
+      // Targets live in the exercise's settings sheet, opened from its row.
+      await page.getByTestId("exercise-row-0-0").click();
+      await page.getByTestId("sets-0-0-value").fill("4");
+      await page.getByTestId("rep-min-0-0-value").fill("5");
+      await page.getByTestId("rep-max-0-0-value").fill("8");
+      await page.getByTestId("progression-0-0").click();
+      await page.getByTestId("pick-progression-0-0-double_progression").click();
+      await page.getByTestId("exercise-settings-done-0-0").click();
+      await expect(page.getByTestId("exercise-row-0-0")).toContainText("4 × 5–8");
 
       // Days the user does not train are marked rest, not left blank.
       await page.getByTestId("rest-toggle-1").click();

@@ -1,0 +1,260 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CycleEditor } from "@/features/cycles/cycle-editor";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+
+/**
+ * The exercise settings sheet, driven the way a user drives it: through the
+ * editor, so what the sheet writes is what the save sends.
+ */
+
+const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/plan/new",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const SQUAT = { id: "01936b3c-0000-7000-8000-0000000000a1", name: "Back Squat" };
+
+type SentExercise = {
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetDurationSeconds: number | null;
+  targetLoadKg: number | null;
+  restSeconds: number | null;
+  targetRir: number | null;
+  targetRpe: number | null;
+  progressionStrategy: string;
+};
+
+let sent: { url: string; body: unknown }[] = [];
+
+function renderEditor(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CycleEditor />
+      <Sheets />
+    </QueryClientProvider>,
+  );
+}
+
+async function openSquatSettings(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await user.click(screen.getByTestId("add-exercise-0"));
+  await user.type(screen.getByTestId("exercise-search-input"), SQUAT.name);
+  await user.click(await screen.findByTestId(`pick-exercise-${SQUAT.id}`));
+  await user.click(screen.getByTestId("exercise-row-0-0"));
+  expect(screen.getByTestId("exercise-settings")).toBeDefined();
+}
+
+async function savedExercise(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<SentExercise> {
+  await user.click(screen.getByTestId("save-cycle"));
+  await waitFor(() =>
+    expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+  );
+  const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+    days: { exercises: SentExercise[] }[];
+  };
+  return body.days[0]?.exercises[0] as SentExercise;
+}
+
+beforeEach(() => {
+  sent = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      sent.push({
+        url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+      if (url.startsWith("/api/exercises")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ rows: [{ ...SQUAT, modality: "strength" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ cycleId: "new-cycle-id" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetUi();
+});
+
+describe("exercise settings sheet", () => {
+  it("steps sets, load and rest into the plan and shows them on the row", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    // Sets → 4; load → 2.5 (one step up from nothing); rest → 15.
+    for (const stepper of ["sets-0-0", "load-0-0", "rest-0-0"]) {
+      await user.click(
+        within(screen.getByTestId(stepper)).getByRole("button", { name: "Increase" }),
+      );
+    }
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain(
+      "4 × 8–12 · 2.5 kg · rest 0:15",
+    );
+
+    const exercise = await savedExercise(user);
+    expect(exercise.sets).toBe(4);
+    expect(exercise.targetLoadKg).toBe(2.5);
+    expect(exercise.restSeconds).toBe(15);
+  });
+
+  it("swaps the rep range for a hold when the target becomes time, and back", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
+    expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
+    expect(screen.queryByTestId("rep-min-0-0")).toBeNull();
+
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain("3 × 45 s");
+
+    // Back to reps restores a range rather than leaving the hold behind.
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("pick-target-mode-0-0-reps"));
+    expect(screen.getByTestId("rep-min-0-0-value")).toHaveProperty("value", "8");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.targetDurationSeconds).toBeNull();
+    expect(exercise.repMin).toBe(8);
+    expect(exercise.repMax).toBe(12);
+  });
+
+  it("keeps a timed target free of reps when saved", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.targetDurationSeconds).toBe(45);
+    expect(exercise.repMin).toBeNull();
+    expect(exercise.repMax).toBeNull();
+  });
+
+  it("holds one effort scale at a time", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("pick-effort-scale-0-0-rir"));
+    expect(screen.getByTestId("effort-0-0-value")).toHaveProperty("value", "2");
+
+    // RIR and RPE run in opposite directions, so picking RPE must drop the RIR.
+    await user.click(screen.getByTestId("pick-effort-scale-0-0-rpe"));
+    expect(screen.getByTestId("effort-0-0-value")).toHaveProperty("value", "8");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.targetRir).toBeNull();
+    expect(exercise.targetRpe).toBe(8);
+  });
+
+  it("picks a progression rule and shows it as a chip on the row", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-double_progression"));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain(
+      "Double progression",
+    );
+
+    const exercise = await savedExercise(user);
+    expect(exercise.progressionStrategy).toBe("double_progression");
+  });
+
+  it("says when a search matches nothing rather than showing an empty list", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ rows: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    renderEditor();
+
+    await user.click(screen.getByTestId("add-exercise-0"));
+    // One character searches nothing: below two, every query returns most of the
+    // catalog, which is a slow way to show the user nothing they wanted.
+    await user.type(screen.getByTestId("exercise-search-input"), "z");
+    expect(screen.queryByTestId("picker-empty")).toBeNull();
+
+    await user.type(screen.getByTestId("exercise-search-input"), "zz");
+    expect(await screen.findByTestId("picker-empty")).toBeDefined();
+  });
+
+  it("reports a failed catalog search inside the picker", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new Error("Network is down."))),
+    );
+    renderEditor();
+
+    await user.click(screen.getByTestId("add-exercise-0"));
+    await user.type(screen.getByTestId("exercise-search-input"), "bench");
+
+    const error = await screen.findByTestId("picker-error");
+    expect(error.textContent).toContain("Network is down.");
+    // The sheet stays open so the search can be retried.
+    expect(screen.getByTestId("exercise-picker")).toBeDefined();
+  });
+
+  it("removes the exercise from its day", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("remove-exercise-0-0"));
+
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("exercise-row-0-0")).toBeNull();
+  });
+});

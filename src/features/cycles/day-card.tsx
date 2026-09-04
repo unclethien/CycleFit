@@ -1,20 +1,31 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/RoutineEdit.jsx, the exercise list with `.ss-label` and
+ * `.item.in-ss`), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: one card
+ * per cycle day driven by react-hook-form field arrays; a row opens the
+ * exercise settings sheet; groups are records edited in their own sheet and a
+ * bracket label marks where each begins.
+ */
 "use client";
 
-import { useState } from "react";
 import { useFieldArray, useFormContext, useWatch } from "react-hook-form";
 import { uuidv7 } from "uuidv7";
 
-import { ExercisePicker } from "./exercise-picker";
+import { Icon } from "@/components/icon";
+import { Button, Switch, TextField } from "@/components/controls";
 import { FieldError } from "@/features/forms/fields";
-import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
-import { nullableNumber } from "@/lib/forms/numbers";
+import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
+import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import {
-  EXERCISE_GROUP_KINDS,
   MAX_EXERCISES_PER_DAY,
   MAX_GROUPS_PER_DAY,
-  PROGRESSION_STRATEGIES,
   type CyclePlanInput,
 } from "@/lib/cycles/plan-input";
+
+import { openExercisePicker } from "./exercise-picker";
+import { openExerciseSettings } from "./exercise-settings-sheet";
+import { openGroupSettings } from "./group-settings-sheet";
 
 /**
  * One of the fourteen days.
@@ -24,23 +35,32 @@ import {
  * (fourteen distinct offsets) can only be validated against the whole tree, and
  * threading `control` down by hand for that would be noise.
  *
- * Custom UI, never a table — PRODUCT_SPEC §13 puts planning in the same class
- * as the logger, and FRONTEND_DATA_ARCHITECTURE.md §5 says so explicitly.
+ * The sheets render outside this tree (they mount in the app layout), so they
+ * receive the form object itself and write through `setValue`.
  */
 
-const INPUT_CLASS =
-  "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-2";
+type ExerciseErrors = {
+  [field: string]: { message?: string } | undefined;
+};
 
-const NUMBER_CLASS = `${INPUT_CLASS} w-20`;
-
-const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-/** The weekday a day offset lands on, so the plan reads like a calendar. */
-function weekdayFor(startsOn: string, dayOffset: number): string {
-  const date = new Date(`${startsOn}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return "";
-  date.setUTCDate(date.getUTCDate() + dayOffset);
-  return DAY_LABELS[date.getUTCDay()] ?? "";
+/** The first message on any of the exercise's own fields, whichever it is. */
+function firstExerciseError(errors: ExerciseErrors | undefined): string | undefined {
+  if (!errors) return undefined;
+  for (const key of [
+    "repMax",
+    "repMin",
+    "sets",
+    "targetLoadKg",
+    "targetDurationSeconds",
+    "restSeconds",
+    "targetRir",
+    "targetRpe",
+    "groupId",
+  ]) {
+    const message = errors[key]?.message;
+    if (message) return message;
+  }
+  return undefined;
 }
 
 export function DayCard({
@@ -55,7 +75,6 @@ export function DayCard({
   onNameExercise: (exerciseId: string, name: string) => void;
 }) {
   const form = useFormContext<CyclePlanInput>();
-  const [picking, setPicking] = useState(false);
 
   const groups = useFieldArray({
     control: form.control,
@@ -66,13 +85,15 @@ export function DayCard({
     name: `days.${dayIndex}.exercises`,
   });
 
-  const isRest = useWatch({ control: form.control, name: `days.${dayIndex}.isRest` });
+  const isRest =
+    useWatch({ control: form.control, name: `days.${dayIndex}.isRest` }) ?? false;
+  const groupValues =
+    useWatch({ control: form.control, name: `days.${dayIndex}.groups` }) ?? [];
+  const exerciseValues =
+    useWatch({ control: form.control, name: `days.${dayIndex}.exercises` }) ?? [];
 
   const dayErrors = form.formState.errors.days?.[dayIndex];
-
-  function addGroup(): void {
-    groups.append({ id: uuidv7(), kind: "superset", label: null, rounds: null });
-  }
+  const write = { shouldDirty: true } as const;
 
   /**
    * Removing a group must also un-group its exercises. The schema refuses an
@@ -86,303 +107,240 @@ export function DayCard({
 
     current.forEach((exercise, index) => {
       if (exercise.groupId === removedId) {
-        form.setValue(`days.${dayIndex}.exercises.${index}.groupId`, null);
+        form.setValue(`days.${dayIndex}.exercises.${index}.groupId`, null, write);
       }
     });
 
     groups.remove(groupIndex);
   }
 
+  function openGroup(groupIndex: number): void {
+    openGroupSettings({
+      form,
+      dayIndex,
+      groupIndex,
+      onRemove: () => removeGroup(groupIndex),
+    });
+  }
+
+  function addGroup(): void {
+    const groupIndex = groups.fields.length;
+    groups.append({
+      id: uuidv7(),
+      kind: "superset",
+      label: null,
+      rounds: null,
+      restSecondsAfter: null,
+    });
+    openGroup(groupIndex);
+  }
+
+  function openExercise(exerciseIndex: number, name: string): void {
+    openExerciseSettings({
+      form,
+      dayIndex,
+      exerciseIndex,
+      name,
+      onRemove: () => exercises.remove(exerciseIndex),
+    });
+  }
+
+  function addExercise(): void {
+    openExercisePicker((exercise) => {
+      onNameExercise(exercise.id, exercise.name);
+      exercises.append({
+        id: uuidv7(),
+        exerciseId: exercise.id,
+        groupId: null,
+        sets: 3,
+        repMin: 8,
+        repMax: 12,
+      });
+    });
+  }
+
+  const date = dayDate(startsOn, dayIndex);
+  const groupIndexById = new Map(groupValues.map((group, index) => [group.id, index]));
+
+  /**
+   * The row that opens each group's bracket, decided before anything renders:
+   * a set filled in while mapping would make the orphan-group list below
+   * depend on the order the two maps happen to run in.
+   */
+  const bracketRowByGroupId = new Map<string, number>();
+  exerciseValues.forEach((exercise, index) => {
+    const groupId = exercise.groupId ?? null;
+    if (groupId === null || !groupIndexById.has(groupId)) return;
+    if (!bracketRowByGroupId.has(groupId)) bracketRowByGroupId.set(groupId, index);
+  });
+
   return (
     <section
-      className="flex flex-col gap-3 rounded-xl border border-[var(--color-border-subtle)] px-4 py-4"
+      className={`card daycard${isRest ? " rest" : ""}`}
       data-testid={`day-card-${dayIndex}`}
     >
-      <header className="flex items-center justify-between gap-2">
-        <h3 className="font-medium">
-          Day {dayIndex + 1}
-          <span className="ml-2 text-sm text-[var(--color-ink-muted)]">
-            {weekdayFor(startsOn, dayIndex)}
-          </span>
-        </h3>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            data-testid={`rest-toggle-${dayIndex}`}
-            {...form.register(`days.${dayIndex}.isRest`)}
-          />
-          Rest day
-        </label>
-      </header>
-
-      {isRest ? (
-        <p className="text-sm text-[var(--color-ink-muted)]">Nothing scheduled.</p>
-      ) : (
-        <>
-          <input
-            type="text"
-            placeholder="Name this day, e.g. Upper A"
-            data-testid={`day-name-${dayIndex}`}
-            className={INPUT_CLASS}
-            {...form.register(`days.${dayIndex}.name`)}
-          />
-
-          {groups.fields.length > 0 ? (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm text-[var(--color-ink-muted)]">Groups</legend>
-              {groups.fields.map((group, groupIndex) => (
-                <div key={group.id} className="flex flex-wrap items-center gap-2">
-                  <select
-                    data-testid={`group-kind-${dayIndex}-${groupIndex}`}
-                    className={INPUT_CLASS}
-                    {...form.register(`days.${dayIndex}.groups.${groupIndex}.kind`)}
-                  >
-                    {EXERCISE_GROUP_KINDS.map((kind) => (
-                      <option key={kind} value={kind}>
-                        {EXERCISE_GROUP_KIND_LABELS[kind]}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    maxLength={8}
-                    placeholder="Label"
-                    data-testid={`group-label-${dayIndex}-${groupIndex}`}
-                    className={`${INPUT_CLASS} w-24`}
-                    {...form.register(`days.${dayIndex}.groups.${groupIndex}.label`)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeGroup(groupIndex)}
-                    data-testid={`remove-group-${dayIndex}-${groupIndex}`}
-                    className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </fieldset>
-          ) : null}
-
-          <ul className="flex flex-col gap-3">
-            {exercises.fields.map((field, exerciseIndex) => (
-              <ExerciseRow
-                key={field.id}
-                dayIndex={dayIndex}
-                exerciseIndex={exerciseIndex}
-                exerciseNames={exerciseNames}
-                groupOptions={groups.fields.map((_group, index) => ({
-                  id: form.getValues(`days.${dayIndex}.groups.${index}.id`) ?? "",
-                  label:
-                    form.getValues(`days.${dayIndex}.groups.${index}.label`) ??
-                    `Group ${index + 1}`,
-                }))}
-                onRemove={() => exercises.remove(exerciseIndex)}
-              />
-            ))}
-          </ul>
-
-          {picking ? (
-            <ExercisePicker
-              onCancel={() => setPicking(false)}
-              onPick={(exercise) => {
-                onNameExercise(exercise.id, exercise.name);
-                exercises.append({
-                  id: uuidv7(),
-                  exerciseId: exercise.id,
-                  groupId: null,
-                  sets: 3,
-                  repMin: 8,
-                  repMax: 12,
-                });
-                setPicking(false);
-              }}
-            />
+      <div className="dayhd">
+        <div className="grow">
+          <div className="daylbl">
+            Day {dayIndex + 1}
+            {date ? ` · ${date}` : ""}
+          </div>
+          {isRest ? (
+            <div className="ss">Rest day</div>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {exercises.fields.length < MAX_EXERCISES_PER_DAY ? (
-                <button
-                  type="button"
-                  onClick={() => setPicking(true)}
-                  data-testid={`add-exercise-${dayIndex}`}
-                  className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
-                >
-                  Add exercise
-                </button>
-              ) : null}
-              {groups.fields.length < MAX_GROUPS_PER_DAY ? (
-                <button
-                  type="button"
-                  onClick={addGroup}
-                  data-testid={`add-group-${dayIndex}`}
-                  className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
-                >
-                  Add group
-                </button>
-              ) : null}
-            </div>
+            <TextField
+              placeholder="Name this day, e.g. Upper A"
+              aria-label={`Day ${dayIndex + 1} name`}
+              data-testid={`day-name-${dayIndex}`}
+              {...form.register(`days.${dayIndex}.name`)}
+            />
           )}
+        </div>
+        <div className="restsw">
+          <span className="small dim">Rest</span>
+          <Switch
+            checked={isRest}
+            aria-label={`Day ${dayIndex + 1} is a rest day`}
+            data-testid={`rest-toggle-${dayIndex}`}
+            onChange={(checked) =>
+              form.setValue(`days.${dayIndex}.isRest`, checked, write)
+            }
+          />
+        </div>
+      </div>
+
+      {isRest ? null : (
+        <>
+          {exercises.fields.length > 0 || groupValues.length > 0 ? (
+            <ul className="list exlist">
+              {exercises.fields.map((field, exerciseIndex) => {
+                const exercise = exerciseValues[exerciseIndex];
+                const name =
+                  (exercise === undefined
+                    ? undefined
+                    : exerciseNames.get(exercise.exerciseId)) ?? "Exercise";
+                const groupId = exercise?.groupId ?? null;
+                const groupIndex =
+                  groupId === null ? undefined : groupIndexById.get(groupId);
+                const group =
+                  groupIndex === undefined ? undefined : groupValues[groupIndex];
+                const opensBracket =
+                  group !== undefined &&
+                  bracketRowByGroupId.get(group.id) === exerciseIndex;
+                const strategy = exercise?.progressionStrategy ?? "manual";
+
+                return (
+                  <li key={field.id} className="exrow">
+                    {opensBracket && groupIndex !== undefined ? (
+                      <button
+                        type="button"
+                        className="ss-label"
+                        data-testid={`edit-group-${dayIndex}-${groupIndex}`}
+                        onClick={() => openGroup(groupIndex)}
+                      >
+                        <Icon name="link" />
+                        {groupTitle(group, groupIndex)}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={`item${group === undefined ? "" : " in-ss"}`}
+                      data-testid={`exercise-row-${dayIndex}-${exerciseIndex}`}
+                      onClick={() => openExercise(exerciseIndex, name)}
+                    >
+                      <span className="lrow-i">
+                        <Icon name="dumbbell" />
+                      </span>
+                      <div className="grow">
+                        <div
+                          className="tt"
+                          data-testid={`exercise-name-${dayIndex}-${exerciseIndex}`}
+                        >
+                          {name}
+                        </div>
+                        <div className="ss">
+                          {exercise === undefined ? "" : exerciseLine(exercise)}
+                        </div>
+                      </div>
+                      {strategy === "manual" ? null : (
+                        <span className="tag acc">
+                          {PROGRESSION_STRATEGY_LABELS[strategy]}
+                        </span>
+                      )}
+                      <Icon name="chevronRight" className="chev" />
+                    </button>
+                    <FieldError
+                      message={firstExerciseError(
+                        dayErrors?.exercises?.[exerciseIndex] as
+                          ExerciseErrors | undefined,
+                      )}
+                      testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
+                    />
+                  </li>
+                );
+              })}
+              {groupValues.map((group, groupIndex) =>
+                bracketRowByGroupId.has(group.id) ? null : (
+                  <li key={group.id} className="exrow">
+                    <button
+                      type="button"
+                      className="ss-label"
+                      data-testid={`edit-group-${dayIndex}-${groupIndex}`}
+                      onClick={() => openGroup(groupIndex)}
+                    >
+                      <Icon name="link" />
+                      {groupTitle(group, groupIndex)}
+                      <span className="dim"> · no exercises yet</span>
+                    </button>
+                  </li>
+                ),
+              )}
+            </ul>
+          ) : (
+            <p className="small dim dayempty">No exercises yet.</p>
+          )}
+
+          <div className="row dayact">
+            {exercises.fields.length < MAX_EXERCISES_PER_DAY ? (
+              <Button
+                size="sm"
+                variant="tinted"
+                icon="plus"
+                onClick={addExercise}
+                data-testid={`add-exercise-${dayIndex}`}
+              >
+                Add exercise
+              </Button>
+            ) : null}
+            {groups.fields.length < MAX_GROUPS_PER_DAY ? (
+              <Button
+                size="sm"
+                icon="link"
+                onClick={addGroup}
+                data-testid={`add-group-${dayIndex}`}
+              >
+                Add group
+              </Button>
+            ) : null}
+          </div>
         </>
       )}
 
       {/*
-        `exercises.root`, not `exercises.message`: react-hook-form files an
-        error that belongs to a field array as a whole under `root`, leaving the
-        indexed entries for per-item errors. Read the wrong one and the save is
-        held back with nothing on screen to say why.
+        An error on the day's exercises as a whole lands under `root` when the
+        resolver can see registered rows below it, and on the array entry itself
+        when it cannot — the rows here are edited through a sheet, not through
+        registered inputs. Read only one of the two and the save is held back
+        with nothing on screen to say why.
       */}
       <FieldError
-        message={dayErrors?.exercises?.root?.message ?? dayErrors?.root?.message}
+        message={
+          dayErrors?.exercises?.root?.message ??
+          dayErrors?.exercises?.message ??
+          dayErrors?.root?.message
+        }
         testId={`day-error-${dayIndex}`}
       />
     </section>
-  );
-}
-
-function ExerciseRow({
-  dayIndex,
-  exerciseIndex,
-  exerciseNames,
-  groupOptions,
-  onRemove,
-}: {
-  dayIndex: number;
-  exerciseIndex: number;
-  exerciseNames: Map<string, string>;
-  groupOptions: { id: string; label: string }[];
-  onRemove: () => void;
-}) {
-  const form = useFormContext<CyclePlanInput>();
-  const base = `days.${dayIndex}.exercises.${exerciseIndex}` as const;
-
-  const exerciseId = useWatch({ control: form.control, name: `${base}.exerciseId` });
-
-  const errors = form.formState.errors.days?.[dayIndex]?.exercises?.[exerciseIndex];
-
-  /**
-   * Every optional numeric target here is genuinely optional — a timed exercise
-   * has no load — so an empty box has to reach the schema as null rather than
-   * as the 0 or NaN a raw conversion would produce.
-   */
-  const numeric = { setValueAs: nullableNumber };
-
-  return (
-    <li
-      className="flex flex-col gap-2 rounded-lg bg-[var(--color-surface-raised)] px-3 py-3"
-      data-testid={`exercise-row-${dayIndex}-${exerciseIndex}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className="text-sm font-medium"
-          data-testid={`exercise-name-${dayIndex}-${exerciseIndex}`}
-        >
-          {(exerciseId === undefined ? undefined : exerciseNames.get(exerciseId)) ??
-            "Exercise"}
-        </span>
-        <button
-          type="button"
-          onClick={onRemove}
-          data-testid={`remove-exercise-${dayIndex}-${exerciseIndex}`}
-          className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-1 text-sm"
-        >
-          Remove
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <label className="flex items-center gap-1">
-          Sets
-          <input
-            type="number"
-            min={1}
-            data-testid={`sets-${dayIndex}-${exerciseIndex}`}
-            className={NUMBER_CLASS}
-            {...form.register(`${base}.sets`, numeric)}
-          />
-        </label>
-        <label className="flex items-center gap-1">
-          Reps
-          <input
-            type="number"
-            min={0}
-            data-testid={`rep-min-${dayIndex}-${exerciseIndex}`}
-            className={NUMBER_CLASS}
-            {...form.register(`${base}.repMin`, numeric)}
-          />
-        </label>
-        <span aria-hidden>–</span>
-        <input
-          type="number"
-          min={0}
-          aria-label="Maximum reps"
-          data-testid={`rep-max-${dayIndex}-${exerciseIndex}`}
-          className={NUMBER_CLASS}
-          {...form.register(`${base}.repMax`, numeric)}
-        />
-        <label className="flex items-center gap-1">
-          kg
-          <input
-            type="number"
-            min={0}
-            step="0.5"
-            data-testid={`load-${dayIndex}-${exerciseIndex}`}
-            className={NUMBER_CLASS}
-            {...form.register(`${base}.targetLoadKg`, numeric)}
-          />
-        </label>
-        <label className="flex items-center gap-1">
-          Rest s
-          <input
-            type="number"
-            min={0}
-            data-testid={`rest-${dayIndex}-${exerciseIndex}`}
-            className={NUMBER_CLASS}
-            {...form.register(`${base}.restSeconds`, numeric)}
-          />
-        </label>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <label className="flex items-center gap-1">
-          Progression
-          <select
-            data-testid={`progression-${dayIndex}-${exerciseIndex}`}
-            className={INPUT_CLASS}
-            {...form.register(`${base}.progressionStrategy`)}
-          >
-            {PROGRESSION_STRATEGIES.map((strategy) => (
-              <option key={strategy} value={strategy}>
-                {strategy.replaceAll("_", " ")}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {groupOptions.length > 0 ? (
-          <label className="flex items-center gap-1">
-            Group
-            <select
-              data-testid={`group-${dayIndex}-${exerciseIndex}`}
-              className={INPUT_CLASS}
-              {...form.register(`${base}.groupId`, {
-                setValueAs: (value: string) => (value === "" ? null : value),
-              })}
-            >
-              <option value="">Ungrouped</option>
-              {groupOptions.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-      </div>
-
-      <FieldError
-        message={errors?.repMax?.message ?? errors?.targetLoadKg?.message}
-        testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
-      />
-    </li>
   );
 }

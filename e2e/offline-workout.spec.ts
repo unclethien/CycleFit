@@ -98,9 +98,11 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
   await match.click();
 
   await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
-  await page.getByTestId("sets-0-0").fill("3");
-  await page.getByTestId("rep-min-0-0").fill("5");
-  await page.getByTestId("rep-max-0-0").fill("8");
+  await page.getByTestId("exercise-row-0-0").click();
+  await page.getByTestId("sets-0-0-value").fill("3");
+  await page.getByTestId("rep-min-0-0-value").fill("5");
+  await page.getByTestId("rep-max-0-0-value").fill("8");
+  await page.getByTestId("exercise-settings-done-0-0").click();
 
   await page.getByTestId("save-cycle").click();
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
