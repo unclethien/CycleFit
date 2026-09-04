@@ -1,0 +1,120 @@
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { CycleList } from "@/features/cycles/cycle-list";
+import type { CycleSummary } from "@/server/repositories/cycle-editor";
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary {
+  return {
+    status: "draft",
+    startsOn: "2026-09-07",
+    endsOn: "2026-09-20",
+    goal: null,
+    source: "manual",
+    approvedAt: null,
+    workoutDayCount: 14,
+    plannedExerciseCount: 8,
+    ...overrides,
+  };
+}
+
+describe("cycle list", () => {
+  it("offers a way to build the first cycle when there are none", () => {
+    render(<CycleList cycles={[]} />);
+
+    expect(screen.getByTestId("no-cycles")).toBeDefined();
+    expect(screen.getByTestId("new-cycle-link").getAttribute("href")).toBe("/plan/new");
+  });
+
+  it("groups cycles by what can still be done with them", () => {
+    render(
+      <CycleList
+        cycles={[
+          cycle({ id: "done-1", status: "completed" }),
+          cycle({ id: "live-1", status: "active", goal: "Peak" }),
+          cycle({ id: "draft-1" }),
+          cycle({ id: "archived-1", status: "archived" }),
+        ]}
+      />,
+    );
+
+    const headings = screen
+      .getAllByRole("heading", { level: 4 })
+      .map((h) => h.textContent);
+    // Active first: it is the one the user is training on today.
+    expect(headings).toEqual(["Active", "Drafts", "Done"]);
+
+    // Completed and archived share the one section — neither can be edited.
+    expect(screen.getByTestId("cycle-card-done-1")).toBeDefined();
+    expect(screen.getByTestId("cycle-card-archived-1")).toBeDefined();
+  });
+
+  it("says nothing about a status section it has no cycles for", () => {
+    render(<CycleList cycles={[cycle({ id: "draft-1" })]} />);
+
+    const headings = screen
+      .getAllByRole("heading", { level: 4 })
+      .map((h) => h.textContent);
+    expect(headings).toEqual(["Drafts"]);
+  });
+
+  it("marks the active cycle so it reads apart from the drafts", () => {
+    render(
+      <CycleList
+        cycles={[cycle({ id: "live-1", status: "active" }), cycle({ id: "draft-1" })]}
+      />,
+    );
+
+    const active = screen.getByTestId("cycle-status-live-1");
+    expect(active.textContent).toBe("Active");
+    expect(active.className).toContain("acc");
+    // The draft is a plain tag: only one cycle can be the live one.
+    expect(screen.getByTestId("cycle-status-draft-1").className).not.toContain("acc");
+  });
+
+  it("titles a card by its goal, and names it when there is none", () => {
+    render(
+      <CycleList
+        cycles={[
+          cycle({ id: "with-goal", goal: "Base building" }),
+          cycle({ id: "no-goal", goal: null }),
+        ]}
+      />,
+    );
+
+    expect(
+      within(screen.getByTestId("cycle-card-with-goal")).getByText("Base building"),
+    ).toBeDefined();
+    expect(
+      within(screen.getByTestId("cycle-card-no-goal")).getByText("Training cycle"),
+    ).toBeDefined();
+  });
+
+  it("counts the days and exercises on the card", () => {
+    render(
+      <CycleList
+        cycles={[cycle({ id: "c1", workoutDayCount: 14, plannedExerciseCount: 22 })]}
+      />,
+    );
+
+    const card = screen.getByTestId("cycle-card-c1");
+    expect(card.textContent).toContain("14 days");
+    expect(card.textContent).toContain("22 exercises");
+    expect(card.getAttribute("href")).toBe("/plan/c1");
+  });
+});

@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CycleEditor } from "@/features/cycles/cycle-editor";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
 
@@ -60,6 +62,7 @@ function renderEditor(cycle?: EditableCycle): void {
   render(
     <QueryClientProvider client={queryClient}>
       {cycle === undefined ? <CycleEditor /> : <CycleEditor cycle={cycle} />}
+      <Sheets />
     </QueryClientProvider>,
   );
 }
@@ -115,7 +118,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetUi();
 });
+
+/** The id of the one real group on offer in an exercise's group picker. */
+function offeredGroupId(dayIndex: number, exerciseIndex: number): string {
+  const prefix = `pick-group-${dayIndex}-${exerciseIndex}-`;
+  const option = screen
+    .getAllByTestId(new RegExp(`^${prefix}`))
+    .find((element) => element.getAttribute("data-testid") !== `${prefix}none`);
+  const testId = option?.getAttribute("data-testid") ?? "";
+  return testId.slice(prefix.length);
+}
 
 describe("cycle editor", () => {
   it("starts from fourteen empty days", () => {
@@ -188,10 +202,12 @@ describe("cycle editor", () => {
     renderEditor();
 
     await addExercise(user, 0, SQUAT);
-    await user.clear(screen.getByTestId("rep-min-0-0"));
-    await user.type(screen.getByTestId("rep-min-0-0"), "12");
-    await user.clear(screen.getByTestId("rep-max-0-0"));
-    await user.type(screen.getByTestId("rep-max-0-0"), "6");
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.clear(screen.getByTestId("rep-min-0-0-value"));
+    await user.type(screen.getByTestId("rep-min-0-0-value"), "12");
+    await user.clear(screen.getByTestId("rep-max-0-0-value"));
+    await user.type(screen.getByTestId("rep-max-0-0-value"), "6");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
     await user.click(screen.getByTestId("save-cycle"));
 
     await waitFor(() => expect(screen.getByTestId("exercise-error-0-0")).toBeDefined());
@@ -206,7 +222,9 @@ describe("cycle editor", () => {
     // A timed exercise has no load; `valueAsNumber` on an empty box would send
     // NaN and the schema would answer "invalid number" for a field that is
     // genuinely optional.
-    await user.clear(screen.getByTestId("rep-min-0-0"));
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.clear(screen.getByTestId("rep-min-0-0-value"));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
     await user.click(screen.getByTestId("save-cycle"));
 
     await waitFor(() =>
@@ -219,20 +237,28 @@ describe("cycle editor", () => {
     expect(body.days[0]?.exercises[0]?.repMin).toBeNull();
   });
 
-  it("groups an exercise into a superset and sends the link", async () => {
+  it("groups an exercise into a circuit and sends the link", async () => {
     const user = userEvent.setup();
     renderEditor();
 
     await addExercise(user, 0, SQUAT);
-    await user.click(screen.getByTestId("add-group-0"));
-    await user.selectOptions(screen.getByTestId("group-kind-0-0"), "superset");
 
-    const groupSelect = screen.getByTestId<HTMLSelectElement>("group-0-0");
-    const groupId = within(groupSelect)
-      .getAllByRole("option")
-      .map((option) => (option as HTMLOptionElement).value)
-      .find((value) => value !== "");
-    await user.selectOptions(groupSelect, groupId as string);
+    // Adding a group opens its sheet; the kind is picked there.
+    await user.click(screen.getByTestId("add-group-0"));
+    expect(screen.getByTestId("group-settings-0-0")).toBeDefined();
+    await user.click(screen.getByTestId("group-kind-0-0"));
+    await user.click(screen.getByTestId("pick-group-kind-0-0-circuit"));
+    await user.click(screen.getByTestId("group-done-0-0"));
+
+    // The exercise joins it from its own settings.
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("group-0-0"));
+    const groupId = offeredGroupId(0, 0);
+    await user.click(screen.getByTestId(`pick-group-0-0-${groupId}`));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    // The row now carries the bracket label of its group.
+    expect(screen.getByTestId("edit-group-0-0").textContent).toContain("Circuit");
 
     await user.click(screen.getByTestId("save-cycle"));
 
@@ -243,7 +269,7 @@ describe("cycle editor", () => {
     const body = sent.find((request) => request.url === "/api/cycles")?.body as {
       days: { groups: { kind: string }[]; exercises: { groupId: string | null }[] }[];
     };
-    expect(body.days[0]?.groups[0]?.kind).toBe("superset");
+    expect(body.days[0]?.groups[0]?.kind).toBe("circuit");
     expect(body.days[0]?.exercises[0]?.groupId).toBe(groupId);
   });
 
@@ -253,14 +279,14 @@ describe("cycle editor", () => {
 
     await addExercise(user, 0, SQUAT);
     await user.click(screen.getByTestId("add-group-0"));
+    await user.click(screen.getByTestId("group-done-0-0"));
 
-    const groupSelect = screen.getByTestId<HTMLSelectElement>("group-0-0");
-    const groupId = within(groupSelect)
-      .getAllByRole("option")
-      .map((option) => (option as HTMLOptionElement).value)
-      .find((value) => value !== "");
-    await user.selectOptions(groupSelect, groupId as string);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("group-0-0"));
+    await user.click(screen.getByTestId(`pick-group-0-0-${offeredGroupId(0, 0)}`));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
 
+    await user.click(screen.getByTestId("edit-group-0-0"));
     await user.click(screen.getByTestId("remove-group-0-0"));
     await user.click(screen.getByTestId("save-cycle"));
 
@@ -301,6 +327,29 @@ describe("cycle editor", () => {
     expect(screen.queryByTestId("delete-cycle")).toBeNull();
   });
 
+  it("asks before discarding a draft and reports a refusal", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code: "conflict", message: "Already active." } }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    renderEditor({ ...activeCycle(), status: "draft" });
+    await user.click(screen.getByTestId("delete-cycle"));
+    expect(screen.getByTestId("delete-cycle-confirm")).toBeDefined();
+
+    await user.click(screen.getByTestId("delete-cycle-confirmed"));
+
+    // The confirm stays up with the reason; nothing pretends the draft is gone.
+    expect(await screen.findByTestId("delete-error")).toBeDefined();
+    expect(screen.getByTestId("delete-cycle-confirm")).toBeDefined();
+    expect(router.push).not.toHaveBeenCalledWith("/plan");
+  });
+
   it("offers activation on a draft and does not pretend it succeeded", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", () =>
@@ -321,6 +370,67 @@ describe("cycle editor", () => {
     // optimistic (FRONTEND_DATA_ARCHITECTURE.md §4).
     expect(await screen.findByTestId("activate-error")).toBeDefined();
     expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+
+  it("keeps an active cycle's rows shut rather than only hiding the save", async () => {
+    const user = userEvent.setup();
+    renderEditor(activeCycle());
+
+    // The disabled fieldset is what stops a tap reaching a sheet; without it the
+    // rows would still open and write into a cycle sessions are logged against.
+    await user.click(screen.getByTestId("rest-toggle-0"));
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("add-exercise-0")).not.toBeNull();
+    await user.click(screen.getByTestId("add-exercise-0"));
+    expect(screen.queryByTestId("exercise-picker")).toBeNull();
+  });
+
+  it("carries a group's kind, label, rounds and rest into the saved plan", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("add-group-0"));
+
+    await user.click(screen.getByTestId("group-kind-0-0"));
+    await user.click(screen.getByTestId("pick-group-kind-0-0-circuit"));
+    await user.type(screen.getByTestId("group-label-0-0"), "A");
+    await user.click(
+      within(screen.getByTestId("group-rounds-0-0")).getByRole("button", {
+        name: "Increase",
+      }),
+    );
+    await user.click(
+      within(screen.getByTestId("group-rest-0-0")).getByRole("button", {
+        name: "Increase",
+      }),
+    );
+    await user.click(screen.getByTestId("group-done-0-0"));
+
+    // An empty group still reads on the day, so it can be found and finished.
+    expect(screen.getByTestId("edit-group-0-0").textContent).toContain("Circuit A");
+
+    await user.click(screen.getByTestId("save-cycle"));
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    const body = sent.find((request) => request.url === "/api/cycles")?.body as {
+      days: {
+        groups: {
+          kind: string;
+          label: string | null;
+          rounds: number | null;
+          restSecondsAfter: number | null;
+        }[];
+      }[];
+    };
+    expect(body.days[0]?.groups[0]).toMatchObject({
+      kind: "circuit",
+      label: "A",
+      rounds: 1,
+      restSecondsAfter: 15,
+    });
   });
 
   it("is validated by the same schema the Route Handler re-validates with", () => {

@@ -2,7 +2,7 @@
  * Derived from openGym
  * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
  * frontend/src/components/ui.jsx `Stepper`), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: typed props; behaviour unchanged.
+ * NOTICE.md. Adapted: typed props and an opt-in `nullable` for optional targets.
  */
 "use client";
 
@@ -19,6 +19,8 @@ export type StepperProps = {
   label?: string;
   unit?: string;
   testId?: string;
+  /** Clearing the field yields `null` instead of snapping to 0 — for optional targets. */
+  nullable?: boolean;
 };
 
 export function Stepper({
@@ -30,6 +32,7 @@ export function Stepper({
   label,
   unit,
   testId,
+  nullable = false,
 }: StepperProps) {
   const set = (v: number) => onChange(Math.max(0, Math.round((v || 0) * 100) / 100));
   const current = Number(value) || 0;
@@ -42,6 +45,7 @@ export function Stepper({
         <NumberField
           value={value}
           decimal={decimal}
+          nullable={nullable}
           onChange={onChange}
           aria-label={label}
           data-testid={testId ? `${testId}-value` : undefined}

@@ -120,7 +120,7 @@ No component reads the snapshot except through `use-workout-snapshot.ts`.
    tests: set logging round-trip through the mocked operations, warm-up
    flag, superset grouping, bodyweight prompt appears once, finish sheet
    totals. Run `workouts.spec.ts` and `offline-workout.spec.ts`.
-3. Plan: cycle list cards; editor day list; exercise settings sheet;
+3. ✅ Plan: cycle list cards; editor day list; exercise settings sheet;
    exercise picker sheet; action sheet. DOM tests updated
    (`tests/dom/cycle-editor.test.tsx` and siblings); run
    `planning.spec.ts`.
@@ -203,6 +203,55 @@ grammar`, `feat(workout): guide set logging through sheets and timers`,
   green with `/today` and `/workout` still static; e2e `offline-workout`,
   `workouts`, `pwa`, `planning` 15 green; both-theme screenshots of the workout,
   weigh-in, finish and substitute sheets in `reports/screens-phase-03/`.
+- **Step 3 (Plan) done, 2026-09-03.** The list is `Plan.jsx`'s routines
+  list: `.hdr` "Plan" with a house link, cycles as `.item` links grouped under
+  Active / Drafts / Done with a status `.tag`, the `.empty` state keeps
+  `no-cycles` and the primary link keeps `new-cycle-link`. The editor is
+  `RoutineEdit.jsx`'s shape: a back header with the date range, a card of
+  start-date and goal fields, then fourteen `.card.daycard`s whose exercise
+  rows are `.item`s (name, `exerciseLine` summary, strategy chip) opening the
+  new exercise settings sheet; groups are `.ss-label` brackets over
+  `.item.in-ss` rows and open a group settings sheet. The picker is a
+  `SearchField` sheet with the same result ids; discard asks first in a centre
+  sheet.
+- **Deviations.** (a) No duplicate action: there is no duplicate endpoint and
+  adding one is outside this phase, so the action row is Start + Discard rather
+  than a `SelectRow` action sheet. (b) Days do not collapse: a rest day is a
+  single header row and a training day lists its exercises, so every id the
+  planning journey clicks stays visible without a disclosure step. (c) Targets
+  moved out of the row into the settings sheet, so `sets-`, `rep-min-`,
+  `rep-max-`, `load-`, `rest-` are `Stepper`s (`…-value` is the input) and
+  `progression-`, `group-`, `group-kind-` are `SelectRow`s (`pick-…-<value>`);
+  `e2e/planning.spec.ts` and `e2e/offline-workout.spec.ts` changed in the
+  same commit. (d) `Stepper` gained an opt-in `nullable` so an emptied
+  optional target still reaches the schema as `null`.
+- **Decisions.** (a) Reps and time are one target: switching to Time clears
+  the rep range and seeds 45 s, switching back clears the hold and seeds 8–12,
+  so a hold never carries reps into the logger. (b) RIR and RPE are exclusive
+  in the sheet (setting one nulls the other) because they run in opposite
+  directions. (c) The day-level "rest day carries exercises" error is read from
+  both `exercises.root` and `exercises.message`: the resolver files it under
+  `root` only when it can see registered rows, and the rows here are edited
+  through a sheet. (d) The list shows the goal as the title and "Training
+  cycle" when there is none; dates print through `Intl` in UTC so the card and
+  the editor header agree.
+- **Review fixes.** Both subagents were killed by an API rate limit before
+  reporting, so the review and the extra tests were done in the controller
+  session and recorded in `plans/reports/review-260903-1900-plan-slice.md`.
+  Fixed: the group bracket label had overridden the 44px minimum tap target
+  down to 28px; the first row of each group was picked by mutating a set during
+  render, which the orphan-group list below then read; the start-date box was a
+  raw `input` where every sibling field is a `TextField`. Recorded and not
+  fixed: the list formats its date range in a Server Component, so the month
+  names follow the server's locale — there is no per-user locale to pass down
+  and nothing re-renders the list on the client.
+- **Verification.** Unit + DOM 900 green across 85 files (new
+  `cycle-list`, `exercise-settings-sheet` and `cycle-describe` tests, plus a
+  locked-cycle guard and a group round-trip in `cycle-editor`); integration 406
+  green; `pnpm verify` green with `/today` and `/workout` still static; the full
+  e2e suite 30 green with port 3100 clear afterwards; both-theme screenshots of
+  the list, editor and settings sheet plus dark group, picker, empty and actions
+  shots in `reports/screens-phase-03/plan-*.png`.
 
 ## Success Criteria
 

@@ -1,11 +1,22 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/sheets.jsx `ExercisePicker`), licensed AGPL-3.0-or-later; see
+ * NOTICE.md. Adapted: the list is a name search over CycleFit's catalog
+ * endpoint rather than a filter over a bundled dataset, so there are no body
+ * part or equipment chips and the results wait for two typed characters.
+ */
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Icon } from "@/components/icon";
+import { Button, SearchField } from "@/components/controls";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { exerciseListParamsSchema } from "@/lib/exercises/list-params";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { exerciseKeys } from "@/lib/query/keys";
-import { exerciseListParamsSchema } from "@/lib/exercises/list-params";
 
 /**
  * Name search over the catalog, for adding an exercise to a day.
@@ -19,14 +30,14 @@ import { exerciseListParamsSchema } from "@/lib/exercises/list-params";
 
 const PAGE_SIZE = 10;
 
-type Match = { id: string; name: string; modality: string };
+export type ExerciseMatch = { id: string; name: string; modality: string };
 
-export function ExercisePicker({
+export function ExercisePickerSheet({
   onPick,
-  onCancel,
+  close,
 }: {
-  onPick: (exercise: Match) => void;
-  onCancel: () => void;
+  onPick: (exercise: ExerciseMatch) => void;
+  close: () => void;
 }) {
   const [query, setQuery] = useState("");
 
@@ -43,64 +54,80 @@ export function ExercisePicker({
   const results = useQuery({
     queryKey: exerciseKeys.list(params),
     queryFn: () =>
-      fetchJson<{ rows: Match[] }>(
+      fetchJson<{ rows: ExerciseMatch[] }>(
         `/api/exercises?q=${encodeURIComponent(trimmed)}&pageSize=${PAGE_SIZE}`,
       ),
     enabled,
   });
 
+  const rows = results.data?.rows ?? [];
+
   return (
-    <div
-      className="flex flex-col gap-2 rounded-lg border border-[var(--color-border-subtle)] p-3"
-      data-testid="exercise-picker"
-    >
-      <div className="flex gap-2">
-        <input
-          type="search"
-          autoFocus
-          placeholder="Search exercises"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          data-testid="exercise-search-input"
-          className="flex-1 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-3 py-2"
-        />
-        <button
-          type="button"
-          onClick={onCancel}
-          data-testid="cancel-exercise-picker"
-          className="rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
-        >
-          Cancel
-        </button>
-      </div>
+    <div data-testid="exercise-picker">
+      <h3>Add exercise</h3>
+
+      <SearchField
+        autoFocus
+        placeholder="Search exercises"
+        aria-label="Search exercises"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onClear={() => setQuery("")}
+        data-testid="exercise-search-input"
+      />
 
       {results.isError ? (
-        <p className="text-sm text-[var(--color-danger)]" data-testid="picker-error">
+        <p className="small err" role="alert" data-testid="picker-error">
           {results.error.message}
         </p>
       ) : null}
 
       {enabled && results.data?.rows.length === 0 ? (
-        <p className="text-sm text-[var(--color-ink-muted)]" data-testid="picker-empty">
+        <div className="empty" data-testid="picker-empty">
           Nothing matches “{trimmed}”.
-        </p>
+        </div>
       ) : null}
 
-      <ul className="flex flex-col gap-1">
-        {(results.data?.rows ?? []).map((row) => (
-          <li key={row.id}>
+      {!enabled ? (
+        <p className="small dim picker-hint">Type at least two letters to search.</p>
+      ) : null}
+
+      {rows.length > 0 ? (
+        <div className="list picker-list">
+          {rows.map((row) => (
             <button
+              key={row.id}
               type="button"
-              onClick={() => onPick(row)}
+              className="item"
               data-testid={`pick-exercise-${row.id}`}
-              className="w-full rounded-lg px-2 py-2 text-left text-sm hover:bg-[var(--color-surface-raised)]"
+              onClick={() => {
+                close();
+                onPick(row);
+              }}
             >
-              {row.name}{" "}
-              <span className="text-[var(--color-ink-muted)]">({row.modality})</span>
+              <span className="lrow-i">
+                <Icon name="dumbbell" />
+              </span>
+              <div className="grow">
+                <div className="tt">{row.name}</div>
+                <div className="ss">{row.modality}</div>
+              </div>
+              <Icon name="plus" className="chev" />
             </button>
-          </li>
-        ))}
-      </ul>
+          ))}
+        </div>
+      ) : null}
+
+      <Button variant="ghost" onClick={close} data-testid="cancel-exercise-picker">
+        Cancel
+      </Button>
     </div>
   );
+}
+
+/** Opens the picker as a sheet; `onPick` runs after the sheet has closed. */
+export function openExercisePicker(
+  onPick: (exercise: ExerciseMatch) => void,
+): SheetHandle {
+  return openSheet((close) => <ExercisePickerSheet onPick={onPick} close={close} />);
 }

@@ -954,6 +954,13 @@ body.resting .app-shell {
     font-size: 11px;
     --icon-stroke: 3;
   }
+  /* WebKit draws its own cancel glyph in a search box; the `.clear` button is the one. */
+  .searchf .field::-webkit-search-cancel-button,
+  .searchf .field::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
 
   /* --- switch --- */
   .sw {
@@ -1428,6 +1435,142 @@ body.resting .app-shell {
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 10px;
+  }
+
+  /* --- superset label and linked row (openGym `.ss-label`, `.item.in-ss`) --- */
+  .ss-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: -0.004em;
+    text-transform: none;
+    color: var(--acc);
+    margin: 8px 0 5px 4px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .ss-label .icn {
+    font-size: 13px;
+  }
+  .item.in-ss {
+    box-shadow: inset 3px 0 0 var(--acc);
+  }
+
+  /* --- steppers side by side in a sheet (openGym `.cfgrow`) --- */
+  .cfgrow {
+    gap: 8px;
+    align-items: flex-end;
+    margin-bottom: 14px;
+  }
+  .cfgrow > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .cfgrow .stp button {
+    width: 30px;
+  }
+  .cfgrow .stp-l {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* --- cycle builder (CycleFit's own) --- */
+  .hdr.back {
+    align-items: center;
+  }
+  .hdr.back > .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .hdr.back h1 {
+    font-size: 26px;
+  }
+  .cyclefields {
+    display: block;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    margin: 0 0 14px;
+  }
+  .cyclefields .card {
+    margin-bottom: 10px;
+  }
+  .cyclefields h4.sec {
+    margin-top: 18px;
+  }
+  .dayhd {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .dayhd .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .daylbl {
+    font-size: 13px;
+    color: var(--label-2);
+    margin-bottom: 6px;
+    padding: 0 2px;
+  }
+  .daycard.rest .dayhd .grow {
+    align-self: center;
+  }
+  .daycard.rest .ss {
+    color: var(--label-2);
+    font-size: 15px;
+  }
+  .restsw {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .exlist {
+    margin-top: 12px;
+  }
+  .exlist .item {
+    background: var(--surface-2);
+  }
+  .exlist .item:active {
+    background: var(--surface-3);
+  }
+  .exrow {
+    list-style: none;
+  }
+  /* A bracket label is a button, so it keeps the 44px minimum: the margins
+     openGym paints around it become padding instead of dead space. */
+  .exrow .ss-label {
+    margin: 0 0 0 4px;
+    padding: 9px 4px 5px;
+  }
+  .dayact {
+    margin-top: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dayempty {
+    margin: 12px 2px 0;
+  }
+  .cycleactions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .picker-list {
+    margin: 12px 0;
+  }
+  .picker-hint {
+    margin: 10px 2px 12px;
+  }
+  .sheet-sub {
+    margin: -6px 0 14px;
+  }
+  .sect-note {
+    margin: 10px 2px 16px;
   }
 
   /* --- superset card --- */

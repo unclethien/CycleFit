@@ -1,5 +1,15 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Plan.jsx, the routines list and empty state), licensed
+ * AGPL-3.0-or-later; see NOTICE.md. Adapted: the items are CycleFit's training
+ * cycles grouped by status, rendered on the server from the repository, with
+ * no week schedule or starter plan.
+ */
 import Link from "next/link";
 
+import { Icon, type IconName } from "@/components/icon";
+import { formatDateRange } from "@/lib/cycles/describe";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
 /**
@@ -8,9 +18,6 @@ import type { CycleSummary } from "@/server/repositories/cycle-editor";
  * A Server Component: this is not on the offline path (the logger reads its
  * plan from the Dexie snapshot, not from here), so there is nothing to gain
  * from a client fetch and a round-trip to lose.
- *
- * Cards rather than a table. PRODUCT_SPEC §13 keeps planning surfaces in the
- * same class as the logger at every viewport.
  */
 
 const STATUS_LABELS: Record<CycleSummary["status"], string> = {
@@ -20,58 +27,87 @@ const STATUS_LABELS: Record<CycleSummary["status"], string> = {
   archived: "Archived",
 };
 
+const STATUS_ICONS: Record<CycleSummary["status"], IconName> = {
+  draft: "pencil",
+  active: "calendar",
+  completed: "checkCircle",
+  archived: "folder",
+};
+
+const SECTIONS: { title: string; statuses: CycleSummary["status"][] }[] = [
+  { title: "Active", statuses: ["active"] },
+  { title: "Drafts", statuses: ["draft"] },
+  { title: "Done", statuses: ["completed", "archived"] },
+];
+
 export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
+  const sections = SECTIONS.map((section) => ({
+    ...section,
+    cycles: cycles.filter((cycle) => section.statuses.includes(cycle.status)),
+  })).filter((section) => section.cycles.length > 0);
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-8">
-      <header className="flex items-baseline justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Plans</h1>
-        <Link href="/today" className="text-sm underline">
-          Today
+    <main className="page">
+      <div className="hdr">
+        <div>
+          <h1>Plan</h1>
+          <div className="sub">Your training cycles</div>
+        </div>
+        <Link href="/today" className="iconbtn" aria-label="Today">
+          <Icon name="house" />
         </Link>
-      </header>
+      </div>
 
       {cycles.length === 0 ? (
-        <p className="text-[var(--color-ink-muted)]" data-testid="no-cycles">
-          No cycles yet. Build one and start training.
-        </p>
+        <div className="empty" data-testid="no-cycles">
+          <div className="ico">
+            <Icon name="clipboard" />
+          </div>
+          No cycles yet.
+          <br />
+          Build one and start training.
+        </div>
       ) : (
-        <ul className="flex flex-col gap-3">
-          {cycles.map((cycle) => (
-            <li key={cycle.id}>
-              <Link
-                href={`/plan/${cycle.id}`}
-                data-testid={`cycle-card-${cycle.id}`}
-                className="flex flex-col gap-1 rounded-xl border border-[var(--color-border-subtle)] px-4 py-4"
-              >
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="font-medium">
-                    {cycle.startsOn} → {cycle.endsOn}
+        sections.map((section) => (
+          <section key={section.title}>
+            <h4 className="sec">{section.title}</h4>
+            <div className="list">
+              {section.cycles.map((cycle) => (
+                <Link
+                  key={cycle.id}
+                  href={`/plan/${cycle.id}`}
+                  className="item"
+                  data-testid={`cycle-card-${cycle.id}`}
+                >
+                  <span className="lrow-i">
+                    <Icon name={STATUS_ICONS[cycle.status]} />
                   </span>
+                  <div className="grow">
+                    <div className="tt">{cycle.goal ?? "Training cycle"}</div>
+                    <div className="ss">
+                      {formatDateRange(cycle.startsOn, cycle.endsOn)} ·{" "}
+                      {cycle.workoutDayCount} days · {cycle.plannedExerciseCount}{" "}
+                      exercises
+                    </div>
+                  </div>
                   <span
-                    className="text-sm text-[var(--color-ink-muted)]"
+                    className={cycle.status === "active" ? "tag acc" : "tag"}
                     data-testid={`cycle-status-${cycle.id}`}
                   >
                     {STATUS_LABELS[cycle.status]}
                   </span>
-                </span>
-                {cycle.goal === null ? null : (
-                  <span className="text-sm">{cycle.goal}</span>
-                )}
-                <span className="text-sm text-[var(--color-ink-muted)]">
-                  {cycle.workoutDayCount} days · {cycle.plannedExerciseCount} exercises
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+                  <Icon name="chevronRight" className="chev" />
+                </Link>
+              ))}
+            </div>
+          </section>
+        ))
       )}
 
-      <Link
-        href="/plan/new"
-        data-testid="new-cycle-link"
-        className="self-start rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-accent-ink)]"
-      >
-        New cycle
+      <div style={{ height: 18 }} />
+      <Link href="/plan/new" className="btn primary" data-testid="new-cycle-link">
+        <Icon name="plus" />
+        <span>New cycle</span>
       </Link>
     </main>
   );
