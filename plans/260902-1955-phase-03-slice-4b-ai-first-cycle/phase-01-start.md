@@ -1,7 +1,7 @@
 ---
 phase: 1
 title: "Contract, candidate pool, validator, template"
-status: pending
+status: completed
 priority: P1
 effort: "1.5d"
 dependencies: []
@@ -204,16 +204,16 @@ candidate pool, gates and template`.
 
 ## Success Criteria
 
-- [ ] `types.ts` has no `dayIndex`; `allowedActionId` is nullable; `PlanDraftPayload`
+- [x] `types.ts` has no `dayIndex`; `allowedActionId` is nullable; `PlanDraftPayload`
       carries `schemaVersion` and `warnings`.
-- [ ] `planDraftJsonSchema` is strict-mode compatible (test).
-- [ ] Every gate 1, 2, 3, 4, 5, 7, 8, 9 has a rejecting fixture test naming it.
-- [ ] Template shape tests for 2 to 7 days pass; every template output passes
+- [x] `planDraftJsonSchema` is strict-mode compatible (test).
+- [x] Every gate 1, 2, 3, 4, 5, 7, 8, 9 has a rejecting fixture test naming it.
+- [x] Template shape tests for 2 to 7 days pass; every template output passes
       the validator; output is deterministic.
-- [ ] `findPlanningCandidates` integration test proves equipment, restriction
+- [x] `findPlanningCandidates` integration test proves equipment, restriction
       and difficulty filtering.
-- [ ] `FakeGateway` first-cycle output passes `validateFirstCycle`.
-- [ ] `pnpm verify` green; no file under `src/domain/` imports from
+- [x] `FakeGateway` first-cycle output passes `validateFirstCycle`.
+- [x] `pnpm verify` green; no file under `src/domain/` imports from
       `src/server/`.
 
 ## Risk Assessment
@@ -232,3 +232,78 @@ candidate pool, gates and template`.
 
 - **Moving `validatePlannedTargets`** touches activation. Mitigation: pure
   move with re-export; activation's integration tests are unchanged.
+
+## Implementation notes (2026-09-05)
+
+### Step 4: the dev-catalog slug check
+
+Read-only query against the imported dev catalog (`cyclefit`, 3,240 exercises),
+counting active exercises whose **rank-1** pattern is each slug:
+
+| slug                   | present | rank-1 active |
+| ---------------------- | ------- | ------------- |
+| `knee-dominant`        | yes     | 1301          |
+| `hip-hinge`            | yes     | 249           |
+| `vertical-push`        | yes     | 240           |
+| `rotational`           | yes     | 235           |
+| `horizontal-push`      | yes     | 173           |
+| `isometric-hold`       | yes     | 114           |
+| `horizontal-pull`      | yes     | 108           |
+| `elbow-flexion`        | yes     | 101           |
+| `anti-extension`       | yes     | 67            |
+| `elbow-extension`      | yes     | 65            |
+| `spinal-flexion`       | yes     | 63            |
+| `hip-extension`        | yes     | 53            |
+| `vertical-pull`        | yes     | 52            |
+| `locomotion`           | yes     | 45            |
+| `loaded-carry`         | yes     | 35            |
+| `anti-rotational`      | yes     | 27            |
+| `shoulder-abduction`   | yes     | 19            |
+| `anti-lateral-flexion` | yes     | 11            |
+| `hip-dominant`         | yes     | 2             |
+
+**No slug is missing**, so `TEMPLATE_PATTERN_SLUGS` needs no adjustment. The
+nineteen cover 2,960 of the 3,178 active exercises that carry a rank-1 pattern;
+the remainder fall to the `other` bucket, reachable by the model but never
+picked by a template slot. The same counts are recorded in the doc comment of
+`src/domain/planning/pattern-slugs.ts`, which is where a future reader will
+look.
+
+Two corrections to figures the plan's Overview stated:
+
+- Not every active exercise has a rank-1 movement pattern. 3,178 of 3,240 do;
+  the other 62 never become candidates, because the query inner-joins rank 1.
+- The catalog holds forty movement patterns, not the nineteen named here.
+
+### Deviations from the written steps
+
+- **The contract lives in `src/domain/planning/contract.ts`, not in
+  `src/server/ai/gateway/types.ts`.** Step 2 says to rewrite the planner
+  section of `types.ts`, but this phase's own success criterion forbids
+  `src/domain/**` importing `src/server/**`, and the candidate pool, the
+  template and the gate validator all need these shapes. `types.ts` now
+  re-exports every name, so the gateway still presents one contract and no
+  caller changed.
+- **`estimateDayMinutes` takes only the day, not `candidatesById`.** The
+  work-versus-hold decision is answerable from the draft row alone
+  (`targetDurationSeconds` present or not), and by the time gate 9 runs, gate 7
+  has already proved those fields agree with the exercise's modality. Passing
+  a map that nothing reads would have been dead weight.
+- **`tests/fixtures/exercise-catalog.ts` keeps three patterns rather than
+  growing to cover every bucket.** Its facets use deliberately coprime strides
+  so no two filters partition the catalog the same way; widening the pattern
+  list to eight would have made pattern determine difficulty and hollowed out
+  the combined-filter assertions in `exercise-list.test.ts`. Instead the two
+  planned slugs are typed against `TemplatePatternSlug`, so renaming a pattern
+  in the map is a compile error here — which is what the shared-constant
+  decision (V2) was for — and `squat` stays as the fixture's `other`-bucket
+  representative.
+- **`selectCandidates` also deduplicates by exercise id.** `exercise_equipment`
+  permits several `primary` rows per exercise (none in today's catalog, but the
+  schema allows it), and the joined read would then name one exercise twice,
+  letting it fill two slots of the same day.
+
+### Result
+
+`pnpm verify` green: 116 test files, 1,397 tests (up from 1,326). `src/domain/`
+contains no import from `src/server/`.
