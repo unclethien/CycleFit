@@ -5,6 +5,7 @@ import { Heatmap } from "@/features/stats/heatmap";
 import { SummaryTiles } from "@/features/stats/summary-tiles";
 import {
   buildHeatmapGrid,
+  gridStartDay,
   isoDay,
   summarizeHeatmap,
   type HeatmapColumn,
@@ -127,6 +128,32 @@ describe("buildHeatmapGrid", () => {
     const cell = cellsOf(columns).find((entry) => entry.date === "2026-03-10");
 
     expect(cell).toMatchObject({ sessions: 2, sets: 11, volumeKg: 4200 });
+  });
+});
+
+describe("gridStartDay", () => {
+  /**
+   * The server asks for the window this returns, so a disagreement with the
+   * grid is a disagreement between the tiles and the squares: sets counted in
+   * the totals with no square to show them, or a square drawn for a day the
+   * query never looked at. Pinning it against the grid itself is the only
+   * assertion that keeps the two from drifting apart.
+   */
+  it.each([4, 26, 104])("opens on the grid's own first day (%i weeks)", (weeks) => {
+    const first = buildHeatmapGrid([], weeks, TODAY)[0]?.cells[0]?.date;
+
+    expect(gridStartDay(isoDay(TODAY), weeks)).toBe(first);
+  });
+
+  it("agrees on a Monday and on a Sunday, where the week boundary bites", () => {
+    for (const today of [
+      new Date("2026-03-16T08:00:00"),
+      new Date("2026-03-15T23:00:00"),
+    ]) {
+      const first = buildHeatmapGrid([], 26, today)[0]?.cells[0]?.date;
+
+      expect(gridStartDay(isoDay(today), 26)).toBe(first);
+    }
   });
 });
 

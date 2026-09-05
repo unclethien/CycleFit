@@ -98,6 +98,26 @@ function thresholdsOf(days: readonly HeatmapDay[]): [number, number, number] {
 }
 
 /**
+ * The first date the grid draws: the Monday that opens its oldest column.
+ *
+ * The server asks for exactly this window, so the tiles above the grid and the
+ * squares in it are the same days. Without it the two disagree at the edge —
+ * a window measured as an instant `weeks × 7` days back starts mid-day, part
+ * way through a day the grid has no square for, and that day's sets land in
+ * the totals with nowhere to be seen.
+ *
+ * Dates rather than instants throughout: read at noon UTC, so no zone offset
+ * and no daylight shift can move a `YYYY-MM-DD` onto its neighbour.
+ */
+export function gridStartDay(today: string, weeks: number): string {
+  const anchor = new Date(`${today}T12:00:00Z`);
+  anchor.setUTCDate(anchor.getUTCDate() - ((anchor.getUTCDay() + 6) % 7));
+  anchor.setUTCDate(anchor.getUTCDate() - (weeks - 1) * DAYS_PER_WEEK);
+
+  return anchor.toISOString().slice(0, 10);
+}
+
+/**
  * The grid, oldest column first, ending in the week that contains `today`.
  *
  * Columns are whole Monday-to-Sunday weeks, so the rows line up as weekdays and

@@ -53,6 +53,16 @@ const BASE = new Date("2026-03-10T15:00:00.000Z");
 const daysAgo = (days: number): Date =>
   new Date(BASE.getTime() - days * 24 * 60 * 60 * 1000);
 
+/**
+ * The same day as `daysAgo`, as the `YYYY-MM-DD` the heatmap window takes.
+ *
+ * The reader's window is a local calendar date, not an instant, so a test that
+ * hands it a `Date` would be testing a boundary the caller never asks for.
+ * Fixtures are recorded in UTC unless a case says otherwise, so the UTC date of
+ * the instant is the local date of the session.
+ */
+const dayAgo = (days: number): string => daysAgo(days).toISOString().slice(0, 10);
+
 type SetSpec = {
   setNumber?: number;
   completed?: boolean;
@@ -148,7 +158,7 @@ describe("readHeatmap", () => {
       ],
     });
 
-    const days = await readHeatmap(userId, daysAgo(30));
+    const days = await readHeatmap(userId, dayAgo(30));
 
     expect(days).toHaveLength(1);
     expect(days[0]?.sets).toBe(2);
@@ -171,7 +181,7 @@ describe("readHeatmap", () => {
       sets: [{ reps: 5 }],
     });
 
-    const days = await readHeatmap(userId, daysAgo(30));
+    const days = await readHeatmap(userId, dayAgo(30));
 
     expect(days).toHaveLength(1);
     expect(days[0]?.sessions).toBe(2);
@@ -190,7 +200,7 @@ describe("readHeatmap", () => {
       sets: [{ reps: 5 }],
     });
 
-    const days = await readHeatmap(userId, new Date("2026-02-01T00:00:00.000Z"));
+    const days = await readHeatmap(userId, "2026-02-01");
 
     expect(days[0]?.date).toBe("2026-03-09");
   });
@@ -210,7 +220,33 @@ describe("readHeatmap", () => {
       sets: [{ reps: 5 }],
     });
 
-    expect(await readHeatmap(userId, daysAgo(30))).toEqual([]);
+    expect(await readHeatmap(userId, dayAgo(30))).toEqual([]);
+  });
+
+  it("takes whole local days at the edge, not the instant the window opens", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    // Early on the first day of the window: before the time of day the window
+    // was derived from, and squarely inside the date the grid opens on. The
+    // grid draws a square for this date, so the tiles above it have to count
+    // these sets — a window measured as an instant would drop them.
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: new Date(`${dayAgo(30)}T01:00:00.000Z`),
+      sets: [{ reps: 5 }],
+    });
+    // Late on the day before, which has no square: inside the instant
+    // prefilter, outside the window, and so absent.
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: new Date(`${dayAgo(31)}T23:00:00.000Z`),
+      sets: [{ reps: 5 }],
+    });
+
+    const days = await readHeatmap(userId, dayAgo(30));
+
+    expect(days.map((day) => day.date)).toEqual([dayAgo(30)]);
   });
 });
 
