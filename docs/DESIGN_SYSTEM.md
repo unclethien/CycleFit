@@ -144,7 +144,7 @@ copies the sections the primitives need; Phases 3-6 add the rest.
 | effort table (671)     | `.efftbl`                                                                                                                            | 3     |
 | glyph picker (697)     | `.glyph-grid`, `.glyph-cell`                                                                                                         | 3     |
 | weight readout (707)   | `.bw-read`, `.bw-pm`, `.bwin`, `.bwstep`                                                                                             | 3     |
-| charts (727-817)       | `.chart`, `.hm-*`, `.bodymap`, `.bm-*`, `.tiles`, `.tile`, `.stat-v`, `.pr`                                                          | 6     |
+| charts (727-817)       | `.chart`, `.chart-i`, `.ctip`, `.hm-*`, `.bodymap`, `.bm-*`, `.tiles`, `.tile`, `.stat-v`, `.mrow`, `.cols`                          | 6     |
 | toast (817)            | `#toast`, `.show`                                                                                                                    | 2     |
 | misc (830)             | `.empty`, `.steps-list`                                                                                                              | 2     |
 | calendar (839)         | `.cal-*`                                                                                                                             | 3     |
@@ -245,13 +245,13 @@ Rest and work timers stay in CycleFit's `use-active-session` / `rest-timer`
 
 `nav#tabbar`, fixed, blurred `--bg-el` at 72 %, hairline top, five slots:
 
-| Slot   | Icon                | Label          | Route                                   | Test id        |
-| ------ | ------------------- | -------------- | --------------------------------------- | -------------- |
-| 1      | `house`             | Today          | `/today`                                | `nav-today`    |
-| 2      | `calendar`          | Plan           | `/plan`                                 | `nav-plan`     |
-| centre | `dumbbell` / `play` | Start / Resume | `/workout`                              | `nav-start`    |
-| 4      | `chart`             | Stats          | `/history` until Phase 6, then `/stats` | `nav-stats`    |
-| 5      | `list`              | Library        | `/library`                              | `library-link` |
+| Slot   | Icon                | Label          | Route      | Test id        |
+| ------ | ------------------- | -------------- | ---------- | -------------- |
+| 1      | `house`             | Today          | `/today`   | `nav-today`    |
+| 2      | `calendar`          | Plan           | `/plan`    | `nav-plan`     |
+| centre | `dumbbell` / `play` | Start / Resume | `/workout` | `nav-start`    |
+| 4      | `chart`             | Stats          | `/stats`   | `nav-stats`    |
+| 5      | `list`              | Library        | `/library` | `library-link` |
 
 The tabs are `next/link` anchors, so openGym's `#tabbar button` rules are
 copied as `#tabbar > a, #tabbar > button`. The centre button (`a.start`, `.cir`
@@ -259,9 +259,11 @@ copied as `#tabbar > a, #tabbar > button`. The centre button (`a.start`, `.cir`
 does — cached snapshot plus queue through `resolveActiveSession`, read with the
 logger's own query keys — without mounting a second `SyncEngineProvider`: with
 an active session it shows `play` "Resume" and the `rec` class (orange disc,
-`ping` ring). Active-tab rule: prefix match, so `/history/…` lights Stats and
-`/workout` marks the centre button current. `history-link` leaves the bar;
-History is reached from Stats. The `(app)` layout reads no request data
+`ping` ring). Active-tab rule: prefix match, and a tab may claim extra prefixes of its own
+(`owns`): Stats claims `/history`, so a workout opened from the History segment
+keeps the tab lit even though its route says nothing about Stats. `/workout`
+marks the centre button current. `history-link` leaves the bar; History is
+reached from Stats. The `(app)` layout reads no request data
 (`docs/PWA.md`).
 
 **Rest timer bar** (`components/RestTimer.jsx` → `src/features/workouts/timer-bar.tsx`
@@ -285,22 +287,58 @@ a 34px icon. CycleFit-only screens use the same grammar without pixel parity.
 | Plan             | `Plan.jsx`, `RoutineEdit.jsx` | list: `.hdr` "Plan" + house `.iconbtn`; cycles as `.list` of `.item` links under `h4.sec` Active / Drafts / Done (`.lrow-i` status glyph, `.tt` goal, `.ss` dates · days · exercises, status `.tag` — `.acc` when active, `.chev`); `.empty` + `primary` New cycle. Editor: `.hdr.back` (chevronLeft `.iconbtn`, title, date range `.sub`); a `.card` of `.q` fields for start date and goal; one `.card.daycard` per day (`.daylbl` day + date, name `TextField` or "Rest day", rest `Switch`), exercises as `.item` rows (`.tt` name, `.ss` `exerciseLine`, strategy `.tag.acc`, `.chev`) with `.ss-label` brackets and `.item.in-ss` for grouped rows, `sm` Add exercise / Add group; sheets: exercise picker (`SearchField` + `.item` results), exercise settings (`Segmented` reps/time, `.cfgrow` `Stepper`s, effort `Segmented`, `SelectRow` rule and group, danger remove), group settings (`SelectRow` kind, label, rounds/rest `Stepper`s), discard confirm (centre). |
 | Workout (idle)   | `Workout.jsx` start           | `.hdr` "Start workout"; card `h2.accent` "Today's plan", `.big` routine name, `primary play` Start; other routines list; Freestyle button.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Workout (active) | `Workout.jsx` active          | sticky centred `.hdr` (xmark `.iconbtn` = abandon confirm, day name + elapsed · done/total sets, check `.iconbtn.acc` = finish sheet); `.wprog`; one `.exblock` per exercise: `.exname` (+ `.tag.acc` partner label), "Last time" / pain / substituted / cue `.exnote`s, `.card` with `.sethead` + `.setrow` (n, load `stp.w`, reps `stp.r`, effort `stp.eff`, play `.setgo` on timed sets, `Check`; 4-field rows use `.setrow.wrap` with labelled `.stp-w`), `.setfoot` Remove set / Add set / Flag pain / Substitute; supersets as `.ss-card` + `.ss-amp`; rest in the `#timer` bar; sheets: weigh-in (`.bwstep`, `.chips`, `Slider`), work timer (`.worksheet`, locked centre), substitute (search sheet), finish (`.tiles` + scales + note), abandon confirm, failed-operations recovery.                                                                                                                                                                                   |
-| Stats            | `Stats.jsx`, `History.jsx`    | `Segmented` range; `.tiles` of `.tile`/`.stat-v`; `Heatmap`; `BodyMap` front/back + untrained `.mchips`; per-exercise `LineChart` (e1RM); history list.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Stats            | `Stats.jsx`, `History.jsx`    | `.hdr` "Stats" then a `Segmented` of Overview / Body / Exercises / History (`pick-stats-tab-*`, mirrored into `?tab=` with `replace`). Overview: `.tiles` of four `.tile`s over the `Heatmap` card. Body: range `Segmented` (`seg-range`), `BodyMap` front and back, the five hardest-worked regions as `.mrow` bars, untrained regions as `.mchips`, and a region tap opens a sheet of the exercises that hit it. Exercises: a `SelectRow` picker over a `LineChart` of estimated 1RM per workout — best hold or best set for timed and bodyweight work — with records ringed on the curve. History: the unsynced notice above a `.list` of `.item` rows; `/history/[sessionId]` stays a route (`.hdr.back`, one `Section` per exercise, every set including the ones never logged).                                                                                                                                                                                           |
 | Library          | `Library.jsx`                 | `.hdr` with count `.sub` and plus `.iconbtn`; Keyword/Meaning `Segmented`; `SearchField`; `.chips` — All, one chip per facet (opens a sheet of check rows, `filter-<facet>-<value>`), More (status `Segmented`, sort `SelectRow` + direction); `.list` of `.item` with `.thumb-x` slot and "Show more"; detail is a route (`.hdr.back` + `Section`/`Row`); `/library/new` is a route (`TextField`, modality `SelectRow`, `.chips.wrap` pickers).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Settings         | `Settings.jsx`                | `Section` with `Row`s: Account (name, Passkeys and invites, Sign out), Training (`Segmented` `seg-inline` for units and effort), During a workout (`Stepper` rest, `Switch` keep-awake), Appearance (Theme `seg-inline` + `.swatches`), Equipment, About (Version, Licence → sheet showing NOTICE.md). Security is the same grammar: passkey rows open a rename/remove sheet; invites are rows with an `xs` danger button.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Login            | `Login.jsx`                   | `.page.auth`: centred dumbbell `.auth-mark`, `h1` (app name on Login; "Set up CycleFit" / "Create your account" on Register), `.muted.lead` copy, `primary` passkey button, `.small.err` error, `.dim.small.foot` link to the other form. Register adds `.q` fields for the name and, when invite-only, the `.code` invite field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Onboarding       | `Settings.jsx`, `ui.jsx`      | `.hdr` title + Settings link; goal `TextField` on a `.card`; experience and variety as sections of `lrow.tap` option rows with `lrow-k` check (`<testId>-<value>` ids); "How you log" `Row`s with `seg-inline` `Segmented` (`pick-unit-system-*`, `pick-effort-scale-*`); day `.chips.wrap` (`pick-day-*`); session `Stepper` in a `Row`; equipment presets (`.presets` tinted buttons) revealing `.chips.wrap` buckets on a `.card`; restrictions as field row + `SelectRow` + danger remove row; `primary formsubmit` save.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+### 6.1 The body map's vocabulary
+
+The figure is openGym's artwork (MIT, via MuscleMap) and draws 18 shadeable
+regions plus 7 inert parts (head, hair, neck, hands, feet, knees, ankles) that
+are always silhouette. CycleFit's knowledge base has 57 muscle slugs, so a
+mapping is unavoidable; `src/domain/muscles/body-regions.ts` states it as an
+explicit table with three decisions worth knowing about.
+
+**The mapping is written out, not derived.** The `muscles` table has
+`parent_id` and `region` columns, and both come from the import workbook's own
+grouping column (column F, `docs/EXERCISE_IMPORT.md`), which is not
+anatomically usable: it files the erector spinae under glutes, the gluteus
+maximus and the soleus under quadriceps, the teres major under forearms and the
+triceps brachii under shoulders. Shading a body from those columns puts the
+colour in the wrong place, so the table is stated by hand and a test holds it to
+the vocabulary in the database rather than to the file.
+
+**Roles fold to two weights.** openGym has prime movers and supporting muscles
+and weighs a supporter at 0.4; that ratio is kept. CycleFit's `target` role
+names the broad group an exercise is filed under and duplicates the `primary`
+row beneath it, so both weigh 1 and the duplication is removed by taking the
+strongest claim per region rather than by summing. `tertiary` is dropped
+entirely: it is a long tail of incidental stabilisers — the quadriceps are
+tertiary on forty-five exercises — and counting it at any weight smears every
+map towards "you trained everything", which is the one reading the screen
+exists to disprove.
+
+**Shading is relative to the window.** `levelsOf` buckets each region against
+the hardest-worked region in the same range, and a region with any work at all
+lands in bucket 1 rather than 0 — "trained a little" must never render as
+untrained.
+
+Only the male figure ships. openGym picks between two bodies from a profile
+field CycleFit does not have, so carrying both would double a 45 KB chunk for a
+choice nothing can make.
+
 ## 7. What is copied vs rebuilt
 
-| Phase | Copied (with header)                                                                                                                                      | Rebuilt against CycleFit                                                                 |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 2     | tokens, component CSS sections listed above, `Icon.jsx`, `ui.jsx`, `useUI.js` sheet/toast slice, `Modals.jsx`, `Toast.jsx`, `TabBar.jsx`, `RestTimer.jsx` | theme/accent persistence, pre-paint script, sheet accessibility, tab bar routing         |
-| 3     | workout/list/chip/calendar/superset CSS; `Home`, `Plan`, `Workout` structure and copy                                                                     | Today, Workout, Plan screens on CycleFit queries; check-in, cycle editor, snapshot logic |
-| 4     | `lib/progression.js`, session half of `lib/history.js`, `lib/onerm.js`, `lib/effort.js` and their tests                                                   | `set_logs` adapter, strategy map, snapshot `prescription` field, workout prefill         |
-| 5     | `Library`, `Settings`, `Login` structure; desktop media query                                                                                             | preferences, passkeys, nine onboarding groups                                            |
-| 6     | `Heatmap.jsx`, `BodyMap.jsx`, `LineChart.jsx`, `lib/body-paths.js` (MIT via MuscleMap), chart CSS                                                         | Stats aggregates over `set_logs`, history routes                                         |
-| 7     | `Media.jsx`, `.exmedia` CSS, the fetch posture of `fetch-media.sh`                                                                                        | media matcher, storage under `MEDIA_STORAGE_PATH`, attribution                           |
+| Phase | Copied (with header)                                                                                                                                      | Rebuilt against CycleFit                                                                                |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 2     | tokens, component CSS sections listed above, `Icon.jsx`, `ui.jsx`, `useUI.js` sheet/toast slice, `Modals.jsx`, `Toast.jsx`, `TabBar.jsx`, `RestTimer.jsx` | theme/accent persistence, pre-paint script, sheet accessibility, tab bar routing                        |
+| 3     | workout/list/chip/calendar/superset CSS; `Home`, `Plan`, `Workout` structure and copy                                                                     | Today, Workout, Plan screens on CycleFit queries; check-in, cycle editor, snapshot logic                |
+| 4     | `lib/progression.js`, session half of `lib/history.js`, `lib/onerm.js`, `lib/effort.js` and their tests                                                   | `set_logs` adapter, strategy map, snapshot `prescription` field, workout prefill                        |
+| 5     | `Library`, `Settings`, `Login` structure; desktop media query                                                                                             | preferences, passkeys, nine onboarding groups                                                           |
+| 6     | `Heatmap.jsx`, `BodyMap.jsx`, `LineChart.jsx`, `lib/body-paths.js` (MIT via MuscleMap), `lib/muscles.js`, chart CSS                                       | Stats aggregates over `set_logs`, the muscle-to-region mapping, the series metric, History as a segment |
+| 7     | `Media.jsx`, `.exmedia` CSS, the fetch posture of `fetch-media.sh`                                                                                        | media matcher, storage under `MEDIA_STORAGE_PATH`, attribution                                          |
 
 Not copied: openGym's server, Zustand, React Router, Vite, Capacitor, service
 worker, i18n, importers, admin dashboard, push, plan sharing, exercise dataset.

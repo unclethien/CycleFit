@@ -178,9 +178,10 @@ Groups: normal/superset/circuit — grouping independent of exercise identity.
   never blocks logging.
 - **RIR and RPE**: both supported, user picks preferred scale, history preserves
   which scale was recorded; never treated as identical.
-- **Navigation**: bottom bar Today/Plan/Library/Inspiration/History; settings
-  separate. History at `/history`, `/history/[sessionId]` (cards on phone;
-  admin tables on desktop).
+- **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
+  History is the last segment of `/stats` and `/history` redirects to it; one
+  workout stays its own route at `/history/[sessionId]` (cards on phone; admin
+  tables on desktop).
 
 ## 14. Offline (MVP-critical — user's gym has no internet)
 
