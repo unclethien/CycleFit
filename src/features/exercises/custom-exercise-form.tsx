@@ -1,3 +1,11 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/sheets.jsx, customExSheet — the name field and body-part chips),
+ * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: a route rather than a
+ * sheet, validated by the shared Zod schema and posted to the server; the
+ * chips pick taxonomy muscles and equipment, and a row picks the modality.
+ */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -6,8 +14,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 
-import { ChipField, FieldError } from "@/features/forms/fields";
-
+import { Button, SelectRow, TextField } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import {
   createCustomExerciseSchema,
   MAX_CUSTOM_EXERCISE_NAME_LENGTH,
@@ -23,15 +31,29 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  * Create a custom exercise.
  *
  * The workbook can only produce strength, bodyweight and isometric exercises,
- * so without this form Phase 3's timed, distance and cardio logging UIs would
- * have nothing to log. That is the reason it exists, and the reason the
- * modality select offers all six rather than the three the catalog contains.
+ * so without this form the timed, distance and cardio logging UIs would have
+ * nothing to log. That is the reason it exists, and the reason the modality
+ * picker offers all six rather than the three the catalog contains.
  *
  * Validation runs through `createCustomExerciseSchema` — the same module the
  * Route Handler validates with (FRONTEND_DATA_ARCHITECTURE.md §6). The client
  * copy is a courtesy to the person typing; the server's is the one that counts,
  * and they cannot drift because there is only one.
  */
+
+const MODALITY_LABELS: Record<(typeof EXERCISE_MODALITIES)[number], string> = {
+  strength: "Strength — load and reps",
+  bodyweight: "Bodyweight — reps",
+  timed: "Timed — seconds",
+  distance: "Distance — metres",
+  cardio: "Cardio — time and distance",
+  isometric: "Isometric — hold",
+};
+
+const MODALITY_OPTIONS = EXERCISE_MODALITIES.map((modality) => ({
+  value: modality,
+  label: MODALITY_LABELS[modality],
+}));
 
 export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy }) {
   const router = useRouter();
@@ -53,6 +75,7 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
    * this component on every field change, including keystrokes in the name
    * input that the chip lists do not care about.
    */
+  const modality = useWatch({ control: form.control, name: "modality" });
   const muscleSlugs = useWatch({ control: form.control, name: "muscleSlugs" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
 
@@ -71,7 +94,8 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
   });
 
   /**
-   * Chips write through `setValue` rather than being registered checkboxes.
+   * Chips and the modality row write through `setValue` rather than being
+   * registered inputs.
    *
    * A checkbox group under `register` reports `false` rather than `[]` when
    * nothing is ticked, which the schema then rejects with a type error instead
@@ -86,20 +110,21 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
     form.setValue(field, next, { shouldValidate: form.formState.isSubmitted });
   }
 
+  const errors = form.formState.errors;
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-8">
-      <header className="flex flex-col gap-2">
-        <Link
-          href="/library"
-          className="text-sm text-[var(--color-ink-muted)] underline"
-        >
-          ← Library
+    <main className="page">
+      <div className="hdr back">
+        <Link href="/library" className="iconbtn" aria-label="Back to library">
+          <Icon name="chevronLeft" />
         </Link>
-        <h1 className="text-2xl font-semibold">New exercise</h1>
-      </header>
+        <div className="grow">
+          <h1>New exercise</h1>
+          <div className="sub">Something the catalog does not have</div>
+        </div>
+      </div>
 
       <form
-        className="flex flex-col gap-5"
         noValidate
         onSubmit={(event) => {
           // The `.catch` discards the rejection at this call site only; the
@@ -110,79 +135,114 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
           )(event);
         }}
       >
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">Name</span>
-          <input
-            type="text"
-            maxLength={MAX_CUSTOM_EXERCISE_NAME_LENGTH}
-            data-testid="exercise-name-input"
-            aria-invalid={form.formState.errors.name ? "true" : "false"}
-            className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
-            {...form.register("name")}
-          />
-          <FieldError
-            message={form.formState.errors.name?.message}
-            testId="name-error"
-          />
-        </label>
+        <section className="card">
+          <div className="q">
+            <label className="lbl" htmlFor="exercise-name-input">
+              Name
+            </label>
+            <TextField
+              id="exercise-name-input"
+              type="text"
+              maxLength={MAX_CUSTOM_EXERCISE_NAME_LENGTH}
+              placeholder="e.g. Rowing Machine Intervals"
+              data-testid="exercise-name-input"
+              aria-invalid={errors.name ? "true" : "false"}
+              {...form.register("name")}
+            />
+            {errors.name?.message ? (
+              <p className="small err" role="alert" data-testid="name-error">
+                {errors.name.message}
+              </p>
+            ) : null}
+          </div>
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">How is it measured?</span>
-          <select
-            data-testid="modality-select"
-            className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
-            {...form.register("modality")}
-          >
-            {EXERCISE_MODALITIES.map((modality) => (
-              <option key={modality} value={modality}>
-                {modality}
-              </option>
-            ))}
-          </select>
-          <FieldError
-            message={form.formState.errors.modality?.message}
-            testId="modality-error"
-          />
-        </label>
+          <div className="q">
+            <span className="lbl">How is it measured?</span>
+            <div className="sect-b">
+              <SelectRow
+                title="Measured as"
+                value={modality}
+                options={MODALITY_OPTIONS}
+                onChange={(value) =>
+                  form.setValue("modality", value, {
+                    shouldValidate: form.formState.isSubmitted,
+                  })
+                }
+                sheetTitle="How is it measured?"
+                testId="modality"
+              />
+            </div>
+            {errors.modality?.message ? (
+              <p className="small err" role="alert" data-testid="modality-error">
+                {errors.modality.message}
+              </p>
+            ) : null}
+          </div>
+        </section>
 
-        <ChipField
-          label="Muscles"
-          testId="muscle"
-          options={taxonomy.muscles.map((muscle) => ({
-            value: muscle.slug,
-            label: muscle.parentId === null ? `${muscle.name} (group)` : muscle.name,
-          }))}
-          selected={muscleSlugs}
-          onToggle={(slug) => toggle("muscleSlugs", slug)}
-          error={form.formState.errors.muscleSlugs?.message}
-        />
+        <h4 className="sec">Muscles</h4>
+        <div className="chips wrap" data-testid="muscle-chips">
+          {taxonomy.muscles.map((muscle) => {
+            const on = muscleSlugs.includes(muscle.slug);
+            return (
+              <button
+                key={muscle.slug}
+                type="button"
+                className={on ? "chip on" : "chip"}
+                aria-pressed={on}
+                onClick={() => toggle("muscleSlugs", muscle.slug)}
+                data-testid={`pick-muscle-${muscle.slug}`}
+              >
+                {muscle.parentId === null ? `${muscle.name} (group)` : muscle.name}
+              </button>
+            );
+          })}
+        </div>
+        {errors.muscleSlugs?.message ? (
+          <p className="small err" role="alert" data-testid="muscle-error">
+            {errors.muscleSlugs.message}
+          </p>
+        ) : null}
 
-        <ChipField
-          label="Equipment (optional)"
-          testId="equipment"
-          options={taxonomy.equipment.map((item) => ({
-            value: item.slug,
-            label: item.name,
-          }))}
-          selected={equipmentSlugs}
-          onToggle={(slug) => toggle("equipmentSlugs", slug)}
-          error={form.formState.errors.equipmentSlugs?.message}
-        />
+        <h4 className="sec">Equipment (optional)</h4>
+        <div className="chips wrap" data-testid="equipment-chips">
+          {taxonomy.equipment.map((item) => {
+            const on = equipmentSlugs.includes(item.slug);
+            return (
+              <button
+                key={item.slug}
+                type="button"
+                className={on ? "chip on" : "chip"}
+                aria-pressed={on}
+                onClick={() => toggle("equipmentSlugs", item.slug)}
+                data-testid={`pick-equipment-${item.slug}`}
+              >
+                {item.name}
+              </button>
+            );
+          })}
+        </div>
+        {errors.equipmentSlugs?.message ? (
+          <p className="small err" role="alert" data-testid="equipment-error">
+            {errors.equipmentSlugs.message}
+          </p>
+        ) : null}
 
         {create.isError ? (
-          <p className="text-sm text-[var(--color-danger)]" data-testid="submit-error">
+          <p className="small err" role="alert" data-testid="submit-error">
             {create.error.message}
           </p>
         ) : null}
 
-        <button
+        <Button
+          variant="primary"
           type="submit"
+          className="formsubmit"
           disabled={create.isPending}
           data-testid="create-exercise"
-          className="rounded-lg bg-[var(--color-accent)] px-4 font-medium text-[var(--color-accent-ink)] disabled:opacity-40"
         >
           {create.isPending ? "Creating…" : "Create exercise"}
-        </button>
+        </Button>
       </form>
     </main>
   );

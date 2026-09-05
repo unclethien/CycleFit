@@ -39,7 +39,6 @@ src/
   lib/
     progression/          # why-copy: renders the engine's why templates
     query/                # TanStack Query client, key factories
-    table/                # TanStack Table server-op helpers
     offline/              # Dexie db, op queue, sync engine, uuidv7
 drizzle/                  # generated SQL migrations
 docs/  scripts/  tests/  e2e/
@@ -87,11 +86,13 @@ transactional write. AI never touches Drizzle.
 
 ## Table views
 
-TanStack Table for data-heavy admin surfaces only: exercise library, import
-preview/errors, candidate matching, AI run history, desktop history. Server-side
+TanStack Table for data-heavy admin surfaces only: import preview/errors,
+candidate matching, AI run history, desktop history. Server-side
 pagination/sort/filter/search (manual modes) — never load thousands of rows to
-filter client-side. NEVER generic tables for: logger, Today, plan review,
-calendar, onboarding (custom-designed gym UX).
+filter client-side. The exercise library is a list, not a table, and follows
+the same server-side rule (FRONTEND_DATA_ARCHITECTURE.md §5). NEVER generic
+tables for: logger, Today, plan review, calendar, onboarding (custom-designed
+gym UX).
 
 ## Forms
 

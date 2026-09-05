@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CustomExerciseForm } from "@/features/exercises/custom-exercise-form";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { createCustomExerciseSchema } from "@/lib/exercises/custom-exercise";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
@@ -64,6 +66,7 @@ function renderForm(): void {
   render(
     <QueryClientProvider client={queryClient}>
       <CustomExerciseForm taxonomy={TAXONOMY} />
+      <Sheets />
     </QueryClientProvider>,
   );
 }
@@ -71,6 +74,7 @@ function renderForm(): void {
 beforeEach(() => {
   posted = [];
   router.push.mockClear();
+  resetUi();
 
   vi.stubGlobal(
     "fetch",
@@ -124,7 +128,8 @@ describe("custom exercise form", () => {
     renderForm();
 
     await user.type(screen.getByTestId("exercise-name-input"), "Sled Push Intervals");
-    await user.selectOptions(screen.getByTestId("modality-select"), "cardio");
+    await user.click(screen.getByTestId("modality"));
+    await user.click(screen.getByTestId("pick-modality-cardio"));
     await user.click(screen.getByTestId("pick-muscle-quadriceps"));
     await user.click(screen.getByTestId("pick-equipment-sled"));
     await user.click(screen.getByTestId("create-exercise"));

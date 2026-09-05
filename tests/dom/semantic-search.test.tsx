@@ -26,6 +26,7 @@ vi.mock("next/link", () => ({
 }));
 
 let respondWith: () => Response;
+const onUnavailable = vi.fn();
 
 function renderSearch(): void {
   const queryClient = new QueryClient({
@@ -34,9 +35,29 @@ function renderSearch(): void {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <SemanticSearch />
+      <SemanticSearch onUnavailable={onUnavailable} />
     </QueryClientProvider>,
   );
+}
+
+function match(id: string, slug: string, name: string) {
+  return {
+    id,
+    slug,
+    name,
+    modality: "bodyweight",
+    laterality: "bilateral",
+    difficulty: "beginner",
+    mechanics: "compound",
+    category: "Calisthenics",
+    bodyRegion: "Core",
+    active: true,
+    custom: false,
+    targetMuscles: ["Abdominals"],
+    primaryMuscles: [],
+    equipment: [],
+    movementPatterns: [],
+  };
 }
 
 async function submit(text: string): Promise<void> {
@@ -46,6 +67,7 @@ async function submit(text: string): Promise<void> {
 }
 
 beforeEach(() => {
+  onUnavailable.mockClear();
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.resolve(respondWith())),
@@ -73,8 +95,10 @@ describe("semantic search affordance", () => {
     renderSearch();
     await submit("core exercise with no equipment");
 
+    // The parent owns the mode and retires it; the library screen test covers
+    // the unmount. What this component owes is the signal, once.
     await waitFor(() => {
-      expect(screen.queryByTestId("semantic-search")).toBeNull();
+      expect(onUnavailable).toHaveBeenCalledTimes(1);
     });
 
     // Specifically NOT an error: the feature is not offered here, and saying
@@ -102,6 +126,7 @@ describe("semantic search affordance", () => {
     // screen and nothing in the logs the user could report.
     expect(await screen.findByTestId("semantic-error")).toBeDefined();
     expect(screen.getByTestId("semantic-search")).toBeDefined();
+    expect(onUnavailable).not.toHaveBeenCalled();
   });
 
   it("lists ranked neighbours when the capability is on", async () => {
@@ -110,8 +135,8 @@ describe("semantic search affordance", () => {
         JSON.stringify({
           model: "embedding-model",
           rows: [
-            { id: "a", slug: "plank", name: "Plank", score: 0.91 },
-            { id: "b", slug: "l-sit", name: "L-Sit", score: 0.84 },
+            { ...match("a", "plank", "Plank"), score: 0.91 },
+            { ...match("b", "l-sit", "L-Sit"), score: 0.84 },
           ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -123,5 +148,6 @@ describe("semantic search affordance", () => {
     const results = await screen.findByTestId("semantic-results");
     expect(results.textContent).toContain("Plank");
     expect(results.textContent).toContain("L-Sit");
+    expect(results.textContent).toContain("0.91");
   });
 });

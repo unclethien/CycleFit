@@ -66,46 +66,43 @@ test.describe("exercise library", () => {
         `${String(E2E_SEED_SUMMARY.total)} exercises`,
       );
 
-      const desktop = page.getByTestId("library-desktop");
+      const links = page.getByTestId("exercise-link");
       // The seed is 30 rows against a default page of 25, so the first page is
       // a real page rather than the whole catalog.
-      await expect(desktop.getByTestId("exercise-link")).toHaveCount(25);
-      await expect(desktop.getByTestId("page-status")).toContainText("Page 1 of 2");
+      await expect(links).toHaveCount(25);
 
       // Default sort is name ascending, and the seed's names are zero-padded so
       // alphabetical order is also the numbered one.
-      await expect(desktop.getByTestId("exercise-link").first()).toContainText(
-        "Air Squat Variation 18",
-      );
+      await expect(links.first()).toContainText("Air Squat Variation 18");
 
       // --- paging is a server round-trip, not a slice -------------------
-      await desktop.getByTestId("next-page").click();
-      await expect(page).toHaveURL(/pageIndex=1/);
-      await expect(desktop.getByTestId("exercise-link")).toHaveCount(5);
-      await expect(desktop.getByTestId("page-status")).toContainText("Page 2 of 2");
+      await page.getByTestId("load-more").click();
+      await expect(links).toHaveCount(E2E_SEED_SUMMARY.total);
+      // The catalog is exhausted, so there is nothing more to show.
+      await expect(page.getByTestId("load-more")).toHaveCount(0);
 
       // --- sorting is a server round-trip too ---------------------------
-      await desktop.getByTestId("sort-name").click();
+      await page.getByTestId("facet-more").click();
+      await page.getByTestId("pick-sort-direction-desc").click();
+      await page.getByTestId("more-done").click();
       await expect(page).toHaveURL(/sortDirection=desc/);
       // Sorting also returns to the first page, so the reversed order is
       // visible instead of the tail of the old one.
-      await expect(desktop.getByTestId("exercise-link").first()).toContainText(
-        "Bench Variation 17",
-      );
+      await expect(links.first()).toContainText("Bench Variation 17");
+      await expect(links).toHaveCount(25);
 
       // --- journey 5: filtering -----------------------------------------
-      // Muscle is a collapsed disclosure: 57 muscles in the real catalog would
-      // bury the results under their own filter bar, so the journey opens it
-      // the way a person would.
-      await page.getByTestId("facet-muscle").locator("summary").click();
+      // Each chip names a facet and opens its values in a sheet: 57 muscles in
+      // the real catalog would bury the results under their own chips.
+      await page.getByTestId("facet-muscle").click();
       await page.getByTestId("filter-muscle-quadriceps").click();
+      await page.getByTestId("facet-done").click();
+      await expect(page.getByTestId("facet-muscle")).toContainText("Muscle · 1");
       await expect(page.getByTestId("library-count")).toContainText(
         `${String(E2E_SEED_SUMMARY.quadriceps)} exercises`,
       );
       // The filter reached the query: nothing chest-only survives it.
-      await expect(desktop.getByTestId("exercise-link")).toHaveCount(
-        E2E_SEED_SUMMARY.quadriceps,
-      );
+      await expect(links).toHaveCount(E2E_SEED_SUMMARY.quadriceps);
 
       // --- a filtered library URL is shareable --------------------------
       // This is why the backend filters on slugs rather than UUIDv7 ids.
@@ -118,12 +115,13 @@ test.describe("exercise library", () => {
       );
 
       // --- free-text search ---------------------------------------------
-      await page.getByTestId("filter-muscle-quadriceps").click();
+      await page.getByTestId("facet-all").click();
+      await expect(page.getByTestId("facet-muscle")).toHaveText("Muscle");
       await page.getByTestId("library-search").fill("Bench Variation 03");
       await expect(page.getByTestId("library-count")).toContainText("1 exercise");
 
       // --- the detail page ------------------------------------------------
-      await desktop.getByTestId("exercise-link").first().click();
+      await links.first().click();
       await expect(page).toHaveURL(/\/library\/bench-variation-03/);
       await expect(page.getByTestId("exercise-name")).toContainText(
         "Bench Variation 03",
@@ -169,7 +167,8 @@ test.describe("exercise library", () => {
       await page.getByTestId("exercise-name-input").fill("Rowing Machine Intervals");
       // `cardio` cannot come from the workbook — the form exists so the logger
       // has a cardio exercise to log at all.
-      await page.getByTestId("modality-select").selectOption("cardio");
+      await page.getByTestId("modality").click();
+      await page.getByTestId("pick-modality-cardio").click();
       await page.getByTestId("pick-muscle-quadriceps").click();
       await page.getByTestId("create-exercise").click();
 
@@ -204,13 +203,17 @@ test.describe("exercise library", () => {
       await page.goto("/library");
 
       // ENABLE_EMBEDDINGS is pinned false for e2e (playwright.config.ts), so
-      // the endpoint answers 503 `unavailable` and the affordance retires
+      // the endpoint answers 503 `unavailable` and the Meaning mode retires
       // itself rather than offering a search this deployment cannot run.
+      await page.getByTestId("pick-search-mode-meaning").click();
       await page.getByTestId("semantic-input").fill("core exercise, no equipment");
       await page.getByTestId("semantic-submit").click();
 
       await expect(page.getByTestId("semantic-search")).toHaveCount(0);
+      await expect(page.getByTestId("pick-search-mode-meaning")).toHaveCount(0);
       await expect(page.getByTestId("semantic-error")).toHaveCount(0);
+      // The keyword search is what remains.
+      await expect(page.getByTestId("library-search")).toBeVisible();
     } finally {
       await authenticator.dispose();
     }

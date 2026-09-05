@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LibraryScreen } from "@/features/exercises/library-screen";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { exerciseListParamsSchema } from "@/lib/exercises/list-params";
 import type { ExerciseListRow } from "@/server/repositories/exercises";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
@@ -15,11 +17,11 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  * accidental client-side refiltering".
  *
  * The server half is already proven in tests/integration. This half exists
- * because the two failures look identical from the outside: a table that sorts
+ * because the two failures look identical from the outside: a list that sorts
  * its own 25 rows in memory shows a plausibly sorted screen, and only the
  * request tells you the other 3,215 rows were never consulted. So every
  * assertion here is about what the Route Handler was ASKED, not about what
- * ended up on screen — a test of the rendered order would pass for a table
+ * ended up on screen — a test of the rendered order would pass for a list
  * that never sent the request at all.
  */
 
@@ -99,7 +101,9 @@ function lastRequest(): URLSearchParams {
   return new URL(url, "http://localhost").searchParams;
 }
 
-function renderLibrary(): { queryClient: QueryClient } {
+function renderLibrary(
+  initial: Parameters<typeof exerciseListParamsSchema.parse>[0] = {},
+): { queryClient: QueryClient } {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -108,8 +112,9 @@ function renderLibrary(): { queryClient: QueryClient } {
     <QueryClientProvider client={queryClient}>
       <LibraryScreen
         taxonomy={TAXONOMY}
-        initialParams={exerciseListParamsSchema.parse({})}
+        initialParams={exerciseListParamsSchema.parse(initial)}
       />
+      <Sheets />
     </QueryClientProvider>,
   );
 
@@ -126,6 +131,7 @@ async function waitForRequestAfter(count: number): Promise<void> {
 beforeEach(() => {
   requested = [];
   router.replace.mockClear();
+  resetUi();
 
   vi.stubGlobal(
     "fetch",
@@ -138,7 +144,7 @@ beforeEach(() => {
       return Promise.resolve(
         new Response(
           JSON.stringify({
-            // Deliberately the SAME rows for every request. A table that sorted
+            // Deliberately the SAME rows for every request. A list that sorted
             // or filtered client-side would still produce a changed screen from
             // this payload; only the request params can distinguish the two.
             rows: Array.from({ length: Math.min(pageSize, 5) }, (_unused, index) =>
@@ -159,7 +165,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("library table server-side operations", () => {
+describe("library server-side operations", () => {
   it("asks the Route Handler for the first page with the default sort", async () => {
     renderLibrary();
     await waitForRequestAfter(0);
@@ -171,51 +177,63 @@ describe("library table server-side operations", () => {
     expect(params.get("sortDirection")).toBe("asc");
   });
 
-  it("sends the new sort column to the server when a header is clicked", async () => {
+  it("sends the new sort key to the server when it is picked in the More sheet", async () => {
     const user = userEvent.setup();
     renderLibrary();
     await waitForRequestAfter(0);
 
     const before = requested.length;
-    const table = within(screen.getByTestId("library-desktop"));
-    await user.click(table.getByTestId("sort-modality"));
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("sort-key"));
+    await user.click(screen.getByTestId("pick-sort-key-modality"));
     await waitForRequestAfter(before);
 
-    // The claim: the SERVER was asked to sort by modality. A table that sorted
+    // The claim: the SERVER was asked to sort by modality. A list that sorted
     // its own rows would leave these two values on their defaults.
     expect(lastRequest().get("sortKey")).toBe("modality");
     expect(lastRequest().get("sortDirection")).toBe("asc");
   });
 
-  it("sends the reversed direction on a second click of the same header", async () => {
-    const user = userEvent.setup();
-    renderLibrary();
-    await waitForRequestAfter(0);
-
-    const table = within(screen.getByTestId("library-desktop"));
-
-    let before = requested.length;
-    await user.click(table.getByTestId("sort-modality"));
-    await waitForRequestAfter(before);
-
-    before = requested.length;
-    await user.click(table.getByTestId("sort-modality"));
-    await waitForRequestAfter(before);
-
-    expect(lastRequest().get("sortDirection")).toBe("desc");
-  });
-
-  it("sends the next page's offset rather than slicing rows it already has", async () => {
+  it("sends the reversed direction when it is flipped in the More sheet", async () => {
     const user = userEvent.setup();
     renderLibrary();
     await waitForRequestAfter(0);
 
     const before = requested.length;
-    const table = within(screen.getByTestId("library-desktop"));
-    await user.click(table.getByTestId("next-page"));
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("pick-sort-direction-desc"));
+    await waitForRequestAfter(before);
+
+    expect(lastRequest().get("sortDirection")).toBe("desc");
+  });
+
+  it("sends the retired status to the server rather than hiding rows it has", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    const before = requested.length;
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("pick-status-false"));
+    await waitForRequestAfter(before);
+
+    expect(lastRequest().get("active")).toBe("false");
+  });
+
+  it("sends the next page's offset for Show more rather than slicing rows it already has", async () => {
+    const user = userEvent.setup();
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    const before = requested.length;
+    await user.click(await screen.findByTestId("load-more"));
     await waitForRequestAfter(before);
 
     expect(lastRequest().get("pageIndex")).toBe("1");
+    // The second page is appended under the same key, not fetched into a new one.
+    await waitFor(() => {
+      expect(screen.getAllByTestId("exercise-link")).toHaveLength(10);
+    });
   });
 
   it("sends a selected filter as a taxonomy slug and returns to the first page", async () => {
@@ -226,13 +244,12 @@ describe("library table server-side operations", () => {
     // Page forward first, so the reset to page 0 is observable rather than
     // being the value it already had.
     let before = requested.length;
-    await user.click(
-      within(screen.getByTestId("library-desktop")).getByTestId("next-page"),
-    );
+    await user.click(await screen.findByTestId("load-more"));
     await waitForRequestAfter(before);
     expect(lastRequest().get("pageIndex")).toBe("1");
 
     before = requested.length;
+    await user.click(screen.getByTestId("facet-muscle"));
     await user.click(screen.getByTestId("filter-muscle-chest"));
     await waitForRequestAfter(before);
 
@@ -241,59 +258,35 @@ describe("library table server-side operations", () => {
     // Narrowing a filter usually leaves fewer pages than the one you were on;
     // staying put shows an empty screen that reads as "nothing matches".
     expect(params.get("pageIndex")).toBe("0");
+
+    // The chip behind the sheet reports the selection.
+    expect(screen.getByTestId("facet-muscle").textContent).toBe("Muscle · 1");
   });
 
-  it("sends a changed page size instead of showing more of a page it has", async () => {
+  it("clears every facet from the All chip with one request", async () => {
     const user = userEvent.setup();
-    renderLibrary();
+    renderLibrary({ muscle: ["chest"], equipment: ["barbell"] });
     await waitForRequestAfter(0);
+    expect(lastRequest().getAll("muscle")).toEqual(["chest"]);
 
     const before = requested.length;
-    await user.selectOptions(
-      within(screen.getByTestId("library-desktop")).getByTestId("page-size"),
-      "50",
-    );
+    await user.click(screen.getByTestId("facet-all"));
     await waitForRequestAfter(before);
 
-    expect(lastRequest().get("pageSize")).toBe("50");
+    const params = lastRequest();
+    expect(params.getAll("muscle")).toEqual([]);
+    expect(params.getAll("equipment")).toEqual([]);
+    expect(requested.length).toBe(before + 1);
   });
 
-  it("drives the same server-side params from the phone list", async () => {
-    const user = userEvent.setup();
-    renderLibrary();
-    await waitForRequestAfter(0);
-
-    // §5's screen table requires BOTH a desktop table and a phone card list,
-    // and the plan's first acceptance criterion is that they are driven by the
-    // same server-side params. Only asserting the desktop half would let the
-    // card list quietly sort or page its own copy of the rows.
-    const phone = within(screen.getByTestId("library-phone"));
-
-    let before = requested.length;
-    await user.selectOptions(phone.getByTestId("card-sort-key"), "difficulty");
-    await waitForRequestAfter(before);
-    expect(lastRequest().get("sortKey")).toBe("difficulty");
-
-    before = requested.length;
-    await user.click(phone.getByTestId("card-sort-direction"));
-    await waitForRequestAfter(before);
-    expect(lastRequest().get("sortDirection")).toBe("desc");
-
-    before = requested.length;
-    await user.click(phone.getByTestId("next-page"));
-    await waitForRequestAfter(before);
-    expect(lastRequest().get("pageIndex")).toBe("1");
-  });
-
-  it("gives each distinct table state its own cache entry", async () => {
+  it("gives each distinct list state its own cache entry", async () => {
     const user = userEvent.setup();
     const { queryClient } = renderLibrary();
     await waitForRequestAfter(0);
 
     const before = requested.length;
-    await user.click(
-      within(screen.getByTestId("library-desktop")).getByTestId("sort-modality"),
-    );
+    await user.click(screen.getByTestId("facet-more"));
+    await user.click(screen.getByTestId("pick-sort-direction-desc"));
     await waitForRequestAfter(before);
 
     // §2: the key holds the whole param object. Two keys means the sort change
@@ -307,24 +300,13 @@ describe("library table server-side operations", () => {
   });
 
   it("restores filters from the params the server parsed out of the URL", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    renderLibrary({
+      muscle: ["chest"],
+      modality: ["strength"],
+      q: "squat",
+      sortKey: "difficulty",
+      sortDirection: "desc",
     });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <LibraryScreen
-          taxonomy={TAXONOMY}
-          initialParams={exerciseListParamsSchema.parse({
-            muscle: ["chest"],
-            modality: ["strength"],
-            q: "squat",
-            sortKey: "difficulty",
-            sortDirection: "desc",
-          })}
-        />
-      </QueryClientProvider>,
-    );
 
     await waitForRequestAfter(0);
 
@@ -335,6 +317,9 @@ describe("library table server-side operations", () => {
     expect(params.get("q")).toBe("squat");
     expect(params.get("sortKey")).toBe("difficulty");
     expect(params.get("sortDirection")).toBe("desc");
+    expect((screen.getByTestId("library-search") as HTMLInputElement).value).toBe(
+      "squat",
+    );
   });
 
   it("sends typed text to the server as `q` once typing settles", async () => {
@@ -356,5 +341,44 @@ describe("library table server-side operations", () => {
     // One request for the settled word, not one per keystroke.
     const queries = requested.slice(before).filter((url) => url.includes("q="));
     expect(queries).toHaveLength(1);
+  });
+
+  it("retires the Meaning mode when the deployment answers 503", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requested.push(input);
+        if (input.includes("/api/exercises/search")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ error: { code: "unavailable", message: "off" } }),
+              { status: 503, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ rows: [], totalCount: 0, pageIndex: 0, pageSize: 25 }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
+    );
+    renderLibrary();
+    await waitForRequestAfter(0);
+
+    await user.click(screen.getByTestId("pick-search-mode-meaning"));
+    await user.type(screen.getByTestId("semantic-input"), "core, no kit");
+    await user.click(screen.getByTestId("semantic-submit"));
+
+    // Back on the keyword search, with no way to ask again and no error shown:
+    // a switched-off capability is not a fault.
+    await waitFor(() => {
+      expect(screen.queryByTestId("semantic-search")).toBeNull();
+    });
+    expect(screen.queryByTestId("pick-search-mode-meaning")).toBeNull();
+    expect(screen.queryByTestId("semantic-error")).toBeNull();
+    expect(screen.getByTestId("library-search")).toBeDefined();
   });
 });

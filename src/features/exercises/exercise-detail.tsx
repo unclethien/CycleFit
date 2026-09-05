@@ -1,6 +1,16 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/sheets.jsx, exerciseDetailSheet — the media slot, name, tags
+ * and grouped facts), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: a
+ * route rendered on the server rather than a sheet, with the catalog's
+ * muscles, equipment, variants, media and licence provenance as grouped rows.
+ */
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { Row, Section } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import type { ExerciseDetail } from "@/server/repositories/exercises";
 
 /**
@@ -44,138 +54,143 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
 
   const populated = facts.filter((fact) => fact.value !== null && fact.value !== "");
 
+  const summary = [exercise.modality, exercise.difficulty, exercise.bodyRegion]
+    .filter((value): value is string => Boolean(value))
+    .join(" · ");
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
-      <header className="flex flex-col gap-2">
-        <Link
-          href="/library"
-          className="text-sm text-[var(--color-ink-muted)] underline"
-        >
-          ← Library
+    <main className="page">
+      <div className="hdr back">
+        <Link href="/library" className="iconbtn" aria-label="Back to library">
+          <Icon name="chevronLeft" />
         </Link>
-        <h1 className="text-2xl font-semibold" data-testid="exercise-name">
-          {exercise.name}
-        </h1>
-        <div className="flex flex-wrap gap-2 text-sm text-[var(--color-ink-muted)]">
-          {exercise.custom ? <span data-testid="custom-badge">Custom</span> : null}
-          {!exercise.active ? <span data-testid="retired-badge">Retired</span> : null}
+        {/* The thumbnail slot: the media import fills it with the animation. */}
+        <div className="thumb thumb-x" aria-hidden="true">
+          <Icon name="dumbbell" />
         </div>
-      </header>
+        <div className="grow">
+          <h1 data-testid="exercise-name">{exercise.name}</h1>
+          {summary ? <div className="sub">{summary}</div> : null}
+        </div>
+      </div>
 
-      {exercise.description ? <p>{exercise.description}</p> : null}
+      {exercise.custom || !exercise.active ? (
+        <div className="detail-tags">
+          {exercise.custom ? (
+            <span className="tag acc" data-testid="custom-badge">
+              Custom
+            </span>
+          ) : null}
+          {!exercise.active ? (
+            <span className="tag warn" data-testid="retired-badge">
+              Retired
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
-      <Panel title="Details">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
-          {populated.map((fact) => (
-            <div key={fact.label}>
-              <dt className="text-[var(--color-ink-muted)]">{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </Panel>
+      {exercise.description ? (
+        <p className="sect-note">{exercise.description}</p>
+      ) : null}
+
+      <Section title="Details">
+        {populated.map((fact) => (
+          <Row key={fact.label} title={fact.label} value={fact.value} />
+        ))}
+      </Section>
 
       {exercise.muscles.length > 0 ? (
-        <Panel title="Muscles">
-          <ul className="flex flex-col gap-1 text-sm" data-testid="detail-muscles">
-            {exercise.muscles.map((muscle) => (
-              <li key={`${muscle.slug}-${muscle.role}`}>
-                <span className="text-[var(--color-ink-muted)]">
-                  {MUSCLE_ROLE_LABELS[muscle.role] ?? muscle.role}
-                </span>{" "}
-                {muscle.name}
-              </li>
-            ))}
-          </ul>
-        </Panel>
+        <Section title="Muscles" testId="detail-muscles">
+          {exercise.muscles.map((muscle) => (
+            <Row
+              key={`${muscle.slug}-${muscle.role}`}
+              title={muscle.name}
+              subtitle={MUSCLE_ROLE_LABELS[muscle.role] ?? muscle.role}
+            />
+          ))}
+        </Section>
       ) : null}
 
       {exercise.equipment.length > 0 ? (
-        <Panel title="Equipment">
-          <ul className="flex flex-col gap-1 text-sm" data-testid="detail-equipment">
-            {exercise.equipment.map((item) => (
-              <li key={`${item.slug}-${item.role}`}>
-                {item.name}
-                {/* Quantity is meaningful here: a pair of dumbbells is not the
-                    same kit requirement as one. */}
-                {item.quantity > 1 ? ` × ${String(item.quantity)}` : ""}
-              </li>
-            ))}
-          </ul>
-        </Panel>
+        <Section title="Equipment" testId="detail-equipment">
+          {exercise.equipment.map((item) => (
+            <Row
+              key={`${item.slug}-${item.role}`}
+              title={item.name}
+              // Quantity is meaningful here: a pair of dumbbells is not the
+              // same kit requirement as one.
+              value={item.quantity > 1 ? `× ${String(item.quantity)}` : undefined}
+            />
+          ))}
+        </Section>
       ) : null}
 
       {exercise.movementPatterns.length > 0 || exercise.planes.length > 0 ? (
-        <Panel title="Movement">
-          {exercise.movementPatterns.length > 0 ? (
-            <p className="text-sm">
-              {exercise.movementPatterns.map((pattern) => pattern.name).join(" · ")}
-            </p>
-          ) : null}
-          {exercise.planes.length > 0 ? (
-            <p className="text-sm text-[var(--color-ink-muted)]">
-              {exercise.planes.map((plane) => plane.plane).join(" · ")}
-            </p>
-          ) : null}
-        </Panel>
+        <Section
+          title="Movement"
+          footer={
+            exercise.movementPatterns.length > 0 && exercise.planes.length > 0
+              ? exercise.planes.map((plane) => plane.plane).join(" · ")
+              : undefined
+          }
+        >
+          {exercise.movementPatterns.length > 0
+            ? exercise.movementPatterns.map((pattern) => (
+                <Row key={pattern.slug} title={pattern.name} />
+              ))
+            : exercise.planes.map((plane) => (
+                <Row key={plane.plane} title={plane.plane} />
+              ))}
+        </Section>
       ) : null}
 
       {exercise.aliases.length > 0 ? (
-        <Panel title="Also known as">
-          <p className="text-sm">{exercise.aliases.join(", ")}</p>
-        </Panel>
+        <Section title="Also known as">
+          <Row title={exercise.aliases.join(", ")} />
+        </Section>
       ) : null}
 
       {exercise.variants.length > 0 ? (
-        <Panel title="Related">
-          <ul className="flex flex-col gap-1 text-sm" data-testid="detail-variants">
-            {exercise.variants.map((variant) => (
-              <li key={`${variant.slug}-${String(variant.inverse)}`}>
-                <Link href={`/library/${variant.slug}`} className="underline">
-                  {variant.name}
-                </Link>{" "}
-                <span className="text-[var(--color-ink-muted)]">
-                  {/* The link is stored once, in one direction, but the page
-                      has to read it from whichever side the visitor arrived
-                      on — so a progression's page says what it progresses
-                      from rather than repeating the word the row carries. */}
-                  {variant.inverse
-                    ? "is the base of this"
-                    : (VARIANT_LABELS[variant.relationship] ?? variant.relationship)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
+        <Section title="Related" testId="detail-variants">
+          {exercise.variants.map((variant) => (
+            <Row
+              key={`${variant.slug}-${String(variant.inverse)}`}
+              href={`/library/${variant.slug}`}
+              title={variant.name}
+              // The link is stored once, in one direction, but the page has to
+              // read it from whichever side the visitor arrived on — so a
+              // progression's page says what it progresses from rather than
+              // repeating the word the row carries.
+              subtitle={
+                variant.inverse
+                  ? "Is the base of this"
+                  : (VARIANT_LABELS[variant.relationship] ?? variant.relationship)
+              }
+              accessory="chevron"
+            />
+          ))}
+        </Section>
       ) : null}
 
       {exercise.media.length > 0 ? (
-        <Panel title="Demonstrations">
-          <ul className="flex flex-col gap-1 text-sm" data-testid="detail-media">
-            {exercise.media.map((item) => (
-              <li key={`${item.kind}-${String(item.position)}`}>
-                {item.externalUrl ? (
-                  <a
-                    href={item.externalUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="underline"
-                  >
-                    {item.kind}
-                  </a>
-                ) : (
-                  item.kind
-                )}
-                {item.attribution ? (
-                  <span className="text-[var(--color-ink-muted)]">
-                    {" "}
-                    — {item.attribution}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </Panel>
+        <Section title="Demonstrations" testId="detail-media">
+          {exercise.media.map((item) =>
+            item.externalUrl ? (
+              <ExternalRow
+                key={`${item.kind}-${String(item.position)}`}
+                href={item.externalUrl}
+                title={item.kind}
+                subtitle={item.attribution}
+              />
+            ) : (
+              <Row
+                key={`${item.kind}-${String(item.position)}`}
+                title={item.kind}
+                subtitle={item.attribution}
+              />
+            ),
+          )}
+        </Section>
       ) : null}
 
       {/*
@@ -185,43 +200,57 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
         than merely looking incomplete.
       */}
       {exercise.source ? (
-        <Panel title="Source">
-          <p className="text-sm" data-testid="detail-source">
-            {exercise.source.url ? (
-              <a
-                href={exercise.source.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="underline"
-              >
-                {exercise.source.name}
-              </a>
-            ) : (
-              exercise.source.name
-            )}
-            {exercise.source.version ? ` (v${exercise.source.version})` : ""}
-          </p>
-          {exercise.source.attribution ? (
-            <p className="text-sm text-[var(--color-ink-muted)]">
-              {exercise.source.attribution}
-            </p>
-          ) : null}
-          {exercise.source.license ? (
-            <p className="text-sm text-[var(--color-ink-muted)]">
-              Licence: {exercise.source.license}
-            </p>
-          ) : null}
-        </Panel>
+        <Section
+          title="Source"
+          testId="detail-source"
+          footer={
+            exercise.source.license ? `Licence: ${exercise.source.license}` : undefined
+          }
+        >
+          {exercise.source.url ? (
+            <ExternalRow
+              href={exercise.source.url}
+              title={exercise.source.name}
+              subtitle={exercise.source.attribution}
+              value={
+                exercise.source.version ? `v${exercise.source.version}` : undefined
+              }
+            />
+          ) : (
+            <Row
+              title={exercise.source.name}
+              subtitle={exercise.source.attribution}
+              value={
+                exercise.source.version ? `v${exercise.source.version}` : undefined
+              }
+            />
+          )}
+        </Section>
       ) : null}
     </main>
   );
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
+/** A row that leaves the app: `Row` only knows internal links. */
+function ExternalRow({
+  href,
+  title,
+  subtitle,
+  value,
+}: {
+  href: string;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  value?: ReactNode;
+}) {
   return (
-    <section className="rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-4">
-      <h2 className="mb-2 text-lg font-medium">{title}</h2>
-      {children}
-    </section>
+    <a href={href} target="_blank" rel="noreferrer noopener" className="lrow tap">
+      <span className="lrow-m">
+        <span className="lrow-t">{title}</span>
+        {subtitle ? <span className="lrow-s">{subtitle}</span> : null}
+      </span>
+      {value != null ? <span className="lrow-v">{value}</span> : null}
+      <Icon name="link" className="lrow-c" />
+    </a>
   );
 }

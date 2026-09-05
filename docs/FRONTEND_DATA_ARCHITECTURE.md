@@ -102,16 +102,19 @@ Per ARCHITECTURE.md: "optimistic updates only where rollback is safe."
   same reasoning as finish-workout (PRODUCT_SPEC §18: "Approval is
   transactional").
 
-## 5. TanStack Table — server-side ops pattern
+## 5. Server-side ops pattern (lists and TanStack Table)
 
 Per ARCHITECTURE.md "Table views": TanStack Table only for data-heavy admin
-surfaces — exercise library (desktop), import preview/errors, candidate
-matching (M5), AI run history, desktop history. Never for logger, Today, plan
-review, calendar, onboarding (PRODUCT_SPEC §13: logger is "NOT a generic
-table").
+surfaces — import preview/errors, candidate matching (M5), AI run history,
+desktop history. Never for logger, Today, plan review, calendar, onboarding
+(PRODUCT_SPEC §13: logger is "NOT a generic table"). The exercise library is
+not a table either: it is a list in the openGym grammar (search, facet chips
+that open sheets, "Show more"), but it follows the same pattern below with the
+list's param object in place of table state.
 
-Pattern — table state drives the query key, which drives the Route Handler,
-which drives a Drizzle query with real `LIMIT`/`OFFSET`/`ORDER BY`/`WHERE`:
+Pattern — list or table state drives the query key, which drives the Route
+Handler, which drives a Drizzle query with real
+`LIMIT`/`OFFSET`/`ORDER BY`/`WHERE`:
 
 ```
 useReactTable({ manualPagination: true, manualSorting: true, manualFiltering: true, ... })
@@ -122,14 +125,20 @@ useReactTable({ manualPagination: true, manualSorting: true, manualFiltering: tr
   → { rows, totalCount } returned, table state's manual counts set from totalCount
 ```
 
-Note on the option names: the pseudocode above is TanStack Table v8. v9 (in
-use since Phase 2) renames `useReactTable` to `useTable` and requires features
-to be registered explicitly with `tableFeatures()`. `manualFiltering` only
-exists once `columnFilteringFeature` is registered, so the library table does
-not set it and does not register that feature — which is the stronger form of
-the same rule: there is no client-side filter code path to disable. Filtering
-is the filter bar writing into the param object, and the param object becoming
-a WHERE clause. `manualPagination` and `manualSorting` are set as written.
+Note on the option names: the pseudocode above is TanStack Table v8. v9
+renames `useReactTable` to `useTable` and requires features to be registered
+explicitly with `tableFeatures()`; `manualFiltering` only exists once
+`columnFilteringFeature` is registered, and the stronger form of the rule is
+not to register that feature at all so there is no client-side filter code
+path to disable. `@tanstack/react-table` left the dependency list with the
+library's table and returns with the first admin table.
+
+The exercise library (`src/features/exercises/library-screen.tsx`) keeps the
+same shape without the table: one `ExerciseListParams` object is the whole
+query key, the facet and "More" sheets write into it, `q` is debounced into
+it, and `useInfiniteQuery` fetches the next `pageIndex` under the same key for
+"Show more" — pages are concatenated, never re-sorted. The URL mirrors the
+filters and sort so a library link is shareable; the page index is not in it.
 
 Never load the full table into memory and filter/sort/paginate client-side —
 ARCHITECTURE.md explicitly forbids this ("never load thousands of rows to
@@ -138,16 +147,15 @@ rows from the Excel import (PRODUCT_SPEC §11).
 
 ### Screens: table vs custom UI
 
-| Screen                                           | Pattern                                                                                                                                            |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Exercise library (desktop)                       | TanStack Table, server-side ops                                                                                                                    |
-| Exercise library (phone)                         | Custom list/card UI (search + filter chips), not a table — matches PRODUCT_SPEC's phone-optimized logger philosophy even outside the logger itself |
-| Import preview/errors                            | TanStack Table                                                                                                                                     |
-| Inspiration candidate matching (M5)              | TanStack Table                                                                                                                                     |
-| AI run history                                   | TanStack Table                                                                                                                                     |
-| History (desktop)                                | TanStack Table (admin table per PRODUCT_SPEC §13)                                                                                                  |
-| History (phone)                                  | Cards, not a table (PRODUCT_SPEC §13: "cards on phone; admin tables on desktop")                                                                   |
-| Today, Logger, Plan review, Calendar, Onboarding | Custom UI always, any viewport — never TanStack Table (PRODUCT_SPEC §13)                                                                           |
+| Screen                                           | Pattern                                                                                                                 |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Exercise library (any viewport)                  | Custom list (search, facet chips opening sheets, "Show more"), not a table — server-side ops over one param object (§5) |
+| Import preview/errors                            | TanStack Table                                                                                                          |
+| Inspiration candidate matching (M5)              | TanStack Table                                                                                                          |
+| AI run history                                   | TanStack Table                                                                                                          |
+| History (desktop)                                | TanStack Table (admin table per PRODUCT_SPEC §13)                                                                       |
+| History (phone)                                  | Cards, not a table (PRODUCT_SPEC §13: "cards on phone; admin tables on desktop")                                        |
+| Today, Logger, Plan review, Calendar, Onboarding | Custom UI always, any viewport — never TanStack Table (PRODUCT_SPEC §13)                                                |
 
 ## 6. React Hook Form + Zod
 
@@ -179,8 +187,8 @@ not by default on any list. Currently justified case: **large import
 previews** (Excel import can produce ~3,240 candidate rows for review before
 commit, PRODUCT_SPEC §11) — virtualizing the preview table body avoids
 mounting thousands of DOM rows at once. Not used for the exercise library
-(paginated via TanStack Table server-side ops, §5, so the rendered page size
-is always small) or any other current list — server-side pagination already
+(paged server-side, §5, so the rendered list grows only by the pages the user
+asks for) or any other current list — server-side pagination already
 bounds render size elsewhere, making virtualization redundant there.
 
 ## 8. Test list
@@ -199,7 +207,7 @@ bounds render size elsewhere, making virtualization redundant there.
 - Table server-ops: changing sort/page/filter state updates the query key
   and the mocked Route Handler receives the expected params (page, size,
   sort, filter) — regression guard against accidental client-side
-  refiltering.
+  refiltering (`tests/dom/library-server-ops.test.tsx` for the library list).
 - Form validation parity: a shared Zod schema rejects the same invalid input
   on both the RHF client form and the Route Handler (single source of
   schema truth, tested from both sides).

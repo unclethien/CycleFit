@@ -1,24 +1,27 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import Link from "next/link";
 import { useState } from "react";
 
+import { Button, SearchField } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
+import { ExerciseItem } from "./exercise-list";
 import type { SemanticMatch } from "@/server/services/exercise-search";
 
 /**
- * Semantic search.
+ * Semantic search — the "Meaning" half of the library's search mode.
  *
  * `ENABLE_EMBEDDINGS` is false by default and pinned false for e2e, so
  * `/api/exercises/search` answering 503 is the ordinary case here, not an edge.
  * The backend went out of its way to make that distinguishable: only a
  * switched-off capability gets 503 `unavailable`, while a misconfiguration or a
  * dead embedding endpoint gets 500. This component is the other half of that
- * decision — 503 hides the affordance, and anything else says the search is
- * broken. Collapsing the two would either advertise a feature this deployment
- * does not offer, or bury a real outage behind a "coming soon" notice.
+ * decision — 503 retires the mode through `onUnavailable`, and anything else
+ * says the search is broken. Collapsing the two would either advertise a
+ * feature this deployment does not offer, or bury a real outage behind a
+ * "coming soon" notice.
  *
  * A mutation rather than a query: this fires on submit, each request costs an
  * external embedding call, and nothing should re-run it on focus or reconnect.
@@ -28,9 +31,8 @@ const HIDE_STATUS = 503;
 
 type SemanticResponse = { rows: SemanticMatch[]; model: string };
 
-export function SemanticSearch() {
+export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void }) {
   const [query, setQuery] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
 
   const search = useMutation({
     mutationFn: (text: string) =>
@@ -38,79 +40,76 @@ export function SemanticSearch() {
         `/api/exercises/search?q=${encodeURIComponent(text)}`,
       ),
     onError: (error: Error) => {
-      // Latched: once the deployment has said it does not offer this, asking
-      // again on every submit is a request that can only get the same answer.
+      // Latched by the parent: once the deployment has said it does not offer
+      // this, asking again on every submit can only get the same answer.
       if (error instanceof HttpError && error.status === HIDE_STATUS) {
-        setUnavailable(true);
+        onUnavailable();
       }
     },
   });
 
-  if (unavailable) return null;
-
   const rows = search.data?.rows ?? [];
+  // The parent unmounts this on 503; until it does, the answer is not a fault.
+  const retired =
+    search.error instanceof HttpError && search.error.status === HIDE_STATUS;
 
   return (
-    <section
-      className="flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] px-4 py-3"
-      data-testid="semantic-search"
-    >
+    <div className="semantic" data-testid="semantic-search">
       <form
-        className="flex flex-wrap items-end gap-2"
+        className="semantic-form"
         onSubmit={(event) => {
           event.preventDefault();
           const text = query.trim();
           if (text.length > 0) search.mutate(text);
         }}
       >
-        <label className="flex flex-1 flex-col gap-2">
-          <span className="text-sm">Describe what you want to train</span>
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="core exercise that needs no equipment"
-            maxLength={200}
-            data-testid="semantic-input"
-            className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
-          />
-        </label>
-        <button
+        <SearchField
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onClear={() => setQuery("")}
+          placeholder="Describe what you want to train"
+          aria-label="Describe what you want to train"
+          maxLength={200}
+          data-testid="semantic-input"
+        />
+        <Button
+          variant="primary"
           type="submit"
           disabled={search.isPending || query.trim().length === 0}
           data-testid="semantic-submit"
-          className="rounded-lg border border-[var(--color-border-subtle)] px-4 disabled:opacity-40"
         >
           {search.isPending ? "Searching…" : "Search"}
-        </button>
+        </Button>
       </form>
 
       {/* Reached only for a genuine fault, since 503 unmounts the whole
-          section — so it says the search is broken rather than absent. */}
-      {search.isError && !unavailable ? (
-        <p className="text-sm text-[var(--color-danger)]" data-testid="semantic-error">
+          mode — so it says the search is broken rather than absent. */}
+      {search.isError && !retired ? (
+        <p className="small err" role="alert" data-testid="semantic-error">
           Semantic search failed. {search.error.message}
         </p>
       ) : null}
 
       {search.isSuccess ? (
         rows.length === 0 ? (
-          <p className="text-sm text-[var(--color-ink-muted)]">No close matches.</p>
+          <div className="empty">
+            <div className="ico">
+              <Icon name="sparkles" />
+            </div>
+            No close matches.
+          </div>
         ) : (
-          <ol className="flex flex-col gap-1 text-sm" data-testid="semantic-results">
+          <div className="list" data-testid="semantic-results">
             {rows.map((row) => (
-              <li key={row.id}>
-                <Link href={`/library/${row.slug}`} className="underline">
-                  {row.name}
-                </Link>{" "}
-                <span className="text-[var(--color-ink-muted)]">
-                  {row.score.toFixed(2)}
-                </span>
-              </li>
+              <ExerciseItem
+                key={row.id}
+                row={row}
+                trailing={<span className="tag">{row.score.toFixed(2)}</span>}
+              />
             ))}
-          </ol>
+          </div>
         )
       ) : null}
-    </section>
+    </div>
   );
 }
