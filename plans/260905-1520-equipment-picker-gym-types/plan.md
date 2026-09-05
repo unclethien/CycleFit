@@ -107,9 +107,20 @@ Spacing moves onto the house scale (8px inside a group, 12px between blocks,
    the same layer at equal specificity. Scoped to `.eqchips` rather than
    `.card .chip`: `/library/new` has the same latent problem, but fixing a
    screen nobody asked about is not this plan's business.
-7. **Select all and Clear all get the chips' tap area.** They are `.btn.xs`,
-   which renders about 30px tall. Same vertical-only `::before` as the chips,
-   for the same reason — sideways would eat the 6px gutter between them.
+7. **Nothing needed a bigger tap area, and the rule that gave it one was
+   removed.** Both this plan and a reviewer read the chips and the `.btn.xs`
+   bulk actions as painting around 30px and short of the 44px criterion, so a
+   vertical-only `::before` was added to grow their hit areas. That premise was
+   false. `globals.css` has carried a global `button, [role="button"] {
+min-height: 44px }` since the openGym port, every chip and every `.btn` is a
+   `<button>`, and a browser measurement puts them at exactly 44px. The
+   `::before` bought nothing, forced two row-gap widenings to stop the grown
+   areas from overlapping across rows, and — inside `.chips`, whose
+   `overflow-x: auto` makes `overflow-y` compute to `auto` — added 4px of
+   phantom scroll (6px of overflow, 2px of it absorbed by the scroller's own
+   `padding-bottom`). All of it was reverted. What proved the point is a Playwright
+   pass that reads every chip's and bulk action's bounding box on `/onboarding`,
+   `/library` and `/library/new`: all at least 44px tall, none intersecting.
 
 ## Constraints
 

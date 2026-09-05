@@ -160,11 +160,15 @@ behind their heading — a scope addition to raise with the user, not to slip in
 one breaks a suite that has nothing to do with equipment. Response: grep for
 `equipment-preset` and `equipment-add-more` before declaring the phase done.
 
-**Tap areas over a wrapping grid.** A `::before` inset on both axes would make
+**Tap areas over a wrapping grid.** ~~A `::before` inset on both axes would make
 neighbouring chips overlap and steal each other's taps. The inset is vertical
-only for exactly that reason, and it matters more here than in the library:
-these chips wrap, so a horizontal bleed would collide with the row above.
-Verify by tapping two adjacent chips on two different rows.
+only for exactly that reason.~~ Struck: there is no inset. The premise that
+chips need their hit area grown was false — `globals.css` already applies
+`button, [role="button"] { min-height: 44px }` to every chip — and even the
+vertical-only version overlapped across rows, which is what the risk predicted.
+The rule was reverted; see decision 7 in `plan.md`. What remains true is the
+verification: measure two adjacent chips on two different rows rather than
+reasoning about the boxes.
 
 ## Rollback
 

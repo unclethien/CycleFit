@@ -1,11 +1,18 @@
 # Review: equipment picker, gym types, header spacing
 
-Reviewed by the implementing session, not an independent reviewer. Three
-`code-reviewer` subagent runs finished without writing a report — each one
-delegated onward and returned an empty result — so rather than retry a fourth
-time this is a self-review, and it should be read with that discount. The
-`tester` subagent's audit ran normally and is in
+Written by the implementing session while the `code-reviewer` subagent appeared
+to have failed three times over. It had not: two runs landed late, after this
+report was filed, and their findings are in
+`code-reviewer-260905-1543-equipment-picker.md` and
+`code-reviewer-260905-1600-equipment-picker.md`. Read those first — they are the
+independent reviews, and each carries an implementer's resolution note at the
+end. This one stands as the implementer's own pass. The `tester` audit is in
 `tester-260905-1544-equipment-picker.md`.
+
+Both independent reviews found something this pass had missed, and the second
+found that a rule this pass had defended should never have existed. Sections (b)
+and (d) below were rewritten after the fact; where they now disagree with an
+earlier version of themselves, the later text is the measured one.
 
 Scope: `git diff` against `b436803`, nine files.
 
@@ -26,29 +33,37 @@ arrays, so a payload that used to arrive in click order now arrives sorted. The
 column is a join table and both routes replace the whole set, so ordering
 carries no meaning — the integration tests confirm it.
 
-### (b) No regression in the shared-`.chip` consumers — PASS, with one note
+### (b) No regression in the shared-`.chip` consumers — PASS, after a revert
 
 Five components render `.chip`: the library filter row, the workout bodyweight
 sheet, `/library/new`'s two pickers, the onboarding day chips, and this picker.
-All five inherit the 7px→8px gap and the `::before` tap area.
+All five inherit the 7px→8px gap, and that is now the whole of what they
+inherit.
 
-- The `::before` is `inset: -6px 0` — vertical only. Nothing expands sideways,
-  so no chip can steal its row-neighbour's tap.
-- In the two horizontal scrollers (`.chips` in the library header and the
-  bodyweight sheet) the 6px of bottom overflow lands inside a container whose
-  scrollbars are already suppressed, and the library screenshot shows the list
-  below sitting clear of it.
-- In the wrapping rows (`.chips.wrap` in `/library/new` and the day chips) two
-  rows 8px apart do have overlapping tap areas: 12px of expansion into an 8px
-  gap. In the overlap band the later row wins the hit test. That band used to
-  be dead space, so it is strictly better than before, but it is not the ideal
-  44px-exclusive answer.
-- The picker's own `.eqchips` avoids this by taking `gap: 12px 8px`. A
-  Playwright pass measured all 41 tap areas on `/onboarding` at 390px: every
-  one is at least 44px tall and no two rectangles intersect.
+**The `::before` tap area this diff added is gone, along with the row gaps that
+existed to accommodate it.** The reasoning that produced it — mine in Phase 3,
+and a second reviewer's arithmetic afterwards — was wrong at the premise. Both
+read the chip as painting about 30-32px and therefore missing the plan's 44px
+criterion. `globals.css:277-281` has carried a global `button, [role="button"] {
+min-height: 44px }` since the openGym port; every chip and every `.btn` is a
+`<button>`; a browser measurement puts a library chip and an equipment chip at
+exactly 44px. There was nothing to grow.
 
-**Note, not a finding:** `/library/new` and the day chips would benefit from
-the same row gap. Out of scope here; nobody complained about those screens.
+What the rule did cost was real. Two hit areas 6px past each edge overlap across
+any 8px row gap, which is what the first review correctly flagged — and the
+repair I reached for (widen the row gaps, first in `.eqchips`, then in
+`.chips.wrap` too) treated a symptom of a rule that should not have existed.
+Inside `.chips`, whose `overflow-x: auto` makes `overflow-y` compute to `auto`,
+the overflowing pseudo-element also added 4px of phantom scroll — 6px of
+overflow, 2px of it absorbed by the scroller's own `padding-bottom`. All of it is
+reverted: no `position: relative` on `.chip`, no `::before` anywhere, and
+`.chips.wrap` and `.eqchips` are back to a plain `gap: 8px`.
+
+The evidence is a Playwright pass over the reverted stylesheet that reads every
+chip's and bulk action's bounding box at 390px on `/onboarding`, `/library` and
+`/library/new`: every tap area at least 44px tall, no two rectangles
+intersecting. That measurement, not the arithmetic, is what closes both this
+criterion and the first review's finding.
 
 ### (c) Every gym-type slug exists — PASS
 
@@ -63,12 +78,19 @@ exactly that.
 returning `type.slugs`, so a deployment missing a row cannot get that slug into
 the payload.
 
-### (d) `matchesGymType` cannot go stale — PASS
+### (d) `matchesGymType` cannot go stale — PASS, after a guard
 
 The active button is derived on every render, never stored. `kit.length ===
 chosen.size && kit.every(...)` is exact equality in both directions, so
 unticking one chip drops the button immediately and adding a foreign slug never
 matches. Order-insensitive, covered by unit and DOM tests.
+
+The second independent review found the hole this pass had walked past: set
+equality alone calls an empty selection equal to an empty kit. A catalog holding
+none of a gym type's slugs filters that kit to nothing, and all four buttons
+would sit lit on a blank form claiming gyms nobody can select. `matchesGymType`
+now requires `kit.length > 0`. A unit case and a DOM case pin it, and both were
+mutation-checked — they fail with the guard removed.
 
 Edge case, not a defect: a `selected` array containing the same slug twice would
 still match, since `chosen` is a Set. No code path produces duplicates —
@@ -113,21 +135,22 @@ comment says so. `--surface-2` and `--surface-3` are both defined on the dark
 `:root` and again under `:root[data-theme="light"]`, so the nested fill resolves
 in both themes — confirmed in the light and dark screenshots.
 
-## Two rules added after the plan was written
+## One rule added after the plan was written, and one withdrawn
 
-Both were found while shooting the screens, and both are recorded as decisions
-6 and 7 in `plan.md`:
+Both are recorded as decisions 6 and 7 in `plan.md`:
 
-1. `.eqchips .chip` takes `--surface-2`. A chip's own fill is `--surface`, which
-   is also the card's fill, so unticked chips read as bare text inside the
-   picker card — on the one screen whose whole job is showing what is and is not
-   selected.
-2. `.eqbar .acts .btn` gets the chips' vertical-only tap area. `.btn.xs` renders
-   about 30px tall, under the plan's 44px criterion.
+1. **Kept.** `.eqchips .chip` takes `--surface-2`. A chip's own fill is
+   `--surface`, which is also the card's fill, so unticked chips read as bare
+   text inside the picker card — on the one screen whose whole job is showing
+   what is and is not selected.
+2. **Withdrawn.** `.eqbar .acts .btn` was given the chips' vertical-only tap
+   area on the belief that `.btn.xs` renders about 30px tall. It does not; the
+   global `button { min-height: 44px }` already applies, and measurement
+   confirms it. The rule is removed.
 
 ## Verification
 
-- `pnpm verify` green: 111 test files, 1324 tests, plus format, lint, typecheck
+- `pnpm verify` green: 111 test files, 1326 tests, plus format, lint, typecheck
   and a production compile.
 - `pnpm exec playwright test` green: 31 tests, `e2e/library.spec.ts` included.
 - Screenshots at 390px, light and dark, in `reports/screens/`: `/onboarding`
@@ -137,11 +160,15 @@ Both were found while shooting the screens, and both are recorded as decisions
 
 ## Status
 
-Status: DONE_WITH_CONCERNS
+Status: DONE
 Summary: The change meets every acceptance criterion in the plan and the whole
-suite is green, but the review was performed by the session that wrote the code
-rather than by an independent reviewer.
-Concerns: (1) no independent review — the `code-reviewer` subagent failed three
-times; (2) wrapped `.chips.wrap` rows outside the picker still have overlapping
-tap bands, improved but not resolved; (3) the 44px measurement was a throwaway
-Playwright run, not a checked-in regression test.
+suite is green. The independent review's substantive finding — a cross-row tap
+overlap introduced by this diff's own `.chip::before` — is closed by deleting
+the rule that caused it, once measurement showed the 44px targets it was meant
+to create already existed.
+Concerns: the 44px measurement remains a throwaway Playwright run rather than a
+checked-in regression test, so nothing in CI would notice if a future edit made
+a tap target genuinely short. jsdom does no layout, so the unit and DOM suites
+cannot cover it either. This whole detour started from an unmeasured claim about
+a pixel height in a plan; the standing lesson is to measure before styling
+around a number.
