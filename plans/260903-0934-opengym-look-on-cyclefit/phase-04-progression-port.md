@@ -1,10 +1,11 @@
 ---
 phase: 4
 title: "Progression engine port and workout prefill"
-status: pending
+status: done
 priority: P1
 effort: "3d"
 dependencies: [3]
+completed: 2026-09-05
 ---
 
 # Phase 4: Progression engine port and workout prefill
@@ -137,14 +138,72 @@ prefill set targets from the progression engine`.
 
 ## Success Criteria
 
-- [ ] Every translated openGym test case passes with the same expected
-      numbers.
-- [ ] Every `PROGRESSION_STRATEGIES` member maps to a policy (test).
-- [ ] Prescriptions ship inside the workout snapshot; offline Workout shows
-      prefilled targets and the why line.
-- [ ] `docs/PROGRESSION_ENGINE.md` describes the ported engine and mapping.
-- [ ] Whole-app plan Phase 4 row points here and is marked delivered by this
+- [x] Every translated openGym test case passes with the same expected
+      numbers. Met: `src/domain/progression/{policies,next-prescription,one-rm,effort,strategy-map,from-cyclefit}.ts` + unit tests, `pnpm verify` green (94 files / 1151 unit+dom).
+- [x] Every `PROGRESSION_STRATEGIES` member maps to a policy (test). Met:
+      `strategy-map.ts` + test.
+- [x] Prescriptions ship inside the workout snapshot; offline Workout shows
+      prefilled targets and the why line. Met: `set-entry.ts` four-source
+      prefill (recorded → prescription → previous → plan), `exercise-card.tsx`
+      chip + why sheet.
+- [x] `docs/PROGRESSION_ENGINE.md` describes the ported engine and mapping.
+      Met: rewritten this phase.
+- [x] Whole-app plan Phase 4 row points here and is marked delivered by this
       phase (sync-back done in Phase 1, status flipped now).
+
+## Delivered (2026-09-05)
+
+Two commits: `b0d8d53 feat(progression): port the openGym progression engine
+as typed pure modules` (steps 1-2: policies, next-prescription, one-rm,
+effort, strategy-map, from-cyclefit + unit tests) and `a8769ae feat(workout): prefill
+set targets from the progression engine` (steps 3-5:
+`workout-prescriptions.ts` server surface, snapshot `prescription` field,
+`why-copy.ts`, `set-entry.ts` prefill, `exercise-card.tsx` chip/sheet, docs,
+tests). Verified: `pnpm verify` green (94 files / 1151 unit+dom), integration
+412 pass, e2e 30/30. Two code-reviewer + two tester passes per slice
+(`plans/reports/code-reviewer-260905-{0150,0220,0400}-*.md`,
+`plans/reports/tester-260903-2035-*.md`,
+`plans/reports/tester-260905-{0150,0300,0400}-*.md`).
+
+**User decision recorded:** default load increment chosen by target muscle
+group (heavy 5 kg / 10 lb for back, quadriceps, hamstrings, glutes, calves,
+shins, hip-flexors, adductors, abductors; else 2.5 kg / 5 lb); an exercise's
+own `progression_config` increment wins.
+
+## Deviations from this file's plan text (reality wins, not rewritten away)
+
+(a) No "deload after" config key exists; deload thresholds are per policy in
+`DELOAD_AFTER` (linear 3, greyskull 1, double 3, time 3).
+(b) No snapshot version bump, no `history-snapshot-migrations.test.ts`
+change. The new field is `prescription: nullable().default(null)`,
+guarded instead by `tests/unit/workout-snapshot-contract.test.ts`
+(server↔client mutual assignability + "reads a snapshot cached before
+prescriptions existed").
+(c) No `LogSetSheet`. The prefill lives in `src/lib/workouts/set-entry.ts`
+and `src/features/workouts/set-row.tsx` (re-seed key now includes the
+prefill).
+(d) `repetition_progression` maps to `double` with `repsOnly` (rep-climb
+branch regardless of load); `bodyweight_progression` maps to `double`
+and takes the rep-climb branch by having no load — not two separate
+"bodyweight branch" / "weight increments disabled" mechanisms as
+originally written above.
+(e) The e2e assertion (journey 15) went into `e2e/offline-workout.spec.ts`
+(the UI journey), not `e2e/workouts.spec.ts` (API-only) as step 4 said.
+(f) Added beyond this file's scope: the pain rule (`prescribe()` in
+`from-cyclefit.ts` — a pain-flagged latest session is excluded and the
+prior prescription returned as `hold`, PRODUCT_SPEC §17), and the
+prescription also seeds `addedLoad` for belted bodyweight work.
+
+## Follow-ups (not done, deliberately — carry into a later phase or backlog)
+
+- History carries no per-set target, so rep-climb and timed goals are judged
+  against the plan each time (documented under "Known limits" in
+  `docs/PROGRESSION_ENGINE.md`).
+- A policy/mode mismatch resolves to `off` silently; plan editor validation
+  would prevent picking one.
+- Unilateral `perSide` rep stepping is not wired from laterality.
+- `findExerciseHistory` and `findPreviousPerformance` duplicate dense_rank
+  scaffolding in `src/server/repositories/sessions.ts`.
 
 ## Risk Assessment
 
