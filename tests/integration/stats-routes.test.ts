@@ -111,6 +111,7 @@ describe("GET /api/stats/heatmap", () => {
     const response = await getHeatmap(request("/api/stats/heatmap?weeks=26"));
     const body = (await response.json()) as {
       weeks: number;
+      since: string;
       days: { date: string; sets: number }[];
     };
 
@@ -118,6 +119,11 @@ describe("GET /api/stats/heatmap", () => {
     expect(body.weeks).toBe(26);
     expect(body.days).toHaveLength(1);
     expect(body.days[0]?.sets).toBe(1);
+    // The window the grid opens on, and the reason it is stated: a whole local
+    // day, on the Monday the oldest column starts, so the tiles above the grid
+    // count the same days the squares draw.
+    expect(body.since).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(new Date(`${body.since}T12:00:00Z`).getUTCDay()).toBe(1);
   });
 
   it("defaults the window rather than requiring the caller to state it", async () => {

@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { gridStartDay } from "@/lib/stats/heatmap-grid";
 import { requireApiUser } from "@/server/auth/middleware";
 import { apiError } from "@/server/http/request";
+import { findProfileSnapshotSettings } from "@/server/repositories/profile";
 import { readHeatmap } from "@/server/stats/repository";
+import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
  * `GET /api/stats/heatmap?weeks=26` — training days for the activity grid.
@@ -11,7 +14,10 @@ import { readHeatmap } from "@/server/stats/repository";
  * Days with no training are absent rather than zero-filled: the grid draws a
  * square per date and looks each one up, so the empty ones cost nothing to
  * leave out. The summary tiles above the grid are derived from this same
- * payload, so the numbers and the squares can never disagree.
+ * payload, so the numbers and the squares can never disagree — which only
+ * holds if the window is the grid's own range, whole local days from the
+ * Monday that opens its oldest column. Hence `gridStartDay`, shared with the
+ * component that draws it, and the user's own zone rather than the server's.
  */
 
 export const dynamic = "force-dynamic";
@@ -29,12 +35,15 @@ export async function GET(request: Request): Promise<NextResponse> {
     return apiError("bad_request", "Invalid week count.");
   }
 
-  const since = new Date(Date.now() - parsed.data.weeks * 7 * 24 * 60 * 60 * 1000);
+  const settings = await findProfileSnapshotSettings(auth.user.id);
+  const timeZone = resolveTimeZone(settings?.timezone);
+  const since = gridStartDay(localDate(new Date(), timeZone), parsed.data.weeks);
   const days = await readHeatmap(auth.user.id, since);
 
   return NextResponse.json({
     weeks: parsed.data.weeks,
-    since: since.toISOString(),
+    /** The first day the grid draws, `YYYY-MM-DD` in the user's zone. */
+    since,
     days,
   });
 }

@@ -75,8 +75,19 @@ export type HeatmapDay = {
  * Days with training in them, oldest first. Days without are simply absent —
  * the grid draws a square per date and looks each one up, so sending 180 zeroes
  * would only make the payload bigger.
+ *
+ * `sinceDay` is a local calendar date (`YYYY-MM-DD`), not an instant, because
+ * the rows are local days and a window has to be measured in the same units as
+ * the thing it bounds. An instant `weeks × 7` days back starts at whatever time
+ * of day it happens to be now, which slices the oldest day in half and includes
+ * days the grid has no square for — the tiles above the grid then count sets no
+ * square shows. `gridStartDay` in `@/lib/stats/heatmap-grid` decides the
+ * boundary, and the grid opens on the same date.
  */
-export async function readHeatmap(userId: string, since: Date): Promise<HeatmapDay[]> {
+export async function readHeatmap(
+  userId: string,
+  sinceDay: string,
+): Promise<HeatmapDay[]> {
   const rows = await db
     .select({
       date: localDay,
@@ -93,7 +104,17 @@ export async function readHeatmap(userId: string, since: Date): Promise<HeatmapD
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
-    .where(and(workingSetOf(userId), gte(workoutSessions.startedAt, since)))
+    .where(
+      and(
+        workingSetOf(userId),
+        // Two filters for one boundary. The local-day comparison is the real
+        // one; the instant is an index-friendly prefilter, kept a day wide of
+        // it because no zone is more than fourteen hours from UTC, so a day
+        // that qualifies can never start earlier than this.
+        sql`${workoutSessions.startedAt} >= (${sinceDay}::date - interval '1 day')`,
+        gte(localDay, sinceDay),
+      ),
+    )
     .groupBy(localDay)
     .orderBy(asc(localDay));
 
@@ -140,18 +161,31 @@ export async function readMuscleLoad(
     .groupBy(exerciseLogs.exerciseId)
     .as("per_exercise");
 
-  return db
-    .select({
-      exerciseId: perExercise.exerciseId,
-      exerciseName: exercises.name,
-      sets: perExercise.sets,
-      muscleSlug: muscles.slug,
-      role: sql<MuscleRole>`${exerciseMuscles.role}`,
-    })
-    .from(perExercise)
-    .innerJoin(exercises, eq(exercises.id, perExercise.exerciseId))
-    .innerJoin(exerciseMuscles, eq(exerciseMuscles.exerciseId, perExercise.exerciseId))
-    .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId));
+  return (
+    db
+      .select({
+        exerciseId: perExercise.exerciseId,
+        exerciseName: exercises.name,
+        sets: perExercise.sets,
+        muscleSlug: muscles.slug,
+        role: sql<MuscleRole>`${exerciseMuscles.role}`,
+      })
+      .from(perExercise)
+      .innerJoin(exercises, eq(exercises.id, perExercise.exerciseId))
+      // Inner, and that is load-bearing: an exercise with no muscle rows
+      // contributes nothing to the map and disappears from it without a trace.
+      // Two things keep that from silently eating someone's training — the
+      // catalog import gives every exercise its muscles, and the custom-exercise
+      // form requires at least one (`muscleSlugs` is `.min(1)` in
+      // `@/lib/exercises/custom-exercise`). A third way of creating an exercise
+      // has to satisfy the same rule or teach this query what to do with a set
+      // that trains nothing nameable.
+      .innerJoin(
+        exerciseMuscles,
+        eq(exerciseMuscles.exerciseId, perExercise.exerciseId),
+      )
+      .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
+  );
 }
 
 export type LoggedExercise = {
