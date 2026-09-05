@@ -1,8 +1,16 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { CycleList } from "@/features/cycles/cycle-list";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
+
+// The empty state's generate action is a client component with a mutation
+// behind it, so the list needs both a router and a query client to render.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/plan",
+}));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -18,6 +26,14 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
+
+function renderList(cycles: CycleSummary[]): void {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CycleList cycles={cycles} />
+    </QueryClientProvider>,
+  );
+}
 
 function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary {
   return {
@@ -35,24 +51,24 @@ function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary 
 }
 
 describe("cycle list", () => {
-  it("offers a way to build the first cycle when there are none", () => {
-    render(<CycleList cycles={[]} />);
+  it("offers both ways to a first cycle when there are none", () => {
+    renderList([]);
 
     expect(screen.getByTestId("no-cycles")).toBeDefined();
-    expect(screen.getByTestId("new-cycle-link").getAttribute("href")).toBe("/plan/new");
+    expect(screen.getByTestId("generate-cycle")).toBeDefined();
+    // Writing fourteen days by hand is the fallback here, and says so.
+    const manual = screen.getByTestId("new-cycle-link");
+    expect(manual.getAttribute("href")).toBe("/plan/new");
+    expect(manual.textContent).toContain("Plan manually");
   });
 
   it("groups cycles by what can still be done with them", () => {
-    render(
-      <CycleList
-        cycles={[
-          cycle({ id: "done-1", status: "completed" }),
-          cycle({ id: "live-1", status: "active", goal: "Peak" }),
-          cycle({ id: "draft-1" }),
-          cycle({ id: "archived-1", status: "archived" }),
-        ]}
-      />,
-    );
+    renderList([
+      cycle({ id: "done-1", status: "completed" }),
+      cycle({ id: "live-1", status: "active", goal: "Peak" }),
+      cycle({ id: "draft-1" }),
+      cycle({ id: "archived-1", status: "archived" }),
+    ]);
 
     const headings = screen
       .getAllByRole("heading", { level: 4 })
@@ -66,7 +82,7 @@ describe("cycle list", () => {
   });
 
   it("says nothing about a status section it has no cycles for", () => {
-    render(<CycleList cycles={[cycle({ id: "draft-1" })]} />);
+    renderList([cycle({ id: "draft-1" })]);
 
     const headings = screen
       .getAllByRole("heading", { level: 4 })
@@ -75,11 +91,7 @@ describe("cycle list", () => {
   });
 
   it("marks the active cycle so it reads apart from the drafts", () => {
-    render(
-      <CycleList
-        cycles={[cycle({ id: "live-1", status: "active" }), cycle({ id: "draft-1" })]}
-      />,
-    );
+    renderList([cycle({ id: "live-1", status: "active" }), cycle({ id: "draft-1" })]);
 
     const active = screen.getByTestId("cycle-status-live-1");
     expect(active.textContent).toBe("Active");
@@ -89,14 +101,10 @@ describe("cycle list", () => {
   });
 
   it("titles a card by its goal, and names it when there is none", () => {
-    render(
-      <CycleList
-        cycles={[
-          cycle({ id: "with-goal", goal: "Base building" }),
-          cycle({ id: "no-goal", goal: null }),
-        ]}
-      />,
-    );
+    renderList([
+      cycle({ id: "with-goal", goal: "Base building" }),
+      cycle({ id: "no-goal", goal: null }),
+    ]);
 
     expect(
       within(screen.getByTestId("cycle-card-with-goal")).getByText("Base building"),
@@ -107,11 +115,7 @@ describe("cycle list", () => {
   });
 
   it("counts the days and exercises on the card", () => {
-    render(
-      <CycleList
-        cycles={[cycle({ id: "c1", workoutDayCount: 14, plannedExerciseCount: 22 })]}
-      />,
-    );
+    renderList([cycle({ id: "c1", workoutDayCount: 14, plannedExerciseCount: 22 })]);
 
     const card = screen.getByTestId("cycle-card-c1");
     expect(card.textContent).toContain("14 days");

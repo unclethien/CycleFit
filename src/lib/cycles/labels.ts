@@ -1,6 +1,7 @@
 import type {
   EXERCISE_GROUP_KINDS,
   PROGRESSION_STRATEGIES,
+  TRAINING_CYCLE_SOURCES,
   TRAINING_CYCLE_STATUSES,
 } from "@/lib/cycles/plan-input";
 
@@ -28,6 +29,23 @@ export const TRAINING_CYCLE_STATUS_LABELS: Record<
   active: "active",
   completed: "completed",
   archived: "archived",
+};
+
+/**
+ * Where a cycle came from, said plainly.
+ *
+ * A person needs to know whether a plan was written for them or by them
+ * before they agree to train on it, and "deterministic" is not a word this
+ * app puts in front of anyone. A manual cycle has no label at all — the user
+ * wrote it and does not need telling.
+ */
+export const TRAINING_CYCLE_SOURCE_LABELS: Record<
+  (typeof TRAINING_CYCLE_SOURCES)[number],
+  string | null
+> = {
+  manual: null,
+  deterministic: "Starter template",
+  ai: "Suggested by AI",
 };
 
 /** The progression rules as the builder names them, with a one-line hint each. */

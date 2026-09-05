@@ -55,14 +55,18 @@ function activeCycle(): EditableCycle {
   };
 }
 
-function renderEditor(cycle?: EditableCycle): void {
+function renderEditor(cycle?: EditableCycle, aiEnabled = false): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
   render(
     <QueryClientProvider client={queryClient}>
-      {cycle === undefined ? <CycleEditor /> : <CycleEditor cycle={cycle} />}
+      {cycle === undefined ? (
+        <CycleEditor />
+      ) : (
+        <CycleEditor cycle={cycle} aiEnabled={aiEnabled} />
+      )}
       <Sheets />
     </QueryClientProvider>,
   );
@@ -432,6 +436,57 @@ describe("cycle editor", () => {
       rounds: 1,
       restSecondsAfter: 15,
     });
+  });
+
+  it("says nothing about the origin of a cycle the user wrote", () => {
+    renderEditor({ ...activeCycle(), status: "draft" });
+
+    expect(screen.queryByTestId("draft-banner")).toBeNull();
+  });
+
+  it("presents a generated draft as something to review", () => {
+    renderEditor({
+      ...activeCycle(),
+      status: "draft",
+      source: "deterministic",
+      draft: {
+        summary: "Three full-body days a week for two weeks.",
+        warnings: ["No hinge exercise fits your equipment."],
+      },
+    });
+
+    expect(screen.getByTestId("draft-source").textContent).toContain(
+      "Starter template",
+    );
+    expect(screen.getByTestId("draft-summary").textContent).toBe(
+      "Three full-body days a week for two weeks.",
+    );
+    expect(screen.getByTestId("draft-warnings").textContent).toContain(
+      "No hinge exercise fits your equipment.",
+    );
+    // Nothing to ask again without a model behind it.
+    expect(screen.queryByTestId("regenerate-cycle")).toBeNull();
+  });
+
+  it("asks for a different plan and opens the one it gets back", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      {
+        ...activeCycle(),
+        status: "draft",
+        source: "ai",
+        draft: { summary: "Upper/lower split.", warnings: [] },
+      },
+      true,
+    );
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith("/plan/new-cycle-id");
+    });
+    const call = sent.find((request) => request.url === "/api/cycles/generate");
+    expect(call?.body).toEqual({ regenerate: true });
   });
 
   it("is validated by the same schema the Route Handler re-validates with", () => {

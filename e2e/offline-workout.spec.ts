@@ -64,7 +64,13 @@ async function register(page: Page, displayName: string): Promise<void> {
   await page.getByTestId("register-button").click();
 }
 
-/** Onboarding, filled with the minimum that lets a cycle be built. */
+/**
+ * Onboarding, filled with the minimum that lets a cycle be built.
+ *
+ * Saving now plans a first cycle and opens it, so the wait is for `/plan/`
+ * rather than `/today`. This journey wants a cycle whose day 0 is a session on
+ * a known exercise, so it leaves that draft alone and builds its own below.
+ */
 async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await page.getByTestId("goal-input").fill("Get stronger");
@@ -74,8 +80,11 @@ async function onboard(page: Page): Promise<void> {
   await page.getByTestId("pick-day-1").click();
   await page.getByTestId("pick-day-3").click();
   await page.getByTestId("max-minutes-input-value").fill("60");
+  // Equipment, so the cycle onboarding plans is a real one rather than a
+  // fourteen-day rest week that would make a failure here look like success.
+  await page.getByTestId("equipment-select-all").click();
   await page.getByTestId("save-onboarding").click();
-  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
 
 /**
