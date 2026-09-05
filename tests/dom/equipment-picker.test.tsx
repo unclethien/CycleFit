@@ -28,8 +28,8 @@ const CATALOG: EquipmentCatalogItem[] = [
   { slug: "mystery-widget", name: "Mystery Widget", category: null },
 ];
 
-function Harness({ initial = [] as string[] }: { initial?: string[] }) {
-  const [selected, setSelected] = useState<string[]>(initial);
+function Harness() {
+  const [selected, setSelected] = useState<string[]>([]);
 
   return (
     <>
@@ -160,6 +160,15 @@ describe("equipment picker", () => {
     expect(heading("commercial-gym")).toBe("Commercial gym · 1/2");
     expect(heading("specialty")).toBe("Specialty · 0/1");
     expect(heading("other")).toBe("Other · 0/1");
+  });
+
+  it("lights no gym button for a catalog that carries none of its kit", () => {
+    const bare = [{ slug: "mystery-widget", name: "Mystery Widget", category: null }];
+    render(<EquipmentPicker catalog={bare} selected={[]} onChange={() => undefined} />);
+
+    for (const id of ["commercial", "home", "hotel", "minimal"]) {
+      expect(gymPressed(id)).toBe("false");
+    }
   });
 
   it("ticks a selection that arrives after mount", () => {

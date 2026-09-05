@@ -232,6 +232,11 @@ export function gymTypeSelection(
  * The picker draws a gym button as active from this rather than remembering
  * which one was pressed. Untick one chip and the button goes quiet, which is
  * the truth: what is selected is no longer that gym.
+ *
+ * An empty kit never matches. Set equality alone would call the empty
+ * selection equal to a gym type whose every slug is missing from the served
+ * catalog, and that button would sit lit on a blank form claiming a gym the
+ * user cannot even select.
  */
 export function matchesGymType(
   type: GymType,
@@ -241,7 +246,11 @@ export function matchesGymType(
   const kit = gymTypeSelection(type, catalog);
   const chosen = new Set(selected);
 
-  return kit.length === chosen.size && kit.every((slug) => chosen.has(slug));
+  return (
+    kit.length > 0 &&
+    kit.length === chosen.size &&
+    kit.every((slug) => chosen.has(slug))
+  );
 }
 
 /** Every slug in the catalog, sorted — what "Select all" selects. */

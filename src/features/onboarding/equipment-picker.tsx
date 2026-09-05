@@ -84,7 +84,7 @@ export function EquipmentPicker({
         </div>
 
         <div className="eqbar">
-          <span className="small dim" data-testid="equipment-count">
+          <span className="small" data-testid="equipment-count">
             {selected.length} of {catalog.length} selected
           </span>
           <div className="acts">
