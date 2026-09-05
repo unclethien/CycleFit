@@ -237,10 +237,10 @@ describe("listExercises filtering", () => {
    * that assumption fails here rather than silently halving the results.
    */
   it("filters by muscle slug at either taxonomy level", async () => {
-    const byGroup = await listExercises(params({ muscle: ["legs"] }));
-    const bySpecific = await listExercises(params({ muscle: ["quadriceps"] }));
+    const byGroup = await listExercises(params({ muscle: ["quadriceps"] }));
+    const bySpecific = await listExercises(params({ muscle: ["quadriceps-femoris"] }));
 
-    const expected = expectedActiveCount((spec) => spec.groupSlug === "legs");
+    const expected = expectedActiveCount((spec) => spec.groupSlug === "quadriceps");
 
     expect(expected).toBeGreaterThan(0);
     expect(byGroup.totalCount).toBe(expected);
@@ -382,8 +382,10 @@ describe("listExerciseTaxonomy", () => {
   it("exposes both taxonomy levels with their parent links", async () => {
     const taxonomy = await listExerciseTaxonomy();
 
-    const group = taxonomy.muscles.find((muscle) => muscle.slug === "legs");
-    const specific = taxonomy.muscles.find((muscle) => muscle.slug === "quadriceps");
+    const group = taxonomy.muscles.find((muscle) => muscle.slug === "quadriceps");
+    const specific = taxonomy.muscles.find(
+      (muscle) => muscle.slug === "quadriceps-femoris",
+    );
 
     expect(group?.parentId).toBeNull();
     expect(specific?.parentId).toBe(group?.id);

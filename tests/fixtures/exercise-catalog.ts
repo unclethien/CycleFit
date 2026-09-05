@@ -67,7 +67,11 @@ export const MUSCLE_GROUPS = [
     name: "Back",
     child: { slug: "latissimus-dorsi", name: "Latissimus Dorsi" },
   },
-  { slug: "legs", name: "Legs", child: { slug: "quadriceps", name: "Quadriceps" } },
+  {
+    slug: "quadriceps",
+    name: "Quadriceps",
+    child: { slug: "quadriceps-femoris", name: "Quadriceps Femoris" },
+  },
 ] as const;
 
 export const EQUIPMENT_ITEMS = [
