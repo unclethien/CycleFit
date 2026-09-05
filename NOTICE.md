@@ -63,17 +63,33 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Exercise media (planned)
+## Exercise media (© Gym visual)
 
-CycleFit plans to fetch exercise animations and stills for matched exercises
-from [**hasaneyldrm/exercises-dataset**](https://github.com/hasaneyldrm/exercises-dataset),
-the same source openGym uses. The dataset's data files are MIT-licensed; the
-images and animations are © Gym visual under their own terms and are **not**
-covered by this repository's AGPL licence. They are never committed to this
-repository or baked into a container image: the operator downloads them into
-the media volume for personal use, and the app attributes them on screen. This
-entry becomes a full notice when that pipeline ships; provenance is tracked in
-[`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
+The exercise animations and stills CycleFit displays come from
+[**hasaneyldrm/exercises-dataset**](https://github.com/hasaneyldrm/exercises-dataset),
+pinned at commit `7455efae41b330c265e7cd4b78dfa848e7ce5ebd`, the same source
+openGym uses.
+
+That repository carries two licences. Its code, tooling, dataset structure and
+instruction text are **MIT**, Copyright (c) 2026 Hasan Emir Yıldırım. Its
+media — everything under `images/` and `videos/` — is **not**: it is the
+property of **Gym visual**, redistributed there with the rights holder's
+written permission at 180×180, and governed by
+[Gym visual's Terms & Conditions](https://gymvisual.com/content/3-terms-and-conditions-of-use).
+Its own `LICENSE` says so directly: cloning the repository grants no licence to
+the media.
+
+**No media file is in this repository, in any container image, or in any
+registry push.** The operator downloads the matched files onto their own
+machine with `pnpm media:fetch`, into the media volume, for personal use. The
+app displays every one of them with the required attribution:
+
+> © Gym visual — https://gymvisual.com/
+
+stored per row in `exercise_media.attribution`. If you redistribute a CycleFit
+instance with the media inside it, license the media from Gym visual first —
+this project's AGPL licence does not and cannot cover it. The full provenance
+position is in [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
 ## Exercise Knowledge Base
 

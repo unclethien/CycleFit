@@ -28,7 +28,7 @@ install has a different pool name. Recommended layout, substituting your pool:
 
 ```
 /mnt/<pool>/apps/cyclefit/postgres/   # Postgres data dir bind mount
-/mnt/<pool>/apps/cyclefit/media/      # uploaded workout/inspiration media
+/mnt/<pool>/apps/cyclefit/media/      # uploaded media + fetched exercise animations
 /mnt/<pool>/apps/cyclefit/backups/    # pg_dump + media archive output
 ```
 
@@ -69,10 +69,29 @@ docker compose up -d
 
 # Seed the Exercise Knowledge Base from the Excel workbook (spec §11):
 docker compose run --rm web pnpm import:exercises "Functional+Fitness+Exercise+Database+(version+2.9).xlsx"
+
+# Optional: fetch the exercise animations onto YOUR machine (see the note below).
+docker compose exec web node scripts/fetch-exercise-media.ts
 ```
 
 Migrations run explicitly, never on container boot (ARCHITECTURE.md
 Deployment) — `web` does not auto-migrate at startup.
+
+### Exercise media is fetched, never shipped
+
+The animations are © Gym visual and this repository has no right to
+redistribute them (docs/DATA_SOURCES.md). They are in no image layer and no
+registry push; the command above downloads them onto your machine, into your
+media dataset, for your own use. If you redistribute a CycleFit deployment with
+the files inside it, you need a licence from Gym visual first.
+
+Sizing: the 45 exercises that match the dataset today cost about 5 MB. The
+whole dataset, if a future catalog import matched all of it, is on the order of
+140 MB. Either way it is small beside Postgres — plan the media dataset around
+your own workout photos and videos, not around this.
+
+Skipping it entirely is a supported state: every exercise shows the placeholder
+glyph, which is already what 3,195 of the 3,240 do.
 
 ## Environment reference
 

@@ -46,6 +46,68 @@ pnpm import:exercises <file.xlsx> [--dry-run] [--force]
 - `--force`: re-run a file whose hash already completed once. See
   "Idempotency" below.
 
+## Media
+
+```
+pnpm media:fetch [--dry-run] [--concurrency N]
+```
+
+A second, independent command. The workbook import above builds the catalog;
+this one gives the catalog's exercises pictures, and the two never run as one
+step because the pictures are not ours to ship. `scripts/fetch-exercise-media.ts`
+downloads onto the operator's own machine and writes nothing into the repository
+or an image — the licence position, and why it is a command rather than a build
+step, is docs/DATA_SOURCES.md "hasaneyldrm/exercises-dataset".
+
+Same conventions as the workbook import: Node 24 type stripping, injected
+database handle, explicit `.ts` imports. Two variables, both required:
+`DATABASE_URL` and `MEDIA_STORAGE_PATH`.
+
+Inside the compose stack:
+
+```
+docker compose exec web node scripts/fetch-exercise-media.ts
+```
+
+What it does, in order:
+
+1. Reads the active catalog with its aliases and equipment.
+2. Reads the dataset's `data/exercises.json` at the pinned commit and matches
+   it against the catalog — exact normalized name, then aliases, then the same
+   words in any order, tie-broken by equipment. Ambiguous rows are reported and
+   skipped; nothing is guessed. `src/server/imports/exercise-media/match.ts`.
+3. Downloads the still and the animation for every match, eight at a time,
+   into `MEDIA_STORAGE_PATH/exercises/<exercise-id>/`.
+4. Writes one `exercise_sources` row for the dataset and two `exercise_media`
+   rows per match (`image` and `gif`), each carrying the licence and the
+   attribution.
+
+`--dry-run` stops after step 2 and prints the counts.
+
+**The match count is small, and that is the honest answer, not a bug.** The
+dataset is a 1,324-row gym-machine catalog; the Knowledge Base is a 3,240-row
+functional-fitness catalog thick with clubbell, macebell and sandbag work the
+dataset has never heard of. 45 exercises match. The rest render the placeholder
+glyph, as they always have. The full report is in
+`plans/260903-0934-opengym-look-on-cyclefit/reports/media-match-260905.md`.
+
+Resumable and idempotent, one run at a time. A file already on disk is not
+downloaded again and a row already written is updated rather than duplicated, so
+an interrupted run is finished by running it again and a finished run costs
+nothing to repeat. Idempotent means sequentially: the row check is a read
+followed by a write, and `exercise_media` has no unique key over
+(exercise, kind) to fall back on, so two copies of this command against the same
+database at the same time would each read "no row" and each insert one. It is an
+operator command; run it alone.
+
+A failed download leaves that exercise with no rows at all rather than a still
+with no animation behind it; the command exits non-zero and the next run
+retries it.
+
+File names carry the dataset's short commit (`7455efa-0001-abc.gif`), which is
+what lets `/media/` answer `Cache-Control: immutable`: re-fetching at a newer
+commit writes new names rather than new bytes at old ones.
+
 ## Dependency: SheetJS from cdn.sheetjs.com
 
 `xlsx` on the public npm registry is frozen at `0.18.5` (2022); current

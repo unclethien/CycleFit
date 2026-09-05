@@ -97,6 +97,34 @@ offline requirement. `/~offline` remains the fallback for every OTHER
 document request. e2e gate: cold-open in airplane mode must render today's
 workout and allow logging (Phase 3 success criterion).
 
+### Exercise media — `CacheFirst`
+
+`/media/` GETs are cached first, bounded to 400 entries and 30 days
+(`cyclefit-media`). Cache-first is normally the wrong strategy and is right
+here for one reason: these bytes never change. Exercise media file names carry
+the dataset commit (docs/DATA_SOURCES.md), so a re-fetch at a newer commit
+writes a new name rather than new bytes at an old one — there is no such thing
+as a stale hit. The route already answers `Cache-Control: public,
+max-age=31536000, immutable`; this entry is what makes the second view of an
+exercise cost nothing on a phone with no signal.
+
+Bounded, because a full library of animations runs to roughly 140 MB and a
+phone's cache quota does not. 400 entries is about 200 exercises, both files
+each, least-recently-used first out, `purgeOnQuotaError`.
+
+`/media/` sits outside `/api/` precisely so the rule below stays a rule with no
+exceptions. The route is still signed-in only.
+
+One consequence to be deliberate about: a cache hit never reaches the network,
+so the route's session check does not run again for a file this browser has
+already seen. Signing out does not empty `cyclefit-media`. That is acceptable
+for what is in there — dataset exercise animations, the same bytes for every
+account, no more private than the exercise names already in the offline
+snapshot. It stops being acceptable the moment private per-user media is served
+from this route, and that feature has to bring its own strategy: a distinct
+path prefix matched ahead of this entry, `NetworkOnly` or at most
+`NetworkFirst`, and no `immutable`.
+
 ### What is NOT cached
 
 - API/Route Handler responses beyond the explicit Dexie snapshot in

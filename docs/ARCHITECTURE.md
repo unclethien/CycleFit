@@ -143,6 +143,18 @@ behind HTTPS reverse proxy (APP_URL/PASSKEY_ORIGIN). First-user bootstrap flow.
 Files under MEDIA_STORAGE_PATH volume; DB stores paths/metadata only. FFmpeg in
 web image for M5 frame extraction (fallback pipeline).
 
+Served by `src/app/media/[...path]/route.ts` — signed-in only, path-confined to
+the volume by `src/server/media/serve.ts` (which refuses dot segments,
+separators inside a segment, absolute paths and any extension not on its list),
+streamed, and answered `immutable` because media file names carry the hash of
+whatever produced them. Outside `/api/` so docs/PWA.md's "API responses are
+never cached" stays true with no exceptions; the service worker caches `/media/`
+cache-first instead.
+
+Exercise animations arrive through `pnpm media:fetch`
+(docs/EXERCISE_IMPORT.md "Media"), an operator command rather than a build
+step, for the licence reason in docs/DATA_SOURCES.md.
+
 ## Env & config
 
 Zod-validated env module (`src/server/env.ts`), fail-fast at boot. Server-only
