@@ -15,10 +15,11 @@ blocks: []
 
 ## Overview
 
-**Progress (2026-09-05): 4 of 7 phases done** — Phase 1 (licence/docs,
+**Progress (2026-09-05): 5 of 7 phases done** — Phase 1 (licence/docs,
 `8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3 (Today/Workout/Plan
 screens, `4bf4b03`+`38dd708`+`831b61c`), Phase 4 (progression engine port and
-workout prefill, `b0d8d53`+`a8769ae`). Phases 5-7 not started.
+workout prefill, `b0d8d53`+`a8769ae`), Phase 5 (Library, Settings, Login and
+onboarding, `eb86e8b`+`5928dee`+`2e4d22d`+`25140a8`). Phases 6-7 not started.
 
 Executes the accepted brainstorm
 `plans/reports/brainstorm-260903-0928-opengym-look-on-cyclefit.md`. The user
@@ -207,19 +208,21 @@ weight?, reps?, sets?, sec?, why: [template, ...args] }`, `applyPrescription`;
 | 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Done    | 1          |
 | 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done    | 2          |
 | 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Done    | 3          |
-| 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Pending | 2          |
+| 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Done    | 2          |
 | 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Pending | 4, 5       |
 | 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Pending | 3, 5       |
 
-Phases 5-7 have not started. Phase 4 finished on 2026-09-05: `src/domain/`
+Phases 6-7 have not started. Phase 4 finished on 2026-09-05: `src/domain/`
 now exists (`policies.ts`, `next-prescription.ts`, `one-rm.ts`, `effort.ts`,
 `strategy-map.ts`, `from-cyclefit.ts`). Phase 3 finished on 2026-09-03, before
-the 2026-09-26 timebox cut in decision 9, so the cut is not triggered.
+the 2026-09-26 timebox cut in decision 9, so the cut is not triggered. Phase
+5 finished on 2026-09-05: Library, Settings, Security, Login, Register and
+onboarding are all rebuilt (not tokens-only — the timebox cut did not fire
+for Login/Register or onboarding either); `fields.tsx` is gone.
 
 Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4 (done),
-5, 6, 7. Phase 5 depends only on Phase 2 and could have been pulled earlier
-if Phase 3 was blocked — moot now, Phase 3 shipped. Next: Phase 5. Phase 7 is
-P3 and the first thing dropped after the timebox cut.
+5 (done), 6, 7. Phase 6 depends on Phases 4 and 5, both done, so it is next.
+Phase 7 is P3 and the first thing dropped after the timebox cut.
 
 ## Success Criteria
 
@@ -237,14 +240,16 @@ P3 and the first thing dropped after the timebox cut.
       exists; `phase-02-foundation.md` success criteria confirm
       `tests/dom/theme.test.tsx` and `tests/integration/preferences-route.test.ts`
       pass and `/today`/`/workout` stay static.
-- [ ] Phone-width screenshots of Today, Workout (idle, active set, rest
+- [x] Phone-width screenshots of Today, Workout (idle, active set, rest
       running, complete), Plan, Library, Settings, Login next to the openGym
       demo in `plans/260903-0934-opengym-look-on-cyclefit/reports/`; layout,
       spacing, radii, type sizes and colours match by inspection.
-      Partly met: 23 both-theme screenshots of Today, Workout and Plan sit in
+      Met: 23 both-theme screenshots of Today, Workout and Plan sit in
       `reports/screens-phase-03/` with a class-by-class comparison note
-      (Phase 3). Library, Settings and Login shots do not exist yet — they
-      ship with Phase 5.
+      (Phase 3); 22 both-theme screenshots of Library, Settings, Security,
+      Login, Register and onboarding sit in `reports/screens-phase-05/`
+      (Phase 5). Phase 5's set has no side-by-side comparison note like
+      Phase 3's `comparison.md` — see this plan's Unresolved questions.
 - [x] Five-slot tab bar with icons; centre button starts today's workout or
       resumes the active one; rest timer bar sits above it while resting.
       Met in Phase 2 (`3b7f2c3`): `bottom-nav.tsx` has `nav-today`, `nav-plan`,
@@ -268,9 +273,10 @@ P3 and the first thing dropped after the timebox cut.
       Not met: Phase 7 has not started.
 - [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
       every phase; offline cold-start journey unchanged.
-      Not fully met: true through Phase 4 (`pnpm verify` green, 94 files /
-      1151 unit+dom, `pnpm test:integration` 412, `pnpm test:e2e` 30/30) but
-      the criterion covers every phase and Phases 5-7 have not run.
+      Not fully met: true through Phase 5 (`pnpm verify` green, 97 files /
+      1164 tests incl. integration; DOM 43/402, unit 54/762,
+      `pnpm test:e2e` 30/30) but the criterion covers every phase and
+      Phases 6-7 have not run.
 - [x] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
       dependency; whole-app plan Phase 4 row and `docs/PROGRESSION_ENGINE.md`
       point at the port.
@@ -324,6 +330,10 @@ P3 and the first thing dropped after the timebox cut.
    copies openGym's posture (operator fetches, nothing redistributed,
    attribution kept, personal use). If CycleFit is ever published or hosted
    for others, the media must be licensed from Gym visual or stripped first.
+2. Phase 5's 22 screenshots have no side-by-side comparison note against
+   openGym's demo, unlike Phase 3's `comparison.md`. Decide whether one is
+   still wanted before closing the plan-level screenshot criterion for good,
+   or accept the shots alone as sufficient evidence.
 
 ## Validation Log
 
