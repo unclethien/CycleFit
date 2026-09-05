@@ -141,6 +141,8 @@ function supersetSnapshot(): WorkoutSnapshotPayload {
     modality: "strength",
     laterality: "bilateral",
     substitutionFor: [],
+    mediaGifPath: null,
+    mediaImagePath: null,
   });
 
   return payload;
@@ -241,6 +243,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

@@ -156,6 +156,8 @@ function snapshot(): WorkoutSnapshotPayload {
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
       {
         id: EXERCISE_2,
@@ -163,6 +165,8 @@ function snapshot(): WorkoutSnapshotPayload {
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
       {
         id: REPLACEMENT,
@@ -170,6 +174,8 @@ function snapshot(): WorkoutSnapshotPayload {
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [EXERCISE_1],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

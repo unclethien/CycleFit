@@ -152,6 +152,8 @@ function snapshot(options: {
         modality: options.modality,
         laterality: options.laterality ?? "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

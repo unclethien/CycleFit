@@ -238,6 +238,19 @@ const snapshotExerciseName = z.object({
    * The picker is empty until one online refresh, and nothing else degrades.
    */
   substitutionFor: z.array(z.uuid()).default([]),
+  /**
+   * The exercise animation and its still frame, as `exercise_media` storage
+   * paths (docs/DATA_SOURCES.md). Null on the great majority of exercises,
+   * which have no media at all.
+   *
+   * Two short strings per exercise rather than the bytes: the files are served
+   * by `/media/`, which the service worker caches itself, so the snapshot
+   * carries the address and the cache carries the weight. Defaulted, per §2's
+   * rule for adding a field — a snapshot cached by an earlier build parses and
+   * reads back null, which shows the placeholder glyph rather than nothing.
+   */
+  mediaGifPath: z.string().nullable().default(null),
+  mediaImagePath: z.string().nullable().default(null),
 });
 
 /**

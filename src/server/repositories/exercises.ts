@@ -64,6 +64,11 @@ export type ExerciseListRow = {
   primaryMuscles: string[];
   equipment: string[];
   movementPatterns: string[];
+  /**
+   * `exercise_media.storage_path` for the still, or null for the great majority
+   * of rows that have no picture (docs/DATA_SOURCES.md).
+   */
+  thumbnailPath: string | null;
 };
 
 export type ExerciseListResult = {
@@ -241,7 +246,11 @@ async function aggregateRelations(
     string,
     Pick<
       ExerciseListRow,
-      "targetMuscles" | "primaryMuscles" | "equipment" | "movementPatterns"
+      | "targetMuscles"
+      | "primaryMuscles"
+      | "equipment"
+      | "movementPatterns"
+      | "thumbnailPath"
     >
   >
 > {
@@ -274,6 +283,21 @@ async function aggregateRelations(
         join movement_patterns mp on mp.id = emp.movement_pattern_id
         where emp.exercise_id = exercises.id
       )`,
+      /*
+       * The still the row's thumbnail shows. `order by position` then `id` so a
+       * row with two stills answers the same way on every page load rather than
+       * flickering between them; `external_demo_url` rows are excluded because
+       * they are links to somebody's video, not a file this app can serve.
+       */
+      thumbnailPath: sql<string | null>`(
+        select em.storage_path
+        from exercise_media em
+        where em.exercise_id = exercises.id
+          and em.kind = 'image'
+          and em.storage_path is not null
+        order by em.position, em.id
+        limit 1
+      )`,
     })
     .from(exercises)
     .where(inArray(exercises.id, ids));
@@ -286,6 +310,7 @@ async function aggregateRelations(
         primaryMuscles: row.primaryMuscles,
         equipment: row.equipment,
         movementPatterns: row.movementPatterns,
+        thumbnailPath: row.thumbnailPath,
       },
     ]),
   );
@@ -293,12 +318,17 @@ async function aggregateRelations(
 
 const EMPTY_RELATIONS: Pick<
   ExerciseListRow,
-  "targetMuscles" | "primaryMuscles" | "equipment" | "movementPatterns"
+  | "targetMuscles"
+  | "primaryMuscles"
+  | "equipment"
+  | "movementPatterns"
+  | "thumbnailPath"
 > = {
   targetMuscles: [],
   primaryMuscles: [],
   equipment: [],
   movementPatterns: [],
+  thumbnailPath: null,
 };
 
 /**

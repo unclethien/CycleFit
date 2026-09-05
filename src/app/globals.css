@@ -1245,6 +1245,71 @@ body.resting .app-shell {
     transition: width var(--med) var(--ease);
   }
 
+  /* Exercise animation. The white ground is openGym's and is deliberate in both
+     themes: these are 180x180 stills on white, so a dark card behind them would
+     show as a halo rather than as a frame. */
+  .exmedia {
+    position: relative;
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    background: #fff;
+    margin-bottom: 12px;
+  }
+  /* CycleFit's: openGym puts the tap handler on the wrapper, which cannot be
+     reached from a keyboard. A block-level button is the same rectangle. */
+  .gifplay {
+    display: block;
+    width: 100%;
+  }
+  .exmedia img {
+    width: 100%;
+    height: 320px;
+    object-fit: contain;
+    display: block;
+  }
+  .exmedia .gifhint,
+  .exmedia .giftoggle {
+    position: absolute;
+    bottom: 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgb(0 0 0 / 45%);
+    color: #fff;
+    border-radius: 99px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .exmedia .gifhint {
+    right: 9px;
+  }
+  .exmedia .giftoggle {
+    left: 9px;
+  }
+  .exmedia .gifhint .icn,
+  .exmedia .giftoggle .icn {
+    font-size: 13px;
+  }
+  /* Grouped cards put both exercises on screen together, so the animations have
+     to give way: at full height you scroll a screen between two movements meant
+     to be performed back to back. */
+  .exmedia.compact img {
+    height: 120px;
+  }
+  .exmedia.mini img {
+    height: 84px;
+  }
+  /* The attribution the media licence requires (docs/DATA_SOURCES.md). Small,
+     but not optional and not hidden. */
+  .exmedia-credit {
+    margin: -6px 0 14px;
+    font-size: 12px;
+    color: var(--label-3);
+  }
+
   .sethead {
     display: flex;
     align-items: center;
@@ -2701,6 +2766,10 @@ body.resting .app-shell {
     #timer.rest .head {
       flex: 1;
       min-width: 0;
+    }
+    /* Room for the animation to be worth looking at on a desktop. */
+    .exmedia img {
+      height: 380px;
     }
   }
 }

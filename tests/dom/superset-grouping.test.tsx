@@ -162,6 +162,8 @@ function snapshot(options: {
       modality: "strength",
       laterality: "bilateral",
       substitutionFor: [],
+      mediaGifPath: null,
+      mediaImagePath: null,
     })),
     preferences: {
       unitSystem: "imperial",

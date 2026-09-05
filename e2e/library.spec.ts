@@ -274,6 +274,26 @@ test.describe("library api surface", () => {
     expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
   });
 
+  test("the media route refuses an anonymous caller before it reads the path", async ({
+    request,
+  }) => {
+    // The media volume holds a person's own uploads next to the exercise
+    // animations, and the session is the whole of the authorization — there is
+    // no per-file ACL behind it.
+    const anonymous = await request.get("/media/exercises/whatever/a.gif");
+    expect(anonymous.status()).toBe(401);
+
+    // A traversal never reaches this route at all: the server decodes the
+    // segments and normalizes the dot-segments away, so the request is for
+    // `/etc/passwd`, which is not a route — 404, before any handler and so
+    // before the session check. Worth pinning because it is the reason an
+    // e2e test cannot prove the confinement rules: they are unreachable from
+    // a URL. `tests/unit/media-path-confinement.test.ts` proves them directly
+    // against the resolver, and against a real filesystem for the symlinks.
+    const traversal = await request.get("/media/%2e%2e/%2e%2e/etc/passwd");
+    expect(traversal.status()).toBe(404);
+  });
+
   test("semantic search reports a switched-off capability, not a fault", async ({
     request,
   }) => {

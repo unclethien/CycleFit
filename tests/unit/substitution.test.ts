@@ -38,6 +38,8 @@ function row(
     modality: "strength",
     laterality: "bilateral",
     substitutionFor: [],
+    mediaGifPath: null,
+    mediaImagePath: null,
     ...overrides,
   };
 }

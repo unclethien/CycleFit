@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 
 import { Row, Section } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Media, Thumb } from "@/components/media";
 import type { ExerciseDetail } from "@/server/repositories/exercises";
 
 /**
@@ -39,7 +40,32 @@ const VARIANT_LABELS: Record<string, string> = {
   equipment_swap: "Equipment swap",
 };
 
+/**
+ * The animation, the still and the attribution that has to travel with them.
+ *
+ * `exercise.media` mixes two unrelated things: files this app serves, written
+ * by the media fetch, and `external_demo_url` links the workbook carried. Only
+ * the first kind can be shown, and the second kind still belongs in the
+ * Demonstrations list, so they are separated once here.
+ */
+function localMedia(exercise: ExerciseDetail) {
+  const stored = exercise.media.filter((item) => item.storagePath !== null);
+  const gif = stored.find((item) => item.kind === "gif") ?? null;
+  const image = stored.find((item) => item.kind === "image") ?? null;
+
+  return {
+    gifPath: gif?.storagePath ?? null,
+    imagePath: image?.storagePath ?? null,
+    // docs/DATA_SOURCES.md makes this a per-row obligation, so it is read off
+    // the row that is actually being shown rather than from a constant.
+    attribution: gif?.attribution ?? image?.attribution ?? null,
+    external: exercise.media.filter((item) => item.storagePath === null),
+  };
+}
+
 export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
+  const media = localMedia(exercise);
+
   const facts: { label: string; value: string | null }[] = [
     { label: "Modality", value: exercise.modality },
     { label: "Difficulty", value: exercise.difficulty },
@@ -64,10 +90,7 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
         <Link href="/library" className="iconbtn" aria-label="Back to library">
           <Icon name="chevronLeft" />
         </Link>
-        {/* The thumbnail slot: the media import fills it with the animation. */}
-        <div className="thumb thumb-x" aria-hidden="true">
-          <Icon name="dumbbell" />
-        </div>
+        <Thumb imagePath={media.imagePath} />
         <div className="grow">
           <h1 data-testid="exercise-name">{exercise.name}</h1>
           {summary ? <div className="sub">{summary}</div> : null}
@@ -98,6 +121,25 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
           <Row key={fact.label} title={fact.label} value={fact.value} />
         ))}
       </Section>
+
+      {/*
+        Above the muscles, which is where openGym puts it: the first question
+        someone opening an exercise has is what the movement looks like, and
+        every fact below is easier to read once that is answered. Renders
+        nothing when the dataset has no animation for this exercise, which is
+        the common case.
+      */}
+      <Media
+        gifPath={media.gifPath}
+        imagePath={media.imagePath}
+        alt={exercise.name}
+        testId="detail-animation"
+      />
+      {media.gifPath !== null && media.attribution !== null ? (
+        <p className="exmedia-credit" data-testid="detail-animation-credit">
+          {media.attribution}
+        </p>
+      ) : null}
 
       {exercise.muscles.length > 0 ? (
         <Section title="Muscles" testId="detail-muscles">
@@ -172,9 +214,11 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
         </Section>
       ) : null}
 
-      {exercise.media.length > 0 ? (
+      {/* Links out, not the files above: a row reading "gif" next to the
+          animation it describes is noise. */}
+      {media.external.length > 0 ? (
         <Section title="Demonstrations" testId="detail-media">
-          {exercise.media.map((item) =>
+          {media.external.map((item) =>
             item.externalUrl ? (
               <ExternalRow
                 key={`${item.kind}-${String(item.position)}`}
