@@ -101,6 +101,70 @@ distinct license domain from the workbook's own metadata:
   to whatever channel the URL resolves to at render time, not to "Strength
   to Overcome."
 
+## Source: hasaneyldrm/exercises-dataset (exercise media)
+
+- **Repository**:
+  [`hasaneyldrm/exercises-dataset`](https://github.com/hasaneyldrm/exercises-dataset),
+  the same source openGym uses.
+- **Pinned commit**: `7455efae41b330c265e7cd4b78dfa848e7ce5ebd` (2026-07-16).
+  Every fetched file and every `exercise_sources.version` carries this sha, so
+  a file on disk can always be traced back to the bytes it came from.
+- **Shape**: one `data/exercises.json` array of 1,324 records. Each record has
+  `id`, `name`, `category`, `body_part`, `equipment`, `muscle_group`,
+  `secondary_muscles`, `target`, `media_id`, `image` (a repo-relative
+  `images/<id>-<media_id>.jpg`), `gif_url` (`videos/<id>-<media_id>.gif`),
+  `attribution`, `created_at` and multilingual `instructions`.
+- **What CycleFit takes**: the media only. The dataset's names and taxonomy are
+  a second vocabulary for exercises the Knowledge Base already has, and
+  importing them would give the catalog two disagreeing descriptions of the
+  same movement. The names are read to MATCH against the catalog and are then
+  discarded.
+- **`external_source_id` convention**: not used. Media rows hang off the
+  matched `exercises.id`; the dataset's own `id` is recorded nowhere, because a
+  media row is not an exercise row and nothing needs to resolve back to it.
+
+### Two licences in one repository
+
+The split is the whole reason this section exists.
+
+| What                                               | Licence                                                                                                                             |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Code, tooling, dataset structure, instruction text | MIT (`LICENSE`), Copyright (c) 2026 Hasan Emir Yıldırım                                                                             |
+| Everything under `images/` and `videos/`           | © Gym visual, redistributed there with the rights holder's written permission at 180×180 — **not** MIT, not CycleFit's to relicense |
+
+The dataset's own `LICENSE` says it plainly: "Cloning this repository does not
+grant you any license to the media; obtain your own from Gym visual." Reuse is
+governed by
+[Gym visual's Terms & Conditions](https://gymvisual.com/content/3-terms-and-conditions-of-use).
+
+### What CycleFit does, and does not do
+
+openGym never ships the media: `scripts/fetch-media.sh` downloads it onto the
+self-hoster's machine on first run. CycleFit copies that posture exactly and
+adds nothing to it.
+
+- The operator runs `pnpm media:fetch` once, which downloads the matched files
+  into `MEDIA_STORAGE_PATH/exercises/<exercise-id>/`. Nobody else's machine is
+  involved.
+- No media file is committed to this repository, baked into a container image,
+  or pushed to a registry. `.gitignore` and the Dockerfile both exclude the
+  media volume; the volume is a bind mount, not an image layer.
+- Every rendered animation and still carries **© Gym visual —
+  <https://gymvisual.com/>**, stored per row in `exercise_media.attribution`
+  and shown in the exercise detail route's media section. The
+  `exercise_media.license` column carries the same terms URL.
+- Files stay at the 180×180 the permission covers. Nothing is re-encoded,
+  upscaled, or cropped.
+- **Redistribution constraint: personal use.** Same practical limit as the
+  workbook above. Anyone redistributing a CycleFit instance with media inside
+  it — a public demo, a published image, a shared volume — must license the
+  media from Gym visual first. Stripping the media volume is the other way out.
+
+**Signal that this position has broken:** any plan to publish this repository
+with media in it, host a public demo, or push an image containing
+`MEDIA_STORAGE_PATH` contents. Response: strip the media from that artefact, or
+license it from Gym visual before shipping.
+
 ## Future source: wger
 
 Referenced in docs/PRODUCT_SPEC.md §4 and §26 as a possible future exercise
