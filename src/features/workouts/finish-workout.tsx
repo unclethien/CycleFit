@@ -13,9 +13,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useController, useForm } from "react-hook-form";
 
-import { Button, TextField } from "@/components/controls";
+import { Button, FieldError, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
-import { FieldError } from "@/features/forms/fields";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
 import type { OfflineDb } from "@/lib/offline/db";

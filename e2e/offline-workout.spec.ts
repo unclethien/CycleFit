@@ -69,11 +69,11 @@ async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await page.getByTestId("goal-input").fill("Get stronger");
   await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("unit-system-select").selectOption("metric");
-  await page.getByTestId("effort-scale-select").selectOption("rir");
+  await page.getByTestId("pick-unit-system-metric").click();
+  await page.getByTestId("pick-effort-scale-rir").click();
   await page.getByTestId("pick-day-1").click();
   await page.getByTestId("pick-day-3").click();
-  await page.getByTestId("max-minutes-input").fill("60");
+  await page.getByTestId("max-minutes-input-value").fill("60");
   await page.getByTestId("save-onboarding").click();
   await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 }

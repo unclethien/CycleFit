@@ -13,8 +13,7 @@ import { useFieldArray, useFormContext, useWatch } from "react-hook-form";
 import { uuidv7 } from "uuidv7";
 
 import { Icon } from "@/components/icon";
-import { Button, Switch, TextField } from "@/components/controls";
-import { FieldError } from "@/features/forms/fields";
+import { Button, FieldError, Switch, TextField } from "@/components/controls";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import {

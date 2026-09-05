@@ -58,15 +58,21 @@ test.describe("onboarding and manual planning", () => {
       // --- fill it in ------------------------------------------------------
       await page.getByTestId("goal-input").fill("Get stronger");
       await page.getByTestId("experience-select-intermediate").click();
-      await page.getByTestId("unit-system-select").selectOption("metric");
-      await page.getByTestId("effort-scale-select").selectOption("rir");
+      await page.getByTestId("pick-unit-system-metric").click();
+      await page.getByTestId("pick-effort-scale-rir").click();
       await page.getByTestId("pick-day-1").click();
       await page.getByTestId("pick-day-3").click();
       await page.getByTestId("pick-day-5").click();
-      await page.getByTestId("max-minutes-input").fill("60");
+      await page.getByTestId("max-minutes-input-value").fill("60");
 
       await page.getByTestId("add-restriction").click();
       await page.getByTestId("restriction-description-0").fill("No overhead pressing");
+      // The pattern picker is a sheet; opening it here proves the sheet host is
+      // mounted on the real onboarding route, not only in the DOM harness.
+      await page.getByTestId("restriction-pattern-0").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.getByRole("dialog").getByText("No specific pattern").click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
 
       await page.getByTestId("save-onboarding").click();
 

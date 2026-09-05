@@ -16,8 +16,7 @@ import { useState } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
-import { Button, TextField } from "@/components/controls";
-import { FieldError } from "@/features/forms/fields";
+import { Button, FieldError, TextField } from "@/components/controls";
 import { openSheet } from "@/features/ui/sheet-store";
 import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";

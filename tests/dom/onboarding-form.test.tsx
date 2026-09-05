@@ -7,6 +7,8 @@ import {
   OnboardingForm,
   type OnboardingCatalogs,
 } from "@/features/onboarding/onboarding-form";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import type { OnboardingState } from "@/server/repositories/profile";
 
@@ -72,6 +74,7 @@ function renderForm(state: OnboardingState = BLANK_STATE): void {
   render(
     <QueryClientProvider client={queryClient}>
       <OnboardingForm state={state} catalogs={CATALOGS} />
+      <Sheets />
     </QueryClientProvider>,
   );
 }
@@ -89,11 +92,12 @@ async function fillValidForm(
     await user.click(screen.getByTestId("pick-day-1"));
     await user.click(screen.getByTestId("pick-day-4"));
   }
-  await user.clear(screen.getByTestId("max-minutes-input"));
-  await user.type(screen.getByTestId("max-minutes-input"), "75");
+  await user.clear(screen.getByTestId("max-minutes-input-value"));
+  await user.type(screen.getByTestId("max-minutes-input-value"), "75");
 }
 
 beforeEach(() => {
+  resetUi();
   sent = [];
   router.push.mockClear();
 
@@ -150,8 +154,8 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.clear(screen.getByTestId("max-minutes-input"));
-    await user.type(screen.getByTestId("max-minutes-input"), "5");
+    await user.clear(screen.getByTestId("max-minutes-input-value"));
+    await user.type(screen.getByTestId("max-minutes-input-value"), "5");
     await user.click(screen.getByTestId("save-onboarding"));
 
     expect(await screen.findByTestId("max-minutes-error")).toBeDefined();
@@ -223,10 +227,8 @@ describe("onboarding form", () => {
     await fillValidForm(user);
     await user.click(screen.getByTestId("add-restriction"));
     await user.type(screen.getByTestId("restriction-description-0"), "No overhead");
-    await user.selectOptions(
-      screen.getByTestId("restriction-pattern-0"),
-      "vertical-push",
-    );
+    await user.click(screen.getByTestId("restriction-pattern-0"));
+    await user.click(screen.getByTestId("pick-restriction-pattern-0-vertical-push"));
     await user.click(screen.getByTestId("save-onboarding"));
 
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -264,10 +266,12 @@ describe("onboarding form", () => {
     expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
       "Stay healthy",
     );
-    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input").value).toBe("45");
-    expect(screen.getByTestId<HTMLSelectElement>("unit-system-select").value).toBe(
-      "metric",
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
+      "45",
     );
+    expect(
+      screen.getByTestId("pick-unit-system-metric").getAttribute("aria-pressed"),
+    ).toBe("true");
     expect(screen.getByTestId("pick-day-2").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("pick-day-6").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("pick-day-1").getAttribute("aria-pressed")).toBe("false");
