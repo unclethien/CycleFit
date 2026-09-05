@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
+import { Sheets } from "@/features/ui/sheets";
+import { resetUi } from "@/features/ui/sheet-store";
 import { onboardingKeys, workoutKeys } from "@/lib/query/keys";
 
 /**
@@ -14,6 +16,14 @@ import { onboardingKeys, workoutKeys } from "@/lib/query/keys";
  * so what is worth proving is the seeding, the wire body, and that the caches
  * the logger and `/today` read from are invalidated when the save lands.
  */
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+
+vi.mock("@/features/offline/sync-engine-provider", () => ({
+  resetSyncEngine: vi.fn(),
+}));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -98,7 +108,12 @@ function renderScreen(): QueryClient {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <PreferencesScreen />
+      <PreferencesScreen
+        displayName="Sam"
+        version="0.1.0"
+        notice="CycleFit is derived from openGym."
+      />
+      <Sheets />
     </QueryClientProvider>,
   );
 
@@ -106,6 +121,7 @@ function renderScreen(): QueryClient {
 }
 
 beforeEach(() => {
+  resetUi();
   sent = [];
   putStatus = 200;
   getStatus = 200;
@@ -123,17 +139,21 @@ describe("preferences screen", () => {
     renderScreen();
 
     expect(
-      (await screen.findByTestId<HTMLSelectElement>("preferences-unit-system")).value,
-    ).toBe("imperial");
+      (await screen.findByTestId("pick-preferences-unit-system-imperial")).getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
     expect(
-      screen.getByTestId<HTMLSelectElement>("preferences-effort-scale").value,
-    ).toBe("rir");
-    expect(screen.getByTestId<HTMLInputElement>("preferences-rest-seconds").value).toBe(
-      "120",
-    );
-    expect(screen.getByTestId<HTMLInputElement>("preferences-wake-lock").checked).toBe(
-      true,
-    );
+      screen
+        .getByTestId("pick-preferences-effort-scale-rir")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId<HTMLInputElement>("preferences-rest-seconds-value").value,
+    ).toBe("120");
+    expect(
+      screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
+    ).toBe("true");
     // The saved slug's bucket is revealed with the chip ticked, and the rest of
     // that bucket is there to tick.
     expect(
@@ -149,7 +169,7 @@ describe("preferences screen", () => {
     const user = userEvent.setup();
     renderScreen();
 
-    const rest = await screen.findByTestId("preferences-rest-seconds");
+    const rest = await screen.findByTestId("preferences-rest-seconds-value");
     await user.clear(rest);
     await user.type(rest, "0");
     await user.click(screen.getByTestId("save-preferences"));
@@ -163,11 +183,8 @@ describe("preferences screen", () => {
     const queryClient = renderScreen();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
-    await user.selectOptions(
-      await screen.findByTestId("preferences-unit-system"),
-      "metric",
-    );
-    const rest = screen.getByTestId("preferences-rest-seconds");
+    await user.click(await screen.findByTestId("pick-preferences-unit-system-metric"));
+    const rest = screen.getByTestId("preferences-rest-seconds-value");
     await user.clear(rest);
     await user.type(rest, "90");
     await user.click(screen.getByTestId("preferences-wake-lock"));
@@ -240,5 +257,25 @@ describe("preferences screen", () => {
 
     expect(await screen.findByTestId("preferences-load-error")).toBeDefined();
     expect(screen.queryByTestId("preferences-form")).toBeNull();
+  });
+
+  it("keeps the account and about rows whatever the read does", async () => {
+    const user = userEvent.setup();
+    getStatus = 503;
+    renderScreen();
+
+    await screen.findByTestId("preferences-load-error");
+    expect(screen.getByText("Sam")).toBeDefined();
+    expect(screen.getByTestId("security-link").getAttribute("href")).toBe(
+      "/settings/security",
+    );
+    expect(screen.getByText("0.1.0")).toBeDefined();
+
+    await user.click(screen.getByTestId("licence-row"));
+    expect(screen.getByTestId("licence-text").textContent).toBe(
+      "CycleFit is derived from openGym.",
+    );
+    await user.click(screen.getByTestId("close-licence"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

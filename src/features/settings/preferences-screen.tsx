@@ -1,14 +1,33 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Settings.jsx, the section layout: Account, General with
+ * the unit segmented, During a workout with the rest timer and keep-awake
+ * switch, Appearance), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted:
+ * the rows are bound to a React Hook Form seeded from the server and saved
+ * with one explicit PUT; the equipment set and an About section are
+ * CycleFit's own.
+ */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
-import { FieldError } from "@/features/forms/fields";
+import {
+  Button,
+  Row,
+  Section,
+  Segmented,
+  Stepper,
+  Switch,
+} from "@/components/controls";
+import { signOut } from "@/features/auth/sign-out";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import { AppearanceSection } from "@/features/settings/appearance-section";
+import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { applyAppearance } from "@/features/ui/theme";
 import { EFFORT_SCALE_LABELS, UNIT_SYSTEM_LABELS } from "@/lib/onboarding/labels";
 import { EFFORT_SCALES, UNIT_SYSTEMS } from "@/lib/onboarding/profile";
@@ -30,37 +49,81 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
  * Online and DB-authoritative like `/settings/security`: the form seeds itself
  * from one read and replaces everything with one PUT, and the logger picks the
  * change up on its next snapshot read rather than through any write to the
- * snapshot itself (OFFLINE_SYNC.md §2).
+ * snapshot itself (OFFLINE_SYNC.md §2). Saving stays explicit — a Save button,
+ * not autosave — so a half-changed screen never reaches the server.
  */
 
 type PreferencesPayload = { preferences: Preferences; equipment: EquipmentOption[] };
 
-const INPUT_CLASS =
-  "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3";
+const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
+  value: unit,
+  label: unit === "metric" ? "kg" : "lb",
+}));
 
-export function PreferencesScreen() {
+const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
+  value: scale,
+  label: scale.toUpperCase(),
+}));
+
+/** The rest stepper moves in quarter minutes; the field still takes any second. */
+const REST_STEP_SECONDS = 15;
+
+export function PreferencesScreen({
+  displayName,
+  version,
+  notice,
+}: {
+  displayName: string;
+  version: string;
+  /** NOTICE.md as read by the route; null when the file is not shipped. */
+  notice: string | null;
+}) {
+  const router = useRouter();
   const query = useQuery({
     queryKey: settingsKeys.preferences(),
     queryFn: () => fetchJson<PreferencesPayload>("/api/settings/preferences"),
   });
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold">Settings</h1>
-        <p className="text-sm text-[var(--color-ink-muted)]">
-          Changes apply the next time the workout screen loads.
-        </p>
-      </header>
+    <main className="page">
+      <div className="hdr">
+        <div>
+          <h1>Settings</h1>
+          <div className="sub">
+            Changes apply the next time the workout screen loads.
+          </div>
+        </div>
+      </div>
+
+      <Section title="Account">
+        <Row
+          icon="personCircle"
+          iconTint="var(--grey)"
+          title={displayName}
+          subtitle="Signed in with a passkey"
+        />
+        <Row
+          icon="key"
+          iconTint="var(--indigo)"
+          title="Passkeys and invites"
+          href="/settings/security"
+          accessory="chevron"
+          testId="security-link"
+        />
+        <Row
+          icon="signOut"
+          iconTint="var(--red)"
+          title="Sign out"
+          danger
+          onClick={() => void signOut(router)}
+          testId="sign-out"
+        />
+      </Section>
 
       {query.isPending ? (
-        <p className="text-sm text-[var(--color-ink-muted)]">Loading…</p>
+        <p className="small dim">Loading…</p>
       ) : query.isError ? (
-        <p
-          role="alert"
-          className="text-sm text-[var(--color-danger)]"
-          data-testid="preferences-load-error"
-        >
+        <p role="alert" className="small err" data-testid="preferences-load-error">
           {query.error.message}
         </p>
       ) : (
@@ -70,13 +133,27 @@ export function PreferencesScreen() {
         />
       )}
 
-      <Link
-        href="/settings/security"
-        className="text-sm underline"
-        data-testid="security-link"
-      >
-        Passkeys and invites
-      </Link>
+      <Section title="About">
+        <Row icon="info" iconTint="var(--blue)" title="Version" value={version} />
+        {notice === null ? (
+          <Row
+            icon="shield"
+            iconTint="var(--teal)"
+            title="Licence"
+            subtitle="AGPL-3.0-or-later · derived from openGym"
+          />
+        ) : (
+          <Row
+            icon="shield"
+            iconTint="var(--teal)"
+            title="Licence"
+            subtitle="AGPL-3.0-or-later · derived from openGym"
+            accessory="chevron"
+            onClick={() => openLicenceSheet(notice)}
+            testId="licence-row"
+          />
+        )}
+      </Section>
     </main>
   );
 }
@@ -99,6 +176,13 @@ function PreferencesForm({
     defaultValues: initial,
   });
 
+  const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
+  const effortScale = useWatch({ control: form.control, name: "effortScale" });
+  const restSeconds = useWatch({
+    control: form.control,
+    name: "restTimerDefaultSeconds",
+  });
+  const wakeLock = useWatch({ control: form.control, name: "wakeLockEnabled" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
   const theme = useWatch({ control: form.control, name: "theme" });
   const accent = useWatch({ control: form.control, name: "accent" });
@@ -137,9 +221,13 @@ function PreferencesForm({
     },
   });
 
+  // Controls write through `setValue`: none of them is a native input that
+  // `register` could own, and dirtying keeps the form honest about changes.
+  const write = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
+  const restError = form.formState.errors.restTimerDefaultSeconds?.message;
+
   return (
     <form
-      className="flex flex-col gap-6"
       noValidate
       data-testid="preferences-form"
       onSubmit={(event) => {
@@ -150,72 +238,81 @@ function PreferencesForm({
         )(event);
       }}
     >
-      <label className="flex flex-col gap-2">
-        <span className="text-sm">Units</span>
-        <select
-          data-testid="preferences-unit-system"
-          className={INPUT_CLASS}
-          {...form.register("unitSystem")}
+      <Section
+        title="Training"
+        footer="Switching units changes the labels, not the numbers you have logged."
+      >
+        <Row
+          icon="scale"
+          iconTint="var(--teal)"
+          title="Units"
+          subtitle={UNIT_SYSTEM_LABELS[unitSystem]}
         >
-          {UNIT_SYSTEMS.map((unit) => (
-            <option key={unit} value={unit}>
-              {UNIT_SYSTEM_LABELS[unit]}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label className="flex flex-col gap-2">
-        <span className="text-sm">How do you rate effort?</span>
-        <select
-          data-testid="preferences-effort-scale"
-          className={INPUT_CLASS}
-          {...form.register("effortScale")}
+          <Segmented
+            className="seg-inline"
+            aria-label="Units"
+            testId="preferences-unit-system"
+            options={UNIT_OPTIONS}
+            value={unitSystem}
+            onChange={(value) => form.setValue("unitSystem", value, write)}
+          />
+        </Row>
+        <Row
+          icon="flame"
+          iconTint="var(--purple)"
+          title="Effort per set"
+          subtitle={EFFORT_SCALE_LABELS[effortScale]}
         >
-          {EFFORT_SCALES.map((scale) => (
-            <option key={scale} value={scale}>
-              {EFFORT_SCALE_LABELS[scale]}
-            </option>
-          ))}
-        </select>
-      </label>
+          <Segmented
+            className="seg-inline"
+            aria-label="Effort per set"
+            testId="preferences-effort-scale"
+            options={EFFORT_OPTIONS}
+            value={effortScale}
+            onChange={(value) => form.setValue("effortScale", value, write)}
+          />
+        </Row>
+      </Section>
 
-      <label className="flex flex-col gap-2">
-        <span className="text-sm">
-          Rest timer default, in seconds ({MIN_REST_SECONDS}–{MAX_REST_SECONDS})
-        </span>
-        <input
-          type="number"
-          inputMode="numeric"
-          min={MIN_REST_SECONDS}
-          max={MAX_REST_SECONDS}
-          data-testid="preferences-rest-seconds"
-          aria-invalid={
-            form.formState.errors.restTimerDefaultSeconds ? "true" : "false"
-          }
-          className={INPUT_CLASS}
-          {...form.register("restTimerDefaultSeconds", { valueAsNumber: true })}
-        />
-        <FieldError
-          message={form.formState.errors.restTimerDefaultSeconds?.message}
-          testId="rest-seconds-error"
-        />
-      </label>
-
-      <label className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          data-testid="preferences-wake-lock"
-          className="mt-1"
-          {...form.register("wakeLockEnabled")}
-        />
-        <span className="flex flex-col gap-1">
-          <span className="text-sm">Keep the screen awake during a workout</span>
-          <span className="text-xs text-[var(--color-ink-muted)]">
-            A convenience for the logger; it never affects what gets logged.
-          </span>
-        </span>
-      </label>
+      <Section
+        title="During a workout"
+        footer={
+          restError ? (
+            <span className="err" role="alert" data-testid="rest-seconds-error">
+              {restError}
+            </span>
+          ) : (
+            `Rest defaults to this many seconds (${String(MIN_REST_SECONDS)}–${String(MAX_REST_SECONDS)}) unless an exercise sets its own.`
+          )
+        }
+      >
+        <Row icon="timer" iconTint="var(--orange)" title="Rest timer">
+          <Stepper
+            ariaLabel="Rest timer default, in seconds"
+            unit="s"
+            step={REST_STEP_SECONDS}
+            decimal={false}
+            testId="preferences-rest-seconds"
+            value={restSeconds}
+            onChange={(value) =>
+              form.setValue("restTimerDefaultSeconds", value ?? 0, write)
+            }
+          />
+        </Row>
+        <Row
+          icon="sun"
+          iconTint="var(--yellow)"
+          title="Keep screen awake"
+          subtitle="A convenience for the logger; it never changes what gets logged."
+        >
+          <Switch
+            checked={wakeLock}
+            aria-label="Keep screen awake"
+            data-testid="preferences-wake-lock"
+            onChange={(checked) => form.setValue("wakeLockEnabled", checked, write)}
+          />
+        </Row>
+      </Section>
 
       <AppearanceSection
         theme={theme}
@@ -238,28 +335,26 @@ function PreferencesForm({
       />
 
       {save.isError ? (
-        <p className="text-sm text-[var(--color-danger)]" data-testid="submit-error">
+        <p className="small err" role="alert" data-testid="submit-error">
           {save.error.message}
         </p>
       ) : null}
 
       {save.isSuccess ? (
-        <p
-          className="text-sm text-[var(--color-ink-muted)]"
-          data-testid="preferences-saved"
-        >
+        <p className="small dim" data-testid="preferences-saved">
           Saved. Applies the next time the workout screen loads.
         </p>
       ) : null}
 
-      <button
+      <Button
+        variant="primary"
         type="submit"
+        className="formsubmit"
         disabled={save.isPending}
         data-testid="save-preferences"
-        className="rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-accent-ink)] disabled:opacity-40"
       >
         {save.isPending ? "Saving…" : "Save"}
-      </button>
+      </Button>
     </form>
   );
 }

@@ -1,0 +1,217 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SecurityScreen } from "@/features/settings/security-screen";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
+
+/**
+ * The passkey rows used to rename through `window.prompt`; now a sheet does it,
+ * so the contract worth pinning is which requests each sheet button sends and
+ * that removal takes a second, deliberate tap.
+ */
+
+const router = { push: vi.fn(), refresh: vi.fn() };
+const ceremony = {
+  pending: false,
+  error: null as string | null,
+  register: vi.fn(async () => true),
+  authenticate: vi.fn(async () => true),
+};
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock("@/features/auth/use-passkey-ceremony", () => ({
+  usePasskeyCeremony: () => ceremony,
+}));
+
+vi.mock("@/features/offline/sync-engine-provider", () => ({
+  resetSyncEngine: vi.fn(),
+}));
+
+const PASSKEYS = {
+  passkeys: [
+    {
+      id: "pk1",
+      label: "Phone",
+      deviceType: "multiDevice",
+      backedUp: true,
+      createdAt: "2026-08-01T00:00:00.000Z",
+      lastUsedAt: "2026-09-01T00:00:00.000Z",
+    },
+    {
+      id: "pk2",
+      label: null,
+      deviceType: "singleDevice",
+      backedUp: false,
+      createdAt: "2026-08-15T00:00:00.000Z",
+      lastUsedAt: null,
+    },
+  ],
+};
+
+const INVITES = {
+  invites: [
+    {
+      id: "inv1",
+      label: null,
+      expiresAt: "2026-09-12T00:00:00.000Z",
+      usedAt: null,
+      createdAt: "2026-09-05T00:00:00.000Z",
+    },
+  ],
+};
+
+let sent: { method: string; url: string; body: unknown }[] = [];
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function renderScreen(isAdmin = true) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method !== "GET") {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        sent.push({ method, url, body });
+      }
+      if (url === "/api/settings/passkeys") return Promise.resolve(json(PASSKEYS));
+      if (url === "/api/settings/invites" && method === "GET") {
+        return Promise.resolve(json(INVITES));
+      }
+      if (url === "/api/settings/invites" && method === "POST") {
+        return Promise.resolve(
+          json({ inviteUrl: "https://gym.test/register?invite=t0k" }),
+        );
+      }
+      if (url === "/api/auth/logout") return Promise.resolve(json({ ok: true }));
+      return Promise.resolve(json({ ok: true }));
+    }),
+  );
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <SecurityScreen displayName="Sam" isAdmin={isAdmin} />
+      <Sheets />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  resetUi();
+  sent = [];
+  router.push.mockClear();
+  router.refresh.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("security screen", () => {
+  it("lists passkeys as rows and renames one through its sheet", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const rows = await screen.findAllByTestId("passkey-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]?.textContent).toContain("Passkey");
+    expect(rows[0]?.textContent).toContain("synced");
+
+    await user.click(rows[1]!);
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByTestId("passkey-label-input");
+    // Nothing typed yet: there is no name to save.
+    expect(within(dialog).getByTestId("rename-passkey")).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    await user.type(input, "  Laptop ");
+    await user.click(within(dialog).getByTestId("rename-passkey"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: "PATCH",
+      url: "/api/settings/passkeys/pk2",
+      body: { label: "Laptop" },
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("removes a passkey only after the confirm sheet", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click((await screen.findAllByTestId("passkey-row"))[0]!);
+    await user.click(await screen.findByTestId("remove-passkey"));
+    // The confirm is a second sheet on top; nothing has been sent yet.
+    expect(sent).toHaveLength(0);
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+
+    await user.click(screen.getByTestId("confirm-remove-passkey"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      method: "DELETE",
+      url: "/api/settings/passkeys/pk1",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a fresh invite once and hides the invite rows from non-admins", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click(await screen.findByTestId("create-invite-button"));
+    const fresh = await screen.findByTestId("fresh-invite");
+    expect(fresh.textContent).toContain("/register?invite=");
+    expect(sent[0]).toMatchObject({ method: "POST", url: "/api/settings/invites" });
+
+    cleanup();
+    renderScreen(false);
+    await screen.findAllByTestId("passkey-row");
+    expect(screen.queryByTestId("create-invite-button")).toBeNull();
+    expect(screen.queryByTestId("invite-row")).toBeNull();
+  });
+
+  it("signs out through the shared helper", async () => {
+    const user = userEvent.setup();
+    renderScreen(false);
+
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/login"));
+    expect(sent[0]).toMatchObject({ method: "POST", url: "/api/auth/logout" });
+    expect(router.refresh).toHaveBeenCalled();
+  });
+});

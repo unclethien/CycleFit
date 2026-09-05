@@ -50,9 +50,7 @@ test.describe("passkey authentication", () => {
       await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
 
       // Registration created exactly one passkey.
-      await expect(page.getByTestId("passkey-list").getByRole("listitem")).toHaveCount(
-        1,
-      );
+      await expect(page.getByTestId("passkey-row")).toHaveCount(1);
 
       // The first user is the administrator, so invites are available.
       await page.getByTestId("create-invite-button").click();
@@ -60,7 +58,15 @@ test.describe("passkey authentication", () => {
       await expect(fresh).toBeVisible();
       await expect(fresh).toContainText("/register?invite=");
 
+      // The licence sheet reads NOTICE.md from disk, so its row appearing here
+      // proves the file made it into the server the tests run against.
+      await page.goto("/settings");
+      await page.getByTestId("licence-row").click();
+      await expect(page.getByTestId("licence-text")).toContainText("openGym");
+      await page.getByTestId("close-licence").click();
+
       // --- sign out --------------------------------------------------------
+      await page.goto("/settings/security");
       await page.getByRole("button", { name: "Sign out" }).click();
       await expect(page).toHaveURL(/\/login/);
 
