@@ -12,16 +12,16 @@ export const metadata: Metadata = { title: "Library" };
 export const dynamic = "force-dynamic";
 
 /**
- * `/library` — a Server Component shell around a client table.
+ * `/library` — a Server Component shell around the client list.
  *
  * The shell exists for two reasons. It already has a database connection, so
- * the filter-bar options come back with the page instead of costing a second
+ * the facet options come back with the page instead of costing a second
  * endpoint and a second round-trip. And it parses the incoming query string
  * with the same schema the client will serialize back into — which is what
  * makes a filtered library URL actually restore its filters when someone opens
  * the link, rather than merely looking like it should.
  *
- * The table itself is a client component: §1 puts "exercise search / library
+ * The list itself is a client component: §1 puts "exercise search / library
  * filtering" under TanStack Query because the user acts on the data
  * client-side. Only the non-search detail page is a Server Component.
  */

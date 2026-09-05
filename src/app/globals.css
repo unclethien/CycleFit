@@ -2201,6 +2201,54 @@ body.resting .app-shell {
     margin-top: 14px;
   }
 
+  /* --- library (CycleFit) --- */
+  /* Keyword / Meaning sits between the header and whichever search it picks. */
+  .libmode {
+    margin-bottom: 10px;
+  }
+  .libchips {
+    margin: 10px 0 12px;
+  }
+  /* Chips that pick from a long taxonomy wrap instead of scrolling away. */
+  .chips.wrap {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  /* A facet's values scroll inside the sheet so Done stays in reach. */
+  .facet-list {
+    max-height: 52vh;
+    overflow-y: auto;
+    margin: 4px 0 2px;
+  }
+  .semantic-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .semantic-form .searchf {
+    flex: 1;
+  }
+  .semantic-form .btn {
+    width: auto;
+    padding: 12px 16px;
+  }
+  .btn.more {
+    margin-top: 12px;
+  }
+  .btn.formsubmit {
+    margin-top: 18px;
+  }
+  /* Detail page: tags under the header, the thumbnail slot beside the title. */
+  .detail-tags {
+    display: flex;
+    gap: 6px;
+    margin: -4px 0 14px;
+  }
+  .hdr.back .thumb {
+    margin-right: 2px;
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {
