@@ -2249,6 +2249,142 @@ body.resting .app-shell {
     margin-right: 2px;
   }
 
+  /* --- auth (CycleFit) --- */
+  /* Login and Register: one centred column, the mark and name above the
+     action, small print below it. */
+  .auth {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 78dvh;
+    text-align: center;
+  }
+  .auth-mark {
+    display: flex;
+    justify-content: center;
+    font-size: 54px;
+    color: var(--acc);
+  }
+  .auth h1 {
+    margin: 10px 0 4px;
+    font-size: 34px;
+    line-height: 1.06;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+  }
+  .auth .lead {
+    margin: 0 0 30px;
+  }
+  .auth .q {
+    text-align: left;
+    margin-bottom: 12px;
+  }
+  .auth .q .small {
+    display: block;
+    margin-top: 6px;
+  }
+  .auth .field.code {
+    letter-spacing: 0.14em;
+    font-weight: 600;
+    text-align: center;
+  }
+  .auth .btn {
+    margin-top: 6px;
+  }
+  .auth .field-err {
+    margin: 12px 0 0;
+  }
+  .auth .foot {
+    margin: 26px 0 0;
+    line-height: 1.5;
+  }
+  .auth .foot a {
+    color: var(--acc);
+  }
+
+  /* --- onboarding (CycleFit) --- */
+  /* A text field on a card or in a row sits one surface up so it reads as a field. */
+  .card .field,
+  .lrow .field {
+    background: var(--surface-2);
+  }
+  .card > .q:last-of-type {
+    margin-bottom: 0;
+  }
+  .card > .small.err {
+    display: block;
+    margin-top: 8px;
+  }
+  /* Preset buttons share a line and size to their labels. */
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 4px;
+  }
+  .presets .btn {
+    width: auto;
+    flex: 1 1 auto;
+  }
+  .card .chips.wrap {
+    margin-bottom: 4px;
+  }
+  .card > .btn.more {
+    margin-top: 14px;
+  }
+  /* A restriction is a field row, a pattern row and a remove row that read as one. */
+  .lrow.col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .sect-f .small.err {
+    display: block;
+  }
+  .hdr .sub a {
+    color: var(--acc);
+  }
+
+  /* --- settings (CycleFit) --- */
+  /* A control sitting in a row keeps its own width; the row, not the button,
+     fills the line. */
+  .lrow > .btn {
+    width: auto;
+    flex: none;
+  }
+  /* A stepper in a row is compact — the field is a few digits wide — so the
+     row title keeps most of the line at 390px. */
+  .lrow > .stp {
+    flex: none;
+  }
+  .lrow > .stp button {
+    width: 36px;
+    height: 40px;
+  }
+  .lrow > .stp .val {
+    flex: none;
+    width: 62px;
+  }
+  .invite-url {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    word-break: break-all;
+    user-select: all;
+  }
+  /* NOTICE.md as shipped: wrapped so no line runs off a phone. */
+  .licence-text {
+    margin: 0 0 12px;
+    max-height: 55vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--label-2);
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {

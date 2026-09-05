@@ -1,7 +1,12 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
 import type { Metadata } from "next";
 
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
 import { requirePageUser } from "@/server/auth/middleware";
+
+import pkg from "../../../../package.json";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
@@ -12,9 +17,31 @@ export const dynamic = "force-dynamic";
  * Like `/settings/security`, this is online and DB-authoritative with no
  * offline requirement, so the guard runs on the server; the screen fetches its
  * own values because a save must be able to refresh them in place.
+ *
+ * The licence notice is read from disk here rather than bundled: NOTICE.md is
+ * the file the AGPL derivation points at, and shipping one copy keeps the
+ * sheet and the repository from drifting apart. `next.config.ts` traces the
+ * file into the standalone output for this route.
  */
 export default async function SettingsPage() {
-  await requirePageUser();
+  const user = await requirePageUser();
+  const notice = await readFile(path.join(process.cwd(), "NOTICE.md"), "utf8").catch(
+    (error: unknown) => {
+      // Not fatal — the row still names the licence — but a deployment that
+      // lost the file should say so in its logs rather than quietly drop the sheet.
+      console.warn(
+        "NOTICE.md could not be read; the licence sheet is unavailable.",
+        error,
+      );
+      return null;
+    },
+  );
 
-  return <PreferencesScreen />;
+  return (
+    <PreferencesScreen
+      displayName={user.displayName}
+      version={pkg.version}
+      notice={notice}
+    />
+  );
 }

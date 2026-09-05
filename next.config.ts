@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
    * fails the subpath import with ERR_UNSUPPORTED_DIR_IMPORT.
    */
   outputFileTracingIncludes: {
+    // The settings screen reads the licence notice from disk at request time.
+    "/settings": ["./NOTICE.md"],
     "/api/health": [
       "./drizzle/**/*",
       "./node_modules/drizzle-orm/**/*",

@@ -16,7 +16,10 @@ export type StepperProps = {
   step?: number;
   decimal?: boolean;
   className?: string;
+  /** A visible caption above the control. */
   label?: string;
+  /** Names the field for assistive tech when a row title already shows the caption. */
+  ariaLabel?: string;
   unit?: string;
   testId?: string;
   /** Clearing the field yields `null` instead of snapping to 0 — for optional targets. */
@@ -30,6 +33,7 @@ export function Stepper({
   decimal = true,
   className = "",
   label,
+  ariaLabel,
   unit,
   testId,
   nullable = false,
@@ -47,7 +51,7 @@ export function Stepper({
           decimal={decimal}
           nullable={nullable}
           onChange={onChange}
-          aria-label={label}
+          aria-label={ariaLabel ?? label}
           data-testid={testId ? `${testId}-value` : undefined}
         />
         {unit && <i>{unit}</i>}
