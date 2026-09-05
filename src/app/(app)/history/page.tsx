@@ -1,23 +1,13 @@
-import type { Metadata } from "next";
-
-import { HistoryList } from "@/features/history/history-list";
-import { requirePageUser } from "@/server/auth/middleware";
-import { listRecentSessions } from "@/server/repositories/session-history";
-
-export const metadata: Metadata = { title: "History" };
+import { redirect } from "next/navigation";
 
 /**
- * `force-dynamic`, unlike `/today` and `/workout`.
+ * `/history` — kept as a permanent redirect into the Stats screen.
  *
- * Those two are precached client shells because an offline cold start has to
- * open them (PWA.md §2). History is explicitly outside the offline scope
- * (PRODUCT_SPEC §14), so it is served from the database on request — and what
- * the offline case costs is the one line `UnsyncedSessions` renders.
+ * History moved under `/stats` when Stats became the analytics hub; the route
+ * stays because links to it are already out in the world — the finish flow's
+ * own back link, browser bookmarks, and every session detail page, which still
+ * lives at `/history/[sessionId]` and is not affected by this.
  */
-export const dynamic = "force-dynamic";
-
-export default async function HistoryPage() {
-  const user = await requirePageUser();
-
-  return <HistoryList sessions={await listRecentSessions(user.id)} userId={user.id} />;
+export default function HistoryPage(): never {
+  redirect("/stats?tab=history");
 }

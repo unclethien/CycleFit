@@ -1,5 +1,20 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/sheets.jsx `WorkoutDetail` — the title over a dot-joined meta
+ * line, and one block per exercise with the name above what was performed),
+ * licensed AGPL-3.0-or-later; see NOTICE.md.
+ *
+ * Adapted: a server-rendered route rather than a sheet, with no delete button
+ * because CycleFit never rewrites a finished workout; and each exercise gets an
+ * inset group listing every set rather than one joined line, because the sets
+ * that were NOT performed have to be visible and openGym's format has nowhere
+ * to put them.
+ */
 import Link from "next/link";
 
+import { Row, Section } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import {
   formatSessionDate,
@@ -12,10 +27,6 @@ import type { SessionDetail } from "@/server/repositories/session-history";
 
 /**
  * `/history/[sessionId]` — one workout as it was performed (§27 journey 14).
- *
- * Cards on a phone, which is what PRODUCT_SPEC §13 asks for; the desktop admin
- * table it also mentions is a D6 concern, and a table squeezed onto a phone
- * would serve neither.
  *
  * Read-only, and that is a product rule rather than a missing feature. §17 says
  * history is never silently modified, and there is no operation for editing a
@@ -39,132 +50,138 @@ export function SessionDetailScreen({
   const unit = entryUnitFor(unitSystem);
   const duration = formatSessionDuration(session.startedAt, session.completedAt);
 
+  const meta = [
+    formatSessionDate(session.startedAt, session.timezone),
+    formatSessionTime(session.startedAt, session.timezone),
+    statusLabel(session.status),
+    ...(duration === null ? [] : [duration]),
+  ].join(" · ");
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-10">
-      <header className="flex flex-col gap-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <h1 className="text-2xl font-semibold">
-            {session.dayName ?? "Unplanned workout"}
-          </h1>
-          <Link
-            href="/history"
-            className="shrink-0 text-sm text-[var(--color-ink-muted)] underline"
-            data-testid="detail-history-link"
-          >
-            History
-          </Link>
-        </div>
-
-        <p className="text-sm text-[var(--color-ink-muted)]" data-testid="detail-meta">
-          {formatSessionDate(session.startedAt, session.timezone)}
-          {" · "}
-          {formatSessionTime(session.startedAt, session.timezone)}
-          {" · "}
-          {statusLabel(session.status)}
-          {duration === null ? "" : ` · ${duration}`}
-        </p>
-
+    <main className="page">
+      <div className="hdr back">
         {/*
-          Both scales, when they were answered. `finish_session` may have
-          overwritten what `start_session` recorded, or left it — either way the
-          column holds one answer and this reports it without claiming when it
-          was given, because the row does not say.
+          Back to the History segment rather than to `/history`, which is now a
+          redirect: a back button that bounces through a redirect is a back
+          button that can be seen doing it.
         */}
-        {session.energy === null && session.soreness === null ? null : (
-          <p
-            className="text-sm text-[var(--color-ink-muted)]"
-            data-testid="detail-scales"
-          >
-            {session.energy === null ? "" : `Energy ${String(session.energy)}/5`}
-            {session.energy !== null && session.soreness !== null ? " · " : ""}
-            {session.soreness === null ? "" : `Soreness ${String(session.soreness)}/5`}
-          </p>
-        )}
+        <Link
+          href="/stats?tab=history"
+          className="iconbtn"
+          aria-label="Back to history"
+          data-testid="detail-history-link"
+        >
+          <Icon name="chevronLeft" />
+        </Link>
+        <div className="grow">
+          <h1>{session.dayName ?? "Unplanned workout"}</h1>
+          <div className="sub" data-testid="detail-meta">
+            {meta}
+          </div>
+        </div>
+      </div>
 
-        {session.notes === null ? null : (
-          <p className="text-sm" data-testid="detail-notes">
-            {session.notes}
-          </p>
-        )}
-      </header>
+      {/*
+        Both scales, when they were answered. `finish_session` may have
+        overwritten what `start_session` recorded, or left it — either way the
+        column holds one answer and this reports it without claiming when it was
+        given, because the row does not say.
+      */}
+      {session.energy === null && session.soreness === null ? null : (
+        <div className="detail-tags" data-testid="detail-scales">
+          {session.energy === null ? null : (
+            <span className="tag">Energy {session.energy}/5</span>
+          )}
+          {session.soreness === null ? null : (
+            <span className="tag">Soreness {session.soreness}/5</span>
+          )}
+        </div>
+      )}
+
+      {session.notes === null ? null : (
+        <p className="sect-note" data-testid="detail-notes">
+          {session.notes}
+        </p>
+      )}
 
       {session.exercises.length === 0 ? (
-        <p className="text-[var(--color-ink-muted)]" data-testid="detail-empty">
+        <div className="empty" data-testid="detail-empty">
+          <div className="ico">
+            <Icon name="dumbbell" />
+          </div>
           Nothing was logged in this workout.
-        </p>
+        </div>
       ) : (
-        <ol className="flex flex-col gap-3" data-testid="detail-exercise-list">
+        <div data-testid="detail-exercise-list">
           {session.exercises.map((exercise) => (
-            <li
+            <Section
               key={exercise.id}
-              className="flex flex-col gap-2 rounded-xl border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-4"
-              data-testid={`detail-exercise-${exercise.id}`}
+              testId={`detail-exercise-${exercise.id}`}
+              {...(exercise.notes === null ? {} : { footer: exercise.notes })}
             >
-              <div className="flex flex-col gap-1">
-                <span
-                  className="font-medium"
-                  data-testid={`detail-name-${exercise.id}`}
-                >
-                  {exercise.name}
-                </span>
-
-                {/*
-                  Said on the card, because a substituted row keeps the plan slot
-                  it replaced — so without this the workout reads as though the
-                  plan had asked for whatever was actually performed.
-                */}
-                {exercise.substituted ? (
-                  <span
-                    className="text-sm text-[var(--color-ink-muted)]"
-                    data-testid={`detail-substituted-${exercise.id}`}
-                  >
-                    Substituted
-                    {exercise.substitutionReason
-                      ? ` — ${exercise.substitutionReason}`
-                      : ""}
+              <Row
+                icon="dumbbell"
+                title={
+                  <span data-testid={`detail-name-${exercise.id}`}>
+                    {exercise.name}
                   </span>
-                ) : null}
-
+                }
+                /*
+                  Said on the row, because a substituted exercise keeps the plan
+                  slot it replaced — so without this the workout reads as though
+                  the plan had asked for whatever was actually performed.
+                */
+                {...(exercise.substituted
+                  ? {
+                      subtitle: (
+                        <span data-testid={`detail-substituted-${exercise.id}`}>
+                          Substituted
+                          {exercise.substitutionReason
+                            ? ` — ${exercise.substitutionReason}`
+                            : ""}
+                        </span>
+                      ),
+                    }
+                  : {})}
+              >
                 {exercise.painFlag ? (
                   <span
-                    className="text-sm text-[var(--color-danger)]"
+                    className="tag warn"
                     data-testid={`detail-pain-${exercise.id}`}
+                    aria-label="Pain flagged"
                   >
-                    Pain flagged
+                    <Icon name="info" aria-hidden="true" />
+                    Pain
                   </span>
                 ) : null}
+              </Row>
 
-                {exercise.notes === null ? null : (
-                  <span className="text-sm text-[var(--color-ink-muted)]">
-                    {exercise.notes}
-                  </span>
-                )}
-              </div>
-
-              <ol className="flex flex-col gap-1">
-                {/*
-                  A unilateral pair shares one set number, so both rows carry the
-                  same label — the side that tells them apart is in the summary,
-                  which is where `summarizeSet` puts it.
-                */}
-                {exercise.sets.map((set) => (
-                  <li
-                    key={set.id}
-                    className="flex justify-between gap-3 text-sm"
-                    data-testid={`detail-set-${set.id}`}
-                  >
-                    <span className="text-[var(--color-ink-muted)]">
+              {/*
+                A unilateral pair shares one set number, so both rows carry the
+                same label — the side that tells them apart is in the summary,
+                which is where `summarizeSet` puts it.
+              */}
+              {exercise.sets.map((set) => (
+                <Row
+                  key={set.id}
+                  testId={`detail-set-${set.id}`}
+                  title={
+                    <span className="muted">
                       {set.isWarmup ? "Warm-up" : `Set ${String(set.setNumber)}`}
                     </span>
-                    <span className={set.completed ? "" : "italic opacity-60"}>
-                      {set.completed ? summarizeSet(set, unit) : "not logged"}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </li>
+                  }
+                  value={
+                    set.completed ? (
+                      summarizeSet(set, unit)
+                    ) : (
+                      <span className="dim">not logged</span>
+                    )
+                  }
+                />
+              ))}
+            </Section>
           ))}
-        </ol>
+        </div>
       )}
     </main>
   );

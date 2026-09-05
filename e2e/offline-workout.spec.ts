@@ -272,13 +272,13 @@ test.describe("logging a workout offline and reading it back", () => {
       await expect(reopened.getByTestId("today-workout-active")).toHaveCount(0);
 
       /*
-       * NOT asserted here: `/history` opened while offline.
+       * NOT asserted here: the history screen opened while offline.
        *
        * History is explicitly outside the offline scope (§14), so the journey
        * has no requirement to open it without a network — and an earlier draft
        * of this test asserted that the service worker's navigation fallback
        * answered instead. It does not: `/workout` is served from the precache
-       * offline, but `/history` is the first route that is NOT precached, and
+       * offline, but `/stats` is the first route that is NOT precached, and
        * navigating to it offline fails outright rather than rendering
        * `/~offline`. That contradicts what PWA.md §2 says the fallback is for
        * ("served for document requests the service worker cannot fulfil"), and
@@ -304,7 +304,7 @@ test.describe("logging a workout offline and reading it back", () => {
       await expect(reopened.getByTestId("failed-operations")).toHaveCount(0);
 
       // --- journey 14: the workout reads back from the server -----------
-      await reopened.goto("/history");
+      await reopened.goto("/stats?tab=history");
 
       /*
        * Delivery is what this waits on, and the island is the honest signal for
