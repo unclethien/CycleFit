@@ -152,6 +152,20 @@ describe("gym types", () => {
     // Order is not part of the answer: the form stores ticks in press order.
     expect(matchesGymType(commercial, CATALOG, [...kit].reverse())).toBe(true);
   });
+
+  it("never claim a gym whose kit this catalog cannot supply", () => {
+    // A catalog holding none of a gym type's slugs filters that kit to nothing,
+    // and set equality alone would call nothing equal to an empty selection —
+    // lighting a button on a blank form for a gym nobody can select.
+    const bare: EquipmentCatalogItem[] = [
+      { slug: "mystery-widget", name: "Mystery Widget", category: null },
+    ];
+
+    for (const type of GYM_TYPES) {
+      expect(gymTypeSelection(type, bare)).toEqual([]);
+      expect(matchesGymType(type, bare, [])).toBe(false);
+    }
+  });
 });
 
 describe("select all and the counts", () => {

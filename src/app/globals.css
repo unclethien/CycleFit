@@ -862,7 +862,7 @@ body.resting .app-shell {
   .chips {
     display: flex;
     /* openGym uses 7px. One pixel wider puts the row on the 4pt scale the rest
-       of this file is built from, and reads looser at a 32px chip height. */
+       of this file is built from. */
     gap: 8px;
     overflow-x: auto;
     padding-bottom: 2px;
@@ -873,7 +873,6 @@ body.resting .app-shell {
     display: none;
   }
   .chip {
-    position: relative;
     flex: none;
     padding: 6px 13px;
     border-radius: 99px;
@@ -886,14 +885,6 @@ body.resting .app-shell {
     transition:
       background var(--fast),
       color var(--fast);
-  }
-  /* A chip is 32px tall by design and a finger is not. The tap area grows
-     vertically only: sideways it would overlap the neighbour and the wrong
-     chip would answer. */
-  .chip::before {
-    content: "";
-    position: absolute;
-    inset: -6px 0;
   }
   .chip:active {
     background: var(--surface-2);
@@ -2449,27 +2440,13 @@ body.resting .app-shell {
     display: flex;
     gap: 6px;
   }
-  /* `xs` is a 30px control and these two are the card's bulk actions, so they
-     get the same vertical-only tap area the chips get — sideways would eat the
-     6px gutter between them and the wrong action would fire. */
-  .eqbar .acts .btn {
-    position: relative;
-  }
-  .eqbar .acts .btn::before {
-    content: "";
-    position: absolute;
-    inset: -8px 0;
-  }
   /* Equipment chips wrap by construction. `.chips` is a horizontal scroller
      with a `.wrap` modifier bolted on, and a picker whose chips scroll out of
      sight is a picker that hides the answer. */
   .eqchips {
     display: flex;
     flex-wrap: wrap;
-    /* Rows are further apart than columns on purpose. A chip is 33px and its
-       tap area reaches 6px past each edge, so an 8px row gap would let two
-       rows claim the same 4px band; 12px keeps every chip's area its own. */
-    gap: 12px 8px;
+    gap: 8px;
     margin: 8px 0 16px;
   }
   /* A chip elsewhere sits on the page background, so its `--surface` fill is
