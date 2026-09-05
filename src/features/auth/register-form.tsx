@@ -1,12 +1,24 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Login.jsx, the RegisterSheet: name field, invite code
+ * field shown only when the instance is invite-only, and the passkey button),
+ * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: a route instead of a
+ * sheet so the invite link can land on it, and the first user of an instance
+ * registers freely as its administrator.
+ */
 "use client";
 
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 
+import { Button, TextField } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
+
 import { usePasskeyCeremony } from "./use-passkey-ceremony";
 
 /**
@@ -49,70 +61,72 @@ export function RegisterForm() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 px-6">
-      <div>
-        <h1 className="text-2xl font-semibold">
-          {mode.data?.bootstrap ? "Set up CycleFit" : "Create your account"}
-        </h1>
-        <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-          {mode.data?.bootstrap
-            ? "You're the first user, so this account administers the instance."
-            : "Registration is invite-only on this instance."}
-        </p>
+    <main className="page auth">
+      <div className="auth-mark" aria-hidden="true">
+        <Icon name="dumbbell" />
       </div>
+      <h1>{mode.data?.bootstrap ? "Set up CycleFit" : "Create your account"}</h1>
+      <p className="muted lead">
+        {mode.data?.bootstrap
+          ? "You're the first user, so this account administers the instance."
+          : "Pick a name, then confirm with your device's unlock. The passkey stays on the device — no password needed."}
+      </p>
 
-      <label className="flex flex-col gap-2">
-        <span className="text-sm">Your name</span>
-        <input
+      <div className="q">
+        <label className="lbl" htmlFor="display-name">
+          Your name
+        </label>
+        <TextField
+          id="display-name"
           type="text"
           value={displayName}
           onChange={(event) => setDisplayName(event.target.value)}
           autoComplete="name"
           maxLength={80}
           data-testid="display-name-input"
-          className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3"
         />
-      </label>
+      </div>
 
       {needsInvite ? (
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">Invite code</span>
-          <input
+        <div className="q">
+          <label className="lbl" htmlFor="invite-code">
+            Invite code
+          </label>
+          <TextField
+            id="invite-code"
             type="text"
+            className="code"
             value={inviteToken}
             onChange={(event) => setInviteToken(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
             data-testid="invite-input"
-            className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3 font-mono text-sm"
           />
-        </label>
+          <span className="dim small">
+            Registration is invite-only on this instance — enter the code you were
+            given.
+          </span>
+        </div>
       ) : null}
 
-      <button
-        type="button"
-        onClick={handleRegister}
+      <Button
+        variant="primary"
+        icon="sparkles"
+        onClick={() => void handleRegister()}
         disabled={!canSubmit}
         data-testid="register-button"
-        className="rounded-lg bg-[var(--color-accent)] px-5 py-3 font-medium text-[var(--color-accent-ink)] disabled:opacity-60"
       >
         {ceremony.pending ? "Waiting for passkey…" : "Create passkey"}
-      </button>
+      </Button>
 
       {ceremony.error ? (
-        <p
-          role="alert"
-          data-testid="auth-error"
-          className="text-sm text-[var(--color-danger)]"
-        >
+        <p role="alert" data-testid="auth-error" className="small err field-err">
           {ceremony.error}
         </p>
       ) : null}
 
-      <p className="text-sm text-[var(--color-ink-muted)]">
-        Already set up?{" "}
-        <Link href="/login" className="underline">
-          Sign in
-        </Link>
-        .
+      <p className="dim small foot">
+        Already set up? <Link href="/login">Sign in</Link>.
       </p>
     </main>
   );

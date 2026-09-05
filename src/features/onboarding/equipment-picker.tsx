@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ChipField, FieldError } from "@/features/forms/fields";
+import { Button, FieldError } from "@/components/controls";
 import {
   bucketLabel,
   bucketsOf,
@@ -25,9 +25,9 @@ import {
  * is reachable rather than silently unpickable.
  *
  * Presentation only — value in, callback out, no form library — so the settings
- * screen can drive the same component from its own form state. The chips are
- * the existing `ChipField` with the same `testId`, so every
- * `pick-equipment-<slug>` id that onboarding's tests reach is unchanged.
+ * screen can drive the same component from its own form state. Every chip
+ * keeps its `pick-equipment-<slug>` id, so the ids onboarding's tests reach are
+ * unchanged.
  */
 export function EquipmentPicker({
   catalog,
@@ -75,51 +75,65 @@ export function EquipmentPicker({
   }
 
   return (
-    <fieldset className="flex flex-col gap-3">
-      <legend className="text-sm">What equipment can you reach?</legend>
-      <p className="text-sm text-[var(--color-ink-muted)]">
-        Start from a preset, then untick what you do not have.
-      </p>
+    <section className="sect" data-testid="equipment-picker">
+      <h2 className="sect-t">What equipment can you reach?</h2>
+      <div className="card">
+        <p className="small dim">
+          Start from a preset, then untick what you do not have.
+        </p>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Equipment presets">
-        {EQUIPMENT_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => applyPreset(preset)}
-            data-testid={`equipment-preset-${preset.id}`}
-            className="rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
+        <div className="presets" role="group" aria-label="Equipment presets">
+          {EQUIPMENT_PRESETS.map((preset) => (
+            <Button
+              key={preset.id}
+              variant="tinted"
+              size="sm"
+              onClick={() => applyPreset(preset)}
+              data-testid={`equipment-preset-${preset.id}`}
+            >
+              {preset.action}
+            </Button>
+          ))}
+        </div>
+
+        {[...groups]
+          .filter(([bucket]) => visible.has(bucket))
+          .map(([bucket, items]) => (
+            <div key={bucket ?? "other"}>
+              <h4 className="sec">{bucketLabel(bucket)}</h4>
+              <div className="chips wrap">
+                {items.map((item) => {
+                  const on = selected.includes(item.slug);
+                  return (
+                    <button
+                      key={item.slug}
+                      type="button"
+                      className={on ? "chip on" : "chip"}
+                      aria-pressed={on}
+                      onClick={() => toggle(item.slug)}
+                      data-testid={`pick-equipment-${item.slug}`}
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
+        {hasHiddenBuckets ? (
+          <Button
+            size="sm"
+            className="more"
+            onClick={revealEverything}
+            data-testid="equipment-add-more"
           >
-            {preset.action}
-          </button>
-        ))}
+            Add more equipment
+          </Button>
+        ) : null}
+
+        <FieldError message={error} testId="equipment-error" />
       </div>
-
-      {[...groups]
-        .filter(([bucket]) => visible.has(bucket))
-        .map(([bucket, items]) => (
-          <ChipField
-            key={bucket ?? "other"}
-            label={bucketLabel(bucket)}
-            testId="equipment"
-            options={items.map((item) => ({ value: item.slug, label: item.name }))}
-            selected={[...selected]}
-            onToggle={toggle}
-          />
-        ))}
-
-      {hasHiddenBuckets ? (
-        <button
-          type="button"
-          onClick={revealEverything}
-          data-testid="equipment-add-more"
-          className="self-start rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
-        >
-          Add more equipment
-        </button>
-      ) : null}
-
-      <FieldError message={error} testId="equipment-error" />
-    </fieldset>
+    </section>
   );
 }

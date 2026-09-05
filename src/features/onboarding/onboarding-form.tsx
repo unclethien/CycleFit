@@ -1,18 +1,39 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/views/Settings.jsx, the section-and-row layout with inline
+ * segmented controls and steppers, and frontend/src/components/ui.jsx
+ * `SelectRow` for the checked option list), licensed AGPL-3.0-or-later; see
+ * NOTICE.md. Adapted: the rows are bound to a React Hook Form validated by the
+ * onboarding schema and saved with one explicit PUT; the questions, the day
+ * chips, the equipment presets and the restrictions are CycleFit's own.
+ */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useController, useFieldArray, useForm, useWatch } from "react-hook-form";
+import { useFieldArray, useForm, useWatch } from "react-hook-form";
 
-import { ChipField, ChoiceField, FieldError } from "@/features/forms/fields";
+import {
+  Button,
+  FieldError,
+  Row,
+  Section,
+  Segmented,
+  SelectRow,
+  Stepper,
+  TextField,
+} from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import {
   EFFORT_SCALE_LABELS,
   NOVELTY_PREFERENCE_LABELS,
   TRAINING_EXPERIENCE_LABELS,
   UNIT_SYSTEM_LABELS,
+  type ChoiceLabel,
 } from "@/lib/onboarding/labels";
 import {
   EFFORT_SCALES,
@@ -57,8 +78,20 @@ const DAY_LABELS = [
   "Saturday",
 ] as const;
 
-const INPUT_CLASS =
-  "rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3";
+const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
+  value: unit,
+  label: unit === "metric" ? "kg" : "lb",
+}));
+
+const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
+  value: scale,
+  label: scale.toUpperCase(),
+}));
+
+/** The session stepper moves in five-minute steps; the field still takes any minute. */
+const MINUTES_STEP = 5;
+
+const NO_PATTERN = "";
 
 export type OnboardingCatalogs = {
   equipment: EquipmentOption[];
@@ -102,15 +135,14 @@ export function OnboardingForm({
    * knowledge, which the React Compiler cannot memoize safely, re-rendering the
    * whole form on every keystroke in the goal field.
    */
+  const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
+  const effortScale = useWatch({ control: form.control, name: "effortScale" });
+  const experience = useWatch({ control: form.control, name: "trainingExperience" });
+  const novelty = useWatch({ control: form.control, name: "noveltyPreference" });
   const availableDays = useWatch({ control: form.control, name: "availableDays" });
+  const maxMinutes = useWatch({ control: form.control, name: "maxWorkoutMinutes" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
-  // Controllers rather than `register`: the choice cards are buttons, not a
-  // select, so there is no native input for RHF to listen to.
-  const experience = useController({
-    control: form.control,
-    name: "trainingExperience",
-  });
-  const novelty = useController({ control: form.control, name: "noveltyPreference" });
+  const restrictionValues = useWatch({ control: form.control, name: "restrictions" });
 
   const restrictions = useFieldArray({ control: form.control, name: "restrictions" });
 
@@ -140,6 +172,12 @@ export function OnboardingForm({
     },
   });
 
+  // Controls write through `setValue`: none of them is a native input that
+  // `register` could own. Validating only after the first submit keeps the
+  // errors quiet while the form is still being filled in.
+  const write = { shouldValidate: form.formState.isSubmitted };
+  const errors = form.formState.errors;
+
   /**
    * Day chips write through `setValue` rather than being registered checkboxes:
    * a checkbox group under `register` reports `false` rather than `[]` when
@@ -151,29 +189,32 @@ export function OnboardingForm({
     const next = current.includes(day)
       ? current.filter((entry) => entry !== day)
       : [...current, day];
-
-    form.setValue("availableDays", next, {
-      shouldValidate: form.formState.isSubmitted,
-    });
+    form.setValue("availableDays", next, write);
   }
 
+  const patternOptions = [
+    { value: NO_PATTERN, label: "No specific pattern" },
+    ...catalogs.movementPatterns.map((pattern) => ({
+      value: pattern.slug,
+      label: pattern.name,
+    })),
+  ];
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-6 px-6 py-8">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold">
-          {state.onboardedAt === null ? "Set up CycleFit" : "Your training setup"}
-        </h1>
-        <p className="text-sm text-[var(--color-ink-muted)]">
-          Enough to plan a cycle around you. You can change any of it later in{" "}
-          <Link href="/settings" className="underline">
-            Settings
-          </Link>
-          .
-        </p>
-      </header>
+    <main className="page">
+      <div className="hdr">
+        <div>
+          <h1>
+            {state.onboardedAt === null ? "Set up CycleFit" : "Your training setup"}
+          </h1>
+          <div className="sub">
+            Enough to plan a cycle around you. You can change any of it later in{" "}
+            <Link href="/settings">Settings</Link>.
+          </div>
+        </div>
+      </div>
 
       <form
-        className="flex flex-col gap-6"
         noValidate
         data-testid="onboarding-form"
         onSubmit={(event) => {
@@ -185,204 +226,284 @@ export function OnboardingForm({
           )(event);
         }}
       >
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">What are you training for?</span>
-          <input
-            type="text"
-            maxLength={MAX_GOAL_LENGTH}
-            data-testid="goal-input"
-            aria-invalid={form.formState.errors.primaryGoal ? "true" : "false"}
-            className={INPUT_CLASS}
-            {...form.register("primaryGoal")}
-          />
-          <FieldError
-            message={form.formState.errors.primaryGoal?.message}
-            testId="goal-error"
-          />
-        </label>
+        <div className="card">
+          <div className="q">
+            <label className="lbl" htmlFor="primary-goal">
+              What are you training for?
+            </label>
+            <TextField
+              id="primary-goal"
+              type="text"
+              maxLength={MAX_GOAL_LENGTH}
+              placeholder="e.g. Squat 405, or just feel stronger"
+              data-testid="goal-input"
+              aria-invalid={errors.primaryGoal ? "true" : "false"}
+              {...form.register("primaryGoal")}
+            />
+          </div>
+          <FieldError message={errors.primaryGoal?.message} testId="goal-error" />
+        </div>
 
-        <ChoiceField
-          label="How long have you been training?"
+        <ChoiceSection
+          title="How long have you been training?"
           testId="experience-select"
           options={TRAINING_EXPERIENCES.map((level) => ({
             value: level,
             ...TRAINING_EXPERIENCE_LABELS[level],
           }))}
-          value={experience.field.value}
-          onChange={experience.field.onChange}
-          error={form.formState.errors.trainingExperience?.message}
+          value={experience}
+          onChange={(value) => form.setValue("trainingExperience", value, write)}
+          error={errors.trainingExperience?.message}
         />
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">Units</span>
-          <select
-            data-testid="unit-system-select"
-            className={INPUT_CLASS}
-            {...form.register("unitSystem")}
+        <Section
+          title="How you log"
+          footer={
+            <>
+              <FieldError
+                message={errors.unitSystem?.message}
+                testId="unit-system-error"
+              />
+              <FieldError
+                message={errors.effortScale?.message}
+                testId="effort-scale-error"
+              />
+              Switching later changes the labels, not the numbers you have logged.
+            </>
+          }
+        >
+          <Row
+            icon="scale"
+            iconTint="var(--teal)"
+            title="Units"
+            subtitle={UNIT_SYSTEM_LABELS[unitSystem]}
           >
-            {UNIT_SYSTEMS.map((unit) => (
-              <option key={unit} value={unit}>
-                {UNIT_SYSTEM_LABELS[unit]}
-              </option>
-            ))}
-          </select>
-          <FieldError
-            message={form.formState.errors.unitSystem?.message}
-            testId="unit-system-error"
-          />
-        </label>
-
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">How do you rate effort?</span>
-          <select
-            data-testid="effort-scale-select"
-            className={INPUT_CLASS}
-            {...form.register("effortScale")}
+            <Segmented
+              className="seg-inline"
+              aria-label="Units"
+              testId="unit-system"
+              options={UNIT_OPTIONS}
+              value={unitSystem}
+              onChange={(value) => form.setValue("unitSystem", value, write)}
+            />
+          </Row>
+          <Row
+            icon="flame"
+            iconTint="var(--purple)"
+            title="Effort per set"
+            subtitle={EFFORT_SCALE_LABELS[effortScale]}
           >
-            {EFFORT_SCALES.map((scale) => (
-              <option key={scale} value={scale}>
-                {EFFORT_SCALE_LABELS[scale]}
-              </option>
-            ))}
-          </select>
-          <FieldError
-            message={form.formState.errors.effortScale?.message}
-            testId="effort-scale-error"
-          />
-        </label>
+            <Segmented
+              className="seg-inline"
+              aria-label="Effort per set"
+              testId="effort-scale"
+              options={EFFORT_OPTIONS}
+              value={effortScale}
+              onChange={(value) => form.setValue("effortScale", value, write)}
+            />
+          </Row>
+        </Section>
 
-        <ChipField
-          label="Which days can you train?"
-          testId="day"
-          options={DAY_LABELS.map((label, day) => ({
-            value: String(day),
-            label: label.slice(0, 3),
-          }))}
-          selected={availableDays.map(String)}
-          onToggle={(value) => toggleDay(Number(value))}
-          error={form.formState.errors.availableDays?.message}
-        />
+        <section className="sect" role="group" aria-label="Which days can you train?">
+          <h2 className="sect-t">Which days can you train?</h2>
+          <div className="chips wrap">
+            {DAY_LABELS.map((label, day) => {
+              const on = availableDays.includes(day);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={on ? "chip on" : "chip"}
+                  aria-pressed={on}
+                  aria-label={label}
+                  onClick={() => toggleDay(day)}
+                  data-testid={`pick-day-${String(day)}`}
+                >
+                  {label.slice(0, 3)}
+                </button>
+              );
+            })}
+          </div>
+          <p className="sect-f">
+            <FieldError message={errors.availableDays?.message} testId="day-error" />
+            {errors.availableDays
+              ? null
+              : "At least two; the plan spreads the work over them."}
+          </p>
+        </section>
 
-        <label className="flex flex-col gap-2">
-          <span className="text-sm">How long is a session, in minutes?</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            min={MIN_WORKOUT_MINUTES}
-            max={MAX_WORKOUT_MINUTES}
-            data-testid="max-minutes-input"
-            aria-invalid={form.formState.errors.maxWorkoutMinutes ? "true" : "false"}
-            className={INPUT_CLASS}
-            {...form.register("maxWorkoutMinutes", { valueAsNumber: true })}
-          />
-          <FieldError
-            message={form.formState.errors.maxWorkoutMinutes?.message}
-            testId="max-minutes-error"
-          />
-        </label>
+        <Section
+          title="How long is a session?"
+          footer={
+            errors.maxWorkoutMinutes ? (
+              <FieldError
+                message={errors.maxWorkoutMinutes.message}
+                testId="max-minutes-error"
+              />
+            ) : (
+              `Between ${String(MIN_WORKOUT_MINUTES)} and ${String(MAX_WORKOUT_MINUTES)} minutes, warm-up included.`
+            )
+          }
+        >
+          <Row icon="timer" iconTint="var(--orange)" title="Session length">
+            <Stepper
+              ariaLabel="Session length, in minutes"
+              unit="min"
+              step={MINUTES_STEP}
+              decimal={false}
+              testId="max-minutes-input"
+              value={maxMinutes}
+              onChange={(value) =>
+                form.setValue("maxWorkoutMinutes", value ?? 0, write)
+              }
+            />
+          </Row>
+        </Section>
 
         <EquipmentPicker
           catalog={catalogs.equipment}
           selected={equipmentSlugs}
-          onChange={(slugs) =>
-            form.setValue("equipmentSlugs", slugs, {
-              shouldValidate: form.formState.isSubmitted,
-            })
-          }
-          error={form.formState.errors.equipmentSlugs?.message}
+          onChange={(slugs) => form.setValue("equipmentSlugs", slugs, write)}
+          error={errors.equipmentSlugs?.message}
         />
 
-        <ChoiceField
-          label="How much variety do you want?"
+        <ChoiceSection
+          title="How much variety do you want?"
           testId="novelty-select"
           options={NOVELTY_PREFERENCES.map((preference) => ({
             value: preference,
             ...NOVELTY_PREFERENCE_LABELS[preference],
           }))}
-          value={novelty.field.value}
-          onChange={novelty.field.onChange}
-          error={form.formState.errors.noveltyPreference?.message}
+          value={novelty}
+          onChange={(value) => form.setValue("noveltyPreference", value, write)}
+          error={errors.noveltyPreference?.message}
         />
 
-        <fieldset className="flex flex-col gap-3">
-          <legend className="text-sm">Anything you need to avoid?</legend>
-          <p className="text-sm text-[var(--color-ink-muted)]">
-            Movements to keep out of your plans. Leave it empty if there are none.
-          </p>
-
+        <Section
+          title="Anything you need to avoid?"
+          footer="Movements to keep out of your plans. Leave it empty if there are none."
+        >
           {restrictions.fields.map((field, index) => (
-            <div key={field.id} className="flex flex-col gap-2">
-              <input
-                type="text"
-                maxLength={MAX_RESTRICTION_LENGTH}
-                placeholder="e.g. no overhead pressing"
-                data-testid={`restriction-description-${index}`}
-                className={INPUT_CLASS}
-                {...form.register(`restrictions.${index}.description`)}
-              />
-              <div className="flex gap-2">
-                <select
-                  data-testid={`restriction-pattern-${index}`}
-                  className={`${INPUT_CLASS} flex-1`}
-                  {...form.register(`restrictions.${index}.movementPatternSlug`, {
-                    // An empty select must reach the schema as an absent optional
-                    // rather than as "", which the slug regex would reject with a
-                    // message about lowercase characters.
-                    setValueAs: (value: string) => (value === "" ? undefined : value),
-                  })}
-                >
-                  <option value="">No specific pattern</option>
-                  {catalogs.movementPatterns.map((pattern) => (
-                    <option key={pattern.slug} value={pattern.slug}>
-                      {pattern.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => restrictions.remove(index)}
-                  data-testid={`remove-restriction-${index}`}
-                  className="rounded-lg border border-[var(--color-border-subtle)] px-3 text-sm"
-                >
-                  Remove
-                </button>
+            <div key={field.id} className="restriction">
+              <div className="lrow col">
+                <TextField
+                  type="text"
+                  maxLength={MAX_RESTRICTION_LENGTH}
+                  placeholder="e.g. no overhead pressing"
+                  aria-label={`Restriction ${String(index + 1)}`}
+                  data-testid={`restriction-description-${String(index)}`}
+                  {...form.register(`restrictions.${index}.description`)}
+                />
+                <FieldError
+                  message={errors.restrictions?.[index]?.description?.message}
+                  testId={`restriction-error-${String(index)}`}
+                />
               </div>
-              <FieldError
-                message={
-                  form.formState.errors.restrictions?.[index]?.description?.message
+              <SelectRow
+                title="Movement pattern"
+                sheetTitle="Which movement does this rule out?"
+                value={restrictionValues?.[index]?.movementPatternSlug ?? NO_PATTERN}
+                options={patternOptions}
+                onChange={(value) =>
+                  // An empty choice must reach the schema as an absent optional
+                  // rather than as "", which the slug regex would reject with a
+                  // message about lowercase characters.
+                  form.setValue(
+                    `restrictions.${index}.movementPatternSlug`,
+                    value === NO_PATTERN ? undefined : value,
+                    write,
+                  )
                 }
-                testId={`restriction-error-${index}`}
+                testId={`restriction-pattern-${String(index)}`}
+              />
+              <Row
+                icon="trash"
+                iconTint="var(--red)"
+                title="Remove this restriction"
+                danger
+                onClick={() => restrictions.remove(index)}
+                testId={`remove-restriction-${String(index)}`}
               />
             </div>
           ))}
-
           {restrictions.fields.length < MAX_RESTRICTIONS ? (
-            <button
-              type="button"
+            <Row
+              icon="plus"
+              iconTint="var(--green)"
+              title="Add a restriction"
               onClick={() => restrictions.append({ description: "" })}
-              data-testid="add-restriction"
-              className="self-start rounded-lg border border-[var(--color-border-subtle)] px-3 py-2 text-sm"
-            >
-              Add a restriction
-            </button>
+              testId="add-restriction"
+            />
           ) : null}
-        </fieldset>
+        </Section>
 
         {save.isError ? (
-          <p className="text-sm text-[var(--color-danger)]" data-testid="submit-error">
+          <p className="small err" role="alert" data-testid="submit-error">
             {save.error.message}
           </p>
         ) : null}
 
-        <button
+        <Button
+          variant="primary"
           type="submit"
+          className="formsubmit"
           disabled={save.isPending}
           data-testid="save-onboarding"
-          className="rounded-lg bg-[var(--color-accent)] px-4 py-3 font-medium text-[var(--color-accent-ink)] disabled:opacity-40"
         >
           {save.isPending ? "Saving…" : "Save and continue"}
-        </button>
+        </Button>
       </form>
     </main>
+  );
+}
+
+/**
+ * One choice among a few, each explained, every explanation visible at once:
+ * the option shapes the programme, so a person should not have to open a sheet
+ * to compare them. Pressed buttons rather than radios: each is its own tab
+ * stop and there is no arrow-key movement, so the group should not announce
+ * itself as a radio group.
+ */
+function ChoiceSection<Value extends string>({
+  title,
+  testId,
+  options,
+  value,
+  onChange,
+  error,
+}: {
+  title: string;
+  testId: string;
+  options: (ChoiceLabel & { value: Value })[];
+  value: Value | undefined;
+  onChange: (value: Value) => void;
+  error?: string | undefined;
+}) {
+  return (
+    <section className="sect" role="group" aria-label={title} data-testid={testId}>
+      <h2 className="sect-t">{title}</h2>
+      <div className="sect-b">
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              className="lrow tap"
+              aria-pressed={selected}
+              onClick={() => onChange(option.value)}
+              data-testid={`${testId}-${option.value}`}
+            >
+              <span className="lrow-m">
+                <span className="lrow-t">{option.label}</span>
+                <span className="lrow-s">{option.description}</span>
+              </span>
+              {selected ? <Icon name="check" className="lrow-k" /> : null}
+            </button>
+          );
+        })}
+      </div>
+      <FieldError message={error} testId={`${testId}-error`} />
+    </section>
   );
 }

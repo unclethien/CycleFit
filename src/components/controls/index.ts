@@ -10,6 +10,7 @@ export {
   type ButtonVariant,
 } from "./button";
 export { Check, type CheckProps } from "./check";
+export { FieldError } from "./field-error";
 export { Row, Section, type RowProps, type SectionProps } from "./list";
 export { NumberField, type NumberFieldProps } from "./number-field";
 export { Segmented, type SegmentedOption, type SegmentedProps } from "./segmented";

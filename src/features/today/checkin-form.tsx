@@ -6,6 +6,7 @@ import { useController, useForm, type Control } from "react-hook-form";
 
 import {
   Button,
+  FieldError,
   NumberField,
   Row,
   Section,
@@ -15,7 +16,6 @@ import {
 } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { queueCheckin } from "@/features/today/checkin-operation";
-import { FieldError } from "@/features/forms/fields";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { openSheet } from "@/features/ui/sheet-store";
 import type { OfflineDb } from "@/lib/offline/db";
