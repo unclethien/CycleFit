@@ -1,7 +1,7 @@
 ---
 title: "Phase 3 slice 4b: AI first cycle"
 description: "Onboarding ends on a generated, validated 14-day draft the user edits and activates in the existing editor; a deterministic template stands in when AI is off or fails; every model call leaves an ai_runs row."
-status: pending
+status: in-progress
 priority: P1
 effort: "6d"
 branch: main
@@ -130,7 +130,7 @@ pushed):
 
 | #   | Phase                                                                                 | Status  | Depends on |
 | --- | ------------------------------------------------------------------------------------- | ------- | ---------- |
-| 1   | [Contract, candidate pool, validator, template](./phase-01-start.md)                  | Pending | —          |
+| 1   | [Contract, candidate pool, validator, template](./phase-01-start.md)                  | Done    | —          |
 | 2   | [Generation service, drafts and approval](./phase-02-generation-service.md)           | Pending | 1          |
 | 3   | [OmniRouter gateway and first-cycle prompt](./phase-03-omnirouter-gateway.md)         | Pending | 2          |
 | 4   | [Onboarding flow, review banner, e2e, docs](./phase-04-onboarding-flow-and-review.md) | Pending | 2          |
