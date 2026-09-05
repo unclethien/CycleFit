@@ -851,6 +851,12 @@ body.resting .app-shell {
     background: var(--acc-soft);
     color: var(--acc);
   }
+  /* A caution, not a failure: a flagged workout is still a workout. Orange
+     rather than red, which this design reserves for destructive controls. */
+  .tag.warn {
+    background: color-mix(in srgb, var(--orange) 16%, transparent);
+    color: var(--orange);
+  }
 
   /* ---------------------------------------------------------------- chips -- */
   .chips {
@@ -1679,6 +1685,12 @@ body.resting .app-shell {
     margin-top: 5px;
     line-height: 1.1;
   }
+  /* A figure that carries its unit — tonnage, a bodyweight delta — needs the
+     room that four or five digits at 26px do not leave on a phone. */
+  .tile .v.tile-v-sm {
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
 
   /* --- exercise block (CycleFit) --- */
   .exblock {
@@ -2385,6 +2397,249 @@ body.resting .app-shell {
     color: var(--label-2);
   }
 
+  /* --- activity heatmap --- */
+  .hm-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .hm-wrap::-webkit-scrollbar {
+    display: none;
+  }
+  .hm-months {
+    display: flex;
+    margin-left: 28px;
+    margin-bottom: 5px;
+  }
+  .hm-months span {
+    flex: none;
+    width: 14px;
+    font-size: 11px;
+    color: var(--label-3);
+    white-space: nowrap;
+    overflow: visible;
+  }
+  .hm-body {
+    display: flex;
+  }
+  .hm-days {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: none;
+    width: 28px;
+  }
+  .hm-days span {
+    height: 11px;
+    font-size: 10px;
+    color: var(--label-2);
+    line-height: 11px;
+  }
+  .hm-grid {
+    display: flex;
+    gap: 3px;
+  }
+  .hm-col {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .hm-c {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background: var(--surface-2);
+    flex: none;
+  }
+  .hm-c.l1 {
+    background: color-mix(in srgb, var(--acc) 30%, var(--surface-2));
+  }
+  .hm-c.l2 {
+    background: color-mix(in srgb, var(--acc) 55%, var(--surface-2));
+  }
+  .hm-c.l3 {
+    background: color-mix(in srgb, var(--acc) 78%, var(--surface-2));
+  }
+  .hm-c.l4 {
+    background: var(--acc);
+  }
+  .hm-c.today {
+    box-shadow: 0 0 0 1.5px var(--acc);
+  }
+  .hm-c.future {
+    opacity: 0.3;
+  }
+  .hm-legend {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    justify-content: flex-end;
+    margin-top: 9px;
+    font-size: 11px;
+    color: var(--label-3);
+  }
+  .hm-legend .hm-c {
+    width: 10px;
+    height: 10px;
+  }
+
+  /* --- measure rows, chips and the big single figure --- */
+  .stat-v {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.026em;
+    line-height: 1.1;
+  }
+  .mrow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 0;
+  }
+  .mrow .nm {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mrow .bar {
+    width: 74px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--surface-2);
+    flex: none;
+    overflow: hidden;
+  }
+  .mrow .bar i {
+    display: block;
+    height: 100%;
+    background: var(--acc);
+    border-radius: 3px;
+  }
+  .mrow .v {
+    font-size: 12px;
+    color: var(--label-2);
+    min-width: 52px;
+    text-align: right;
+    flex: none;
+  }
+  .mchips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .mchip {
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 99px;
+    background: var(--surface-2);
+    color: var(--label-2);
+  }
+  .mchip.miss {
+    background: color-mix(in srgb, var(--orange) 16%, transparent);
+    color: var(--orange);
+  }
+
+  /* A range picker sits directly above the thing it ranges. */
+  .seg-range {
+    margin-bottom: 10px;
+  }
+
+  /* One column on a phone; the desktop block below pairs them up. */
+  .cols {
+    display: block;
+  }
+
+  /* --- body map --- */
+  .bodymap {
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    align-items: flex-start;
+    --bm-base: color-mix(in srgb, var(--label) 11%, var(--surface));
+  }
+  .bm-v {
+    flex: 1;
+    min-width: 0;
+    height: auto;
+    max-height: min(46vh, 340px);
+  }
+  /* Holds the height while the geometry chunk is still in flight, so nothing
+     below the map jumps when it lands. */
+  .bm-ph {
+    height: 200px;
+  }
+  .bm-v path {
+    stroke: var(--surface);
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+  }
+  .bm-sil {
+    fill: color-mix(in srgb, var(--label) 18%, var(--surface));
+  }
+  /* The same five steps the activity grid uses, so "more accent means more
+     training" reads the same way on both. */
+  .bm-m {
+    fill: var(--bm-base);
+    transition: fill var(--med) var(--ease);
+  }
+  .bm-m.l1 {
+    fill: color-mix(in srgb, var(--acc) 32%, var(--bm-base));
+  }
+  .bm-m.l2 {
+    fill: color-mix(in srgb, var(--acc) 56%, var(--bm-base));
+  }
+  .bm-m.l3 {
+    fill: color-mix(in srgb, var(--acc) 78%, var(--bm-base));
+  }
+  .bm-m.l4 {
+    fill: var(--acc);
+  }
+  .bm-m.sel {
+    stroke: var(--label);
+    stroke-width: 7;
+  }
+  .bodymap.tappable .bm-m {
+    cursor: pointer;
+  }
+
+  /* --- line charts --- */
+  .chart {
+    width: 100%;
+    overflow: hidden;
+  }
+  .chart svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  /* pan-y so a vertical page scroll still works while a finger is tracing the
+     curve horizontally. */
+  .chart-i {
+    position: relative;
+    touch-action: pan-y;
+  }
+  .ctip {
+    position: absolute;
+    left: 0;
+    top: 0;
+    background: var(--surface-2);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    max-width: calc(100% - 8px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: 0 6px 18px -4px rgba(0, 0, 0, 0.4);
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {
@@ -2417,6 +2672,25 @@ body.resting .app-shell {
       margin-left: -260px;
       width: 520px;
       bottom: calc(var(--bottom-nav-height) + 36px);
+    }
+    .cols {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    .cols > * {
+      min-width: 0;
+    }
+    .cols .tiles {
+      grid-template-columns: 1fr 1fr;
+    }
+    /* Wide enough that the grid no longer fills the card, so it centres
+       instead of hugging the left edge. */
+    .hm-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
     }
     /* 520px fits the clock, the bar and all three controls on one line again */
     #timer.rest {

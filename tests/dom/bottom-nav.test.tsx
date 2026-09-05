@@ -91,7 +91,7 @@ describe("bottom nav", () => {
     expect(screen.getByTestId("nav-today").getAttribute("href")).toBe("/today");
     expect(screen.getByTestId("nav-plan").getAttribute("href")).toBe("/plan");
     expect(screen.getByTestId("nav-start").getAttribute("href")).toBe("/workout");
-    expect(screen.getByTestId("nav-stats").getAttribute("href")).toBe("/history");
+    expect(screen.getByTestId("nav-stats").getAttribute("href")).toBe("/stats");
     expect(screen.getByTestId("library-link").getAttribute("href")).toBe("/library");
     expect(screen.queryByTestId("history-link")).toBeNull();
   });
@@ -104,6 +104,16 @@ describe("bottom nav", () => {
   });
 
   it("lights a section from its nested routes", () => {
+    pathname = "/library/barbell-back-squat";
+    renderNav();
+
+    expect(activeLabels()).toEqual(["Library"]);
+  });
+
+  it("keeps Stats lit on a workout opened from History", () => {
+    // The session detail kept its own route when History became a segment of
+    // Stats, so nothing about its path says Stats — the tab has to claim it, or
+    // the bar goes dark on the screen History sends you to.
     pathname = "/history/01936b3c-0000-7000-8000-0000000000aa";
     renderNav();
 

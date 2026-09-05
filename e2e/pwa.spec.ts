@@ -166,7 +166,7 @@ test.describe("progressive web app shell", () => {
     // Server-rendered and deliberately not precached (PRODUCT_SPEC §14 keeps the
     // offline scope at the active workout), so this is exactly the case the
     // fallback document exists for.
-    const response = await page.goto("/history", { waitUntil: "domcontentloaded" });
+    const response = await page.goto("/stats", { waitUntil: "domcontentloaded" });
 
     expect(response?.status()).toBe(200);
     await expect(page.getByRole("heading", { name: /you.re offline/i })).toBeVisible();

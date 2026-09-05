@@ -108,3 +108,17 @@ export const cycleKeys = {
   details: () => [...cycleKeys.all, "detail"] as const,
   detail: (cycleId: string) => [...cycleKeys.details(), cycleId] as const,
 };
+
+/**
+ * Stats. Each key carries its own window, because the window IS the question:
+ * a body map over seven days and one over twenty-eight are different answers,
+ * not the same answer at two zoom levels, and caching them under one key would
+ * show the wrong one for a frame on every switch.
+ */
+export const statsKeys = {
+  all: ["stats"] as const,
+  heatmap: (weeks: number) => [...statsKeys.all, "heatmap", weeks] as const,
+  muscles: (days: number) => [...statsKeys.all, "muscles", days] as const,
+  exercises: () => [...statsKeys.all, "exercises"] as const,
+  series: (exerciseId: string) => [...statsKeys.all, "series", exerciseId] as const,
+};

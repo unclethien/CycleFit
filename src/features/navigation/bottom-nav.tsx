@@ -2,9 +2,9 @@
  * Derived from openGym
  * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
  * frontend/src/components/TabBar.jsx), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: the tabs are next/link anchors, Stats points at
- * `/history` until the stats screen exists, and the Start button reads the
- * active session from the offline snapshot and queue rather than a store.
+ * NOTICE.md. Adapted: the tabs are next/link anchors and the Start button
+ * reads the active session from the offline snapshot and queue rather than a
+ * store.
  */
 "use client";
 
@@ -25,12 +25,18 @@ import { resolveActiveSession } from "@/lib/workouts/active-session";
  * button, Stats and Library. Rendered by the `(app)` layout so every signed-in
  * screen carries it without any page knowing.
  *
- * Stats goes to `/history` until the stats screen lands; the `library-link`
- * test id stays because the specs click it. The `history-link` id left with
- * the History tab — the session detail page keeps its own.
+ * The `library-link` test id stays because the specs click it. History has no
+ * tab of its own: it is a segment of Stats, and `/history` redirects there.
  */
 
-type Tab = { href: string; label: string; icon: IconName; testId: string };
+type Tab = {
+  href: string;
+  label: string;
+  icon: IconName;
+  testId: string;
+  /** Extra route prefixes that belong to this tab. */
+  owns?: readonly string[];
+};
 
 const LEFT_TABS: readonly Tab[] = [
   { href: "/today", label: "Today", icon: "house", testId: "nav-today" },
@@ -38,13 +44,26 @@ const LEFT_TABS: readonly Tab[] = [
 ];
 
 const RIGHT_TABS: readonly Tab[] = [
-  { href: "/history", label: "Stats", icon: "chart", testId: "nav-stats" },
+  {
+    href: "/stats",
+    label: "Stats",
+    icon: "chart",
+    testId: "nav-stats",
+    // A session detail kept its own route when History became a segment, so
+    // the tab has to claim it or the bar goes dark on the screen you reached
+    // from it.
+    owns: ["/history"],
+  },
   { href: "/library", label: "Library", icon: "list", testId: "library-link" },
 ];
 
 /** `/plan/abc` lights Plan; `/planning` would not. */
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isTabActive(pathname: string, tab: Tab): boolean {
+  return [tab.href, ...(tab.owns ?? [])].some((prefix) => isActive(pathname, prefix));
 }
 
 const subscribeToNothing = () => () => {};
@@ -104,7 +123,7 @@ export function BottomNav() {
   return (
     <nav id="tabbar" aria-label="Primary" data-testid="bottom-nav">
       {LEFT_TABS.map((tab) => (
-        <TabLink key={tab.href} tab={tab} active={isActive(pathname, tab.href)} />
+        <TabLink key={tab.href} tab={tab} active={isTabActive(pathname, tab)} />
       ))}
       <Link
         href="/workout"
@@ -118,7 +137,7 @@ export function BottomNav() {
         <span>{hasActive ? "Resume" : "Start"}</span>
       </Link>
       {RIGHT_TABS.map((tab) => (
-        <TabLink key={tab.href} tab={tab} active={isActive(pathname, tab.href)} />
+        <TabLink key={tab.href} tab={tab} active={isTabActive(pathname, tab)} />
       ))}
     </nav>
   );

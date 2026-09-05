@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { HistoryList } from "@/features/history/history-list";
+import { HistorySegment } from "@/features/stats/history-segment";
 import {
   getSyncEngine,
   resetSyncEngine,
@@ -100,7 +100,7 @@ function queryClient(): QueryClient {
 function renderHistory(sessions: SessionSummary[] = [], client = queryClient()): void {
   render(
     <QueryClientProvider client={client}>
-      <HistoryList sessions={sessions} userId={userId} />
+      <HistorySegment sessions={sessions} userId={userId} />
     </QueryClientProvider>,
   );
 }
@@ -340,9 +340,12 @@ describe("the history list itself", () => {
     const session = summary({ painFlagCount: 2 });
     renderHistory([session]);
 
-    expect(
-      (await screen.findByTestId(`history-pain-${session.id}`)).textContent,
-    ).toContain("2 exercises");
+    const flag = await screen.findByTestId(`history-pain-${session.id}`);
+
+    // The chip reads "Pain 2" because that is what fits on a row; the count it
+    // stands for has to reach a screen reader as a sentence.
+    expect(flag.textContent).toContain("2");
+    expect(flag.getAttribute("aria-label")).toContain("2 exercises");
   });
 
   it("names an ad-hoc workout rather than leaving the row blank", async () => {
