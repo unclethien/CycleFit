@@ -1,0 +1,249 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { MAX_CANDIDATES_PER_PATTERN } from "@/domain/planning/candidate-pool";
+import { db, pool as dbPool } from "@/server/db/client";
+import {
+  equipment,
+  movementPatterns,
+  movementRestrictions,
+  userEquipment,
+  users,
+} from "@/server/db/schema";
+import { findPlanningCandidates } from "@/server/repositories/planning-candidates";
+import {
+  CATALOG,
+  EQUIPMENT_ITEMS,
+  MOVEMENT_PATTERNS,
+  resetCatalog,
+  seedCatalog,
+  type CatalogSpec,
+  type SeededCatalog,
+} from "../fixtures/exercise-catalog";
+
+/**
+ * The read behind the candidate pool.
+ *
+ * Each case here is one of AI_SAFETY.md's structural gates seen from the
+ * database side: an exercise that never enters the pool is one the model is
+ * never shown and can never name. The expected sets are computed by filtering
+ * `CATALOG` in JavaScript, so every assertion is a cross-check between two
+ * independent implementations of the same predicate rather than a number the
+ * query could be bent to match.
+ */
+
+const BARBELL = EQUIPMENT_ITEMS[0];
+const DUMBBELL = EQUIPMENT_ITEMS[1];
+const PUSH = MOVEMENT_PATTERNS[0];
+
+let catalog: SeededCatalog;
+let userId: string;
+
+/** The seeded ids of the active catalog rows a predicate selects. */
+function expectedIds(predicate: (spec: CatalogSpec) => boolean): Set<string> {
+  return new Set(
+    CATALOG.filter((spec) => spec.active && predicate(spec)).map(
+      (spec) => catalog.idByIndex[spec.index] as string,
+    ),
+  );
+}
+
+async function equip(...slugs: string[]): Promise<void> {
+  const rows = await db
+    .select({ id: equipment.id, slug: equipment.slug })
+    .from(equipment);
+
+  for (const slug of slugs) {
+    const row = rows.find((candidate) => candidate.slug === slug);
+    if (!row) throw new Error(`fixture has no equipment ${slug}`);
+    await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+  }
+}
+
+beforeEach(async () => {
+  await resetCatalog();
+  await db.delete(users);
+  catalog = await seedCatalog();
+
+  userId = uuidv7();
+  await db.insert(users).values({ id: userId, displayName: "Planner" });
+});
+
+afterAll(async () => {
+  await resetCatalog();
+  await db.delete(users);
+  await dbPool.end();
+});
+
+describe("findPlanningCandidates", () => {
+  it("returns nothing at all for a user who owns no equipment", async () => {
+    const { candidates, equipmentSlugs } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    expect(candidates).toEqual([]);
+    expect(equipmentSlugs).toEqual([]);
+  });
+
+  it("offers only exercises whose primary equipment the user owns", async () => {
+    await equip(BARBELL.slug);
+
+    const { candidates, equipmentSlugs } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    // Subset rather than equality: the per-pattern cap may also have removed
+    // some of these, and that is a different rule with its own test.
+    const eligible = expectedIds(
+      (spec) => spec.equipmentSlug === BARBELL.slug && spec.difficulty !== "expert",
+    );
+
+    expect(equipmentSlugs).toEqual([BARBELL.slug]);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((row) => row.equipmentSlug === BARBELL.slug)).toBe(true);
+    for (const row of candidates) expect(eligible.has(row.exerciseId)).toBe(true);
+
+    // And the equipment the user does not own really is absent, rather than
+    // the fixture simply having none of it.
+    const unowned = expectedIds((spec) => spec.equipmentSlug === DUMBBELL.slug);
+    expect(unowned.size).toBeGreaterThan(0);
+    for (const row of candidates) expect(unowned.has(row.exerciseId)).toBe(false);
+  });
+
+  it("never offers an inactive exercise", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const { candidates } = await findPlanningCandidates(userId, "advanced");
+    const inactive = CATALOG.filter((spec) => !spec.active).map(
+      (spec) => catalog.idByIndex[spec.index] as string,
+    );
+
+    expect(inactive.length).toBeGreaterThan(0);
+    for (const id of inactive) {
+      expect(candidates.map((row) => row.exerciseId)).not.toContain(id);
+    }
+  });
+
+  it("drops every exercise under a restricted movement pattern", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const [pattern] = await db
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, PUSH.slug));
+
+    await db.insert(movementRestrictions).values({
+      id: uuidv7(),
+      userId,
+      description: "Shoulder impingement — no pressing",
+      movementPatternId: pattern?.id ?? null,
+      active: true,
+    });
+
+    const { candidates, restrictions } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    expect(restrictions).toEqual([
+      {
+        description: "Shoulder impingement — no pressing",
+        movementPatternSlug: PUSH.slug,
+      },
+    ]);
+    expect(candidates.some((row) => row.patternSlug === PUSH.slug)).toBe(false);
+    expect(candidates.length).toBeGreaterThan(0);
+  });
+
+  it("drops a single restricted exercise and reports its id", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const banned = CATALOG.find((spec) => spec.active) as CatalogSpec;
+    const bannedId = catalog.idByIndex[banned.index] as string;
+
+    await db.insert(movementRestrictions).values({
+      id: uuidv7(),
+      userId,
+      description: "Aggravates an old wrist injury",
+      exerciseId: bannedId,
+      active: true,
+    });
+
+    const { candidates, restrictedExerciseIds } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    expect(restrictedExerciseIds).toEqual([bannedId]);
+    expect(candidates.map((row) => row.exerciseId)).not.toContain(bannedId);
+  });
+
+  it("ignores a restriction the user has already resolved", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const healed = CATALOG.find((spec) => spec.active) as CatalogSpec;
+    const healedId = catalog.idByIndex[healed.index] as string;
+
+    await db.insert(movementRestrictions).values({
+      id: uuidv7(),
+      userId,
+      description: "Wrist, since recovered",
+      exerciseId: healedId,
+      active: false,
+    });
+
+    const { candidates, restrictions } = await findPlanningCandidates(
+      userId,
+      "advanced",
+    );
+
+    expect(restrictions).toEqual([]);
+    expect(candidates.map((row) => row.exerciseId)).toContain(healedId);
+  });
+
+  it("holds a beginner to beginner movements", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const { candidates } = await findPlanningCandidates(userId, "beginner");
+
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((row) => row.difficulty === "beginner")).toBe(true);
+  });
+
+  it("never offers an expert movement, whatever the experience", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    for (const experience of ["beginner", "intermediate", "advanced"] as const) {
+      const { candidates } = await findPlanningCandidates(userId, experience);
+      expect(candidates.some((row) => row.difficulty === "expert")).toBe(false);
+    }
+  });
+
+  it("caps each pattern so the prompt stays readable", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug, EQUIPMENT_ITEMS[2].slug);
+
+    const { candidates } = await findPlanningCandidates(userId, "advanced");
+    const perPattern = new Map<string, number>();
+
+    for (const row of candidates) {
+      perPattern.set(row.patternSlug, (perPattern.get(row.patternSlug) ?? 0) + 1);
+    }
+
+    expect(perPattern.size).toBeGreaterThan(1);
+    for (const count of perPattern.values()) {
+      expect(count).toBeLessThanOrEqual(MAX_CANDIDATES_PER_PATTERN);
+    }
+  });
+
+  it("returns the same pool twice, so a prompt is reproducible", async () => {
+    await equip(BARBELL.slug, DUMBBELL.slug);
+
+    const first = await findPlanningCandidates(userId, "advanced");
+    const second = await findPlanningCandidates(userId, "advanced");
+
+    expect(first.candidates).toEqual(second.candidates);
+  });
+});

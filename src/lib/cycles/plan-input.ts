@@ -66,6 +66,22 @@ export const MAX_GROUPS_PER_DAY = 15;
 const MAX_NUMERIC_6_2 = 9999.99;
 const MAX_NUMERIC_8_2 = 999999.99;
 
+/**
+ * Bounds on the targets a planning row can carry.
+ *
+ * Exported because the AI plan-draft schema validates the same numbers before
+ * a draft ever becomes a plan tree. Two schemas with two copies of "reps are at
+ * most ten thousand" is a pair that drifts; one constant is a pair that cannot.
+ */
+export const PLANNED_TARGET_BOUNDS = {
+  sets: { min: 1, max: 50 },
+  reps: { min: 0, max: 10_000 },
+  durationSeconds: { min: 0, max: 86_400 },
+  rir: { min: 0, max: 30 },
+  rpe: { min: 0, max: 10 },
+  restSeconds: { min: 0, max: 3_600 },
+} as const;
+
 const uuid = z.uuid();
 
 /** `date` columns, not timestamps — a cycle starts on a day, not at an instant. */
@@ -75,6 +91,12 @@ const optionalNote = z.string().trim().max(MAX_NOTE_LENGTH).optional();
 
 const nonNegative = (max: number) => z.number().min(0).max(max);
 
+/** Applies one of `PLANNED_TARGET_BOUNDS` to a number schema. */
+const bounded = <T extends z.ZodNumber>(
+  schema: T,
+  range: { min: number; max: number },
+) => schema.min(range.min).max(range.max);
+
 const plannedExercise = z
   .object({
     /** Client-minted so the tree can be edited before it is ever saved. */
@@ -82,16 +104,20 @@ const plannedExercise = z
     exerciseId: uuid,
     /** Null for an ungrouped exercise; otherwise a group on the SAME day. */
     groupId: uuid.nullable().default(null),
-    sets: z.int().min(1).max(50).nullable().default(null),
-    repMin: z.int().min(0).max(10_000).nullable().default(null),
-    repMax: z.int().min(0).max(10_000).nullable().default(null),
+    sets: bounded(z.int(), PLANNED_TARGET_BOUNDS.sets).nullable().default(null),
+    repMin: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
+    repMax: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
     targetLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
     targetAssistedLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
-    targetRir: z.int().min(0).max(30).nullable().default(null),
-    targetRpe: z.number().min(0).max(10).nullable().default(null),
-    targetDurationSeconds: z.int().min(0).max(86_400).nullable().default(null),
+    targetRir: bounded(z.int(), PLANNED_TARGET_BOUNDS.rir).nullable().default(null),
+    targetRpe: bounded(z.number(), PLANNED_TARGET_BOUNDS.rpe).nullable().default(null),
+    targetDurationSeconds: bounded(z.int(), PLANNED_TARGET_BOUNDS.durationSeconds)
+      .nullable()
+      .default(null),
     targetDistanceM: nonNegative(MAX_NUMERIC_8_2).nullable().default(null),
-    restSeconds: z.int().min(0).max(3_600).nullable().default(null),
+    restSeconds: bounded(z.int(), PLANNED_TARGET_BOUNDS.restSeconds)
+      .nullable()
+      .default(null),
     /**
      * Stored now, read by the progression engine later. Recorded at planning
      * time because that is when the person deciding is looking at the exercise.

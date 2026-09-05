@@ -1,5 +1,6 @@
 import { uuidv7 } from "uuidv7";
 
+import type { TemplatePatternSlug } from "@/domain/planning/pattern-slugs";
 import { db } from "@/server/db/client";
 import { resetWorkouts } from "./workout-plan";
 import {
@@ -80,9 +81,30 @@ export const EQUIPMENT_ITEMS = [
   { slug: "bodyweight", name: "Bodyweight", category: "bodyweight" },
 ] as const;
 
+/**
+ * Two patterns the deterministic first-cycle template plans around and one it
+ * does not, so the fixture covers both sides of the bucket map.
+ *
+ * The first two are typed against the map's own keys: renaming a pattern in
+ * `TEMPLATE_PATTERN_SLUGS` breaks this file at compile time rather than
+ * leaving a fixture describing a catalog nothing could plan from. `squat` is
+ * outside the map on purpose — the catalog has forty patterns and the template
+ * names nineteen, and the tests should see one of the other twenty-one.
+ */
+function planned(slug: TemplatePatternSlug): { slug: string; name: string } {
+  // `Horizontal Push` from `horizontal-push` — the inverse of the slugify the
+  // importer applies, so the seeded name matches the real catalog's.
+  const name = slug
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+
+  return { slug, name };
+}
+
 export const MOVEMENT_PATTERNS = [
-  { slug: "horizontal-push", name: "Horizontal Push" },
-  { slug: "vertical-pull", name: "Vertical Pull" },
+  planned("horizontal-push"),
+  planned("vertical-pull"),
   { slug: "squat", name: "Squat" },
 ] as const;
 
