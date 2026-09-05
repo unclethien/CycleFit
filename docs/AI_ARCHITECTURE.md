@@ -42,13 +42,18 @@ type AiResult<T> = {
 };
 ```
 
-Two implementations, selected once at boot by `ENABLE_AI`:
+Selected once at boot by `ENABLE_AI`:
 
 ```
-AiGateway
+AiGateway | null
 ├── OmniRouterGateway   // real HTTP calls to AI_GATEWAY_BASE_URL
-└── FakeGateway         // deterministic, no network — dev + all tests
+├── FakeGateway         // deterministic, no network — bound by tests
+└── null                // ENABLE_AI=false: no model, deterministic paths only
 ```
+
+`getAiGateway()` returning null is a supported way to run the app, not a
+fault: every AI feature has a deterministic equivalent behind it, so a caller
+that finds no gateway takes that path rather than reporting an error.
 
 Callers (application services, never React components or route handlers
 directly) depend on the `AiGateway` interface only — swap is a DI binding, not
@@ -159,7 +164,10 @@ later using real data, not guesses.
 
 ## ENABLE_AI=false behavior
 
-- `AiGateway` binding resolves to `FakeGateway` for every role, unconditionally.
+- `getAiGateway()` returns null for every role, and each caller runs its own
+  deterministic equivalent — the first cycle comes from the template directly.
+  `FakeGateway` is the test binding for the structured-output pipeline, not
+  something a dev sees as a product path.
 - AI-only UI (plan-review AI diff/explanations, inspiration analysis status,
   "regenerate with AI") is hidden; deterministic equivalents remain: manual
   cycle creation, deterministic-engine-proposed draft (see fallback above),
@@ -219,7 +227,7 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   per-task fallback, every path writes one `ai_runs` row with correct status.
 - FakeGateway determinism: identical input twice → identical output +
   identical `input_hash`.
-- Env: `ENABLE_AI=false` → DI resolves FakeGateway, no `fetch` to
+- Env: `ENABLE_AI=false` → DI resolves no gateway, no `fetch` to
   `AI_GATEWAY_BASE_URL` occurs (assert via network mock throwing on any call).
 - Embedding model-mismatch guard: query helper rejects/filters cross-model
   comparison; a search never returns a vector from a different

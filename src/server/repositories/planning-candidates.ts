@@ -10,7 +10,7 @@ import type {
   PlannerProfile,
   PlannerRestriction,
 } from "@/domain/planning/contract";
-import { db } from "@/server/db/client";
+import { db, type TransactionRunner } from "@/server/db/client";
 import {
   equipment,
   exerciseEquipment,
@@ -58,14 +58,15 @@ export type PlanningCandidatePool = {
 export async function findPlanningCandidates(
   userId: string,
   experience: PlannerProfile["experience"],
+  tx: TransactionRunner = db,
 ): Promise<PlanningCandidatePool> {
   const [equipmentRows, restrictionRows] = await Promise.all([
-    db
+    tx
       .select({ slug: equipment.slug })
       .from(userEquipment)
       .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
       .where(eq(userEquipment.userId, userId)),
-    db
+    tx
       .select({
         description: movementRestrictions.description,
         patternSlug: movementPatterns.slug,
@@ -101,7 +102,7 @@ export async function findPlanningCandidates(
     return { candidates: [], equipmentSlugs, restrictions, restrictedExerciseIds };
   }
 
-  const rows = await db
+  const rows = await tx
     .select({
       exerciseId: exercises.id,
       name: exercises.name,

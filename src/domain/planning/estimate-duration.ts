@@ -1,4 +1,20 @@
-import type { PlanDraftDay, PlanDraftExercise } from "./contract";
+/**
+ * The fields a duration is computed from.
+ *
+ * Structural rather than one of the plan types because two shapes have to be
+ * measured with the same ruler: a draft exercise, whose sets and rest are
+ * always set, and a stored one, where the manual editor allows either to be
+ * blank. A blank counts as nothing rather than as a guess — the estimate is
+ * already a lower bound, and inventing sets for a row that has none would make
+ * the budget gate refuse a day over a number nobody wrote.
+ */
+export type TimedExercise = {
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetDurationSeconds: number | null;
+  restSeconds: number | null;
+};
 
 /**
  * How long a planned day will actually take.
@@ -26,7 +42,7 @@ export const WARM_UP_MINUTES = 3;
 export const SECONDS_PER_REP = 3;
 
 /** Work time for one set, in seconds. */
-export function setWorkSeconds(exercise: PlanDraftExercise): number {
+export function setWorkSeconds(exercise: TimedExercise): number {
   if (exercise.targetDurationSeconds !== null) return exercise.targetDurationSeconds;
 
   // `repMax` is the ceiling of the prescribed range, so this is the long end of
@@ -42,12 +58,17 @@ export function setWorkSeconds(exercise: PlanDraftExercise): number {
  * interval, which in practice is where the transition to the next exercise
  * goes.
  */
-export function estimateExerciseMinutes(exercise: PlanDraftExercise): number {
-  return (exercise.sets * (setWorkSeconds(exercise) + exercise.restSeconds)) / 60;
+export function estimateExerciseMinutes(exercise: TimedExercise): number {
+  const sets = exercise.sets ?? 0;
+  const restSeconds = exercise.restSeconds ?? 0;
+
+  return (sets * (setWorkSeconds(exercise) + restSeconds)) / 60;
 }
 
 /** Whole minutes for a day. A rest day is zero, warm-up included. */
-export function estimateDayMinutes(day: Pick<PlanDraftDay, "exercises">): number {
+export function estimateDayMinutes(day: {
+  exercises: readonly TimedExercise[];
+}): number {
   if (day.exercises.length === 0) return 0;
 
   const working = day.exercises.reduce(

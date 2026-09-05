@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
+import type { PlannerProfileColumns } from "@/domain/planning/contract";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
 import type { Preferences } from "@/lib/settings/preferences";
@@ -78,6 +79,48 @@ export async function findOnboardingStatus(
   const [row] = await db
     .select({
       onboardedAt: userProfiles.onboardedAt,
+      unitSystem: userProfiles.unitSystem,
+    })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId))
+    .limit(1);
+
+  return row;
+}
+
+/**
+ * What the planner is allowed to know about a user.
+ *
+ * Assembled from named columns rather than by selecting the row, because this
+ * object is what reaches a third-party model (docs/AI_SAFETY.md "Privacy"):
+ * `select()` would quietly widen the prompt every time a column is added to
+ * `user_profiles`. `toPlannerProfile` then rebuilds it field by field, and a
+ * unit test holds the result against the allowlist.
+ *
+ * `timezone` and `onboardedAt` come along because the caller needs them and the
+ * read is already here — the zone decides which day the cycle starts on, and
+ * the stamp decides whether there is anything to plan from. Neither is part of
+ * the profile handed to the model.
+ */
+export type PlannerProfileRead = PlannerProfileColumns & {
+  timezone: string;
+  onboardedAt: Date | null;
+};
+
+export async function findPlannerProfile(
+  userId: string,
+  tx: TransactionRunner = db,
+): Promise<PlannerProfileRead | undefined> {
+  const [row] = await tx
+    .select({
+      timezone: userProfiles.timezone,
+      onboardedAt: userProfiles.onboardedAt,
+      goal: userProfiles.primaryGoal,
+      experience: userProfiles.trainingExperience,
+      availableDays: userProfiles.availableDays,
+      maxWorkoutMinutes: userProfiles.maxWorkoutMinutes,
+      effortScale: userProfiles.effortScale,
+      noveltyPreference: userProfiles.noveltyPreference,
       unitSystem: userProfiles.unitSystem,
     })
     .from(userProfiles)

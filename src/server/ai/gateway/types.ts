@@ -20,9 +20,19 @@
  * `runId` is always present because AI_ARCHITECTURE.md requires an `ai_runs`
  * row either way — a failed call that left no trace would be invisible in the
  * run history the user reviews.
+ *
+ * An expected failure is a return value, not a throw. A model that timed out, a
+ * response that would not parse and a provider that refused the connection are
+ * all things the caller has a planned answer for — falling back to the
+ * deterministic plan — and a thrown error would make that answer live in a
+ * catch block that also swallows real faults.
  */
-export type AiResult<T> = {
-  data: T;
+export type AiFailureOutcome = "failed_validation" | "failed_error" | "timeout";
+
+/** Mirrors `ai_runs.status`, minus `running`: an answered call is finished. */
+export type AiOutcome = "ok" | AiFailureOutcome;
+
+type AiEnvelope = {
   /** `ai_runs.id`. Recorded on success and failure alike. */
   runId: string;
   /** What OmniRouter actually resolved the role to; null for the fake. */
@@ -30,6 +40,10 @@ export type AiResult<T> = {
   /** True when the first response failed validation and the repair pass fixed it. */
   repaired: boolean;
 };
+
+export type AiResult<T> =
+  | ({ outcome: "ok"; data: T } & AiEnvelope)
+  | ({ outcome: AiFailureOutcome; data: null } & AiEnvelope);
 
 /** Logical model roles. Resolution happens in OmniRouter, never in app code. */
 export type AiModelRole = "planner" | "video" | "fast" | "embedding";

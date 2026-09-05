@@ -1,0 +1,459 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
+import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
+import { db, pool as dbPool } from "@/server/db/client";
+import {
+  aiRuns,
+  equipment,
+  exercises,
+  planDrafts,
+  trainingCycles,
+  userEquipment,
+  userProfiles,
+  users,
+  workoutDays,
+} from "@/server/db/schema";
+import { aiRunWriter } from "@/server/repositories/ai-runs";
+import { deleteDraftCycle } from "@/server/repositories/cycle-editor";
+import { supersede } from "@/server/repositories/plan-drafts";
+import { activateCycle } from "@/server/services/cycle-activation";
+import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
+import {
+  EQUIPMENT_ITEMS,
+  resetCatalog,
+  seedCatalog,
+} from "../fixtures/exercise-catalog";
+
+/**
+ * Generating, storing and approving a first cycle, against real Postgres.
+ *
+ * The claims worth proving here are the ones the safety chain rests on and
+ * that no unit test can reach: that a generated plan lands as a draft nobody
+ * has agreed to yet, that every rung of the fallback ladder still ends in a
+ * usable cycle and leaves an honest `ai_runs` row behind, and that approval
+ * re-asks the gate questions of the rows as they stand rather than trusting
+ * the answers given at generation time.
+ *
+ * The gateway is bound through its test seam rather than through ENABLE_AI:
+ * the failure branches are the point, and reaching them through the
+ * environment would mean a real endpoint and a real key.
+ */
+
+let userId: string;
+
+/** The cycle starts today, so the schedule is pinned to today's weekday. */
+const startsOnWeekday = new Date().getUTCDay();
+const AVAILABLE_DAYS = [
+  startsOnWeekday,
+  (startsOnWeekday + 2) % 7,
+  (startsOnWeekday + 4) % 7,
+];
+
+async function equip(...slugs: string[]): Promise<void> {
+  const rows = await db
+    .select({ id: equipment.id, slug: equipment.slug })
+    .from(equipment);
+
+  for (const slug of slugs) {
+    const row = rows.find((candidate) => candidate.slug === slug);
+    if (!row) throw new Error(`fixture has no equipment ${slug}`);
+    await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+  }
+}
+
+async function draftsOf(): Promise<
+  { id: string; status: string; aiRunId: string | null; validationErrors: unknown }[]
+> {
+  return db
+    .select({
+      id: planDrafts.id,
+      status: planDrafts.status,
+      aiRunId: planDrafts.aiRunId,
+      validationErrors: planDrafts.validationErrors,
+    })
+    .from(planDrafts)
+    .where(eq(planDrafts.userId, userId))
+    .orderBy(planDrafts.createdAt);
+}
+
+async function runsOf(): Promise<
+  { id: string; status: string; task: string; userApproved: boolean | null }[]
+> {
+  return db
+    .select({
+      id: aiRuns.id,
+      status: aiRuns.status,
+      task: aiRuns.task,
+      userApproved: aiRuns.userApproved,
+    })
+    .from(aiRuns)
+    .where(eq(aiRuns.userId, userId))
+    .orderBy(aiRuns.startedAt);
+}
+
+/** The generated cycle, or a failure the caller did not expect. */
+async function generate(options: { regenerate?: boolean } = {}): Promise<string> {
+  const outcome = await generateFirstCycle(userId, options);
+  if (!outcome.ok) throw new Error(`generation refused: ${outcome.reason}`);
+  return outcome.cycleId;
+}
+
+beforeEach(async () => {
+  resetAiGateway();
+  await resetCatalog();
+  await db.delete(users);
+  await seedCatalog();
+
+  userId = uuidv7();
+  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db.insert(userProfiles).values({
+    userId,
+    timezone: "UTC",
+    primaryGoal: "Get stronger",
+    trainingExperience: "advanced",
+    availableDays: AVAILABLE_DAYS,
+    maxWorkoutMinutes: 60,
+    onboardedAt: new Date(),
+  });
+  await equip(
+    EQUIPMENT_ITEMS[0].slug,
+    EQUIPMENT_ITEMS[1].slug,
+    EQUIPMENT_ITEMS[2].slug,
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+afterAll(async () => {
+  resetAiGateway();
+  await resetCatalog();
+  await db.delete(users);
+  await dbPool.end();
+});
+
+describe("generateFirstCycle", () => {
+  it("refuses a user who has not finished onboarding", async () => {
+    await db
+      .update(userProfiles)
+      .set({ onboardedAt: null })
+      .where(eq(userProfiles.userId, userId));
+
+    const outcome = await generateFirstCycle(userId);
+
+    expect(outcome).toEqual({ ok: false, reason: "not_onboarded" });
+    expect(await draftsOf()).toEqual([]);
+  });
+
+  it("writes a deterministic cycle and a draft nobody has decided on", async () => {
+    const outcome = await generateFirstCycle(userId);
+
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.summary).not.toBe("");
+
+    const [drafted] = await draftsOf();
+    expect(drafted?.status).toBe("draft");
+    // No model was asked, so there is nothing to attribute the plan to.
+    expect(drafted?.aiRunId).toBeNull();
+    expect(await runsOf()).toEqual([]);
+
+    const [cycle] = await db
+      .select({
+        status: trainingCycles.status,
+        source: trainingCycles.source,
+        planDraftId: trainingCycles.planDraftId,
+      })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, outcome.cycleId));
+
+    expect(cycle?.status).toBe("draft");
+    expect(cycle?.source).toBe("deterministic");
+    expect(cycle?.planDraftId).toBe(drafted?.id);
+  });
+
+  it("plans fourteen days and trains only on the weekdays the user offered", async () => {
+    const cycleId = await generate();
+
+    const [row] = await db
+      .select({ startsOn: trainingCycles.startsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    const days = await db
+      .select({ dayOffset: workoutDays.dayOffset, isRest: workoutDays.isRest })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId));
+
+    expect(days).toHaveLength(14);
+    expect(new Set(days.map((day) => day.dayOffset)).size).toBe(14);
+
+    const training = days.filter((day) => !day.isRest);
+    expect(training.length).toBeGreaterThan(0);
+    for (const day of training) {
+      const weekday = weekdayForOffset(row?.startsOn as string, day.dayOffset);
+      expect(AVAILABLE_DAYS).toContain(weekday);
+    }
+  });
+
+  it("starts the cycle on the user's calendar day, not on UTC's", async () => {
+    // Half past ten at night in Chicago is already tomorrow in UTC. Only the
+    // Date is faked: the pool's driver still needs real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-16T04:30:00Z"));
+    await db
+      .update(userProfiles)
+      .set({ timezone: "America/Chicago" })
+      .where(eq(userProfiles.userId, userId));
+
+    const cycleId = await generate();
+
+    const [cycle] = await db
+      .select({ startsOn: trainingCycles.startsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+
+    expect(cycle?.startsOn).toBe("2026-03-15");
+  });
+
+  it("hands back the waiting draft rather than planning a second one", async () => {
+    const first = await generate();
+    const again = await generateFirstCycle(userId);
+
+    expect(again).toEqual({ ok: true, existing: true, cycleId: first });
+    expect(await draftsOf()).toHaveLength(1);
+  });
+
+  it("supersedes the waiting draft when asked to regenerate", async () => {
+    const first = await generate();
+    const second = await generate({ regenerate: true });
+
+    expect(second).not.toBe(first);
+
+    const drafts = await draftsOf();
+    expect(drafts.map((draft) => draft.status)).toEqual(["superseded", "draft"]);
+
+    // The replaced cycle goes with its draft; the draft row itself stays as the
+    // record of what was proposed.
+    const cycles = await db
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.userId, userId));
+    expect(cycles.map((cycle) => cycle.id)).toEqual([second]);
+  });
+
+  it("refuses while a cycle is already live", async () => {
+    const cycleId = await generate();
+    expect(await activateCycle(userId, cycleId)).toMatchObject({ ok: true });
+
+    expect(await generateFirstCycle(userId)).toEqual({
+      ok: false,
+      reason: "already_active",
+    });
+  });
+});
+
+describe("the fallback ladder", () => {
+  it("keeps the model's plan when it passes the gates", async () => {
+    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    expect(outcome.source).toBe("ai");
+
+    const [run] = await runsOf();
+    expect(run).toMatchObject({ task: "plan_generation", status: "succeeded" });
+    // Nobody has looked at it yet, so the human column stays empty.
+    expect(run?.userApproved).toBeNull();
+
+    const [drafted] = await draftsOf();
+    expect(drafted).toMatchObject({ status: "draft", aiRunId: run?.id });
+  });
+
+  it("falls back to the template when the response will not validate", async () => {
+    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter, failWith: "zod" }));
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    expect(outcome.source).toBe("deterministic");
+    expect((await runsOf())[0]).toMatchObject({ status: "failed_validation" });
+    expect(await draftsOf()).toEqual([
+      expect.objectContaining({ status: "draft", aiRunId: null }),
+    ]);
+  });
+
+  it("falls back to the template when the call times out", async () => {
+    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter, failWith: "timeout" }));
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    expect(outcome.source).toBe("deterministic");
+    expect((await runsOf())[0]).toMatchObject({ status: "timeout" });
+  });
+
+  it("records a plan that broke a gate and then plans without the model", async () => {
+    setAiGatewayForTests(
+      new FakeGateway({ runs: aiRunWriter, failWith: "outside_pool" }),
+    );
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    expect(outcome.source).toBe("deterministic");
+
+    // The run itself succeeded — the model answered, and the answer was
+    // refused afterwards. Collapsing the two would hide which happened.
+    expect((await runsOf())[0]).toMatchObject({ status: "succeeded" });
+
+    const drafts = await draftsOf();
+    expect(drafts).toHaveLength(2);
+    expect(drafts[0]).toMatchObject({ status: "invalid" });
+    expect(drafts[0]?.validationErrors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ gate: 3 })]),
+    );
+    // The refused plan never became a cycle; the template's did.
+    expect(drafts[1]).toMatchObject({ status: "draft", aiRunId: null });
+  });
+});
+
+describe("approving a generated cycle", () => {
+  it("marks the draft and the run when the plan goes live", async () => {
+    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+    const cycleId = await generate();
+
+    expect(await activateCycle(userId, cycleId)).toMatchObject({ ok: true });
+
+    const [drafted] = await db
+      .select({ status: planDrafts.status, decidedAt: planDrafts.decidedAt })
+      .from(planDrafts)
+      .where(eq(planDrafts.userId, userId));
+
+    expect(drafted?.status).toBe("approved");
+    expect(drafted?.decidedAt).toBeInstanceOf(Date);
+    expect((await runsOf())[0]?.userApproved).toBe(true);
+  });
+
+  it("refuses a plan whose exercises the user can no longer equip", async () => {
+    const cycleId = await generate();
+    await db.delete(userEquipment).where(eq(userEquipment.userId, userId));
+
+    expect(await activateCycle(userId, cycleId)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect((await draftsOf())[0]?.status).toBe("draft");
+  });
+
+  it("refuses a plan that now trains on a weekday the user does not train", async () => {
+    const cycleId = await generate();
+    await db
+      .update(userProfiles)
+      // Every offered weekday moved on by one, so the planned sessions all now
+      // fall on days the user says they cannot train.
+      .set({ availableDays: AVAILABLE_DAYS.map((day) => (day + 1) % 7) })
+      .where(eq(userProfiles.userId, userId));
+
+    expect(await activateCycle(userId, cycleId)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+  });
+
+  it("leaves a hand-written cycle alone when the pool shrinks", async () => {
+    const cycleId = await generate();
+    await db
+      .update(trainingCycles)
+      .set({ source: "manual", planDraftId: null })
+      .where(eq(trainingCycles.id, cycleId));
+    await db.delete(userEquipment).where(eq(userEquipment.userId, userId));
+
+    // The gates bound what a generator may hand the user; a plan the user
+    // wrote is their own decision and is not re-argued at approval.
+    expect(await activateCycle(userId, cycleId)).toMatchObject({ ok: true });
+  });
+
+  it("marks the draft rejected when the cycle is thrown away", async () => {
+    setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+    const cycleId = await generate();
+
+    expect(await deleteDraftCycle(userId, cycleId)).toBe(true);
+
+    const [drafted] = await draftsOf();
+    expect(drafted?.status).toBe("rejected");
+    expect((await runsOf())[0]?.userApproved).toBe(false);
+  });
+});
+
+describe("the run and draft records", () => {
+  it("opens a run before the call and closes it after", async () => {
+    const runId = await aiRunWriter.startRun({
+      userId,
+      task: "plan_generation",
+      requestedModel: "planner",
+      schemaVersion: 1,
+    });
+
+    const [opened] = await runsOf();
+    expect(opened).toMatchObject({ id: runId, status: "running" });
+
+    await aiRunWriter.finishRun(runId, {
+      status: "succeeded",
+      resolvedModel: "fake",
+      latencyMs: 12,
+    });
+
+    const [closed] = await db
+      .select({
+        status: aiRuns.status,
+        completedAt: aiRuns.completedAt,
+        latencyMs: aiRuns.latencyMs,
+        resolvedModel: aiRuns.resolvedModel,
+      })
+      .from(aiRuns)
+      .where(eq(aiRuns.id, runId));
+
+    expect(closed).toMatchObject({
+      status: "succeeded",
+      latencyMs: 12,
+      resolvedModel: "fake",
+    });
+    expect(closed?.completedAt).toBeInstanceOf(Date);
+  });
+
+  it("supersedes only the named user's draft", async () => {
+    await generate();
+    const [mine] = await draftsOf();
+
+    const otherId = uuidv7();
+    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.transaction(async (tx) => {
+      await supersede(tx, otherId, mine?.id as string);
+    });
+
+    expect((await draftsOf())[0]?.status).toBe("draft");
+  });
+
+  it("never lets an exercise outside the catalog reach a cycle", async () => {
+    // Retiring an exercise does not retract a plan already written from it;
+    // that is what the approval re-check is for, not the generator.
+    await db.update(exercises).set({ active: false });
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    const days = await db
+      .select({ isRest: workoutDays.isRest })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, outcome.cycleId));
+
+    expect(days).toHaveLength(14);
+    expect(days.every((day) => day.isRest)).toBe(true);
+  });
+});

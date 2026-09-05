@@ -1,0 +1,69 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { requireApiUser } from "@/server/auth/middleware";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+
+/**
+ * Generate the user's first cycle from their onboarding answers.
+ *
+ * A POST rather than a GET even though it reads like one: generating writes an
+ * `ai_runs` row, a draft and a cycle, and it costs a model call. It is also
+ * deliberately not idempotent-by-accident — a second call hands back the draft
+ * already waiting rather than producing another, and only `regenerate` asks for
+ * a new one.
+ */
+export const dynamic = "force-dynamic";
+
+const requestSchema = z.object({
+  /** Throw the waiting draft away and plan again. */
+  regenerate: z.boolean().default(false),
+});
+
+/**
+ * Both refusals are conflicts, so the message is what tells them apart on
+ * screen. Mapped here rather than given their own `ApiErrorCode`s: neither is a
+ * new kind of failure, they are two states this one endpoint cannot run from.
+ */
+const FAILURES = {
+  not_onboarded: ["conflict", "Finish onboarding first."],
+  already_active: ["conflict", "You already have an active cycle."],
+} as const;
+
+export async function POST(request: Request): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-generate", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const body = await parseJsonBody(request, requestSchema);
+  if (!body.ok) return body.response;
+
+  const outcome = await generateFirstCycle(auth.user.id, {
+    regenerate: body.data.regenerate,
+  });
+
+  if (!outcome.ok) {
+    const [code, message] = FAILURES[outcome.reason];
+    return apiError(code, message);
+  }
+
+  // 200, not 201: nothing was created, the caller is being pointed at the draft
+  // it already had.
+  if (outcome.existing) {
+    return NextResponse.json({ cycleId: outcome.cycleId, existing: true });
+  }
+
+  return NextResponse.json(
+    {
+      cycleId: outcome.cycleId,
+      source: outcome.source,
+      summary: outcome.summary,
+      warnings: outcome.warnings,
+    },
+    { status: 201 },
+  );
+}

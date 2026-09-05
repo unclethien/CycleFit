@@ -4,16 +4,23 @@ import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import { planDraftSchema } from "@/server/ai/schemas/plan-draft";
 import type {
+  AiResult,
   PlanCandidate,
   PlanGenerationInput,
   PlannerProfile,
 } from "@/server/ai/gateway/types";
+import type {
+  AiRunWriter,
+  FinishRunInput,
+  StartRunInput,
+} from "@/server/repositories/ai-runs";
 
 /**
  * The fake is what every test and every `ENABLE_AI=false` dev session plans
- * from, so these pin the three properties the rest of the app leans on:
- * determinism, never inventing an action outside the allowed set, and — for a
- * first cycle — emitting something the safety gates actually accept.
+ * from, so these pin the four properties the rest of the app leans on:
+ * determinism, never inventing an action outside the allowed set, emitting a
+ * first cycle the safety gates actually accept, and recording every attempt as
+ * a run — including the attempts it is told to fail.
  */
 
 const STARTS_ON = "2026-09-07";
@@ -90,13 +97,44 @@ const laterCycle: PlanGenerationInput = {
   allowedActions,
 };
 
+/** The payload of a call that was supposed to succeed. */
+function dataOf<T>(result: AiResult<T>): T {
+  if (result.outcome !== "ok") {
+    throw new Error(`expected an ok result, got ${result.outcome}`);
+  }
+  return result.data;
+}
+
+/** An in-memory `ai_runs`, so the run contract is testable without Postgres. */
+function recorder(): AiRunWriter & {
+  started: StartRunInput[];
+  finished: (FinishRunInput & { runId: string })[];
+} {
+  const started: StartRunInput[] = [];
+  const finished: (FinishRunInput & { runId: string })[] = [];
+
+  return {
+    started,
+    finished,
+    startRun(run) {
+      started.push(run);
+      return Promise.resolve(`run-${String(started.length)}`);
+    },
+    finishRun(runId, run) {
+      finished.push({ ...run, runId });
+      return Promise.resolve();
+    },
+  };
+}
+
 describe("FakeGateway.generateWorkoutPlan", () => {
   it("returns a 14-day draft in an AiResult envelope", async () => {
     const gateway = new FakeGateway();
     const result = await gateway.generateWorkoutPlan(input);
 
-    expect(result.data.days).toHaveLength(14);
-    expect(result.data.schemaVersion).toBe(1);
+    expect(result.outcome).toBe("ok");
+    expect(dataOf(result).days).toHaveLength(14);
+    expect(dataOf(result).schemaVersion).toBe(1);
     expect(result.runId).toMatch(/^fake-plan-/);
     // No model was resolved because no model was called.
     expect(result.resolvedModel).toBeNull();
@@ -105,12 +143,12 @@ describe("FakeGateway.generateWorkoutPlan", () => {
 
   it("emits a first cycle the schema and the gates both accept", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.generateWorkoutPlan(input);
+    const plan = dataOf(await gateway.generateWorkoutPlan(input));
 
-    expect(planDraftSchema.safeParse(result.data).success).toBe(true);
+    expect(planDraftSchema.safeParse(plan).success).toBe(true);
 
     let counter = 0;
-    const gated = validateFirstCycle(result.data, {
+    const gated = validateFirstCycle(plan, {
       startsOn: STARTS_ON,
       profile,
       candidatesById: new Map(
@@ -131,22 +169,20 @@ describe("FakeGateway.generateWorkoutPlan", () => {
 
   it("plans a first cycle only on the days the user offered", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.generateWorkoutPlan(input);
+    const plan = dataOf(await gateway.generateWorkoutPlan(input));
 
     // 2026-09-07 is a Monday, so offsets 0, 2 and 4 are the offered weekdays.
-    const training = result.data.days
-      .filter((day) => !day.isRest)
-      .map((day) => day.dayOffset);
+    const training = plan.days.filter((day) => !day.isRest).map((day) => day.dayOffset);
 
     expect(training).toEqual([0, 2, 4, 7, 9, 11]);
   });
 
   it("only ever selects actions from the allowed set", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.generateWorkoutPlan(laterCycle);
+    const plan = dataOf(await gateway.generateWorkoutPlan(laterCycle));
 
     const allowedIds = new Set(allowedActions.map((action) => action.id));
-    const used = result.data.days
+    const used = plan.days
       .flatMap((day) => day.exercises)
       .map((exercise) => exercise.allowedActionId);
 
@@ -157,9 +193,9 @@ describe("FakeGateway.generateWorkoutPlan", () => {
   it("leaves a first cycle's exercises unattached to any action", async () => {
     // Cycle one has no history, so there is no engine-approved move to cite.
     const gateway = new FakeGateway();
-    const result = await gateway.generateWorkoutPlan(input);
+    const plan = dataOf(await gateway.generateWorkoutPlan(input));
 
-    const used = result.data.days.flatMap((day) => day.exercises);
+    const used = plan.days.flatMap((day) => day.exercises);
     expect(used.length).toBeGreaterThan(0);
     expect(used.every((exercise) => exercise.allowedActionId === null)).toBe(true);
   });
@@ -179,9 +215,9 @@ describe("FakeGateway.generateWorkoutPlan", () => {
     const gateway = new FakeGateway();
 
     for (const request of [input, laterCycle]) {
-      const result = await gateway.generateWorkoutPlan(request);
+      const plan = dataOf(await gateway.generateWorkoutPlan(request));
 
-      for (const day of result.data.days) {
+      for (const day of plan.days) {
         if (day.isRest) expect(day.exercises).toHaveLength(0);
         else expect(day.exercises.length).toBeGreaterThan(0);
       }
@@ -190,36 +226,118 @@ describe("FakeGateway.generateWorkoutPlan", () => {
 
   it("falls back to all rest days when the engine allows nothing", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.generateWorkoutPlan({
-      ...laterCycle,
-      allowedActions: [],
-    });
+    const plan = dataOf(
+      await gateway.generateWorkoutPlan({ ...laterCycle, allowedActions: [] }),
+    );
 
-    expect(result.data.days.every((day) => day.isRest)).toBe(true);
+    expect(plan.days.every((day) => day.isRest)).toBe(true);
+  });
+});
+
+describe("FakeGateway failure seams", () => {
+  it("reports an unparseable response as a validation failure", async () => {
+    const gateway = new FakeGateway({ failWith: "zod" });
+    const result = await gateway.generateWorkoutPlan(input);
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.data).toBeNull();
+    expect(result.runId).toMatch(/^fake-plan-/);
+  });
+
+  it("reports a timeout and a transport error as themselves", async () => {
+    for (const [fault, outcome] of [
+      ["timeout", "timeout"],
+      ["error", "failed_error"],
+    ] as const) {
+      const result = await new FakeGateway({ failWith: fault }).generateWorkoutPlan(
+        input,
+      );
+
+      expect(result.outcome).toBe(outcome);
+      expect(result.data).toBeNull();
+    }
+  });
+
+  it("can answer with a plan naming an exercise nobody was offered", async () => {
+    // The call succeeds and the JSON is well formed; only the gates can catch
+    // this, which is the point of being able to produce it.
+    const gateway = new FakeGateway({ failWith: "outside_pool" });
+    const plan = dataOf(await gateway.generateWorkoutPlan(input));
+
+    expect(planDraftSchema.safeParse(plan).success).toBe(true);
+
+    const offered = new Set(candidates.map((candidate) => candidate.exerciseId));
+    const named = plan.days.flatMap((day) =>
+      day.exercises.map((exercise) => exercise.exerciseId),
+    );
+
+    expect(named.some((id) => !offered.has(id))).toBe(true);
+  });
+});
+
+describe("FakeGateway run recording", () => {
+  it("opens a run before the call and closes it as succeeded", async () => {
+    const runs = recorder();
+    const result = await new FakeGateway({ runs }).generateWorkoutPlan(input);
+
+    expect(runs.started).toEqual([
+      {
+        userId: input.userId,
+        task: "plan_generation",
+        requestedModel: "planner",
+        schemaVersion: 1,
+      },
+    ]);
+    expect(result.runId).toBe("run-1");
+    expect(runs.finished).toHaveLength(1);
+    expect(runs.finished[0]?.status).toBe("succeeded");
+    expect(runs.finished[0]?.runId).toBe("run-1");
+  });
+
+  it("closes a failed call too, so a timeout is not silence", async () => {
+    const runs = recorder();
+    const result = await new FakeGateway({
+      runs,
+      failWith: "timeout",
+    }).generateWorkoutPlan(input);
+
+    expect(result.outcome).toBe("timeout");
+    expect(runs.started).toHaveLength(1);
+    expect(runs.finished[0]?.status).toBe("timeout");
+  });
+
+  it("counts the validation error that made a response unusable", async () => {
+    const runs = recorder();
+    await new FakeGateway({ runs, failWith: "zod" }).generateWorkoutPlan(input);
+
+    expect(runs.finished[0]?.status).toBe("failed_validation");
+    expect(runs.finished[0]?.validationErrorCount).toBe(1);
   });
 });
 
 describe("FakeGateway.createEmbeddings", () => {
   it("returns one vector per input text, with matching metadata", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.createEmbeddings({
-      texts: ["barbell squat", "romanian deadlift"],
-    });
+    const data = dataOf(
+      await gateway.createEmbeddings({ texts: ["barbell squat", "romanian deadlift"] }),
+    );
 
-    expect(result.data.embeddings).toHaveLength(2);
-    for (const vector of result.data.embeddings) {
-      expect(vector).toHaveLength(result.data.dimensions);
+    expect(data.embeddings).toHaveLength(2);
+    for (const vector of data.embeddings) {
+      expect(vector).toHaveLength(data.dimensions);
     }
-    expect(result.data.model).toBe("fake-embedding-v1");
+    expect(data.model).toBe("fake-embedding-v1");
   });
 
   it("gives identical text identical vectors, and different text different ones", async () => {
     const gateway = new FakeGateway();
-    const result = await gateway.createEmbeddings({
-      texts: ["front squat", "front squat", "bench press"],
-    });
+    const data = dataOf(
+      await gateway.createEmbeddings({
+        texts: ["front squat", "front squat", "bench press"],
+      }),
+    );
 
-    const [a, b, c] = result.data.embeddings;
+    const [a, b, c] = data.embeddings;
     expect(a).toEqual(b);
     expect(a).not.toEqual(c);
   });
@@ -233,7 +351,7 @@ describe("FakeGateway other operations", () => {
       metrics: { totalVolumeKg: 4200 },
     });
 
-    expect(result.data.headline).toBeTruthy();
+    expect(dataOf(result).headline).toBeTruthy();
     expect(result.resolvedModel).toBeNull();
   });
 
@@ -244,8 +362,9 @@ describe("FakeGateway other operations", () => {
       mimeType: "video/mp4",
     });
 
-    expect(result.data.detected.length).toBeGreaterThan(0);
-    const [first] = result.data.detected;
+    const data = dataOf(result);
+    expect(data.detected.length).toBeGreaterThan(0);
+    const [first] = data.detected;
     expect(first?.confidence).toBeGreaterThan(0);
     expect(first?.confidence).toBeLessThanOrEqual(1);
   });

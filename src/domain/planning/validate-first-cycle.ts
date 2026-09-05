@@ -6,7 +6,7 @@ import {
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
 
 import type { PlanCandidate, PlanDraftPayload, PlannerProfile } from "./contract";
-import { estimateDayMinutes } from "./estimate-duration";
+import { estimateDayMinutes, type TimedExercise } from "./estimate-duration";
 
 /**
  * The gate wall between a generated draft and a plan the app will store
@@ -39,7 +39,8 @@ export type GateError = {
   message: string;
 };
 
-export type FirstCycleContext = {
+/** Everything the gates need to know about the user they are protecting. */
+export type GateContext = {
   /** ISO local date of day offset 0. */
   startsOn: string;
   profile: PlannerProfile;
@@ -48,6 +49,9 @@ export type FirstCycleContext = {
   userEquipmentSlugs: ReadonlySet<string>;
   restrictedPatternSlugs: ReadonlySet<string>;
   restrictedExerciseIds: ReadonlySet<string>;
+};
+
+export type FirstCycleContext = GateContext & {
   /**
    * Mints the client-side ids `CyclePlan` requires. Injected so a test can make
    * the conversion deterministic; production passes `uuidv7`.
@@ -58,6 +62,27 @@ export type FirstCycleContext = {
 export type FirstCycleResult =
   | { ok: true; plan: CyclePlan; warnings: string[] }
   | { ok: false; errors: GateError[] };
+
+/**
+ * What gates 2 to 9 actually read off a day.
+ *
+ * Structural, because the same questions are asked twice about two different
+ * shapes: of a generated draft before anything is written, and of the stored
+ * rows again when the user approves it. Both satisfy this; sharing it means the
+ * approval-time re-check runs the same code rather than a second implementation
+ * that would drift from the first one gate at a time.
+ */
+export type GateExercise = TimedExercise & {
+  exerciseId: string;
+  targetRir: number | null;
+  targetRpe: number | null;
+};
+
+export type GateDay = {
+  dayOffset: number;
+  isRest: boolean;
+  exercises: readonly GateExercise[];
+};
 
 /** The weekday (0 = Sunday) that a day offset falls on. */
 export function weekdayForOffset(startsOn: string, dayOffset: number): number {
@@ -118,9 +143,9 @@ export function validateFirstCycle(
   };
 
   checkShape(draft, fail);
-  checkSchedule(draft, context, fail);
-  checkExercises(draft, context, fail);
-  checkBudget(draft, context, fail);
+  checkSchedule(draft.days, context, fail);
+  checkExercises(draft.days, context, fail);
+  checkBudget(draft.days, context, fail);
 
   // Gate 8 last, because it is the one that needs the converted tree, and its
   // bounds checks read better after the semantic gates have had their say.
@@ -136,6 +161,40 @@ export function validateFirstCycle(
   if (errors.length > 0) return { ok: false, errors };
 
   return { ok: true, plan: parsed.data, warnings: draft.warnings };
+}
+
+/**
+ * The gates again, on the rows as they now stand, at the moment a person
+ * approves them.
+ *
+ * Between generation and approval the world moves: equipment gets unticked, a
+ * restriction gets added, an exercise gets retired, the user edits a day onto a
+ * weekday they do not train. The draft was safe when it was written; this asks
+ * whether it is still safe to make live.
+ *
+ * Gates 1 and 8 are absent because the caller has already run them — the stored
+ * tree is parsed with `cyclePlanSchema`, which is what gate 8 is, and which
+ * counts the fourteen days that gate 1 counts. Re-running them here would only
+ * assert the parse twice.
+ */
+export function revalidateStoredCycle(
+  plan: CyclePlan,
+  context: Omit<GateContext, "startsOn">,
+): GateError[] {
+  const errors: GateError[] = [];
+  const fail = (gate: GateId, path: string, message: string) => {
+    errors.push({ gate, path, message });
+  };
+
+  // The stored plan carries the date it was written for; the schedule gate has
+  // to read weekdays against that, not against the day of the approval.
+  const scoped: GateContext = { ...context, startsOn: plan.startsOn };
+
+  checkSchedule(plan.days, scoped, fail);
+  checkExercises(plan.days, scoped, fail);
+  checkBudget(plan.days, scoped, fail);
+
+  return errors;
 }
 
 type Fail = (gate: GateId, path: string, message: string) => void;
@@ -169,13 +228,13 @@ function checkShape(draft: PlanDraftPayload, fail: Fail): void {
 
 /** Gate 2: no training on a weekday the user did not offer. */
 function checkSchedule(
-  draft: PlanDraftPayload,
-  context: FirstCycleContext,
+  days: readonly GateDay[],
+  context: GateContext,
   fail: Fail,
 ): void {
   const available = new Set(context.profile.availableDays);
 
-  for (const [index, day] of draft.days.entries()) {
+  for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
 
     const weekday = weekdayForOffset(context.startsOn, day.dayOffset);
@@ -191,11 +250,11 @@ function checkSchedule(
 
 /** Gates 3, 4, 5 and 7, all of which are questions about one exercise. */
 function checkExercises(
-  draft: PlanDraftPayload,
-  context: FirstCycleContext,
+  days: readonly GateDay[],
+  context: GateContext,
   fail: Fail,
 ): void {
-  for (const [dayIndex, day] of draft.days.entries()) {
+  for (const [dayIndex, day] of days.entries()) {
     for (const [index, exercise] of day.exercises.entries()) {
       const path = `days[${String(dayIndex)}].exercises[${String(index)}]`;
       const candidate = context.candidatesById.get(exercise.exerciseId);
@@ -246,12 +305,8 @@ function checkExercises(
 }
 
 /** Gate 9: no day longer than the user said they have. */
-function checkBudget(
-  draft: PlanDraftPayload,
-  context: FirstCycleContext,
-  fail: Fail,
-): void {
-  for (const [index, day] of draft.days.entries()) {
+function checkBudget(days: readonly GateDay[], context: GateContext, fail: Fail): void {
+  for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
 
     const minutes = estimateDayMinutes(day);

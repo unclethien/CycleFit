@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Generation service, drafts and approval"
-status: pending
+status: completed
 priority: P1
 effort: "1.5d"
 dependencies: [1]
@@ -160,20 +160,67 @@ the allowlisted keys.
 9. `pnpm verify`, `pnpm test:integration`. Commit:
    `feat(planning): generate, validate and approve the first cycle`.
 
+## Implementation Notes
+
+Recorded 2026-09-05, after `pnpm verify` and `pnpm test:integration` green.
+
+- **No `fromCyclePlan` adapter (step 7).** The adapter the step describes
+  cannot be written honestly: `cyclePlanSchema` allows a null `sets`, a null
+  `restSeconds` and an absent note, while the draft payload requires
+  `sets >= 1`, a non-null `restSeconds` and a non-empty explanation. Any
+  faithful conversion has to invent those values, and a `?? 0` on `sets` would
+  make activation refuse a generated cycle whose owner had merely cleared a
+  note. The gates are shared structurally instead: `estimate-duration.ts` takes
+  a nullable-tolerant `TimedExercise`, `validate-first-cycle.ts` exports
+  `GateDay`/`GateExercise` that both a draft day and a stored `CyclePlan` day
+  satisfy, and `revalidateStoredCycle(plan, context)` runs gates 2, 3, 4, 5, 7
+  and 9 over the stored tree. Gates 1 and 8 are skipped there because
+  `activateCycle` has already parsed the same tree with `cyclePlanSchema`,
+  which is gate 8 and which counts gate 1's fourteen days.
+- **`ENABLE_AI` moved into the gateway binding.** `getAiGateway()` now returns
+  `AiGateway | null` — null when AI is off — and the generation service no
+  longer reads the flag. This is what decision 2 asks for (the template runs
+  directly, `FakeGateway` is a test binding) and it leaves the flag read in the
+  one place `docs/AI_ARCHITECTURE.md` says it belongs. It is also what makes
+  the fallback ladder testable at all: a service that checks the flag itself
+  can never reach the gateway under `ENABLE_AI=false`, so no test seam could
+  drive the failure branches.
+- **New file not in the list: `src/server/services/planning-context.ts`.**
+  `loadPlanningContext(userId, tx?)` assembles the profile, the pool and the
+  gate context once for both callers, and takes a transaction runner so the
+  activation re-check runs on the transaction's own view. Two assemblies would
+  have been two chances to hand the same gates different worlds.
+- **`parseJsonBody` treats an absent body as `{}`.** The only field on this
+  route is optional, so "generate my first cycle" is a POST with nothing to
+  say; every other schema still rejects the empty object, and names the fields
+  it wanted while doing so.
+- **Gate 2 and gate 3 re-checks are proven by profile and equipment changes,
+  not by deactivating an exercise.** A deactivated exercise is already refused
+  by activation's existing `active` check, so that case proves nothing about
+  the new code. The suite narrows `available_days` (gate 2) and removes the
+  user's equipment (gates 3 and 4) instead, and pins that a cycle without a
+  `plan_draft_id` still activates after the same pool change.
+- **Timezone risk closed.** A case fakes only `Date`, sets the clock to
+  04:30 UTC and the profile to `America/Chicago`, and pins `starts_on` to the
+  previous calendar day.
+
 ## Success Criteria
 
-- [ ] `POST /api/cycles/generate` returns 201 with a 14-day
+- [x] `POST /api/cycles/generate` returns 201 with a 14-day
       `source=deterministic` draft under `ENABLE_AI=false`; 200 `existing` on
       repeat; 409 with an active cycle; 409 "Finish onboarding first." before
       onboarding.
-- [ ] Every fallback branch (zod fail, timeout, domain-invalid) ends in a
+- [x] Every fallback branch (zod fail, timeout, domain-invalid) ends in a
       template cycle and the matching `ai_runs.status` / `plan_drafts.status`.
-- [ ] Activation of a generated draft re-validates and marks `approved`;
-      deactivating an exercise beforehand makes it refuse with `invalid`.
-- [ ] Draft delete marks `rejected`; regenerate marks `superseded`.
-- [ ] Manual cycles behave exactly as before (existing integration suite
+- [x] Activation of a generated draft re-validates and marks `approved`;
+      a pool or schedule change beforehand makes it refuse with `invalid`
+      (see the implementation note on why this replaces deactivating an
+      exercise).
+- [x] Draft delete marks `rejected`; regenerate marks `superseded`.
+- [x] Manual cycles behave exactly as before (existing integration suite
       green with only the additive `draft: null`).
-- [ ] `pnpm verify` and `pnpm test:integration` green.
+- [x] `pnpm verify` and `pnpm test:integration` green (480 integration tests
+      across 29 files).
 
 ## Risk Assessment
 

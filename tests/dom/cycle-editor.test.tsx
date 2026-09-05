@@ -42,6 +42,7 @@ function activeCycle(): EditableCycle {
     endsOn: "2026-09-20",
     goal: "Peak",
     source: "manual",
+    draft: null,
     days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
       dayOffset,
       name: null,

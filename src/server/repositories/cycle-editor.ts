@@ -12,10 +12,16 @@ import { db } from "@/server/db/client";
 import {
   exerciseGroups,
   exercises,
+  planDrafts,
   plannedExercises,
   trainingCycles,
   workoutDays,
 } from "@/server/db/schema";
+import {
+  markDecided,
+  readDraftDigest,
+  type PlanDraftDigest,
+} from "@/server/repositories/plan-drafts";
 
 /**
  * Writes and whole-tree reads of the manual plan builder.
@@ -37,6 +43,12 @@ export type CycleSummary = {
   approvedAt: Date | null;
   workoutDayCount: number;
   plannedExerciseCount: number;
+  /**
+   * The generated plan's own words about itself — what it set out to do and
+   * what it could not honour. Null for a cycle a person wrote, which has no
+   * draft behind it and needs no banner.
+   */
+  draft: PlanDraftDigest | null;
 };
 
 export type EditableExercise = {
@@ -84,6 +96,7 @@ export type EditableCycle = {
   endsOn: string;
   goal: string | null;
   source: "manual" | "deterministic" | "ai";
+  draft: PlanDraftDigest | null;
   days: EditableDay[];
 };
 
@@ -98,7 +111,7 @@ function toNumber(value: string | null): number | null {
 }
 
 export async function listCycles(userId: string): Promise<CycleSummary[]> {
-  return db
+  const rows = await db
     .select({
       id: trainingCycles.id,
       status: trainingCycles.status,
@@ -122,10 +135,17 @@ export async function listCycles(userId: string): Promise<CycleSummary[]> {
         join "workout_days" wd on wd."id" = pe."workout_day_id"
         where wd."cycle_id" = "training_cycles"."id"
       )`,
+      draftPayload: planDrafts.payload,
     })
     .from(trainingCycles)
+    .leftJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
     .where(eq(trainingCycles.userId, userId))
     .orderBy(asc(trainingCycles.startsOn), asc(trainingCycles.id));
+
+  return rows.map(({ draftPayload, ...cycle }) => ({
+    ...cycle,
+    draft: readDraftDigest(draftPayload),
+  }));
 }
 
 /**
@@ -147,12 +167,16 @@ export async function findEditableCycle(
       endsOn: trainingCycles.endsOn,
       goal: trainingCycles.goal,
       source: trainingCycles.source,
+      draftPayload: planDrafts.payload,
     })
     .from(trainingCycles)
+    .leftJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
     .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
     .limit(1);
 
   if (!cycle) return undefined;
+
+  const { draftPayload, ...cycleRow } = cycle;
 
   const days = await db
     .select({
@@ -213,7 +237,8 @@ export async function findEditableCycle(
         ]);
 
   return {
-    ...cycle,
+    ...cycleRow,
+    draft: readDraftDigest(draftPayload),
     days: days.map((day) => ({
       dayOffset: day.dayOffset,
       name: day.name,
@@ -253,6 +278,20 @@ export class CycleNotEditableError extends Error {
 }
 
 /**
+ * Where a cycle came from.
+ *
+ * Defaulted rather than required so the manual builder — which has no draft and
+ * never will — stays a two-argument call, and so no existing caller can acquire
+ * a `plan_draft_id` by forgetting an argument.
+ */
+export type CycleOrigin = {
+  source: "manual" | "deterministic" | "ai";
+  planDraftId: string | null;
+};
+
+const MANUAL: CycleOrigin = { source: "manual", planDraftId: null };
+
+/**
  * Create a draft cycle from a plan tree.
  *
  * `numeric` targets are normalized to the column's scale on the way in, so the
@@ -260,7 +299,11 @@ export class CycleNotEditableError extends Error {
  * would serialize the number acceptably on its own — this is about the stored
  * form being unambiguous, not about avoiding a lost digit.
  */
-export async function createCycle(userId: string, plan: CyclePlan): Promise<string> {
+export async function createCycle(
+  userId: string,
+  plan: CyclePlan,
+  origin: CycleOrigin = MANUAL,
+): Promise<string> {
   const cycleId = uuidv7();
 
   await db.transaction(async (tx) => {
@@ -273,7 +316,8 @@ export async function createCycle(userId: string, plan: CyclePlan): Promise<stri
       startsOn: plan.startsOn,
       endsOn: cycleEndDate(plan.startsOn),
       goal: plan.goal,
-      source: "manual",
+      source: origin.source,
+      planDraftId: origin.planDraftId,
     });
 
     await writePlanTree(tx, cycleId, plan);
@@ -335,23 +379,38 @@ export async function replaceCyclePlan(
   });
 }
 
-/** Deletes a draft. Anything else is history and stays. */
+/**
+ * Deletes a draft. Anything else is history and stays.
+ *
+ * Throwing away a generated cycle is the user rejecting the plan, so the draft
+ * behind it is marked as such in the same transaction. The row itself survives
+ * the cycle — the foreign key is ON DELETE SET NULL — because what was proposed
+ * and turned down is exactly what the run history is for.
+ */
 export async function deleteDraftCycle(
   userId: string,
   cycleId: string,
 ): Promise<boolean> {
-  const deleted = await db
-    .delete(trainingCycles)
-    .where(
-      and(
-        eq(trainingCycles.id, cycleId),
-        eq(trainingCycles.userId, userId),
-        eq(trainingCycles.status, "draft"),
-      ),
-    )
-    .returning({ id: trainingCycles.id });
+  return db.transaction(async (tx) => {
+    const [deleted] = await tx
+      .delete(trainingCycles)
+      .where(
+        and(
+          eq(trainingCycles.id, cycleId),
+          eq(trainingCycles.userId, userId),
+          eq(trainingCycles.status, "draft"),
+        ),
+      )
+      .returning({ planDraftId: trainingCycles.planDraftId });
 
-  return deleted.length > 0;
+    if (!deleted) return false;
+
+    if (deleted.planDraftId !== null) {
+      await markDecided(tx, userId, deleted.planDraftId, "rejected");
+    }
+
+    return true;
+  });
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
