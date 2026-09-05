@@ -15,9 +15,10 @@ blocks: []
 
 ## Overview
 
-**Progress (2026-09-03): 3 of 7 phases done** — Phase 1 (licence/docs,
+**Progress (2026-09-05): 4 of 7 phases done** — Phase 1 (licence/docs,
 `8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3 (Today/Workout/Plan
-screens, `4bf4b03`+`38dd708`+`831b61c`). Phases 4-7 not started.
+screens, `4bf4b03`+`38dd708`+`831b61c`), Phase 4 (progression engine port and
+workout prefill, `b0d8d53`+`a8769ae`). Phases 5-7 not started.
 
 Executes the accepted brainstorm
 `plans/reports/brainstorm-260903-0928-opengym-look-on-cyclefit.md`. The user
@@ -205,19 +206,20 @@ weight?, reps?, sets?, sec?, why: [template, ...args] }`, `applyPrescription`;
 | 1   | [Licence, inventory and design-system doc](./phase-01-start.md)                              | Done    | —          |
 | 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Done    | 1          |
 | 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done    | 2          |
-| 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Pending | 3          |
+| 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Done    | 3          |
 | 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Pending | 2          |
 | 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Pending | 4, 5       |
 | 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Pending | 3, 5       |
 
-Phases 4-7 have not started; there is no `src/domain/` yet. Phase 3 finished on
-2026-09-03, before the 2026-09-26 timebox cut in decision 9, so the cut is not
-triggered.
+Phases 5-7 have not started. Phase 4 finished on 2026-09-05: `src/domain/`
+now exists (`policies.ts`, `next-prescription.ts`, `one-rm.ts`, `effort.ts`,
+`strategy-map.ts`, `from-cyclefit.ts`). Phase 3 finished on 2026-09-03, before
+the 2026-09-26 timebox cut in decision 9, so the cut is not triggered.
 
-Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4, 5, 6, 7.
-Phase 5 depends only on Phase 2 and could have been pulled earlier if Phase 3
-was blocked — moot now, Phase 3 shipped. Phase 7 is P3 and the first thing
-dropped after the timebox cut.
+Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4 (done),
+5, 6, 7. Phase 5 depends only on Phase 2 and could have been pulled earlier
+if Phase 3 was blocked — moot now, Phase 3 shipped. Next: Phase 5. Phase 7 is
+P3 and the first thing dropped after the timebox cut.
 
 ## Success Criteria
 
@@ -248,10 +250,14 @@ dropped after the timebox cut.
       Met in Phase 2 (`3b7f2c3`): `bottom-nav.tsx` has `nav-today`, `nav-plan`,
       `nav-start` (dumbbell/play icon), `nav-stats`, `library-link`;
       `rest-timer.tsx` restyled as the fixed bar above it.
-- [ ] Progression port: every case of openGym's `progression.test.js`,
+- [x] Progression port: every case of openGym's `progression.test.js`,
       `onerm.test.js` and the effort tests passes in TypeScript; the workout
       screen prefills targets from `nextPrescription` and shows `why`.
-      Not met: Phase 4 has not started, `src/domain/` does not exist.
+      Met in Phase 4 (`b0d8d53`+`a8769ae`): `src/domain/progression/`
+      exists with the ported policies, one-rm, effort, strategy-map,
+      from-cyclefit modules and translated tests; `set-entry.ts` prefills
+      from the prescription and `exercise-card.tsx` shows the kind chip and
+      why sheet.
 - [ ] Stats: activity heatmap, muscle map (front/back, week/month/all,
       untrained list), per-exercise e1RM curve, history list reachable from
       Stats.
@@ -262,17 +268,17 @@ dropped after the timebox cut.
       Not met: Phase 7 has not started.
 - [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
       every phase; offline cold-start journey unchanged.
-      Not fully met: true through Phase 3 (`pnpm verify` exit 0 with
-      `/today`/`/workout` static, `pnpm test` 900/85, `pnpm test:integration`
-      406, `pnpm test:e2e` 30, at `831b61c`) but the criterion covers every
-      phase and Phases 4-7 have not run.
-- [ ] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
+      Not fully met: true through Phase 4 (`pnpm verify` green, 94 files /
+      1151 unit+dom, `pnpm test:integration` 412, `pnpm test:e2e` 30/30) but
+      the criterion covers every phase and Phases 5-7 have not run.
+- [x] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
       dependency; whole-app plan Phase 4 row and `docs/PROGRESSION_ENGINE.md`
       point at the port.
-      Partly met: the AI first cycle plan's `plan.md` (line 143-147) and
-      whole-app plan's `plan.md` (line 44) both already reference this plan's
-      Phase 2/4. `docs/PROGRESSION_ENGINE.md` does not yet mention the port or
-      this plan (grepped, no hits) — that rewrite is Phase 4 work.
+      Met: the AI first cycle plan's `plan.md` (line 143-147) and whole-app
+      plan's `plan.md` (line 44) already reference this plan's Phase 2/4;
+      `docs/PROGRESSION_ENGINE.md` was rewritten in Phase 4 around the ported
+      engine (policy table, stall/deload rules, strategy mapping, adapter,
+      where the prescription is computed and cached).
 
 ## Docs impact
 
