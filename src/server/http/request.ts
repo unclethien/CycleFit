@@ -95,6 +95,11 @@ export type ParsedBody<T> =
  *
  * The cap is checked against the actual bytes read, not just `Content-Length`,
  * because that header is caller-supplied and can lie.
+ *
+ * An absent body reads as `{}` rather than as malformed JSON. An endpoint whose
+ * input is entirely optional should accept "do the thing" with nothing to say,
+ * and for every other schema the empty object still fails validation — with the
+ * fields it wanted named, which is the more useful of the two errors anyway.
  */
 export async function parseJsonBody<S extends z.ZodType>(
   request: Request,
@@ -125,7 +130,7 @@ export async function parseJsonBody<S extends z.ZodType>(
 
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(raw) as unknown;
+    parsedJson = raw.trim() === "" ? {} : (JSON.parse(raw) as unknown);
   } catch {
     return { ok: false, response: apiError("bad_request", "Body is not valid JSON.") };
   }

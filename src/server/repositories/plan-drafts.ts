@@ -1,0 +1,159 @@
+import "server-only";
+import { and, desc, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { z } from "zod";
+
+import type { PlanDraftPayload } from "@/domain/planning/contract";
+import type { GateError } from "@/domain/planning/validate-first-cycle";
+import { db, type TransactionRunner } from "@/server/db/client";
+import { planDrafts, trainingCycles } from "@/server/db/schema";
+import { markUserDecision } from "./ai-runs";
+
+/**
+ * The drafts a person decides about (docs/AI_SAFETY.md, step four of the
+ * safety chain).
+ *
+ * A draft is the record of what was proposed, kept whether or not it was taken:
+ * an approved one says what the user agreed to, a rejected one says what they
+ * turned down, and an `invalid` one says the generator produced something the
+ * gates refused — which is the only trace that a model got it wrong, since
+ * nothing invalid is ever written into a cycle.
+ *
+ * Only a draft that carries a cycle can be acted on. An `invalid` draft has
+ * none, which is why the finder below joins through `training_cycles` rather
+ * than reading this table alone.
+ */
+
+export type PlanDraftStatus = (typeof planDrafts.status.enumValues)[number];
+
+export type InsertDraftInput = {
+  userId: string;
+  /** Null for a deterministic template draft — no model was involved. */
+  aiRunId: string | null;
+  payload: PlanDraftPayload;
+  status: Extract<PlanDraftStatus, "draft" | "invalid">;
+  /** The gates that refused it. Only ever set alongside `invalid`. */
+  validationErrors?: GateError[];
+};
+
+export async function insertDraft(input: InsertDraftInput): Promise<string> {
+  const id = uuidv7();
+
+  await db.insert(planDrafts).values({
+    id,
+    userId: input.userId,
+    cycleReviewId: null,
+    aiRunId: input.aiRunId,
+    payload: input.payload,
+    status: input.status,
+    validationErrors: input.validationErrors ?? null,
+  });
+
+  return id;
+}
+
+/**
+ * What the user still has waiting for a decision, if anything.
+ *
+ * Scoped to a draft cycle rather than to the draft row because a generated plan
+ * the user has already activated or thrown away is decided, and offering it
+ * back would let a second generation attach to a cycle that is already live.
+ */
+export type GeneratedDraftCycle = {
+  cycleId: string;
+  planDraftId: string;
+  aiRunId: string | null;
+  payload: unknown;
+};
+
+export async function findGeneratedDraftCycle(
+  userId: string,
+): Promise<GeneratedDraftCycle | undefined> {
+  const [row] = await db
+    .select({
+      cycleId: trainingCycles.id,
+      planDraftId: planDrafts.id,
+      aiRunId: planDrafts.aiRunId,
+      payload: planDrafts.payload,
+    })
+    .from(trainingCycles)
+    .innerJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
+    .where(
+      and(
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+        eq(planDrafts.userId, userId),
+        eq(planDrafts.status, "draft"),
+      ),
+    )
+    .orderBy(desc(trainingCycles.createdAt), desc(trainingCycles.id))
+    .limit(1);
+
+  return row;
+}
+
+/**
+ * Record the person's answer, on the draft and on the run behind it.
+ *
+ * Both rows or neither: `plan_drafts.status` is what the app reads back and
+ * `ai_runs.user_approved` is the only human signal in the run history, and a
+ * pair that disagrees would make one of the two lie about the same decision.
+ *
+ * Takes a runner so it joins the caller's transaction — approving a draft and
+ * activating its cycle are one event.
+ */
+export async function markDecided(
+  tx: TransactionRunner,
+  userId: string,
+  planDraftId: string,
+  status: Extract<PlanDraftStatus, "approved" | "rejected">,
+): Promise<void> {
+  const [decided] = await tx
+    .update(planDrafts)
+    .set({ status, decidedAt: new Date() })
+    .where(and(eq(planDrafts.id, planDraftId), eq(planDrafts.userId, userId)))
+    .returning({ aiRunId: planDrafts.aiRunId });
+
+  if (decided?.aiRunId) {
+    await markUserDecision(tx, decided.aiRunId, status === "approved");
+  }
+}
+
+/**
+ * Retire a draft the user asked to replace.
+ *
+ * `superseded` rather than `rejected`: the user did not turn this plan down,
+ * they asked for another one, and the two answer different questions when the
+ * run history is read back. No `decided_at` for the same reason — nobody
+ * decided anything about it.
+ */
+export async function supersede(
+  tx: TransactionRunner,
+  userId: string,
+  planDraftId: string,
+): Promise<void> {
+  await tx
+    .update(planDrafts)
+    .set({ status: "superseded" })
+    .where(and(eq(planDrafts.id, planDraftId), eq(planDrafts.userId, userId)));
+}
+
+/**
+ * What the review banner shows above a generated cycle.
+ *
+ * Read back through a lenient schema rather than cast: the column is `jsonb`
+ * holding a payload written by an older build of this app, and a draft whose
+ * shape has moved on should render without its summary rather than break the
+ * editor that was only ever going to show two strings from it.
+ */
+export type PlanDraftDigest = { summary: string; warnings: string[] };
+
+const digestSchema = z.object({
+  summary: z.string(),
+  warnings: z.array(z.string()),
+});
+
+export function readDraftDigest(payload: unknown): PlanDraftDigest | null {
+  const parsed = digestSchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}

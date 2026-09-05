@@ -29,6 +29,7 @@ function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary 
     approvedAt: null,
     workoutDayCount: 14,
     plannedExerciseCount: 8,
+    draft: null,
     ...overrides,
   };
 }

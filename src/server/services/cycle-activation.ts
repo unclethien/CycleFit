@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, eq, inArray } from "drizzle-orm";
 
+import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
 import { db } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -11,6 +12,8 @@ import {
   trainingCycles,
   workoutDays,
 } from "@/server/db/schema";
+import { markDecided } from "@/server/repositories/plan-drafts";
+import { loadPlanningContext } from "@/server/services/planning-context";
 import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
 
 /**
@@ -45,6 +48,7 @@ export async function activateCycle(
           status: trainingCycles.status,
           startsOn: trainingCycles.startsOn,
           goal: trainingCycles.goal,
+          planDraftId: trainingCycles.planDraftId,
         })
         .from(trainingCycles)
         .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
@@ -218,6 +222,27 @@ export async function activateCycle(
       }
 
       /**
+       * A generated plan is checked once more against the user as they are
+       * now, not as they were when it was written (docs/AI_SAFETY.md, the
+       * human-approval step). Equipment gets unticked, restrictions get added,
+       * exercises get retired, and a day can be dragged onto a weekday the
+       * user does not train — all after the draft was accepted.
+       *
+       * A hand-written cycle skips this: its plan is the user's own decision,
+       * and the gates exist to bound what a generator may hand them.
+       */
+      if (cycle.planDraftId !== null) {
+        const planning = await loadPlanningContext(userId, tx);
+
+        // No usable profile means the questions the gates ask have no answers,
+        // and an unanswerable safety check is a failed one.
+        if (planning === null) return { ok: false, reason: "invalid" } as const;
+
+        const stale = revalidateStoredCycle(persistedPlan.data, planning.gates);
+        if (stale.length > 0) return { ok: false, reason: "invalid" } as const;
+      }
+
+      /**
        * Only a draft goes live, and that is decided by the statement rather
        * than by the read above.
        *
@@ -235,6 +260,13 @@ export async function activateCycle(
         .returning({ id: trainingCycles.id });
 
       if (activated.length === 0) return { ok: false, reason: "not_draft" } as const;
+
+      // Stamped only now, once the cycle is actually live: the draft's record
+      // of a decision and the cycle's state are written by the same commit, so
+      // an approved draft always has a cycle behind it.
+      if (cycle.planDraftId !== null) {
+        await markDecided(tx, userId, cycle.planDraftId, "approved");
+      }
 
       return { ok: true, activatedAt } as const;
     });

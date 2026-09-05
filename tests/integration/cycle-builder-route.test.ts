@@ -311,6 +311,8 @@ describe("GET /api/cycles", () => {
     expect(body.cycles[0].id).toBe(cycleId);
     expect(body.cycles[0].workoutDayCount).toBe(CYCLE_DAY_COUNT);
     expect(body.cycles[0].plannedExerciseCount).toBe(3);
+    // A cycle a person wrote has no draft behind it, so nothing to review.
+    expect(body.cycles[0].draft).toBeNull();
   });
 });
 
@@ -330,6 +332,8 @@ describe("GET /api/cycles/[cycleId]", () => {
     expect(body.cycle.days[0].exercises[1].progressionStrategy).toBe(
       "double_progression",
     );
+    expect(body.cycle.source).toBe("manual");
+    expect(body.cycle.draft).toBeNull();
   });
 
   it("answers not-found for another user's cycle", async () => {

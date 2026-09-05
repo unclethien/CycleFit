@@ -80,6 +80,79 @@ export type PlannerProfile = {
   restrictions: PlannerRestriction[];
 };
 
+/**
+ * Exactly the profile fields a planner may be shown (docs/AI_SAFETY.md
+ * "Privacy": the planner input is built from named fields, never by serializing
+ * a user row).
+ *
+ * Listed as data rather than left implicit in a type so a test can hold the
+ * assembled object against it. A type alone would not catch the assembler
+ * spreading a whole row in — the extra keys would type-check as excess and
+ * still be sent.
+ */
+export const PLANNER_PROFILE_FIELDS = [
+  "goal",
+  "experience",
+  "availableDays",
+  "maxWorkoutMinutes",
+  "effortScale",
+  "noveltyPreference",
+  "unitSystem",
+  "restrictions",
+] as const satisfies readonly (keyof PlannerProfile)[];
+
+/**
+ * The profile as it is stored, where the four answers onboarding collects are
+ * still nullable — a user who has not finished onboarding has a profile row
+ * with defaults in it and nothing to plan from.
+ */
+export type PlannerProfileColumns = {
+  goal: string | null;
+  experience: PlannerProfile["experience"] | null;
+  availableDays: number[] | null;
+  maxWorkoutMinutes: number | null;
+  effortScale: PlannerProfile["effortScale"];
+  noveltyPreference: PlannerProfile["noveltyPreference"];
+  unitSystem: PlannerProfile["unitSystem"];
+};
+
+/**
+ * Build the planner's view of a user, field by named field.
+ *
+ * Null when onboarding left any of its four answers unset: the caller's job is
+ * then to ask the user to finish onboarding, not to plan around a guess.
+ *
+ * Written out longhand on purpose. A spread of the row would be shorter and
+ * would send whatever the row happens to carry — bodyweight, email, the
+ * timezone — to a third-party model the next time a column is added.
+ */
+export function toPlannerProfile(
+  columns: PlannerProfileColumns,
+  restrictions: PlannerRestriction[],
+): PlannerProfile | null {
+  const { goal, experience, availableDays, maxWorkoutMinutes } = columns;
+
+  if (
+    goal === null ||
+    experience === null ||
+    availableDays === null ||
+    maxWorkoutMinutes === null
+  ) {
+    return null;
+  }
+
+  return {
+    goal,
+    experience,
+    availableDays,
+    maxWorkoutMinutes,
+    effortScale: columns.effortScale,
+    noveltyPreference: columns.noveltyPreference,
+    unitSystem: columns.unitSystem,
+    restrictions,
+  };
+}
+
 export type PlanGenerationInput = {
   userId: string;
   /** Null for the first cycle, which is generated from onboarding answers. */
