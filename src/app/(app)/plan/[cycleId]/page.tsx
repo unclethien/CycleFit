@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { requirePageUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 import { findEditableCycle } from "@/server/repositories/cycle-editor";
 
 export const metadata: Metadata = { title: "Cycle" };
@@ -21,5 +22,7 @@ export default async function CyclePage({
   // Route Handler: answering differently would confirm the id exists.
   if (!cycle) notFound();
 
-  return <CycleEditor cycle={cycle} />;
+  // Whether a second opinion is available is a server fact; the banner only
+  // offers Regenerate when there is a model behind it to ask.
+  return <CycleEditor cycle={cycle} aiEnabled={env.ENABLE_AI} />;
 }

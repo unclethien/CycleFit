@@ -31,11 +31,13 @@ import {
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
 import { todayLocalDate } from "@/lib/dates/local-date";
+import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
 
 import { DayCard } from "./day-card";
+import { GeneratedDraftBanner } from "./generated-draft-banner";
 
 /**
  * The manual cycle builder (PRODUCT_SPEC §13).
@@ -144,7 +146,14 @@ function DiscardConfirm({
   );
 }
 
-export function CycleEditor({ cycle }: { cycle?: EditableCycle }) {
+export function CycleEditor({
+  cycle,
+  aiEnabled = false,
+}: {
+  cycle?: EditableCycle;
+  /** Whether asking a model again is on the table; see the banner. */
+  aiEnabled?: boolean;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
 
@@ -213,6 +222,13 @@ export function CycleEditor({ cycle }: { cycle?: EditableCycle }) {
     },
   });
 
+  /**
+   * Asking for a different plan throws the current draft away server-side and
+   * lands on the replacement, so the navigation is part of the mutation rather
+   * than something the banner does afterwards.
+   */
+  const regenerate = useGenerateFirstCycle();
+
   const discard = useMutation({
     mutationFn: () =>
       fetchJson<{ cycleId: string }>(`/api/cycles/${cycle?.id}`, { method: "DELETE" }),
@@ -238,6 +254,25 @@ export function CycleEditor({ cycle }: { cycle?: EditableCycle }) {
           </div>
         </div>
       </div>
+
+      {cycle === undefined ? null : (
+        <GeneratedDraftBanner
+          source={cycle.source}
+          draft={cycle.draft}
+          aiEnabled={aiEnabled}
+          regenerating={regenerate.isPending}
+          error={regenerate.isError ? regenerate.error.message : null}
+          onRegenerate={() => {
+            regenerate
+              .mutateAsync({ regenerate: true })
+              .then((generated) => {
+                router.push(`/plan/${generated.cycleId}`);
+                router.refresh();
+              })
+              .catch(() => undefined);
+          }}
+        />
+      )}
 
       {!isDraft && cycle !== undefined ? (
         <section className="card" data-testid="cycle-locked-notice">

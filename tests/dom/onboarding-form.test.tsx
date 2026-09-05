@@ -101,23 +101,48 @@ beforeEach(() => {
   sent = [];
   router.push.mockClear();
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string, init?: RequestInit) => {
-      sent.push({
-        url,
-        method: init?.method,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-      });
+  vi.stubGlobal("fetch", answering({ cycles: [] }));
+});
+
+/**
+ * The form makes three requests on a good submit: the PUT, the cycles read
+ * that decides where to land, and the generate call. `cyclesBody` is what the
+ * read answers with, which is the only one a test ever needs to vary.
+ */
+function answering(cyclesBody: { cycles: unknown[] }) {
+  return vi.fn((url: string, init?: RequestInit) => {
+    sent.push({
+      url,
+      method: init?.method,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
+
+    if (url === "/api/cycles") {
       return Promise.resolve(
-        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+        new Response(JSON.stringify(cyclesBody), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
       );
-    }),
-  );
-});
+    }
+
+    if (url === "/api/cycles/generate") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ cycleId: "01936b3c-0000-7000-8000-0000000000c1" }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+
+    return Promise.resolve(
+      new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+  });
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -162,7 +187,7 @@ describe("onboarding form", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("PUTs the answers and sends the user on", async () => {
+  it("PUTs the answers and opens the cycle it had written", async () => {
     const user = userEvent.setup();
     renderForm();
 
@@ -172,7 +197,7 @@ describe("onboarding form", () => {
     await user.click(screen.getByTestId("pick-equipment-dumbbell"));
     await user.click(screen.getByTestId("save-onboarding"));
 
-    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(sent[0]).toBeDefined());
 
     expect(sent[0]?.url).toBe("/api/onboarding");
     // PUT, not POST: the same body twice must leave the same rows.
@@ -185,7 +210,62 @@ describe("onboarding form", () => {
       equipmentSlugs: ["barbell"],
     });
 
+    // Nothing planned yet, so the answers become a first cycle to review.
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-0000000000c1",
+      ),
+    );
+    expect(sent.map((request) => request.url)).toEqual([
+      "/api/onboarding",
+      "/api/cycles",
+      "/api/cycles/generate",
+    ]);
+  });
+
+  it("sends someone who already has cycles to today", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", answering({ cycles: [{ id: "existing" }] }));
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    // Re-answering the questions is not a request for another plan.
+    expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(false);
+  });
+
+  it("keeps the saved answers when the planning half fails", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", (url: string) =>
+      url === "/api/cycles"
+        ? Promise.resolve(
+            new Response(
+              JSON.stringify({
+                error: { code: "internal", message: "Could not reach the plan." },
+              }),
+              { status: 500, headers: { "content-type": "application/json" } },
+            ),
+          )
+        : Promise.resolve(
+            new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+    );
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    const failure = await screen.findByTestId("planning-error");
+    expect(failure.textContent).toContain("Could not reach the plan.");
+    // The way out is offered rather than left to the browser's back button.
+    expect(failure.querySelector('a[href="/plan/new"]')).not.toBeNull();
+    expect(screen.queryByTestId("submit-error")).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("sends no equipment when none is picked", async () => {
@@ -195,7 +275,7 @@ describe("onboarding form", () => {
     await fillValidForm(user);
     await user.click(screen.getByTestId("save-onboarding"));
 
-    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(sent[0]).toBeDefined());
     // Training at home with nothing but the floor is a real answer.
     expect(sent[0]?.body).toMatchObject({ equipmentSlugs: [] });
   });
@@ -209,7 +289,7 @@ describe("onboarding form", () => {
     await user.type(screen.getByTestId("restriction-description-0"), "No jumping");
     await user.click(screen.getByTestId("save-onboarding"));
 
-    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(sent[0]).toBeDefined());
 
     const body = sent[0]?.body as { restrictions: Record<string, unknown>[] };
     expect(body.restrictions).toHaveLength(1);
@@ -230,7 +310,7 @@ describe("onboarding form", () => {
     await user.click(screen.getByTestId("pick-restriction-pattern-0-vertical-push"));
     await user.click(screen.getByTestId("save-onboarding"));
 
-    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(sent[0]).toBeDefined());
 
     const body = sent[0]?.body as { restrictions: Record<string, unknown>[] };
     expect(body.restrictions[0]?.movementPatternSlug).toBe("vertical-push");

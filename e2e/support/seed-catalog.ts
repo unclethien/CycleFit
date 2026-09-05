@@ -1,6 +1,14 @@
 import { uuidv7 } from "uuidv7";
 import type { Pool } from "pg";
 
+// Relative, not "@/": this file runs in Playwright's globalSetup, outside the
+// app's module resolution.
+import {
+  slugsForBucket,
+  TEMPLATE_PATTERN_SLUGS,
+  type TemplatePatternSlug,
+} from "../../src/domain/planning/pattern-slugs";
+
 /**
  * A small, deterministic exercise catalog for the browse and filter journeys
  * (PRODUCT_SPEC.md §27 journeys 4 and 5).
@@ -46,6 +54,68 @@ const EQUIPMENT = [
 export const E2E_CATALOG_SIZE = 30;
 const CHEST_COUNT = 18;
 
+/**
+ * One movement pattern per template role, and the order each half of the
+ * catalog walks them in.
+ *
+ * The first-cycle template picks by role and `findPlanningCandidates` joins on
+ * a rank-1 pattern, so an exercise with none is invisible to planning: without
+ * these rows the onboarding journey would land on a cycle of fourteen rest
+ * days. Each half starts on the role its exercises actually look like, so a
+ * bench variation reads as a push.
+ *
+ * Eighteen barbell rows over seven roles leaves every role at least two, and
+ * twelve bodyweight rows at least one — enough for a plan that draws from both
+ * without changing the counts the library journeys assert.
+ */
+const BUCKET_PATTERNS = {
+  push: representative("push"),
+  pull: representative("pull"),
+  hinge: representative("hinge"),
+  knee: representative("knee"),
+  core: representative("core"),
+  carry: representative("carry"),
+  arms: representative("arms"),
+} as const;
+
+const CHEST_PATTERN_ORDER = [
+  BUCKET_PATTERNS.push,
+  BUCKET_PATTERNS.pull,
+  BUCKET_PATTERNS.arms,
+  BUCKET_PATTERNS.core,
+  BUCKET_PATTERNS.knee,
+  BUCKET_PATTERNS.hinge,
+  BUCKET_PATTERNS.carry,
+] as const;
+
+const QUADRICEPS_PATTERN_ORDER = [
+  BUCKET_PATTERNS.knee,
+  BUCKET_PATTERNS.hinge,
+  BUCKET_PATTERNS.core,
+  BUCKET_PATTERNS.carry,
+  BUCKET_PATTERNS.push,
+  BUCKET_PATTERNS.pull,
+  BUCKET_PATTERNS.arms,
+] as const;
+
+function representative(
+  bucket: "push" | "pull" | "hinge" | "knee" | "core" | "carry" | "arms",
+): TemplatePatternSlug {
+  // `slugsForBucket` reads the same map the template plans from, so a rename
+  // there fails here rather than leaving a role nothing can fill.
+  const [first] = slugsForBucket(bucket);
+  if (first === undefined) throw new Error(`No pattern slug for ${bucket}`);
+  return first as TemplatePatternSlug;
+}
+
+/** "horizontal-push" reads as "Horizontal Push"; `movement_patterns.name` is unique. */
+function patternName(slug: string): string {
+  return slug
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 export type E2ESeedSummary = { total: number; chest: number; quadriceps: number };
 
 export const E2E_SEED_SUMMARY: E2ESeedSummary = {
@@ -68,6 +138,13 @@ function spec(index: number) {
     bodyRegion: isChest ? "Upper Body" : "Lower Body",
     muscle: isChest ? MUSCLES[0] : MUSCLES[1],
     equipment: isChest ? EQUIPMENT[0] : EQUIPMENT[1],
+    // The modulo keeps both reads in range; the cast is what says so to the
+    // compiler, which cannot see that.
+    patternSlug: (isChest
+      ? CHEST_PATTERN_ORDER[index % CHEST_PATTERN_ORDER.length]
+      : QUADRICEPS_PATTERN_ORDER[
+          (index - CHEST_COUNT) % QUADRICEPS_PATTERN_ORDER.length
+        ]) as TemplatePatternSlug,
   };
 }
 
@@ -126,6 +203,19 @@ export async function seedCatalog(pool: Pool): Promise<void> {
     equipmentIds.set(item.slug, id);
   }
 
+  // Every slug the template plans around, not only the seven it will use here:
+  // onboarding's restriction picker lists the whole table, and a fixture that
+  // showed a shorter vocabulary than the real catalog would hide a bug in it.
+  const patternIds = new Map<string, string>();
+  for (const slug of Object.keys(TEMPLATE_PATTERN_SLUGS)) {
+    const id = uuidv7();
+    await pool.query(
+      `insert into movement_patterns (id, name, slug) values ($1, $2, $3)`,
+      [id, patternName(slug), slug],
+    );
+    patternIds.set(slug, id);
+  }
+
   for (let index = 0; index < E2E_CATALOG_SIZE; index += 1) {
     const row = spec(index);
 
@@ -158,6 +248,12 @@ export async function seedCatalog(pool: Pool): Promise<void> {
       `insert into exercise_equipment (exercise_id, equipment_id, role, quantity)
        values ($1, $2, 'primary', 1)`,
       [exerciseId, equipmentIds.get(row.equipment.slug)],
+    );
+
+    await pool.query(
+      `insert into exercise_movement_patterns (exercise_id, movement_pattern_id, rank)
+       values ($1, $2, 1)`,
+      [exerciseId, patternIds.get(row.patternSlug)],
     );
   }
 }

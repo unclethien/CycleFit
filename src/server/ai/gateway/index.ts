@@ -4,9 +4,10 @@ import { env } from "@/server/env";
 import type { AiGateway } from "./types";
 
 /**
- * The single place ENABLE_AI is read (AI_ARCHITECTURE.md: "selected once at
- * boot"). Callers ask for `getAiGateway()` and never branch on the flag
- * themselves.
+ * The single place ENABLE_AI decides anything (AI_ARCHITECTURE.md: "selected
+ * once at boot"). Callers ask for `getAiGateway()` and never branch on the flag
+ * to pick a code path; a screen may still read it to know whether an
+ * AI-only affordance is worth offering.
  *
  * Null means this deployment has no model, which is a supported way to run the
  * app rather than a fault: every AI feature has a deterministic path behind it,

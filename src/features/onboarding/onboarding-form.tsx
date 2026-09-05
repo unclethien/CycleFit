@@ -28,6 +28,7 @@ import {
 } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
+import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import {
   EFFORT_SCALE_LABELS,
   NOVELTY_PREFERENCE_LABELS,
@@ -146,6 +147,31 @@ export function OnboardingForm({
 
   const restrictions = useFieldArray({ control: form.control, name: "restrictions" });
 
+  const generate = useGenerateFirstCycle();
+
+  /**
+   * Where a saved profile lands the user.
+   *
+   * Answering the questions is the whole input a first cycle needs, so someone
+   * who has no cycle yet gets one written and opens on it to review
+   * (docs/AI_SAFETY.md: a generated plan is a proposal, not a schedule). Anyone
+   * who already has cycles came here to change their answers, not to be handed
+   * another plan, so they go to today as before.
+   */
+  async function landAfterSaving(): Promise<void> {
+    const { cycles } = await fetchJson<{ cycles: unknown[] }>("/api/cycles");
+
+    if (cycles.length > 0) {
+      router.push("/today");
+      return;
+    }
+
+    const generated = await generate.mutateAsync({});
+    router.push(`/plan/${generated.cycleId}`);
+  }
+
+  const land = useMutation({ mutationFn: landAfterSaving });
+
   const save = useMutation({
     mutationFn: (input: Onboarding) =>
       fetchJson<{ onboardedAt: string }>("/api/onboarding", {
@@ -168,9 +194,13 @@ export function OnboardingForm({
       });
       // The full read really is stale — this form is what changed it.
       void queryClient.invalidateQueries({ queryKey: onboardingKeys.state() });
-      router.push("/today");
+      // Landing runs as its own mutation so its slower, failable half reports
+      // separately: the profile is already saved and must not read as lost.
+      land.mutate();
     },
   });
+
+  const busy = save.isPending || land.isPending;
 
   // Controls write through `setValue`: none of them is a native input that
   // `register` could own. Validating only after the first submit keeps the
@@ -443,14 +473,25 @@ export function OnboardingForm({
           </p>
         ) : null}
 
+        {land.isError ? (
+          <p className="small err" role="alert" data-testid="planning-error">
+            {land.error.message} Your answers are saved —{" "}
+            <Link href="/plan/new">plan manually</Link> instead.
+          </p>
+        ) : null}
+
         <Button
           variant="primary"
           type="submit"
           className="formsubmit"
-          disabled={save.isPending}
+          disabled={busy}
           data-testid="save-onboarding"
         >
-          {save.isPending ? "Saving…" : "Save and continue"}
+          {land.isPending
+            ? "Planning your first cycle…"
+            : save.isPending
+              ? "Saving…"
+              : "Save and continue"}
         </Button>
       </form>
     </main>

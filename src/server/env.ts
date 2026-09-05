@@ -94,8 +94,8 @@ const envSchema = z
     ),
 
     /**
-     * AI boundary (AI_ARCHITECTURE.md). When ENABLE_AI is false the app binds
-     * FakeGateway and never reads the OmniRouter settings, so they stay
+     * AI boundary (AI_ARCHITECTURE.md). When ENABLE_AI is false there is no
+     * gateway at all and the OmniRouter settings are never read, so they stay
      * optional — a CI run or an AI-less deploy must not need a real endpoint.
      */
     ENABLE_AI: booleanish.default(false),
@@ -114,8 +114,8 @@ const envSchema = z
      * volume, no reasoning, and needed in Phase 2 while the planner/video/fast
      * roles wait for Phase 5. See docs/DECISIONS/0007.
      *
-     * ENABLE_AI stays false while this is true — `getAiGateway()` still binds
-     * FakeGateway for everything else.
+     * ENABLE_AI stays false while this is true — `getAiGateway()` still
+     * resolves to nothing for everything else.
      */
     ENABLE_EMBEDDINGS: booleanish.default(false),
     AI_EMBEDDING_BASE_URL: httpUrl("AI_EMBEDDING_BASE_URL").optional(),

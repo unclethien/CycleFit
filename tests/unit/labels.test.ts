@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { EXERCISE_GROUP_KINDS, TRAINING_CYCLE_STATUSES } from "@/lib/cycles/plan-input";
+import {
+  EXERCISE_GROUP_KINDS,
+  TRAINING_CYCLE_SOURCES,
+  TRAINING_CYCLE_STATUSES,
+} from "@/lib/cycles/plan-input";
 import {
   EXERCISE_GROUP_KIND_LABELS,
+  TRAINING_CYCLE_SOURCE_LABELS,
   TRAINING_CYCLE_STATUS_LABELS,
 } from "@/lib/cycles/labels";
 import {
@@ -33,11 +38,22 @@ const MAPS: [string, readonly string[], Record<string, unknown>][] = [
   ["variety", NOVELTY_PREFERENCES, NOVELTY_PREFERENCE_LABELS],
   ["group kinds", EXERCISE_GROUP_KINDS, EXERCISE_GROUP_KIND_LABELS],
   ["cycle statuses", TRAINING_CYCLE_STATUSES, TRAINING_CYCLE_STATUS_LABELS],
+  ["cycle sources", TRAINING_CYCLE_SOURCES, TRAINING_CYCLE_SOURCE_LABELS],
 ];
 
 describe("label maps", () => {
   it.each(MAPS)("%s: keys are exactly the enum tuple", (_name, tuple, labels) => {
     expect(Object.keys(labels).sort()).toEqual([...tuple].sort());
+  });
+
+  it("never shows a cycle's source as the enum value", () => {
+    for (const [value, label] of Object.entries(TRAINING_CYCLE_SOURCE_LABELS)) {
+      // Manual is deliberately unlabelled: the user wrote that plan.
+      if (label === null) continue;
+
+      expect(label.trim().length, value).toBeGreaterThan(0);
+      expect(label.toLowerCase()).not.toBe(value);
+    }
   });
 
   it("gives every choice a non-empty label and description", () => {

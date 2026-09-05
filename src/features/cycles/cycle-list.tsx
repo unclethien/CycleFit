@@ -9,7 +9,9 @@
 import Link from "next/link";
 
 import { Icon, type IconName } from "@/components/icon";
+import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle-button";
 import { formatDateRange } from "@/lib/cycles/describe";
+import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
 /**
@@ -65,7 +67,9 @@ export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
           </div>
           No cycles yet.
           <br />
-          Build one and start training.
+          Have one written for you, or build it yourself.
+          <div style={{ height: 14 }} />
+          <GenerateFirstCycleButton />
         </div>
       ) : (
         sections.map((section) => (
@@ -88,6 +92,12 @@ export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
                       {formatDateRange(cycle.startsOn, cycle.endsOn)} ·{" "}
                       {cycle.workoutDayCount} days · {cycle.plannedExerciseCount}{" "}
                       exercises
+                      {/* Where it came from sits on the facts line rather than
+                          in a second chip: a phone-width row has space for one
+                          tag before the title starts losing words. */}
+                      {TRAINING_CYCLE_SOURCE_LABELS[cycle.source] === null ? null : (
+                        <> · {TRAINING_CYCLE_SOURCE_LABELS[cycle.source]}</>
+                      )}
                     </div>
                   </div>
                   <span
@@ -105,9 +115,15 @@ export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
       )}
 
       <div style={{ height: 18 }} />
-      <Link href="/plan/new" className="btn primary" data-testid="new-cycle-link">
+      {/* With nothing on the plan the generated route above is the headline
+          offer, so this one steps back to a secondary and says what it is. */}
+      <Link
+        href="/plan/new"
+        className={cycles.length === 0 ? "btn" : "btn primary"}
+        data-testid="new-cycle-link"
+      >
         <Icon name="plus" />
-        <span>New cycle</span>
+        <span>{cycles.length === 0 ? "Plan manually" : "New cycle"}</span>
       </Link>
     </main>
   );

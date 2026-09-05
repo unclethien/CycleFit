@@ -6,21 +6,34 @@ import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
- * PRODUCT_SPEC.md §27 journey 3 (onboarding) and the manual planning surface
- * that replaces the AI first cycle when AI is unavailable.
+ * PRODUCT_SPEC.md §27 journey 3: onboarding, the first cycle it produces, and
+ * the manual builder behind it.
  *
  * Serial and order-dependent for the same reason as the other spec files:
  * Playwright hands every test a fresh browser context, so a session established
  * in one test is invisible to the next and a journey spanning several screens
- * has to live in one test.
+ * has to live in one test. Each test therefore registers its own user.
  *
- * The `beforeAll` reclaims first-user bootstrap so this file can register its
- * own user rather than depending on alphabetical filename order.
+ * The identity reset runs before EACH test, not once: registration is
+ * invite-only after the first user, so a test that needs to register one has to
+ * be the first. Wiping between tests is safe because `workers: 1` and
+ * `fullyParallel: false` mean no other journey is mid-flight.
  */
 
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "serial", timeout: 120_000 });
 
-test.beforeAll(async () => {
+/**
+ * `user_profiles.timezone` defaults to America/Chicago and the generated cycle
+ * starts on "today" there, so the browser is pinned to the same zone. Without
+ * it the weekday the test picks and the weekday the server plans on disagree
+ * for a few hours a day, wherever the suite happens to run.
+ */
+test.use({ timezoneId: "America/Chicago" });
+
+const WEEKDAY_COUNT = 7;
+const CYCLE_DAYS = 14;
+
+test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
     await resetIdentity(pool);
@@ -35,8 +48,61 @@ async function register(page: Page, displayName: string): Promise<void> {
   await page.getByTestId("register-button").click();
 }
 
-test.describe("onboarding and manual planning", () => {
-  test("a new user is sent to onboarding, sets up, builds a cycle and starts it", async ({
+/**
+ * Fills in and submits onboarding, returning the weekdays it asked to train on.
+ *
+ * Today is always among them so the cycle's first day is a session rather than
+ * a rest day — otherwise "the plan starts today" would be untestable four days
+ * a week.
+ */
+async function onboard(page: Page): Promise<Set<number>> {
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await expect(page.getByTestId("onboarding-form")).toBeVisible();
+
+  // The form refuses an incomplete answer: nothing is written yet.
+  await page.getByTestId("save-onboarding").click();
+  await expect(page.getByTestId("goal-error")).toBeVisible();
+  await expect(page).toHaveURL(/\/onboarding/);
+
+  await page.getByTestId("goal-input").fill("Get stronger");
+  await page.getByTestId("experience-select-intermediate").click();
+  await page.getByTestId("pick-unit-system-metric").click();
+  await page.getByTestId("pick-effort-scale-rir").click();
+
+  const today = await page.evaluate(() => new Date().getDay());
+  const days = new Set([1, 3, 5, today]);
+  for (const day of days) {
+    await page.getByTestId(`pick-day-${String(day)}`).click();
+  }
+
+  // Ninety minutes so the estimator has no reason to trim a day to nothing;
+  // what this journey is about is the schedule, not the budget.
+  await page.getByTestId("max-minutes-input-value").fill("90");
+  // Everything in the fixture catalog, so every template slot has candidates.
+  await page.getByTestId("equipment-select-all").click();
+
+  await page.getByTestId("add-restriction").click();
+  await page.getByTestId("restriction-description-0").fill("No overhead pressing");
+  // The pattern picker is a sheet; opening it here proves the sheet host is
+  // mounted on the real onboarding route, not only in the DOM harness.
+  await page.getByTestId("restriction-pattern-0").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("dialog").getByText("No specific pattern").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByTestId("save-onboarding").click();
+
+  return days;
+}
+
+/** The weekday each of the cycle's fourteen offsets falls on. */
+function weekdayOf(startsOn: string, dayOffset: number): number {
+  const start = new Date(`${startsOn}T00:00:00Z`);
+  return (start.getUTCDay() + dayOffset) % WEEKDAY_COUNT;
+}
+
+test.describe("onboarding and planning", () => {
+  test("a new user is onboarded onto a generated cycle, reviews it and starts it", async ({
     page,
   }) => {
     const authenticator = await addVirtualAuthenticator(page);
@@ -44,81 +110,88 @@ test.describe("onboarding and manual planning", () => {
     try {
       // --- registration lands on /today, which bounces to onboarding -------
       await register(page, "Planner");
-      // A registered user has a profile row but no answers in it, so there is
-      // no cycle and nothing to log until this form is filled in.
-      await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
-      await expect(page.getByTestId("onboarding-form")).toBeVisible();
+      const days = await onboard(page);
 
-      // --- the form refuses an incomplete answer --------------------------
-      await page.getByTestId("save-onboarding").click();
-      await expect(page.getByTestId("goal-error")).toBeVisible();
-      // Still here: nothing was written.
-      await expect(page).toHaveURL(/\/onboarding/);
+      // --- saving the answers plans the first cycle and opens it -----------
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
 
-      // --- fill it in ------------------------------------------------------
-      await page.getByTestId("goal-input").fill("Get stronger");
-      await page.getByTestId("experience-select-intermediate").click();
-      await page.getByTestId("pick-unit-system-metric").click();
-      await page.getByTestId("pick-effort-scale-rir").click();
-      await page.getByTestId("pick-day-1").click();
-      await page.getByTestId("pick-day-3").click();
-      await page.getByTestId("pick-day-5").click();
-      await page.getByTestId("max-minutes-input-value").fill("60");
+      // --- which presents itself as a proposal, not a schedule -------------
+      await expect(page.getByTestId("draft-source")).toContainText("Starter template");
+      await expect(page.getByTestId("draft-summary")).toBeVisible();
+      // No model behind this deployment, so there is nothing else to ask.
+      await expect(page.getByTestId("regenerate-cycle")).toHaveCount(0);
 
-      await page.getByTestId("add-restriction").click();
-      await page.getByTestId("restriction-description-0").fill("No overhead pressing");
-      // The pattern picker is a sheet; opening it here proves the sheet host is
-      // mounted on the real onboarding route, not only in the DOM harness.
-      await page.getByTestId("restriction-pattern-0").click();
-      await expect(page.getByRole("dialog")).toBeVisible();
-      await page.getByRole("dialog").getByText("No specific pattern").click();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      // --- fourteen days, and sessions only on the days that were offered --
+      await expect(
+        page.getByTestId(`day-card-${String(CYCLE_DAYS - 1)}`),
+      ).toBeVisible();
+      const startsOn = await page.getByTestId("starts-on-input").inputValue();
 
-      await page.getByTestId("save-onboarding").click();
+      for (let dayOffset = 0; dayOffset < CYCLE_DAYS; dayOffset += 1) {
+        const card = page.getByTestId(`day-card-${String(dayOffset)}`);
+        if (days.has(weekdayOf(startsOn, dayOffset))) {
+          await expect(card).not.toContainText("Rest day");
+          await expect(
+            card.getByTestId(`exercise-row-${String(dayOffset)}-0`),
+          ).toBeVisible();
+        } else {
+          await expect(card).toContainText("Rest day");
+        }
+      }
 
-      // --- and now /today keeps us ----------------------------------------
+      // --- the plan is the user's to change before they agree to it --------
+      await page.getByTestId("exercise-row-0-0").click();
+      await page.getByTestId("sets-0-0-value").fill("5");
+      await page.getByTestId("exercise-settings-done-0-0").click();
+      await expect(page.getByTestId("exercise-row-0-0")).toContainText("5 ×");
+
+      await page.getByTestId("save-cycle").click();
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+
+      // --- and only then does it become the plan they are training on ------
+      await page.getByTestId("activate-cycle").click();
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
       await expect(page.getByTestId("today-greeting")).toContainText("Planner");
-      // The redirect must not fire again for someone who has answered.
-      await page.waitForTimeout(500);
-      await expect(page).toHaveURL(/\/today/);
+      // Today is one of the days that were offered, so there is a session on it.
+      await expect(page.getByTestId("start-workout")).toBeVisible({ timeout: 20_000 });
 
-      // --- the nav works from a Today that is not about to redirect -------
-      // Nothing else clicks this any more: the library journey registers a user
-      // who has not onboarded, and that user is sent off /today before the nav
-      // renders at all.
-      await page.getByTestId("library-link").click();
-      await expect(page).toHaveURL(/\/library/);
-      await page.goBack();
-      await expect(page).toHaveURL(/\/today/);
-
-      // --- the check-in is on Today now, as a row that opens a sheet -------
-      await expect(page.getByTestId("checkin")).toBeVisible();
-      await page.getByTestId("checkin").click();
-      await page.getByTestId("checkin-energy-4").click();
-      // The selected button must actually paint: the scale colours are theme
-      // tokens that only exist in the CSS when a utility class uses them. The
-      // browser serialises the colour space its own way, so assert only that
-      // the fill is no longer transparent.
-      await expect(page.getByTestId("checkin-energy-4")).not.toHaveCSS(
-        "background-color",
-        "rgba(0, 0, 0, 0)",
-      );
-      await page.getByTestId("checkin-bodyweight").fill("82.5");
-      await page.getByTestId("save-checkin").click();
-      // Saving closes the sheet; the row underneath carries the queue's own
-      // state, and it never claims "Saved" for something that has not reached
-      // the server.
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-      await expect(page.getByTestId("checkin-sync-status")).not.toHaveText("");
-
-      // --- build a cycle ---------------------------------------------------
+      // --- the list says where the cycle came from -------------------------
       await page.goto("/plan");
+      const card = page.getByTestId(/^cycle-card-/).first();
+      await expect(card).toContainText("Active");
+      await expect(card).toContainText("Starter template");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a discarded proposal leaves the manual builder as the way through", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Builder");
+      await onboard(page);
+
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+
+      // --- the proposal can be turned down ---------------------------------
+      await page.getByTestId("delete-cycle").click();
+      await page.getByTestId("delete-cycle-confirmed").click();
+      await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+      // --- which leaves an empty plan offering both routes ------------------
       await expect(page.getByTestId("no-cycles")).toBeVisible();
+      await expect(page.getByTestId("generate-cycle")).toBeVisible();
+      await expect(page.getByTestId("new-cycle-link")).toContainText("Plan manually");
 
       await page.getByTestId("new-cycle-link").click();
       await expect(page.getByTestId("cycle-form")).toBeVisible();
       await expect(page.getByTestId("day-card-13")).toBeVisible();
+      // Nothing to review: this one is the user's own from the first keystroke.
+      await expect(page.getByTestId("draft-banner")).toHaveCount(0);
 
       await page.getByTestId("cycle-goal-input").fill("Base building");
       await page.getByTestId("day-name-0").fill("Full body A");
