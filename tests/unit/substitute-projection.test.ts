@@ -54,6 +54,7 @@ function plannedRow(overrides: {
     progressionStrategy: "linear" as const,
     note: null,
     previousPerformance: null,
+    prescription: null,
     ...overrides,
   };
 }

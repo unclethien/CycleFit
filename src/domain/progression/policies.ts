@@ -23,13 +23,15 @@ export type SessionMode = "reps" | "time" | "cardio";
 
 export type Policy = "off" | "linear" | "greyskull" | "double" | "time";
 
-export const POLICIES: readonly Policy[] = [
+export const POLICIES = [
   "off",
   "linear",
   "greyskull",
   "double",
   "time",
-];
+] as const satisfies readonly Policy[];
+
+export const PRESCRIPTION_KINDS = ["first", "up", "hold", "deload", "off"] as const;
 
 /** Which policies can sensibly drive which logging mode. */
 export const POLICIES_FOR: Record<SessionMode, readonly Policy[]> = {

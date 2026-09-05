@@ -1,10 +1,12 @@
 import { fromKilograms, toKilograms } from "@/lib/workouts/load-units";
 
-import type {
-  ExerciseConfig,
-  LoggedEntry,
-  LoggedSet,
-  PrescriptionInput,
+import {
+  nextPrescription,
+  type ExerciseConfig,
+  type LoggedEntry,
+  type LoggedSet,
+  type Prescription,
+  type PrescriptionInput,
 } from "./next-prescription";
 import type { Policy, SessionMode, Unit } from "./policies";
 import { mapStrategy } from "./strategy-map";
@@ -43,6 +45,8 @@ export type HistorySetRow = {
   assistedLoadKg: NumericValue;
   reps: number | null;
   durationSeconds: number | null;
+  /** Pain was flagged on this exercise in this session. */
+  painFlag: boolean;
 };
 
 /** One exercise's sets from one finished session. */
@@ -50,6 +54,8 @@ export type HistorySession = {
   sessionId: string;
   /** ISO instant the session started. */
   performedAt: string;
+  /** Pain was flagged on this exercise in this session. */
+  painFlag: boolean;
   sets: HistorySetRow[];
 };
 
@@ -104,9 +110,11 @@ export function groupHistory(
     const session = sessions.get(row.sessionId) ?? {
       sessionId: row.sessionId,
       performedAt: instantOf(row.startedAt),
+      painFlag: false,
       sets: [],
     };
     sessions.set(row.sessionId, session);
+    session.painFlag ||= row.painFlag;
     session.sets.push(row);
   }
 
@@ -227,9 +235,14 @@ function positive(value: unknown): number | undefined {
 }
 
 /**
- * The plan as the engine reads it. The rep target is the top of the range —
- * for linear work the range is a point, for double progression it is where the
- * weight goes up.
+ * The plan as the engine reads it.
+ *
+ * `reps` is the count every set must reach for the session to count as a hit.
+ * Double progression works up through the range at one weight and adds load at
+ * the top, so its goal is the top. Every other policy has a single target —
+ * the plan editor still shows a range, so a linear 8–12 is read as "hit 8",
+ * not "hit 12": reading the top would score a clean 3 × 10 as a miss and, three
+ * sessions on, deload a lift that never failed.
  */
 export function toExerciseConfig(
   planned: PlannedTargets,
@@ -238,11 +251,14 @@ export function toExerciseConfig(
 ): ExerciseConfig {
   const mode = sessionModeFor(facts.modality);
   const { policy, repsOnly } = mapStrategy(planned.progressionStrategy);
+  const climbsTheRange = policy === "double" && !repsOnly;
   return {
     mode,
     policy,
     sets: planned.sets,
-    reps: planned.repMax ?? planned.repMin,
+    reps: climbsTheRange
+      ? (planned.repMax ?? planned.repMin)
+      : (planned.repMin ?? planned.repMax),
     repsMin: planned.repMin,
     repsMax: planned.repMax,
     seconds: planned.targetDurationSeconds,
@@ -267,4 +283,31 @@ export function toPrescriptionInput(input: {
     unit: input.unit,
     cyclePolicy: input.cyclePolicy,
   };
+}
+
+/** Said in place of the engine's own reason when pain last time holds a target. */
+export const PAIN_HOLD_WHY =
+  "Pain was flagged last time — same target, nothing added until it is clear.";
+
+/**
+ * The next prescription, with the one rule the engine does not know
+ * (PRODUCT_SPEC §17: pain blocks progression).
+ *
+ * A session with pain flagged is not a miss — a miss counts toward a deload,
+ * and deloading someone for hurting is still doing arithmetic on their pain.
+ * It is not a hit either. It is left out: the target is whatever the engine
+ * prescribed before that session, held, and said so. With nothing before it
+ * the hold names no numbers, and the prefill falls back to what was lifted.
+ */
+export function prescribe(
+  input: Parameters<typeof toPrescriptionInput>[0],
+): Prescription {
+  const last = input.sessions[input.sessions.length - 1];
+  if (!last?.painFlag) return nextPrescription(toPrescriptionInput(input));
+
+  const before = nextPrescription(
+    toPrescriptionInput({ ...input, sessions: input.sessions.slice(0, -1) }),
+  );
+  if (before.kind === "off") return before;
+  return { ...before, kind: "hold", why: [PAIN_HOLD_WHY] };
 }

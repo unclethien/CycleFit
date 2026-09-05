@@ -52,6 +52,7 @@ const PLAN: NonNullable<WorkoutSnapshotPayload["todayPlan"]> = {
       progressionStrategy: "linear",
       note: null,
       previousPerformance: null,
+      prescription: null,
     },
   ],
 };

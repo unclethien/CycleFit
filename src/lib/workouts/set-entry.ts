@@ -1,4 +1,4 @@
-import { loadFromText, type EntryUnit } from "./load-units";
+import { fromKilograms, loadFromText, toKilograms, type EntryUnit } from "./load-units";
 import { SET_FIELDS, type SetField, type SetVariant } from "./modality";
 import type {
   SnapshotActiveSessionPayload,
@@ -8,11 +8,15 @@ import type {
 /**
  * What a set row starts out showing (PRODUCT_SPEC §13 prefill).
  *
- * Three sources, in a fixed order of authority: what was actually recorded on
- * this set, then what was performed last time, then what the plan asked for.
- * The order is the whole point — a set the user has already logged must never
- * be overwritten by a target, and "never overwrite history" is a product rule
- * rather than a nicety.
+ * Four sources, in a fixed order of authority: what was actually recorded on
+ * this set, then what the progression engine prescribed for this session, then
+ * what was performed last time, then what the plan asked for. The order is the
+ * whole point — a set the user has already logged must never be overwritten by
+ * a target, and "never overwrite history" is a product rule rather than a
+ * nicety. The prescription sits above last time because it was computed FROM
+ * last time: showing 60 again when the engine said 65 would be the engine not
+ * existing. It names only what it has an opinion on — a first session or a
+ * switched-off strategy names nothing and the row reads as before.
  *
  * Pure, and separate from the row that renders it, because the precedence is
  * the part that is easy to get subtly wrong and expensive to notice: a prefill
@@ -33,6 +37,7 @@ type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][nu
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 type PreviousPerformance = NonNullable<PlannedExercise["previousPerformance"]>;
 type PreviousSet = PreviousPerformance["sets"][number];
+type Prescription = NonNullable<PlannedExercise["prescription"]>;
 
 export type EffortScale = "rir" | "rpe";
 
@@ -64,20 +69,25 @@ export function setEntryFor(input: {
     set.setNumber,
     set.side,
   );
+  const prescribed = planned?.prescription ?? null;
 
   return {
     load: firstOf(
       loadFromText(set.loadKg, unit),
+      prescribedLoad(prescribed, unit),
       loadFromText(previous?.loadKg ?? null, unit),
       loadFromText(planned?.targetLoadKg ?? null, unit),
     ),
     /**
      * Bodyweight is not zero load (§9): what is added to or taken off the body
      * is its own measurement, and the plan carries a target only for the
-     * assisted half of that pair.
+     * assisted half of that pair. The engine's weight is the external load as a
+     * whole — a belt on a dip — so its answer seeds the added half as well; its
+     * zero is bodyweight, which `prescribedLoad` reads as no opinion.
      */
     addedLoad: firstOf(
       loadFromText(set.addedLoadKg, unit),
+      prescribedLoad(prescribed, unit),
       loadFromText(previous?.addedLoadKg ?? null, unit),
     ),
     assistedLoad: firstOf(
@@ -87,11 +97,13 @@ export function setEntryFor(input: {
     ),
     reps: firstOf(
       set.reps,
+      prescribed?.reps ?? null,
       previous?.reps ?? null,
       planned?.repMin ?? planned?.repMax ?? null,
     ),
     duration: firstOf(
       set.durationSeconds,
+      prescribed?.seconds ?? null,
       previous?.durationSeconds ?? null,
       planned?.targetDurationSeconds ?? null,
     ),
@@ -113,6 +125,29 @@ export function setEntryFor(input: {
     ),
     effort: effortFor({ set, previous, planned, effortScale }),
   };
+}
+
+/**
+ * The prescribed load in the unit on screen.
+ *
+ * The prescription was computed in whatever unit the profile had when the
+ * snapshot was built and says which; a preference change since then must not
+ * put a pound figure in a kilogram box. Zero is bodyweight work, where the
+ * engine has nothing to say about load and the row keeps its own answer.
+ */
+function prescribedLoad(
+  prescription: Prescription | null,
+  unit: EntryUnit,
+): number | null {
+  if (
+    prescription === null ||
+    prescription.weight === null ||
+    prescription.weight <= 0
+  ) {
+    return null;
+  }
+  if (prescription.unit === unit) return prescription.weight;
+  return fromKilograms(toKilograms(prescription.weight, prescription.unit), unit);
 }
 
 /** Whether two entries differ on any field the variant actually shows. */

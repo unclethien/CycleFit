@@ -26,6 +26,10 @@ import {
   type PreviousPerformance,
 } from "@/server/services/previous-performance";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
+import {
+  getPrescriptions,
+  type SnapshotPrescription,
+} from "@/server/services/workout-prescriptions";
 import { weekStreak } from "@/lib/workouts/streak";
 
 /**
@@ -66,6 +70,8 @@ export type SnapshotActiveSession = {
 export type SnapshotPlannedExercise = PlannedExerciseRow & {
   /** Null when this exercise has never been performed in a finished session. */
   previousPerformance: PreviousPerformance | null;
+  /** The engine's next target; null only in a snapshot cached before it existed. */
+  prescription: SnapshotPrescription | null;
 };
 
 /** Finished sessions in the cycle and the run of weeks with a workout. */
@@ -161,7 +167,13 @@ export async function getWorkoutSnapshot(
 
   const [activeSession, todayPlan] = await Promise.all([
     buildActiveSession(userId),
-    buildTodayPlan(userId, today, now, timezone),
+    buildTodayPlan(
+      userId,
+      today,
+      now,
+      timezone,
+      settings?.unitSystem ?? DEFAULT_PREFERENCES.unitSystem,
+    ),
   ]);
 
   const referenced = new Set<string>();
@@ -261,6 +273,7 @@ async function buildTodayPlan(
   today: string,
   now: Date,
   timeZone: string,
+  unitSystem: SnapshotPreferences["unitSystem"],
 ): Promise<SnapshotTodayPlan | null> {
   const cycle = await findActiveCycle(userId);
   if (!cycle) return null;
@@ -280,10 +293,13 @@ async function buildTodayPlan(
     buildCycleProgress(userId, cycle.id, now, timeZone),
   ]);
 
-  const previous = await getPreviousPerformance(
-    userId,
-    planned.map((row) => row.exerciseId),
-  );
+  const [previous, prescriptions] = await Promise.all([
+    getPreviousPerformance(
+      userId,
+      planned.map((row) => row.exerciseId),
+    ),
+    getPrescriptions(userId, planned, unitSystem),
+  ]);
 
   return {
     cycleId: cycle.id,
@@ -299,6 +315,7 @@ async function buildTodayPlan(
     plannedExercises: planned.map((row) => ({
       ...row,
       previousPerformance: previous.get(row.exerciseId) ?? null,
+      prescription: prescriptions.get(row.id) ?? null,
     })),
     progress,
   };

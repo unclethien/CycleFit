@@ -497,6 +497,19 @@ describe("timed progression", () => {
     expect(p.seconds).toBe(40);
   });
 
+  it("backs off on the exercise's own step when the plan sets one", () => {
+    const minute: SessionTarget = { sets: 2, seconds: 60, mode: "time" };
+    const history = timeHist([
+      [60, 40],
+      [60, 41],
+      [60, 42],
+    ]).map((entry) => ({ ...entry, target: minute }));
+    const p = ask(history, { ...config, seconds: 60, increment: 15 });
+    expect(p.kind).toBe("deload");
+    // 60 × 0.9 = 54 → on the plan's 15 s grid, not the 5 s default
+    expect(p.seconds).toBe(45);
+  });
+
   it("ignores reps history when the exercise switched to time", () => {
     const p = ask(hist([[60, 5, 5, 5]]), config);
     // no timed session yet, so no opinion

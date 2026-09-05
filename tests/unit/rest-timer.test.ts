@@ -138,6 +138,7 @@ function plan(
     progressionStrategy: "linear",
     note: null,
     previousPerformance: null,
+    prescription: null,
   });
 
   return {

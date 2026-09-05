@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import {
@@ -141,6 +141,29 @@ export async function findPlannedExercises(
  * A day's groups. Carried in the snapshot because a superset's rest fires after
  * the last exercise in the group, and that grouping has to be known offline.
  */
+/**
+ * `progression_config` for a set of planned exercises, keyed by id.
+ *
+ * Kept out of `PlannedExerciseRow` on purpose: that row is the offline
+ * snapshot's contract, and the config is an input the server consumes to
+ * compute a prescription — the device never needs the raw jsonb.
+ */
+export async function findPlannedExerciseProgressionConfigs(
+  ids: string[],
+): Promise<Map<string, unknown>> {
+  if (ids.length === 0) return new Map();
+
+  const rows = await db
+    .select({
+      id: plannedExercises.id,
+      progressionConfig: plannedExercises.progressionConfig,
+    })
+    .from(plannedExercises)
+    .where(inArray(plannedExercises.id, ids));
+
+  return new Map(rows.map((row) => [row.id, row.progressionConfig]));
+}
+
 export async function findExerciseGroups(
   workoutDayId: string,
 ): Promise<ExerciseGroupRow[]> {

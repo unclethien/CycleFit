@@ -145,6 +145,7 @@ function snapshot(options: { completedSets?: number } = {}) {
           progressionStrategy: "linear",
           note: null,
           previousPerformance: null,
+          prescription: null,
         },
       ],
     },

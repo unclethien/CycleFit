@@ -102,6 +102,9 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
   await page.getByTestId("sets-0-0-value").fill("3");
   await page.getByTestId("rep-min-0-0-value").fill("5");
   await page.getByTestId("rep-max-0-0-value").fill("8");
+  // Linear, so that a clean first session earns the next one a heavier prefill.
+  await page.getByTestId("progression-0-0").click();
+  await page.getByTestId("pick-progression-0-0-linear").click();
   await page.getByTestId("exercise-settings-done-0-0").click();
 
   await page.getByTestId("save-cycle").click();
@@ -347,6 +350,30 @@ test.describe("logging a workout offline and reading it back", () => {
       await expect(reopened.getByTestId("detail-exercise-list")).toContainText(
         "62.5 kg",
       );
+
+      // --- journey 15: the next session is prescribed from this one -------
+      /*
+       * Every set reached at least the 5 the plan asked for, so linear
+       * progression moves the heaviest set (65 kg) up one 2.5 kg step. The
+       * prescription rides in the snapshot, which Today refreshes from the
+       * server while online. Waited on as delivery — the response itself — and
+       * not as a screen state, because "no active session" is something the
+       * cached copy can show before the fresh one has landed.
+       */
+      await Promise.all([
+        reopened.waitForResponse(
+          (response) =>
+            response.url().includes("/api/workouts/snapshot") && response.ok(),
+        ),
+        reopened.goto("/today"),
+      ]);
+      await reopened.getByTestId("start-workout").click();
+      await expect(reopened).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      const prescribedRow = reopened.getByTestId(/^set-row-/).first();
+      await waitForUnits(prescribedRow);
+      await expect(reopened.getByTestId(/^prescription-/).first()).toHaveText("↑ Up");
+      await expect(field(prescribedRow, "load")).toHaveValue("67.5");
     } finally {
       await authenticator.dispose();
     }

@@ -133,6 +133,7 @@ function snapshot(options: { painFlag?: boolean; notes?: string } = {}) {
           progressionStrategy: "linear",
           note: null,
           previousPerformance: null,
+          prescription: null,
         },
       ],
     },

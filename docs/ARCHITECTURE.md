@@ -37,6 +37,7 @@ src/
     media/ (resolvers/ processing/)
     imports/ (exercise-database/ workout-history/)
   lib/
+    progression/          # why-copy: renders the engine's why templates
     query/                # TanStack Query client, key factories
     table/                # TanStack Table server-op helpers
     offline/              # Dexie db, op queue, sync engine, uuidv7

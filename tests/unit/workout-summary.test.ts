@@ -121,6 +121,7 @@ function planned(previousSets: PreviousSet[] | null): PlannedExercise {
     restSeconds: null,
     progressionStrategy: "manual",
     note: null,
+    prescription: null,
     previousPerformance:
       previousSets === null
         ? null
