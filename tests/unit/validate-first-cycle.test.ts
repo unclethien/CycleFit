@@ -1,0 +1,319 @@
+import { describe, expect, it } from "vitest";
+
+import type {
+  PlanCandidate,
+  PlanDraftDay,
+  PlanDraftExercise,
+  PlanDraftPayload,
+  PlannerProfile,
+} from "@/domain/planning/contract";
+import {
+  validateFirstCycle,
+  weekdayForOffset,
+  type FirstCycleContext,
+  type GateId,
+} from "@/domain/planning/validate-first-cycle";
+import { PLAN_DRAFT_SCHEMA_VERSION } from "@/server/ai/schemas/plan-draft";
+import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+
+/**
+ * One rejecting fixture per gate, each violating only its own gate.
+ *
+ * That isolation is the point. A fixture that breaks three rules proves the
+ * validator rejects something; a fixture that breaks one proves WHICH rule
+ * caught it, which is what makes a gate a gate rather than a general feeling
+ * that the draft looked wrong.
+ */
+
+/** A Monday, so offsets 0 and 7 are the only training days below. */
+const STARTS_ON = "2026-09-07";
+const MONDAY = 1;
+
+const BENCH: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000001",
+  name: "Barbell Bench Press",
+  modality: "strength",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "horizontal-push",
+  equipmentSlug: "barbell",
+};
+
+const PLANK: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000002",
+  name: "Front Plank",
+  modality: "isometric",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "anti-extension",
+  equipmentSlug: "bodyweight",
+};
+
+const PROFILE: PlannerProfile = {
+  goal: "Build strength",
+  experience: "beginner",
+  availableDays: [MONDAY],
+  maxWorkoutMinutes: 60,
+  effortScale: "rir",
+  noveltyPreference: "balanced",
+  unitSystem: "metric",
+  restrictions: [],
+};
+
+function repExercise(overrides: Partial<PlanDraftExercise> = {}): PlanDraftExercise {
+  return {
+    exerciseId: BENCH.exerciseId,
+    allowedActionId: null,
+    sets: 3,
+    repMin: 8,
+    repMax: 12,
+    targetDurationSeconds: null,
+    targetRir: 2,
+    targetRpe: null,
+    restSeconds: 120,
+    progressionStrategy: "double_progression",
+    sourceType: "established",
+    explanation: "A compound press to open the day.",
+    ...overrides,
+  };
+}
+
+function holdExercise(overrides: Partial<PlanDraftExercise> = {}): PlanDraftExercise {
+  return repExercise({
+    exerciseId: PLANK.exerciseId,
+    repMin: null,
+    repMax: null,
+    targetDurationSeconds: 30,
+    // A timed variant records no effort at all, so a plank carrying RIR is a
+    // gate 7 violation rather than a stylistic choice.
+    targetRir: null,
+    restSeconds: 60,
+    progressionStrategy: "time_progression",
+    explanation: "A braced hold to finish.",
+    ...overrides,
+  });
+}
+
+function draft(days?: PlanDraftDay[]): PlanDraftPayload {
+  return {
+    schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+    cycleTitle: "First cycle",
+    summary: "One session a week, twice.",
+    warnings: [],
+    days: days ?? defaultDays(),
+  };
+}
+
+function defaultDays(): PlanDraftDay[] {
+  return Array.from({ length: CYCLE_DAY_COUNT }, (_unused, dayOffset) => {
+    const training = dayOffset === 0 || dayOffset === 7;
+
+    return {
+      dayOffset,
+      name: training ? "Full body A" : "Rest",
+      isRest: !training,
+      exercises: training ? [repExercise(), holdExercise()] : [],
+    };
+  });
+}
+
+let idCounter = 0;
+
+function context(overrides: Partial<FirstCycleContext> = {}): FirstCycleContext {
+  idCounter = 0;
+
+  return {
+    startsOn: STARTS_ON,
+    profile: PROFILE,
+    candidatesById: new Map([
+      [BENCH.exerciseId, BENCH],
+      [PLANK.exerciseId, PLANK],
+    ]),
+    userEquipmentSlugs: new Set(["barbell", "bodyweight"]),
+    restrictedPatternSlugs: new Set(),
+    restrictedExerciseIds: new Set(),
+    newId: () => {
+      idCounter += 1;
+      return `00000000-0000-4000-9000-${String(idCounter).padStart(12, "0")}`;
+    },
+    ...overrides,
+  };
+}
+
+/** The gates a result reports, deduplicated, so a case can name exactly one. */
+function gatesOf(result: ReturnType<typeof validateFirstCycle>): GateId[] {
+  if (result.ok) return [];
+  return [...new Set(result.errors.map((error) => error.gate))].sort();
+}
+
+describe("weekdayForOffset", () => {
+  it("walks forward from the start date", () => {
+    expect(weekdayForOffset(STARTS_ON, 0)).toBe(MONDAY);
+    expect(weekdayForOffset(STARTS_ON, 7)).toBe(MONDAY);
+    expect(weekdayForOffset(STARTS_ON, 1)).toBe(2);
+  });
+});
+
+describe("validateFirstCycle", () => {
+  it("accepts a clean draft and returns a storable cycle", () => {
+    const result = validateFirstCycle(draft(), context());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.plan.days).toHaveLength(CYCLE_DAY_COUNT);
+    expect(result.plan.startsOn).toBe(STARTS_ON);
+    expect(result.plan.goal).toBe("First cycle");
+
+    const day = result.plan.days[0];
+    expect(day?.exercises).toHaveLength(2);
+    expect(day?.estimatedMinutes).toBeGreaterThan(0);
+    // Every planned exercise carries a fresh id and no invented load.
+    expect(new Set(day?.exercises.map((exercise) => exercise.id)).size).toBe(2);
+    expect(day?.exercises.every((exercise) => exercise.targetLoadKg === null)).toBe(
+      true,
+    );
+    expect(result.plan.days[1]?.estimatedMinutes).toBeNull();
+  });
+
+  it("passes the draft's warnings through to the caller", () => {
+    const withWarning = draft();
+    withWarning.warnings = ["No carry equipment, so no loaded carries."];
+
+    const result = validateFirstCycle(withWarning, context());
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.warnings).toEqual(withWarning.warnings);
+  });
+
+  it("gate 1 rejects a cycle that is not fourteen distinct days", () => {
+    const short = draft(defaultDays().slice(0, 13));
+    expect(gatesOf(validateFirstCycle(short, context()))).toContain(1);
+
+    // A duplicate offset trips gate 8 as well: `cyclePlanSchema` carries its own
+    // distinct-day rule, and the two agreeing is the point of gate 8 existing.
+    const duplicated = defaultDays();
+    duplicated[13] = { ...(duplicated[12] as PlanDraftDay) };
+    expect(gatesOf(validateFirstCycle(draft(duplicated), context()))).toEqual([1, 8]);
+  });
+
+  it("gate 2 rejects training on a weekday the user did not offer", () => {
+    const days = defaultDays();
+    // Offset 1 is a Tuesday, and the profile offers Mondays only.
+    days[1] = {
+      ...(days[1] as PlanDraftDay),
+      isRest: false,
+      exercises: [repExercise()],
+    };
+
+    const result = validateFirstCycle(draft(days), context());
+
+    expect(gatesOf(result)).toEqual([2]);
+  });
+
+  it("gate 3 rejects an exercise that was never in the pool", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise({ exerciseId: "00000000-0000-4000-8000-00000000dead" })],
+    };
+
+    const result = validateFirstCycle(draft(days), context());
+
+    expect(gatesOf(result)).toEqual([3]);
+    if (!result.ok) {
+      expect(result.errors[0]?.path).toBe("days[0].exercises[0].exerciseId");
+    }
+  });
+
+  it("gate 4 rejects equipment the user does not have", () => {
+    const result = validateFirstCycle(
+      draft(),
+      context({ userEquipmentSlugs: new Set(["bodyweight"]) }),
+    );
+
+    expect(gatesOf(result)).toEqual([4]);
+  });
+
+  it("gate 5 rejects a restricted pattern", () => {
+    const result = validateFirstCycle(
+      draft(),
+      context({ restrictedPatternSlugs: new Set(["horizontal-push"]) }),
+    );
+
+    expect(gatesOf(result)).toEqual([5]);
+  });
+
+  it("gate 5 rejects a restricted exercise", () => {
+    const result = validateFirstCycle(
+      draft(),
+      context({ restrictedExerciseIds: new Set([PLANK.exerciseId]) }),
+    );
+
+    expect(gatesOf(result)).toEqual([5]);
+  });
+
+  it("gate 7 rejects a target the exercise could never record", () => {
+    const days = defaultDays();
+    // A plank has no effort field: RIR on a hold is a number nothing can log.
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise(), holdExercise({ targetRir: 2 })],
+    };
+
+    const result = validateFirstCycle(draft(days), context());
+
+    expect(gatesOf(result)).toEqual([7]);
+  });
+
+  it("gate 7 rejects both effort scales at once", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise({ targetRir: 2, targetRpe: 8 })],
+    };
+
+    const result = validateFirstCycle(draft(days), context());
+
+    expect(gatesOf(result)).toEqual([7]);
+  });
+
+  it("gate 8 rejects a plan the stored shape would refuse", () => {
+    const days = defaultDays();
+    // A rep range running backwards is caught by `cyclePlanSchema`, not by any
+    // check written here — which is exactly why gate 8 delegates to it.
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise({ repMin: 12, repMax: 8 })],
+    };
+
+    const result = validateFirstCycle(draft(days), context());
+
+    expect(gatesOf(result)).toEqual([8]);
+  });
+
+  it("gate 9 rejects a day longer than the user has", () => {
+    const result = validateFirstCycle(
+      draft(),
+      context({ profile: { ...PROFILE, maxWorkoutMinutes: 5 } }),
+    );
+
+    expect(gatesOf(result)).toEqual([9]);
+  });
+
+  it("reports every broken gate rather than only the first", () => {
+    const days = defaultDays();
+    days[1] = {
+      ...(days[1] as PlanDraftDay),
+      isRest: false,
+      exercises: [repExercise()],
+    };
+
+    const result = validateFirstCycle(
+      days ? draft(days) : draft(),
+      context({ userEquipmentSlugs: new Set(["bodyweight"]) }),
+    );
+
+    expect(gatesOf(result)).toEqual([2, 4]);
+  });
+});

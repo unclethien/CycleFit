@@ -1,30 +1,26 @@
 import "server-only";
 
+import type { CanonicalExercise } from "@/domain/workouts/planned-targets";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import {
   MAX_SET_LOGS_PER_EXERCISE,
   type SetMeasurements,
 } from "@/lib/workouts/operations";
 
-export type CanonicalExercise = {
-  modality: string;
-  laterality: string | null;
-  targetAssistedLoadKg?: string | null;
-};
+/**
+ * `validatePlannedTargets` and its `CanonicalExercise` moved to
+ * `@/domain/workouts/planned-targets` so the first-cycle gate validator, which
+ * is pure and never touches the database, can run the same check activation
+ * runs. Re-exported here so every existing caller keeps its import.
+ */
+export {
+  validatePlannedTargets,
+  type CanonicalExercise,
+  type PlannedTargets,
+} from "@/domain/workouts/planned-targets";
 
 type SetPayload = SetMeasurements & {
   side?: "both" | "left" | "right";
-};
-
-type PlannedTargets = {
-  repMin: number | null;
-  repMax: number | null;
-  targetLoadKg: string | null;
-  targetAssistedLoadKg: string | null;
-  targetRir: number | null;
-  targetRpe: string | null;
-  targetDurationSeconds: number | null;
-  targetDistanceM: string | null;
 };
 
 const MEASUREMENT_FIELDS = [
@@ -101,43 +97,6 @@ export function validateSetPayload(
     if (side === "both") return "A unilateral set must name its left or right side.";
   } else if (side !== "both") {
     return "Only a unilateral exercise may use left or right set rows.";
-  }
-
-  return null;
-}
-
-/** Validates persisted plan targets before activation. */
-export function validatePlannedTargets(
-  exercise: CanonicalExercise,
-  targets: PlannedTargets,
-): string | null {
-  const variant = setVariantFor({
-    ...exercise,
-    targetAssistedLoadKg: targets.targetAssistedLoadKg,
-  });
-
-  const checks = [
-    [targets.targetLoadKg, "load", "targetLoadKg"],
-    [targets.targetAssistedLoadKg, "assistedLoad", "targetAssistedLoadKg"],
-    [targets.repMin ?? targets.repMax, "reps", "rep range"],
-    [targets.targetDurationSeconds, "duration", "targetDurationSeconds"],
-    [targets.targetDistanceM, "distance", "targetDistanceM"],
-  ] as const;
-
-  for (const [value, field, label] of checks) {
-    if (value !== null && !variantHasField(variant, field)) {
-      return `${label} is not valid for a ${variant.kind} exercise.`;
-    }
-  }
-
-  if (
-    (targets.targetRir !== null || targets.targetRpe !== null) &&
-    !variantHasField(variant, "effort")
-  ) {
-    return `Effort is not valid for a ${variant.kind} exercise.`;
-  }
-  if (targets.targetRir !== null && targets.targetRpe !== null) {
-    return "A planned exercise cannot target both RIR and RPE.";
   }
 
   return null;

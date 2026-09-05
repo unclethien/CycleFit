@@ -1,0 +1,151 @@
+import "server-only";
+import { and, eq } from "drizzle-orm";
+
+import {
+  restrictedPatternSlugsOf,
+  selectCandidates,
+} from "@/domain/planning/candidate-pool";
+import type {
+  PlanCandidate,
+  PlannerProfile,
+  PlannerRestriction,
+} from "@/domain/planning/contract";
+import { db } from "@/server/db/client";
+import {
+  equipment,
+  exerciseEquipment,
+  exerciseMovementPatterns,
+  exercises,
+  movementPatterns,
+  movementRestrictions,
+  userEquipment,
+} from "@/server/db/schema";
+
+/**
+ * The read behind the candidate pool (docs/AI_SAFETY.md gates 3, 4 and 5).
+ *
+ * One query per fact, then the pure selection in
+ * `@/domain/planning/candidate-pool` decides what survives. The split is
+ * deliberate: the filtering rules are the safety rules, and they are unit
+ * tested against fixtures rather than inferred from a WHERE clause nobody can
+ * exercise without a database.
+ *
+ * The join is an inner join on rank-1 pattern and primary equipment, so an
+ * exercise missing either simply never becomes a candidate. That is the right
+ * default — the template picks by pattern and the gate checks by equipment, so
+ * a row with neither is a row nothing downstream could reason about.
+ */
+
+export type PlanningCandidatePool = {
+  /** Already filtered and capped — safe to put in a prompt as-is. */
+  candidates: PlanCandidate[];
+  /** The user's equipment, for the gate that re-checks the pool afterwards. */
+  equipmentSlugs: string[];
+  /** Active restrictions, in the shape the planner profile carries. */
+  restrictions: PlannerRestriction[];
+  /** Exercise-scoped restrictions, which no pattern slug can express. */
+  restrictedExerciseIds: string[];
+};
+
+/**
+ * Everything a first-cycle generation needs to know about what this user may
+ * be given, read once and filtered in memory.
+ *
+ * `experience` comes from the caller rather than a profile read here so the
+ * generation service owns the profile in one place; this module answers only
+ * "which exercises", never "who is this".
+ */
+export async function findPlanningCandidates(
+  userId: string,
+  experience: PlannerProfile["experience"],
+): Promise<PlanningCandidatePool> {
+  const [equipmentRows, restrictionRows] = await Promise.all([
+    db
+      .select({ slug: equipment.slug })
+      .from(userEquipment)
+      .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+      .where(eq(userEquipment.userId, userId)),
+    db
+      .select({
+        description: movementRestrictions.description,
+        patternSlug: movementPatterns.slug,
+        exerciseId: movementRestrictions.exerciseId,
+      })
+      .from(movementRestrictions)
+      .leftJoin(
+        movementPatterns,
+        eq(movementPatterns.id, movementRestrictions.movementPatternId),
+      )
+      .where(
+        and(
+          eq(movementRestrictions.userId, userId),
+          eq(movementRestrictions.active, true),
+        ),
+      ),
+  ]);
+
+  const restrictions: PlannerRestriction[] = restrictionRows.map((row) => ({
+    description: row.description,
+    movementPatternSlug: row.patternSlug,
+  }));
+
+  const restrictedExerciseIds = restrictionRows
+    .map((row) => row.exerciseId)
+    .filter((id): id is string => id !== null);
+
+  const equipmentSlugs = equipmentRows.map((row) => row.slug);
+
+  // No equipment means no primary-equipment match is possible, and the pool
+  // would come back empty anyway. Skip the catalog scan rather than run it.
+  if (equipmentSlugs.length === 0) {
+    return { candidates: [], equipmentSlugs, restrictions, restrictedExerciseIds };
+  }
+
+  const rows = await db
+    .select({
+      exerciseId: exercises.id,
+      name: exercises.name,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+      difficulty: exercises.difficulty,
+      patternSlug: movementPatterns.slug,
+      equipmentSlug: equipment.slug,
+    })
+    .from(exercises)
+    .innerJoin(
+      exerciseMovementPatterns,
+      and(
+        eq(exerciseMovementPatterns.exerciseId, exercises.id),
+        eq(exerciseMovementPatterns.rank, 1),
+      ),
+    )
+    .innerJoin(
+      movementPatterns,
+      eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
+    )
+    .innerJoin(
+      exerciseEquipment,
+      and(
+        eq(exerciseEquipment.exerciseId, exercises.id),
+        eq(exerciseEquipment.role, "primary"),
+      ),
+    )
+    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
+    .innerJoin(
+      userEquipment,
+      and(
+        eq(userEquipment.equipmentId, equipment.id),
+        eq(userEquipment.userId, userId),
+      ),
+    )
+    .where(eq(exercises.active, true));
+
+  const candidates = selectCandidates(rows, {
+    experience,
+    equipmentSlugs: new Set(equipmentSlugs),
+    restrictedPatternSlugs: restrictedPatternSlugsOf({ restrictions }),
+    restrictedExerciseIds: new Set(restrictedExerciseIds),
+  });
+
+  return { candidates, equipmentSlugs, restrictions, restrictedExerciseIds };
+}

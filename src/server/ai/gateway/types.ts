@@ -37,50 +37,26 @@ export type AiModelRole = "planner" | "video" | "fast" | "embedding";
 // --- planner ---------------------------------------------------------------
 
 /**
- * One action the deterministic engine has already decided is legal for this
- * exercise. The planner picks from this set and may not invent alternatives.
+ * The planner's shapes live in `@/domain/planning/contract` and are re-exported
+ * here so the gateway keeps one contract surface.
+ *
+ * They are domain types, not gateway types: the candidate pool, the template
+ * and the gate validator are all pure and all speak them, and none of them may
+ * import from `src/server/`. A gateway that owned them would drag the whole of
+ * `src/server/` into the domain's import graph.
  */
-export type AllowedAction = {
-  id: string;
-  exerciseId: string;
-  kind: string;
-  description: string;
-};
+import type { PlanDraftPayload, PlanGenerationInput } from "@/domain/planning/contract";
 
-export type PlanGenerationInput = {
-  userId: string;
-  /** Null for the first cycle, which is generated from onboarding answers. */
-  cycleReviewId: string | null;
-  allowedActions: AllowedAction[];
-  /** Free-form deterministic context (goals, availability, restrictions). */
-  context: Record<string, unknown>;
-};
-
-export type PlanDraftExercise = {
-  exerciseId: string;
-  /** Must match an `AllowedAction.id` from the input. Enforced in validation. */
-  allowedActionId: string;
-  targetSets: number;
-  targetRepsLow: number;
-  targetRepsHigh: number;
-  targetLoadKg: number | null;
-  /** User-facing rationale. May reword a deterministic explanation, never invent numbers. */
-  explanation: string;
-};
-
-export type PlanDraftDay = {
-  /** 1-14 within the cycle. */
-  dayIndex: number;
-  title: string;
-  isRestDay: boolean;
-  exercises: PlanDraftExercise[];
-};
-
-export type PlanDraftPayload = {
-  cycleTitle: string;
-  summary: string;
-  days: PlanDraftDay[];
-};
+export type {
+  AllowedAction,
+  PlanCandidate,
+  PlanDraftDay,
+  PlanDraftExercise,
+  PlanDraftPayload,
+  PlanGenerationInput,
+  PlannerProfile,
+  PlannerRestriction,
+} from "@/domain/planning/contract";
 
 // --- video -----------------------------------------------------------------
 
