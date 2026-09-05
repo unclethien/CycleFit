@@ -6,7 +6,7 @@
  * `SelectRow` for the checked option list), licensed AGPL-3.0-or-later; see
  * NOTICE.md. Adapted: the rows are bound to a React Hook Form validated by the
  * onboarding schema and saved with one explicit PUT; the questions, the day
- * chips, the equipment presets and the restrictions are CycleFit's own.
+ * chips, the equipment picker and the restrictions are CycleFit's own.
  */
 "use client";
 
