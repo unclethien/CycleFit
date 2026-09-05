@@ -197,7 +197,7 @@ area with a transparent `::before` rather than growing the painted shape.
 | `SearchField`  | `value, onChange, onClear, ...input`                                                                                            | leading `magnifier`, clear button `xmark` when non-empty                                                                                |
 | `Switch`       | `checked, onChange, disabled`                                                                                                   | `role=switch aria-checked`, class `sw` + `on`                                                                                           |
 | `Segmented`    | `options: {value,label,icon?}[], value, onChange, className`                                                                    | sliding `.seg-sel` via `--n`/`--i`; `aria-pressed`; CycleFit adds arrow-key movement                                                    |
-| `Stepper`      | `value, step=1, onChange, decimal=true, nullable=false, className, label, unit, testId`                                         | `minus`/`plus` buttons round to 2 dp, floor 0; wraps a `NumberField` and forwards `nullable` so an emptied optional target stays `null` |
+| `Stepper`      | `value, step=1, onChange, decimal=true, nullable=false, className, label, ariaLabel, unit, testId`                              | `minus`/`plus` buttons round to 2 dp, floor 0; wraps a `NumberField` and forwards `nullable` so an emptied optional target stays `null` |
 | `Slider`       | `value, min=0, max=100, step=1, onChange, className`                                                                            | pointer-driven, `role=slider`, arrow keys, `data-nodrag` so a sheet does not swipe-dismiss                                              |
 | `Check`        | `checked, onChange, className, size`                                                                                            | `role=checkbox`, class `chk` + `on`                                                                                                     |
 | `Section`      | `title, footer, children, className`                                                                                            | `section.sect > h2.sect-t + div.sect-b + p.sect-f`                                                                                      |
@@ -205,14 +205,17 @@ area with a transparent `::before` rather than growing the painted shape.
 | `SelectRow`    | `icon, iconTint, title, value, options: {value,label,subtitle?}[], onChange, sheetTitle`                                        | a `Row` with `chevron` that opens a check-list sheet; CycleFit calls the sheet store directly (no `bindUI`)                             |
 | `Button`       | `variant='plain' \| 'primary' \| 'tinted' \| 'danger' \| 'ghost', size?: 'sm' \| 'xs', icon, trailingIcon, children, ...button` | class `btn <variant> <size>`; full width unless `sm`/`xs`                                                                               |
 
-Where a ported control replaces a `src/features/forms/fields.tsx` option control it
-keeps emitting the `pick-<field>-<value>` test id. `fields.tsx` and
-`five-point-scale.tsx` remain until Phase 5 removes them.
+Where a ported control replaced a `src/features/forms/fields.tsx` option control
+it keeps emitting the `pick-<field>-<value>` test id. `fields.tsx` is gone; its
+`FieldError` lives at `src/components/controls/field-error.tsx` (class
+`small err`, `role=alert`) and `src/features/forms/five-point-scale.tsx` stays
+as the check-in and finish-workout scale.
 
 ## 4. Sheets and toast (`store/useUI.js`, `components/Modals.jsx`, `Toast.jsx`)
 
 Ported to `src/features/ui/sheet-store.ts` (a `useSyncExternalStore` store, no
-Zustand), `sheets.tsx` and `toast.tsx`, mounted once in `(app)/layout.tsx`.
+Zustand), `sheets.tsx` and `toast.tsx`, mounted in `(app)/layout.tsx` and, for
+the sheet host alone, in `onboarding/layout.tsx`.
 
 ```ts
 openSheet(render: (close: () => void) => ReactNode, opts?: { kind?: "sheet" | "center"; locked?: boolean })
