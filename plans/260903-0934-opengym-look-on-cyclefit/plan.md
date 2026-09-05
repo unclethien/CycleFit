@@ -15,11 +15,12 @@ blocks: []
 
 ## Overview
 
-**Progress (2026-09-05): 5 of 7 phases done** — Phase 1 (licence/docs,
+**Progress (2026-09-05): 6 of 7 phases done** — Phase 1 (licence/docs,
 `8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3 (Today/Workout/Plan
 screens, `4bf4b03`+`38dd708`+`831b61c`), Phase 4 (progression engine port and
 workout prefill, `b0d8d53`+`a8769ae`), Phase 5 (Library, Settings, Login and
-onboarding, `eb86e8b`+`5928dee`+`2e4d22d`+`25140a8`). Phases 6-7 not started.
+onboarding, `eb86e8b`+`5928dee`+`2e4d22d`+`25140a8`), Phase 6 (Stats: heatmap, muscle
+map, e1RM, history, `a242d75`+`6dd765d`+`dbbbe06`). Phase 7 not started.
 
 Executes the accepted brainstorm
 `plans/reports/brainstorm-260903-0928-opengym-look-on-cyclefit.md`. The user
@@ -209,20 +210,24 @@ weight?, reps?, sets?, sec?, why: [template, ...args] }`, `applyPrescription`;
 | 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done    | 2          |
 | 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Done    | 3          |
 | 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Done    | 2          |
-| 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Pending | 4, 5       |
+| 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Done    | 4, 5       |
 | 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Pending | 3, 5       |
 
-Phases 6-7 have not started. Phase 4 finished on 2026-09-05: `src/domain/`
+Phase 7 has not started. Phase 4 finished on 2026-09-05: `src/domain/`
 now exists (`policies.ts`, `next-prescription.ts`, `one-rm.ts`, `effort.ts`,
 `strategy-map.ts`, `from-cyclefit.ts`). Phase 3 finished on 2026-09-03, before
 the 2026-09-26 timebox cut in decision 9, so the cut is not triggered. Phase
 5 finished on 2026-09-05: Library, Settings, Security, Login, Register and
 onboarding are all rebuilt (not tokens-only — the timebox cut did not fire
-for Login/Register or onboarding either); `fields.tsx` is gone.
+for Login/Register or onboarding either); `fields.tsx` is gone. Phase 6
+finished on 2026-09-05: full scope shipped (heatmap, body map, e1RM chart,
+history), the timebox cut did not fire (Phases 4 and 5 both finished on
+2026-09-05, so Phase 6 started with no cut trigger active); `pnpm verify`
+green, integration 25 files / 438 tests, `pnpm test:e2e` 30/30.
 
 Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4 (done),
-5 (done), 6, 7. Phase 6 depends on Phases 4 and 5, both done, so it is next.
-Phase 7 is P3 and the first thing dropped after the timebox cut.
+5 (done), 6 (done), 7. Phase 7 depends on Phases 3 and 5, both done, so it is
+next. Phase 7 is P3 and the first thing dropped after the timebox cut.
 
 ## Success Criteria
 
@@ -263,20 +268,27 @@ Phase 7 is P3 and the first thing dropped after the timebox cut.
       from-cyclefit modules and translated tests; `set-entry.ts` prefills
       from the prescription and `exercise-card.tsx` shows the kind chip and
       why sheet.
-- [ ] Stats: activity heatmap, muscle map (front/back, week/month/all,
+- [x] Stats: activity heatmap, muscle map (front/back, week/month/all,
       untrained list), per-exercise e1RM curve, history list reachable from
       Stats.
-      Not met: Phase 6 has not started.
+      Met in Phase 6 (2026-09-05):
+      `src/app/(app)/stats/page.tsx` with Overview (heatmap,
+      summary tiles), Body (MuscleMap figure, ranked regions, "not trained"
+      chips, region sheet, 7/14/28-day ranges), Exercises (picker + e1RM line
+      chart with PR markers), History (moved from `/history`, ids kept);
+      server aggregates in `src/server/stats/` reuse
+      `src/domain/progression/one-rm.ts`. 12 both-theme screenshots in
+      `reports/screens-phase-06/`.
 - [ ] Media: matched exercises show the dataset animation in Library,
       detail and Workout with the Gym visual attribution; no media file in
       git or in the image.
       Not met: Phase 7 has not started.
 - [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
       every phase; offline cold-start journey unchanged.
-      Not fully met: true through Phase 5 (`pnpm verify` green, 97 files /
-      1164 tests incl. integration; DOM 43/402, unit 54/762,
-      `pnpm test:e2e` 30/30) but the criterion covers every phase and
-      Phases 6-7 have not run.
+      Not fully met: true through Phase 6 (`pnpm verify` green; integration
+      25 files / 438 tests incl. `stats-repository.test.ts` and
+      `stats-routes.test.ts`; `pnpm test:e2e` 30/30) but the criterion covers
+      every phase and Phase 7 has not run.
 - [x] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
       dependency; whole-app plan Phase 4 row and `docs/PROGRESSION_ENGINE.md`
       point at the port.
