@@ -28,11 +28,11 @@ src/
   components/             # shared UI (shadcn/ui based)
   features/
     onboarding/ today/ exercises/ inspiration/ cycles/
-    workouts/ history/ reviews/ settings/
+    workouts/ history/ stats/ reviews/ settings/
   domain/                 # pure, unit-tested, framework-free
     planning/ progression/ metrics/ exercises/ workouts/ validation/
   server/                 # server-only (import "server-only")
-    auth/ db/ repositories/ services/
+    auth/ db/ repositories/ services/ stats/
     ai/ (gateway/ prompts/ schemas/ validation/)
     media/ (resolvers/ processing/)
     imports/ (exercise-database/ workout-history/)
@@ -52,11 +52,17 @@ every untrusted boundary (AI output, imports, request bodies, media metadata).
 
 **Reads (default — Server Components):** page → application service →
 repository → Drizzle. Used for Today initial load, cycle summaries, profile,
-settings, exercise detail, history pages.
+settings, exercise detail, history pages. `/stats` is one of these: the shell
+already holds a connection, so the History segment's rows come back with the
+page rather than costing a fourth endpoint.
 
 **Interactive state (TanStack Query):** active workout, workout mutations,
 exercise search, filtering, inspiration processing status, plan-draft
-interaction, AI status, background refetch. React → TanStack Query → Route
+interaction, AI status, background refetch, and the Stats aggregates
+(`/api/stats/heatmap`, `/api/stats/muscles`, `/api/stats/exercises` and
+`/api/stats/exercise/:id/e1rm`), each of which reads a window the user changes
+on the spot. The aggregation is SQL in `server/stats/repository.ts`, never rows
+summed in the browser. React → TanStack Query → Route
 Handler → service → repository. DB is authoritative; cache never source of
 truth; query keys include ALL state affecting results (key factories in
 `lib/query/keys.ts`); optimistic updates only where rollback is safe; errors
