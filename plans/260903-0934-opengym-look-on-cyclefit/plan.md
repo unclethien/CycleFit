@@ -1,7 +1,7 @@
 ---
 title: "openGym look on CycleFit"
 description: "Rebuild CycleFit's Next.js frontend in openGym's design language by copying its tokens, icons, controls and sheets under AGPL, port openGym's progression module as the deterministic engine, and keep every server, offline and AI layer as it is."
-status: in-progress
+status: completed
 priority: P1
 effort: "21d"
 branch: main
@@ -15,12 +15,15 @@ blocks: []
 
 ## Overview
 
-**Progress (2026-09-05): 6 of 7 phases done** — Phase 1 (licence/docs,
-`8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3 (Today/Workout/Plan
-screens, `4bf4b03`+`38dd708`+`831b61c`), Phase 4 (progression engine port and
-workout prefill, `b0d8d53`+`a8769ae`), Phase 5 (Library, Settings, Login and
-onboarding, `eb86e8b`+`5928dee`+`2e4d22d`+`25140a8`), Phase 6 (Stats: heatmap, muscle
-map, e1RM, history, `a242d75`+`6dd765d`+`dbbbe06`). Phase 7 not started.
+**Progress (2026-09-05): 7 of 7 phases done — plan complete** — Phase 1
+(licence/docs, `8fe34d2`), Phase 2 (design foundation, `3b7f2c3`), Phase 3
+(Today/Workout/Plan screens, `4bf4b03`+`38dd708`+`831b61c`), Phase 4
+(progression engine port and workout prefill, `b0d8d53`+`a8769ae`), Phase 5
+(Library, Settings, Login and onboarding,
+`eb86e8b`+`5928dee`+`2e4d22d`+`25140a8`), Phase 6 (Stats: heatmap, muscle map,
+e1RM, history, `a242d75`+`6dd765d`+`dbbbe06`), Phase 7 (exercise media:
+match, fetch, serve, display, `4222fb9`+`0090aeb`+`f5c7c6c`). Pushed to
+`origin/main` at `f5c7c6c` on 2026-09-05.
 
 Executes the accepted brainstorm
 `plans/reports/brainstorm-260903-0928-opengym-look-on-cyclefit.md`. The user
@@ -31,7 +34,7 @@ port openGym's progression module instead of writing the whole-app Phase 4
 engine from scratch. This supersedes `docs/PRODUCT_SPEC.md` §4 and the verdict
 of `plans/reports/2026-08-24-build-vs-opengym-decision.md`. No fork.
 
-Verified against the tree at HEAD `672451c` and the openGym mirror
+Verified against the tree at HEAD `f5c7c6c` and the openGym mirror
 `arvids-unavailable/openGym` (last push 2026-08-03; upstream no longer
 resolves) on 2026-09-03:
 
@@ -203,31 +206,39 @@ weight?, reps?, sets?, sec?, why: [template, ...args] }`, `applyPrescription`;
 
 ## Phases
 
-| #   | Phase                                                                                        | Status  | Depends on |
-| --- | -------------------------------------------------------------------------------------------- | ------- | ---------- |
-| 1   | [Licence, inventory and design-system doc](./phase-01-start.md)                              | Done    | —          |
-| 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Done    | 1          |
-| 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done    | 2          |
-| 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Done    | 3          |
-| 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Done    | 2          |
-| 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Done    | 4, 5       |
-| 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Pending | 3, 5       |
+| #   | Phase                                                                                        | Status | Depends on |
+| --- | -------------------------------------------------------------------------------------------- | ------ | ---------- |
+| 1   | [Licence, inventory and design-system doc](./phase-01-start.md)                              | Done   | —          |
+| 2   | [Design foundation: tokens, icons, primitives, sheets, tab bar](./phase-02-foundation.md)    | Done   | 1          |
+| 3   | [Gym screens: Today, Workout, Plan](./phase-03-gym-screens.md)                               | Done   | 2          |
+| 4   | [Progression engine port and workout prefill](./phase-04-progression-port.md)                | Done   | 3          |
+| 5   | [Library, Settings, Login and onboarding](./phase-05-remaining-screens.md)                   | Done   | 2          |
+| 6   | [Stats: heatmap, muscle map, 1RM, history](./phase-06-stats.md)                              | Done   | 4, 5       |
+| 7   | [Exercise media: openGym's GIF pipeline for matched exercises](./phase-07-exercise-media.md) | Done   | 3, 5       |
 
-Phase 7 has not started. Phase 4 finished on 2026-09-05: `src/domain/`
-now exists (`policies.ts`, `next-prescription.ts`, `one-rm.ts`, `effort.ts`,
-`strategy-map.ts`, `from-cyclefit.ts`). Phase 3 finished on 2026-09-03, before
-the 2026-09-26 timebox cut in decision 9, so the cut is not triggered. Phase
-5 finished on 2026-09-05: Library, Settings, Security, Login, Register and
-onboarding are all rebuilt (not tokens-only — the timebox cut did not fire
-for Login/Register or onboarding either); `fields.tsx` is gone. Phase 6
-finished on 2026-09-05: full scope shipped (heatmap, body map, e1RM chart,
-history), the timebox cut did not fire (Phases 4 and 5 both finished on
-2026-09-05, so Phase 6 started with no cut trigger active); `pnpm verify`
-green, integration 25 files / 438 tests, `pnpm test:e2e` 30/30.
+**Plan complete: all 7 phases done.** Phase 4 finished on 2026-09-05:
+`src/domain/` now exists (`policies.ts`, `next-prescription.ts`, `one-rm.ts`,
+`effort.ts`, `strategy-map.ts`, `from-cyclefit.ts`). Phase 3 finished on
+2026-09-03, before the 2026-09-26 timebox cut in decision 9, so the cut is
+not triggered. Phase 5 finished on 2026-09-05: Library, Settings, Security,
+Login, Register and onboarding are all rebuilt (not tokens-only — the
+timebox cut did not fire for Login/Register or onboarding either);
+`fields.tsx` is gone. Phase 6 finished on 2026-09-05: full scope shipped
+(heatmap, body map, e1RM chart, history), the timebox cut did not fire
+(Phases 4 and 5 both finished on 2026-09-05, so Phase 6 started with no cut
+trigger active); `pnpm verify` green, integration 25 files / 438 tests,
+`pnpm test:e2e` 30/30. Phase 7 finished on 2026-09-05: match → fetch → serve
+→ display pipeline shipped, but the real match count (45 of 3,240) is far
+below this file's prediction (order of 1,000) — see
+`phase-07-exercise-media.md`'s Deviations and the fired "Match quality" risk;
+`pnpm verify` green, integration 444/26 files, `pnpm test:e2e` 31/31.
+
+One item from an earlier phase is still open, not closed by Phase 7: Phase
+5's 22 screenshots have no side-by-side comparison note against openGym's
+demo (unlike Phase 3's `comparison.md`) — see Unresolved questions below.
 
 Cook order: 1, 2, 3, then the AI first cycle plan's Phase 4, then 4 (done),
-5 (done), 6 (done), 7. Phase 7 depends on Phases 3 and 5, both done, so it is
-next. Phase 7 is P3 and the first thing dropped after the timebox cut.
+5 (done), 6 (done), 7 (done). Nothing left to cook in this plan.
 
 ## Success Criteria
 
@@ -279,16 +290,23 @@ next. Phase 7 is P3 and the first thing dropped after the timebox cut.
       server aggregates in `src/server/stats/` reuse
       `src/domain/progression/one-rm.ts`. 12 both-theme screenshots in
       `reports/screens-phase-06/`.
-- [ ] Media: matched exercises show the dataset animation in Library,
+- [x] Media: matched exercises show the dataset animation in Library,
       detail and Workout with the Gym visual attribution; no media file in
       git or in the image.
-      Not met: Phase 7 has not started.
-- [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
+      Met in Phase 7 (2026-09-05): `src/components/media.tsx` wired into the
+      Library list, `/library/[slug]` detail route and the Workout exercise
+      card; 45 of 3,240 catalog exercises matched (far below this file's
+      "order of 1,000" prediction — see `phase-07-exercise-media.md`'s
+      Deviations); attribution shown from `exercise_media.attribution`; media
+      volume covered by the pre-existing `.gitignore`/`.dockerignore` `/data/`
+      pattern, nothing committed or baked into the image.
+- [x] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green after
       every phase; offline cold-start journey unchanged.
-      Not fully met: true through Phase 6 (`pnpm verify` green; integration
-      25 files / 438 tests incl. `stats-repository.test.ts` and
-      `stats-routes.test.ts`; `pnpm test:e2e` 30/30) but the criterion covers
-      every phase and Phase 7 has not run.
+      Met: true through Phase 6 (`pnpm verify` green; integration 25 files /
+      438 tests incl. `stats-repository.test.ts` and `stats-routes.test.ts`;
+      `pnpm test:e2e` 30/30) and Phase 7 (`pnpm verify` green with SW
+      precaching 45 URLs / 1.67 MB; integration 444 tests / 26 files;
+      `pnpm test:e2e` 31/31, offline cold-start specs included, unchanged).
 - [x] The AI first cycle plan's Phase 4 file lists this plan's Phase 2 as a
       dependency; whole-app plan Phase 4 row and `docs/PROGRESSION_ENGINE.md`
       point at the port.
