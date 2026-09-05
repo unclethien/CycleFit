@@ -167,9 +167,8 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    // Chips are hidden until a preset reveals their bucket; the designed flow
-    // is preset first, then trim.
-    await user.click(screen.getByTestId("equipment-preset-commercial"));
+    // The designed flow: name the gym, then trim what it got wrong.
+    await user.click(screen.getByTestId("equipment-gym-commercial"));
     await user.click(screen.getByTestId("pick-equipment-dumbbell"));
     await user.click(screen.getByTestId("save-onboarding"));
 

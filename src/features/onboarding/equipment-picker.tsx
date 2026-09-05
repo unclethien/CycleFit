@@ -1,33 +1,34 @@
 "use client";
 
-import { useState } from "react";
-
 import { Button, FieldError } from "@/components/controls";
 import {
+  allSlugs,
   bucketLabel,
-  bucketsOf,
-  EQUIPMENT_PRESETS,
+  countByBucket,
   groupByBucket,
-  selectPreset,
-  type EquipmentBucket,
+  gymTypeSelection,
+  matchesGymType,
+  GYM_TYPES,
   type EquipmentCatalogItem,
-  type EquipmentPreset,
 } from "@/lib/onboarding/equipment-presets";
 
 /**
- * Preset-first equipment picker.
+ * Gym-type equipment picker.
  *
- * Thirty-nine chips at once was the flat field this replaces; nobody reads
- * that. A preset checks a whole bucket union in one press and reveals only
- * those buckets, so what is on screen is what was chosen and the work left is
- * unticking the odd item. "Add more equipment" reveals the remaining buckets
- * unchecked, "Other" included, so a row imported since the last curation pass
- * is reachable rather than silently unpickable.
+ * Name the room you train in and the kit it usually holds arrives ticked;
+ * everything else in the catalog is on screen beside it, unticked, ready to be
+ * corrected. Nothing hides. An earlier version revealed only the buckets a
+ * preset had touched, which kept the card short at the cost of the one thing
+ * this screen is for: seeing what the planner is going to be allowed to use.
  *
- * Presentation only — value in, callback out, no form library — so the settings
- * screen can drive the same component from its own form state. Every chip
- * keeps its `pick-equipment-<slug>` id, so the ids onboarding's tests reach are
- * unchanged.
+ * The active gym is derived, not remembered — `matchesGymType` against the
+ * current selection. Untick one chip and the button goes quiet, because what
+ * is selected is no longer that gym, and a button claiming otherwise would be
+ * lying about the state the user is about to save.
+ *
+ * Presentation only — value in, callback out, no form library — so onboarding
+ * and the settings screen drive the same component from their own form state.
+ * Every chip keeps its `pick-equipment-<slug>` id.
  */
 export function EquipmentPicker({
   catalog,
@@ -41,30 +42,8 @@ export function EquipmentPicker({
   error?: string | undefined;
 }) {
   const groups = groupByBucket(catalog);
-
-  /**
-   * Buckets the user asked to see — by pressing a preset or "Add more".
-   *
-   * What is actually on screen is this set PLUS every bucket holding a selected
-   * slug, recomputed on each render rather than seeded once: a chip that is
-   * ticked must always be visible to untick, including when the selection
-   * arrives after mount (a settings form seeding itself from a query) or is
-   * replaced from outside. A first visit starts with nothing revealed and the
-   * presets doing the talking.
-   */
-  const [revealed, setRevealed] = useState<Set<EquipmentBucket>>(() => new Set());
-  const visible = new Set([...revealed, ...bucketsOf(catalog, selected)]);
-
-  const hasHiddenBuckets = [...groups.keys()].some((bucket) => !visible.has(bucket));
-
-  function applyPreset(preset: EquipmentPreset): void {
-    setRevealed(new Set(preset.buckets));
-    onChange(selectPreset(preset, catalog));
-  }
-
-  function revealEverything(): void {
-    setRevealed(new Set(groups.keys()));
-  }
+  const counts = countByBucket(catalog, selected);
+  const active = GYM_TYPES.find((type) => matchesGymType(type, catalog, selected));
 
   function toggle(slug: string): void {
     onChange(
@@ -79,29 +58,64 @@ export function EquipmentPicker({
       <h2 className="sect-t">What equipment can you reach?</h2>
       <div className="card">
         <p className="small dim">
-          Start from a preset, then untick what you do not have.
+          Pick your gym, then correct it. Picking another one starts over.
         </p>
 
-        <div className="presets" role="group" aria-label="Equipment presets">
-          {EQUIPMENT_PRESETS.map((preset) => (
-            <Button
-              key={preset.id}
-              variant="tinted"
-              size="sm"
-              onClick={() => applyPreset(preset)}
-              data-testid={`equipment-preset-${preset.id}`}
-            >
-              {preset.action}
-            </Button>
-          ))}
+        <div className="gymtypes" role="group" aria-label="Gym type">
+          {GYM_TYPES.map((type) => {
+            const on = active?.id === type.id;
+            return (
+              <Button
+                key={type.id}
+                variant="tinted"
+                size="sm"
+                className={on ? "on" : ""}
+                aria-pressed={on}
+                onClick={() => onChange(gymTypeSelection(type, catalog))}
+                data-testid={`equipment-gym-${type.id}`}
+              >
+                <>
+                  <span>{type.label}</span>
+                  <span className="gymtype-hint">{type.hint}</span>
+                </>
+              </Button>
+            );
+          })}
         </div>
 
-        {[...groups]
-          .filter(([bucket]) => visible.has(bucket))
-          .map(([bucket, items]) => (
+        <div className="eqbar">
+          <span className="small dim" data-testid="equipment-count">
+            {selected.length} of {catalog.length} selected
+          </span>
+          <div className="acts">
+            <Button
+              size="xs"
+              onClick={() => onChange(allSlugs(catalog))}
+              data-testid="equipment-select-all"
+            >
+              Select all
+            </Button>
+            <Button
+              size="xs"
+              onClick={() => onChange([])}
+              data-testid="equipment-clear-all"
+            >
+              Clear all
+            </Button>
+          </div>
+        </div>
+
+        {[...groups].map(([bucket, items]) => {
+          const count = counts.get(bucket);
+          return (
             <div key={bucket ?? "other"}>
-              <h4 className="sec">{bucketLabel(bucket)}</h4>
-              <div className="chips wrap">
+              <h4 className="sec" data-testid={`equipment-group-${bucket ?? "other"}`}>
+                {bucketLabel(bucket)}
+                {count ? (
+                  <span className="dim">{` · ${String(count.selected)}/${String(count.total)}`}</span>
+                ) : null}
+              </h4>
+              <div className="eqchips">
                 {items.map((item) => {
                   const on = selected.includes(item.slug);
                   return (
@@ -119,18 +133,8 @@ export function EquipmentPicker({
                 })}
               </div>
             </div>
-          ))}
-
-        {hasHiddenBuckets ? (
-          <Button
-            size="sm"
-            className="more"
-            onClick={revealEverything}
-            data-testid="equipment-add-more"
-          >
-            Add more equipment
-          </Button>
-        ) : null}
+          );
+        })}
 
         <FieldError message={error} testId="equipment-error" />
       </div>

@@ -7,10 +7,10 @@
  * `tests/unit/equipment-presets.test.ts` pins the two together the same way the
  * onboarding enums are pinned against their Postgres types.
  *
- * Bodyweight is its own one-row bucket rather than a special-cased slug: the
- * user's rule is "bodyweight belongs to both presets", one column holds one
- * value, and a preset is simply a union of buckets — so both the commercial and
- * the home preset list it and no code path has to know the slug.
+ * Two axes live here and they are not the same axis. Buckets group the chips:
+ * what a piece of kit IS. Gym types select them: what a ROOM has. A hotel gym
+ * is dumbbells, a flat bench and a band, which no single bucket describes, so
+ * the two are kept apart rather than one being derived from the other.
  */
 
 export const EQUIPMENT_CATEGORIES = [
@@ -43,33 +43,130 @@ export function bucketLabel(bucket: EquipmentBucket): string {
   return bucket === null ? UNCATEGORISED_LABEL : EQUIPMENT_CATEGORY_LABELS[bucket];
 }
 
-export type EquipmentPreset = {
-  id: "commercial" | "home" | "everything";
-  /**
-   * Button copy. Pressing a preset REPLACES the current selection, so the
-   * wording carries that warning instead of a confirm dialog.
-   */
-  action: string;
-  buckets: readonly EquipmentBucket[];
+export type GymTypeId = "commercial" | "home" | "hotel" | "minimal";
+
+export type GymType = {
+  id: GymTypeId;
+  /** Button label: the name of a room, not an instruction. */
+  label: string;
+  /** One line under the label, so the press is predictable before it lands. */
+  hint: string;
+  slugs: readonly string[];
 };
 
-export const EQUIPMENT_PRESETS = [
+/**
+ * The four rooms people train in, each as the kit it usually holds.
+ *
+ * Deliberately NOT the category column. Buckets say what a thing IS, which is
+ * how the chips are grouped; a gym type says what a ROOM has, and the two do
+ * not line up — a hotel gym is dumbbells, a flat bench and a band, three rows
+ * from two different buckets. Membership is a taste call rather than a fact
+ * about the data, so it lives in code where it can be argued with, and
+ * `tests/unit/equipment-presets.test.ts` pins every slug against the migration
+ * that writes the catalog so a typo cannot ship a chip that ticks nothing.
+ *
+ * Bodyweight is in all four: it is one row and it belongs everywhere.
+ */
+export const GYM_TYPES = [
   {
     id: "commercial",
-    action: "Start from commercial gym",
-    buckets: ["commercial-gym", "bodyweight"],
+    label: "Commercial gym",
+    hint: "Bars, cables, benches",
+    slugs: [
+      // The whole commercial bucket, plus the accessories a chain keeps in the
+      // stretching corner and the functional kit most of them now have. Not
+      // the strongman shelf (tire, sledge, sandbags, clubs) and not the
+      // gymnastics kit (rings, parallettes, rope), which stay one tick away
+      // under their own headings.
+      "ab-wheel",
+      "barbell",
+      "battle-ropes",
+      "bench-decline",
+      "bench-flat",
+      "bench-incline",
+      "bodyweight",
+      "cable",
+      "dumbbell",
+      "ez-bar",
+      "kettlebell",
+      "landmine",
+      "medicine-ball",
+      "miniband",
+      "plyo-box",
+      "pull-up-bar",
+      "resistance-band",
+      "slam-ball",
+      "sled",
+      "sliders",
+      "stability-ball",
+      "superband",
+      "suspension-trainer",
+      "trap-bar",
+      "wall-ball",
+      "weight-plate",
+    ],
   },
   {
     id: "home",
-    action: "Start from home / minimal",
-    buckets: ["home-basic", "bodyweight"],
+    label: "Home gym",
+    hint: "Bar, bench, dumbbells",
+    slugs: [
+      // A dedicated room: a bar and plates, a bench, dumbbells, a bar to hang
+      // from, and every home basic. No cable stack, no landmine, no trap bar.
+      "ab-wheel",
+      "barbell",
+      "bench-flat",
+      "bench-incline",
+      "bodyweight",
+      "dumbbell",
+      "ez-bar",
+      "gymnastic-rings",
+      "kettlebell",
+      "medicine-ball",
+      "miniband",
+      "parallette-bars",
+      "plyo-box",
+      "pull-up-bar",
+      "resistance-band",
+      "sliders",
+      "stability-ball",
+      "superband",
+      "suspension-trainer",
+      "weight-plate",
+    ],
   },
   {
-    id: "everything",
-    action: "Start from everything",
-    buckets: [...EQUIPMENT_CATEGORIES, null],
+    id: "hotel",
+    label: "Hotel gym",
+    hint: "Dumbbells and a bench",
+    slugs: [
+      // Deliberately thin. The treadmills and the pin-loaded machines a hotel
+      // does have are not in the catalog, so what is left is honest: light
+      // dumbbells, one flat bench, a mat and a band.
+      "bench-flat",
+      "bodyweight",
+      "dumbbell",
+      "medicine-ball",
+      "miniband",
+      "resistance-band",
+      "stability-ball",
+    ],
   },
-] as const satisfies readonly EquipmentPreset[];
+  {
+    id: "minimal",
+    label: "Minimal",
+    hint: "Bands and bodyweight",
+    slugs: [
+      // What fits in a bag.
+      "bodyweight",
+      "miniband",
+      "resistance-band",
+      "sliders",
+      "superband",
+      "suspension-trainer",
+    ],
+  },
+] as const satisfies readonly GymType[];
 
 /** The shape both the taxonomy read and the onboarding GET hand the picker. */
 export type EquipmentCatalogItem = {
@@ -110,33 +207,67 @@ export function groupByBucket(
   return groups;
 }
 
-/** Every slug in the preset's buckets, sorted so the payload is stable. */
-export function selectPreset(
-  preset: EquipmentPreset,
+/**
+ * The gym type's kit, as slugs this catalog actually carries, sorted.
+ *
+ * Filtered through the catalog rather than returned as written: the catalog is
+ * what the server sent, and a slug this deployment does not have must not
+ * reach the payload the picker hands back.
+ */
+export function gymTypeSelection(
+  type: GymType,
   catalog: readonly EquipmentCatalogItem[],
 ): string[] {
-  const wanted = new Set<EquipmentBucket>(preset.buckets);
+  const wanted = new Set(type.slugs);
 
   return catalog
-    .filter((item) => wanted.has(toBucket(item.category)))
+    .filter((item) => wanted.has(item.slug))
     .map((item) => item.slug)
     .sort();
 }
 
 /**
- * The buckets that hold at least one of the given slugs — what the picker
- * reveals on first render when it opens on saved answers, so every chip the
- * user previously ticked is visible for unticking.
+ * Whether the selection is still exactly this gym type's kit.
+ *
+ * The picker draws a gym button as active from this rather than remembering
+ * which one was pressed. Untick one chip and the button goes quiet, which is
+ * the truth: what is selected is no longer that gym.
  */
-export function bucketsOf(
+export function matchesGymType(
+  type: GymType,
   catalog: readonly EquipmentCatalogItem[],
-  slugs: readonly string[],
-): Set<EquipmentBucket> {
-  const chosen = new Set(slugs);
+  selected: readonly string[],
+): boolean {
+  const kit = gymTypeSelection(type, catalog);
+  const chosen = new Set(selected);
 
-  return new Set(
-    catalog
-      .filter((item) => chosen.has(item.slug))
-      .map((item) => toBucket(item.category)),
-  );
+  return kit.length === chosen.size && kit.every((slug) => chosen.has(slug));
+}
+
+/** Every slug in the catalog, sorted — what "Select all" selects. */
+export function allSlugs(catalog: readonly EquipmentCatalogItem[]): string[] {
+  return catalog.map((item) => item.slug).sort();
+}
+
+/**
+ * Selected against total per bucket, for the counted group headings.
+ *
+ * Only buckets that hold rows appear, matching `groupByBucket` so the headings
+ * and the counts cannot disagree about which groups exist.
+ */
+export function countByBucket(
+  catalog: readonly EquipmentCatalogItem[],
+  selected: readonly string[],
+): Map<EquipmentBucket, { selected: number; total: number }> {
+  const chosen = new Set(selected);
+  const counts = new Map<EquipmentBucket, { selected: number; total: number }>();
+
+  for (const [bucket, items] of groupByBucket(catalog)) {
+    counts.set(bucket, {
+      selected: items.filter((item) => chosen.has(item.slug)).length,
+      total: items.length,
+    });
+  }
+
+  return counts;
 }

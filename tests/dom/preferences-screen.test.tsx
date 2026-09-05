@@ -154,15 +154,17 @@ describe("preferences screen", () => {
     expect(
       screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
     ).toBe("true");
-    // The saved slug's bucket is revealed with the chip ticked, and the rest of
-    // that bucket is there to tick.
+    // The saved slug arrives ticked and the whole catalog is on screen beside
+    // it, including the buckets the saved answer never touched.
     expect(
       screen.getByTestId("pick-equipment-dumbbell").getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
       screen.getByTestId("pick-equipment-barbell").getAttribute("aria-pressed"),
     ).toBe("false");
-    expect(screen.queryByTestId("pick-equipment-resistance-band")).toBeNull();
+    expect(
+      screen.getByTestId("pick-equipment-resistance-band").getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 
   it("refuses a rest default outside the bounds without sending", async () => {

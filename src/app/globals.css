@@ -861,7 +861,9 @@ body.resting .app-shell {
   /* ---------------------------------------------------------------- chips -- */
   .chips {
     display: flex;
-    gap: 7px;
+    /* openGym uses 7px. One pixel wider puts the row on the 4pt scale the rest
+       of this file is built from, and reads looser at a 32px chip height. */
+    gap: 8px;
     overflow-x: auto;
     padding-bottom: 2px;
     scrollbar-width: none;
@@ -871,6 +873,7 @@ body.resting .app-shell {
     display: none;
   }
   .chip {
+    position: relative;
     flex: none;
     padding: 6px 13px;
     border-radius: 99px;
@@ -883,6 +886,14 @@ body.resting .app-shell {
     transition:
       background var(--fast),
       color var(--fast);
+  }
+  /* A chip is 32px tall by design and a finger is not. The tap area grows
+     vertically only: sideways it would overlap the neighbour and the wrong
+     chip would answer. */
+  .chip::before {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   .chip:active {
     background: var(--surface-2);
@@ -2281,10 +2292,10 @@ body.resting .app-shell {
   /* --- library (CycleFit) --- */
   /* Keyword / Meaning sits between the header and whichever search it picks. */
   .libmode {
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
   .libchips {
-    margin: 10px 0 12px;
+    margin: 12px 0 14px;
   }
   /* Chips that pick from a long taxonomy wrap instead of scrolling away. */
   .chips.wrap {
@@ -2392,22 +2403,89 @@ body.resting .app-shell {
     display: block;
     margin-top: 8px;
   }
-  /* Preset buttons share a line and size to their labels. */
-  .presets {
+  /* Gym types: a 2x2 block of equal buttons rather than a flex row. Four
+     labels of four different lengths on a flex line either stretch into pills
+     that touch or leave a ragged gap; a grid gives them one shape and one
+     8px gutter, and the pair of lines inside each button stays left-aligned. */
+  .gymtypes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 12px 0 0;
+  }
+  .gymtypes .btn {
+    width: 100%;
+    min-height: 52px;
+    padding: 9px 12px;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .gymtypes .btn > span {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  /* The active gym reads like a ticked chip, using the same two tokens. */
+  .gymtypes .btn.on {
+    background: var(--acc);
+    color: var(--on-acc);
+  }
+  .gymtype-hint {
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: -0.006em;
+    opacity: 0.72;
+  }
+  /* Count on the left, the two bulk actions on the right. */
+  .eqbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 16px 0 4px;
+  }
+  .eqbar .acts {
+    display: flex;
+    gap: 6px;
+  }
+  /* `xs` is a 30px control and these two are the card's bulk actions, so they
+     get the same vertical-only tap area the chips get — sideways would eat the
+     6px gutter between them and the wrong action would fire. */
+  .eqbar .acts .btn {
+    position: relative;
+  }
+  .eqbar .acts .btn::before {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  /* Equipment chips wrap by construction. `.chips` is a horizontal scroller
+     with a `.wrap` modifier bolted on, and a picker whose chips scroll out of
+     sight is a picker that hides the answer. */
+  .eqchips {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin: 10px 0 4px;
+    /* Rows are further apart than columns on purpose. A chip is 33px and its
+       tap area reaches 6px past each edge, so an 8px row gap would let two
+       rows claim the same 4px band; 12px keeps every chip's area its own. */
+    gap: 12px 8px;
+    margin: 8px 0 16px;
   }
-  .presets .btn {
-    width: auto;
-    flex: 1 1 auto;
+  /* A chip elsewhere sits on the page background, so its `--surface` fill is
+     the pill. These sit on a card, which is that same fill, and an unticked
+     chip would read as loose text on a screen whose whole job is showing what
+     is and is not selected. `--surface-2` is the nested-fill token. Restated
+     for `.on` because these rules come later in the file than `.chip.on` and
+     carry the same specificity. */
+  .eqchips .chip {
+    background: var(--surface-2);
   }
-  .card .chips.wrap {
-    margin-bottom: 4px;
+  .eqchips .chip:active {
+    background: var(--surface-3);
   }
-  .card > .btn.more {
-    margin-top: 14px;
+  .eqchips .chip.on {
+    background: var(--acc);
   }
   /* A restriction is a field row, a pattern row and a remove row that read as one. */
   .lrow.col {
