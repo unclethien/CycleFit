@@ -4,7 +4,7 @@
  * frontend/src/views/Library.jsx, the exercise rows, empty state and "Show
  * more"), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: rows arrive from
  * the server a page at a time and link to a detail route; there is no
- * best-weight tag, no "Plan" button and no animation thumbnail yet.
+ * best-weight tag and no "Plan" button.
  */
 "use client";
 
@@ -13,12 +13,13 @@ import type { ReactNode } from "react";
 
 import { Button } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Thumb } from "@/components/media";
 import type { ExerciseListRow } from "@/server/repositories/exercises";
 
 /**
- * One exercise row. The grey square is the thumbnail slot: openGym draws its
- * animation there, and the media import will fill it; until then it carries an
- * icon so the row keeps its shape.
+ * One exercise row. The square on the left is the still from the exercise
+ * dataset where there is one, and openGym's dumbbell glyph where there is not —
+ * which is most rows, so the glyph is the ordinary case rather than a fallback.
  */
 export function ExerciseItem({
   row,
@@ -29,9 +30,7 @@ export function ExerciseItem({
 }) {
   return (
     <Link href={`/library/${row.slug}`} className="item" data-testid="exercise-link">
-      <div className="thumb thumb-x" aria-hidden="true">
-        <Icon name="dumbbell" />
-      </div>
+      <Thumb imagePath={row.thumbnailPath} />
       <div className="grow">
         <div className="tt">{row.name}</div>
         <div className="ss">{describeRow(row)}</div>

@@ -204,6 +204,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

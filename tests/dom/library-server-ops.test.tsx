@@ -89,6 +89,7 @@ function row(index: number): ExerciseListRow {
     primaryMuscles: ["Pectoralis Major"],
     equipment: ["Barbell"],
     movementPatterns: ["Horizontal Push"],
+    thumbnailPath: null,
   };
 }
 

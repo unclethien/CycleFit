@@ -65,6 +65,8 @@ function snapshotPayload(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

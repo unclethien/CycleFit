@@ -57,6 +57,7 @@ function match(id: string, slug: string, name: string) {
     primaryMuscles: [],
     equipment: [],
     movementPatterns: [],
+    thumbnailPath: null,
   };
 }
 

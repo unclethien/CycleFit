@@ -172,6 +172,8 @@ function snapshot(prescription: Prescription | null): WorkoutSnapshotPayload {
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

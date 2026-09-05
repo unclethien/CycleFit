@@ -12,6 +12,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/controls";
+import { Media } from "@/components/media";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { flagPain } from "@/features/workouts/exercise-operations";
@@ -72,6 +73,8 @@ export function ExerciseCard({
   log,
   planned,
   name,
+  mediaGifPath,
+  mediaImagePath,
   modality,
   laterality,
   partnerLabel,
@@ -93,6 +96,10 @@ export function ExerciseCard({
   log: ExerciseLog;
   planned: PlannedExercise | null;
   name: string;
+  /** The exercise animation, from the snapshot. Null for most exercises. */
+  mediaGifPath: string | null;
+  /** Its still frame, shown when the animation is paused. */
+  mediaImagePath: string | null;
   /** Picks which controls every set row in this card shows (`modality.ts`). */
   modality: string;
   /** Decides whether an added set is one row or a left/right pair. */
@@ -318,6 +325,26 @@ export function ExerciseCard({
         )}
         {name}
       </div>
+
+      {/*
+        Minimizable here and nowhere else: on the workout screen the animation
+        competes with the set rows for the only thing that matters mid-session,
+        which is the next number to type. The chosen size sticks across
+        exercises and future workouts, so someone who wants it small says so
+        once.
+
+        `compact` inside a superset card, where two exercises share the screen
+        and a full-height animation between them means scrolling between two
+        movements meant to be performed back to back.
+      */}
+      <Media
+        gifPath={mediaGifPath}
+        imagePath={mediaImagePath}
+        alt={name}
+        compact={joinedToPrevious || partnerLabel !== null}
+        minimizable
+        testId={`exercise-media-${log.id}`}
+      />
 
       {/*
         Tappable, so the sentence can stay short here and say the rest in the

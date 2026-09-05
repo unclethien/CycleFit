@@ -64,3 +64,36 @@ describe("service worker document navigation", () => {
     expect(documentRoute).toBeLessThan(defaults);
   });
 });
+
+describe("service worker media caching", () => {
+  it("serves /media/ cache-first, bounded, ahead of the default cache", () => {
+    const text = source();
+    const media = text.indexOf('pathname.startsWith("/media/")');
+    const defaults = text.indexOf("...defaultCache");
+
+    expect(media).toBeGreaterThan(-1);
+
+    // Ahead of defaultCache for the same reason the /api/ exclusion is: first
+    // match wins, and defaultCache has its own opinion about images.
+    expect(media).toBeLessThan(defaults);
+
+    const entry = text.slice(media, defaults);
+    expect(entry).toContain("new CacheFirst(");
+    // Unbounded is the failure mode worth pinning: a full library of animations
+    // is around 140 MB and would evict the app shell before the browser
+    // evicted it.
+    expect(entry).toContain("maxEntries: 400");
+    expect(entry).toContain("maxAgeSeconds: 30 * 24 * 60 * 60");
+  });
+
+  it("leaves the /api/ exclusion ahead of it", () => {
+    const text = source();
+
+    // PWA.md §2 "What is NOT cached" is unchanged by adding a cached
+    // route: /media/ is not under /api/, and the API exclusion still matches
+    // first regardless.
+    expect(text.indexOf("new NetworkOnly()")).toBeLessThan(
+      text.indexOf('pathname.startsWith("/media/")'),
+    );
+  });
+});

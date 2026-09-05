@@ -457,6 +457,8 @@ function ActiveWorkout() {
         log={entry.log}
         planned={entry.planned}
         name={exercise?.name ?? "Unnamed exercise"}
+        mediaGifPath={exercise?.mediaGifPath ?? null}
+        mediaImagePath={exercise?.mediaImagePath ?? null}
         modality={exercise?.modality ?? "strength"}
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}

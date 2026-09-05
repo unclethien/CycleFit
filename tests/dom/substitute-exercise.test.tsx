@@ -183,6 +183,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
       {
         id: CANDIDATE_A,
@@ -190,6 +192,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: withCandidates ? [PLANNED_EXERCISE] : [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
       {
         id: CANDIDATE_B,
@@ -197,6 +201,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: withCandidates ? [PLANNED_EXERCISE] : [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
       {
         id: OTHER_CANDIDATE,
@@ -204,6 +210,8 @@ function snapshot(
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [OTHER_ANCHOR],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

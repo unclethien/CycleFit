@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
 import { bodyweightEntries, exercises } from "@/server/db/schema";
@@ -104,6 +104,10 @@ export type SnapshotExerciseName = {
   laterality: string | null;
   /** The exercises this one is offered as a substitute for; see §2 of snapshot.ts. */
   substitutionFor: string[];
+  /** `exercise_media.storage_path` for the animation, null where there is none. */
+  mediaGifPath: string | null;
+  /** The still frame a paused animation falls back to. */
+  mediaImagePath: string | null;
 };
 
 /**
@@ -355,6 +359,18 @@ async function buildCycleProgress(
  * The snapshot lives in IndexedDB on a phone; 3,240 rows of it would be a
  * replica, which PRODUCT_SPEC §14 explicitly says this is not.
  */
+function mediaPath(kind: "gif" | "image"): SQL<string | null> {
+  return sql<string | null>`(
+    select em.storage_path
+    from exercise_media em
+    where em.exercise_id = exercises.id
+      and em.kind = ${kind}
+      and em.storage_path is not null
+    order by em.position, em.id
+    limit 1
+  )`;
+}
+
 async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]> {
   if (ids.length === 0) return [];
 
@@ -364,6 +380,11 @@ async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]>
       name: exercises.name,
       modality: exercises.modality,
       laterality: exercises.laterality,
+      // Correlated subqueries rather than two joins: `exercise_media` holds
+      // several rows per exercise (the workbook's demo links among them), and
+      // joining would multiply the name rows this query exists to produce.
+      mediaGifPath: mediaPath("gif"),
+      mediaImagePath: mediaPath("image"),
     })
     .from(exercises)
     .where(inArray(exercises.id, ids))
@@ -456,6 +477,8 @@ async function findSubstitutionCandidates(
     name: string;
     modality: string;
     laterality: string | null;
+    media_gif_path: string | null;
+    media_image_path: string | null;
   }>(sql`
     with anchor as (
       select
@@ -571,7 +594,36 @@ async function findSubstitutionCandidates(
         ) as rn
       from by_family
     )
-    select anchor_id, id, name, modality, laterality
+    /*
+     * The media paths are read here rather than carried through by_family and
+     * ranked: at this point the set is already capped at twelve rows per
+     * anchor, so the lookup runs a few dozen times instead of over the whole
+     * pre-cap pool.
+     */
+    select
+      anchor_id,
+      id,
+      name,
+      modality,
+      laterality,
+      (
+        select em.storage_path
+        from exercise_media em
+        where em.exercise_id = ranked.id
+          and em.kind = 'gif'
+          and em.storage_path is not null
+        order by em.position, em.id
+        limit 1
+      ) as media_gif_path,
+      (
+        select em.storage_path
+        from exercise_media em
+        where em.exercise_id = ranked.id
+          and em.kind = 'image'
+          and em.storage_path is not null
+        order by em.position, em.id
+        limit 1
+      ) as media_image_path
     from ranked
     where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}
     order by anchor_id, rn
@@ -585,6 +637,8 @@ async function findSubstitutionCandidates(
       modality: row.modality,
       laterality: row.laterality,
       substitutionFor: [],
+      mediaGifPath: row.media_gif_path,
+      mediaImagePath: row.media_image_path,
     },
   }));
 }

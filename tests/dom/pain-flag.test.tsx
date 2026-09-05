@@ -144,6 +144,8 @@ function snapshot(options: { painFlag?: boolean; notes?: string } = {}) {
         modality: "strength",
         laterality: "bilateral",
         substitutionFor: [],
+        mediaGifPath: null,
+        mediaImagePath: null,
       },
     ],
     preferences: {

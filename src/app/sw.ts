@@ -1,6 +1,6 @@
 import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { NetworkOnly, Serwist } from "serwist";
+import { CacheFirst, ExpirationPlugin, NetworkOnly, Serwist } from "serwist";
 
 /**
  * Service worker (PWA.md §2).
@@ -79,6 +79,40 @@ const serwist = new Serwist({
         return url.origin === self.location.origin && request.mode === "navigate";
       },
       handler: new NetworkOnly(),
+    },
+
+    /**
+     * Media: cache-first, because these bytes never change.
+     *
+     * Exercise animation file names carry the dataset commit
+     * (docs/DATA_SOURCES.md), so a re-fetch at a new commit writes a new name
+     * rather than new bytes at an old one. That is what makes cache-first
+     * correct here and wrong almost everywhere else: there is no such thing as
+     * a stale hit. The route already answers with `immutable`; this entry is
+     * what makes the second view of an exercise cost nothing on a phone with no
+     * signal.
+     *
+     * Bounded rather than unbounded. A full library of animations is on the
+     * order of 140 MB and a phone's cache quota is not, so 400 entries — around
+     * 200 exercises, both files each — is the working set someone actually
+     * revisits, and the least recently used ones go first.
+     */
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin && url.pathname.startsWith("/media/")
+        );
+      },
+      handler: new CacheFirst({
+        cacheName: "cyclefit-media",
+        plugins: [
+          new ExpirationPlugin({
+            maxEntries: 400,
+            maxAgeSeconds: 30 * 24 * 60 * 60,
+            purgeOnQuotaError: true,
+          }),
+        ],
+      }),
     },
 
     ...defaultCache,
