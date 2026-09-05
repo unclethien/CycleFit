@@ -305,7 +305,11 @@ nullable (null = deterministic fallback draft), payload jsonb (PlanDraft,
 schemaVersion inside), status enum(`draft`,`approved`,`rejected`,`superseded`,
 `invalid`), validation_errors jsonb, diff jsonb (precomputed vs previous
 cycle), created_at, decided_at. Approval writes cycle rows in ONE transaction
-and stamps training_cycles.plan_draft_id.
+and stamps training_cycles.plan_draft_id. For a first cycle the rows are
+written when the draft is created, so the cycle carries plan_draft_id from the
+start and approval is activation: the same transaction re-runs the gates, sets
+the draft to `approved` with decided_at, and flips training_cycles.status to
+`active`. Discarding the draft cycle marks the draft `rejected`.
 
 ## Domain: inspiration (M5 — shape fixed now)
 

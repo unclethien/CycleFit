@@ -129,6 +129,8 @@ before any caller sees the result:
      applied via fixed precedence, no AI wording) + plan_drafts.status = "invalid"
      path is NOT used here — this is a valid deterministic draft, distinct from
      a Zod-rejected AI draft, which does become status "invalid" for review.
+     For a first cycle the deterministic draft is the template in
+     src/domain/planning/template-first-cycle.ts.
    - analyzeExerciseMedia → inspiration status "needs_review" with no
      candidate, human note "AI analysis failed, review manually".
    - summarizeWorkout → omit AI summary, show raw stats only.
