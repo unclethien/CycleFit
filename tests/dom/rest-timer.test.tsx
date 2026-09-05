@@ -230,6 +230,7 @@ function snapshot(
           progressionStrategy: "linear",
           note: null,
           previousPerformance: null,
+          prescription: null,
         },
       ],
     },

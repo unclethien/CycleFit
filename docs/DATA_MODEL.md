@@ -184,7 +184,8 @@ numeric(3,1), target_duration_seconds int, target_distance_m numeric,
 rest_seconds int, progression_strategy enum(`manual`,`linear`,
 `double_progression`,`amrap_based`,`time_progression`,
 `bodyweight_progression`,`repetition_progression`) default `manual`,
-progression_config jsonb (increments, thresholds — never hardcode +5),
+progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
+`incrementSeconds`; see PROGRESSION_ENGINE.md — never hardcode +5),
 source_type enum(`established`,`progression`,`inspiration`), note text.
 Nullable targets by modality; domain validation enforces modality-appropriate
 fields (DB stays wide-nullable).

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, lte, sql } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -1100,6 +1100,86 @@ export async function findPreviousPerformance(
     .from(ranked)
     .where(eq(ranked.rank, 1))
     .orderBy(ranked.exerciseId, ranked.setNumber, ranked.setLogId);
+}
+
+/** One set of one finished session, as the progression engine reads history. */
+export type HistorySetRow = {
+  exerciseId: string;
+  sessionId: string;
+  startedAt: Date;
+  setNumber: number;
+  isWarmup: boolean;
+  completed: boolean;
+  loadKg: string | null;
+  addedLoadKg: string | null;
+  assistedLoadKg: string | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  painFlag: boolean;
+};
+
+/**
+ * Every set of each exercise's last `sessionsPerExercise` COMPLETED sessions.
+ *
+ * The same ranked pass as `findPreviousPerformance`, differing in two ways
+ * that are the whole point. It keeps several sessions, because a progression
+ * rule that deloads after three misses has to see three sessions. And it keeps
+ * UNTICKED working sets: "planned three, did two" is a miss the engine must
+ * count, whereas the prefill query drops those rows because an unticked row has
+ * no numbers to prefill from.
+ */
+export async function findExerciseHistory(
+  userId: string,
+  exerciseIds: string[],
+  sessionsPerExercise: number,
+): Promise<HistorySetRow[]> {
+  if (exerciseIds.length === 0 || sessionsPerExercise < 1) return [];
+
+  const ranked = db
+    .select({
+      exerciseId: exerciseLogs.exerciseId,
+      sessionId: sql<string>`${workoutSessions.id}`.as("session_id"),
+      startedAt: workoutSessions.startedAt,
+      setLogId: sql<string>`${setLogs.id}`.as("set_log_id"),
+      setNumber: setLogs.setNumber,
+      isWarmup: setLogs.isWarmup,
+      completed: setLogs.completed,
+      loadKg: setLogs.loadKg,
+      addedLoadKg: setLogs.addedLoadKg,
+      assistedLoadKg: setLogs.assistedLoadKg,
+      reps: setLogs.reps,
+      durationSeconds: setLogs.durationSeconds,
+      painFlag: exerciseLogs.painFlag,
+      rank: sql<number>`dense_rank() over (
+        partition by ${exerciseLogs.exerciseId}
+        order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
+      )`.as("session_rank"),
+    })
+    .from(setLogs)
+    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "completed"),
+        inArray(exerciseLogs.exerciseId, exerciseIds),
+      ),
+    )
+    .as("ranked");
+
+  const rows = await db
+    .select()
+    .from(ranked)
+    .where(lte(ranked.rank, sessionsPerExercise))
+    .orderBy(
+      ranked.exerciseId,
+      ranked.startedAt,
+      ranked.sessionId,
+      ranked.setNumber,
+      ranked.setLogId,
+    );
+
+  return rows.map(({ rank: _rank, setLogId: _setLogId, ...row }) => row);
 }
 
 export type ActiveSessionRow = {

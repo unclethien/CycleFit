@@ -111,7 +111,13 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   (latest relevant sets, server-embedded into the payload) so prefill works
   in an offline cold start, and `progress` (finished sessions in the cycle,
   week streak) for the Today screen's cycle card. `progress` carries a Zod
-  `.default()` so a snapshot cached before it existed still reads.
+  `.default()` so a snapshot cached before it existed still reads. Each planned
+  exercise also carries `prescription` — the progression engine's next
+  prescription (`docs/PROGRESSION_ENGINE.md`), computed server-side from several
+  sessions the snapshot does not ship, in the user's unit with the unit
+  alongside. Every planned exercise has one (`manual` reads as `kind: "off"`);
+  it is nullable AND `.default(null)`, so `null` means only that the snapshot
+  predates it, and the logger then reads as before.
 - `key = 'exerciseNames'` — `{id, name, modality, laterality, substitutionFor}[]`.
   `modality` picks which controls a set row shows and `laterality` decides
   whether a set is one row or a left/right pair, so both have to be on the device

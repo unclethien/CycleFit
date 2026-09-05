@@ -486,6 +486,46 @@ const MUSCLE_ROLE_ORDER = sql`case ${exerciseMuscles.role}
  * are independent, and the detail page cannot render until all of them land.
  * Returns null rather than throwing so the caller can produce a 404.
  */
+/** What the progression engine needs to know about an exercise. */
+export type ExerciseProgressionFacts = {
+  modality: (typeof exercises.$inferSelect)["modality"];
+  /** Slugs of the broad groups carrying role `target`, e.g. `back`, `glutes`. */
+  targetMuscleSlugs: string[];
+};
+
+/**
+ * Modality and target muscle groups for a set of exercises, keyed by id.
+ *
+ * Same correlated-subquery shape as `aggregateRelations`, for the same reason,
+ * and with the same literal `exercises.id` correlation — see the note there.
+ */
+export async function findExerciseProgressionFacts(
+  ids: string[],
+): Promise<Map<string, ExerciseProgressionFacts>> {
+  if (ids.length === 0) return new Map();
+
+  const rows = await db
+    .select({
+      id: exercises.id,
+      modality: exercises.modality,
+      targetMuscleSlugs: sql<string[]>`(
+        select coalesce(array_agg(m.slug order by m.slug), '{}')
+        from exercise_muscles em
+        join muscles m on m.id = em.muscle_id
+        where em.exercise_id = exercises.id and em.role = 'target'
+      )`,
+    })
+    .from(exercises)
+    .where(inArray(exercises.id, ids));
+
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      { modality: row.modality, targetMuscleSlugs: row.targetMuscleSlugs },
+    ]),
+  );
+}
+
 export async function findExerciseBySlug(slug: string): Promise<ExerciseDetail | null> {
   const [base] = await db
     .select({

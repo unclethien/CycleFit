@@ -154,6 +154,21 @@ const populated: WorkoutSnapshot = {
             },
           ],
         },
+        prescription: {
+          policy: "double",
+          kind: "up",
+          unit: "lb",
+          weight: 132.5,
+          reps: 6,
+          sets: null,
+          seconds: null,
+          why: [
+            "Top of the rep range in every set — {0} {1} more, back to {2} reps.",
+            5,
+            "lb",
+            6,
+          ],
+        },
       },
     ],
     progress: { sessionsDone: 4, streakWeeks: 2 },
@@ -270,12 +285,48 @@ describe("the snapshot wire contract", () => {
     });
   });
 
+  it("still reads a snapshot cached before prescriptions existed", () => {
+    const planned = populated.todayPlan!.plannedExercises[0]!;
+    const { prescription: _omitted, ...plannedWithout } = planned;
+    const cached: unknown = {
+      ...populated,
+      todayPlan: { ...populated.todayPlan, plannedExercises: [plannedWithout] },
+    };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    // Null, not absent: the logger reads "no prescription", never undefined.
+    expect(parsed.data?.todayPlan?.plannedExercises[0]?.prescription).toBeNull();
+  });
+
   it("rejects a numeric sent as a number rather than as Postgres text", () => {
     // Guards the deliberate choice in the schema. `numeric` arrives as text so
     // that a load the user typed as 52.50 reads back as 52.50 and not 52.5.
     const parsed = workoutSnapshotSchema.safeParse({
       ...populated,
       exerciseNames: [{ id: populated.exerciseNames[0]?.id, name: 5, modality: "x" }],
+    });
+
+    expect(parsed.success).toBe(false);
+  });
+
+  it.each([
+    ["an unknown kind", { kind: "unknown_kind" }],
+    ["an unknown policy", { policy: "unknown_policy" }],
+    // The template comes first; a number there has nothing to render.
+    ["a why whose template is not a string", { why: [42, "lb", 6] }],
+    ["a why argument that is neither string nor number", { why: ["{0}", { n: 1 }] }],
+  ])("rejects a prescription with %s", (_label, patch) => {
+    const planned = populated.todayPlan!.plannedExercises[0]!;
+    const parsed = workoutSnapshotSchema.safeParse({
+      ...populated,
+      todayPlan: {
+        ...populated.todayPlan,
+        plannedExercises: [
+          { ...planned, prescription: { ...planned.prescription, ...patch } },
+        ],
+      },
     });
 
     expect(parsed.success).toBe(false);

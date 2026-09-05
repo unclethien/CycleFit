@@ -269,7 +269,7 @@ export function SetRow({
   const entry = entryFrom(draft);
 
   /**
-   * Re-seed when the stored set changes underneath the row.
+   * Re-seed when the stored set, or what it seeds from, changes underneath the row.
    *
    * The row owns what the user is typing, but not what the set actually holds:
    * a drain replacing the projection with server truth, or a completion landing
@@ -297,17 +297,23 @@ export function SetRow({
     effortScale,
     variant.kind,
   ].join("|");
-  const seen = useRef(stored);
+  /*
+   * The prefill is part of the key too. The prescription rides in the snapshot,
+   * and a refresh after mount — the queue draining, say — replaces it under rows
+   * already on screen; keyed on the stored set alone the row would keep showing
+   * last time with the engine's answer sitting unread. `prefilled` is rebuilt
+   * every render; `prefillKey` is its value identity.
+   */
   const prefillKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
+  const seedKey = `${stored}||${prefillKey}`;
+  const seen = useRef(seedKey);
 
   useEffect(() => {
-    if (seen.current === stored) return;
-    seen.current = stored;
+    if (seen.current === seedKey) return;
+    seen.current = seedKey;
     setDraft(draftFrom(prefilled));
-    // `prefilled` is rebuilt every render; `prefillKey` is its value identity,
-    // which is what this actually depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stored, prefillKey]);
+  }, [seedKey]);
 
   /**
    * Seed the duration box from a Stop that timed this row.

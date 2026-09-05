@@ -89,6 +89,7 @@ function plannedExercise(overrides: Partial<PlannedExercise> = {}): PlannedExerc
     progressionStrategy: "linear",
     note: null,
     previousPerformance: null,
+    prescription: null,
     ...overrides,
   };
 }
@@ -103,6 +104,17 @@ function withPrevious(sets: PreviousSet[]): PlannedExercise {
     },
   });
 }
+
+const prescribed = {
+  policy: "linear" as const,
+  kind: "up" as const,
+  unit: "kg" as const,
+  weight: 65,
+  reps: null,
+  sets: null,
+  seconds: null,
+  why: null,
+};
 
 describe("setEntryFor", () => {
   it("prefers what is recorded on the set itself", () => {
@@ -349,6 +361,121 @@ describe("setEntryFor", () => {
           effortScale: "rir",
         }).reps,
       ).toBe(7);
+    });
+  });
+
+  describe("the prescription", () => {
+    it("outranks last time, because it was computed from last time", () => {
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: {
+          ...withPrevious([previousSet({ loadKg: "60.00", reps: 5 })]),
+          prescription: { ...prescribed, reps: 6 },
+        },
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry).toMatchObject({ load: 65, reps: 6 });
+    });
+
+    it("never outranks what was recorded on the set", () => {
+      const entry = setEntryFor({
+        set: setLog({ loadKg: "60.00", reps: 5 }),
+        planned: plannedExercise({ prescription: { ...prescribed, reps: 6 } }),
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry).toMatchObject({ load: 60, reps: 5 });
+    });
+
+    it("fills only the fields it names, leaving the rest to last time", () => {
+      // Linear progression says nothing about reps; last time's 5 stays.
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: {
+          ...withPrevious([previousSet({ loadKg: "60.00", reps: 5 })]),
+          prescription: prescribed,
+        },
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry).toMatchObject({ load: 65, reps: 5 });
+    });
+
+    it("is converted when the profile's unit changed since the snapshot", () => {
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: plannedExercise({
+          prescription: { ...prescribed, unit: "lb", weight: 135 },
+        }),
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry.load).toBeCloseTo(61.23, 2);
+    });
+
+    it("says nothing about load for bodyweight work", () => {
+      // The engine's zero is "no load to add", not "lift zero".
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: {
+          ...withPrevious([previousSet({ loadKg: null, reps: 8 })]),
+          prescription: { ...prescribed, policy: "double", weight: 0, reps: 9 },
+        },
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry).toMatchObject({ load: null, addedLoad: null, reps: 9 });
+    });
+
+    it("seeds a hold's duration from the prescribed seconds", () => {
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: plannedExercise({
+          targetDurationSeconds: 45,
+          prescription: { ...prescribed, policy: "time", weight: null, seconds: 50 },
+        }),
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry.duration).toBe(50);
+    });
+
+    it("fills the load for a unilateral set from the prescription", () => {
+      // A left-side set still takes the prescription's load; sides differ on
+      // history, not on the plan. The two rows share one set number.
+      const entry = setEntryFor({
+        set: setLog({ side: "left" }),
+        planned: plannedExercise({ prescription: prescribed }),
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry.load).toBe(65);
+    });
+
+    it("seeds the added load of bodyweight work done with a belt", () => {
+      // The engine reads the belt as the load to move, and a dip's row has an
+      // added-load box where a bench's has a load box; the answer lands there.
+      const entry = setEntryFor({
+        set: setLog(),
+        planned: {
+          ...withPrevious([
+            previousSet({ loadKg: null, addedLoadKg: "20.00", reps: 12 }),
+          ]),
+          prescription: { ...prescribed, policy: "double", weight: 22.5, reps: 8 },
+        },
+        unit: "kg",
+        effortScale: "rir",
+      });
+
+      expect(entry).toMatchObject({ addedLoad: 22.5, reps: 8 });
     });
   });
 });

@@ -1,162 +1,126 @@
 # Progression Engine
 
-Deterministic. Pure functions in `src/domain/progression/`. No IO, no AI, no
-React. Every decision reproducible from inputs. AI may reword explanations,
-never invent decisions.
+Deterministic. Pure functions in `src/domain/progression/`, ported from
+openGym's `frontend/src/lib/{progression,history,onerm,effort}.js` (AGPL,
+per-file origin headers; see `NOTICE.md`). No IO, no AI, no React. Every
+prescription is reproducible from the workout log; nothing is written back into
+a finished workout, and nothing is persisted about a decision — the next target
+is derived from history every time it is needed, so a corrected set or a changed
+strategy is reflected on the next snapshot with no counter to drift.
 
-## Strategy abstraction
+## Modules
 
-```ts
-interface ProgressionStrategy {
-  readonly key: ProgressionStrategyKey;
-  evaluate(ctx: ProgressionContext): ProgressionDecision;
-}
+| File                   | Role                                                                                                                                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `policies.ts`          | The five policies, which logging modes each may drive, deload thresholds, default increments, `policyFor`.                                                                                    |
+| `next-prescription.ts` | `readSession` → `sessionsFor` → `stallCount` → `nextPrescription`; `applyPrescription` lays a prescription over logged sets.                                                                  |
+| `one-rm.ts`            | Epley / Brzycki estimates and the rep cutoff.                                                                                                                                                 |
+| `effort.ts`            | RIR ↔ RPE and effort labels.                                                                                                                                                                  |
+| `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below).                                                                                                                           |
+| `from-cyclefit.ts`     | The adapter: history rows → engine entries, planned targets → engine config, muscle groups → increment size, and `prescribe`, which adds the one rule the engine does not know (pain, below). |
 
-type ProgressionContext = {
-  exercise: ExerciseSnapshot; // modality, laterality
-  plan: PlannedTargets; // sets, repMin/Max, targetLoadKg, targetRir/Rpe, durations
-  config: ProgressionConfig; // strategy-specific, from planned_exercises.progression_config
-  history: CompletedExerciseLog[]; // relevant sessions, newest first (completed only)
-  painFlagged: boolean; // any pain flag on this exercise (recent window)
-  bodyweightKg?: number;
-  unitSystem: "imperial" | "metric";
-};
+## Policies
 
-type ProgressionDecision = {
-  decision:
-    | "increase_weight"
-    | "increase_repetitions"
-    | "increase_sets"
-    | "increase_duration"
-    | "hold"
-    | "deload_weight"
-    | "deload_volume"
-    | "change_rep_range"
-    | "blocked_pain"
-    | "insufficient_history"; // vocabulary = allowed_actions.action (spec §56)
-  previous: TargetsSnapshot;
-  proposed: TargetsSnapshot;
-  reasonCode: string; // stable, machine-readable
-  explanation: string; // human sentence, deterministic template
-};
-```
+| Policy      | Up when…                                                                    | Deload after | Deload to          |
+| ----------- | --------------------------------------------------------------------------- | ------------ | ------------------ |
+| `off`       | never                                                                       | —            | —                  |
+| `linear`    | every set hit the target reps                                               | 3 misses     | 90 %, snapped      |
+| `greyskull` | the final AMRAP set beat the target; twice the target takes a double jump   | 1 miss       | 90 %, snapped      |
+| `double`    | every set reached the top of the rep range; reps go back to the bottom      | 3 misses     | 90 %, at the floor |
+| `time`      | every set was held for the full duration; the target grows by the increment | 3 misses     | 90 %, snapped      |
 
-Persisted to `progression_decisions` (append-only). Registry maps
-`planned_exercises.progression_strategy` → implementation.
+A **miss** is a completed session that did not meet its policy's criterion: a set
+below target, an unticked set, or fewer sets than prescribed. Missed workouts
+never enter history at all, so absence is never a failure. Deloads snap to the
+increment, always land strictly lower, and never go below one increment.
 
-## Global guards (run before any strategy)
+**Bodyweight work** (logged load ≤ 0, or a strategy that fixes the load) climbs
+reps instead: one rep at a time to the top of the range, then a set is added and
+reps return to the bottom, up to six sets — past that the prescription holds and
+says load or a harder variation is the next step. There is nothing to deload to.
 
-1. **Pain**: painFlagged → `blocked_pain`, no progression, no deload math.
-   Reason `PAIN_FLAGGED`. Never encourage training through pain; no diagnosis.
-2. **Insufficient history**: fewer completed exposures than
-   `config.minHistory` (default 1 for linear, 2 for double) →
-   `insufficient_history`, hold targets. Reason `INSUFFICIENT_HISTORY`.
-3. **Missed workouts are NOT failures**: only completed sessions enter
-   history; absence never counts toward stall.
+**Increments.** An exercise's own `progression_config` wins (`incrementKg`,
+`incrementLb` — converted if the user's unit differs — or `incrementSeconds`).
+Otherwise the default is 2.5 kg / 5 lb, or 5 kg / 10 lb when a target muscle is
+in the heavy set (back, quadriceps, hamstrings, glutes, calves, shins,
+hip-flexors, adductors, abductors — `HEAVY_TARGET_GROUPS`). Unilateral work
+steps its rep target by two, so each side gets a whole rep.
 
-## Strategies (MVP set)
+## Strategy mapping
 
-### manual
+| `progression_strategy`   | Policy                | Note                                                                    |
+| ------------------------ | --------------------- | ----------------------------------------------------------------------- |
+| `manual`                 | `off`                 | Targets stay where the plan put them.                                   |
+| `linear`                 | `linear`              |                                                                         |
+| `double_progression`     | `double`              |                                                                         |
+| `amrap_based`            | `greyskull`           | Final set to failure, judged against the target.                        |
+| `time_progression`       | `time`                |                                                                         |
+| `bodyweight_progression` | `double`              | Takes the rep-climb branch by logging no load.                          |
+| `repetition_progression` | `double` + `repsOnly` | Rep-climb branch regardless of load; copy never suggests adding weight. |
 
-Never changes targets. Decision `hold`, reason `MANUAL_STRATEGY`.
+A policy that makes no sense for the exercise's mode (a time policy on a reps
+exercise, anything but `off` on cardio) resolves to `off`.
 
-### linear
+**Rep target.** Weighted double progression is judged against the top of the
+range — that is where the weight goes up. Every other policy is judged against
+the bottom: a linear 8–12 means "hit 8", so a clean 3 × 10 is not scored as a
+miss. Sessions carry no target of their own, so every past session is judged
+against the current plan.
 
-Success = all prescribed sets hit target reps within target RIR/RPE tolerance
-(`config.rirTolerance`, default 0). On success: load += increment.
-`config.incrementKg` OR `config.incrementLb` (unit-aware; NEVER hardcoded +5;
-defaults: upper 2.5 kg / 5 lb, lower 5 kg / 10 lb via config only).
-Failure: see stall counting. Reason `LINEAR_ALL_SETS_COMPLETED`.
+## Pain
 
-### double_progression
+PRODUCT_SPEC §17: pain blocks progression. When the most recent session of an
+exercise carried a pain flag, `prescribe` leaves that session out and holds
+whatever the engine prescribed before it — kind `hold`, with its own why. A pain
+flag is neither a hit nor a miss, so it neither raises the target nor counts
+toward a deload. With nothing before it the hold names no numbers and the row
+seeds from what was lifted.
 
-Rep range repMin–repMax at fixed load. All sets at repMax (within RIR
-tolerance) → load += increment, targets restart at
-`config.restartRep` (default repMin). Else if any set below repMin → counts
-toward stall. Else hold and progress reps. Reasons
-`DOUBLE_TOP_OF_RANGE` / `DOUBLE_PROGRESS_WITHIN_RANGE`.
+## Where it runs
 
-### bodyweight_progression
+`src/server/services/workout-prescriptions.ts` computes one prescription per
+planned exercise of the day — three queries: the last eight finished sessions per
+exercise (`findExerciseHistory`, keeping unticked sets), modality and target
+muscles (`findExerciseProgressionFacts`), and `progression_config`
+(`findPlannedExerciseProgressionConfigs`) — and the workout snapshot ships the
+result as `prescription` on each planned exercise (`docs/OFFLINE_SYNC.md` §2).
+Computed on the server because the engine needs several sessions and the
+snapshot deliberately carries one; shipped as a few numbers per exercise, in the
+user's unit with the unit alongside. Every planned exercise gets one — `manual`
+reads as `kind: "off"` — and `null` means only that the snapshot predates
+prescriptions.
 
-Ladder (config-ordered, default): increase reps → increase sets (to
-`config.maxSets`) → add external load (`added_load_kg` step) → suggest harder
-variation (from `exercise_variants` relationship `progression`; emitted as
-allowed-action, not auto-applied). Bodyweight ≠ zero load: e1RM/volume math
-uses bodyweight_kg × `config.bwFactor` (per-exercise, default 1.0) + added −
-assistance. Reason `BW_LADDER_<STEP>`.
+The prescription is `{ policy, kind: first | up | hold | deload | off, unit,
+weight, reps, sets, seconds, why }`. `why` is a template and its arguments,
+rendered by `src/lib/progression/why-copy.ts`, so copy can change without the
+engine or the snapshot knowing.
 
-### time_progression
+**On the card** (`src/features/workouts/exercise-card.tsx`): the set row seeds
+from the prescription ahead of last time (`src/lib/workouts/set-entry.ts`:
+recorded → prescribed → previous → plan), a chip names the kind, and the why
+opens a sheet with the target and the sentence. Progression that is off shows
+neither.
 
-duration += `config.incrementSeconds` (default 5 s) on completing target
-duration. Never converts duration to fake reps. Cap `config.maxSeconds` → then
-allowed-action `harder variation`. Reason `TIME_TARGET_MET`.
+## Estimated 1RM and effort
 
-### amrap_based
+`one-rm.ts`: Epley `w × (1 + r/30)` (default) and Brzycki `w × 36/(37 − r)`;
+reps above twelve are not estimated. `effort.ts` converts RIR and RPE and labels
+effort. Personal records are computed at set completion by the workouts service,
+not here.
 
-Last set AMRAP; reps ≥ `config.amrapThreshold` → load increment, else hold.
-Reason `AMRAP_THRESHOLD_MET` / `AMRAP_BELOW_THRESHOLD`.
+## Known limits
 
-### repetition_progression
+- History carries no per-set target, so a policy whose goal moves session to
+  session (rep climbs, timed holds) is judged against the plan's target each
+  time; a stored target per set or a persisted prescription would let the goal
+  advance.
+- A policy/mode mismatch resolves to `off` silently; the plan editor does not
+  yet prevent picking one.
 
-Fixed load forever, reps climb by `config.repStep`; used for accessories where
-load is impractical. Reason `REP_PROGRESSION`.
+## Tests
 
-Future (registry-ready, not built): percentage_based, training_max,
-volume_progression, 5_3_1_style, AI_assisted (still constrained to allowed
-actions).
-
-## Stall detection
-
-`countConsecutiveFailures(history, isSuccess)` — a failure is a COMPLETED
-exposure that missed the strategy's success criterion. Stall when count ≥
-`config.stallThreshold` (default 3). Configurable per planned exercise.
-Missed/skipped workouts excluded by construction.
-
-## Deload options (on stall)
-
-Engine emits allowed-actions (never auto-applies): reduce load
-(`config.deloadPct`, default 10%), reduce volume (−1 set), hold, change rep
-range, substitute exercise (variants/similar via KB). Pain overrides: a
-pain-flagged exercise gets ONLY `substitute_exercise` / `add_recovery` /
-`no_change` options, all others blocked with `blocking_reasons: ["pain_flag"]`.
-
-## Personal records (deterministic)
-
-Categories per modality: highest_load, highest_e1rm, most_reps_at_load
-(secondary_value = load), longest_duration, longest_distance, fastest_pace.
-Computed at set completion (server-side, on sync) — compare vs `personal_records`,
-insert new row on beat, never mutate old rows.
-
-## Estimated 1RM
-
-Only modalities `strength` (and bodyweight with load where meaningful).
-Formulas: Epley `w × (1 + r/30)` (default), Brzycki `w × 36/(37 − r)`.
-Stored with source set, formula, value, calculated_at. Reps > 12 excluded
-(estimation unreliable) — config `e1rmMaxReps`.
-
-## Explanations
-
-Deterministic templates keyed by reasonCode, e.g.
-`LINEAR_ALL_SETS_COMPLETED` → "All prescribed sets were completed within the
-target RIR. {prev} → {next}." Template table lives in domain; AI fast-model may
-reword for tone in UI but reasonCode + canonical text persist.
-
-## Unit handling
-
-All math in kg/seconds/meters. Display conversion at UI edge. Increment configs
-accept the user's unit and convert once at plan creation (stored canonical +
-entry unit). Rounding to available plate/dumbbell steps is config
-(`config.roundingKg` / `roundingLb`), default 2.5 lb / 1.25 kg.
-
-## Test matrix (Vitest, `src/domain/progression/__tests__/`)
-
-- linear: success/failure/tolerance, lb+kg increments, rounding
-- double: top-of-range, mid-range, below-min, restart values
-- bodyweight: ladder order, BW+load, BW−assistance, variation suggestion
-- timed: increment, cap, no-fake-reps invariant
-- stall: threshold boundaries, missed-workout exclusion, mixed history
-- deload: option generation, pct math, pain override
-- guards: pain block, insufficient history, empty history
-- PR: every category, tie handling (no new PR on equal)
-- e1RM: formulas, rep cutoff, modality exclusion
-- explanations: every reasonCode has a template (exhaustiveness test)
+`tests/unit/progression/`: every translated openGym case with the same expected
+numbers, plus edge cases, the strategy map over the whole enum, the adapter and
+the pain rule. `tests/integration/workout-prescriptions.test.ts` drives fixture
+exercises to up / hold / deload / pain-hold through real logged sessions and
+checks the snapshot carries the result in the profile's unit.

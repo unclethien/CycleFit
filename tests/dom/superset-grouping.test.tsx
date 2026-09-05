@@ -153,6 +153,7 @@ function snapshot(options: {
         progressionStrategy: "manual",
         note: null,
         previousPerformance: null,
+        prescription: null,
       })),
     },
     exerciseNames: rows.map((row, index) => ({

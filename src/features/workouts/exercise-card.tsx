@@ -23,6 +23,8 @@ import {
 } from "@/features/workouts/set-row";
 import { addSet, removeSet } from "@/features/workouts/set-operations";
 import { SubstitutePicker } from "@/features/workouts/substitute-picker";
+import type { PrescriptionKind } from "@/domain/progression/next-prescription";
+import { KIND_CHIP, describeTarget, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
@@ -56,6 +58,15 @@ const MAX_SETS_PER_EXERCISE = 40;
 
 /** openGym's rows hold at most three measurements abreast; beyond that they wrap. */
 const COMPACT_FIELD_LIMIT = 3;
+
+/** Up reads as the accent, a deload as the caution colour, the rest as plain. */
+const CHIP_TONE: Record<PrescriptionKind, string> = {
+  first: "",
+  up: " acc",
+  hold: "",
+  deload: " warn",
+  off: "",
+};
 
 export function ExerciseCard({
   log,
@@ -116,6 +127,15 @@ export function ExerciseCard({
 
   const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
   const previous = planned?.previousPerformance ?? null;
+
+  /**
+   * The engine's verdict, shown only when it has one. Switched-off progression
+   * and a snapshot from before prescriptions existed both read as plain
+   * logging — no chip, no why — rather than as a chip saying "off".
+   */
+  const prescription = planned?.prescription ?? null;
+  const chip = prescription === null ? null : KIND_CHIP[prescription.kind];
+  const why = prescription === null ? null : renderWhy(prescription.why);
 
   /**
    * Resolved once per card rather than per row: every set of one exercise poses
@@ -248,6 +268,28 @@ export function ExerciseCard({
     setPicker(handle);
   }
 
+  /**
+   * The why in full, with the target it argues for. A sheet rather than a
+   * tooltip because this is a phone, and rather than inline because the card
+   * is already the busiest thing on the screen.
+   */
+  function openWhy(): void {
+    if (prescription === null || why === null) return;
+    const target = describeTarget(prescription);
+    openSheet((close) => (
+      <div data-testid={`why-sheet-${log.id}`}>
+        <h3>Why this target</h3>
+        {target === null ? null : <p className="small dim">{target}</p>}
+        <p>{why}</p>
+        <div style={{ marginTop: 8 }}>
+          <Button variant="ghost" className="dim" onClick={close}>
+            Done
+          </Button>
+        </div>
+      </div>
+    ));
+  }
+
   return (
     <li
       className={`exblock${joinedToPrevious ? " ss-ex" : ""}`}
@@ -266,8 +308,33 @@ export function ExerciseCard({
             {partnerLabel}
           </span>
         )}
+        {prescription === null || chip === null ? null : (
+          <span
+            className={`tag${CHIP_TONE[prescription.kind]}`}
+            data-testid={`prescription-${log.id}`}
+          >
+            {chip}
+          </span>
+        )}
         {name}
       </div>
+
+      {/*
+        Tappable, so the sentence can stay short here and say the rest in the
+        sheet. Under the name, where "Last time" already lives, because both are
+        facts about the exercise the row targets were seeded from.
+      */}
+      {chip !== null && why !== null ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="dim"
+          data-testid={`why-${log.id}`}
+          onClick={openWhy}
+        >
+          {why}
+        </Button>
+      ) : null}
 
       {previous ? (
         <div className="small dim exnote" data-testid={`previous-${log.id}`}>

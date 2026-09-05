@@ -136,6 +136,7 @@ function snapshot(options: {
           restSeconds: 120,
           progressionStrategy: "manual",
           note: null,
+          prescription: null,
           previousPerformance:
             options.previousLoadKg === undefined || options.previousLoadKg === null
               ? null

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { POLICIES, PRESCRIPTION_KINDS } from "@/domain/progression/policies";
+
 import { ENTRY_UNITS, EFFORT_SCALES, SET_SIDES } from "./operations";
 
 /**
@@ -60,6 +62,30 @@ const previousPerformance = z.object({
   sessionId: z.uuid(),
   performedAt: instant,
   sets: z.array(previousPerformanceSet),
+});
+
+/**
+ * The progression engine's next target for a planned exercise, computed on the
+ * server from several sessions of history and shipped rather than derived here
+ * (docs/PROGRESSION_ENGINE.md). Nullable AND defaulted: a snapshot cached before
+ * prescriptions existed still reads, and reads as "no prescription".
+ *
+ * `weight` is a number, not `numeric` text: it is computed in the user's own
+ * unit (`unit` says which) and never came from a column.
+ */
+const snapshotPrescription = z.object({
+  policy: z.enum(POLICIES),
+  kind: z.enum(PRESCRIPTION_KINDS),
+  unit: z.enum(ENTRY_UNITS),
+  weight: z.number().nullable(),
+  reps: z.int().nullable(),
+  sets: z.int().nullable(),
+  seconds: z.int().nullable(),
+  /** A template and its arguments, rendered by `src/lib/progression/why-copy.ts`. */
+  why: z
+    .tuple([z.string()])
+    .rest(z.union([z.string(), z.number()]))
+    .nullable(),
 });
 
 const snapshotSetLog = z.object({
@@ -138,6 +164,7 @@ const snapshotPlannedExercise = z.object({
   progressionStrategy: z.string(),
   note: z.string().nullable(),
   previousPerformance: previousPerformance.nullable(),
+  prescription: snapshotPrescription.nullable().default(null),
 });
 
 /**

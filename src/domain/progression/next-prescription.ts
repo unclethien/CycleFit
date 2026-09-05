@@ -8,7 +8,9 @@
  * Adapted: types and a discriminated session union; the caller passes this
  * exercise's own entries instead of openGym's whole store, so the engine reads
  * no global state and the adapter decides what counts as history; fields are
- * spelled out (`seconds`, `weight`, `reps`) to match the rest of CycleFit.
+ * spelled out (`seconds`, `weight`, `reps`) to match the rest of CycleFit; a
+ * timed deload snaps to the exercise's own increment, where openGym snapped to
+ * the 5 s default whatever the plan said.
  *
  * Everything here is a pure function of the workout history. Nothing writes
  * back into a finished workout: the log is what happened, and the next
@@ -34,6 +36,7 @@ import {
   modeOf,
   policyFor,
   repStep,
+  type PRESCRIPTION_KINDS,
   type Policy,
   type SessionMode,
   type Unit,
@@ -111,7 +114,7 @@ export type TimeSession = SessionBase & {
 
 export type Session = RepsSession | TimeSession;
 
-export type PrescriptionKind = "first" | "up" | "hold" | "deload" | "off";
+export type PrescriptionKind = (typeof PRESCRIPTION_KINDS)[number];
 
 /**
  * A message template plus its arguments, rendered by
@@ -292,7 +295,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
       };
     }
     if (stalls >= deloadAt) {
-      const seconds = deloadTo(last.goal || num(config.seconds), DEFAULT_SEC_INCREMENT);
+      const seconds = deloadTo(last.goal || num(config.seconds), increment);
       return {
         policy,
         kind: "deload",

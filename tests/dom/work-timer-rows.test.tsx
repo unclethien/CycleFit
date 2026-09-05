@@ -134,6 +134,7 @@ function snapshot(options: {
           progressionStrategy: "manual",
           note: null,
           previousPerformance: null,
+          prescription: null,
         },
       ],
     },

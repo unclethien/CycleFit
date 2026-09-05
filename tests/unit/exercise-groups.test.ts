@@ -57,6 +57,7 @@ function planned(
     progressionStrategy: "manual",
     note: null,
     previousPerformance: null,
+    prescription: null,
     ...overrides,
   };
 }

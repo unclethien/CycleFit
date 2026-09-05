@@ -16,6 +16,7 @@ import {
   type PlannedTargets,
 } from "@/domain/progression/from-cyclefit";
 import { nextPrescription } from "@/domain/progression/next-prescription";
+import { PAIN_HOLD_WHY, prescribe } from "@/domain/progression/from-cyclefit";
 
 const EXERCISE = "11111111-1111-4111-8111-111111111111";
 
@@ -33,6 +34,7 @@ function row(overrides: Partial<HistorySetRow> = {}): HistorySetRow {
     assistedLoadKg: null,
     reps: 5,
     durationSeconds: null,
+    painFlag: false,
     ...overrides,
   };
 }
@@ -47,6 +49,7 @@ function session(
   return {
     sessionId: id,
     performedAt: startedAt,
+    painFlag: false,
     sets: reps.map((r, i) =>
       row({ sessionId: id, startedAt, setNumber: i + 1, loadKg: weightKg, reps: r }),
     ),
@@ -212,6 +215,7 @@ describe("toLoggedEntry", () => {
     const s: HistorySession = {
       sessionId: "s1",
       performedAt: "2026-02-01T10:00:00.000Z",
+      painFlag: false,
       sets: [
         row({ setNumber: 1, isWarmup: true, loadKg: "40.00", reps: 8 }),
         row({ setNumber: 2, reps: 5 }),
@@ -241,6 +245,7 @@ describe("toLoggedEntry", () => {
     const s: HistorySession = {
       sessionId: "s1",
       performedAt: "2026-02-01T10:00:00.000Z",
+      painFlag: false,
       sets: [row({ loadKg: null, reps: null, durationSeconds: 45 })],
     };
     expect(toLoggedEntry(s, "kg").sets[0]).toEqual({
@@ -255,6 +260,7 @@ describe("toLoggedEntry", () => {
     const s: HistorySession = {
       sessionId: "s1",
       performedAt: "2026-02-01T10:00:00.000Z",
+      painFlag: false,
       sets: [
         row({ setNumber: 1, isWarmup: true, loadKg: "40.00", reps: 8 }),
         row({ setNumber: 2, isWarmup: true, loadKg: "50.00", reps: 6 }),
@@ -397,6 +403,36 @@ describe("toExerciseConfig", () => {
     ).toBe(8);
   });
 
+  it("takes the floor of a rep range as the target for a single-target policy", () => {
+    // Linear work has one goal; a range in the plan is a ceiling, not the goal,
+    // or a clean 3 × 10 on an 8–12 plan would be scored as a miss.
+    for (const progressionStrategy of ["linear", "amrap_based", "manual"]) {
+      const config = toExerciseConfig(
+        { ...plan, repMin: 8, repMax: 12, progressionStrategy },
+        barbell,
+        "kg",
+      );
+      expect(config.reps).toBe(8);
+      expect(config.repsMax).toBe(12);
+    }
+    // ...and when the plan states only a ceiling, that is all there is.
+    expect(
+      toExerciseConfig({ ...plan, repMin: null, repMax: 12 }, barbell, "kg").reps,
+    ).toBe(12);
+  });
+
+  it("starts a fixed-load accessory at the bottom of its range", () => {
+    // Repetition progression climbs the reps; it begins at the floor and the
+    // ceiling is where a set gets added.
+    const config = toExerciseConfig(
+      { ...plan, repMin: 8, repMax: 12, progressionStrategy: "repetition_progression" },
+      barbell,
+      "kg",
+    );
+    expect(config.reps).toBe(8);
+    expect(config.repsMax).toBe(12);
+  });
+
   it("flags a fixed-load accessory and passes the plan's own step through", () => {
     const config = toExerciseConfig(
       {
@@ -507,6 +543,7 @@ describe("end to end", () => {
     const missed: HistorySession = {
       sessionId: "s1",
       performedAt: "2026-02-01T10:00:00.000Z",
+      painFlag: false,
       sets: [
         row({ setNumber: 1 }),
         row({ setNumber: 2 }),
@@ -546,5 +583,95 @@ describe("end to end", () => {
     );
     expect(p.kind).toBe("deload");
     expect(p.weight).toBe(55);
+  });
+});
+
+describe("prescribe", () => {
+  const clean = (id: string, day: string, weight: string) =>
+    session(id, day, weight, [5, 5, 5]);
+
+  it("is the engine's answer when nothing hurt", () => {
+    const sessions = [clean("s1", "2026-02-01T10:00:00.000Z", "60.00")];
+    expect(prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" })).toEqual(
+      nextPrescription(
+        toPrescriptionInput({ planned: plan, facts: barbell, sessions, unit: "kg" }),
+      ),
+    );
+  });
+
+  it("holds the target that was set before a session with pain flagged", () => {
+    // s1 earned the jump to 62.5; s2 was done at 62.5 but hurt. Nothing goes up
+    // for s3 — and nothing comes down either, a pain flag is not a miss.
+    const sessions = [
+      clean("s1", "2026-02-01T10:00:00.000Z", "60.00"),
+      { ...clean("s2", "2026-02-03T10:00:00.000Z", "62.50"), painFlag: true },
+    ];
+    const p = prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" });
+    expect(p).toMatchObject({ policy: "linear", kind: "hold", weight: 62.5 });
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("names no numbers when the painful session was the first", () => {
+    const sessions = [
+      { ...clean("s1", "2026-02-01T10:00:00.000Z", "60.00"), painFlag: true },
+    ];
+    const p = prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" });
+    expect(p.kind).toBe("hold");
+    expect(p.weight).toBeUndefined();
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("does not read pain in an earlier session as still binding", () => {
+    const sessions = [
+      { ...clean("s1", "2026-02-01T10:00:00.000Z", "60.00"), painFlag: true },
+      clean("s2", "2026-02-03T10:00:00.000Z", "60.00"),
+    ];
+    expect(
+      prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" }),
+    ).toMatchObject({
+      kind: "up",
+      weight: 62.5,
+    });
+  });
+
+  it("holds the prescription from before pain when prior session was a deload", () => {
+    // s1 up to 62.5, s2 deload to 55, s3 was at 55 but hurt. The prescription
+    // for s3 (computed from s1-s2 history only) would step back up; hold at that.
+    const sessions = [
+      clean("s1", "2026-02-01T10:00:00.000Z", "60.00"),
+      clean("s2", "2026-02-03T10:00:00.000Z", "55.00"),
+      { ...clean("s3", "2026-02-05T10:00:00.000Z", "55.00"), painFlag: true },
+    ];
+    const p = prescribe({ planned: plan, facts: barbell, sessions, unit: "kg" });
+    // The engine returns "hold" with kind-hold, preserving the computed next step.
+    expect(p.kind).toBe("hold");
+    expect(p.policy).toBe("linear");
+    expect(p.why).toEqual([PAIN_HOLD_WHY]);
+  });
+
+  it("leaves a manual exercise off, pain or no pain", () => {
+    const sessions = [
+      { ...clean("s1", "2026-02-01T10:00:00.000Z", "60.00"), painFlag: true },
+    ];
+    expect(
+      prescribe({
+        planned: { ...plan, progressionStrategy: "manual" },
+        facts: barbell,
+        sessions,
+        unit: "kg",
+      }),
+    ).toEqual({ policy: "off", kind: "off" });
+  });
+});
+
+describe("groupHistory pain flag", () => {
+  it("marks a session when any of its rows carries the flag", () => {
+    const rows = [
+      row({ sessionId: "s1", setNumber: 1 }),
+      row({ sessionId: "s1", setNumber: 2, painFlag: true }),
+      row({ sessionId: "s2", startedAt: "2026-02-03T10:00:00.000Z", setNumber: 1 }),
+    ];
+    const sessions = groupHistory(rows).get(EXERCISE)!;
+    expect(sessions.map((s) => s.painFlag)).toEqual([true, false]);
   });
 });
