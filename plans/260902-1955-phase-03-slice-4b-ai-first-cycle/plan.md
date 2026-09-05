@@ -133,7 +133,7 @@ pushed):
 | 1   | [Contract, candidate pool, validator, template](./phase-01-start.md)                  | Done    | —          |
 | 2   | [Generation service, drafts and approval](./phase-02-generation-service.md)           | Done    | 1          |
 | 3   | [OmniRouter gateway and first-cycle prompt](./phase-03-omnirouter-gateway.md)         | Pending | 2          |
-| 4   | [Onboarding flow, review banner, e2e, docs](./phase-04-onboarding-flow-and-review.md) | Pending | 2          |
+| 4   | [Onboarding flow, review banner, e2e, docs](./phase-04-onboarding-flow-and-review.md) | Done    | 2          |
 
 Phase 3 and Phase 4 are independent of each other. If the timebox slips,
 Phase 3 is the one deferred (decision 12). **Cook order is 1, 2, 4, 3**

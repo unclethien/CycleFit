@@ -21,6 +21,13 @@ DB (history, profile, restrictions)
   → transactional write (plan_drafts.status=approved → training_cycles rows, ONE transaction)
 ```
 
+For a first cycle there is no history to review, so the chain starts at the
+profile and the candidate pool, and the approved draft is materialized as a
+`training_cycles` row in `status = "draft"` the moment it passes the gates —
+review happens in the cycle editor, on real rows the user can change. Approval
+is therefore activation: one transaction marks the draft decided and flips the
+cycle to `active`, and it re-runs the gates first (see below).
+
 Each arrow is a one-way trust boundary. AI output is untrusted at every stage
 until domain validation passes AND a human approves. **AI never writes to
 Drizzle / the database directly** — no code path exists where an AI response
@@ -74,6 +81,11 @@ approval):
 14. No historical mutation: validation runs against a plan targeting future
     `training_cycles`/`workout_days` only; nothing in the pipeline can write
     to a completed session, log, or past cycle.
+
+Gates 10-13 do not apply to a first cycle: there is no previous cycle to cap a
+volume or progression jump against, no `allowed_actions` set to map an action
+to, and no inspiration candidates yet. They begin to apply from the second
+cycle on, when a `cycle_reviews` row exists.
 
 **Invalid plans cannot activate** — this is enforced by validation running
 before `plan_drafts` is marked eligible for approval, and again inside the

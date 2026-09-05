@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Onboarding flow, review banner, e2e, docs"
-status: pending
+status: completed
 priority: P1
 effort: "1.5d"
 dependencies: [2]
@@ -139,15 +139,57 @@ editor`; a second `docs(plan): …` commit for the sync-back.
 
 ## Success Criteria
 
-- [ ] e2e: onboarding → `/plan/[id]` with 14 day cards, workouts only on
+- [x] e2e: onboarding → `/plan/[id]` with 14 day cards, workouts only on
       chosen weekdays, template banner visible → target edit saved →
       activation → `/today` shows the workout.
-- [ ] e2e: the manual path from "Plan manually" still creates and activates
+- [x] e2e: the manual path from "Plan manually" still creates and activates
       a cycle.
-- [ ] DOM: banner and button behaviours; onboarding success branches.
-- [ ] No raw `source` enum rendered anywhere.
-- [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green.
-- [ ] Parent plan and whole-app plan updated; docs sentences added.
+- [x] DOM: banner and button behaviours; onboarding success branches.
+- [x] No raw `source` enum rendered anywhere.
+- [x] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` green.
+- [x] Parent plan and whole-app plan updated; docs sentences added.
+
+## Implementation Notes
+
+Recorded 2026-09-05, on completion.
+
+**The landing runs as its own mutation.** Onboarding's `PUT` and the
+cycles-read-then-generate that follows it are two mutations, not one: the
+profile is saved the moment the `PUT` returns, and folding the slower half into
+it would report a generation failure as a lost answer. The submit button reads
+"Planning your first cycle…" for the second half, and a failure there shows
+inline with a link to the manual builder rather than stranding the user.
+
+**The source label sits on the facts line, not in a second chip.** A
+phone-width row in the cycle list has space for one tag before the title starts
+losing words, so "Starter template" joins the dates and counts instead.
+
+**The empty plan screen changes its manual link, not its test ids.**
+`new-cycle-link` keeps its id and its `/plan/new` href but reads "Plan
+manually" and drops to a secondary button when there is nothing planned yet;
+`no-cycles` is unchanged.
+
+**Every bucket could not have two of each equipment.** The plan asked the e2e
+seed for at least two exercises per template role per equipment item, which the
+fixed 18/12 catalog split cannot give: seven roles need fourteen of each, and
+there are only twelve bodyweight rows. The seed distributes round-robin
+instead — at least two barbell and one bodyweight per role — which is enough
+for the template to fill every slot, and `E2E_CATALOG_SIZE` is untouched.
+
+**Registration is invite-only after the first user,** so the second journey
+cannot simply register. The identity reset moved from `beforeAll` to
+`beforeEach`; `workers: 1` and `fullyParallel: false` make that safe.
+
+**The planning journey pins the browser to America/Chicago,** the default
+`user_profiles.timezone`. Without it the weekday the test picks and the weekday
+the server plans on disagree for a few hours a day, and it asks to train on
+today's weekday as well as Mon/Wed/Fri so day 0 is a session — otherwise
+"the plan starts today" is untestable four days a week.
+
+**The manual journey reaches the empty state by discarding the proposal.**
+Onboarding now always leaves a cycle behind, so "Plan manually" is only visible
+after the user turns the generated one down — which is the real path to it, and
+covers the draft-rejected write on the way.
 
 ## Risk Assessment
 

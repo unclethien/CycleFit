@@ -193,7 +193,7 @@ is authoritative once synced. Mutation contract:
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
 - [x] Superset rest fires after last group exercise (timer semantics D3; the grouping, A1/A2 labels, rounds and next-partner cue landed D4.2)
 - [x] Sync badge states correct through offline→online transition — per-set state and the Today aggregate count/status cover pending, sending, offline, failed, and saved states.
-- [ ] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
+- [x] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
 - [x] `pnpm verify` + e2e green (re-confirmed 2026-09-02 after D6: verify, integration and e2e all green)
 
@@ -211,6 +211,35 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-09-05 — 4b: the first cycle is generated
+
+**Slice 4b.** Executed from `plans/260902-1955-phase-03-slice-4b-ai-first-cycle/`
+in phases 1, 2 and 4; phase 3 (the real gateway) is still ahead and this slice
+ships without it.
+
+**Onboarding now produces a plan.** Saving the answers reads `/api/cycles`, and
+a user with none gets `POST /api/cycles/generate` and lands on the cycle it
+wrote. The generation service tries the gateway, falls back to a deterministic
+fourteen-day template, and records the attempt as one `ai_runs` row either way.
+With `ENABLE_AI=false` there is no gateway at all — `getAiGateway()` returns
+null and the template runs directly, which is also what makes each rung of the
+fallback ladder testable.
+
+**The plan is a proposal until the user starts it.** The draft is materialized
+as `training_cycles` rows in `draft` status so review happens in the real
+editor, above a banner naming the source, the summary and every warning.
+Activation is the approval: one transaction re-runs the gates against the user
+as they are now, marks the `plan_drafts` row `approved`, and flips the cycle to
+`active`. Discarding it marks the draft `rejected`. Gates 1-9 apply; 10-13 need
+a previous cycle and begin at cycle two.
+
+**The e2e catalog can be planned from.** `seed-catalog.ts` now inserts the
+movement patterns the template plans around and one rank-1 row per exercise —
+`findPlanningCandidates` inner-joins on that, so without them every generated
+cycle was fourteen rest days. The planning journey asserts the schedule against
+the weekdays onboarding offered; a second journey discards the proposal and
+builds a cycle by hand.
 
 ### 2026-09-02 — D6: the UI reads finished
 
