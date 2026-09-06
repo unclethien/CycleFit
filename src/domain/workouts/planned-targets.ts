@@ -1,4 +1,5 @@
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
+import { plannedSetsSchema, type PlannedSets } from "./planned-set-prescription";
 
 /**
  * Whether a planned exercise's targets are ones its exercise could ever show.
@@ -21,6 +22,7 @@ export type CanonicalExercise = {
 };
 
 export type PlannedTargets = {
+  plannedSets?: PlannedSets | null | undefined;
   repMin: number | null;
   repMax: number | null;
   targetLoadKg: string | null;
@@ -48,6 +50,18 @@ export function validatePlannedTargets(
     [targets.targetDurationSeconds, "duration", "targetDurationSeconds"],
     [targets.targetDistanceM, "distance", "targetDistanceM"],
   ] as const;
+
+  const individual =
+    targets.plannedSets == null
+      ? null
+      : plannedSetsSchema.safeParse(targets.plannedSets);
+  if (individual && !individual.success) return "Invalid individual set targets.";
+  for (const set of individual?.data?.items ?? []) {
+    if (set.reps !== null && !variantHasField(variant, "reps"))
+      return "Individual rep targets are not valid for this exercise.";
+    if (set.durationSeconds !== null && !variantHasField(variant, "duration"))
+      return "Individual duration targets are not valid for this exercise.";
+  }
 
   for (const [value, field, label] of checks) {
     if (value !== null && !variantHasField(variant, field)) {

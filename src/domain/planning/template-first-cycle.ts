@@ -12,14 +12,13 @@ import {
 } from "./contract";
 import { estimateDayMinutes } from "./estimate-duration";
 import type { TemplateBucket } from "./pattern-slugs";
-// Gate 2 owns the offset-to-weekday rule; the template reads it from there so
-// the two cannot disagree about which day a session falls on.
-import { weekdayForOffset } from "./validate-first-cycle";
+import { firstWeekWorkoutOffsets, UnsupportedScheduleError } from "./workout-schedule";
 
 /**
  * The deterministic first cycle.
  *
- * This is the plan the app can always produce: no model, no network, no key.
+ * This plan needs no model, network, or key. If the current templates cannot
+ * fill an explicit requested frequency, they report an unsupported schedule.
  * The AI path exists to write a better one, and this is what ships when it
  * cannot — a gateway outage, a rate limit, a user who has not opted in. It is
  * also what the fake gateway returns, so the whole onboarding journey is
@@ -69,17 +68,17 @@ const LEG_DAY: readonly TemplateBucket[] = ["knee", "hinge", "knee", "hinge", "c
 type DayTemplate = { name: string; slots: readonly TemplateBucket[] };
 
 /**
- * The week's shape, chosen by how many days the user offered.
+ * The week's shape, chosen by the number of scheduled workouts.
  *
  * Two or three days cannot support a split — each muscle would be trained once
  * a week at best — so they get full-body days. Four is the classic upper/lower.
  * Five and up can afford push/pull/legs, repeating from the top.
  */
-export function weekShape(availableDayCount: number): {
+export function weekShape(workoutCount: number): {
   label: string;
   rotation: readonly DayTemplate[];
 } {
-  if (availableDayCount >= 5) {
+  if (workoutCount >= 5) {
     return {
       label: "push, pull, legs",
       rotation: [
@@ -90,7 +89,7 @@ export function weekShape(availableDayCount: number): {
     };
   }
 
-  if (availableDayCount === 4) {
+  if (workoutCount === 4) {
     return {
       label: "upper / lower",
       rotation: [
@@ -252,11 +251,11 @@ export function templateFirstCycle(
     if (!warnings.includes(message)) warnings.push(message);
   };
 
-  const available = new Set(profile.availableDays);
-  const shape = weekShape(available.size);
+  const scheduled = new Set(firstWeekWorkoutOffsets(profile, startsOn));
+  const shape = weekShape(scheduled.size);
   const picker = makePicker(pool);
 
-  if (available.size === 0) {
+  if (scheduled.size === 0) {
     warn("No training days were available, so this cycle is all rest.");
   }
   if (pool.length === 0) {
@@ -270,9 +269,7 @@ export function templateFirstCycle(
   let trainingIndex = 0;
 
   for (let dayOffset = 0; dayOffset < CYCLE_DAY_COUNT / 2; dayOffset += 1) {
-    const weekday = weekdayForOffset(startsOn, dayOffset);
-
-    if (!available.has(weekday)) {
+    if (!scheduled.has(dayOffset)) {
       firstWeek.push({ dayOffset, name: "Rest", isRest: true, exercises: [] });
       continue;
     }
@@ -283,7 +280,13 @@ export function templateFirstCycle(
     trainingIndex += 1;
 
     const exercises = fillDay(template, picker, profile, warn);
-    const trimmed = trimToBudget(exercises, profile.maxWorkoutMinutes);
+    const trimmed = trimToBudget(exercises, profile.maxWorkoutMinutes, pool);
+
+    if (trimmed.length === 0 && profile.workoutsPerWeek != null) {
+      throw new UnsupportedScheduleError(
+        `The current template cannot fill ${String(profile.workoutsPerWeek)} workouts per week with your available exercises and ${String(profile.maxWorkoutMinutes)}-minute limit. Review your equipment, restrictions, session time, or requested frequency in Settings, then generate again.`,
+      );
+    }
 
     if (trimmed.length < exercises.length && trimmed.length === 0) {
       warn(
@@ -353,12 +356,20 @@ function fillDay(
 function trimToBudget(
   exercises: readonly PlanDraftExercise[],
   maxWorkoutMinutes: number,
+  pool: readonly PlanCandidate[],
 ): PlanDraftExercise[] {
   const kept = [...exercises];
 
   while (
     kept.length > 0 &&
-    estimateDayMinutes({ exercises: kept }) > maxWorkoutMinutes
+    estimateDayMinutes({
+      exercises: kept.map((exercise) => ({
+        ...exercise,
+        laterality: pool.find(
+          (candidate) => candidate.exerciseId === exercise.exerciseId,
+        )?.laterality,
+      })),
+    }) > maxWorkoutMinutes
   ) {
     kept.pop();
   }

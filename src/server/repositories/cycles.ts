@@ -1,4 +1,5 @@
 import "server-only";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { db } from "@/server/db/client";
@@ -36,6 +37,7 @@ export type PlannedDay = {
 };
 
 export type PlannedExerciseRow = {
+  plannedSets?: PlannedSets | null | undefined;
   id: string;
   exerciseId: string;
   position: number;
@@ -116,6 +118,7 @@ export async function findPlannedExercises(
         groupId: plannedExercises.groupId,
         groupPosition: plannedExercises.groupPosition,
         sets: plannedExercises.sets,
+        plannedSets: plannedExercises.plannedSets,
         repMin: plannedExercises.repMin,
         repMax: plannedExercises.repMax,
         targetLoadKg: plannedExercises.targetLoadKg,

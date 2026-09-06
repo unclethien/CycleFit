@@ -6,6 +6,7 @@ import type { PlannerProfileColumns } from "@/domain/planning/contract";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
 import type { Preferences } from "@/lib/settings/preferences";
+import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 import {
   equipment,
   movementPatterns,
@@ -118,6 +119,7 @@ export async function findPlannerProfile(
       goal: userProfiles.primaryGoal,
       experience: userProfiles.trainingExperience,
       availableDays: userProfiles.availableDays,
+      workoutsPerWeek: userProfiles.workoutsPerWeek,
       maxWorkoutMinutes: userProfiles.maxWorkoutMinutes,
       effortScale: userProfiles.effortScale,
       noveltyPreference: userProfiles.noveltyPreference,
@@ -147,6 +149,7 @@ export type OnboardingState = {
   trainingExperience:
     (typeof userProfiles.trainingExperience.enumValues)[number] | null;
   availableDays: number[] | null;
+  workoutsPerWeek?: number | null;
   maxWorkoutMinutes: number | null;
   equipmentSlugs: string[];
   restrictions: { description: string; movementPatternSlug: string | null }[];
@@ -164,6 +167,7 @@ export async function findOnboardingState(
       primaryGoal: userProfiles.primaryGoal,
       trainingExperience: userProfiles.trainingExperience,
       availableDays: userProfiles.availableDays,
+      workoutsPerWeek: userProfiles.workoutsPerWeek,
       maxWorkoutMinutes: userProfiles.maxWorkoutMinutes,
     })
     .from(userProfiles)
@@ -229,6 +233,8 @@ export async function findPreferences(
       wakeLockEnabled: userProfiles.wakeLockEnabled,
       theme: userProfiles.theme,
       accent: userProfiles.accent,
+      availableDays: userProfiles.availableDays,
+      workoutsPerWeek: userProfiles.workoutsPerWeek,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -243,15 +249,16 @@ export async function findPreferences(
  * Persist the settings screen.
  *
  * One transaction for the reason onboarding uses one: the columns and the
- * equipment set are one answer. Touches nothing onboarding owns — not the
- * onboarded stamp, the goal, the days or the restrictions — because changing a
+ * equipment set are one answer. Preserves the onboarded stamp, goal and
+ * restrictions. Schedule preferences affect future drafts only; changing a
  * preference later must never read as "this user never onboarded".
  */
 export async function savePreferences(
   userId: string,
   input: Preferences,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<Preferences> {
+  return db.transaction(async (tx) => {
+    const schedule = await mergedSchedule(tx, userId, input);
     await tx
       .update(userProfiles)
       .set({
@@ -261,12 +268,53 @@ export async function savePreferences(
         wakeLockEnabled: input.wakeLockEnabled,
         theme: input.theme,
         accent: input.accent,
+        ...schedule,
         updatedAt: new Date(),
       })
       .where(eq(userProfiles.userId, userId));
 
     await replaceUserEquipment(tx, userId, input.equipmentSlugs);
+    return { ...input, ...schedule };
   });
+}
+
+export class InvalidScheduleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidScheduleError";
+  }
+}
+
+/** Serialize both writers so old clients cannot erase or invalidate new preferences. */
+async function mergedSchedule(
+  tx: TransactionRunner,
+  userId: string,
+  input: {
+    availableDays?: number[] | null | undefined;
+    workoutsPerWeek?: number | null | undefined;
+  },
+): Promise<{ availableDays: number[] | null; workoutsPerWeek: number | null }> {
+  const [stored] = await tx
+    .select({
+      availableDays: userProfiles.availableDays,
+      workoutsPerWeek: userProfiles.workoutsPerWeek,
+    })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId))
+    .for("update");
+  const schedule = {
+    availableDays:
+      input.availableDays === undefined
+        ? (stored?.availableDays ?? null)
+        : input.availableDays,
+    workoutsPerWeek:
+      input.workoutsPerWeek === undefined
+        ? (stored?.workoutsPerWeek ?? null)
+        : input.workoutsPerWeek,
+  };
+  const issue = scheduleIssue(schedule);
+  if (issue) throw new InvalidScheduleError(issue);
+  return schedule;
 }
 
 /** A slug the user picked that no catalog row answers to. */
@@ -302,6 +350,7 @@ export async function saveOnboarding(
   const onboardedAt = new Date();
 
   await db.transaction(async (tx) => {
+    const schedule = await mergedSchedule(tx, userId, input);
     // Equipment first, as it has always been: when a submission carries both an
     // unknown equipment slug and an unknown movement-pattern slug, the error
     // names the equipment slug. Order inside the transaction changes nothing
@@ -332,7 +381,7 @@ export async function saveOnboarding(
         noveltyPreference: input.noveltyPreference,
         primaryGoal: input.primaryGoal,
         trainingExperience: input.trainingExperience,
-        availableDays: input.availableDays,
+        ...schedule,
         maxWorkoutMinutes: input.maxWorkoutMinutes,
         onboardedAt,
         // Set explicitly rather than by `$onUpdate`, matching the rest of the

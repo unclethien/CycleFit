@@ -19,6 +19,10 @@ import type {
 import type { OperationOf } from "@/lib/workouts/operations";
 import { MAX_SET_LOGS_PER_EXERCISE } from "@/lib/workouts/operations";
 import { sidesFor } from "@/lib/workouts/modality";
+import {
+  plannedSetFor,
+  type PlannedSets,
+} from "@/domain/workouts/planned-set-prescription";
 import { newOperationId } from "@/lib/offline/uuid";
 
 type StartSessionPayload = OperationOf<"start_session">["payload"];
@@ -95,6 +99,7 @@ export function materializeSession(
         setLogs: materializeSetLogs(
           planned.sets,
           sidesFor(laterality.get(planned.exerciseId)),
+          planned.plannedSets,
         ),
       })),
     },
@@ -112,6 +117,7 @@ export function materializeSession(
 function materializeSetLogs(
   sets: number | null,
   sides: readonly ("both" | "left" | "right")[],
+  plannedSets?: PlannedSets | null,
 ): StartSessionPayload["exerciseLogs"][number]["setLogs"] {
   const budget = Math.max(1, Math.floor(MAX_SET_ROWS_PER_EXERCISE / sides.length));
   const count = Math.min(Math.max(sets ?? DEFAULT_SET_COUNT, 1), budget);
@@ -120,6 +126,9 @@ function materializeSetLogs(
     sides.map((side) => ({
       id: newOperationId(),
       setNumber: index + 1,
+      ...(plannedSetFor(plannedSets, index + 1)?.role === "warmup"
+        ? { isWarmup: true }
+        : {}),
       // Omitted for a bilateral row: the column defaults to `both`, and saying
       // so explicitly would put a field on every ordinary set that means
       // nothing. A side is only ever written where it distinguishes two rows.

@@ -1,4 +1,9 @@
 import "server-only";
+import {
+  needsManualSetProgression,
+  MANUAL_SET_SEQUENCE_REASON,
+  readPlannedSets,
+} from "@/domain/workouts/planned-set-prescription";
 
 import { groupHistory, prescribe } from "@/domain/progression/from-cyclefit";
 import type {
@@ -84,12 +89,28 @@ export async function getPrescriptions(
     // no prescription beats a guessed one.
     if (!fact) continue;
 
+    const setTargets = readPlannedSets(row.plannedSets);
+    if (needsManualSetProgression(setTargets)) {
+      out.set(row.id, {
+        policy: "off",
+        kind: "off",
+        unit,
+        weight: null,
+        reps: null,
+        sets: null,
+        seconds: null,
+        why: [MANUAL_SET_SEQUENCE_REASON],
+      });
+      continue;
+    }
+    const uniform = setTargets?.items[0];
+
     const prescription = prescribe({
       planned: {
         sets: row.sets,
-        repMin: row.repMin,
-        repMax: row.repMax,
-        targetDurationSeconds: row.targetDurationSeconds,
+        repMin: uniform?.reps ?? row.repMin,
+        repMax: uniform?.reps ?? row.repMax,
+        targetDurationSeconds: uniform?.durationSeconds ?? row.targetDurationSeconds,
         progressionStrategy: row.progressionStrategy,
         progressionConfig: configs.get(row.id),
       },

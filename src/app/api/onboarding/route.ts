@@ -8,6 +8,7 @@ import {
   findOnboardingState,
   saveOnboarding,
   UnknownSlugError,
+  InvalidScheduleError,
 } from "@/server/repositories/profile";
 import { listEquipment, listMovementPatterns } from "@/server/repositories/taxonomy";
 
@@ -57,6 +58,9 @@ export async function PUT(request: Request): Promise<NextResponse> {
     const { onboardedAt } = await saveOnboarding(auth.user.id, body.data);
     return NextResponse.json({ onboardedAt: onboardedAt.toISOString() });
   } catch (error) {
+    if (error instanceof InvalidScheduleError) {
+      return apiError("bad_request", error.message);
+    }
     // A slug the catalog does not answer to is the caller's mistake, not a
     // fault: the whole submission is refused rather than silently recording a
     // narrower equipment set than the user selected.

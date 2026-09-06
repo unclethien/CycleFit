@@ -15,6 +15,7 @@ import { uuidv7 } from "uuidv7";
 import { Icon } from "@/components/icon";
 import { Button, FieldError, Switch, TextField } from "@/components/controls";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import {
   MAX_EXERCISES_PER_DAY,
@@ -45,6 +46,11 @@ type ExerciseErrors = {
 /** The first message on any of the exercise's own fields, whichever it is. */
 function firstExerciseError(errors: ExerciseErrors | undefined): string | undefined {
   if (!errors) return undefined;
+  if (errors["plannedSets"])
+    return (
+      errors["plannedSets"].message ??
+      "Check the individual set targets in exercise settings."
+    );
   for (const key of [
     "repMax",
     "repMin",
@@ -66,12 +72,18 @@ export function DayCard({
   dayIndex,
   startsOn,
   exerciseNames,
+  lateralities,
   onNameExercise,
 }: {
   dayIndex: number;
   startsOn: string;
   exerciseNames: Map<string, string>;
-  onNameExercise: (exerciseId: string, name: string) => void;
+  lateralities?: Map<string, string | null>;
+  onNameExercise: (
+    exerciseId: string,
+    name: string,
+    laterality?: string | null,
+  ) => void;
 }) {
   const form = useFormContext<CyclePlanInput>();
 
@@ -146,7 +158,7 @@ export function DayCard({
 
   function addExercise(): void {
     openExercisePicker((exercise) => {
-      onNameExercise(exercise.id, exercise.name);
+      onNameExercise(exercise.id, exercise.name, exercise.laterality);
       exercises.append({
         id: uuidv7(),
         exerciseId: exercise.id,
@@ -299,6 +311,26 @@ export function DayCard({
             <p className="small dim dayempty">No exercises yet.</p>
           )}
 
+          <p className="small dim" data-testid={`day-estimate-${dayIndex}`}>
+            Estimated{" "}
+            {estimateDayMinutes({
+              groups: groupValues.map((group) => ({
+                id: group.id,
+                kind: group.kind ?? "normal",
+                restSecondsAfter: group.restSecondsAfter ?? null,
+              })),
+              exercises: exerciseValues.map((exercise) => ({
+                ...exercise,
+                sets: exercise.sets ?? null,
+                repMin: exercise.repMin ?? null,
+                repMax: exercise.repMax ?? null,
+                targetDurationSeconds: exercise.targetDurationSeconds ?? null,
+                restSeconds: exercise.restSeconds ?? null,
+                laterality: lateralities?.get(exercise.exerciseId),
+              })),
+            })}{" "}
+            minutes; setup and transitions may vary.
+          </p>
           <div className="row dayact">
             {exercises.fields.length < MAX_EXERCISES_PER_DAY ? (
               <Button

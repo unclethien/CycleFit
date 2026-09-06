@@ -8,6 +8,7 @@ import {
   findPreferences,
   savePreferences,
   UnknownSlugError,
+  InvalidScheduleError,
 } from "@/server/repositories/profile";
 import { listEquipment } from "@/server/repositories/taxonomy";
 
@@ -49,11 +50,13 @@ export async function PUT(request: Request): Promise<NextResponse> {
   if (!body.ok) return body.response;
 
   try {
-    await savePreferences(auth.user.id, body.data);
-    // The parsed body is what was stored (slugs de-duplicated and sorted), so
-    // the caller can prime its cache without a second read.
-    return NextResponse.json({ preferences: body.data });
+    const preferences = await savePreferences(auth.user.id, body.data);
+    // Include preserved schedule fields omitted by older clients.
+    return NextResponse.json({ preferences });
   } catch (error) {
+    if (error instanceof InvalidScheduleError) {
+      return apiError("bad_request", error.message);
+    }
     if (error instanceof UnknownSlugError) {
       return apiError("bad_request", error.message, { details: error.slugs });
     }

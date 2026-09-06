@@ -213,6 +213,52 @@ afterEach(() => {
 });
 
 describe("the controls a modality poses", () => {
+  it("shows cached individual targets and tempo without replacing recorded reps", async () => {
+    const payload = snapshot({ modality: "strength", repMin: 5 });
+    payload.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [
+        {
+          setNumber: 1,
+          role: "warmup",
+          reps: 12,
+          durationSeconds: null,
+          tempo: "30X0",
+        },
+      ],
+    };
+    payload.activeSession!.exerciseLogs[0]!.setLogs[0]!.isWarmup = true;
+    payload.activeSession!.exerciseLogs[0]!.setLogs[0]!.reps = 7;
+    await cache(payload);
+    renderLogger();
+    const cue = await screen.findByTestId(`planned-set-${setIds[0]}`);
+    expect(cue.textContent).toContain("Planned warm-up: 12 reps");
+    expect(cue.textContent).toContain("Tempo 30X0");
+    expect(
+      (screen.getByTestId(`set-reps-${setIds[0]}`) as HTMLInputElement).value,
+    ).toBe("7");
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+  });
+
+  it("hides rep and tempo instructions when a substitution is timed", async () => {
+    const payload = snapshot({ modality: "timed" });
+    payload.todayPlan!.plannedExercises[0]!.plannedSets = {
+      version: 1,
+      items: [
+        {
+          setNumber: 1,
+          role: "working",
+          reps: 12,
+          durationSeconds: null,
+          tempo: "3010",
+        },
+      ],
+    };
+    await cache(payload);
+    renderLogger();
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByTestId(`planned-set-${setIds[0]}`)).toBeNull();
+  });
   it("gives a strength set a load, reps and an effort rating", async () => {
     await cache(snapshot({ modality: "strength" }));
     renderLogger();

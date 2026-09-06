@@ -4,6 +4,7 @@ import {
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
+import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 
 import type { PlanCandidate, PlanDraftPayload, PlannerProfile } from "./contract";
 import { estimateDayMinutes, type TimedExercise } from "./estimate-duration";
@@ -79,6 +80,14 @@ export type GateExercise = TimedExercise & {
 };
 
 export type GateDay = {
+  groups?:
+    | readonly {
+        id: string;
+        kind: string;
+        rounds: number | null;
+        restSecondsAfter: number | null;
+      }[]
+    | undefined;
   dayOffset: number;
   isRest: boolean;
   exercises: readonly GateExercise[];
@@ -100,36 +109,58 @@ export function weekdayForOffset(startsOn: string, dayOffset: number): number {
  */
 export function toCyclePlan(
   draft: PlanDraftPayload,
-  context: Pick<FirstCycleContext, "startsOn" | "newId">,
+  context: Pick<FirstCycleContext, "startsOn" | "newId"> &
+    Partial<Pick<FirstCycleContext, "candidatesById">>,
 ): unknown {
   return {
     startsOn: context.startsOn,
     goal: draft.cycleTitle,
-    days: draft.days.map((day) => ({
-      dayOffset: day.dayOffset,
-      name: day.name,
-      isRest: day.isRest,
-      estimatedMinutes: day.isRest ? null : estimateDayMinutes(day),
-      groups: [],
-      exercises: day.exercises.map((exercise) => ({
-        id: context.newId(),
-        exerciseId: exercise.exerciseId,
-        groupId: null,
-        sets: exercise.sets,
-        repMin: exercise.repMin,
-        repMax: exercise.repMax,
-        targetLoadKg: null,
-        targetAssistedLoadKg: null,
-        targetRir: exercise.targetRir,
-        targetRpe: exercise.targetRpe,
-        targetDurationSeconds: exercise.targetDurationSeconds,
-        targetDistanceM: null,
-        restSeconds: exercise.restSeconds,
-        progressionStrategy: exercise.progressionStrategy,
-        sourceType: exercise.sourceType,
-        note: exercise.explanation,
-      })),
-    })),
+    days: draft.days.map((day) => {
+      const ids = new Map(
+        (day.groups ?? []).map((group) => [group.id, context.newId()]),
+      );
+      return {
+        dayOffset: day.dayOffset,
+        name: day.name,
+        isRest: day.isRest,
+        estimatedMinutes: day.isRest
+          ? null
+          : estimateDayMinutes({
+              ...day,
+              exercises: day.exercises.map((exercise) => ({
+                ...exercise,
+                laterality: context.candidatesById?.get(exercise.exerciseId)
+                  ?.laterality,
+              })),
+            }),
+        groups: (day.groups ?? []).map((group) => ({
+          ...group,
+          id: ids.get(group.id),
+        })),
+        exercises: day.exercises.map((exercise) => ({
+          id: context.newId(),
+          exerciseId: exercise.exerciseId,
+          groupId:
+            exercise.groupId == null
+              ? null
+              : (ids.get(exercise.groupId) ?? exercise.groupId),
+          plannedSets: exercise.plannedSets,
+          sets: exercise.sets,
+          repMin: exercise.repMin,
+          repMax: exercise.repMax,
+          targetLoadKg: null,
+          targetAssistedLoadKg: null,
+          targetRir: exercise.targetRir,
+          targetRpe: exercise.targetRpe,
+          targetDurationSeconds: exercise.targetDurationSeconds,
+          targetDistanceM: null,
+          restSeconds: exercise.restSeconds,
+          progressionStrategy: exercise.progressionStrategy,
+          sourceType: exercise.sourceType,
+          note: exercise.explanation,
+        })),
+      };
+    }),
   };
 }
 
@@ -143,6 +174,7 @@ export function validateFirstCycle(
   };
 
   checkShape(draft, fail);
+  checkGeneratedGroups(draft, fail);
   checkSchedule(draft.days, context, fail);
   checkExercises(draft.days, context, fail);
   checkBudget(draft.days, context, fail);
@@ -191,10 +223,68 @@ export function revalidateStoredCycle(
   const scoped: GateContext = { ...context, startsOn: plan.startsOn };
 
   checkSchedule(plan.days, scoped, fail);
+  checkGroupLayout(plan.days, fail);
   checkExercises(plan.days, scoped, fail);
   checkBudget(plan.days, scoped, fail);
 
   return errors;
+}
+
+function checkGeneratedGroups(draft: PlanDraftPayload, fail: Fail): void {
+  checkGroupLayout(draft.days, fail);
+}
+
+function checkGroupLayout(days: readonly GateDay[], fail: Fail): void {
+  const allIds = new Set<string>();
+  days.forEach((day, dayIndex) => {
+    const groups = day.groups ?? [];
+    const ids = new Set(groups.map((group) => group.id));
+    for (const exercise of day.exercises) {
+      if (exercise.groupId != null && !ids.has(exercise.groupId))
+        fail(
+          8,
+          `days[${dayIndex}].groups`,
+          "Group references must stay on the same day.",
+        );
+    }
+    for (const group of groups) {
+      if (allIds.has(group.id))
+        fail(
+          8,
+          `days[${dayIndex}].groups`,
+          "Group IDs must be unique across the cycle.",
+        );
+      allIds.add(group.id);
+      if (group.kind === "normal") continue;
+      const members = day.exercises
+        .map((exercise, index) => ({ exercise, index }))
+        .filter((member) => member.exercise.groupId === group.id);
+      if (
+        day.isRest ||
+        members.length < 2 ||
+        members.some(
+          (member, index) => member.index !== (members[0]?.index ?? 0) + index,
+        )
+      ) {
+        fail(
+          8,
+          `days[${dayIndex}].groups`,
+          "Supersets and circuits need at least two consecutive members on a training day.",
+        );
+      }
+      if (
+        group.rounds == null ||
+        group.restSecondsAfter == null ||
+        members.some((member) => member.exercise.sets !== group.rounds)
+      ) {
+        fail(
+          8,
+          `days[${dayIndex}].groups`,
+          "Group rounds must match every member's set count, with explicit group rest.",
+        );
+      }
+    }
+  });
 }
 
 type Fail = (gate: GateId, path: string, message: string) => void;
@@ -226,16 +316,45 @@ function checkShape(draft: PlanDraftPayload, fail: Fail): void {
   }
 }
 
-/** Gate 2: no training on a weekday the user did not offer. */
+/** Gate 2: offered weekdays and an explicit requested count in each cycle week. */
 function checkSchedule(
   days: readonly GateDay[],
   context: GateContext,
   fail: Fail,
 ): void {
   const available = new Set(context.profile.availableDays);
+  const issue = scheduleIssue(context.profile);
+  if (issue) fail(2, "days", issue);
+
+  // Older profiles never promised a session count. Keep their saved drafts
+  // approvable until the user explicitly chooses a frequency.
+  const requested = context.profile.workoutsPerWeek;
+  if (requested != null && !issue) {
+    for (let week = 0; week < CYCLE_DAY_COUNT / 7; week += 1) {
+      const actual = days.filter(
+        (day) =>
+          !day.isRest && day.dayOffset >= week * 7 && day.dayOffset < (week + 1) * 7,
+      ).length;
+      if (actual !== requested) {
+        fail(
+          2,
+          "days",
+          `Week ${String(week + 1)} has ${String(actual)} workouts; your schedule requests exactly ${String(requested)}. Regenerate or edit the draft to match your current schedule.`,
+        );
+      }
+    }
+  }
 
   for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
+
+    if (requested != null && day.exercises.length === 0) {
+      fail(
+        2,
+        `days[${String(index)}].exercises`,
+        "A requested workout must contain at least one exercise.",
+      );
+    }
 
     const weekday = weekdayForOffset(context.startsOn, day.dayOffset);
     if (!available.has(weekday)) {
@@ -287,6 +406,7 @@ function checkExercises(
       }
 
       const targetProblem = validatePlannedTargets(candidate, {
+        plannedSets: exercise.plannedSets,
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: null,
@@ -309,7 +429,13 @@ function checkBudget(days: readonly GateDay[], context: GateContext, fail: Fail)
   for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
 
-    const minutes = estimateDayMinutes(day);
+    const minutes = estimateDayMinutes({
+      ...day,
+      exercises: day.exercises.map((exercise) => ({
+        ...exercise,
+        laterality: context.candidatesById.get(exercise.exerciseId)?.laterality,
+      })),
+    });
     if (minutes > context.profile.maxWorkoutMinutes) {
       fail(
         9,

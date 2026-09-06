@@ -6,10 +6,12 @@ import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import {
   CycleNotEditableError,
+  IncompatiblePrescriptionError,
   deleteDraftCycle,
   findEditableCycle,
   replaceCyclePlan,
   UnknownExerciseError,
+  InvalidPlanEstimateError,
 } from "@/server/repositories/cycle-editor";
 
 /** One cycle: read the whole tree, replace it, or throw a draft away. */
@@ -49,7 +51,12 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
 
     return NextResponse.json({ cycleId });
   } catch (error) {
-    if (error instanceof CycleNotEditableError) {
+    if (error instanceof InvalidPlanEstimateError)
+      return apiError("bad_request", error.message);
+    if (
+      error instanceof CycleNotEditableError ||
+      error instanceof IncompatiblePrescriptionError
+    ) {
       return apiError("conflict", error.message);
     }
     if (error instanceof UnknownExerciseError) {

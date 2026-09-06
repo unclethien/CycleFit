@@ -8,6 +8,7 @@ import {
   createCycle,
   listCycles,
   UnknownExerciseError,
+  InvalidPlanEstimateError,
 } from "@/server/repositories/cycle-editor";
 
 /** The manual cycle builder's list and create. */
@@ -34,6 +35,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     const cycleId = await createCycle(auth.user.id, body.data);
     return NextResponse.json({ cycleId }, { status: 201 });
   } catch (error) {
+    if (error instanceof InvalidPlanEstimateError)
+      return apiError("bad_request", error.message);
     if (error instanceof UnknownExerciseError) {
       return apiError("bad_request", error.message, { details: error.exerciseIds });
     }

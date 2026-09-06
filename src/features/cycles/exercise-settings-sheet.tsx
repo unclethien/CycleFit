@@ -19,6 +19,11 @@ import {
   PROGRESSION_STRATEGY_LABELS,
 } from "@/lib/cycles/labels";
 import { PROGRESSION_STRATEGIES, type CyclePlanInput } from "@/lib/cycles/plan-input";
+import {
+  needsManualSetProgression,
+  MANUAL_SET_SEQUENCE_REASON,
+} from "@/domain/workouts/planned-set-prescription";
+import { PlannedSetsEditor } from "./planned-sets-editor";
 
 /**
  * Everything about one planned exercise that is not its name: how many sets,
@@ -129,15 +134,21 @@ export function ExerciseSettingsSheet({
       </div>
 
       <div className="row cfgrow">
-        <Stepper
-          label="Sets"
-          testId={`sets-${id}`}
-          value={exercise.sets ?? null}
-          step={1}
-          decimal={false}
-          nullable
-          onChange={(value) => form.setValue(`${base}.sets`, value, write)}
-        />
+        {exercise.plannedSets ? (
+          <p className="small dim">
+            {exercise.plannedSets.items.length} sets — edit the sequence below.
+          </p>
+        ) : (
+          <Stepper
+            label="Sets"
+            testId={`sets-${id}`}
+            value={exercise.sets ?? null}
+            step={1}
+            decimal={false}
+            nullable
+            onChange={(value) => form.setValue(`${base}.sets`, value, write)}
+          />
+        )}
         {timed ? (
           <Stepper
             label="Seconds"
@@ -194,6 +205,20 @@ export function ExerciseSettingsSheet({
         />
       </div>
 
+      <PlannedSetsEditor
+        value={exercise.plannedSets}
+        count={exercise.sets}
+        onChange={(value) => {
+          form.setValue(`${base}.plannedSets`, value, write);
+          if (value) form.setValue(`${base}.sets`, value.items.length, write);
+          if (needsManualSetProgression(value))
+            form.setValue(`${base}.progressionStrategy`, "manual", write);
+        }}
+      />
+      {needsManualSetProgression(exercise.plannedSets) ? (
+        <p className="small dim">{MANUAL_SET_SEQUENCE_REASON}</p>
+      ) : null}
+
       <h4 className="sec">Effort target</h4>
       <div className="row cfgrow">
         <Segmented
@@ -232,7 +257,11 @@ export function ExerciseSettingsSheet({
           sheetTitle="Progression"
           testId={`progression-${id}`}
           value={strategy}
-          options={PROGRESSION_OPTIONS}
+          options={
+            needsManualSetProgression(exercise.plannedSets)
+              ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
+              : PROGRESSION_OPTIONS
+          }
           onChange={(value) =>
             form.setValue(`${base}.progressionStrategy`, value, write)
           }

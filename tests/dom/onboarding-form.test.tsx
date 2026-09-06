@@ -149,6 +149,56 @@ afterEach(() => {
 });
 
 describe("onboarding form", () => {
+  it("defaults legacy profiles to every available day without requesting a plan on load", async () => {
+    renderForm({ ...BLANK_STATE, availableDays: [1, 3, 5] });
+    expect(screen.getByTestId("workouts-per-week").textContent).toContain(
+      "Every available day",
+    );
+    expect(sent).toHaveLength(0);
+  });
+
+  it("saves a weekly count independently of availability", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("pick-day-6"));
+    await user.click(screen.getByTestId("workouts-per-week"));
+    for (const count of [2, 3, 4, 5, 6, 7]) {
+      expect(
+        screen.getByTestId(`pick-workouts-per-week-${String(count)}`),
+      ).toBeDefined();
+    }
+    await user.click(screen.getByTestId("pick-workouts-per-week-2"));
+    await user.click(screen.getByTestId("save-onboarding"));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        availableDays: [1, 4, 6],
+        workoutsPerWeek: 2,
+      }),
+    );
+  });
+
+  it("keeps a saved count when removing availability, blocks save, and clears the error when repaired", async () => {
+    const user = userEvent.setup();
+    renderForm({ ...BLANK_STATE, availableDays: [1, 4, 6], workoutsPerWeek: 3 });
+    await fillValidForm(user, { days: true });
+    await user.click(screen.getByTestId("pick-day-6"));
+    expect(screen.getByTestId("workouts-per-week").textContent).toContain(
+      "3 workouts per week",
+    );
+    expect(screen.getByTestId("frequency-error").textContent).toContain(
+      "cannot exceed",
+    );
+    await user.click(screen.getByTestId("save-onboarding"));
+    expect(sent).toHaveLength(0);
+    await user.click(screen.getByTestId("pick-day-6"));
+    await waitFor(() => expect(screen.queryByTestId("frequency-error")).toBeNull());
+    await user.click(screen.getByTestId("workouts-per-week"));
+    await user.click(screen.getByTestId("pick-workouts-per-week-every"));
+    await user.click(screen.getByTestId("save-onboarding"));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ workoutsPerWeek: null }));
+  });
+
   it("refuses to submit without a goal", async () => {
     const user = userEvent.setup();
     renderForm();
@@ -206,6 +256,7 @@ describe("onboarding form", () => {
       primaryGoal: "Squat 405",
       trainingExperience: "intermediate",
       availableDays: [1, 4],
+      workoutsPerWeek: null,
       maxWorkoutMinutes: 75,
       equipmentSlugs: ["barbell"],
     });

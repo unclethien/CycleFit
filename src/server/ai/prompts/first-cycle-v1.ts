@@ -7,6 +7,7 @@ import {
 import { SECONDS_PER_REP, WARM_UP_MINUTES } from "@/domain/planning/estimate-duration";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { CYCLE_DAY_COUNT, PROGRESSION_STRATEGIES } from "@/lib/cycles/plan-input";
+import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
@@ -29,7 +30,7 @@ import type { ChatMessage } from "@/server/ai/gateway/structured-output";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v1";
+export const PROMPT_VERSION = "first-cycle-v3";
 
 /** The fence around anything the user typed. */
 const BLOCK = { open: "<user-data", close: "</user-data>" } as const;
@@ -65,6 +66,7 @@ export function firstCycleProfileData(
     goal: sanitizeUserText(profile.goal),
     experience: profile.experience,
     availableDays: profile.availableDays,
+    workoutsPerWeek: requestedWorkouts(profile),
     maxWorkoutMinutes: profile.maxWorkoutMinutes,
     effortScale: profile.effortScale,
     noveltyPreference: profile.noveltyPreference,
@@ -86,11 +88,15 @@ function systemMessage(profile: PlannerProfile): string {
     "Rules. Every one of these is checked after you answer, and a plan that breaks any of them is discarded:",
     `1. Return exactly ${String(CYCLE_DAY_COUNT)} days, one per dayOffset 0 to ${String(CYCLE_DAY_COUNT - 1)}, in order.`,
     "2. Schedule workouts only on the day offsets listed as trainable. Every other offset must be a rest day with an empty exercise list.",
+    `Schedule exactly ${String(requestedWorkouts(profile))} non-rest workouts in EACH seven-day block: offsets 0-6 and offsets 7-13. Available weekdays are options, not a request to train on every one. Choose the workout dates before choosing the training split, and give each workout a non-empty exercise list.`,
     "3. Name only exercises from the candidate list, by their exact id. You may not invent, rename, or substitute an exercise, and an id that is not in the list voids the plan.",
     "4. Give each exercise only the target fields its candidate line permits. Set every other target field to null.",
     `5. This user records effort as ${profile.effortScale.toUpperCase()}, so use ${effortField} and leave the other null. Never set both.`,
     "6. Never prescribe a weight, a load, or a distance. There is no history to base one on, and the app asks for the weight on the first set instead.",
+    "Use groups only for meaningful supersets or circuits. Group IDs must be unique across all days. Members must be consecutive, on the same day, and each member's sets must equal group rounds. Rest days have no groups. Use groupId null for ungrouped exercises and groups [] when unnecessary.",
+    "Use plannedSets null for ordinary rep ranges. For an explicit individual-set sequence, use version 1 and items with contiguous setNumber 1 through sets (maximum 20), role warmup or working, exactly one of reps or durationSeconds, and nullable tempo. Tempo has four phases: eccentric, bottom pause, concentric, top pause; e.g. 3010 or 30X0. X means explosive concentric. Never add loads. Do not turn a rep range into an exact sequence without a reason. Warm-ups or varying per-set targets require manual progression with an explanation.",
     `7. Keep every training day inside the user's minute budget, measured as ${String(WARM_UP_MINUTES)} minutes of warm-up plus, for each exercise, sets x (work + rest) where work is targetDurationSeconds or repMax x ${String(SECONDS_PER_REP)} seconds.`,
+    `For plannedSets sum the work of each item instead: seconds, or reps multiplied by tempo phase seconds (X uses the existing ${String(SECONDS_PER_REP)}-second allowance). Unilateral exercises count both sides. Group members have no rest until the final member, which uses group rest. Final rest also covers transition; no extra setup allowance is invented. Estimates are approximate.`,
     '8. Set allowedActionId to null and sourceType to "established" on every exercise.',
     `9. progressionStrategy must be one of: ${PROGRESSION_STRATEGIES.join(", ")}.`,
     "10. Write no medical, diagnostic, or therapeutic language. You are not treating an injury; you are avoiding movements the user asked you to avoid.",
@@ -154,6 +160,7 @@ function candidateLine(candidate: PlanCandidate): string {
     candidate.name,
     candidate.patternSlug,
     candidate.equipmentSlug,
+    candidate.laterality ?? "unspecified laterality",
     candidate.difficulty ?? "unrated",
     // sets and restSeconds are always required, so they are not worth repeating
     // on three thousand lines; what varies is which of the rest apply.

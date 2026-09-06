@@ -73,7 +73,9 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-function renderScreen(): QueryClient {
+function renderScreen(
+  schedule: { availableDays?: number[] | null; workoutsPerWeek?: number | null } = {},
+): QueryClient {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -93,7 +95,10 @@ function renderScreen(): QueryClient {
       if (url === "/api/settings/preferences") {
         return Promise.resolve(
           getStatus === 200
-            ? json(PAYLOAD, 200)
+            ? json(
+                { ...PAYLOAD, preferences: { ...PAYLOAD.preferences, ...schedule } },
+                200,
+              )
             : json({ error: { code: "internal", message: "offline" } }, 503),
         );
       }
@@ -135,6 +140,82 @@ afterEach(() => {
 });
 
 describe("preferences screen", () => {
+  it("offers training setup for null availability and preserves it when saving other preferences", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: null, workoutsPerWeek: null });
+    expect(
+      (await screen.findByTestId("training-setup-link")).getAttribute("href"),
+    ).toBe("/onboarding");
+    expect(screen.queryByTestId("preferences-workouts-per-week")).toBeNull();
+    expect(screen.queryByTestId("preferences-pick-day-1")).toBeNull();
+    await user.click(screen.getByTestId("save-preferences"));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        availableDays: null,
+        workoutsPerWeek: null,
+      }),
+    );
+  });
+
+  it("seeds and saves the weekly count separately from availability", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 2 });
+    expect(
+      (await screen.findByTestId("preferences-workouts-per-week")).textContent,
+    ).toContain("2 workouts per week");
+    expect(
+      screen.getByTestId("preferences-pick-day-3").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByText(
+        "Schedule changes apply to future drafts only. Your active cycles stay unchanged.",
+      ),
+    ).toBeDefined();
+    await user.click(screen.getByTestId("preferences-pick-day-6"));
+    await user.click(screen.getByTestId("save-preferences"));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        availableDays: [1, 3, 5, 6],
+        workoutsPerWeek: 2,
+      }),
+    );
+  });
+
+  it("refuses a count above availability without clamping and supports returning to every available day", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+    await user.click(await screen.findByTestId("preferences-pick-day-5"));
+    expect(screen.getByTestId("preferences-workouts-per-week").textContent).toContain(
+      "3 workouts per week",
+    );
+    expect(screen.getByTestId("preferences-frequency-error").textContent).toContain(
+      "cannot exceed",
+    );
+    await user.click(screen.getByTestId("save-preferences"));
+    expect(sent).toHaveLength(0);
+    await user.click(screen.getByTestId("preferences-workouts-per-week"));
+    await user.click(screen.getByTestId("pick-preferences-workouts-per-week-every"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("preferences-frequency-error")).toBeNull(),
+    );
+    await user.click(screen.getByTestId("save-preferences"));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        availableDays: [1, 3],
+        workoutsPerWeek: null,
+      }),
+    );
+  });
+
+  it("rejects fewer than two available days", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: [1, 3], workoutsPerWeek: null });
+    await user.click(await screen.findByTestId("preferences-pick-day-3"));
+    await user.click(screen.getByTestId("save-preferences"));
+    expect(await screen.findByTestId("preferences-day-error")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
   it("seeds every field from the read, equipment included", async () => {
     renderScreen();
 

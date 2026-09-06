@@ -73,6 +73,7 @@ function toFormValues(cycle: EditableCycle): CyclePlanInput {
         exerciseId: exercise.exerciseId,
         groupId: exercise.groupId,
         sets: exercise.sets,
+        plannedSets: exercise.plannedSets,
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg,
@@ -181,6 +182,17 @@ export function CycleEditor({
         ? (emptyCyclePlan(todayLocalDate()) as CyclePlanInput)
         : toFormValues(cycle),
   });
+
+  const [lateralities, setLateralities] = useState(
+    () =>
+      new Map(
+        (cycle?.days ?? []).flatMap((day) =>
+          day.exercises.map(
+            (exercise) => [exercise.exerciseId, exercise.laterality ?? null] as const,
+          ),
+        ),
+      ),
+  );
 
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
@@ -334,9 +346,13 @@ export function CycleEditor({
                 dayIndex={dayIndex}
                 startsOn={startsOn ?? ""}
                 exerciseNames={exerciseNames}
-                onNameExercise={(exerciseId, name) =>
-                  setExerciseNames((current) => new Map(current).set(exerciseId, name))
-                }
+                lateralities={lateralities}
+                onNameExercise={(exerciseId, name, laterality) => {
+                  setExerciseNames((current) => new Map(current).set(exerciseId, name));
+                  setLateralities((current) =>
+                    new Map(current).set(exerciseId, laterality ?? null),
+                  );
+                }}
               />
             ))}
           </fieldset>

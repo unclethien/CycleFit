@@ -134,7 +134,7 @@ describe("FakeGateway.generateWorkoutPlan", () => {
 
     expect(result.outcome).toBe("ok");
     expect(dataOf(result).days).toHaveLength(14);
-    expect(dataOf(result).schemaVersion).toBe(1);
+    expect(dataOf(result).schemaVersion).toBe(2);
     expect(result.runId).toMatch(/^fake-plan-/);
     // No model was resolved because no model was called.
     expect(result.resolvedModel).toBeNull();
@@ -285,7 +285,7 @@ describe("FakeGateway run recording", () => {
         userId: input.userId,
         task: "plan_generation",
         requestedModel: "planner",
-        schemaVersion: 1,
+        schemaVersion: 2,
       },
     ]);
     expect(result.runId).toBe("run-1");

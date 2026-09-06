@@ -54,6 +54,44 @@ function plan(
 }
 
 describe("materializeSession", () => {
+  it("materializes prescribed warm-up roles on both sides without recording targets", () => {
+    const exercise = plannedExercise({
+      sets: 2,
+      plannedSets: {
+        version: 1,
+        items: [
+          {
+            setNumber: 1,
+            role: "warmup",
+            reps: 12,
+            durationSeconds: null,
+            tempo: null,
+          },
+          {
+            setNumber: 2,
+            role: "working",
+            reps: 8,
+            durationSeconds: null,
+            tempo: "3010",
+          },
+        ],
+      },
+    });
+    const { payload } = materializeSession(plan([exercise]), {
+      now: NOW,
+      timezone: "UTC",
+      exerciseNames: [{ id: exercise.exerciseId, laterality: "unilateral" }],
+    });
+    const rows = payload.exerciseLogs[0]?.setLogs;
+    expect(rows).toHaveLength(4);
+    expect(rows?.map((row) => row.isWarmup ?? false)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    expect(rows?.every((row) => !("reps" in row) && !("completed" in row))).toBe(true);
+  });
   it("produces a payload the wire schema accepts", () => {
     const { sessionId, payload } = materializeSession(plan([plannedExercise()]), {
       now: NOW,

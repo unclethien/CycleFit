@@ -105,6 +105,33 @@ function withPrevious(sets: PreviousSet[]): PlannedExercise {
   });
 }
 
+it("preserves each planned target above history without overriding recorded values", () => {
+  const planned = withPrevious([previousSet({ reps: 99 })]);
+  planned.plannedSets = {
+    version: 1,
+    items: [
+      { setNumber: 1, role: "warmup", reps: 12, durationSeconds: null, tempo: null },
+      { setNumber: 2, role: "working", reps: 8, durationSeconds: null, tempo: "3010" },
+    ],
+  };
+  planned.prescription = {
+    policy: "linear",
+    kind: "up",
+    unit: "kg",
+    weight: 100,
+    reps: 20,
+    sets: 2,
+    seconds: null,
+    why: null,
+  };
+  const input = { planned, unit: "kg" as const, effortScale: "rir" as const };
+  expect(setEntryFor({ ...input, set: setLog({ setNumber: 2 }) }).reps).toBe(8);
+  expect(setEntryFor({ ...input, set: setLog({ setNumber: 2, reps: 0 }) }).reps).toBe(
+    0,
+  );
+  expect(setEntryFor({ ...input, set: setLog({ setNumber: 1 }) }).load).toBeNull();
+});
+
 const prescribed = {
   policy: "linear" as const,
   kind: "up" as const,
@@ -117,6 +144,26 @@ const prescribed = {
 };
 
 describe("setEntryFor", () => {
+  it("never prefills a warm-up from working-set history", () => {
+    const input = {
+      set: setLog({ isWarmup: true }),
+      unit: "kg" as const,
+      effortScale: "rir" as const,
+    };
+    expect(
+      setEntryFor({ ...input, planned: withPrevious([previousSet({ loadKg: "80" })]) })
+        .load,
+    ).toBeNull();
+    expect(
+      setEntryFor({
+        ...input,
+        planned: withPrevious([
+          previousSet({ loadKg: "80" }),
+          previousSet({ loadKg: "20", isWarmup: true }),
+        ]),
+      }).load,
+    ).toBe(20);
+  });
   it("prefers what is recorded on the set itself", () => {
     const entry = setEntryFor({
       set: setLog({ loadKg: "61.23", reps: 5, rir: 2 }),

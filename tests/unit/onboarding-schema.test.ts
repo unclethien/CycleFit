@@ -13,6 +13,7 @@ import {
   trainingExperience,
   unitSystem,
 } from "@/server/db/schema/profile";
+import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
 /**
  * The onboarding contract, checked without a database.
@@ -48,6 +49,7 @@ describe("onboarding shape", () => {
 
     expect(parsed.noveltyPreference).toBe("balanced");
     expect(parsed.restrictions).toEqual([]);
+    expect(parsed.workoutsPerWeek).toBeUndefined();
   });
 
   it("rejects a value outside an enum", () => {
@@ -89,4 +91,73 @@ describe("onboarding shape", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+describe("onboarding training schedule", () => {
+  it("normalizes availability before comparing the requested count", () => {
+    const parsed = onboardingSchema.parse({
+      ...VALID,
+      availableDays: [5, 1, 3, 1, 5],
+      workoutsPerWeek: 2,
+    });
+    expect(parsed.availableDays).toEqual([1, 3, 5]);
+    expect(parsed.workoutsPerWeek).toBe(2);
+    const invalid = onboardingSchema.safeParse({
+      ...VALID,
+      availableDays: [1, 3, 1, 3],
+      workoutsPerWeek: 3,
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ path: ["workoutsPerWeek"] }),
+        ]),
+      );
+    }
+  });
+
+  it.each([[], [1], [1, 1], [1, 2.5], [1, 7], [-1, 3]])(
+    "rejects invalid or fewer than two distinct weekdays: %j",
+    (...availableDays) => {
+      expect(onboardingSchema.safeParse({ ...VALID, availableDays }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([2, 3, 4, 5, 6, 7])(
+    "accepts %i workouts within availability",
+    (workoutsPerWeek) => {
+      expect(
+        onboardingSchema.parse({
+          ...VALID,
+          availableDays: [0, 1, 2, 3, 4, 5, 6],
+          workoutsPerWeek,
+        }).workoutsPerWeek,
+      ).toBe(workoutsPerWeek);
+    },
+  );
+
+  it.each([0, 1, 8, -2, 2.5, "3", NaN, Infinity])(
+    "rejects an invalid workout count %j",
+    (workoutsPerWeek) => {
+      expect(onboardingSchema.safeParse({ ...VALID, workoutsPerWeek }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([null, undefined])(
+    "retains legacy resolution for count %j",
+    (workoutsPerWeek) => {
+      const parsed = onboardingSchema.parse({
+        ...VALID,
+        availableDays: [5, 1, 5, 3],
+        workoutsPerWeek,
+      });
+      expect(parsed.workoutsPerWeek).toBe(workoutsPerWeek);
+      expect(requestedWorkouts(parsed)).toBe(3);
+    },
+  );
 });

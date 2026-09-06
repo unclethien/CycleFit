@@ -9,6 +9,7 @@ import type {
 } from "@/domain/planning/contract";
 import {
   validateFirstCycle,
+  revalidateStoredCycle,
   weekdayForOffset,
   type FirstCycleContext,
   type GateId,
@@ -155,6 +156,165 @@ describe("weekdayForOffset", () => {
 });
 
 describe("validateFirstCycle", () => {
+  it("converts generated groups and per-set targets without loads", () => {
+    const days = defaultDays();
+    for (const offset of [0, 7]) {
+      const groupId = `group-${offset}`;
+      days[offset] = {
+        ...days[offset]!,
+        groups: [
+          {
+            id: groupId,
+            kind: "superset",
+            label: "A",
+            rounds: 2,
+            restSecondsAfter: 60,
+          },
+        ],
+        exercises: [0, 1].map(() =>
+          repExercise({
+            groupId,
+            sets: 2,
+            progressionStrategy: "manual",
+            plannedSets: {
+              version: 1,
+              items: [12, 8].map((reps, index) => ({
+                setNumber: index + 1,
+                role: "working",
+                reps,
+                durationSeconds: null,
+                tempo: "3010",
+              })),
+            },
+          }),
+        ),
+      };
+    }
+    const result = validateFirstCycle(draft(days), context());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const first = result.plan.days[0]!;
+    expect(first.groups).toHaveLength(1);
+    expect(first.groups[0]?.id).not.toBe("group-0");
+    expect(
+      first.exercises.every(
+        (exercise) =>
+          exercise.groupId === first.groups[0]?.id && exercise.targetLoadKg === null,
+      ),
+    ).toBe(true);
+    expect(first.exercises[0]?.plannedSets?.items.map((set) => set.reps)).toEqual([
+      12, 8,
+    ]);
+    expect(revalidateStoredCycle(result.plan, context())).toEqual([]);
+    first.groups[0]!.rounds = 3;
+    expect(
+      revalidateStoredCycle(result.plan, context()).some((error) => error.gate === 8),
+    ).toBe(true);
+  });
+
+  it("rejects wrong-day group references and incompatible individual targets", () => {
+    const days = defaultDays();
+    days[0]!.exercises = [repExercise({ groupId: "elsewhere" })];
+    expect(gatesOf(validateFirstCycle(draft(days), context()))).toContain(8);
+    days[0]!.exercises = [
+      holdExercise({
+        sets: 1,
+        progressionStrategy: "manual",
+        plannedSets: {
+          version: 1,
+          items: [
+            {
+              setNumber: 1,
+              role: "working",
+              reps: 8,
+              durationSeconds: null,
+              tempo: null,
+            },
+          ],
+        },
+      }),
+    ];
+    expect(gatesOf(validateFirstCycle(draft(days), context()))).toContain(7);
+  });
+  it("does not let empty non-rest days satisfy an explicit workout count", () => {
+    const days = defaultDays();
+    for (const offset of [2, 9]) days[offset] = { ...days[offset]!, isRest: false };
+    const result = validateFirstCycle(
+      draft(days),
+      context({ profile: { ...PROFILE, availableDays: [1, 3], workoutsPerWeek: 2 } }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.filter((error) => error.gate === 2)).toHaveLength(2);
+      expect(
+        result.errors.every((error) => error.message.includes("at least one exercise")),
+      ).toBe(true);
+    }
+  });
+
+  it("rejects unequal week counts even when the fortnight total matches", () => {
+    const input = context({
+      profile: { ...PROFILE, availableDays: [1, 2, 3], workoutsPerWeek: 2 },
+    });
+    const days = defaultDays();
+    for (const offset of [1, 2])
+      days[offset] = {
+        ...days[offset]!,
+        isRest: false,
+        name: "Training",
+        exercises: [repExercise()],
+      };
+    const result = validateFirstCycle(draft(days), input);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(
+        result.errors.filter((error) => error.gate === 2).map((error) => error.message),
+      ).toEqual([
+        expect.stringContaining("Week 1 has 3 workouts"),
+        expect.stringContaining("Week 2 has 1 workouts"),
+      ]);
+    }
+  });
+
+  it("rechecks current frequency when approving a saved legacy draft", () => {
+    const accepted = validateFirstCycle(draft(), context());
+    expect(accepted.ok).toBe(true);
+    if (!accepted.ok) return;
+    for (const workoutsPerWeek of [null, undefined]) {
+      expect(
+        revalidateStoredCycle(
+          accepted.plan,
+          context({
+            profile: { ...PROFILE, availableDays: [1, 3, 5], workoutsPerWeek },
+          }),
+        ),
+      ).toEqual([]);
+    }
+    const changed = revalidateStoredCycle(
+      accepted.plan,
+      context({
+        profile: { ...PROFILE, availableDays: [1, 3, 5], workoutsPerWeek: 2 },
+      }),
+    );
+    expect(changed).toHaveLength(2);
+    expect(changed.every((error) => error.gate === 2)).toBe(true);
+  });
+
+  it("rejects an impossible explicit frequency even if the days match its count", () => {
+    const result = validateFirstCycle(
+      draft(),
+      context({ profile: { ...PROFILE, workoutsPerWeek: 2 } }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok)
+      expect(result.errors).toContainEqual(
+        expect.objectContaining({
+          gate: 2,
+          message: "Workouts per week cannot exceed your available days.",
+        }),
+      );
+  });
+
   it("accepts a clean draft and returns a storable cycle", () => {
     const result = validateFirstCycle(draft(), context());
 

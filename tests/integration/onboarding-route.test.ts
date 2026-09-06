@@ -104,6 +104,7 @@ describe("GET /api/onboarding", () => {
     const body = await (await GET()).json();
 
     expect(body.state.onboardedAt).toBeNull();
+    expect(body.state.workoutsPerWeek).toBeNull();
     expect(body.state.equipmentSlugs).toEqual([]);
     expect(body.state.restrictions).toEqual([]);
   });
@@ -147,6 +148,7 @@ describe("PUT /api/onboarding", () => {
     expect(profile?.effortScale).toBe("rir");
     expect(profile?.trainingExperience).toBe("intermediate");
     expect(profile?.availableDays).toEqual([1, 3, 5]);
+    expect(profile?.workoutsPerWeek).toBeNull();
     expect(profile?.maxWorkoutMinutes).toBe(60);
 
     const equipmentRows = await db
@@ -210,6 +212,68 @@ describe("PUT /api/onboarding", () => {
       .where(eq(userProfiles.userId, signedInUser.id));
 
     expect(profile?.availableDays).toEqual([1, 3, 5]);
+  });
+
+  it("stores and returns the explicit weekly count independently of availability", async () => {
+    const response = await PUT(
+      put(validInput({ availableDays: [5, 1, 3, 1], workoutsPerWeek: 2 })),
+    );
+    expect(response.status).toBe(200);
+    const body = await (await GET()).json();
+    expect(body.state.availableDays).toEqual([1, 3, 5]);
+    expect(body.state.workoutsPerWeek).toBe(2);
+  });
+
+  it("preserves the stored count when an older onboarding client omits it", async () => {
+    expect((await PUT(put(validInput({ workoutsPerWeek: 2 })))).status).toBe(200);
+    expect((await PUT(put(validInput({ availableDays: [0, 2, 4, 6] })))).status).toBe(
+      200,
+    );
+    const body = await (await GET()).json();
+    expect(body.state.availableDays).toEqual([0, 2, 4, 6]);
+    expect(body.state.workoutsPerWeek).toBe(2);
+  });
+
+  it("atomically rejects legacy availability changes that invalidate the stored count", async () => {
+    expect((await PUT(put(validInput({ workoutsPerWeek: 3 })))).status).toBe(200);
+    const before = (await (await GET()).json()).state;
+    const restrictions = await storedRestrictions(signedInUser.id);
+    const response = await PUT(
+      put(
+        validInput({
+          availableDays: [1, 5],
+          primaryGoal: "Changed goal",
+          equipmentSlugs: [],
+          restrictions: [],
+        }),
+      ),
+    );
+    expect(response.status).toBe(400);
+    expect((await (await GET()).json()).state).toEqual(before);
+    expect(await storedRestrictions(signedInUser.id)).toEqual(restrictions);
+  });
+
+  it("clears an explicit count to the legacy schedule when null is submitted", async () => {
+    expect((await PUT(put(validInput({ workoutsPerWeek: 3 })))).status).toBe(200);
+    expect(
+      (await PUT(put(validInput({ availableDays: [1, 5], workoutsPerWeek: null }))))
+        .status,
+    ).toBe(200);
+    const body = await (await GET()).json();
+    expect(body.state.availableDays).toEqual([1, 5]);
+    expect(body.state.workoutsPerWeek).toBeNull();
+  });
+
+  it("rejects a count exceeding distinct availability without onboarding the user", async () => {
+    expect(
+      (await PUT(put(validInput({ availableDays: [1, 3, 1, 3], workoutsPerWeek: 3 }))))
+        .status,
+    ).toBe(400);
+    const body = await (await GET()).json();
+    expect(body.state.onboardedAt).toBeNull();
+    expect(body.state.workoutsPerWeek).toBeNull();
+    expect(body.state.equipmentSlugs).toEqual([]);
+    expect(await storedRestrictions(signedInUser.id)).toEqual([]);
   });
 
   it("rejects a payload the form would have refused, without writing", async () => {

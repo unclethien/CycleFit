@@ -19,6 +19,7 @@ import {
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { deleteDraftCycle } from "@/server/repositories/cycle-editor";
 import { supersede } from "@/server/repositories/plan-drafts";
+import { findPreferences, savePreferences } from "@/server/repositories/profile";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
@@ -193,7 +194,13 @@ describe("generateFirstCycle", () => {
     expect(new Set(days.map((day) => day.dayOffset)).size).toBe(14);
 
     const training = days.filter((day) => !day.isRest);
-    expect(training.length).toBeGreaterThan(0);
+    for (const weekStart of [0, 7]) {
+      expect(
+        training.filter(
+          (day) => day.dayOffset >= weekStart && day.dayOffset < weekStart + 7,
+        ),
+      ).toHaveLength(AVAILABLE_DAYS.length);
+    }
     for (const day of training) {
       const weekday = weekdayForOffset(row?.startsOn as string, day.dayOffset);
       expect(AVAILABLE_DAYS).toContain(weekday);
@@ -324,6 +331,66 @@ describe("the fallback ladder", () => {
 });
 
 describe("approving a generated cycle", () => {
+  it("rechecks an explicit weekly count changed after drafting", async () => {
+    const cycleId = await generate();
+    const preferences = await findPreferences(userId);
+    if (!preferences) throw new Error("expected preferences");
+    await savePreferences(userId, { ...preferences, workoutsPerWeek: 2 });
+
+    expect(await activateCycle(userId, cycleId)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect((await draftsOf())[0]?.status).toBe("draft");
+
+    const replacementId = await generate({ regenerate: true });
+    const days = await db
+      .select()
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, replacementId));
+    for (const weekStart of [0, 7]) {
+      expect(
+        days.filter(
+          (day) =>
+            !day.isRest && day.dayOffset >= weekStart && day.dayOffset < weekStart + 7,
+        ),
+      ).toHaveLength(2);
+    }
+    expect(await activateCycle(userId, replacementId)).toMatchObject({ ok: true });
+  });
+
+  it("does not rewrite an active cycle when the saved frequency changes", async () => {
+    const cycleId = await generate();
+    expect(await activateCycle(userId, cycleId)).toMatchObject({ ok: true });
+    const before = await db
+      .select()
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(workoutDays.dayOffset);
+    const [cycleBefore] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    const preferences = await findPreferences(userId);
+    if (!preferences) throw new Error("expected preferences");
+    await savePreferences(userId, { ...preferences, workoutsPerWeek: 2 });
+
+    expect(
+      await db
+        .select()
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, cycleId))
+        .orderBy(workoutDays.dayOffset),
+    ).toEqual(before);
+    expect(
+      await db.select().from(trainingCycles).where(eq(trainingCycles.id, cycleId)),
+    ).toEqual([cycleBefore]);
+    expect(await generateFirstCycle(userId, { regenerate: true })).toEqual({
+      ok: false,
+      reason: "already_active",
+    });
+  });
+
   it("marks the draft and the run when the plan goes live", async () => {
     setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
     const cycleId = await generate();
@@ -446,14 +513,10 @@ describe("the run and draft records", () => {
     await db.update(exercises).set({ active: false });
 
     const outcome = await generateFirstCycle(userId);
-    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
-
-    const days = await db
-      .select({ isRest: workoutDays.isRest })
-      .from(workoutDays)
-      .where(eq(workoutDays.cycleId, outcome.cycleId));
-
-    expect(days).toHaveLength(14);
-    expect(days.every((day) => day.isRest)).toBe(true);
+    expect(outcome).toMatchObject({ ok: false, reason: "unsupported_schedule" });
+    expect(await draftsOf()).toEqual([]);
+    expect(
+      await db.select().from(trainingCycles).where(eq(trainingCycles.userId, userId)),
+    ).toEqual([]);
   });
 });

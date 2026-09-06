@@ -22,6 +22,7 @@ const COLUMNS: PlannerProfileColumns = {
   goal: "Build strength",
   experience: "beginner",
   availableDays: [1, 3, 5],
+  workoutsPerWeek: 2,
   maxWorkoutMinutes: 60,
   effortScale: "rir",
   noveltyPreference: "balanced",
@@ -43,6 +44,33 @@ const ROW_WITH_PRIVATE_FIELDS = {
 } as PlannerProfileColumns;
 
 describe("toPlannerProfile", () => {
+  it("adds the nullable workout count to the named privacy allowlist", () => {
+    expect([...PLANNER_PROFILE_FIELDS].sort()).toEqual(
+      [
+        "goal",
+        "experience",
+        "availableDays",
+        "workoutsPerWeek",
+        "maxWorkoutMinutes",
+        "effortScale",
+        "noveltyPreference",
+        "unitSystem",
+        "restrictions",
+      ].sort(),
+    );
+  });
+
+  it.each([null, undefined])(
+    "assembles legacy count %j as an explicit null",
+    (workoutsPerWeek) => {
+      expect(toPlannerProfile({ ...COLUMNS, workoutsPerWeek }, RESTRICTIONS)).toEqual({
+        ...COLUMNS,
+        workoutsPerWeek: null,
+        restrictions: RESTRICTIONS,
+      });
+    },
+  );
+
   it("returns exactly the allowlisted fields", () => {
     const profile = toPlannerProfile(ROW_WITH_PRIVATE_FIELDS, RESTRICTIONS);
 

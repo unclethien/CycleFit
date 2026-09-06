@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { plannedSetsWireSchema } from "@/domain/workouts/planned-set-prescription";
 
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
   CYCLE_DAY_COUNT,
   MAX_DAY_NAME_LENGTH,
   MAX_EXERCISES_PER_DAY,
+  MAX_GROUPS_PER_DAY,
   MAX_NOTE_LENGTH,
   PLANNED_EXERCISE_SOURCES,
   PLANNED_TARGET_BOUNDS,
@@ -44,6 +46,8 @@ const bounded = (schema: z.ZodNumber, range: { min: number; max: number }) =>
   schema.min(range.min).max(range.max);
 
 export const planDraftExerciseSchema = z.strictObject({
+  groupId: z.string().min(1).max(40).nullable().default(null),
+  plannedSets: plannedSetsWireSchema.nullable().default(null),
   exerciseId: z.uuid(),
   /** Null for the first cycle: no history means no engine-approved actions. */
   allowedActionId: z.uuid().nullable(),
@@ -64,6 +68,18 @@ export const planDraftExerciseSchema = z.strictObject({
 });
 
 export const planDraftDaySchema = z.strictObject({
+  groups: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(40),
+        kind: z.enum(["superset", "circuit"]),
+        label: z.string().max(8).nullable(),
+        rounds: z.int().min(1).max(20),
+        restSecondsAfter: z.int().min(0).max(3600),
+      }),
+    )
+    .max(MAX_GROUPS_PER_DAY)
+    .default([]),
   dayOffset: z
     .int()
     .min(0)
@@ -74,7 +90,7 @@ export const planDraftDaySchema = z.strictObject({
 });
 
 export const planDraftSchema = z.strictObject({
-  schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION),
+  schemaVersion: z.union([z.literal(1), z.literal(PLAN_DRAFT_SCHEMA_VERSION)]),
   cycleTitle: z.string().trim().min(1).max(MAX_CYCLE_TITLE_LENGTH),
   summary: z.string().trim().min(1).max(MAX_SUMMARY_LENGTH),
   warnings: z
@@ -118,9 +134,12 @@ function enforceStrict(node: unknown): void {
  * format. Built once at module load — it is a pure function of the Zod schema.
  */
 export const planDraftJsonSchema: JsonSchemaNode = (() => {
-  const schema = z.toJSONSchema(planDraftSchema, {
-    target: "draft-7",
-  }) as JsonSchemaNode;
+  const schema = z.toJSONSchema(
+    planDraftSchema.extend({ schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION) }),
+    {
+      target: "draft-7",
+    },
+  ) as JsonSchemaNode;
   enforceStrict(schema);
   return schema;
 })();

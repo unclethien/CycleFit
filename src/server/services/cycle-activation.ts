@@ -98,6 +98,7 @@ export async function activateCycle(
                   position: plannedExercises.position,
                   groupPosition: plannedExercises.groupPosition,
                   sets: plannedExercises.sets,
+                  plannedSets: plannedExercises.plannedSets,
                   repMin: plannedExercises.repMin,
                   repMax: plannedExercises.repMax,
                   targetLoadKg: plannedExercises.targetLoadKg,
@@ -182,6 +183,7 @@ export async function activateCycle(
               exerciseId: row.exerciseId,
               groupId: row.groupId,
               sets: row.sets,
+              plannedSets: row.plannedSets,
               repMin: row.repMin,
               repMax: row.repMax,
               targetLoadKg: numeric(row.targetLoadKg),
@@ -208,6 +210,7 @@ export async function activateCycle(
           !exercise?.active ||
           validatePlannedTargets(exercise, {
             repMin: row.repMin,
+            plannedSets: row.plannedSets,
             repMax: row.repMax,
             targetLoadKg: row.targetLoadKg,
             targetAssistedLoadKg: row.targetAssistedLoadKg,

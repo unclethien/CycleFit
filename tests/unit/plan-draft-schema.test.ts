@@ -52,6 +52,37 @@ function draft(overrides: Record<string, unknown> = {}) {
 }
 
 describe("planDraftSchema", () => {
+  it("reads legacy drafts without groups or individual targets", () => {
+    const parsed = planDraftSchema.parse(draft({ schemaVersion: 1 }));
+    expect(parsed.days[0]?.groups).toEqual([]);
+    expect(parsed.days[0]?.exercises[0]?.plannedSets).toBeNull();
+    expect(parsed.days[0]?.exercises[0]?.groupId).toBeNull();
+  });
+
+  it("rejects invented loads nested inside individual set targets", () => {
+    const input = draft();
+    input.days[0] = {
+      ...input.days[0],
+      exercises: [
+        exercise({
+          plannedSets: {
+            version: 1,
+            items: [
+              {
+                setNumber: 1,
+                role: "working",
+                reps: 8,
+                durationSeconds: null,
+                tempo: null,
+                loadKg: 60,
+              },
+            ],
+          },
+        }),
+      ],
+    } as never;
+    expect(planDraftSchema.safeParse(input).success).toBe(false);
+  });
   it("accepts a well-formed fourteen-day draft", () => {
     const parsed = planDraftSchema.safeParse(draft());
 
@@ -93,7 +124,7 @@ describe("planDraftSchema", () => {
   });
 
   it("refuses a schema version it does not speak", () => {
-    expect(planDraftSchema.safeParse(draft({ schemaVersion: 2 })).success).toBe(false);
+    expect(planDraftSchema.safeParse(draft({ schemaVersion: 99 })).success).toBe(false);
   });
 
   it("accepts a null effort target but not both scales at once bounds", () => {

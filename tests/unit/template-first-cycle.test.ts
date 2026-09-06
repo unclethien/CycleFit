@@ -12,6 +12,7 @@ import {
   type TemplateBucket,
 } from "@/domain/planning/pattern-slugs";
 import { templateFirstCycle, weekShape } from "@/domain/planning/template-first-cycle";
+import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
   validateFirstCycle,
   weekdayForOffset,
@@ -107,6 +108,52 @@ describe("weekShape", () => {
 });
 
 describe("templateFirstCycle", () => {
+  for (const availableCount of [2, 3, 4, 5, 6, 7]) {
+    for (
+      let workoutsPerWeek = 2;
+      workoutsPerWeek <= availableCount;
+      workoutsPerWeek += 1
+    ) {
+      it(`plans exactly ${String(workoutsPerWeek)} workouts from ${String(availableCount)} available weekdays in each week`, () => {
+        const input = profile({
+          availableDays: WEEKDAYS.slice(0, availableCount),
+          workoutsPerWeek,
+        });
+        const draft = templateFirstCycle(input, POOL, STARTS_ON);
+        expect(trainingDays(draft).filter((day) => day.dayOffset < 7)).toHaveLength(
+          workoutsPerWeek,
+        );
+        expect(trainingDays(draft).filter((day) => day.dayOffset >= 7)).toHaveLength(
+          workoutsPerWeek,
+        );
+        expect(draft.cycleTitle).toBe(
+          `First cycle: ${weekShape(workoutsPerWeek).label}`,
+        );
+        expect(validateFirstCycle(draft, contextFor(input)).ok).toBe(true);
+      });
+    }
+  }
+
+  it("reports unsupported requested sessions rather than silently making them rest", () => {
+    const input = profile({ workoutsPerWeek: 3 });
+    expect(() => templateFirstCycle(input, [], STARTS_ON)).toThrow(
+      UnsupportedScheduleError,
+    );
+    expect(() =>
+      templateFirstCycle({ ...input, maxWorkoutMinutes: 5 }, POOL, STARTS_ON),
+    ).toThrow("Settings");
+    const pushOnly = POOL.filter(
+      (candidate) => bucketFor(candidate.patternSlug) === "push",
+    );
+    expect(() =>
+      templateFirstCycle(
+        { ...input, availableDays: WEEKDAYS, workoutsPerWeek: 5 },
+        pushOnly,
+        STARTS_ON,
+      ),
+    ).toThrow(UnsupportedScheduleError);
+  });
+
   for (const dayCount of [2, 3, 4, 5, 6, 7]) {
     it(`builds a cycle the gates accept for ${String(dayCount)} available days`, () => {
       const input = profile({ availableDays: WEEKDAYS.slice(0, dayCount) });
