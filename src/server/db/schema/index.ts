@@ -12,3 +12,4 @@ export * from "./imports.ts";
 export * from "./ai.ts";
 export * from "./workouts.ts";
 export * from "./operations.ts";
+export * from "./training-knowledge.ts";
