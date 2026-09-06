@@ -48,7 +48,7 @@ valid unexpired invite token (admin-generated link).
 **user_profiles** — user_id PK/FK, timezone text default 'America/Chicago',
 unit_system enum(`imperial`,`metric`), primary_goal text, training_experience
 enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
-available_days int[], max_workout_minutes int, recovery_preference text,
+available_days int[], workouts_per_week int nullable, max_workout_minutes int, recovery_preference text,
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
 effort_scale enum(`rir`,`rpe`), wake_lock_enabled bool default true,
 rest_timer_default_seconds int default 120, theme text default 'dark' (check
@@ -58,6 +58,17 @@ nullable, updated_at. (`onboarded_at` is stamped when onboarding is submitted �
 an explicit marker rather than a derivation from whether the answers happen to be
 populated, so clearing a goal in settings later does not read as "never
 onboarded".)
+
+Availability is a set of possible weekdays; desired frequency is a separate
+choice. The existing product range remains 2–7 workouts, bounded by distinct
+available days; it is not a physiological recommendation. Null preserves the
+legacy “every available day” preference. Omitted fields from older clients must
+preserve saved preferences; explicit null clears the desired count. These are
+future-draft preferences, never authority to rewrite active cycles or history.
+The executable owners are the [shared schedule contract](../src/lib/onboarding/training-schedule.ts),
+[profile schema](../src/server/db/schema/profile.ts) and
+[profile repository](../src/server/repositories/profile.ts); compatibility
+coverage lives in the [preferences route tests](../tests/integration/preferences-route.test.ts).
 
 **user_equipment** — user_id FK, equipment_id FK, PK(user_id, equipment_id).
 
@@ -189,6 +200,46 @@ progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
 source_type enum(`established`,`progression`,`inspiration`), note text.
 Nullable targets by modality; domain validation enforces modality-appropriate
 fields (DB stays wide-nullable).
+
+`planned_sets` is nullable JSONB for optional individual set instructions. Its
+versioned shape and bounds are owned by
+[`planned-set-prescription.ts`](../src/domain/workouts/planned-set-prescription.ts):
+ordered set numbers, warm-up/working roles, reps **or** seconds, and optional
+four-phase tempo. No per-set loads. Count must match `sets`; the 20-logical-set
+limit fits unilateral pairs within the existing 40-row operation cap. Scalar
+targets remain fallback, not an implicit exact sequence.
+
+Whole-tree draft updates preserve an omitted `plannedSets` field for the same
+planned row and canonical exercise, under the cycle lock. Explicit null clears;
+an incompatible merged count/strategy returns 409 before deleting anything.
+Active cycles are not editable. Migration
+[`0013`](../drizzle/0013_planned-set-prescriptions.sql) adds only the nullable
+column, with no backfill or historical rewrite. Rollout must retain the
+omission-preserving server and tolerant snapshot reader before enabling new
+writers. Rollback disables new writers but keeps that compatibility floor and
+column; older whole-tree writers are not safe downgrade targets.
+
+Draft saves derive `estimated_minutes` from the current tree and canonical
+laterality, including after removing groups or clearing individual targets.
+Client-supplied estimates are not authoritative. Calculated values must fit the
+same bound as the editor schema; an oversized day returns 400 and rolls back
+the entire save. Existing stored cycles are not recalculated outside a draft save.
+
+## Domain: training evidence
+
+Training knowledge uses separate source, card, immutable version and citation
+records in [the schema owner](../src/server/db/schema/training-knowledge.ts).
+The [additive migration](../drizzle/0014_training-knowledge-storage.sql) owns the
+provenance/transition guards. This corpus is public research, not private workout
+data or a second exercise catalog. Corrections create new versions so references
+to an earlier explanation remain meaningful; retirement and source retraction
+exclude future use without deleting that provenance. Source metadata corrections
+likewise need a new source identity rather than changing what an old citation names.
+
+Review fields record an attestation, not credential verification. Publication is
+not exposed through the application. See the [AI boundary](./AI_ARCHITECTURE.md#training-knowledge-boundary).
+Back up before applying migrations using [the existing runbook](./BACKUP_RESTORE.md).
+Rollback retains these additive tables; the existing planner does not read them.
 
 ## Domain: workout sessions & logs (M2)
 

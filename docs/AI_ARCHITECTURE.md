@@ -22,6 +22,30 @@ If OmniRouter is down, the app degrades to `FakeGateway`-equivalent behavior
 per-call (timeout → structured error → deterministic fallback), never a hard
 crash (PRODUCT_SPEC §1 "app remains fully useful when AI is unavailable").
 
+## Training-knowledge boundary
+
+Training evidence belongs to CycleFit, separately from exercise embeddings and
+private workout history. The
+[knowledge contracts](../src/lib/knowledge/knowledge-card.ts),
+[candidate repository](../src/server/repositories/training-knowledge.ts) and
+[reviewed-only retrieval service](../src/server/services/planner-knowledge.ts)
+are maintenance infrastructure, not a new planner or chatbot. No route, approval
+command or generator currently consumes them; an empty corpus therefore cannot
+alter the existing OmniRouter/template paths.
+
+Explicit population, experience, goal and context facts are required because a
+text match is not evidence of applicability. Missing facts are not inferred.
+Retrieval keeps whole cards with limitations and source locators; bounded
+selection is not a clinical quality score. Capacity overflow and empty results
+are explicit, while database failures propagate distinctly. A future integration
+must decide its fallback instead of claiming that an outage means no evidence.
+
+Source reuse permission and review metadata are prerequisites, not proof that
+professional credentials or the source's claims were independently verified.
+There is intentionally no publication surface until the review workflow is
+implemented. Qualified review and cited-output validation remain required before
+runtime grounding. Existing research candidates must not be loaded as approvals.
+
 ## AiGateway interface
 
 ```ts
@@ -111,6 +135,14 @@ matching (exercise KB semantic search, inspiration candidate matching against
 
 ## Structured-output strategy
 
+Workout generation requests schema v2 with group references and optional
+versioned individual set targets; the runtime reader retains v1 compatibility.
+The strict wire schema is generated from
+[`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
+owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
+historical filename. Group/per-set business rules still run in domain validation
+and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
+
 All four operations request strict JSON matching a schema, then validate
 before any caller sees the result:
 
@@ -193,11 +225,12 @@ later using real data, not guesses.
 - Per-call timeout, role-specific default (video/media analysis allowed
   longer than fast/embedding): configurable via env, sane built-in defaults so
   omission doesn't hang a request indefinitely.
-- The planner's is a fixed 45 s (`REQUEST_TIMEOUT_MS` in
+- The planner's is a fixed 120 s (`REQUEST_TIMEOUT_MS` in
   `src/server/ai/gateway/structured-output.ts`), not an env var. It is a
-  patience budget rather than a network one — a first cycle is generated inside
-  the onboarding submit while the user watches — and the answer to a model that
-  routinely exceeds it is a faster model, which is already an env change.
+  per-request budget: the selected subscription planner takes about a minute
+  with the full candidate pool. Generation remains synchronous. A schema repair
+  gets its own deadline, so total generation may exceed two minutes; deployments
+  must allow enough request time through their reverse proxy too.
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.
@@ -210,8 +243,8 @@ later using real data, not guesses.
   OmniRouter and safe to retry); exhausting retries routes to the same
   deterministic fallback as a validation failure. 4xx is terminal — the request
   is what it objected to, and sending it again only spends the user's wait.
-- A timeout is terminal too, rather than retried: three attempts at a 45-second
-  deadline is over two minutes in front of a spinner when the deterministic
+- A timeout is terminal too, rather than retried: three attempts at a two-minute
+  deadline is six minutes in front of a spinner when the deterministic
   plan was available the whole time.
 - No retry loop ever blocks the primary product loop (today/logger) — AI calls
   are always off the critical path for logging a workout.
