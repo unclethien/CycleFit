@@ -1,6 +1,9 @@
 import "server-only";
 
 import { env } from "@/server/env";
+import { aiRunWriter } from "@/server/repositories/ai-runs";
+
+import { OmniRouterGateway, resolveOmniRouterConfig } from "./omnirouter-gateway";
 import type { AiGateway } from "./types";
 
 /**
@@ -12,8 +15,6 @@ import type { AiGateway } from "./types";
  * Null means this deployment has no model, which is a supported way to run the
  * app rather than a fault: every AI feature has a deterministic path behind it,
  * and PRODUCT_SPEC §1 requires the product to work with AI switched off.
- *
- * Phase 5 adds OmniRouterGateway here.
  */
 
 let cached: AiGateway | null = null;
@@ -23,12 +24,12 @@ export function getAiGateway(): AiGateway | null {
 
   if (!env.ENABLE_AI) return null;
 
-  // Phase 5 replaces this with OmniRouterGateway. Failing loudly beats
-  // silently serving fake plans to someone who switched AI on and believes
-  // they are getting real ones.
-  throw new Error(
-    "ENABLE_AI=true but OmniRouterGateway ships in Phase 5. Set ENABLE_AI=false.",
-  );
+  cached = new OmniRouterGateway({
+    config: resolveOmniRouterConfig(env),
+    runs: aiRunWriter,
+  });
+
+  return cached;
 }
 
 /** Test seam: drops the cached binding between cases. */

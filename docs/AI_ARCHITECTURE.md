@@ -151,6 +151,14 @@ Schema: DATA_MODEL `ai_runs`. Written by every `AiGateway` call, pass or fail:
 `repair_attempted`, `input_hash`/`output_hash` (dedupe + FakeGateway fixture
 keys, see below), `user_approved`, `cost_metadata`.
 
+`resolved_model`, `provider`, `latency_ms` and `cost_metadata` come from
+`x-omniroute-*` response headers rather than the body (live probe 2026-08-25;
+header names are constants in `structured-output.ts`). The body carries only
+`usage`, whose `total_tokens` is not the sum of the other two and is therefore
+persisted as received, never derived. A run that needed a repair paid for two
+requests, so the earlier attempt is recorded beside the final one under
+`cost_metadata.priorAttempts`.
+
 Not built in MVP but the schema anticipates future model-evaluation queries
 without a migration:
 
@@ -185,6 +193,11 @@ later using real data, not guesses.
 - Per-call timeout, role-specific default (video/media analysis allowed
   longer than fast/embedding): configurable via env, sane built-in defaults so
   omission doesn't hang a request indefinitely.
+- The planner's is a fixed 45 s (`REQUEST_TIMEOUT_MS` in
+  `src/server/ai/gateway/structured-output.ts`), not an env var. It is a
+  patience budget rather than a network one — a first cycle is generated inside
+  the onboarding submit while the user watches — and the answer to a model that
+  routinely exceeds it is a faster model, which is already an env change.
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.
@@ -192,10 +205,14 @@ later using real data, not guesses.
   invalid provider response fails immediately rather than trying another endpoint.
 - Exactly one repair attempt on schema validation failure (above) — not a
   network retry.
-- Network/5xx/timeout from OmniRouter: bounded retry (small fixed count,
-  short backoff) for idempotent calls only (all four AiGateway methods are
-  read-only against OmniRouter and safe to retry); exhausting retries routes
-  to the same deterministic fallback as a validation failure.
+- Network/5xx from OmniRouter: bounded retry (two, at 500 ms then 1500 ms) for
+  idempotent calls only (all four AiGateway methods are read-only against
+  OmniRouter and safe to retry); exhausting retries routes to the same
+  deterministic fallback as a validation failure. 4xx is terminal — the request
+  is what it objected to, and sending it again only spends the user's wait.
+- A timeout is terminal too, rather than retried: three attempts at a 45-second
+  deadline is over two minutes in front of a spinner when the deterministic
+  plan was available the whole time.
 - No retry loop ever blocks the primary product loop (today/logger) — AI calls
   are always off the critical path for logging a workout.
 

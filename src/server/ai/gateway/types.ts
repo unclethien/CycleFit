@@ -2,10 +2,13 @@
  * The AI boundary (AI_ARCHITECTURE.md "AiGateway interface").
  *
  * Two implementations exist, selected once at boot by ENABLE_AI:
- * OmniRouterGateway (Phase 5) and FakeGateway (here, from Phase 1). Callers
- * are application services and depend on this interface only, so swapping
- * implementations is a binding change rather than a conditional threaded
- * through every call site.
+ * OmniRouterGateway, which calls the user's own router, and FakeGateway, which
+ * calls nothing. Callers are application services and depend on this interface
+ * only, so swapping implementations is a binding change rather than a
+ * conditional threaded through every call site.
+ *
+ * Only `generateWorkoutPlan` is implemented for real; the other three roles
+ * throw until the slices that need them.
  *
  * AI never touches Drizzle and never computes progression — it selects among
  * deterministic allowed-actions and writes human explanations.
