@@ -41,12 +41,12 @@ export const OMNIROUTER_HEADERS = {
  * One request's deadline.
  *
  * A first cycle is generated inside the onboarding submit while the user
- * watches a spinner, so this is a patience budget rather than a network one. It
- * is a single constant because the answer to a model that routinely exceeds it
- * is to pick a faster model, and that decision should not have to be made in
- * three places.
+ * watches a spinner. The selected subscription planner takes about a minute
+ * for the full candidate pool, so allow two minutes before using the template.
+ * This applies to each request, including the optional schema repair; it is
+ * not a deadline for the whole generation flow.
  */
-export const REQUEST_TIMEOUT_MS = 45_000;
+export const REQUEST_TIMEOUT_MS = 120_000;
 
 /** Backoff before each retry. Two entries means three attempts at most. */
 export const TRANSPORT_RETRY_DELAYS_MS = [500, 1_500] as const;
@@ -270,7 +270,7 @@ type PostResult =
  * request. 4xx is terminal because it says everything about it, and sending a
  * malformed request three times only spends the user's patience. A timeout is
  * terminal for a reason the status codes do not cover: three attempts at a
- * 45-second deadline is over two minutes of someone watching a spinner when a
+ * two-minute deadline is six minutes of someone watching a spinner when a
  * deterministic plan was available the whole time.
  */
 async function post(
