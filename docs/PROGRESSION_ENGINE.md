@@ -97,9 +97,17 @@ engine or the snapshot knowing.
 
 **On the card** (`src/features/workouts/exercise-card.tsx`): the set row seeds
 from the prescription ahead of last time (`src/lib/workouts/set-entry.ts`:
-recorded → prescribed → previous → plan), a chip names the kind, and the why
+recorded → progression → individual planned target → previous → scalar plan), a chip names the kind, and the why
 opens a sheet with the target and the sentence. Progression that is off shows
 neither.
+
+Individual planned sets are separate from the engine's computed prescription.
+Uniform working targets feed their explicit reps/seconds into the existing
+engine. Warm-ups or varying reps/duration/tempo require manual progression;
+the service emits `off` with an explanation and the editor displays why. The
+logger also guards against applying an old repeated progression result to such
+a sequence. Historical warm-up loads never seed working sets or vice versa.
+No per-set load is generated, and recorded values always win.
 
 ## Estimated 1RM and effort
 
@@ -110,9 +118,9 @@ not here.
 
 ## Known limits
 
-- History carries no per-set target, so a policy whose goal moves session to
+- History carries no snapshot of the per-set target, so a policy whose goal moves session to
   session (rep climbs, timed holds) is judged against the plan's target each
-  time; a stored target per set or a persisted prescription would let the goal
+  time; a historically captured target or computed prescription would let the goal
   advance.
 - A policy/mode mismatch resolves to `off` silently; the plan editor does not
   yet prevent picking one.

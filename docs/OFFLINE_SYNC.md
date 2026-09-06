@@ -118,6 +118,15 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   alongside. Every planned exercise has one (`manual` reads as `kind: "off"`);
   it is nullable AND `.default(null)`, so `null` means only that the snapshot
   predates it, and the logger then reads as before.
+  Optional `plannedSets` carries versioned individual reps/seconds, warm-up roles
+  and tempo. The reader accepts absence and maps unknown/malformed versions to
+  null, preserving scalar fallback. No new snapshot key or operation kind is
+  needed. Session materialization copies roles (including both unilateral sides),
+  never measurements or completion. Set prefill uses recorded values first,
+  supported progression next, individual targets, matching-role previous
+  performance, then scalar fallback; tempo stays display-only. Existing queued
+  payloads and their replay semantics are unchanged. Keep these tolerant readers
+  and the omission-preserving server during rollback; do not clear queues.
 - `key = 'exerciseNames'` — `{id, name, modality, laterality, substitutionFor}[]`.
   `modality` picks which controls a set row shows and `laterality` decides
   whether a set is one row or a left/right pair, so both have to be on the device

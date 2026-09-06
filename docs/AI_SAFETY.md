@@ -51,8 +51,10 @@ guards against stale drafts if underlying data changed between generation and
 approval):
 
 1. Exactly 14 unique day offsets (0-13, `workout_days.day_offset` domain).
-2. Days scheduled only on the user's available days (`user_profiles
-.available_days`).
+2. Days scheduled only on the user's available weekdays. An explicit requested
+   frequency must match the number of non-rest workouts in each seven-day
+   block at generation and approval; profile edits are not permission to
+   activate a draft with a different count.
 3. Every referenced exercise ID exists and is `active` in `exercises`.
 4. Required equipment is in the user's `user_equipment`.
 5. No exercise conflicts with an active `movement_restrictions` row.
@@ -90,6 +92,33 @@ cycle on, when a `cycle_reviews` row exists.
 **Invalid plans cannot activate** — this is enforced by validation running
 before `plan_drafts` is marked eligible for approval, and again inside the
 approval transaction, not by UI-level trust that the draft "should" be valid.
+
+Frequency compatibility is deliberate: null/omitted legacy preferences never
+promised an exact count, so their schedule approval gate remains availability
+only. New generation requests and deterministic fallback resolve that preference
+to every available day. Selecting an explicit count makes it binding on pending
+generated drafts, while active cycles and history stay unchanged. See the
+[shared schedule gate](../src/domain/planning/validate-first-cycle.ts),
+[activation boundary](../src/server/services/cycle-activation.ts) and
+[compatibility cases](../tests/unit/validate-first-cycle.test.ts). This schedule
+contract does not introduce reviewed recovery policies.
+
+Generated drafts use strict schema v2; the reader still accepts legacy v1 drafts.
+The new optional group/per-set content does not permit nested load targets:
+[`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts) rejects unnamed fields
+at every object level. Supersets/circuits require unique same-day group references,
+consecutive members, matching rounds/set counts and bounded rest. Generation and
+activation both check the group layout. Individual targets must be ordered,
+match the scalar set count, use modality-compatible reps or seconds, and use
+manual progression for warm-ups or nonuniform sequences.
+
+The [shared duration estimator](../src/domain/planning/estimate-duration.ts)
+accounts for individual targets, numeric tempo phases, unilateral work and the
+logger's existing group-rest boundaries. `X` uses the existing three-second
+allowance for an unspecified phase. Existing general warm-up and rep-time
+assumptions remain; there is no new setup/transition constant or claim that an
+estimate guarantees workout length. These are contract checks, not reviewed
+physiological workload/recovery policies.
 
 ## Safety rules independent of AI
 
