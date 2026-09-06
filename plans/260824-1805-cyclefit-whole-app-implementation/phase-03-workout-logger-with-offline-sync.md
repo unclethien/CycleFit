@@ -215,8 +215,21 @@ is authoritative once synced. Mutation contract:
 ### 2026-09-05 — 4b: the first cycle is generated
 
 **Slice 4b.** Executed from `plans/260902-1955-phase-03-slice-4b-ai-first-cycle/`
-in phases 1, 2 and 4; phase 3 (the real gateway) is still ahead and this slice
-ships without it.
+in phases 1, 2 and 4, and then phase 3, which added the real gateway on the
+same day. The slice is complete apart from one live smoke against the user's
+own router.
+
+**The model is called for real.** With `ENABLE_AI=true`, `getAiGateway()` binds
+a gateway that posts an OpenAI-compatible chat request carrying the plan's
+strict JSON schema, parses the answer, gives it one repair pass when it does
+not match, and retries twice on a failing or unreachable server. A 4xx and a
+timeout are terminal, because neither gets better by asking again while someone
+watches a spinner. Whatever happens, the run is one `ai_runs` row: the role
+asked for and the model the router resolved it to, the provider, the latency,
+the cost and token usage as reported, hashes of the input and the output, and
+whether a repair was needed. The key is stripped from every message that could
+reach a log. Nothing in the ladder above changed — a call that fails still ends
+on the template, and the user still gets a cycle.
 
 **Onboarding now produces a plan.** Saving the answers reads `/api/cycles`, and
 a user with none gets `POST /api/cycles/generate` and lands on the cycle it
