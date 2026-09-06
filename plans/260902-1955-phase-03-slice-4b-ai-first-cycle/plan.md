@@ -1,7 +1,7 @@
 ---
 title: "Phase 3 slice 4b: AI first cycle"
 description: "Onboarding ends on a generated, validated 14-day draft the user edits and activates in the existing editor; a deterministic template stands in when AI is off or fails; every model call leaves an ai_runs row."
-status: in-progress
+status: completed
 priority: P1
 effort: "6d"
 branch: main
@@ -128,12 +128,12 @@ pushed):
 
 ## Phases
 
-| #   | Phase                                                                                 | Status  | Depends on |
-| --- | ------------------------------------------------------------------------------------- | ------- | ---------- |
-| 1   | [Contract, candidate pool, validator, template](./phase-01-start.md)                  | Done    | —          |
-| 2   | [Generation service, drafts and approval](./phase-02-generation-service.md)           | Done    | 1          |
-| 3   | [OmniRouter gateway and first-cycle prompt](./phase-03-omnirouter-gateway.md)         | Pending | 2          |
-| 4   | [Onboarding flow, review banner, e2e, docs](./phase-04-onboarding-flow-and-review.md) | Done    | 2          |
+| #   | Phase                                                                                 | Status | Depends on |
+| --- | ------------------------------------------------------------------------------------- | ------ | ---------- |
+| 1   | [Contract, candidate pool, validator, template](./phase-01-start.md)                  | Done   | —          |
+| 2   | [Generation service, drafts and approval](./phase-02-generation-service.md)           | Done   | 1          |
+| 3   | [OmniRouter gateway and first-cycle prompt](./phase-03-omnirouter-gateway.md)         | Done   | 2          |
+| 4   | [Onboarding flow, review banner, e2e, docs](./phase-04-onboarding-flow-and-review.md) | Done   | 2          |
 
 Phase 3 and Phase 4 are independent of each other. If the timebox slips,
 Phase 3 is the one deferred (decision 12). **Cook order is 1, 2, 4, 3**
@@ -148,35 +148,35 @@ plan's Phase 1.
 
 ## Success Criteria
 
-- [ ] A new user completes onboarding and lands on `/plan/[cycleId]` showing a
+- [x] A new user completes onboarding and lands on `/plan/[cycleId]` showing a
       14-day draft with days only on the chosen weekdays, a source label, the
       summary and any warnings; one target edit saves; "Start this cycle"
       activates it; `/today` shows the first workout (e2e, `ENABLE_AI=false`).
-- [ ] With `ENABLE_AI=false` no `fetch` to the gateway occurs (unit test with a
+- [x] With `ENABLE_AI=false` no `fetch` to the gateway occurs (unit test with a
       throwing stub); the draft is `source=deterministic`, `ai_run_id` null.
-- [ ] With `ENABLE_AI=true` and `fetch` mocked: success writes
+- [x] With `ENABLE_AI=true` and `fetch` mocked: success writes
       `ai_runs.status=succeeded` with header metadata, `plan_drafts.status=draft`,
       cycle `source=ai` with `plan_draft_id`; malformed then repaired →
       `repair_attempted=true`, `repaired=true`; repair fails →
       `failed_validation`, draft `invalid`, template cycle created; timeout →
       `status=timeout`, template cycle created; the user always gets a cycle.
-- [ ] One rejecting fixture per applicable gate (1, 2, 3, 4, 5, 7, 8, 9) names
+- [x] One rejecting fixture per applicable gate (1, 2, 3, 4, 5, 7, 8, 9) names
       that gate; a clean fixture passes; an exercise deactivated after
       generation makes activation refuse with `invalid`.
-- [ ] Template: 2, 3 → full body; 4 → upper/lower; 5, 6, 7 → push/pull/legs
+- [x] Template: 2, 3 → full body; 4 → upper/lower; 5, 6, 7 → push/pull/legs
       plus; every day fits `max_workout_minutes`; only pool exercises; same
       input twice → identical draft.
-- [ ] `FakeGateway` emits a valid first-cycle draft (0-13, pool ids) and its
+- [x] `FakeGateway` emits a valid first-cycle draft (0-13, pool ids) and its
       unit test pins determinism.
-- [ ] `plan_drafts.status` becomes `approved` on activation, `rejected` on
+- [x] `plan_drafts.status` becomes `approved` on activation, `rejected` on
       draft delete, `superseded` on regenerate; `ai_runs.user_approved` set on
       approve or reject.
-- [ ] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` all green; no
+- [x] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` all green; no
       new env var; no migration.
 - [ ] Manual: with `AI_PLANNER_MODEL` pinned and `ENABLE_AI=true` on the dev
       server, onboarding produces an `ai`-sourced draft; the run row shows the
       resolved model.
-- [ ] Parent Phase 3 file: revision-log entry for 4b, criterion line 196
+- [x] Parent Phase 3 file: revision-log entry for 4b, criterion line 196
       ticked; whole-app `plan.md` Phase 3 row updated.
 
 ## Docs impact
@@ -216,6 +216,10 @@ plan's Phase 1.
 
 1. Concrete value for `AI_PLANNER_MODEL` (user sets it in `.env.local`; the
    agent never reads that file). Needed only for the manual criterion.
+   Resolved 2026-09-05: Phase 3 ships code-complete against a stubbed `fetch`
+   and the user runs the live smoke afterwards, reporting the resolved model
+   and latency back for the phase notes.
+   <!-- Updated: Brainstorm continuation 2026-09-05 -->
 
 ## Validation Log
 

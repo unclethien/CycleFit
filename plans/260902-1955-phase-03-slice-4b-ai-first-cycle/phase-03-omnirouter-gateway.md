@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "OmniRouter gateway and first-cycle prompt"
-status: pending
+status: completed
 priority: P1
 effort: "1.5d"
 dependencies: [2]
@@ -33,7 +33,14 @@ strict: true, schema: planDraftJsonSchema } } }`.
     and the Zod issues as a data block; re-parse.
   - Timeout 45 s per request via `AbortSignal.timeout`; on transport error
     or 5xx retry twice with 500 ms then 1500 ms backoff; 4xx is terminal.
-  - `ai_runs`: `requested_model` = the role value sent, `resolved_model`
+  - `ai_runs`: `requested_model` = the configured `AI_PLANNER_MODEL` value
+    actually sent as the body's `model` field (itself a logical role name
+    OmniRouter resolves, `ARCHITECTURE.md` line 163 — so the "never a provider
+    model name" rule in `ai-runs.ts` still holds, and the
+    requested/resolved pair becomes worth comparing). `FakeGateway` keeps the
+    literal `"planner"`; it has no configured role.
+    <!-- Updated: Brainstorm continuation 2026-09-05 -->
+    `resolved_model`
     from `x-omniroute-model`, `provider` from `x-omniroute-provider`,
     `latency_ms` from `x-omniroute-latency-ms` (fallback: measured),
     `cost_metadata` = `{ responseCost, requestId, usage }` from
@@ -52,9 +59,20 @@ strict: true, schema: planDraftJsonSchema } } }`.
   - The other three `AiGateway` methods throw `NotImplementedError` with the
     method name.
   - `getAiGateway()` binds `OmniRouterGateway` when `ENABLE_AI=true`, with
-    the real `ai_runs` writer.
+    the real `ai_runs` writer, and assigns `cached` so one instance serves
+    the process.
 - Non-functional: the API key never appears in thrown errors, logs, or
   `ai_runs`; `fetch` is injectable for tests; no dependency added.
+- Config is injected, never read inside the gateway: the constructor takes
+  `{ config, fetch, runs, now?, sleep? }` and `index.ts` resolves `config`
+  from `env`. Two reasons, both load-bearing. `env.ts` types the three AI
+  values `.optional()` and only guarantees them through the `superRefine` at
+  `src/server/env.ts:209`, so a gateway reading `env` sees
+  `string | undefined`. And `tests/integration/setup.ts:17` pins
+  `ENABLE_AI=false`, so a gateway that read `env` at construction could not be
+  built in the integration test at all. Same shape as
+  `resolveEmbeddingConfig` (`src/server/ai/embeddings.ts:71`).
+  <!-- Updated: Brainstorm continuation 2026-09-05 -->
 
 ## Architecture
 
@@ -71,6 +89,15 @@ headers, usage }` and never throws for expected failures.
 
 Header names are constants in one place with a comment citing the 2026-08-25
 probe. `usage.total_tokens` is stored as received.
+
+`structured-output.ts` does not reuse `embeddings.ts`'s `withEndpointDeadline`
+and shares no helper with it, and a comment says why so a later reviewer does
+not merge them. The resemblance is shape, not knowledge: embeddings _throw_ on
+failure where this _returns_ outcomes; embeddings deliberately never retry the
+same URL (`src/server/ai/embeddings.ts:293` — "a failing endpoint usually keeps
+failing… this runs 100+ times in a backfill") where this retries twice; and
+embeddings fall back across two base URLs, which has no analogue here.
+<!-- Updated: Brainstorm continuation 2026-09-05 -->
 
 ## Related Code Files
 
@@ -115,22 +142,31 @@ probe. `usage.total_tokens` is stored as received.
 6. Docs edits listed in `plan.md` for `AI_ARCHITECTURE.md`.
 7. `pnpm verify`, `pnpm test:integration`. Commit:
    `feat(ai): call OmniRouter for the first cycle with strict JSON output`.
-8. Manual smoke (user): set `AI_PLANNER_MODEL` to a concrete model and
-   `ENABLE_AI=true` in `.env.local`, restart the dev server, onboard a fresh
-   user, confirm `source=ai` and the run row. Record the resolved model and
-   latency in the phase notes, not the key.
+8. Manual smoke, run by the user after the commit — the phase ships
+   code-complete without it (user decision, 2026-09-05). Set
+   `AI_PLANNER_MODEL` to a concrete model and `ENABLE_AI=true` in
+   `.env.local`, restart the dev server, onboard a fresh user, confirm
+   `source=ai` and the run row. Report the resolved model and latency back for
+   the phase notes, never the key. Until it runs, the strict-schema and
+   header-name assumptions stay unproven and the risks below stay open.
+   <!-- Updated: Brainstorm continuation 2026-09-05 -->
 
 ## Success Criteria
 
-- [ ] All structured-output branches covered by unit tests, including the
+- [x] All structured-output branches covered by unit tests, including the
       SSE-without-`stream:false` case and the no-retry-on-4xx rule.
-- [ ] `ai_runs` row fields populate from headers and usage (unit and
+- [x] `ai_runs` row fields populate from headers and usage (unit and
       integration).
-- [ ] `ENABLE_AI=false` never touches `fetch` (test).
-- [ ] The key is absent from every recorded row and error (test).
-- [ ] Prompt keeps untrusted text inside labeled data blocks (test).
-- [ ] `pnpm verify` and `pnpm test:integration` green.
+- [x] `ENABLE_AI=false` never touches `fetch` (test).
+- [x] The key is absent from every recorded row and error (test).
+- [x] Prompt keeps untrusted text inside labeled data blocks (test).
+- [x] The gateway takes an injected config and stub `fetch`; nothing in it
+      reads `env`.
+- [x] `pnpm verify` and `pnpm test:integration` green.
 - [ ] Manual smoke against the user's OmniRouter produced an `ai` draft.
+      Runs after the commit, by the user; the phase closes code-complete with
+      this box open and is ticked when the result comes back.
+      <!-- Updated: Brainstorm continuation 2026-09-05 -->
 
 ## Risk Assessment
 
