@@ -6,15 +6,20 @@ import { db, pool } from "@/server/db/client";
 import {
   equipment,
   movementRestrictions,
+  plannedExercises,
+  trainingCycles,
   userEquipment,
   userProfiles,
   users,
+  workoutDays,
+  workoutSessions,
 } from "@/server/db/schema";
 import { apiError } from "@/server/http/request";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import type { PreferencesInput } from "@/lib/settings/preferences";
 import { saveOnboarding } from "@/server/repositories/profile";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
+import { seedPlan } from "../fixtures/workout-plan";
 
 /**
  * Settings at the HTTP boundary, against real Postgres.
@@ -28,6 +33,7 @@ import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 
 const signedInUser = { id: "", displayName: "Lifter", isAdmin: false };
 let authenticated = true;
+let catalog: Awaited<ReturnType<typeof seedCatalog>>;
 
 vi.mock("@/server/auth/middleware", () => ({
   requireApiUser: () =>
@@ -90,6 +96,8 @@ async function storedProfile() {
       accent: userProfiles.accent,
       onboardedAt: userProfiles.onboardedAt,
       primaryGoal: userProfiles.primaryGoal,
+      availableDays: userProfiles.availableDays,
+      workoutsPerWeek: userProfiles.workoutsPerWeek,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, signedInUser.id));
@@ -109,7 +117,7 @@ async function storedEquipmentSlugs(): Promise<string[]> {
 beforeEach(async () => {
   await db.delete(users);
   await resetCatalog();
-  await seedCatalog();
+  catalog = await seedCatalog();
 
   authenticated = true;
   signedInUser.id = uuidv7();
@@ -141,6 +149,8 @@ describe("GET /api/settings/preferences", () => {
       equipmentSlugs: [],
       theme: "dark",
       accent: "lime",
+      availableDays: null,
+      workoutsPerWeek: null,
     });
     expect(body.equipment).toEqual(
       expect.arrayContaining([
@@ -162,7 +172,11 @@ describe("PUT /api/settings/preferences", () => {
 
     const response = await PUT(put(validInput()));
     expect(response.status).toBe(200);
-    expect((await response.json()).preferences).toEqual(validInput());
+    expect((await response.json()).preferences).toEqual({
+      ...validInput(),
+      availableDays: [1, 3, 5],
+      workoutsPerWeek: null,
+    });
 
     expect(await storedProfile()).toMatchObject({
       unitSystem: "metric",
@@ -176,7 +190,128 @@ describe("PUT /api/settings/preferences", () => {
     expect(await storedEquipmentSlugs()).toEqual(["dumbbell"]);
 
     const read = await (await GET()).json();
-    expect(read.preferences).toEqual(validInput());
+    expect(read.preferences).toEqual({
+      ...validInput(),
+      availableDays: [1, 3, 5],
+      workoutsPerWeek: null,
+    });
+  });
+
+  it("round-trips a normalized schedule without changing onboarding, active plans or history", async () => {
+    const onboardedAt = await onboard();
+    const plan = await seedPlan({ userId: signedInUser.id, catalog });
+    await db.insert(workoutSessions).values({
+      id: uuidv7(),
+      userId: signedInUser.id,
+      cycleId: plan.cycleId,
+      workoutDayId: plan.dayIdByOffset[0],
+      status: "completed",
+      startedAt: new Date("2026-08-24T17:00:00Z"),
+      completedAt: new Date("2026-08-24T18:00:00Z"),
+      notes: "Original workout",
+    });
+    const readTraining = async () => ({
+      cycles: await db
+        .select()
+        .from(trainingCycles)
+        .where(eq(trainingCycles.userId, signedInUser.id)),
+      days: await db
+        .select()
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, plan.cycleId))
+        .orderBy(workoutDays.id),
+      prescriptions: await db
+        .select()
+        .from(plannedExercises)
+        .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+        .where(eq(workoutDays.cycleId, plan.cycleId))
+        .orderBy(plannedExercises.id),
+      sessions: await db
+        .select()
+        .from(workoutSessions)
+        .where(eq(workoutSessions.userId, signedInUser.id)),
+      restrictions: await db
+        .select()
+        .from(movementRestrictions)
+        .where(eq(movementRestrictions.userId, signedInUser.id)),
+    });
+    const before = await readTraining();
+    const response = await PUT(
+      put(validInput({ availableDays: [5, 1, 3, 1], workoutsPerWeek: 2 })),
+    );
+    expect(response.status).toBe(200);
+    const expected = { ...validInput(), availableDays: [1, 3, 5], workoutsPerWeek: 2 };
+    expect((await response.json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual(expected);
+    expect(await storedProfile()).toMatchObject({
+      availableDays: [1, 3, 5],
+      workoutsPerWeek: 2,
+      onboardedAt,
+      primaryGoal: "Get stronger",
+    });
+    expect(await readTraining()).toEqual(before);
+  });
+
+  it("preserves both saved schedule fields when an old client omits them", async () => {
+    await onboard();
+    expect(
+      (await PUT(put(validInput({ availableDays: [0, 2, 4, 6], workoutsPerWeek: 3 }))))
+        .status,
+    ).toBe(200);
+    const response = await PUT(put(validInput({ theme: "dark" })));
+    expect(response.status).toBe(200);
+    const expected = {
+      ...validInput({ theme: "dark" }),
+      availableDays: [0, 2, 4, 6],
+      workoutsPerWeek: 3,
+    };
+    expect((await response.json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual(expected);
+  });
+
+  it("refuses an availability-only update that invalidates the saved count atomically", async () => {
+    await onboard();
+    expect((await PUT(put(validInput({ workoutsPerWeek: 3 })))).status).toBe(200);
+    const before = await storedProfile();
+    const response = await PUT(
+      put(
+        validInput({
+          availableDays: [1, 5],
+          unitSystem: "imperial",
+          equipmentSlugs: ["barbell"],
+        }),
+      ),
+    );
+    expect(response.status).toBe(400);
+    expect(await storedProfile()).toEqual(before);
+    expect(await storedEquipmentSlugs()).toEqual(["dumbbell"]);
+  });
+
+  it("checks a count-only update against saved availability", async () => {
+    await onboard();
+    const before = await storedProfile();
+    expect((await PUT(put(validInput({ workoutsPerWeek: 4 })))).status).toBe(400);
+    expect(await storedProfile()).toEqual(before);
+    expect(await storedEquipmentSlugs()).toEqual(["barbell", "dumbbell"]);
+  });
+
+  it("allows clearing the count while reducing availability", async () => {
+    await onboard();
+    expect((await PUT(put(validInput({ workoutsPerWeek: 3 })))).status).toBe(200);
+    const response = await PUT(
+      put(validInput({ availableDays: [1, 5], workoutsPerWeek: null })),
+    );
+    expect(response.status).toBe(200);
+    const expected = { ...validInput(), availableDays: [1, 5], workoutsPerWeek: null };
+    expect((await response.json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual(expected);
+  });
+
+  it("rejects a count without any stored availability", async () => {
+    const before = await storedProfile();
+    expect((await PUT(put(validInput({ workoutsPerWeek: 2 })))).status).toBe(400);
+    expect(await storedProfile()).toEqual(before);
+    expect(await storedEquipmentSlugs()).toEqual([]);
   });
 
   it("leaves what onboarding owns untouched", async () => {

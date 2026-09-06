@@ -28,6 +28,7 @@ import {
 } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
+import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import {
   EFFORT_SCALE_LABELS,
@@ -68,16 +69,6 @@ import type { EquipmentOption } from "@/server/repositories/taxonomy";
  * the server's is the one that counts, and they cannot drift because there is
  * only one.
  */
-
-const DAY_LABELS = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-] as const;
 
 const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
   value: unit,
@@ -120,6 +111,7 @@ export function OnboardingForm({
       primaryGoal: state.primaryGoal ?? "",
       trainingExperience: state.trainingExperience ?? "beginner",
       availableDays: state.availableDays ?? [],
+      workoutsPerWeek: state.workoutsPerWeek ?? null,
       maxWorkoutMinutes: state.maxWorkoutMinutes ?? 60,
       equipmentSlugs: state.equipmentSlugs,
       restrictions: state.restrictions.map((restriction) => ({
@@ -141,6 +133,7 @@ export function OnboardingForm({
   const experience = useWatch({ control: form.control, name: "trainingExperience" });
   const novelty = useWatch({ control: form.control, name: "noveltyPreference" });
   const availableDays = useWatch({ control: form.control, name: "availableDays" });
+  const workoutsPerWeek = useWatch({ control: form.control, name: "workoutsPerWeek" });
   const maxMinutes = useWatch({ control: form.control, name: "maxWorkoutMinutes" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
   const restrictionValues = useWatch({ control: form.control, name: "restrictions" });
@@ -207,20 +200,6 @@ export function OnboardingForm({
   // errors quiet while the form is still being filled in.
   const write = { shouldValidate: form.formState.isSubmitted };
   const errors = form.formState.errors;
-
-  /**
-   * Day chips write through `setValue` rather than being registered checkboxes:
-   * a checkbox group under `register` reports `false` rather than `[]` when
-   * nothing is ticked, so the schema would answer with a type error instead of
-   * the "pick at least two days" the user needs to read.
-   */
-  function toggleDay(day: number): void {
-    const current = form.getValues("availableDays");
-    const next = current.includes(day)
-      ? current.filter((entry) => entry !== day)
-      : [...current, day];
-    form.setValue("availableDays", next, write);
-  }
 
   const patternOptions = [
     { value: NO_PATTERN, label: "No specific pattern" },
@@ -334,33 +313,17 @@ export function OnboardingForm({
           </Row>
         </Section>
 
-        <section className="sect" role="group" aria-label="Which days can you train?">
-          <h2 className="sect-t">Which days can you train?</h2>
-          <div className="chips wrap">
-            {DAY_LABELS.map((label, day) => {
-              const on = availableDays.includes(day);
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  className={on ? "chip on" : "chip"}
-                  aria-pressed={on}
-                  aria-label={label}
-                  onClick={() => toggleDay(day)}
-                  data-testid={`pick-day-${String(day)}`}
-                >
-                  {label.slice(0, 3)}
-                </button>
-              );
-            })}
-          </div>
-          <p className="sect-f">
-            <FieldError message={errors.availableDays?.message} testId="day-error" />
-            {errors.availableDays
-              ? null
-              : "At least two; the plan spreads the work over them."}
-          </p>
-        </section>
+        <TrainingScheduleFields
+          availableDays={availableDays}
+          workoutsPerWeek={workoutsPerWeek}
+          onDaysChange={(days) => {
+            form.setValue("availableDays", days, write);
+            if (form.formState.isSubmitted) void form.trigger("workoutsPerWeek");
+          }}
+          onFrequencyChange={(count) => form.setValue("workoutsPerWeek", count, write)}
+          dayError={errors.availableDays?.message}
+          frequencyError={errors.workoutsPerWeek?.message}
+        />
 
         <Section
           title="How long is a session?"

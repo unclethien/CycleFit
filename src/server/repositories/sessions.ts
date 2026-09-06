@@ -385,6 +385,7 @@ async function validateStartSession(
       exerciseId: plannedExercises.exerciseId,
       position: plannedExercises.position,
       sets: plannedExercises.sets,
+      plannedSets: plannedExercises.plannedSets,
       repMin: plannedExercises.repMin,
       repMax: plannedExercises.repMax,
       targetLoadKg: plannedExercises.targetLoadKg,
@@ -409,6 +410,7 @@ async function validateStartSession(
   if (
     planned.some((row) =>
       validatePlannedTargets(row, {
+        plannedSets: row.plannedSets,
         repMin: row.repMin,
         repMax: row.repMax,
         targetLoadKg: row.targetLoadKg,

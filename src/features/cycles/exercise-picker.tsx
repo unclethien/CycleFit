@@ -30,7 +30,12 @@ import { exerciseKeys } from "@/lib/query/keys";
 
 const PAGE_SIZE = 10;
 
-export type ExerciseMatch = { id: string; name: string; modality: string };
+export type ExerciseMatch = {
+  id: string;
+  name: string;
+  modality: string;
+  laterality?: string | null;
+};
 
 export function ExercisePickerSheet({
   onPick,

@@ -47,6 +47,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   });
 
   if (!outcome.ok) {
+    if (outcome.reason === "unsupported_schedule") {
+      return apiError("conflict", outcome.message);
+    }
     const [code, message] = FAILURES[outcome.reason];
     return apiError(code, message);
   }

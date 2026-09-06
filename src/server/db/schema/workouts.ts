@@ -1,4 +1,5 @@
 import { relations, sql } from "drizzle-orm";
+import type { PlannedSets } from "../../../domain/workouts/planned-set-prescription.ts";
 import {
   type AnyPgColumn,
   boolean,
@@ -247,6 +248,7 @@ export const plannedExercises = pgTable(
     /** Place within a group — the 2 of A2. */
     groupPosition: integer("group_position"),
     sets: integer("sets"),
+    plannedSets: jsonb("planned_sets").$type<PlannedSets>(),
     repMin: integer("rep_min"),
     repMax: integer("rep_max"),
     targetLoadKg: numeric("target_load_kg", { precision: 6, scale: 2 }),

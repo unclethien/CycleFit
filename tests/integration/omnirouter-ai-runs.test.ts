@@ -178,7 +178,7 @@ describe("a first cycle written through OmniRouter", () => {
       resolvedModel: "anthropic/claude-fable-5",
       provider: "anthropic",
       latencyMs: 2431,
-      promptVersion: "first-cycle-v1",
+      promptVersion: "first-cycle-v3",
       repairAttempted: false,
       validationErrorCount: 0,
       // Nobody has looked at the plan yet.

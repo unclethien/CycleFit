@@ -4,6 +4,7 @@ import type {
   TRAINING_EXPERIENCES,
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 /**
  * What a plan generator is given and what it must return.
@@ -73,6 +74,7 @@ export type PlannerProfile = {
   experience: (typeof TRAINING_EXPERIENCES)[number];
   /** Day-of-week integers, 0 = Sunday, matching `user_profiles.available_days`. */
   availableDays: number[];
+  workoutsPerWeek?: number | null | undefined;
   maxWorkoutMinutes: number;
   effortScale: (typeof EFFORT_SCALES)[number];
   noveltyPreference: (typeof NOVELTY_PREFERENCES)[number];
@@ -94,6 +96,7 @@ export const PLANNER_PROFILE_FIELDS = [
   "goal",
   "experience",
   "availableDays",
+  "workoutsPerWeek",
   "maxWorkoutMinutes",
   "effortScale",
   "noveltyPreference",
@@ -110,6 +113,7 @@ export type PlannerProfileColumns = {
   goal: string | null;
   experience: PlannerProfile["experience"] | null;
   availableDays: number[] | null;
+  workoutsPerWeek?: number | null | undefined;
   maxWorkoutMinutes: number | null;
   effortScale: PlannerProfile["effortScale"];
   noveltyPreference: PlannerProfile["noveltyPreference"];
@@ -145,6 +149,7 @@ export function toPlannerProfile(
     goal,
     experience,
     availableDays,
+    workoutsPerWeek: columns.workoutsPerWeek ?? null,
     maxWorkoutMinutes,
     effortScale: columns.effortScale,
     noveltyPreference: columns.noveltyPreference,
@@ -167,6 +172,8 @@ export type PlanGenerationInput = {
 };
 
 export type PlanDraftExercise = {
+  groupId?: string | null | undefined;
+  plannedSets?: PlannedSets | null | undefined;
   exerciseId: string;
   /**
    * Must match an `AllowedAction.id` from the input. Null for the first cycle,
@@ -189,6 +196,7 @@ export type PlanDraftExercise = {
 };
 
 export type PlanDraftDay = {
+  groups?: PlanDraftGroup[] | undefined;
   /** 0-13 within the cycle, matching `workout_days.day_offset`. */
   dayOffset: number;
   name: string;
@@ -203,7 +211,15 @@ export type PlanDraftDay = {
  * stamps it too, and the template is pure — a version the two modules could
  * disagree about would be worse than no version at all.
  */
-export const PLAN_DRAFT_SCHEMA_VERSION = 1;
+export const PLAN_DRAFT_SCHEMA_VERSION = 2;
+
+export type PlanDraftGroup = {
+  id: string;
+  kind: "superset" | "circuit";
+  label: string | null;
+  rounds: number;
+  restSecondsAfter: number;
+};
 
 export type PlanDraftPayload = {
   schemaVersion: number;

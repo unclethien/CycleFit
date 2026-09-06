@@ -1,6 +1,11 @@
 import { z } from "zod";
 
 import { EFFORT_SCALES } from "@/lib/workouts/operations";
+import {
+  availableDaysSchema,
+  workoutsPerWeekSchema,
+  scheduleIssue,
+} from "./training-schedule";
 
 /**
  * Onboarding input — one schema for the RHF form and the Route Handler
@@ -43,9 +48,7 @@ export const MAX_RESTRICTION_LENGTH = 200;
 export const MAX_RESTRICTIONS = 20;
 
 /**
- * Two is the floor because a fourteen-day cycle scheduled on one weekday yields
- * two workouts, which is not a training plan. Seven is the ceiling because
- * `available_days` holds day-of-week integers and there are seven of them.
+ * Existing product range; not a claim that one-day training is ineffective.
  */
 export const MIN_AVAILABLE_DAYS = 2;
 
@@ -76,9 +79,6 @@ export const equipmentSlugsSchema = z
   .max(200)
   .transform((slugs) => [...new Set(slugs)].sort());
 
-/** Day-of-week integers, 0 = Sunday, matching `user_profiles.available_days`. */
-const dayOfWeek = z.int().min(0).max(6);
-
 const restriction = z.object({
   description: z
     .string()
@@ -94,49 +94,47 @@ const restriction = z.object({
   movementPatternSlug: slug.optional(),
 });
 
-export const onboardingSchema = z.object({
-  unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
+export const onboardingSchema = z
+  .object({
+    unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
 
-  effortScale: z.enum(EFFORT_SCALES, {
-    error: "Pick how you rate effort.",
-  }),
+    effortScale: z.enum(EFFORT_SCALES, {
+      error: "Pick how you rate effort.",
+    }),
 
-  primaryGoal: z
-    .string()
-    .trim()
-    .min(1, "What are you training for?")
-    .max(MAX_GOAL_LENGTH),
+    primaryGoal: z
+      .string()
+      .trim()
+      .min(1, "What are you training for?")
+      .max(MAX_GOAL_LENGTH),
 
-  trainingExperience: z.enum(TRAINING_EXPERIENCES, {
-    error: "Pick your experience level.",
-  }),
+    trainingExperience: z.enum(TRAINING_EXPERIENCES, {
+      error: "Pick your experience level.",
+    }),
 
-  noveltyPreference: z.enum(NOVELTY_PREFERENCES).default("balanced"),
+    noveltyPreference: z.enum(NOVELTY_PREFERENCES).default("balanced"),
 
-  /**
-   * Sorted and de-duplicated on the way through. The array reaches Postgres as
-   * an `integer[]` and is read back as a set by every consumer, so two orderings
-   * of the same days would compare unequal for no reason a user could see.
-   */
-  availableDays: z
-    .array(dayOfWeek)
-    .transform((days) => [...new Set(days)].sort((a, b) => a - b))
-    .pipe(
-      z
-        .array(dayOfWeek)
-        .min(MIN_AVAILABLE_DAYS, "Pick at least two days you can train.")
-        .max(7),
-    ),
+    /**
+     * Sorted and de-duplicated on the way through. The array reaches Postgres as
+     * an `integer[]` and is read back as a set by every consumer, so two orderings
+     * of the same days would compare unequal for no reason a user could see.
+     */
+    availableDays: availableDaysSchema,
+    workoutsPerWeek: workoutsPerWeekSchema,
 
-  maxWorkoutMinutes: z
-    .int()
-    .min(MIN_WORKOUT_MINUTES, "That is too short to fit a workout.")
-    .max(MAX_WORKOUT_MINUTES, "That is longer than a session should run."),
+    maxWorkoutMinutes: z
+      .int()
+      .min(MIN_WORKOUT_MINUTES, "That is too short to fit a workout.")
+      .max(MAX_WORKOUT_MINUTES, "That is longer than a session should run."),
 
-  equipmentSlugs: equipmentSlugsSchema,
+    equipmentSlugs: equipmentSlugsSchema,
 
-  restrictions: z.array(restriction).max(MAX_RESTRICTIONS).default([]),
-});
+    restrictions: z.array(restriction).max(MAX_RESTRICTIONS).default([]),
+  })
+  .superRefine((value, ctx) => {
+    const message = scheduleIssue(value);
+    if (message) ctx.addIssue({ code: "custom", path: ["workoutsPerWeek"], message });
+  });
 
 export type OnboardingInput = z.input<typeof onboardingSchema>;
 export type Onboarding = z.infer<typeof onboardingSchema>;

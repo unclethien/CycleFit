@@ -195,6 +195,29 @@ const populated: WorkoutSnapshot = {
 };
 
 describe("the snapshot wire contract", () => {
+  it("retains individual targets through JSON caching and falls back for unknown versions", () => {
+    const wire = JSON.parse(JSON.stringify(populated));
+    const exercise = wire.todayPlan.plannedExercises[0];
+    exercise.plannedSets = {
+      version: 1,
+      items: [
+        {
+          setNumber: 1,
+          role: "warmup",
+          reps: 12,
+          durationSeconds: null,
+          tempo: "30X0",
+        },
+      ],
+    };
+    expect(
+      workoutSnapshotSchema.parse(wire).todayPlan?.plannedExercises[0]?.plannedSets,
+    ).toEqual(exercise.plannedSets);
+    exercise.plannedSets.version = 99;
+    const fallback = workoutSnapshotSchema.parse(wire).todayPlan?.plannedExercises[0];
+    expect(fallback?.plannedSets).toBeNull();
+    expect(fallback?.repMin).toBe(6);
+  });
   it("describes the same shape as the server's own type, in both directions", () => {
     expect(serverFitsClient).toBe(true);
     expect(clientFitsServer).toBe(true);

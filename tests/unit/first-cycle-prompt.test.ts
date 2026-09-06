@@ -88,7 +88,7 @@ function dataBlocks(user: string): string {
 
 describe("the first-cycle prompt", () => {
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v1");
+    expect(PROMPT_VERSION).toBe("first-cycle-v3");
   });
 
   it("offers every candidate exactly once", () => {
@@ -134,6 +134,23 @@ describe("the first-cycle prompt", () => {
     expect(Object.keys(firstCycleProfileData(profileWith()))).toEqual([
       ...PLANNER_PROFILE_FIELDS,
     ]);
+  });
+
+  it("resolves legacy frequency and explicitly requests both weekly counts", () => {
+    expect(firstCycleProfileData(profileWith()).workoutsPerWeek).toBe(2);
+    expect(
+      firstCycleProfileData(
+        profileWith({ workoutsPerWeek: null, availableDays: [1, 1, 3, 5] }),
+      ).workoutsPerWeek,
+    ).toBe(3);
+    const input = profileWith({
+      availableDays: [0, 1, 2, 3, 4, 5, 6],
+      workoutsPerWeek: 3,
+    });
+    expect(firstCycleProfileData(input).workoutsPerWeek).toBe(3);
+    expect(messagesFor(input).system).toContain(
+      "exactly 3 non-rest workouts in EACH seven-day block: offsets 0-6 and offsets 7-13",
+    );
   });
 
   it("keeps user-authored text inside the data block", () => {

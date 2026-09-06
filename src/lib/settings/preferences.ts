@@ -6,6 +6,11 @@ import {
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
 import { ACCENTS, THEMES } from "@/lib/settings/appearance";
+import {
+  availableDaysSchema,
+  workoutsPerWeekSchema,
+  scheduleIssue,
+} from "@/lib/onboarding/training-schedule";
 
 /**
  * Settings input — one schema for the RHF form and the Route Handler
@@ -28,24 +33,31 @@ import { ACCENTS, THEMES } from "@/lib/settings/appearance";
 export const MIN_REST_SECONDS = 1;
 export const MAX_REST_SECONDS = 3600;
 
-export const preferencesSchema = z.object({
-  unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
+export const preferencesSchema = z
+  .object({
+    availableDays: availableDaysSchema.nullish(),
+    workoutsPerWeek: workoutsPerWeekSchema,
+    unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
 
-  effortScale: z.enum(EFFORT_SCALES, { error: "Pick how you rate effort." }),
+    effortScale: z.enum(EFFORT_SCALES, { error: "Pick how you rate effort." }),
 
-  restTimerDefaultSeconds: z
-    .int({ error: "Rest is a whole number of seconds." })
-    .min(MIN_REST_SECONDS, "Rest needs at least a second.")
-    .max(MAX_REST_SECONDS, "Rest can be at most an hour."),
+    restTimerDefaultSeconds: z
+      .int({ error: "Rest is a whole number of seconds." })
+      .min(MIN_REST_SECONDS, "Rest needs at least a second.")
+      .max(MAX_REST_SECONDS, "Rest can be at most an hour."),
 
-  wakeLockEnabled: z.boolean(),
+    wakeLockEnabled: z.boolean(),
 
-  equipmentSlugs: equipmentSlugsSchema,
+    equipmentSlugs: equipmentSlugsSchema,
 
-  theme: z.enum(THEMES, { error: "Pick a theme." }),
+    theme: z.enum(THEMES, { error: "Pick a theme." }),
 
-  accent: z.enum(ACCENTS, { error: "Pick an accent colour." }),
-});
+    accent: z.enum(ACCENTS, { error: "Pick an accent colour." }),
+  })
+  .superRefine((value, ctx) => {
+    const message = scheduleIssue(value);
+    if (message) ctx.addIssue({ code: "custom", path: ["workoutsPerWeek"], message });
+  });
 
 export type PreferencesInput = z.input<typeof preferencesSchema>;
 export type Preferences = z.infer<typeof preferencesSchema>;

@@ -112,3 +112,62 @@ describe("rest-timer bounds pinned against the snapshot schema", () => {
     expect(snapshotAccepts(MIN_REST_SECONDS - 1)).toBe(false);
   });
 });
+
+describe("preferences training schedule", () => {
+  it("keeps legacy omissions distinct from explicitly clearing the count", () => {
+    const legacy = preferencesSchema.parse(VALID);
+    expect(legacy.availableDays).toBeUndefined();
+    expect(legacy.workoutsPerWeek).toBeUndefined();
+    expect(
+      preferencesSchema.parse({ ...VALID, workoutsPerWeek: null }).workoutsPerWeek,
+    ).toBeNull();
+    expect(
+      preferencesSchema.parse({ ...VALID, availableDays: null, workoutsPerWeek: null })
+        .availableDays,
+    ).toBeNull();
+  });
+
+  it("accepts count-only updates so persistence can check stored availability", () => {
+    expect(
+      preferencesSchema.parse({ ...VALID, workoutsPerWeek: 3 }).workoutsPerWeek,
+    ).toBe(3);
+  });
+
+  it("normalizes availability while leaving an omitted count for the merge", () => {
+    const parsed = preferencesSchema.parse({ ...VALID, availableDays: [5, 1, 5, 3] });
+    expect(parsed.availableDays).toEqual([1, 3, 5]);
+    expect(parsed.workoutsPerWeek).toBeUndefined();
+  });
+
+  it.each([2, 3, 4, 5, 6, 7])(
+    "accepts %i workouts with enough distinct days",
+    (workoutsPerWeek) => {
+      expect(
+        preferencesSchema.safeParse({
+          ...VALID,
+          availableDays: [0, 1, 2, 3, 4, 5, 6],
+          workoutsPerWeek,
+        }).success,
+      ).toBe(true);
+    },
+  );
+
+  it.each([0, 1, 8, -2, 2.5, "3", NaN, Infinity])(
+    "rejects an invalid count %j",
+    (workoutsPerWeek) => {
+      expect(preferencesSchema.safeParse({ ...VALID, workoutsPerWeek }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([
+    { availableDays: [1, 3, 1, 3], workoutsPerWeek: 3 },
+    { availableDays: null, workoutsPerWeek: 2 },
+    { availableDays: [1, 1], workoutsPerWeek: null },
+    { availableDays: [1, 7] },
+    { availableDays: [1, 2.5] },
+  ])("rejects an inconsistent schedule %j", (schedule) => {
+    expect(preferencesSchema.safeParse({ ...VALID, ...schedule }).success).toBe(false);
+  });
+});

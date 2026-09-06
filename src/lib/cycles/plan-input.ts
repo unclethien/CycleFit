@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  plannedSetsSchema,
+  plannedSetsIssue,
+} from "@/domain/workouts/planned-set-prescription";
 
 /**
  * The manual cycle builder's contract — one schema for the RHF form and the
@@ -105,6 +109,7 @@ const plannedExercise = z
     /** Null for an ungrouped exercise; otherwise a group on the SAME day. */
     groupId: uuid.nullable().default(null),
     sets: bounded(z.int(), PLANNED_TARGET_BOUNDS.sets).nullable().default(null),
+    plannedSets: plannedSetsSchema.nullable().optional(),
     repMin: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
     repMax: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
     targetLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
@@ -125,6 +130,10 @@ const plannedExercise = z
     progressionStrategy: z.enum(PROGRESSION_STRATEGIES).default("manual"),
     sourceType: z.enum(PLANNED_EXERCISE_SOURCES).default("established"),
     note: optionalNote,
+  })
+  .superRefine((exercise, ctx) => {
+    const message = plannedSetsIssue(exercise);
+    if (message) ctx.addIssue({ code: "custom", path: ["plannedSets"], message });
   })
   .refine(
     (exercise) =>
@@ -148,6 +157,8 @@ const exerciseGroup = z.object({
   restSecondsAfter: z.int().min(0).max(3_600).nullable().default(null),
 });
 
+export const estimatedMinutesSchema = z.int().min(0).max(600).nullable().default(null);
+
 const workoutDay = z
   .object({
     dayOffset: z
@@ -156,7 +167,7 @@ const workoutDay = z
       .max(CYCLE_DAY_COUNT - 1),
     name: z.string().trim().max(MAX_DAY_NAME_LENGTH).nullable().default(null),
     isRest: z.boolean().default(false),
-    estimatedMinutes: z.int().min(0).max(600).nullable().default(null),
+    estimatedMinutes: estimatedMinutesSchema,
     notes: optionalNote,
     groups: z.array(exerciseGroup).max(MAX_GROUPS_PER_DAY).default([]),
     exercises: z.array(plannedExercise).max(MAX_EXERCISES_PER_DAY).default([]),

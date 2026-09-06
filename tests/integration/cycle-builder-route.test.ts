@@ -24,6 +24,9 @@ import {
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
 import { resetWorkouts } from "../fixtures/workout-plan";
+import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 /**
  * The manual cycle builder at the HTTP boundary, against real Postgres.
@@ -136,6 +139,83 @@ async function createPlan(plan: CyclePlanInput): Promise<string> {
   expect(response.status).toBe(201);
   return (await response.json()).cycleId as string;
 }
+
+it("rejects calculated durations that cannot round-trip without leaving partial writes", async () => {
+  const valid = planWithSuperset();
+  const cycleId = await createPlan(valid);
+  const before = await (
+    await readCycleRoute(json("/", "GET"), context(cycleId))
+  ).json();
+  const oversized = planWithSuperset();
+  oversized.days[0]!.groups = [];
+  oversized.days[0]!.exercises = [
+    {
+      id: uuidv7(),
+      exerciseId: catalog.idByIndex[2]!,
+      sets: 1,
+      progressionStrategy: "manual",
+      plannedSets: {
+        version: 1,
+        items: [
+          {
+            setNumber: 1,
+            role: "working",
+            reps: null,
+            durationSeconds: 36_000,
+            tempo: null,
+          },
+        ],
+      },
+    },
+  ];
+  expect((await createCycleRoute(json("/api/cycles", "POST", oversized))).status).toBe(
+    400,
+  );
+  expect(await db.select().from(trainingCycles)).toHaveLength(1);
+  expect(
+    (await updateCycleRoute(json("/", "PUT", oversized), context(cycleId))).status,
+  ).toBe(400);
+  const after = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
+  expect(after).toEqual(before);
+});
+
+it("recalculates scalar duration after clearing the final individual sequence", async () => {
+  const plan = planWithSuperset();
+  plan.days[0]!.groups = [];
+  plan.days[0]!.exercises = [
+    {
+      id: uuidv7(),
+      exerciseId: catalog.idByIndex[0]!,
+      sets: 3,
+      repMin: 8,
+      repMax: 12,
+      restSeconds: 0,
+      progressionStrategy: "manual",
+      plannedSets: {
+        version: 1,
+        items: [1, 2, 3].map((setNumber) => ({
+          setNumber,
+          role: "working" as const,
+          reps: 12,
+          durationSeconds: null,
+          tempo: "5050",
+        })),
+      },
+    },
+  ];
+  const cycleId = await createPlan(plan);
+  const before = await (
+    await readCycleRoute(json("/", "GET"), context(cycleId))
+  ).json();
+  expect(before.cycle.days[0].estimatedMinutes).toBe(9);
+  plan.days[0]!.estimatedMinutes = 9;
+  plan.days[0]!.exercises[0]!.plannedSets = null;
+  expect(
+    (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
+  ).toBe(200);
+  const after = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
+  expect(after.cycle.days[0].estimatedMinutes).toBe(5);
+});
 
 beforeEach(async () => {
   await resetWorkouts();
@@ -347,6 +427,84 @@ describe("GET /api/cycles/[cycleId]", () => {
 });
 
 describe("PUT /api/cycles/[cycleId]", () => {
+  it("preserves omitted individual targets, rejects incompatible legacy edits, and permits explicit clearing", async () => {
+    const plan = planWithSuperset();
+    const exercise = plan.days[0]!.exercises![1]!;
+    const sequence: PlannedSets = {
+      version: 1,
+      items: [12, 10, 8].map((reps, index) => ({
+        setNumber: index + 1,
+        role: index === 0 ? "warmup" : "working",
+        reps,
+        durationSeconds: null,
+        tempo: "3010",
+      })),
+    };
+    exercise.plannedSets = sequence;
+    exercise.progressionStrategy = "manual";
+    const cycleId = await createPlan(plan);
+    delete exercise.plannedSets;
+    plan.goal = "Legacy editor changes only the title";
+    expect(
+      (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
+    ).toBe(200);
+    let body = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
+    expect(body.cycle.days[0].exercises[1].plannedSets).toEqual(sequence);
+    exercise.sets = 4;
+    plan.goal = "Must not be written";
+    expect(
+      (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
+    ).toBe(409);
+    body = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
+    expect(body.cycle.goal).toBe("Legacy editor changes only the title");
+    expect(body.cycle.days[0].exercises[1].sets).toBe(3);
+    expect(body.cycle.days[0].exercises[1].plannedSets).toEqual(sequence);
+    exercise.plannedSets = null;
+    expect(
+      (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
+    ).toBe(200);
+    body = await (await readCycleRoute(json("/", "GET"), context(cycleId))).json();
+    expect(body.cycle.days[0].exercises[1].plannedSets).toBeNull();
+  });
+
+  it("round-trips prescriptions to the offline snapshot and never edits an active plan", async () => {
+    const plan = planWithSuperset();
+    const exercise = plan.days[0]!.exercises![1]!;
+    exercise.progressionStrategy = "manual";
+    exercise.plannedSets = {
+      version: 1,
+      items: [12, 10, 8].map((reps, index) => ({
+        setNumber: index + 1,
+        role: "working",
+        reps,
+        durationSeconds: null,
+        tempo: "30X0",
+      })),
+    };
+    const cycleId = await createPlan(plan);
+    expect((await activateRoute(json("/", "POST"), context(cycleId))).status).toBe(200);
+    const snapshot = workoutSnapshotSchema.parse(
+      await getWorkoutSnapshot(signedInUser.id, new Date("2026-09-07T15:00:00Z")),
+    );
+    const row = snapshot.todayPlan?.plannedExercises.find(
+      (row) => row.id === exercise.id,
+    );
+    expect(row?.plannedSets).toEqual(exercise.plannedSets);
+    expect(row?.prescription?.kind).toBe("off");
+    expect(row?.prescription?.why?.[0]).toMatch(/manual progression/);
+    exercise.plannedSets = null;
+    expect(
+      (await updateCycleRoute(json("/", "PUT", plan), context(cycleId))).status,
+    ).toBe(409);
+    const again = await getWorkoutSnapshot(
+      signedInUser.id,
+      new Date("2026-09-07T15:00:00Z"),
+    );
+    expect(
+      again.todayPlan?.plannedExercises.find((row) => row.id === exercise.id)
+        ?.plannedSets,
+    ).toEqual(row?.plannedSets);
+  });
   it("replaces the plan rather than accumulating a second copy", async () => {
     const cycleId = await createPlan(planWithSuperset());
 

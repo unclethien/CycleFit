@@ -8,7 +8,15 @@
  * already a lower bound, and inventing sets for a row that has none would make
  * the budget gate refuse a day over a number nobody wrote.
  */
+import type {
+  PlannedSets,
+  PlannedSet,
+} from "@/domain/workouts/planned-set-prescription";
+
 export type TimedExercise = {
+  plannedSets?: PlannedSets | null | undefined;
+  groupId?: string | null | undefined;
+  laterality?: string | null | undefined;
   sets: number | null;
   repMin: number | null;
   repMax: number | null;
@@ -41,6 +49,18 @@ export const WARM_UP_MINUTES = 3;
  */
 export const SECONDS_PER_REP = 3;
 
+export function prescribedSetWorkSeconds(set: PlannedSet): number {
+  if (set.durationSeconds !== null) return set.durationSeconds;
+  const secondsPerRep =
+    set.tempo === null
+      ? SECONDS_PER_REP
+      : [...set.tempo].reduce(
+          (sum, phase) => sum + (phase === "X" ? SECONDS_PER_REP : Number(phase)),
+          0,
+        );
+  return (set.reps ?? 0) * secondsPerRep;
+}
+
 /** Work time for one set, in seconds. */
 export function setWorkSeconds(exercise: TimedExercise): number {
   if (exercise.targetDurationSeconds !== null) return exercise.targetDurationSeconds;
@@ -62,19 +82,35 @@ export function estimateExerciseMinutes(exercise: TimedExercise): number {
   const sets = exercise.sets ?? 0;
   const restSeconds = exercise.restSeconds ?? 0;
 
-  return (sets * (setWorkSeconds(exercise) + restSeconds)) / 60;
+  const work =
+    exercise.plannedSets?.items.reduce(
+      (sum, set) => sum + prescribedSetWorkSeconds(set),
+      0,
+    ) ?? sets * setWorkSeconds(exercise);
+  const sides = exercise.laterality === "unilateral" ? 2 : 1;
+  return (sides * (work + sets * restSeconds)) / 60;
 }
 
 /** Whole minutes for a day. A rest day is zero, warm-up included. */
 export function estimateDayMinutes(day: {
   exercises: readonly TimedExercise[];
+  groups?:
+    | readonly { id: string; kind: string; restSecondsAfter: number | null }[]
+    | undefined;
 }): number {
   if (day.exercises.length === 0) return 0;
 
-  const working = day.exercises.reduce(
-    (total, exercise) => total + estimateExerciseMinutes(exercise),
-    0,
-  );
+  const working = day.exercises.reduce((total, exercise, index) => {
+    const group = day.groups?.find(
+      (group) => group.id === exercise.groupId && group.kind !== "normal",
+    );
+    if (!group) return total + estimateExerciseMinutes(exercise);
+    const last = !day.exercises
+      .slice(index + 1)
+      .some((member) => member.groupId === group.id);
+    const restSeconds = last ? (group.restSecondsAfter ?? exercise.restSeconds) : 0;
+    return total + estimateExerciseMinutes({ ...exercise, restSeconds });
+  }, 0);
 
   return Math.round(WARM_UP_MINUTES + working);
 }

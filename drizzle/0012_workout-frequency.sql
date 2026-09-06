@@ -1,0 +1,2 @@
+ALTER TABLE "user_profiles" ADD COLUMN "workouts_per_week" integer;--> statement-breakpoint
+ALTER TABLE "user_profiles" ADD CONSTRAINT "user_profiles_workouts_per_week_check" CHECK ("user_profiles"."workouts_per_week" is null or ("user_profiles"."workouts_per_week" between 2 and 7 and "user_profiles"."available_days" is not null and "user_profiles"."workouts_per_week" <= cardinality("user_profiles"."available_days")));

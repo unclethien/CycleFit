@@ -4,11 +4,13 @@ import { uuidv7 } from "uuidv7";
 
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
+import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
   validateFirstCycle,
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
 import type { CyclePlan } from "@/lib/cycles/plan-input";
+import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
 import { db } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
@@ -28,8 +30,9 @@ import { localDate, resolveTimeZone } from "@/server/time/zone";
  * The ladder is the whole design: ask the model, and take the deterministic
  * template whenever the model is off, unreachable, slow, incoherent or wrong.
  * Every rung ends in the same place — a fourteen-day draft that passed the
- * gates — so a user never sees an error where a plan should be, and the app
- * keeps working with no key, no network and no provider.
+ * gates. If the template cannot fill the requested frequency, the user
+ * gets an actionable schedule adjustment message. The app otherwise keeps
+ * working with no key, no network and no provider.
  *
  * Nothing here trusts the model with anything but wording and selection. The
  * candidate pool decides what may be named, the gates decide what may be
@@ -50,7 +53,8 @@ export type FirstCycleGeneration =
       summary: string;
       warnings: string[];
     }
-  | { ok: false; reason: "not_onboarded" | "already_active" };
+  | { ok: false; reason: "not_onboarded" | "already_active" }
+  | { ok: false; reason: "unsupported_schedule"; message: string };
 
 /**
  * The deterministic template produced something the gates refused.
@@ -94,13 +98,32 @@ export async function generateFirstCycle(
     return { ok: true, existing: true, cycleId: waiting.cycleId };
   }
 
-  const { profile, pool } = planning;
+  const { pool } = planning;
+  // Resolve the legacy default for new generation only. Approval still reads
+  // the saved nullable preference so older drafts retain their original gate.
+  const profile: PlannerProfile = {
+    ...planning.profile,
+    workoutsPerWeek: requestedWorkouts(planning.profile),
+  };
   const startsOn = localDate(new Date(), resolveTimeZone(planning.timeZone));
-  const context: FirstCycleContext = { ...planning.gates, startsOn, newId: uuidv7 };
+  const context: FirstCycleContext = {
+    ...planning.gates,
+    profile,
+    startsOn,
+    newId: uuidv7,
+  };
 
-  const chosen =
-    (await askTheModel(userId, startsOn, profile, pool, context)) ??
-    fromTemplate(profile, pool, startsOn, context);
+  let chosen: Accepted;
+  try {
+    chosen =
+      (await askTheModel(userId, startsOn, profile, pool, context)) ??
+      fromTemplate(profile, pool, startsOn, context);
+  } catch (error) {
+    if (error instanceof UnsupportedScheduleError) {
+      return { ok: false, reason: "unsupported_schedule", message: error.message };
+    }
+    throw error;
+  }
 
   if (waiting) {
     await db.transaction(async (tx) => {
@@ -202,7 +225,7 @@ async function askTheModel(
   };
 }
 
-/** The plan the app can always produce. Its own tests pin that the gates take it. */
+/** Supported template plans must pass the same gates as a model's output. */
 function fromTemplate(
   profile: PlannerProfile,
   pool: PlanningCandidatePool,

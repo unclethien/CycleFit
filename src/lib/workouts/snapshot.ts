@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readPlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 import { POLICIES, PRESCRIPTION_KINDS } from "@/domain/progression/policies";
 
@@ -146,6 +147,7 @@ const snapshotExerciseGroup = z.object({
 });
 
 const snapshotPlannedExercise = z.object({
+  plannedSets: z.unknown().transform(readPlannedSets).optional(),
   id: z.uuid(),
   exerciseId: z.uuid(),
   position: z.int(),

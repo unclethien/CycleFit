@@ -8,6 +8,7 @@
  * the offline queue are CycleFit's own.
  */
 "use client";
+import { plannedSetFor } from "@/domain/workouts/planned-set-prescription";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -252,6 +253,7 @@ export function SetRow({
   const [error, setError] = useState<string | null>(null);
 
   const prefilled = setEntryFor({ set, planned, unit, effortScale });
+  const individual = plannedSetFor(planned?.plannedSets, set.setNumber);
 
   /**
    * The row holds what is TYPED, as text, not as a number.
@@ -473,6 +475,18 @@ export function SetRow({
         ) : null}
       </span>
 
+      {individual &&
+      variantHasField(variant, individual.reps === null ? "duration" : "reps") ? (
+        <p className="rowline small dim" data-testid={`planned-set-${set.id}`}>
+          Planned {individual.role === "warmup" ? "warm-up" : "working set"}:{" "}
+          {individual.reps === null
+            ? `${individual.durationSeconds} seconds`
+            : `${individual.reps} reps`}
+          {individual.tempo
+            ? ` · Tempo ${individual.tempo} (lower / pause / lift / pause)`
+            : ""}
+        </p>
+      ) : null}
       <div className="cells">
         {variant.fields.map((field) => {
           const cell =

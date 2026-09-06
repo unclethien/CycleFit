@@ -4,11 +4,15 @@ import { uuidv7 } from "uuidv7";
 
 import {
   cycleEndDate,
+  cyclePlanSchema,
+  estimatedMinutesSchema,
   type CyclePlan,
   type ExerciseGroupKind,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
 import { db } from "@/server/db/client";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
   exerciseGroups,
   exercises,
@@ -52,6 +56,8 @@ export type CycleSummary = {
 };
 
 export type EditableExercise = {
+  plannedSets?: PlannedSets | null | undefined;
+  laterality?: string | null | undefined;
   id: string;
   exerciseId: string;
   exerciseName: string;
@@ -215,6 +221,8 @@ export async function findEditableCycle(
               workoutDayId: plannedExercises.workoutDayId,
               exerciseId: plannedExercises.exerciseId,
               exerciseName: exercises.name,
+              laterality: exercises.laterality,
+              plannedSets: plannedExercises.plannedSets,
               groupId: plannedExercises.groupId,
               sets: plannedExercises.sets,
               repMin: plannedExercises.repMin,
@@ -266,6 +274,15 @@ export class UnknownExerciseError extends Error {
   constructor(readonly exerciseIds: string[]) {
     super(`Unknown or inactive exercise(s): ${exerciseIds.join(", ")}`);
     this.name = "UnknownExerciseError";
+  }
+}
+
+export class InvalidPlanEstimateError extends Error {
+  constructor() {
+    super(
+      "The calculated day duration exceeds the supported limit. Reduce set targets or rest before saving.",
+    );
+    this.name = "InvalidPlanEstimateError";
   }
 }
 
@@ -355,6 +372,32 @@ export async function replaceCyclePlan(
 
     if (!cycle) return false;
     if (cycle.status !== "draft") throw new CycleNotEditableError(cycle.status);
+
+    const stored = await tx
+      .select({
+        id: plannedExercises.id,
+        exerciseId: plannedExercises.exerciseId,
+        plannedSets: plannedExercises.plannedSets,
+      })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .where(eq(workoutDays.cycleId, cycleId));
+    const byId = new Map(stored.map((row) => [row.id, row]));
+    const merged = cyclePlanSchema.safeParse({
+      ...plan,
+      days: plan.days.map((day) => ({
+        ...day,
+        exercises: day.exercises.map((exercise) => {
+          const old = byId.get(exercise.id);
+          return exercise.plannedSets === undefined &&
+            old?.exerciseId === exercise.exerciseId
+            ? { ...exercise, plannedSets: old.plannedSets }
+            : exercise;
+        }),
+      })),
+    });
+    if (!merged.success) throw new IncompatiblePrescriptionError();
+    plan = merged.data;
 
     await assertExercisesExist(tx, plan);
 
@@ -448,6 +491,20 @@ async function assertExercisesExist(tx: Tx, plan: CyclePlan): Promise<void> {
  * position could disagree with the order the client itself displayed.
  */
 async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<void> {
+  const canonicalIds = [
+    ...new Set(
+      plan.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),
+    ),
+  ];
+  const canonical = canonicalIds.length
+    ? await tx
+        .select({ id: exercises.id, laterality: exercises.laterality })
+        .from(exercises)
+        .where(inArray(exercises.id, canonicalIds))
+    : [];
+  const laterality = new Map(
+    canonical.map((exercise) => [exercise.id, exercise.laterality]),
+  );
   const dayIdByOffset = new Map<number, string>();
 
   const dayRows = plan.days.map((day) => {
@@ -460,10 +517,24 @@ async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<
       dayOffset: day.dayOffset,
       name: day.name,
       isRest: day.isRest,
-      estimatedMinutes: day.estimatedMinutes,
+      estimatedMinutes: estimateDayMinutes({
+        ...day,
+        exercises: day.exercises.map((exercise) => ({
+          ...exercise,
+          laterality: laterality.get(exercise.exerciseId),
+        })),
+      }),
       notes: day.notes ?? null,
     };
   });
+
+  if (
+    dayRows.some(
+      (day) => !estimatedMinutesSchema.safeParse(day.estimatedMinutes).success,
+    )
+  ) {
+    throw new InvalidPlanEstimateError();
+  }
 
   await tx.insert(workoutDays).values(dayRows);
 
@@ -502,6 +573,7 @@ async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<
         position,
         groupPosition,
         sets: exercise.sets,
+        plannedSets: exercise.plannedSets ?? null,
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg?.toFixed(2) ?? null,
@@ -519,4 +591,13 @@ async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<
   });
 
   if (exerciseRows.length > 0) await tx.insert(plannedExercises).values(exerciseRows);
+}
+
+export class IncompatiblePrescriptionError extends Error {
+  constructor() {
+    super(
+      "This edit conflicts with saved individual set targets. Refresh the editor and update or explicitly clear those targets.",
+    );
+    this.name = "IncompatiblePrescriptionError";
+  }
 }

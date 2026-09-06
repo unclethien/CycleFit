@@ -54,6 +54,7 @@ export const userProfiles = pgTable(
     /** Day-of-week integers, 0 = Sunday. */
     preferredDays: integer("preferred_days").array(),
     availableDays: integer("available_days").array(),
+    workoutsPerWeek: integer("workouts_per_week"),
     maxWorkoutMinutes: integer("max_workout_minutes"),
     recoveryPreference: text("recovery_preference"),
     noveltyPreference: noveltyPreference("novelty_preference")
@@ -86,6 +87,10 @@ export const userProfiles = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    check(
+      "user_profiles_workouts_per_week_check",
+      sql`${table.workoutsPerWeek} is null or (${table.workoutsPerWeek} between 2 and 7 and ${table.availableDays} is not null and ${table.workoutsPerWeek} <= cardinality(${table.availableDays}))`,
+    ),
     check("user_profiles_theme_check", sql`${table.theme} in (${sqlList(THEMES)})`),
     check("user_profiles_accent_check", sql`${table.accent} in (${sqlList(ACCENTS)})`),
   ],

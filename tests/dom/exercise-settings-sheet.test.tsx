@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 /**
  * The exercise settings sheet, driven the way a user drives it: through the
@@ -28,6 +29,7 @@ vi.mock("next/link", () => ({
 const SQUAT = { id: "01936b3c-0000-7000-8000-0000000000a1", name: "Back Squat" };
 
 type SentExercise = {
+  plannedSets?: PlannedSets | null;
   sets: number | null;
   repMin: number | null;
   repMax: number | null;
@@ -109,6 +111,38 @@ afterEach(() => {
 });
 
 describe("exercise settings sheet", () => {
+  it("saves an explicit sequence without inventing targets from its rep range", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+    await user.click(screen.getByRole("button", { name: "Set individual targets" }));
+    expect(screen.getByLabelText("Set 1 reps")).toHaveProperty("value", "");
+    for (const [index, reps] of [12, 10, 8].entries())
+      await user.type(screen.getByLabelText(`Set ${index + 1} reps`), String(reps));
+    await user.selectOptions(screen.getByLabelText("Set 1 role"), "warmup");
+    await user.type(screen.getByLabelText("Set 2 tempo"), "3010");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+    const exercise = await savedExercise(user);
+    expect(exercise.plannedSets?.items.map((item) => item.reps)).toEqual([12, 10, 8]);
+    expect(exercise.plannedSets?.items[0]?.role).toBe("warmup");
+    expect(exercise.plannedSets?.items[1]?.tempo).toBe("3010");
+    expect(exercise.progressionStrategy).toBe("manual");
+    expect(exercise.repMin).toBe(8);
+    expect(exercise.repMax).toBe(12);
+    expect(screen.getByTestId("exercise-row-0-0").textContent).toContain(
+      "10 reps @ 3010",
+    );
+  });
+
+  it("clears individual targets only on an explicit action", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+    await user.click(screen.getByRole("button", { name: "Set individual targets" }));
+    await user.click(screen.getByRole("button", { name: "Clear individual targets" }));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+    expect((await savedExercise(user)).plannedSets).toBeNull();
+  });
   it("steps sets, load and rest into the plan and shows them on the row", async () => {
     const user = userEvent.setup();
     renderEditor();

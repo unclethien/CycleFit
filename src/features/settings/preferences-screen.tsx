@@ -26,6 +26,7 @@ import {
 } from "@/components/controls";
 import { signOut } from "@/features/auth/sign-out";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
+import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
 import { AppearanceSection } from "@/features/settings/appearance-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { applyAppearance } from "@/features/ui/theme";
@@ -89,9 +90,7 @@ export function PreferencesScreen({
       <div className="hdr">
         <div>
           <h1>Settings</h1>
-          <div className="sub">
-            Changes apply the next time the workout screen loads.
-          </div>
+          <div className="sub">Manage your training setup and workout preferences.</div>
         </div>
       </div>
 
@@ -184,6 +183,8 @@ function PreferencesForm({
   });
   const wakeLock = useWatch({ control: form.control, name: "wakeLockEnabled" });
   const equipmentSlugs = useWatch({ control: form.control, name: "equipmentSlugs" });
+  const availableDays = useWatch({ control: form.control, name: "availableDays" });
+  const workoutsPerWeek = useWatch({ control: form.control, name: "workoutsPerWeek" });
   const theme = useWatch({ control: form.control, name: "theme" });
   const accent = useWatch({ control: form.control, name: "accent" });
 
@@ -274,6 +275,40 @@ function PreferencesForm({
         </Row>
       </Section>
 
+      <section className="sect">
+        <h2 className="sect-t">Training schedule</h2>
+        <p className="sect-f">
+          Schedule changes apply to future drafts only. Your active cycles stay
+          unchanged.
+        </p>
+        {availableDays == null ? (
+          <div className="sect-b">
+            <Row
+              title="Set up your training schedule"
+              subtitle="Choose your available days in training setup."
+              href="/onboarding"
+              accessory="chevron"
+              testId="training-setup-link"
+            />
+          </div>
+        ) : null}
+      </section>
+
+      {availableDays == null ? null : (
+        <TrainingScheduleFields
+          availableDays={availableDays}
+          workoutsPerWeek={workoutsPerWeek}
+          onDaysChange={(days) => {
+            form.setValue("availableDays", days, write);
+            if (form.formState.isSubmitted) void form.trigger("workoutsPerWeek");
+          }}
+          onFrequencyChange={(count) => form.setValue("workoutsPerWeek", count, write)}
+          dayError={form.formState.errors.availableDays?.message}
+          frequencyError={form.formState.errors.workoutsPerWeek?.message}
+          testIdPrefix="preferences-"
+        />
+      )}
+
       <Section
         title="During a workout"
         footer={
@@ -342,7 +377,8 @@ function PreferencesForm({
 
       {save.isSuccess ? (
         <p className="small dim" data-testid="preferences-saved">
-          Saved. Applies the next time the workout screen loads.
+          Saved. Workout preferences apply the next time the workout screen loads.
+          Schedule changes apply to future drafts only; active cycles stay unchanged.
         </p>
       ) : null}
 

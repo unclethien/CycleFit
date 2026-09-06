@@ -1,4 +1,9 @@
 import { fromKilograms, loadFromText, toKilograms, type EntryUnit } from "./load-units";
+import {
+  plannedSetFor,
+  needsManualSetProgression,
+  resolveSetTarget,
+} from "@/domain/workouts/planned-set-prescription";
 import { SET_FIELDS, type SetField, type SetVariant } from "./modality";
 import type {
   SnapshotActiveSessionPayload,
@@ -8,9 +13,10 @@ import type {
 /**
  * What a set row starts out showing (PRODUCT_SPEC §13 prefill).
  *
- * Four sources, in a fixed order of authority: what was actually recorded on
+ * Five sources, in a fixed order of authority: what was actually recorded on
  * this set, then what the progression engine prescribed for this session, then
- * what was performed last time, then what the plan asked for. The order is the
+ * an individual planned target, what was performed last time, then scalar plan
+ * fallback. The order is the
  * whole point — a set the user has already logged must never be overwritten by
  * a target, and "never overwrite history" is a product rule rather than a
  * nicety. The prescription sits above last time because it was computed FROM
@@ -68,8 +74,12 @@ export function setEntryFor(input: {
     planned?.previousPerformance ?? null,
     set.setNumber,
     set.side,
+    set.isWarmup,
   );
-  const prescribed = planned?.prescription ?? null;
+  const prescribed = needsManualSetProgression(planned?.plannedSets)
+    ? null
+    : (planned?.prescription ?? null);
+  const individual = plannedSetFor(planned?.plannedSets, set.setNumber);
 
   return {
     load: firstOf(
@@ -95,15 +105,17 @@ export function setEntryFor(input: {
       loadFromText(previous?.assistedLoadKg ?? null, unit),
       loadFromText(planned?.targetAssistedLoadKg ?? null, unit),
     ),
-    reps: firstOf(
+    reps: resolveSetTarget(
       set.reps,
       prescribed?.reps ?? null,
+      individual?.reps ?? null,
       previous?.reps ?? null,
       planned?.repMin ?? planned?.repMax ?? null,
     ),
-    duration: firstOf(
+    duration: resolveSetTarget(
       set.durationSeconds,
       prescribed?.seconds ?? null,
+      individual?.durationSeconds ?? null,
       previous?.durationSeconds ?? null,
       planned?.targetDurationSeconds ?? null,
     ),
@@ -200,18 +212,18 @@ function effortFor(input: {
  * keep visible. Falls back to ignoring side, so a set performed before the
  * exercise was logged per-side still prefills something.
  *
- * Warm-ups are skipped: they are not what the working set should be compared
- * against, and prefilling a working set from a warm-up would put a bar-only
- * load in front of someone about to lift.
+ * Match warm-up/working role before side or number: neither role should inherit
+ * the other's historical load.
  */
 function previousSetFor(
   previous: PreviousPerformance | null,
   setNumber: number,
   side: PreviousSet["side"],
+  isWarmup: boolean,
 ): PreviousSet | null {
   if (previous === null) return null;
 
-  const working = previous.sets.filter((set) => !set.isWarmup);
+  const working = previous.sets.filter((set) => set.isWarmup === isWarmup);
   if (working.length === 0) return null;
 
   const sameSide = working.filter((set) => set.side === side);

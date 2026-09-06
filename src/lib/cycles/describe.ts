@@ -1,6 +1,7 @@
 import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
 import type { ExerciseGroupKind } from "@/lib/cycles/plan-input";
 import { formatRest } from "@/lib/workouts/rest-timer";
+import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
 /**
  * What the cycle builder prints for a planned exercise and for a cycle's dates.
@@ -11,6 +12,7 @@ import { formatRest } from "@/lib/workouts/rest-timer";
  */
 
 export type DescribedExercise = {
+  plannedSets?: PlannedSets | null | undefined;
   sets?: number | null | undefined;
   repMin?: number | null | undefined;
   repMax?: number | null | undefined;
@@ -34,7 +36,16 @@ export function exerciseLine(exercise: DescribedExercise): string {
   const parts: string[] = [];
   const sets = exercise.sets ?? null;
 
-  if (isTimedTarget(exercise)) {
+  if (exercise.plannedSets) {
+    parts.push(
+      exercise.plannedSets.items
+        .map(
+          (set) =>
+            `${set.role === "warmup" ? "W " : ""}${set.reps === null ? `${set.durationSeconds} s` : `${set.reps} reps`}${set.tempo ? ` @ ${set.tempo}` : ""}`,
+        )
+        .join(" / "),
+    );
+  } else if (isTimedTarget(exercise)) {
     const hold = `${exercise.targetDurationSeconds} s`;
     parts.push(sets === null ? hold : `${sets} × ${hold}`);
   } else {
