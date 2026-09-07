@@ -81,4 +81,10 @@ passes rewrote >50% of Phase 6/7 tasks, this phase drops to outline depth.)**
 
 ## Revision Log
 
-(empty)
+### 2026-09-07 — distinguish rescheduling from boredom
+
+Phase 3 now plans [same-week rest rotation](../260907-1605-ai-coach-and-plan-controls/plan.md).
+Moving a workout to another date does not itself indicate dislike, nonadherence or
+boredom. Consume actual completion and explicit preference signals; do not count a
+successful rest-day swap as a skipped workout in future refresh eligibility.
+This remains post-MVP; no implementation or acceptance status changed.

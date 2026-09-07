@@ -20,6 +20,16 @@ Shipping this = MVP complete.
 
 ## Assumptions
 
+- Phase 3's new [coach/control slice](../260907-1605-ai-coach-and-plan-controls/plan.md)
+  plans conversation and explicit user-requested proposals. Reuse its owned threads,
+  diff/approval, revision and idempotency contracts if shipped; do not rebuild chat.
+  This phase alone adds cycle-review/allowed-action-driven adaptation. A friendly
+  coach reply or a user-requested edit is not proof that a real cycle review exists.
+- Coach edits use versioned on-demand permission bundles; those are not review
+  `allowed_actions` IDs. Reuse the validation mechanics but require this phase's
+  actual review/action provenance for adaptation. Transport limits are per role:
+  bounded chat settings must not silently replace planner-generation budgets.
+
 - docs/AI_ARCHITECTURE.md + docs/AI_SAFETY.md are design authority.
 - Phase 3 shipped: OmniRouterGateway (probed against the live instance),
   ai_runs + plan_drafts, PlanDraft schema, validate-plan gate, transactional
@@ -127,6 +137,18 @@ domain validation gate before approval.
   exercise target adjustments + swap from allowed substitutions only.
 
 ## Revision Log
+
+### 2026-09-07 — reuse coach without weakening review requirements
+
+Conversation, profile personality and safe online plan controls move into the
+ongoing Phase 3. Extend their actual shipped proposal pipeline with review-driven
+inputs here. Existing pain/progression guards and the real-review approval gate
+still apply; no Phase 5 acceptance criterion is satisfied by the new plan.
+
+Readiness amendment: Phase 3 now explicitly owns deterministic edit permissions,
+legacy offline-start provenance/recovery, and coach-specific transport controls.
+This resolves the ownership gap without inventing reviews or weakening this phase's
+review-driven numerical limits.
 
 ### 2026-09-05 — inherit knowledge, retain adaptation ownership
 

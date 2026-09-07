@@ -24,8 +24,15 @@ knowledge to this phase after accepting the brainstorm. Execute
 [Planner knowledge and flexible schedules](./workout-planner-knowledge.md)
 as slice 4c; do not reopen completed slice 4b. Open WebUI is the research
 workspace, not a required workout-generation dependency. Phone deployment and
-physical-device checks are explicitly deferred, not passed. Rescheduling remains
-deferred under the 2026-08-29 decision and does not gate this continuation.
+physical-device checks are explicitly deferred, not passed.
+
+**Current continuation, 2026-09-07:** the accepted
+[AI Coach and plan controls](../260907-1605-ai-coach-and-plan-controls/plan.md)
+slice adds named workout conversation, profile personality, safe untouched-plan
+reset and online same-week rest-day rotation. It supersedes the 2026-08-29
+post-dogfood rescheduling deferral for this bounded control, not offline logging
+semantics or arbitrary cycle sliding. It is planned, not shipped. Knowledge review
+and grounding remain separate unfinished gates; the new chat cannot claim them.
 
 ## Assumptions
 
@@ -236,6 +243,17 @@ gate. Device checks remain unchecked despite desktop automated coverage.
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-09-07 — coach interaction and explicit plan controls planned
+
+User approved friendly customizable AI coaching, reset before a cycle starts and
+bringing the nearest future rest day forward within the same plan week while
+preserving workout order. Execution is in the linked child plan's four packages.
+Reset keeps an old plan recoverable until replacement approval; skip preserves
+cycle boundaries and existing workout IDs. Unknown starts on another offline
+device require explicit retained-data reconciliation before controls can ship.
+No code, migration, live upload or completion claim accompanies this revision.
+The older rescheduling discussion below is historical and superseded only as noted.
 
 ### 2026-09-07 — guarded knowledge publication tooling
 

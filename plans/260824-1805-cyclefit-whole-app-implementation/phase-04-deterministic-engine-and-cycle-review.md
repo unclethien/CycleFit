@@ -30,6 +30,17 @@ functions.
 
 ## Assumptions
 
+- Phase 3 now plans [coach and plan controls](../260907-1605-ai-coach-and-plan-controls/plan.md).
+  Reverify shipped revisions/change audit before review work. Same-week rest rotation
+  preserves cycle bounds and workout identity; count completed actual sessions against
+  the applicable schedule, not a rest swap as a missed workout or a reset archive as
+  a completed cycle. Late recovered logs must invalidate affected cached reviews.
+  Preserve original prescription snapshots when comparing actuals with edited plans.
+- The amended coach slice also owns on-demand deterministic edit permissions from
+  existing per-exercise prescriptions. This is not a cycle review or a persisted
+  review `allowed_actions` record. Reuse its bundle/provenance checks where suitable;
+  this phase still builds review-wide metrics, guards and action assembly.
+
 - docs/PROGRESSION_ENGINE.md is the design authority (strategies, guards,
   reason codes, config shapes) — unchanged by Phase 3 learnings until the
   Phase 3 revision pass says otherwise.
@@ -137,6 +148,19 @@ evaluation → allowed-actions assembly → persistence → UI.
   additive later.
 
 ## Revision Log
+
+### 2026-09-07 — account for explicit plan changes
+
+The new Phase 3 child plan adds user-requested changes, not computed progression.
+This phase still owns the six metrics and allowed actions. Review calculations
+must distinguish rest rotation, untouched-cycle archival and real missed workouts.
+No review implementation or real-data gate was completed by this planning update.
+
+Subsequent readiness amendment: user accepted a bounded on-demand edit-permission
+layer in Phase 3 that reuses existing deterministic prescriptions. The preceding
+distinction means no new cycle-review progression pipeline, not that the coach may
+choose numeric targets without deterministic permission. Persisted review actions
+and the real-review acceptance gate remain here.
 
 ### 2026-09-05 — consume Phase 3 planner-knowledge contracts
 

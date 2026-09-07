@@ -65,6 +65,14 @@ held-out benchmark, policy approval or publication occurred in this step.
 
 ## Constraints and non-goals
 
+Scope coordination (2026-09-07): the separately accepted
+[AI Coach and plan controls](../260907-1605-ai-coach-and-plan-controls/plan.md)
+remain in parent Phase 3. Workout-focused conversation is not a general chatbot;
+online same-week rotation is not an offline rescheduling operation. This knowledge
+slice does not own their UI. Its publication/appraisal gates remain unchanged.
+No file/knowledge import into WebUI was performed in the recorded pilot; only bounded
+summary requests. The user's possible manual uploads have not been remotely verified.
+
 - Research artifacts and bounded live summary probes authorized 2026-09-06.
   Local research-only harnesses are included. The separately authorized
   [frequency implementation](./workout-frequency.md) adds the schedule preference

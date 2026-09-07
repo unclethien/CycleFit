@@ -162,17 +162,45 @@ Adding a key is not free: `readSnapshot` requires a row for every key in
 cached workout" until one online refresh rewrites it. Worth doing deliberately,
 not incidentally.
 
-Adding a FIELD to an existing key is free, but only if it carries a Zod
-`.default()`. The whole snapshot is parsed as one object, so a newly required
+Adding a FIELD to an existing key is compatible only if its reader accepts
+absence, through an appropriate Zod `.default()` or `.optional()`. The whole
+snapshot is parsed as one object, so a newly required
 field fails the parse for every snapshot cached by an earlier build — and a
 failed parse reads back as "no cached workout", which is what an offline cold
 start would then render. `bodyweightKg`, `restTimerDefaultSeconds`, and
-`wakeLockEnabled` are defaulted for exactly this reason, and anything joining
-them should be too.
+`wakeLockEnabled` have meaningful defaults. Provenance must instead remain
+optional: defaulting an unknown plan revision would invent historical evidence.
 
 Snapshot is overwritten wholesale on refresh; it is never the source of truth
 and never merged with pending ops for display (UI reads pendingOps + snapshot
 together at render time, see §7).
+
+### Original-plan provenance
+
+The current snapshot supplies `todayPlan.planRevision`; older cached snapshots
+may omit it. A planned start copies the cached revision when known and the plan's
+original date into `planRevision`/`plannedFor`. Cache refresh, IndexedDB parsing
+and replay must preserve that original payload, even if the workout is started
+on a later day. Existing queued operations without provenance stay unknown.
+See [snapshot parsing](../src/lib/workouts/snapshot.ts),
+[materialization](../src/lib/workouts/materialize-session.ts),
+[operation validation](../src/lib/workouts/operations.ts) and the
+[end-to-end provenance coverage](../tests/integration/cycle-revision-provenance.test.ts).
+
+The server stores nullable original provenance on the session and rejects supplied
+revision/date mismatches before creating it. A rejected start and dependent sets
+remain in the queue under the existing conflict behavior; there is no automatic
+relabeling or implemented plan-change recovery endpoint. Legacy starts remain
+compatible while active-plan controls are unavailable. Accepted ledger replays
+return their original result rather than reconsidering a later revision.
+
+A revision cannot reveal a start on another disconnected device. Before active
+plan mutation is enabled, its release contract requires explicit retained-data
+recovery and a consistent read of cycle metadata/revision and plan children.
+The current [snapshot service](../src/server/services/workout-snapshot.ts) reads
+those separately, which is safe from active-tree rotation today because no such
+writer ships. A future writer must not allow a snapshot to combine a revision
+from before a change with days or prescriptions from after it.
 
 ## 3. Client operation IDs
 

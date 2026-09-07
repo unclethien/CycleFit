@@ -36,21 +36,35 @@ evidence: `plans/reports/researcher-260824-1805-foundation-stack.md`,
 
 ## Phases
 
-| #   | Phase                                                                                                            | Status                                                                                                                                                                                                                                                              |
-| --- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | [Phase 1: Foundation (M0)](./phase-01-start.md)                                                                  | **Completed 2026-08-24**                                                                                                                                                                                                                                            |
-| 2   | [Phase 2: Excel Import and Exercise Knowledge Base (M1)](./phase-02-excel-import-and-exercise-knowledge-base.md) | **Completed 2026-08-25**                                                                                                                                                                                                                                            |
-| 3   | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md)                 | In progress — logger and AI first cycle shipped; next: [planner knowledge and flexible schedules, slice 4c](./workout-planner-knowledge.md). Previous-performance device verification, phone checks and dogfooding remain deferred; rescheduling stays post-dogfood |
-| 4   | [Phase 4: Deterministic Engine and Cycle Review (M3)](./phase-04-deterministic-engine-and-cycle-review.md)       | Partly done — the progression engine shipped 2026-09-05 as Phase 4 of `plans/260903-0934-opengym-look-on-cyclefit/` (`b0d8d53`, `a8769ae`; a port of openGym's progression module); cycle review and allowed actions stay here, pending                             |
-| 5   | [Phase 5: AI Planner (M4 — MVP complete)](./phase-05-ai-planner.md)                                              | Pending                                                                                                                                                                                                                                                             |
-| 6   | [Phase 6: Inspiration Inbox (M5)](./phase-06-inspiration-inbox.md)                                               | Pending                                                                                                                                                                                                                                                             |
-| 7   | [Phase 7: Workout Refresh and Enhancements (M6)](./phase-07-workout-refresh-and-enhancements.md)                 | Pending                                                                                                                                                                                                                                                             |
+| #   | Phase                                                                                                            | Status                                                                                                                                                                                                                                                                                                                   |
+| --- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | [Phase 1: Foundation (M0)](./phase-01-start.md)                                                                  | **Completed 2026-08-24**                                                                                                                                                                                                                                                                                                 |
+| 2   | [Phase 2: Excel Import and Exercise Knowledge Base (M1)](./phase-02-excel-import-and-exercise-knowledge-base.md) | **Completed 2026-08-25**                                                                                                                                                                                                                                                                                                 |
+| 3   | [Phase 3: Workout Logger with Offline Sync (M2)](./phase-03-workout-logger-with-offline-sync.md)                 | In progress — logger and AI first cycle shipped; next implementation slice: [AI Coach and plan controls](../260907-1605-ai-coach-and-plan-controls/plan.md). [Knowledge review/publication/grounding](./workout-planner-knowledge.md), previous-performance device verification, phone checks and dogfooding remain open |
+| 4   | [Phase 4: Deterministic Engine and Cycle Review (M3)](./phase-04-deterministic-engine-and-cycle-review.md)       | Partly done — the progression engine shipped 2026-09-05 as Phase 4 of `plans/260903-0934-opengym-look-on-cyclefit/` (`b0d8d53`, `a8769ae`; a port of openGym's progression module); cycle review and allowed actions stay here, pending                                                                                  |
+| 5   | [Phase 5: AI Planner (M4 — MVP complete)](./phase-05-ai-planner.md)                                              | Pending                                                                                                                                                                                                                                                                                                                  |
+| 6   | [Phase 6: Inspiration Inbox (M5)](./phase-06-inspiration-inbox.md)                                               | Pending                                                                                                                                                                                                                                                                                                                  |
+| 7   | [Phase 7: Workout Refresh and Enhancements (M6)](./phase-07-workout-refresh-and-enhancements.md)                 | Pending                                                                                                                                                                                                                                                                                                                  |
 
 Dependencies: strictly sequential 1→2→3→4→5; 6 depends on 2+5; 7 depends on 6.
 Real-world gate: Phase 4 review needs ≥14 days of logs — build Phase 4 code
 DURING the dogfooding window that starts the moment Phase 3 ships.
 
-**Current execution decision (2026-09-05):** continue Phase 3 with
+**Current execution decision (2026-09-07):** continue Phase 3 with
+[AI Coach and plan controls](../260907-1605-ai-coach-and-plan-controls/plan.md):
+named coach conversation/profile preferences, untouched-plan reset and online
+same-week rest-day rotation. This supersedes the post-dogfood rescheduling deferral
+for this bounded control only. The new plan is pending, not implemented.
+Knowledge work remains in slice 4c with qualified review and grounding gates open.
+Whole-app Phase 4 still owns cycle review; Phase 5 owns review-driven adaptation;
+Phases 6–7 remain post-MVP. Keep the original dogfood deadline and deferred device gates.
+
+Readiness amendment (2026-09-07): the user accepted explicit legacy offline-start
+recovery, bounded deterministic edit permissions using existing prescriptions, and
+separate enforced chat budgets/cancellation. Child estimate is now 10–16 engineering
+days (previously 8–12); no date extension or implementation completion is implied.
+
+**Prior execution decision (2026-09-05):** continue Phase 3 with
 [slice 4c](./workout-planner-knowledge.md), not a replacement plan. Open WebUI
 is the research workspace (LAN-primary, HTTPS-fallback); CycleFit owns reviewed
 knowledge and still calls OmniRouter for workout generation. Hardware testing
@@ -90,6 +104,12 @@ replacement and replay protection. See the
 [verification report](../reports/test-260907-1530-knowledge-publication.md).
 No real corpus was published or connected to generation. Qualified review,
 baseline policies and runtime grounding remain open; Phase 3 is still in progress.
+
+Open WebUI import check (2026-09-07): the recorded
+[pilot](./reports/test-260906-1224-qwen-extraction-pilot.md) sent bounded source
+summaries in inference requests, not persistent file/knowledge uploads. No import
+by the assistant is recorded. Exercise catalog import was into CycleFit's database,
+not WebUI. Manual uploads by the user have not been checked remotely.
 
 ## Revision-pass protocol (user decision 2026-08-24)
 
