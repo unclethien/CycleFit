@@ -38,7 +38,7 @@ async function fixture(cardKey = "example", patch: Partial<KnowledgeContent> = {
   return { ...result, sourceId };
 }
 
-/** Test-only attestation. No application publication/approval entrypoint exists. */
+/** Test-only attestation bypasses maintenance tooling to exercise database guards. */
 async function approve(id: string, sourceId: string) {
   await db
     .update(sources)
