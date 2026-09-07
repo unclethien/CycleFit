@@ -1,0 +1,16 @@
+{
+  "count": 33,
+  "wall": {
+    "min": 17875,
+    "max": 38730,
+    "median": 27329,
+    "total": 926622
+  },
+  "outputTokens": 17612,
+  "inputTokens": 29763,
+  "tps": {
+    "min": 19.62,
+    "median": 19.83,
+    "max": 19.92
+  }
+}

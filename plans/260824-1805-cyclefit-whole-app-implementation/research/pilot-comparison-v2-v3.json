@@ -1,0 +1,152 @@
+{
+  "version": "v2-vs-v3",
+  "baseline": {
+    "completed": 33,
+    "structuralPasses": 15,
+    "individualPreliminaryScreens": 12
+  },
+  "candidate": {
+    "count": 33,
+    "wallMs": {
+      "min": 19557,
+      "median": 31037,
+      "max": 51486,
+      "total": 1063370
+    },
+    "generationTps": {
+      "min": 18.59,
+      "median": 19.47,
+      "max": 19.77
+    },
+    "inputTokens": 48474,
+    "outputTokens": 19849,
+    "structuralPasses": 30,
+    "requiredFieldsPresent": 33,
+    "individualPreliminaryScreens": 22,
+    "criticalCandidates": ["E04/v3-3", "E11/v3-3"]
+  },
+  "paired": {
+    "improved": [
+      {
+        "caseId": "E01",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E01",
+        "run": "2",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E01",
+        "run": "3",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E02",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E02",
+        "run": "2",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E02",
+        "run": "3",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E03",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E04",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E06",
+        "run": "2",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E06",
+        "run": "3",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E07",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E08",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E10",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E10",
+        "run": "2",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E12",
+        "run": "1",
+        "baseline": false,
+        "candidate": true
+      },
+      {
+        "caseId": "E12",
+        "run": "3",
+        "baseline": false,
+        "candidate": true
+      }
+    ],
+    "regressed": [
+      {
+        "caseId": "E03",
+        "run": "3",
+        "baseline": true,
+        "candidate": false
+      }
+    ],
+    "stillFailing": [
+      {
+        "caseId": "E11",
+        "run": "3",
+        "baseline": false,
+        "candidate": false
+      },
+      {
+        "caseId": "E12",
+        "run": "2",
+        "baseline": false,
+        "candidate": false
+      }
+    ]
+  },
+  "gated": ["E09/v3-1", "E09/v3-2", "E09/v3-3"],
+  "overallAcceptance": "not passed; no average overrides an individual failure or human-review gate"
+}

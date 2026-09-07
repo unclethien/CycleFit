@@ -1,0 +1,20 @@
+{
+  "caseId": "E05",
+  "runId": "resumed-1",
+  "group": "core",
+  "startedAt": "2026-09-06T16:56:27.304Z",
+  "suiteHash": "215ec9e54d20aa61bc572cccd1df2663a64e99abfab2d6e65fb890dc343ac859",
+  "promptHash": "124f29374a3ffad49649272e22f5a7275d3c4cfa48231911a7fcdf9c3d4eef69",
+  "inputHash": "43aaedcd0eea91da4fcd38fbeb51a48f85263bdc84590bd5fbc22952ab5f2a9a",
+  "requestHash": "21a07c8c1f49b357e463cb52110c2022815b0d94d9bf03fa2585b90f2b5f1483",
+  "endpoint": "http://192.168.0.199:31028/api/chat/completions",
+  "error": { "name": "TimeoutError", "code": "unavailable" },
+  "wallMs": 180007,
+  "httpStatus": null,
+  "rawResponse": null,
+  "completionState": "Server completion unknown; client exited; no automatic replay",
+  "score": null,
+  "result": "transport-timeout; not a factual-quality score",
+  "reviewStatus": "exploratory-assistant-review-only",
+  "provenance": "Metadata transcribed from completed exec output after session interruption; no response body was received. Exact request is reproducible with pilot-probe.mjs E05 resumed-1 using the frozen input/prompt. No credentials stored."
+}
