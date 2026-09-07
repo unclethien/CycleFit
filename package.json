@@ -25,6 +25,7 @@
     "media:fetch": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/fetch-exercise-media.ts",
     "backfill:embeddings": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/backfill-embeddings.ts",
     "sweep:ledger": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/sweep-ledger.ts",
+    "knowledge:publish": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/publish-training-knowledge.ts",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

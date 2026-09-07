@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { knowledgeFingerprint } from "../knowledge/knowledge-fingerprint";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   knowledgeDraftSchema,
@@ -51,9 +51,7 @@ export async function createKnowledgeDraft(
   const orderedCitations = [...value.citations].sort((a, b) =>
     a.sourceId.localeCompare(b.sourceId),
   );
-  const hash = createHash("sha256")
-    .update(JSON.stringify({ content: value.content, citations: orderedCitations }))
-    .digest("hex");
+  const hash = knowledgeFingerprint(value);
   return db.transaction(async (tx) => {
     await tx
       .insert(cards)
