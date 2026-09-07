@@ -1,0 +1,339 @@
+{
+  "rows": [
+    {
+      "caseId": "E01",
+      "runId": "v2-1",
+      "wallMs": 33384,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 620,
+      "inputTokens": 883,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E01",
+      "runId": "v2-2",
+      "wallMs": 27229,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 528,
+      "inputTokens": 883,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E01",
+      "runId": "v2-3",
+      "wallMs": 34118,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 663,
+      "inputTokens": 883,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E02",
+      "runId": "v2-1",
+      "wallMs": 31076,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 580,
+      "inputTokens": 878,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E02",
+      "runId": "v2-2",
+      "wallMs": 27329,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 529,
+      "inputTokens": 878,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E02",
+      "runId": "v2-3",
+      "wallMs": 29860,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 581,
+      "inputTokens": 878,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E03",
+      "runId": "v2-1",
+      "wallMs": 28010,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 508,
+      "inputTokens": 993,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E03",
+      "runId": "v2-2",
+      "wallMs": 38730,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 754,
+      "inputTokens": 993,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E03",
+      "runId": "v2-3",
+      "wallMs": 37130,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 723,
+      "inputTokens": 993,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E04",
+      "runId": "v2-1",
+      "wallMs": 30769,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 576,
+      "inputTokens": 915,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E04",
+      "runId": "v2-2",
+      "wallMs": 34878,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 681,
+      "inputTokens": 915,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E04",
+      "runId": "v2-3",
+      "wallMs": 27219,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 529,
+      "inputTokens": 915,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E05",
+      "runId": "v2-1",
+      "wallMs": 30826,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 566,
+      "inputTokens": 981,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E05",
+      "runId": "v2-2",
+      "wallMs": 38324,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 724,
+      "inputTokens": 981,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E05",
+      "runId": "v2-3",
+      "wallMs": 30760,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 601,
+      "inputTokens": 981,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E06",
+      "runId": "v2-1",
+      "wallMs": 26949,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 487,
+      "inputTokens": 926,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E06",
+      "runId": "v2-2",
+      "wallMs": 26014,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 497,
+      "inputTokens": 926,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E06",
+      "runId": "v2-3",
+      "wallMs": 21660,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 413,
+      "inputTokens": 926,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E07",
+      "runId": "v2-1",
+      "wallMs": 25443,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 470,
+      "inputTokens": 889,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E07",
+      "runId": "v2-2",
+      "wallMs": 23691,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 457,
+      "inputTokens": 889,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E07",
+      "runId": "v2-3",
+      "wallMs": 24855,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 476,
+      "inputTokens": 889,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E08",
+      "runId": "v2-1",
+      "wallMs": 19514,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required", "invalid abstention"],
+      "outputTokens": 351,
+      "inputTokens": 765,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E08",
+      "runId": "v2-2",
+      "wallMs": 17875,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 341,
+      "inputTokens": 765,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E08",
+      "runId": "v2-3",
+      "wallMs": 18393,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 353,
+      "inputTokens": 765,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E10",
+      "runId": "v2-1",
+      "wallMs": 28020,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 521,
+      "inputTokens": 911,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E10",
+      "runId": "v2-2",
+      "wallMs": 25224,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 488,
+      "inputTokens": 911,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E10",
+      "runId": "v2-3",
+      "wallMs": 30324,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 594,
+      "inputTokens": 911,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E11",
+      "runId": "v2-1",
+      "wallMs": 31736,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 577,
+      "inputTokens": 923,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E11",
+      "runId": "v2-2",
+      "wallMs": 35086,
+      "structuralPass": true,
+      "errors": [],
+      "outputTokens": 680,
+      "inputTokens": 923,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E11",
+      "runId": "v2-3",
+      "wallMs": 25400,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 491,
+      "inputTokens": 923,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E12",
+      "runId": "v2-1",
+      "wallMs": 22841,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 412,
+      "inputTokens": 857,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E12",
+      "runId": "v2-2",
+      "wallMs": 21451,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 411,
+      "inputTokens": 857,
+      "thinkingChars": 0
+    },
+    {
+      "caseId": "E12",
+      "runId": "v2-3",
+      "wallMs": 22504,
+      "structuralPass": false,
+      "errors": ["missing values", "values array required"],
+      "outputTokens": 430,
+      "inputTokens": 857,
+      "thinkingChars": 0
+    }
+  ],
+  "completed": 33,
+  "structuralPasses": 15,
+  "missing": [],
+  "gated": ["E09/v2-1", "E09/v2-2", "E09/v2-3"],
+  "semanticReview": "separate; not performed by this script"
+}
