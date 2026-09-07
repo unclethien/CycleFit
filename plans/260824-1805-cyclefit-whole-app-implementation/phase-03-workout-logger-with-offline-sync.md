@@ -19,6 +19,14 @@ has no internet), history. **Dogfooding starts the day this ships** —
 contingency trigger 2026-10-15: cut to deterministic template first cycle
 (the ENABLE_AI=false fallback, built regardless) rather than slip.
 
+**Current continuation, 2026-09-05:** the user added evidence-informed planner
+knowledge to this phase after accepting the brainstorm. Execute
+[Planner knowledge and flexible schedules](./workout-planner-knowledge.md)
+as slice 4c; do not reopen completed slice 4b. Open WebUI is the research
+workspace, not a required workout-generation dependency. Phone deployment and
+physical-device checks are explicitly deferred, not passed. Rescheduling remains
+deferred under the 2026-08-29 decision and does not gate this continuation.
+
 ## Assumptions
 
 - Offline stack per `plans/reports/researcher-260824-1805-pwa-offline.md`:
@@ -35,7 +43,8 @@ contingency trigger 2026-10-15: cut to deterministic template first cycle
   from equipment/user toggle, not a modality. Timed/distance/cardio exercises
   enter the KB via Phase 2's create-custom-exercise form.
 - Onboarding kept minimal (profile basics + equipment + effort scale) — full
-  preference tuning arrives with Phase 4/5 needs.
+  preference tuning arrives with Phase 4/5 needs, except desired weekly workout
+  count and knowledge applicability inputs now owned by slice 4c.
 
 **Revision pass 2026-08-24 (after Phase 1 completed).** Assumptions re-checked;
 all still hold. One changes _how_ the service-worker work is done:
@@ -160,11 +169,19 @@ is authoritative once synced. Mutation contract:
    transactional approval service (Phase 4/5 reuse this). Timebox: 1.5 weeks
    — overrun = ship template path + approve-only review, defer AI call/edits
    to Phase 5 (contingency in plan.md).
+   4c. **Evidence-informed planner continuation:** research and review training
+   guidance; Open WebUI/Ollama research tooling with LAN-primary/HTTPS-fallback
+   access; versioned knowledge in existing PostgreSQL; frequency-aware planning,
+   structured group/per-set prescriptions, and evidence-backed explanations.
+   Follow [the execution detail](./workout-planner-knowledge.md) for dependencies,
+   files, validation, rollout, and open prerequisites. Existing progression math
+   remains deterministic; cycle review/adaptation still belongs to Phases 4/5.
 5. Today screen — **client route, SW-precached shell, hydrates
    Dexie-snapshot-first** (offline cold-start is the defining requirement;
    FRONTEND_DATA_ARCHITECTURE §1) + unsynced badge. Include simple
-   **reschedule** (move today's workout to another day in cycle via op —
-   swaps workout_days.day_offset).
+   rest-day state. **Rescheduling is deferred** until after dogfooding; the
+   2026-08-29 decision supersedes the original offline day-offset swap proposal.
+   No new offline operation kind is authorized by this continuation.
 6. Logger: strength flow first (prefill from previous-performance service,
    tap-to-complete, plate-aware +/- steppers) → timers (timestamp-recompute,
    visibilitychange, Wake Lock w/ setting + fallback) → superset flow →
@@ -180,7 +197,9 @@ is authoritative once synced. Mutation contract:
    (log workout offline → reconnect → verify server state, refresh mid-workout,
    resume).
 10. **Dogfood deploy to TrueNAS + first real gym session.** Record friction
-    list; start 14-day data window for Phase 4.
+    list; start 14-day data window for Phase 4. Deferred by user 2026-09-05;
+    not a prerequisite to starting slice 4c research, still required for the
+    real-device/dogfood claims and final phase completion.
 
 ## Success Criteria
 
@@ -196,6 +215,12 @@ is authoritative once synced. Mutation contract:
 - [x] Onboarding → AI-generated first cycle → validated → approved → active (or template fallback if AI unavailable); invalid drafts cannot activate
 - [ ] First real gym session logged from that cycle (dogfood gate) before 2026-10-15
 - [x] `pnpm verify` + e2e green (re-confirmed 2026-09-02 after D6: verify, integration and e2e all green)
+- [ ] Slice 4c research, reviewed knowledge publication, and LAN-primary/HTTPS-fallback research access verified
+- [ ] Slice 4c requested-frequency, structured prescription, grounded-generation, and compatibility acceptance gates pass
+
+Checked release verification above is historical evidence, not the current
+worktree's release status. See the latest gateway notes and slice 4c release
+gate. Device checks remain unchecked despite desktop automated coverage.
 
 ## Risk Assessment
 
@@ -211,6 +236,80 @@ is authoritative once synced. Mutation contract:
   Lock only UX. Signal = drift >2 s; response = fix recompute, never trust ticks.
 
 ## Revision Log
+
+### 2026-09-07 — guarded knowledge publication tooling
+
+The [publication execution contract](./workout-planner-knowledge.md) now has a
+maintenance-only JSON command: read-only preview by default, explicit backup and
+review attestations for atomic publication, immutable provenance and guarded
+supersession. Existing candidate and planner runtime contracts remain unchanged.
+Only the isolated, backed-up test database received synthetic test writes. No
+real corpus publication, model calls, migrations or production changes occurred.
+See [verification](../reports/test-260907-1530-knowledge-publication.md).
+Qualified content review, baseline policies, grounding and real-device gates
+remain open; this does not complete Phase 3 or the whole C acceptance gate.
+
+### 2026-09-06 — knowledge storage without publication
+
+The [knowledge infrastructure checkpoint](./knowledge-infrastructure.md) adds
+public-source provenance, immutable card versions and reviewed-only applicable
+retrieval. Candidate writers cannot approve; no publication surface or planner
+wiring exists. Local databases were backed up before the additive migration;
+the development corpus remains empty. Verification and remaining boundaries are
+in [the report](../reports/test-260906-1519-knowledge-infrastructure.md).
+This does not complete the combined research/publication/grounding gate.
+
+### 2026-09-06 — structured prescription compatibility
+
+The [structured-prescription checkpoint](./structured-prescriptions.md) implements
+generated groups, individual reps/seconds, warm-up roles and tempo through
+editor, persistence and offline logger. Additive nullable JSONB keeps scalar
+fallback; old-client omission is preserved and recorded values win. Review
+caught and fixed oversized/stale calculated duration writes. Local migration
+was backed up; final regression evidence is recorded in the checkpoint.
+Phase 3 remains open for reviewed knowledge, grounded generation and deferred
+real-device/dogfood gates. No live model calls, account workout changes,
+knowledge publication or deployment belong to this slice.
+
+### 2026-09-05 — planner knowledge continues Phase 3
+
+User accepted an evidence-informed fitness-coach knowledge scope and the split
+between Open WebUI research, local Ollama extraction candidates, CycleFit-owned
+approved knowledge, and subscription-backed OmniRouter workout generation.
+Requested updating this existing plan, not creating a replacement plan.
+
+Open WebUI primary: `http://192.168.0.199:31028`; fallback:
+`https://openwebui.thienng.dev`. HTTP is the initial interpretation of the
+scheme-less LAN address; verify before credentials are sent. Both addresses
+refer to the same intended TrueNAS-hosted service, not independent failover
+compute. Ollama's direct address and exact model tag are not yet verified.
+
+The full contract is [slice 4c](./workout-planner-knowledge.md). Six training days
+are an example, not a default; existing 2–7-day compatibility is preserved.
+Phone testing is deferred at the user's request. No real completed workout or
+saved AI draft is implied by earlier temporary-account smoke tests. The current
+account's existing workout data must not be silently replaced to test this slice.
+
+Planning only: no implementation, remote configuration, credentials, schema,
+workout data, or deployment changed. Completed slices remain immutable records.
+
+### 2026-09-05 — live AI onboarding verified
+
+The final manual criterion in the AI-first-cycle slice passed after the user
+selected `agy/claude-opus-4-6-thinking`, approved its persistent configuration,
+and the development server was restarted. Real browser registration and
+onboarding produced a visible AI draft through `POST /api/cycles/generate`
+(201); the successful run resolved `claude-opus-4-6-thinking` on Antigravity,
+74,733 ms, with no repair. The stored plan passed the domain gates and remained
+unapproved. Temporary accounts, invitation, and generated rows were cleaned up
+after a verified backup; original users were preserved.
+
+Evidence and release-verification limitations are recorded in
+`plans/260902-1955-phase-03-slice-4b-ai-first-cycle/phase-03-omnirouter-gateway.md`.
+The parent phase remains in progress: rescheduling, previous-performance
+verification, physical-device offline/timer checks, and dogfooding are still
+open. The AI-first-cycle slice's UI phase already shipped; it is not the next
+implementation step.
 
 ### 2026-09-05 — 4b: the first cycle is generated
 

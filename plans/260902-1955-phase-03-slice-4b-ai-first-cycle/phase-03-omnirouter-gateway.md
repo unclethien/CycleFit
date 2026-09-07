@@ -13,7 +13,7 @@ dependencies: [2]
 
 Replace the `ENABLE_AI=true` throw with a real `OmniRouterGateway` for the
 planner role: an OpenAI-compatible chat call with strict JSON schema output, a
-45 s timeout, bounded transport retry, one repair pass, header metadata into
+120 s timeout, bounded transport retry, one repair pass, header metadata into
 `ai_runs`, and the versioned first-cycle prompt. This is the deferrable phase
 under the timebox (plan decision 12) and is cooked last, after Phase 4
 (Validation Session 1, V3), so the onboarding journey already works on the
@@ -31,7 +31,7 @@ strict: true, schema: planDraftJsonSchema } } }`.
   - Parse `choices[0].message.content` → `JSON.parse` → `planDraftSchema.safeParse`.
     On failure, one repair request with the same schema, the original content
     and the Zod issues as a data block; re-parse.
-  - Timeout 45 s per request via `AbortSignal.timeout`; on transport error
+  - Timeout 120 s per request via `AbortSignal.timeout`; on transport error
     or 5xx retry twice with 500 ms then 1500 ms backoff; 4xx is terminal.
   - `ai_runs`: `requested_model` = the configured `AI_PLANNER_MODEL` value
     actually sent as the body's `model` field (itself a logical role name
@@ -163,10 +163,70 @@ embeddings fall back across two base URLs, which has no analogue here.
 - [x] The gateway takes an injected config and stub `fetch`; nothing in it
       reads `env`.
 - [x] `pnpm verify` and `pnpm test:integration` green.
-- [ ] Manual smoke against the user's OmniRouter produced an `ai` draft.
-      Runs after the commit, by the user; the phase closes code-complete with
-      this box open and is ticked when the result comes back.
-      <!-- Updated: Brainstorm continuation 2026-09-05 -->
+- [x] Manual smoke against the user's OmniRouter produced an `ai` draft.
+      Verified through the real generation service on 2026-09-05 with the
+      selected model passed as a process override, then confirmed through real
+      browser onboarding after persisting the configuration and restarting the
+      dev server later that evening.
+
+## Smoke Results
+
+Run 2026-09-05 against the user's OmniRouter (`omnirouter.thienng.dev/v1`),
+driving the real `generateFirstCycle` against the dev database with only the
+model call live. Prompt measured at 301 candidates, ~45 k characters,
+17,011 prompt tokens as counted by the router.
+<!-- Updated: Live smoke 2026-09-05 -->
+
+Two assumptions this phase shipped unproven are now proven:
+
+- **Strict `json_schema` is honored**, and `planDraftSchema.safeParse` accepted
+  the returned content with no repair pass. The Phase 1 JSON-schema
+  post-processor needs no change. Support is per model, not per route: a sweep
+  of all 393 catalog entries found 115 that return bare conforming JSON and 20
+  that wrap conforming JSON in a markdown fence, with both kinds present under
+  the same provider prefix.
+- **Every `x-omniroute-*` header name is correct.** `model`, `provider`,
+  `latency-ms`, `response-cost` and `request-id` all arrived populated and
+  mapped onto the right `ai_runs` columns.
+
+The first end-to-end run overran the deadline and so exercised the fallback
+ladder for real: an `ai_runs` row `status=timeout`, `latency_ms` 45005, null
+`resolved_model` and null `cost_metadata`, and the user still received a
+complete fourteen-day `deterministic` cycle. The ladder behaves as designed.
+
+Measured latency for the real prompt, sorted by speed:
+
+| Model                          | Latency | Strict schema              | Cost   |
+| ------------------------------ | ------- | -------------------------- | ------ |
+| `cc/claude-haiku-4-5-20251001` | 20.5 s  | no — fenced in ` ```json ` | $0.038 |
+| `codex/gpt-5.6-luna-low`       | 55.3 s  | yes                        | $0.035 |
+| `cx/gpt-5.5-low`               | 64.2 s  | yes                        | $0.188 |
+| `cx/gpt-5.6-sol-low`           | 82.0 s  | yes                        | $0.212 |
+| `cx/gpt-5.6-sol-medium`        | 88.6 s  | yes                        | $0.152 |
+
+Two findings change what this phase assumed:
+
+1. **No schema-enforcing model answers inside `REQUEST_TIMEOUT_MS` (45 s).**
+   The floor is ~55 s. The cost is generation, not reasoning: `sol-low` and
+   `sol-medium` spent 181 and 598 reasoning tokens respectively and still took
+   82 s and 89 s, because the plan body itself is 3–4.8 k output tokens at
+   roughly 50 tokens/second. Lowering reasoning effort is not a lever here.
+2. **Some models answer with the JSON inside a markdown fence.** Twenty
+   catalog entries — the Haiku 4.5, Opus 4.6, Opus 5, Sonnet 4.5 and Sonnet 5
+   families under the `cc/`, `claude/` and `no-think/` prefixes — return
+   conforming JSON wrapped in ` ```json `, which `JSON.parse` rejects and
+   which would cost a repair round-trip on every call. Sibling models on the
+   very same prefix (`cc/claude-sonnet-4-6`, `cc/claude-opus-4-7`,
+   `cc/claude-opus-4-8`) return bare JSON, so this cannot be predicted from the
+   route and has to be measured per model.
+
+Catalog health, from the full 393-entry sweep: 103 entries answer 400 (absent
+from the live catalog despite being listed), 127 answer 5xx, 16 answer 403 and
+4 are rate-limited by their upstream. A serial re-probe of the 5xx set
+confirmed those are genuinely unavailable rather than an artifact of the
+sweep's own concurrency. `/v1/models` exists on the deployment but rejects the
+chat API key, so the catalog cannot be enumerated with the credential the app
+holds.
 
 ## Risk Assessment
 
@@ -177,7 +237,90 @@ embeddings fall back across two base URLs, which has no analogue here.
   the template and the run row says `failed_validation` via the domain path.
   Signal: repeated `invalid` drafts in `plan_drafts`. Response: tighten the
   prompt; consider lowering temperature.
-- **Latency above 45 s** on a slow model. Signal: `timeout` rows. Response:
-  pick a faster model; the timeout is a constant in one place.
+- **Latency above 120 s** on a slow model. Signal: `timeout` rows. Response:
+  choose another measured model; a larger application deadline cannot fix an
+  upstream timeout. Schema repair has its own deadline, so total synchronous
+  generation can exceed two minutes and reverse-proxy limits must accommodate it.
 - **Timebox.** If Phases 1, 2 and 4 consume the box, this phase is deferred
   and the template ships (plan decision 12).
+
+## Selected model and service smoke — 2026-09-05
+
+User selected `agy/claude-opus-4-6-thinking` after the
+[subscription-route comparison](../reports/test-260905-2013-subscription-planner-models.md).
+Claude Code, Codex, Antigravity, and Microsoft 365 Chat are subscription routes
+per the user; reported cost headers are not evidence of incremental billing.
+The earlier measurements above are historical, not a current catalog guarantee.
+
+Raised the per-request deadline from 45 to 120 seconds. A real
+`generateFirstCycle` call with the configured gateway URL/key and a process-only
+planner override completed in 64.030 seconds. One `ai_runs` row was `succeeded`,
+resolved to `claude-opus-4-6-thinking`, provider `antigravity`, latency 63,703 ms,
+reported response cost `0.0000000000`, no repair, zero validation errors.
+It linked one `plan_drafts` row to one `training_cycles` row with `source=ai`.
+Both remained drafts; `user_approved` stayed null. No activation was attempted.
+
+The stored plan passed the domain gates. Training offsets were 0, 2, 4, 7, 9,
+11; estimated sessions were 33, 38, 32, 32, 39, 33 minutes against a 60-minute
+budget. The temporary user and its run/draft/cycle rows were removed after
+inspection; original users were preserved. A custom-format database backup was
+verified with `pg_restore --list` before the smoke.
+
+The privacy hook initially rejected the persistent `.env.local` model edit.
+That file and the existing dev server were left unchanged until the user
+explicitly approved access; see the browser verification below. `pnpm verify`
+stopped on existing Markdown formatting
+issues; focused gateway tests, lint, typecheck, and 1,454 unit/DOM tests passed
+separately. All 484 integration tests passed. After formatting the owning phase
+notes, the only remaining formatting failure is the pre-existing handoff
+`plans/handoffs/omnirouter-planner-model-selection-20260905-2001.md`.
+
+The normal Turbopack production build failed on a CSS worker's local port bind
+(`Operation not permitted`), including an escalated retry. The installed CLI's
+supported alternative, `pnpm exec next build --webpack && pnpm exec serwist build`,
+passed with static generation and service-worker output. Project build scripts
+were not changed. `pnpm verify` is not green, and the full e2e suite was not
+rerun in this continuation. These limits remain explicit rather than being
+treated as a complete verification pass.
+
+The old `tmp-stage2.ts` scratch harness was moved out of the repository to
+`/private/tmp/cyclefit-model-selection-ideFZs/previous-stage2.ts`, retaining a
+recoverable copy. Verified development/test database dumps and sanitized smoke
+measurements are in the same temporary directory. No commit or push was made.
+
+## Persistent configuration and browser verification — 2026-09-05
+
+After explicit user approval, changed only `AI_PLANNER_MODEL` in `.env.local`
+to `agy/claude-opus-4-6-thinking`. Non-echoing checks confirmed the persisted
+model and `ENABLE_AI=true`. Restarted the verified existing dev server on port
+3000 with no model override. The replacement server is intentionally left
+running for the user.
+
+No connected browser was available through the browser plugin. Used the
+project's installed Playwright Chromium and virtual passkey helper in a fresh
+browser context. A verified database backup preceded a temporary invitation
+and registration fixture; the existing users and catalog were not reset.
+
+The real registration flow reached onboarding. Submitted goal, intermediate
+experience, metric/RIR preferences, Saturday/Monday/Wednesday availability,
+60-minute budget, and eight equipment selections through the UI. The actual
+`POST /api/cycles/generate` returned 201, then `/plan/[id]` displayed the cycle
+editor, "Suggested By AI", its summary, Regenerate, and Start this cycle.
+Fourteen day cards were present. Nothing was activated.
+
+Onboarding submission to rendered draft took 76.211 seconds. The linked
+`ai_runs` row was `succeeded`, requested `agy/claude-opus-4-6-thinking`, resolved
+`claude-opus-4-6-thinking`, provider `antigravity`, latency 74,733 ms, reported
+cost `0.0000000000`, no repair, zero validation errors. Stored cycle source
+was `ai`; cycle and plan remained drafts, with `user_approved=null`.
+
+Rechecked the stored payload through the domain gates: offsets 0, 2, 4, 7, 9,
+11; estimated minutes 33, 35, 32, 31, 32, 31. No credential appeared in the
+persisted records. Closed the isolated browser and removed only its temporary
+users, invitation, runs, drafts, and cycles. Original users were preserved.
+The slice's final manual criterion is now satisfied. The formatting and normal
+Turbopack production-build limitations recorded above remain separate from this
+successful live browser check.
+
+Sanitized result: `/private/tmp/cyclefit-model-selection-ideFZs/browser-smoke-result.json`.
+Reviewed screenshot: `/private/tmp/cyclefit-model-selection-ideFZs/browser-ai-draft.png`.

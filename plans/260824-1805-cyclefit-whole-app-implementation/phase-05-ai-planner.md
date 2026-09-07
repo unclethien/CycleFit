@@ -27,8 +27,14 @@ Shipping this = MVP complete.
   adaptation prompt (plan-v2 with allowed actions), diff view, and richer
   review UI — it does NOT rebuild the pipeline.
 - Phase 4 shipped: cycle_reviews + allowed_actions + deterministic draft path.
-- PlanDraft Zod schema per PRODUCT_SPEC §18 (schemaVersion 1); one repair
-  attempt on validation failure, then deterministic fallback offered.
+- PlanDraft Zod schema per PRODUCT_SPEC §18; verify the latest version and
+  legacy readers after Phase 3 [slice 4c](./workout-planner-knowledge.md), rather
+  than assuming version 1. One schema-repair attempt; domain-invalid plans fall
+  back without a repair loop.
+- Reuse slice 4c's reviewed evidence retrieval, citation/provenance contract,
+  scheduling and prescription representations when shipped. Open WebUI remains
+  a research dependency only; the adaptation request must work without it.
+  User history remains private input, never shared training-knowledge content.
 - A real cycle review from dogfood data exists (or Phase 4 risk response
   applies: seeded review for dev, real review before first real approval).
 
@@ -122,4 +128,12 @@ domain validation gate before approval.
 
 ## Revision Log
 
-(empty)
+### 2026-09-05 — inherit knowledge, retain adaptation ownership
+
+The user added planner knowledge to the existing Phase 3 as slice 4c. This
+phase extends that planner with actual cycle-review context and allowed actions;
+it does not rebuild knowledge storage, retrieval or Open WebUI integration.
+Carry groups, planned-set targets and evidence versions through the diff/edit/
+approval flow. Validate all numerical adaptation against Phase 4 allowed actions,
+even if retrieved material suggests a different progression. Recheck the shipped
+contracts at phase start; no future capability is claimed implemented here.

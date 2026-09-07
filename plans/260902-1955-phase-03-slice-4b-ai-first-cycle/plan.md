@@ -87,9 +87,10 @@ pushed):
    one. Novelty is honored by the model only.
 8. **`OmniRouterGateway` implements `generateWorkoutPlan` only**; the three
    other methods throw "not implemented" until their slices.
-9. **Planner call is synchronous with a 45 s timeout**, one repair attempt on
+9. **Planner call is synchronous with a 120 s per-request timeout**, one repair attempt on
    Zod failure, bounded transport retry (2, short backoff), then the template.
-   The UI shows a generating state.
+   The UI shows a generating state. Raised from 45 s on 2026-09-05 after the
+   selected subscription route required about a minute for a valid full plan.
 10. **Free-text restrictions reach the prompt as labeled data only.** The
     template cannot honor them and the review banner says so.
 11. **Regenerate is offered only when AI is on.** With AI off it would return
@@ -173,9 +174,12 @@ plan's Phase 1.
       approve or reject.
 - [x] `pnpm verify`, `pnpm test:integration`, `pnpm test:e2e` all green; no
       new env var; no migration.
-- [ ] Manual: with `AI_PLANNER_MODEL` pinned and `ENABLE_AI=true` on the dev
+- [x] Manual: with `AI_PLANNER_MODEL` pinned and `ENABLE_AI=true` on the dev
       server, onboarding produces an `ai`-sourced draft; the run row shows the
       resolved model.
+      Browser smoke passed 2026-09-05 after persisting the selected model and
+      restarting the dev server: HTTP 201, visible "Suggested By AI", `source=ai`,
+      provider `antigravity`, resolved `claude-opus-4-6-thinking`, 74,733 ms.
 - [x] Parent Phase 3 file: revision-log entry for 4b, criterion line 196
       ticked; whole-app `plan.md` Phase 3 row updated.
 
@@ -214,12 +218,11 @@ plan's Phase 1.
 
 ## Unresolved questions
 
-1. Concrete value for `AI_PLANNER_MODEL` (user sets it in `.env.local`; the
-   agent never reads that file). Needed only for the manual criterion.
-   Resolved 2026-09-05: Phase 3 ships code-complete against a stubbed `fetch`
-   and the user runs the live smoke afterwards, reporting the resolved model
-   and latency back for the phase notes.
-   <!-- Updated: Brainstorm continuation 2026-09-05 -->
+No model-selection or onboarding questions remain. User selected
+`agy/claude-opus-4-6-thinking`, approved the protected configuration edit, and
+the restarted dev server passed live browser onboarding on 2026-09-05. Details
+and the remaining release-verification limitations are in the gateway phase
+notes; the parent Phase 3 still owns rescheduling, device checks, and dogfooding.
 
 ## Validation Log
 

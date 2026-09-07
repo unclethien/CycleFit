@@ -29,9 +29,10 @@ private workout history. The
 [knowledge contracts](../src/lib/knowledge/knowledge-card.ts),
 [candidate repository](../src/server/repositories/training-knowledge.ts) and
 [reviewed-only retrieval service](../src/server/services/planner-knowledge.ts)
-are maintenance infrastructure, not a new planner or chatbot. No route, approval
-command or generator currently consumes them; an empty corpus therefore cannot
-alter the existing OmniRouter/template paths.
+are maintenance infrastructure, not a new planner or chatbot. A
+[maintenance publication command](./training-knowledge-publication.md) previews
+and publishes explicitly reviewed packets. No HTTP route or generator consumes
+this corpus; an empty corpus cannot alter the existing OmniRouter/template paths.
 
 Explicit population, experience, goal and context facts are required because a
 text match is not evidence of applicability. Missing facts are not inferred.
@@ -42,9 +43,10 @@ must decide its fallback instead of claiming that an outage means no evidence.
 
 Source reuse permission and review metadata are prerequisites, not proof that
 professional credentials or the source's claims were independently verified.
-There is intentionally no publication surface until the review workflow is
-implemented. Qualified review and cited-output validation remain required before
-runtime grounding. Existing research candidates must not be loaded as approvals.
+The command requires explicit review attestations and reuse decisions, but does
+not authenticate reviewers or appraise evidence. Qualified review and cited-output
+validation remain required before runtime grounding. Existing research candidates
+must not be loaded as approvals.
 
 ## AiGateway interface
 
