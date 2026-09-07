@@ -42,6 +42,12 @@ functions.
   into cycle_reviews.metrics jsonb later — no migration needed.
 - Review computed on demand (button on cycle end + auto when cycle
   window closes at first Today visit) — no cron infra.
+- Phase 3 continuation [slice 4c](./workout-planner-knowledge.md) plans desired
+  frequency, reviewed policy versions and structured per-set/group targets.
+  Verify what actually shipped before implementing review: use compatible
+  readers and its explicit progression precedence, not an assumed uniform rep
+  target. Completed actual logs remain the metric source; evidence retrieval
+  does not compute progression or invent allowed actions.
 
 ## Requirements
 
@@ -132,4 +138,10 @@ evaluation → allowed-actions assembly → persistence → UI.
 
 ## Revision Log
 
-(empty)
+### 2026-09-05 — consume Phase 3 planner-knowledge contracts
+
+Slice 4c was added to the ongoing Phase 3 by user decision. This phase still
+owns cycle review and allowed actions, not research tooling or a second policy
+store. Preserve its new prescription fields in deterministic next-cycle drafts
+and show unsupported nonuniform progression explicitly. No Phase 4 criterion
+is checked by this planning revision; real-data verification remains open.
