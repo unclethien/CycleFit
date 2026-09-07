@@ -70,6 +70,13 @@ The executable owners are the [shared schedule contract](../src/lib/onboarding/t
 [profile repository](../src/server/repositories/profile.ts); compatibility
 coverage lives in the [preferences route tests](../tests/integration/preferences-route.test.ts).
 
+Coach preferences default to Kai/supportive/concise. Older settings and onboarding
+clients that omit coach fields preserve the saved choices under the profile lock;
+an omitted field must never mean reset. Names are bounded, trimmed display text,
+never instructions. The [coach preference contract](../src/lib/coach/preferences.ts)
+owns the allowed choices and validation. Settings can save these preferences for
+upcoming AI chat; conversation and plan-control endpoints are not enabled.
+
 **user_equipment** — user_id FK, equipment_id FK, PK(user_id, equipment_id).
 
 **movement_restrictions** — id, user_id FK, description text,
@@ -180,6 +187,16 @@ timestamptz nullable, created_at.
 Partial unique index: one `active` cycle per user
 (`unique(user_id) where status = 'active'`).
 
+`revision` is a monotonic plan version with baseline 0. Draft replacement and
+activation advance it; it does not by itself prove an active schedule changed.
+**cycle_revisions** retains immutable before/after plan trees keyed by cycle and
+revision so a later offline start can be traced to the original IDs, dates and
+prescriptions. Legacy cycles are captured before their first mutation. See the
+[snapshot schema](../src/server/db/schema/cycle-revisions.ts),
+[capture/advance owner](../src/server/repositories/cycle-revisions.ts) and
+[database immutability guard](../drizzle/0016_immutable-cycle-revisions.sql).
+Cycle/account deletion may cascade; ordinary plan changes must preserve this history.
+
 **workout_days** — id, cycle_id FK, day_offset int (0-13,
 unique(cycle_id, day_offset)), name text, is_rest bool, estimated_minutes int,
 notes text.
@@ -251,6 +268,13 @@ day_name_snapshot text nullable (null for ad-hoc workouts; completed history
 does not follow later plan-label edits), day_name_snapshot_captured bool (so a
 captured null is distinct from a legacy row that needs read fallback).
 Index (user_id, started_at desc). Partial unique: one `active` session per user.
+
+Nullable `original_plan_revision` and `original_planned_for` preserve the cached
+plan used to start a workout. Null means unknown legacy provenance, not revision
+zero or today's date. They are never rewritten from a refreshed plan. The
+[session repository](../src/server/repositories/sessions.ts) owns admission and
+persistence; the [offline contract](./OFFLINE_SYNC.md#original-plan-provenance)
+explains compatibility and retained conflicts.
 
 **exercise_logs** — id (client UUIDv7), session_id FK, planned_exercise_id FK
 nullable, exercise_id FK (performed), position int, substituted bool,
@@ -343,7 +367,7 @@ explanation text, blocked bool, blocking_reasons jsonb, created_at.
 ## Domain: AI (ai_runs + plan_drafts ship in M2 with the AI first cycle; used through M5)
 
 **ai_runs** — id, user_id FK, task enum(`plan_generation`,`media_analysis`,
-`summary`,`embedding`), requested_model text (logical role value),
+`summary`,`embedding`,`coach_conversation`), requested_model text (logical role value),
 resolved_model text nullable, provider text nullable (if OmniRouter exposes),
 prompt_version text, schema_version int, started_at, completed_at,
 latency_ms int, status enum(`running`,`succeeded`,`failed_validation`,
@@ -361,6 +385,24 @@ written when the draft is created, so the cycle carries plan_draft_id from the
 start and approval is activation: the same transaction re-runs the gates, sets
 the draft to `approved` with decided_at, and flips training_cycles.status to
 `active`. Discarding the draft cycle marks the draft `rejected`.
+
+## Domain: private coach persistence
+
+The [coach schema](../src/server/db/schema/coach.ts) and
+[repository](../src/server/repositories/coach.ts) own private threads, bounded
+messages and owner-scoped plan-change request identities. A request records
+intent with revision/context evidence; it does not authorize or apply a plan.
+The storage layer supports deadlines, cancellation and deletion. Conversation
+runtime, model calls and control endpoints are not yet available.
+
+Private messages persist until their thread or account is deleted. Thread deletion
+removes message content and its optional AI-run/proposal links while preserving
+the separate minimal plan-change audit needed to explain retained plans; account
+deletion removes the owner's records. Cycle archival preserves conversation and
+audit; actual cycle deletion detaches the optional thread link and cascades
+cycle-owned audit. Conversation is not shared knowledge and must not be copied
+into analytics, training corpora or operational logs. No scheduled private-message
+expiry or analytics/training use is introduced by this storage foundation.
 
 ## Domain: inspiration (M5 — shape fixed now)
 
