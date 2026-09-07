@@ -7,6 +7,10 @@ import { PreferencesScreen } from "@/features/settings/preferences-screen";
 import { Sheets } from "@/features/ui/sheets";
 import { resetUi } from "@/features/ui/sheet-store";
 import { onboardingKeys, workoutKeys } from "@/lib/query/keys";
+import {
+  DEFAULT_COACH_PREFERENCES,
+  type CoachPreferences,
+} from "@/lib/coach/preferences";
 
 /**
  * The client half of the settings contract; the server half is
@@ -74,7 +78,10 @@ function json(body: unknown, status: number): Response {
 }
 
 function renderScreen(
-  schedule: { availableDays?: number[] | null; workoutsPerWeek?: number | null } = {},
+  schedule: Partial<CoachPreferences> & {
+    availableDays?: number[] | null;
+    workoutsPerWeek?: number | null;
+  } = {},
 ): QueryClient {
   vi.stubGlobal(
     "fetch",
@@ -140,6 +147,69 @@ afterEach(() => {
 });
 
 describe("preferences screen", () => {
+  it("defaults old profiles and identifies the upcoming coach as AI", async () => {
+    renderScreen();
+    expect(
+      (await screen.findByRole<HTMLInputElement>("textbox", { name: "Coach name" }))
+        .value,
+    ).toBe("Kai");
+    expect(screen.getByTestId("coach-personality").textContent).toContain("Supportive");
+    expect(
+      screen
+        .getByTestId("pick-coach-response-length-concise")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      screen.getByText(/Save your preferences for upcoming AI coach chat/),
+    ).toBeDefined();
+    expect(document.querySelector('a[href="/coach"]')).toBeNull();
+  });
+
+  it("renders stored markup as a text value and saves coach choices", async () => {
+    const user = userEvent.setup();
+    renderScreen({
+      coachName: "<img src=x onerror=alert(1)>",
+      coachPersonality: "calm",
+      coachResponseLength: "detailed",
+    });
+    const name = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Coach name",
+    });
+    expect(name.value).toBe("<img src=x onerror=alert(1)>");
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByTestId("coach-personality").textContent).toContain("Calm");
+    expect(
+      screen
+        .getByTestId("pick-coach-response-length-detailed")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    await user.clear(name);
+    await user.type(name, "  River  ");
+    await user.click(screen.getByTestId("coach-personality"));
+    await user.click(screen.getByTestId("pick-coach-personality-direct"));
+    await user.click(screen.getByTestId("pick-coach-response-length-concise"));
+    await user.click(screen.getByTestId("save-preferences"));
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        coachName: "River",
+        coachPersonality: "direct",
+        coachResponseLength: "concise",
+      }),
+    );
+  });
+
+  it("associates name validation with its field and prevents an empty save", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+    const name = await screen.findByRole("textbox", { name: "Coach name" });
+    await user.clear(name);
+    await user.click(screen.getByTestId("save-preferences"));
+    expect(await screen.findByText("Enter a coach name.")).toBeDefined();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(name.getAttribute("aria-describedby")).toBe("coach-name-error");
+    expect(sent).toHaveLength(0);
+  });
+
   it("offers training setup for null availability and preserves it when saving other preferences", async () => {
     const user = userEvent.setup();
     renderScreen({ availableDays: null, workoutsPerWeek: null });
@@ -279,6 +349,7 @@ describe("preferences screen", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     // One PUT with every field, not a patch of what changed.
     expect(sent[0]?.body).toEqual({
+      ...DEFAULT_COACH_PREFERENCES,
       unitSystem: "metric",
       effortScale: "rir",
       restTimerDefaultSeconds: 90,

@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  coachNameSchema,
+  COACH_PERSONALITIES,
+  COACH_RESPONSE_LENGTHS,
+} from "@/lib/coach/preferences";
 
 import {
   EFFORT_SCALES,
@@ -53,6 +58,14 @@ export const preferencesSchema = z
     theme: z.enum(THEMES, { error: "Pick a theme." }),
 
     accent: z.enum(ACCENTS, { error: "Pick an accent colour." }),
+    // Omission means preserve, not reset to defaults, for older clients.
+    coachName: coachNameSchema.optional(),
+    coachPersonality: z
+      .enum(COACH_PERSONALITIES, { error: "Pick a coach personality." })
+      .optional(),
+    coachResponseLength: z
+      .enum(COACH_RESPONSE_LENGTHS, { error: "Pick a response length." })
+      .optional(),
   })
   .superRefine((value, ctx) => {
     const message = scheduleIssue(value);

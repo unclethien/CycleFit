@@ -21,6 +21,7 @@ import {
 
 export type ActiveCycle = {
   id: string;
+  revision: number;
   startsOn: string;
   endsOn: string;
   goal: string | null;
@@ -73,6 +74,7 @@ export async function findActiveCycle(
   const [row] = await db
     .select({
       id: trainingCycles.id,
+      revision: trainingCycles.revision,
       startsOn: trainingCycles.startsOn,
       endsOn: trainingCycles.endsOn,
       goal: trainingCycles.goal,

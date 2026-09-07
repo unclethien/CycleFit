@@ -13,6 +13,10 @@ import {
   workoutDays,
 } from "@/server/db/schema";
 import { markDecided } from "@/server/repositories/plan-drafts";
+import {
+  captureCycleRevision,
+  advanceCycleRevision,
+} from "@/server/repositories/cycle-revisions";
 import { loadPlanningContext } from "@/server/services/planning-context";
 import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
 
@@ -256,6 +260,7 @@ export async function activateCycle(
        * on a cycle that is already live. The same read-then-write shape had to
        * be fixed once already in the custom exercise create.
        */
+      await captureCycleRevision(tx, userId, cycleId);
       const activated = await tx
         .update(trainingCycles)
         .set({ status: "active", approvedAt: activatedAt })
@@ -263,6 +268,7 @@ export async function activateCycle(
         .returning({ id: trainingCycles.id });
 
       if (activated.length === 0) return { ok: false, reason: "not_draft" } as const;
+      await advanceCycleRevision(tx, userId, cycleId);
 
       // Stamped only now, once the cycle is actually live: the draft's record
       // of a decision and the cycle's state are written by the same commit, so

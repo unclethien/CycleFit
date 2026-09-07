@@ -82,6 +82,7 @@ export type SnapshotCycleProgress = {
 
 export type SnapshotTodayPlan = {
   cycleId: string;
+  planRevision: number;
   cycleStartsOn: string;
   /** The user's local date, which is what decides "today" (§2). */
   date: string;
@@ -307,6 +308,7 @@ async function buildTodayPlan(
 
   return {
     cycleId: cycle.id,
+    planRevision: cycle.revision,
     cycleStartsOn: cycle.startsOn,
     date: today,
     dayOffset,

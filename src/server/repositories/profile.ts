@@ -6,6 +6,7 @@ import type { PlannerProfileColumns } from "@/domain/planning/contract";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
 import type { Preferences } from "@/lib/settings/preferences";
+import { withCoachDefaults, type CoachPreferences } from "@/lib/coach/preferences";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 import {
   equipment,
@@ -224,7 +225,7 @@ async function listUserEquipmentSlugs(userId: string): Promise<string[]> {
  */
 export async function findPreferences(
   userId: string,
-): Promise<Preferences | undefined> {
+): Promise<(Preferences & CoachPreferences) | undefined> {
   const [profile] = await db
     .select({
       unitSystem: userProfiles.unitSystem,
@@ -233,6 +234,9 @@ export async function findPreferences(
       wakeLockEnabled: userProfiles.wakeLockEnabled,
       theme: userProfiles.theme,
       accent: userProfiles.accent,
+      coachName: userProfiles.coachName,
+      coachPersonality: userProfiles.coachPersonality,
+      coachResponseLength: userProfiles.coachResponseLength,
       availableDays: userProfiles.availableDays,
       workoutsPerWeek: userProfiles.workoutsPerWeek,
     })
@@ -242,7 +246,11 @@ export async function findPreferences(
 
   if (!profile) return undefined;
 
-  return { ...profile, equipmentSlugs: await listUserEquipmentSlugs(userId) };
+  return {
+    ...profile,
+    ...withCoachDefaults(profile),
+    equipmentSlugs: await listUserEquipmentSlugs(userId),
+  };
 }
 
 /**
@@ -256,9 +264,9 @@ export async function findPreferences(
 export async function savePreferences(
   userId: string,
   input: Preferences,
-): Promise<Preferences> {
+): Promise<Preferences & CoachPreferences> {
   return db.transaction(async (tx) => {
-    const schedule = await mergedSchedule(tx, userId, input);
+    const merged = await mergedProfilePreferences(tx, userId, input);
     await tx
       .update(userProfiles)
       .set({
@@ -268,13 +276,13 @@ export async function savePreferences(
         wakeLockEnabled: input.wakeLockEnabled,
         theme: input.theme,
         accent: input.accent,
-        ...schedule,
+        ...merged,
         updatedAt: new Date(),
       })
       .where(eq(userProfiles.userId, userId));
 
     await replaceUserEquipment(tx, userId, input.equipmentSlugs);
-    return { ...input, ...schedule };
+    return { ...input, ...merged };
   });
 }
 
@@ -286,18 +294,26 @@ export class InvalidScheduleError extends Error {
 }
 
 /** Serialize both writers so old clients cannot erase or invalidate new preferences. */
-async function mergedSchedule(
+async function mergedProfilePreferences(
   tx: TransactionRunner,
   userId: string,
   input: {
+    coachName?: string | undefined;
+    coachPersonality?: CoachPreferences["coachPersonality"] | undefined;
+    coachResponseLength?: CoachPreferences["coachResponseLength"] | undefined;
     availableDays?: number[] | null | undefined;
     workoutsPerWeek?: number | null | undefined;
   },
-): Promise<{ availableDays: number[] | null; workoutsPerWeek: number | null }> {
+): Promise<
+  CoachPreferences & { availableDays: number[] | null; workoutsPerWeek: number | null }
+> {
   const [stored] = await tx
     .select({
       availableDays: userProfiles.availableDays,
       workoutsPerWeek: userProfiles.workoutsPerWeek,
+      coachName: userProfiles.coachName,
+      coachPersonality: userProfiles.coachPersonality,
+      coachResponseLength: userProfiles.coachResponseLength,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -314,7 +330,14 @@ async function mergedSchedule(
   };
   const issue = scheduleIssue(schedule);
   if (issue) throw new InvalidScheduleError(issue);
-  return schedule;
+  return {
+    ...schedule,
+    ...withCoachDefaults({
+      coachName: input.coachName ?? stored?.coachName,
+      coachPersonality: input.coachPersonality ?? stored?.coachPersonality,
+      coachResponseLength: input.coachResponseLength ?? stored?.coachResponseLength,
+    }),
+  };
 }
 
 /** A slug the user picked that no catalog row answers to. */
@@ -350,7 +373,7 @@ export async function saveOnboarding(
   const onboardedAt = new Date();
 
   await db.transaction(async (tx) => {
-    const schedule = await mergedSchedule(tx, userId, input);
+    const merged = await mergedProfilePreferences(tx, userId, input);
     // Equipment first, as it has always been: when a submission carries both an
     // unknown equipment slug and an unknown movement-pattern slug, the error
     // names the equipment slug. Order inside the transaction changes nothing
@@ -381,7 +404,7 @@ export async function saveOnboarding(
         noveltyPreference: input.noveltyPreference,
         primaryGoal: input.primaryGoal,
         trainingExperience: input.trainingExperience,
-        ...schedule,
+        ...merged,
         maxWorkoutMinutes: input.maxWorkoutMinutes,
         onboardedAt,
         // Set explicitly rather than by `$onUpdate`, matching the rest of the

@@ -20,10 +20,13 @@ import {
   Button,
   Row,
   Section,
+  SelectRow,
   Segmented,
   Stepper,
   Switch,
+  TextField,
 } from "@/components/controls";
+import { withCoachDefaults } from "@/lib/coach/preferences";
 import { signOut } from "@/features/auth/sign-out";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
@@ -65,6 +68,22 @@ const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
   value: scale,
   label: scale.toUpperCase(),
 }));
+
+const COACH_PERSONALITY_OPTIONS = [
+  {
+    value: "supportive",
+    label: "Supportive",
+    subtitle: "Warm encouragement without pressure.",
+  },
+  { value: "calm", label: "Calm", subtitle: "Steady, reassuring guidance." },
+  { value: "energetic", label: "Energetic", subtitle: "Upbeat and motivating." },
+  { value: "direct", label: "Direct", subtitle: "Clear, practical next steps." },
+] as const;
+
+const COACH_LENGTH_OPTIONS = [
+  { value: "concise", label: "Concise" },
+  { value: "detailed", label: "Detailed" },
+] as const;
 
 /** The rest stepper moves in quarter minutes; the field still takes any second. */
 const REST_STEP_SECONDS = 15;
@@ -172,7 +191,7 @@ function PreferencesForm({
 
   const form = useForm<PreferencesInput, unknown, Preferences>({
     resolver: zodResolver(preferencesSchema),
-    defaultValues: initial,
+    defaultValues: { ...initial, ...withCoachDefaults(initial) },
   });
 
   const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
@@ -187,6 +206,14 @@ function PreferencesForm({
   const workoutsPerWeek = useWatch({ control: form.control, name: "workoutsPerWeek" });
   const theme = useWatch({ control: form.control, name: "theme" });
   const accent = useWatch({ control: form.control, name: "accent" });
+  const coachPersonality = useWatch({
+    control: form.control,
+    name: "coachPersonality",
+  });
+  const coachResponseLength = useWatch({
+    control: form.control,
+    name: "coachResponseLength",
+  });
 
   /**
    * Appearance previews as it is picked, without touching the mirror the
@@ -222,10 +249,11 @@ function PreferencesForm({
     },
   });
 
-  // Controls write through `setValue`: none of them is a native input that
-  // `register` could own, and dirtying keeps the form honest about changes.
+  // Custom controls write through `setValue`; the native coach-name input
+  // uses `register`. Dirtying keeps the form honest about changes.
   const write = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
   const restError = form.formState.errors.restTimerDefaultSeconds?.message;
+  const coachNameError = form.formState.errors.coachName?.message;
 
   return (
     <form
@@ -239,6 +267,46 @@ function PreferencesForm({
         )(event);
       }}
     >
+      <Section
+        title="AI coach"
+        footer="Save your preferences for upcoming AI coach chat. Personality changes the tone; the same training safety rules always apply."
+      >
+        <Row title={<label htmlFor="coach-name">Coach name</label>}>
+          <TextField
+            id="coach-name"
+            style={{ width: "60%", minWidth: 0 }}
+            maxLength={40}
+            autoComplete="off"
+            aria-invalid={Boolean(coachNameError)}
+            aria-describedby={coachNameError ? "coach-name-error" : undefined}
+            {...form.register("coachName")}
+          />
+        </Row>
+        {coachNameError ? (
+          <p id="coach-name-error" className="small err" role="alert">
+            {coachNameError}
+          </p>
+        ) : null}
+        <SelectRow
+          title="Personality"
+          sheetTitle="Coach personality"
+          value={coachPersonality ?? "supportive"}
+          options={COACH_PERSONALITY_OPTIONS}
+          onChange={(value) => form.setValue("coachPersonality", value, write)}
+          testId="coach-personality"
+        />
+        <Row title="Response length">
+          <Segmented
+            aria-label="Coach response length"
+            className="seg-inline"
+            value={coachResponseLength ?? "concise"}
+            options={COACH_LENGTH_OPTIONS}
+            onChange={(value) => form.setValue("coachResponseLength", value, write)}
+            testId="coach-response-length"
+          />
+        </Row>
+      </Section>
+
       <Section
         title="Training"
         footer="Switching units changes the labels, not the numbers you have logged."

@@ -89,6 +89,8 @@ export function materializeSession(
     payload: {
       cycleId: plan.cycleId,
       workoutDayId: plan.workoutDayId,
+      ...(plan.planRevision === undefined ? {} : { planRevision: plan.planRevision }),
+      plannedFor: plan.date,
       startedAt: options.now.toISOString(),
       timezone: options.timezone,
       exerciseLogs: ordered.map((planned) => ({

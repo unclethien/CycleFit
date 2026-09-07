@@ -3,6 +3,7 @@ import type { PlannedSets } from "../../../domain/workouts/planned-set-prescript
 import {
   type AnyPgColumn,
   boolean,
+  check,
   date,
   index,
   integer,
@@ -165,6 +166,7 @@ export const trainingCycles = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     status: trainingCycleStatus("status").notNull().default("draft"),
+    revision: integer("revision").notNull().default(0),
     startsOn: date("starts_on").notNull(),
     /** `starts_on + 13` — a fourteen-day cycle, inclusive of both ends. */
     endsOn: date("ends_on").notNull(),
@@ -181,6 +183,7 @@ export const trainingCycles = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
+    check("training_cycles_revision_nonnegative", sql`${table.revision} >= 0`),
     index("training_cycles_user_id_idx").on(table.userId),
     index("training_cycles_previous_cycle_id_idx").on(table.previousCycleId),
     index("training_cycles_plan_draft_id_idx").on(table.planDraftId),
@@ -293,6 +296,9 @@ export const workoutSessions = pgTable(
       onDelete: "set null",
     }),
     status: workoutSessionStatus("status").notNull().default("active"),
+    /** Original client provenance; absence remains unknown on legacy starts. */
+    originalPlanRevision: integer("original_plan_revision"),
+    originalPlannedFor: date("original_planned_for"),
     startedAt: timestampTz("started_at").notNull().defaultNow(),
     completedAt: timestampTz("completed_at"),
     /** Snapshot of the zone the workout happened in, not the current setting. */
@@ -308,6 +314,10 @@ export const workoutSessions = pgTable(
       .default(false),
   },
   (table) => [
+    check(
+      "workout_sessions_original_plan_revision_nonnegative",
+      sql`${table.originalPlanRevision} >= 0`,
+    ),
     /** Serves the history list, newest first. */
     index("workout_sessions_user_started_at_idx").on(
       table.userId,

@@ -10,6 +10,11 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { ACCENTS, THEMES } from "../../../lib/settings/appearance.ts";
+import {
+  COACH_PERSONALITIES,
+  COACH_RESPONSE_LENGTHS,
+  DEFAULT_COACH_PREFERENCES,
+} from "../../../lib/coach/preferences.ts";
 import { timestampTz, updatedAt } from "./columns.ts";
 import { users } from "./auth.ts";
 
@@ -77,6 +82,15 @@ export const userProfiles = pgTable(
      */
     theme: text("theme", { enum: THEMES }).notNull().default("dark"),
     accent: text("accent", { enum: ACCENTS }).notNull().default("lime"),
+    coachName: text("coach_name")
+      .notNull()
+      .default(DEFAULT_COACH_PREFERENCES.coachName),
+    coachPersonality: text("coach_personality", { enum: COACH_PERSONALITIES })
+      .notNull()
+      .default(DEFAULT_COACH_PREFERENCES.coachPersonality),
+    coachResponseLength: text("coach_response_length", { enum: COACH_RESPONSE_LENGTHS })
+      .notNull()
+      .default(DEFAULT_COACH_PREFERENCES.coachResponseLength),
     notes: text("notes"),
     /**
      * Stamped when onboarding is submitted. An explicit marker rather than a
@@ -93,6 +107,18 @@ export const userProfiles = pgTable(
     ),
     check("user_profiles_theme_check", sql`${table.theme} in (${sqlList(THEMES)})`),
     check("user_profiles_accent_check", sql`${table.accent} in (${sqlList(ACCENTS)})`),
+    check(
+      "user_profiles_coach_name_check",
+      sql`char_length(${table.coachName}) between 1 and 40 and ${table.coachName} = btrim(${table.coachName}) and ${table.coachName} !~ '[[:cntrl:]]'`,
+    ),
+    check(
+      "user_profiles_coach_personality_check",
+      sql`${table.coachPersonality} in (${sqlList(COACH_PERSONALITIES)})`,
+    ),
+    check(
+      "user_profiles_coach_response_length_check",
+      sql`${table.coachResponseLength} in (${sqlList(COACH_RESPONSE_LENGTHS)})`,
+    ),
   ],
 );
 
