@@ -54,6 +54,30 @@ function plan(
 }
 
 describe("materializeSession", () => {
+  it("copies original revision and date even when materializing on a later date", () => {
+    const cached = { ...plan([plannedExercise()]), planRevision: 7 };
+    const session = materializeSession(cached, {
+      now: new Date("2026-09-01T15:00:00Z"),
+      timezone: "UTC",
+    });
+    expect(session.payload).toMatchObject({
+      planRevision: 7,
+      plannedFor: "2026-08-29",
+    });
+    const parsed = workoutOperationSchema.parse({
+      operationId: newOperationId(),
+      kind: "start_session",
+      entityId: session.sessionId,
+      payload: session.payload,
+    });
+    expect(parsed.payload).toMatchObject({ planRevision: 7, plannedFor: "2026-08-29" });
+  });
+
+  it("does not infer baseline zero from a legacy cached plan", () => {
+    const session = materializeSession(plan([]), { now: NOW, timezone: "UTC" });
+    expect(session.payload).not.toHaveProperty("planRevision");
+    expect(session.payload.plannedFor).toBe("2026-08-29");
+  });
   it("materializes prescribed warm-up roles on both sides without recording targets", () => {
     const exercise = plannedExercise({
       sets: 2,

@@ -15,6 +15,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
+import { plannedDate } from "@/server/repositories/cycle-revisions";
 import {
   expectedPlannedSetRows,
   validatePlannedTargets,
@@ -310,6 +311,9 @@ async function validateStartSession(
   }
 
   if (payload.cycleId == null || payload.workoutDayId == null) {
+    if (payload.planRevision !== undefined || payload.plannedFor !== undefined) {
+      return conflict("An ad-hoc workout cannot claim planned provenance.");
+    }
     if (payload.exerciseLogs.some((log) => log.plannedExerciseId != null)) {
       return conflict("An ad-hoc workout cannot claim planned exercise rows.");
     }
@@ -352,7 +356,12 @@ async function validateStartSession(
   }
 
   const [cycle] = await tx
-    .select({ id: trainingCycles.id, status: trainingCycles.status })
+    .select({
+      id: trainingCycles.id,
+      status: trainingCycles.status,
+      revision: trainingCycles.revision,
+      startsOn: trainingCycles.startsOn,
+    })
     .from(trainingCycles)
     .where(
       and(eq(trainingCycles.id, payload.cycleId), eq(trainingCycles.userId, userId)),
@@ -366,7 +375,11 @@ async function validateStartSession(
   }
 
   const [day] = await tx
-    .select({ id: workoutDays.id, isRest: workoutDays.isRest })
+    .select({
+      id: workoutDays.id,
+      isRest: workoutDays.isRest,
+      dayOffset: workoutDays.dayOffset,
+    })
     .from(workoutDays)
     .where(
       and(
@@ -378,6 +391,18 @@ async function validateStartSession(
 
   if (!day) return notFound("That workout day does not exist.");
   if (day.isRest) return conflict("A rest day cannot start a planned workout.");
+  if (
+    (payload.planRevision !== undefined && payload.planRevision !== cycle.revision) ||
+    (payload.plannedFor !== undefined &&
+      payload.plannedFor !== plannedDate(cycle.startsOn, day.dayOffset))
+  ) {
+    return conflict(
+      "The original workout plan has changed. Keep this workout queued for reconciliation.",
+    );
+  }
+  // Draft edits and activation increment revisions, but cannot change an active
+  // schedule. Missing provenance remains accepted until active controls ship
+  // with explicit recovery admission; do not infer revision zero for old clients.
 
   const planned = await tx
     .select({
@@ -532,6 +557,8 @@ export async function startSession(
       userId,
       cycleId: payload.cycleId ?? null,
       workoutDayId: payload.workoutDayId ?? null,
+      originalPlanRevision: payload.planRevision ?? null,
+      originalPlannedFor: payload.plannedFor ?? null,
       status: "active",
       startedAt: new Date(payload.startedAt),
       timezone: payload.timezone,

@@ -126,6 +126,9 @@ const plannedExerciseLog = z.object({
  */
 const startSessionPayload = z.object({
   cycleId: uuid.nullish(),
+  /** Copied from the original cached plan; replay must never invent provenance. */
+  planRevision: z.int().min(0).max(2_147_483_647).optional(),
+  plannedFor: localDate.optional(),
   /** Null marks an ad-hoc workout that no planned day describes. */
   workoutDayId: uuid.nullish(),
   startedAt: instant,

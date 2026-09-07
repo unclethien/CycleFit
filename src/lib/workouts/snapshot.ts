@@ -181,6 +181,8 @@ const snapshotCycleProgress = z.object({
 
 const snapshotTodayPlan = z.object({
   cycleId: z.uuid(),
+  /** Missing on old cached snapshots means unknown, never baseline zero. */
+  planRevision: z.int().min(0).optional(),
   cycleStartsOn: localDate,
   /** The user's local date, which is what decides "today" (§2). */
   date: localDate,

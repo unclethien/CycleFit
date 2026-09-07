@@ -17,6 +17,7 @@ import {
 import { apiError } from "@/server/http/request";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import type { PreferencesInput } from "@/lib/settings/preferences";
+import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { saveOnboarding } from "@/server/repositories/profile";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 import { seedPlan } from "../fixtures/workout-plan";
@@ -94,6 +95,9 @@ async function storedProfile() {
       wakeLockEnabled: userProfiles.wakeLockEnabled,
       theme: userProfiles.theme,
       accent: userProfiles.accent,
+      coachName: userProfiles.coachName,
+      coachPersonality: userProfiles.coachPersonality,
+      coachResponseLength: userProfiles.coachResponseLength,
       onboardedAt: userProfiles.onboardedAt,
       primaryGoal: userProfiles.primaryGoal,
       availableDays: userProfiles.availableDays,
@@ -142,6 +146,7 @@ describe("GET /api/settings/preferences", () => {
     const body = await (await GET()).json();
 
     expect(body.preferences).toEqual({
+      ...DEFAULT_COACH_PREFERENCES,
       unitSystem: "imperial",
       effortScale: "rir",
       restTimerDefaultSeconds: 120,
@@ -167,12 +172,93 @@ describe("GET /api/settings/preferences", () => {
 });
 
 describe("PUT /api/settings/preferences", () => {
+  it("round-trips coach choices and preserves them through legacy settings and onboarding saves", async () => {
+    await onboard();
+    const coach = {
+      coachName: "<b>River</b>",
+      coachPersonality: "calm",
+      coachResponseLength: "detailed",
+    } as const;
+    const response = await PUT(
+      put(validInput({ ...coach, coachName: `  ${coach.coachName}  ` })),
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).preferences).toMatchObject(coach);
+    expect(await storedProfile()).toMatchObject(coach);
+    expect((await (await GET()).json()).preferences).toMatchObject(coach);
+
+    // Existing clients know none of the coach keys; both writers share the lock.
+    expect((await PUT(put(validInput({ theme: "dark" })))).status).toBe(200);
+    await onboard();
+    expect(await storedProfile()).toMatchObject(coach);
+    expect((await (await GET()).json()).preferences).toMatchObject(coach);
+
+    const partial = await PUT(put(validInput({ coachPersonality: "direct" })));
+    expect(partial.status).toBe(200);
+    expect((await partial.json()).preferences).toMatchObject({
+      ...coach,
+      coachPersonality: "direct",
+    });
+  });
+
+  it("serializes a legacy onboarding writer with a coach preference update", async () => {
+    await onboard();
+    const coach = {
+      coachName: "River",
+      coachPersonality: "energetic",
+      coachResponseLength: "detailed",
+    } as const;
+    const [response] = await Promise.all([PUT(put(validInput(coach))), onboard()]);
+    expect(response.status).toBe(200);
+    expect(await storedProfile()).toMatchObject(coach);
+  });
+
+  it.each([
+    { coachName: "" },
+    { coachName: " " },
+    { coachName: "K".repeat(41) },
+    { coachName: "Kai\n" },
+    { coachName: "Kai\u0085" },
+    { coachName: null },
+    { coachPersonality: "reckless" },
+    { coachResponseLength: "unlimited" },
+  ])("rejects invalid coach input atomically: %j", async (coach) => {
+    await onboard();
+    const before = await storedProfile();
+    const response = await PUT(put({ ...validInput(), ...coach }));
+    expect(response.status).toBe(400);
+    expect(await storedProfile()).toEqual(before);
+    expect(await storedEquipmentSlugs()).toEqual(["barbell", "dumbbell"]);
+  });
+
+  it("backs coach enum and name bounds with database checks", async () => {
+    await expect(
+      pool.query("update user_profiles set coach_personality = $1 where user_id = $2", [
+        "reckless",
+        signedInUser.id,
+      ]),
+    ).rejects.toThrow(/user_profiles_coach_personality_check/);
+    await expect(
+      pool.query(
+        "update user_profiles set coach_response_length = $1 where user_id = $2",
+        ["unlimited", signedInUser.id],
+      ),
+    ).rejects.toThrow(/user_profiles_coach_response_length_check/);
+    await expect(
+      pool.query("update user_profiles set coach_name = $1 where user_id = $2", [
+        "K".repeat(41),
+        signedInUser.id,
+      ]),
+    ).rejects.toThrow(/user_profiles_coach_name_check/);
+  });
+
   it("replaces the columns and the equipment set together", async () => {
     await onboard();
 
     const response = await PUT(put(validInput()));
     expect(response.status).toBe(200);
     expect((await response.json()).preferences).toEqual({
+      ...DEFAULT_COACH_PREFERENCES,
       ...validInput(),
       availableDays: [1, 3, 5],
       workoutsPerWeek: null,
@@ -191,6 +277,7 @@ describe("PUT /api/settings/preferences", () => {
 
     const read = await (await GET()).json();
     expect(read.preferences).toEqual({
+      ...DEFAULT_COACH_PREFERENCES,
       ...validInput(),
       availableDays: [1, 3, 5],
       workoutsPerWeek: null,
@@ -240,7 +327,12 @@ describe("PUT /api/settings/preferences", () => {
       put(validInput({ availableDays: [5, 1, 3, 1], workoutsPerWeek: 2 })),
     );
     expect(response.status).toBe(200);
-    const expected = { ...validInput(), availableDays: [1, 3, 5], workoutsPerWeek: 2 };
+    const expected = {
+      ...DEFAULT_COACH_PREFERENCES,
+      ...validInput(),
+      availableDays: [1, 3, 5],
+      workoutsPerWeek: 2,
+    };
     expect((await response.json()).preferences).toEqual(expected);
     expect((await (await GET()).json()).preferences).toEqual(expected);
     expect(await storedProfile()).toMatchObject({
@@ -261,6 +353,7 @@ describe("PUT /api/settings/preferences", () => {
     const response = await PUT(put(validInput({ theme: "dark" })));
     expect(response.status).toBe(200);
     const expected = {
+      ...DEFAULT_COACH_PREFERENCES,
       ...validInput({ theme: "dark" }),
       availableDays: [0, 2, 4, 6],
       workoutsPerWeek: 3,
@@ -302,7 +395,12 @@ describe("PUT /api/settings/preferences", () => {
       put(validInput({ availableDays: [1, 5], workoutsPerWeek: null })),
     );
     expect(response.status).toBe(200);
-    const expected = { ...validInput(), availableDays: [1, 5], workoutsPerWeek: null };
+    const expected = {
+      ...DEFAULT_COACH_PREFERENCES,
+      ...validInput(),
+      availableDays: [1, 5],
+      workoutsPerWeek: null,
+    };
     expect((await response.json()).preferences).toEqual(expected);
     expect((await (await GET()).json()).preferences).toEqual(expected);
   });

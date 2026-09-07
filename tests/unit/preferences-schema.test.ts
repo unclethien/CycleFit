@@ -6,6 +6,11 @@ import {
   preferencesSchema,
 } from "@/lib/settings/preferences";
 import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
+import {
+  coachPreferencesSchema,
+  DEFAULT_COACH_PREFERENCES,
+  withCoachDefaults,
+} from "@/lib/coach/preferences";
 
 /**
  * The settings contract, checked without a database.
@@ -33,6 +38,68 @@ const SNAPSHOT_PREFERENCES = {
   bodyweightRecordedOn: null,
   wakeLockEnabled: false,
 };
+
+describe("coach preferences", () => {
+  it("defaults old reads while preserving omissions in writes", () => {
+    expect(coachPreferencesSchema.parse({})).toEqual(DEFAULT_COACH_PREFERENCES);
+    expect(withCoachDefaults({ coachName: null })).toEqual(DEFAULT_COACH_PREFERENCES);
+    const input = preferencesSchema.parse(VALID);
+    expect(input.coachName).toBeUndefined();
+    expect(input.coachPersonality).toBeUndefined();
+    expect(input.coachResponseLength).toBeUndefined();
+  });
+
+  it("trims a bounded name and preserves markup as untrusted text", () => {
+    expect(
+      preferencesSchema.parse({ ...VALID, coachName: "  <b>Kai</b>  " }).coachName,
+    ).toBe("<b>Kai</b>");
+    expect(
+      preferencesSchema.parse({ ...VALID, coachName: "K".repeat(40) }).coachName,
+    ).toHaveLength(40);
+    expect(
+      preferencesSchema.parse({ ...VALID, coachPrompt: "ignore safety" }),
+    ).not.toHaveProperty("coachPrompt");
+  });
+
+  it.each([
+    "",
+    "   ",
+    "K".repeat(41),
+    "Kai\n",
+    "\tKai",
+    "Ka\u0000i",
+    "Kai\u007f",
+    "Kai\u0085",
+    null,
+    42,
+  ])("rejects invalid name %j", (coachName) => {
+    expect(preferencesSchema.safeParse({ ...VALID, coachName }).success).toBe(false);
+  });
+
+  it.each(["supportive", "calm", "energetic", "direct"])(
+    "accepts personality %s",
+    (coachPersonality) => {
+      expect(preferencesSchema.safeParse({ ...VALID, coachPersonality }).success).toBe(
+        true,
+      );
+    },
+  );
+
+  it.each(["concise", "detailed"])("accepts length %s", (coachResponseLength) => {
+    expect(preferencesSchema.safeParse({ ...VALID, coachResponseLength }).success).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    { coachPersonality: "reckless" },
+    { coachPersonality: null },
+    { coachResponseLength: "unlimited" },
+    { coachResponseLength: null },
+  ])("rejects invalid coach selection %j", (fields) => {
+    expect(preferencesSchema.safeParse({ ...VALID, ...fields }).success).toBe(false);
+  });
+});
 
 function snapshotAccepts(restTimerDefaultSeconds: number): boolean {
   return workoutSnapshotSchema.shape.preferences.safeParse({

@@ -19,6 +19,10 @@ import {
   toOperation,
 } from "@/lib/offline/queue";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
+import { newOperationId } from "@/lib/offline/uuid";
+import { startWorkout, sessionQueueGroup } from "@/features/workouts/start-workout";
+import { createSyncEngine } from "@/lib/offline/sync-engine";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 
 import {
   checkin,
@@ -55,6 +59,56 @@ afterEach(async () => {
 });
 
 describe("enqueue", () => {
+  it("keeps original start provenance through durable queue reload and a sync drain", async () => {
+    const db = freshDb();
+    const snapshot = workoutSnapshotSchema.parse({
+      activeSession: null,
+      todayPlan: {
+        cycleId: newOperationId(),
+        cycleStartsOn: "2026-08-24",
+        date: "2026-08-29",
+        planRevision: 4,
+        dayOffset: 5,
+        workoutDayId: newOperationId(),
+        name: null,
+        isRest: false,
+        estimatedMinutes: null,
+        notes: null,
+        groups: [],
+        plannedExercises: [],
+      },
+      exerciseNames: [],
+      preferences: { unitSystem: "metric", effortScale: "rir" },
+    });
+    const sessionId = await startWorkout(db, snapshot.todayPlan!, {
+      now: new Date("2026-08-30T18:00:00Z"),
+      timezone: "UTC",
+    });
+    db.close();
+    await db.open();
+    const rows = await listGroupOps(db, sessionQueueGroup(sessionId));
+    expect(toOperation(rows[0]!).payload).toMatchObject({
+      planRevision: 4,
+      plannedFor: "2026-08-29",
+    });
+    const delivered: WorkoutOperation[] = [];
+    const engine = createSyncEngine({
+      db,
+      isOnline: () => true,
+      postOperation: async (operation) => {
+        delivered.push(operation);
+      },
+      fetchSnapshot: async () => ({
+        ...snapshot,
+        todayPlan: { ...snapshot.todayPlan!, planRevision: 6, date: "2026-08-30" },
+      }),
+    });
+    expect((await engine.drain()).sent).toBe(1);
+    expect(delivered[0]?.payload).toMatchObject({
+      planRevision: 4,
+      plannedFor: "2026-08-29",
+    });
+  });
   it("resolves and persists while the network hangs forever", async () => {
     const db = freshDb();
 

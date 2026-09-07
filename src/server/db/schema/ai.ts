@@ -31,6 +31,7 @@ export const aiRunTask = pgEnum("ai_run_task", [
   "media_analysis",
   "summary",
   "embedding",
+  "coach_conversation",
 ]);
 
 /**

@@ -40,7 +40,16 @@ type Extends<A, B> = A extends B ? true : false;
  * accident without anything noticing.
  */
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
-const clientFitsServer: Extends<WorkoutSnapshotPayload, WorkoutSnapshot> = true;
+// Legacy caches may omit provenance. Every new server snapshot must supply it.
+type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan"> & {
+  todayPlan:
+    | (Omit<NonNullable<WorkoutSnapshot["todayPlan"]>, "planRevision"> & {
+        planRevision?: number | undefined;
+      })
+    | null;
+};
+const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
+  true;
 
 /** A fully-populated snapshot, typed by the SERVER's definition. */
 const populated: WorkoutSnapshot = {
@@ -91,6 +100,7 @@ const populated: WorkoutSnapshot = {
     ],
   },
   todayPlan: {
+    planRevision: 3,
     cycleId: "018f9c3a-0000-7000-8000-000000000002",
     cycleStartsOn: "2026-08-24",
     date: "2026-08-25",
@@ -195,6 +205,18 @@ const populated: WorkoutSnapshot = {
 };
 
 describe("the snapshot wire contract", () => {
+  it("preserves revision zero and leaves legacy revision unknown", () => {
+    const { planRevision: _omitted, ...legacy } = populated.todayPlan!;
+    expect(
+      workoutSnapshotSchema.parse({ ...populated, todayPlan: legacy }).todayPlan,
+    ).not.toHaveProperty("planRevision");
+    expect(
+      workoutSnapshotSchema.parse({
+        ...populated,
+        todayPlan: { ...legacy, planRevision: 0 },
+      }).todayPlan?.planRevision,
+    ).toBe(0);
+  });
   it("retains individual targets through JSON caching and falls back for unknown versions", () => {
     const wire = JSON.parse(JSON.stringify(populated));
     const exercise = wire.todayPlan.plannedExercises[0];

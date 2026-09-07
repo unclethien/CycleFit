@@ -14,6 +14,10 @@ import { db } from "@/server/db/client";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
+  captureCycleRevision,
+  advanceCycleRevision,
+} from "@/server/repositories/cycle-revisions";
+import {
   exerciseGroups,
   exercises,
   planDrafts,
@@ -338,6 +342,7 @@ export async function createCycle(
     });
 
     await writePlanTree(tx, cycleId, plan);
+    await captureCycleRevision(tx, userId, cycleId);
   });
 
   return cycleId;
@@ -401,6 +406,7 @@ export async function replaceCyclePlan(
 
     await assertExercisesExist(tx, plan);
 
+    await captureCycleRevision(tx, userId, cycleId);
     // Ownership is repeated in the statement rather than left to the read
     // above. The read does gate this — a cycle that is not this user's returns
     // early — but the convention here is that a write carries its own scope, so
@@ -418,6 +424,7 @@ export async function replaceCyclePlan(
 
     await writePlanTree(tx, cycleId, plan);
 
+    await advanceCycleRevision(tx, userId, cycleId);
     return true;
   });
 }

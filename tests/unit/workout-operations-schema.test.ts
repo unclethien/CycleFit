@@ -52,6 +52,33 @@ describe("enum tuples pinned against the Postgres enums", () => {
 });
 
 describe("bounds that match the column precisions", () => {
+  it.each([-1, 1.5, 2_147_483_648, null])(
+    "rejects invalid planned revision %s",
+    (planRevision) => {
+      expect(
+        workoutOperationSchema.safeParse({
+          operationId: OPERATION_ID,
+          kind: "start_session",
+          entityId: SESSION_ID,
+          payload: {
+            startedAt: "2026-08-25T18:00:00Z",
+            exerciseLogs: [],
+            planRevision,
+          },
+        }).success,
+      ).toBe(false);
+    },
+  );
+  it("leaves legacy start provenance absent", () => {
+    const parsed = workoutOperationSchema.parse({
+      operationId: OPERATION_ID,
+      kind: "start_session",
+      entityId: SESSION_ID,
+      payload: { startedAt: "2026-08-25T18:00:00Z", exerciseLogs: [] },
+    });
+    expect(parsed.payload).not.toHaveProperty("planRevision");
+    expect(parsed.payload).not.toHaveProperty("plannedFor");
+  });
   it("rejects a load a numeric(6,2) column could not hold", () => {
     const result = workoutOperationSchema.safeParse({
       operationId: OPERATION_ID,

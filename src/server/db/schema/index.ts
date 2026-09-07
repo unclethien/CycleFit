@@ -10,6 +10,8 @@ export * from "./profile.ts";
 export * from "./exercises.ts";
 export * from "./imports.ts";
 export * from "./ai.ts";
+export * from "./coach.ts";
+export * from "./cycle-revisions.ts";
 export * from "./workouts.ts";
 export * from "./operations.ts";
 export * from "./training-knowledge.ts";
