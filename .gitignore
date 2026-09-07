@@ -26,8 +26,9 @@ blob-report/
 .env.*.local
 
 # Exercise Knowledge Base workbook.
-# Personal-use license (docs/DATA_SOURCES.md): never committed.
-# The deploy copies it to the host manually.
+# Personal-use license: keep additional workbooks local.
+# The existing v2.9 workbook remains tracked by an explicit private-repo
+# decision; this rule does not remove it or its history (docs/DATA_SOURCES.md).
 *.xlsx
 
 # service worker build output (generated from src/app/sw.ts)
@@ -38,6 +39,8 @@ public/swe-worker-*.js
 # os / editor
 .DS_Store
 *.pem
+*.p12
+*.pfx
 .idea/
 .vscode/*
 !.vscode/extensions.json
@@ -53,6 +56,8 @@ yarn-error.log*
 
 # backup output — dumps contain all user data, never commit them
 /backups/
+*.dump
+*.sql.gz
 
 # agent instructions, rewritten by `next dev` (agentRules)
 # AGENTS.md is generated — it opens with a BEGIN:nextjs-agent-rules block that
