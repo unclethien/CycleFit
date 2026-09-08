@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Metrics, actions and records domain"
-status: todo
+status: in-progress
 ---
 
 # Phase 2: Metrics, actions and records domain
