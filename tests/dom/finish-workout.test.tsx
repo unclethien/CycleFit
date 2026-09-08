@@ -332,6 +332,50 @@ describe("finishing a workout", () => {
       "1 set logged",
     );
   });
+
+  /**
+   * The summary follows the workout for as long as the sheet is open.
+   *
+   * `openSheet` keeps the render closure it was given, so the session that
+   * closure captured at the tap is the session it would report forever. Finish
+   * tapped in the same moment as Complete — before the queue read that draws the
+   * row as done has landed — then opens a sheet reporting a workout with nothing
+   * logged, over a row the screen goes on to draw as completed. The same freeze
+   * covers every later change: a set completed behind the sheet, and the drained
+   * operation's snapshot refresh.
+   */
+  it("follows sets completed after it was opened", async () => {
+    const payload = snapshot({ completedSets: 0 });
+    const setIds = payload.activeSession.exerciseLogs[0]!.setLogs.map((set) => set.id);
+    await cache(payload);
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("finish-workout"));
+    expect((await screen.findByTestId("finish-set-count")).textContent).toBe(
+      "0 sets logged",
+    );
+
+    // Answered before the workout moves on, because the correction must not cost
+    // the user what they have already told the sheet.
+    await userEvent.click(screen.getByTestId("finish-energy-2"));
+    await userEvent.type(screen.getByTestId("finish-notes"), "Knee tight");
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("finish-set-count").textContent).toBe("1 set logged"),
+    );
+
+    expect(screen.getByTestId("finish-notes")).toHaveProperty("value", "Knee tight");
+    expect(screen.getByTestId("finish-energy-2").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
 });
 
 describe("abandoning a workout", () => {

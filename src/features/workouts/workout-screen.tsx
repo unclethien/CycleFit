@@ -21,7 +21,11 @@ import {
   SyncEngineProvider,
   useSyncEngine,
 } from "@/features/offline/sync-engine-provider";
-import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import {
+  openSheet,
+  type SheetHandle,
+  type SheetRender,
+} from "@/features/ui/sheet-store";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
@@ -46,6 +50,7 @@ import {
   completedSetCount,
   elapsedSeconds,
   personalRecords,
+  volumeKg,
 } from "@/lib/workouts/workout-summary";
 import type { StoppedWork } from "@/features/workouts/set-row";
 import type { SessionUser } from "@/server/auth/session";
@@ -318,6 +323,83 @@ function ActiveWorkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsBodyweight, isPending]);
 
+  /**
+   * The finish sheet, kept on the workout as it stands rather than as it stood.
+   *
+   * `openSheet` stores the closure it is handed and `<Sheets />` re-runs it only
+   * when the store itself changes, so the session that closure captured at the
+   * tap is the session the summary keeps. Finish tapped in the same moment as
+   * Complete captures the set as not yet logged — the row is drawn from the queue
+   * read that has not landed yet — and the sheet then goes on reporting
+   * "0 sets logged" over a row the screen has already drawn as done. The same
+   * freeze covers every later change, including the snapshot refresh that follows
+   * a drain.
+   *
+   * Re-registering the body when the numbers change is what makes the sheet
+   * follow the screen. It keeps its own state across the swap — the two answers,
+   * the note, and the clock it stopped when it opened — because neither the
+   * element's type nor its place in the stack changes.
+   *
+   * The records are read off the same session, so the PR tile cannot claim a
+   * record for a set the count beside it does not include. `AbandonConfirm` needs
+   * none of this: the one field it reads is the session id, and nothing can
+   * change that while it is open.
+   */
+  const finishRecords =
+    active === null
+      ? []
+      : personalRecords({
+          session: active,
+          plannedFor: (log) => plannedExerciseFor(plan, log),
+          nameFor: (log) => nameFor(log.exerciseId),
+        });
+
+  const finishSheet = useRef<SheetHandle | null>(null);
+  const finishBody = useRef<SheetRender>(() => null);
+  useEffect(() => {
+    finishBody.current = (close) =>
+      active === null ? null : (
+        <FinishSheet
+          session={active}
+          records={finishRecords}
+          unit={unit}
+          engine={engine}
+          db={db}
+          close={close}
+        />
+      );
+  });
+
+  /**
+   * The value identity of everything the sheet shows.
+   *
+   * Keyed on the numbers rather than on the session, because `projectPendingOps`
+   * mints a fresh session object every render: an effect keyed on that would
+   * write to the sheet store on every pass, whether or not the workout had moved.
+   *
+   * Null once there is no workout left to summarise, which is also what keeps the
+   * sheet whole while it is being submitted: finishing resolves the session away
+   * before the sheet has closed itself, and re-registering a body for no session
+   * would empty the sheet under the tap that was ending it.
+   */
+  const finishSummaryKey =
+    active === null
+      ? null
+      : [
+          active.id,
+          active.startedAt,
+          completedSetCount(active),
+          volumeKg(active),
+          finishRecords
+            .map((record) => `${record.exerciseLogId}:${String(record.loadKg)}`)
+            .join(","),
+        ].join("|");
+
+  useEffect(() => {
+    if (finishSummaryKey === null) return;
+    finishSheet.current?.update(finishBody.current);
+  }, [finishSummaryKey]);
+
   if (isPending) {
     return (
       <Shell>
@@ -407,25 +489,7 @@ function ActiveWorkout() {
   }
 
   function openFinish(): void {
-    const records = personalRecords({
-      session: activeSession,
-      plannedFor: (log) => plannedExerciseFor(plan, log),
-      nameFor: (log) => nameFor(log.exerciseId),
-    });
-
-    openSheet(
-      (close) => (
-        <FinishSheet
-          session={activeSession}
-          records={records}
-          unit={unit}
-          engine={engine}
-          db={db}
-          close={close}
-        />
-      ),
-      { kind: "center" },
-    );
+    finishSheet.current = openSheet(finishBody.current, { kind: "center" });
   }
 
   function card(entry: WorkoutEntry, next: WorkoutEntry | null, joined: boolean) {
