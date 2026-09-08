@@ -214,7 +214,7 @@ is authoritative once synced. Mutation contract:
 - [x] **Cold start offline**: force-quit → airplane mode → open → the workout renders from the precached shell plus Dexie, and a set can be logged (D5 e2e journey 22). Previous-performance prefill is NOT asserted there. Chromium only — no device has run this (risk 1).
 - [x] Expired session mid-queue: ops stay pending, reauth prompt shown, drain resumes after re-login (DOM and integration regressions; cross-user recovery is refused)
 - [x] Refresh + force-close mid-workout → resume with pending ops intact (D5 e2e journeys 12 and 22)
-- [ ] Previous performance prefills correctly from prior session
+- [x] Previous performance prefills correctly from prior session (D5 e2e journey 30: an exercise left on `manual` gets no prescription, so its second session opens on last time's 42.5 kg × 6 — load box, rep box and the "Last time" line — with no prescription chip; journey 15 covers the other prefill, where the engine's target outranks history)
 - [x] All modality set-row UIs functional (all seven variants D4.1; unilateral splits into a left/right pair; timed, isometric, distance and cardio can be timed rather than estimated D4.2)
 - [ ] Rest timer ±2 s after 3-min screen lock (manual iPhone test)
 - [x] Superset rest fires after last group exercise (timer semantics D3; the grouping, A1/A2 labels, rounds and next-partner cue landed D4.2)

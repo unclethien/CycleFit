@@ -376,6 +376,9 @@ compact inline list gets renumbered by the formatter.
     recovered against the schedule it was written for
 29. An instance with no model behind it: the coach says so, deterministic
     planning and logging still work
+30. Previous-performance prefill: an exercise left on manual progression, where
+    the engine prescribes nothing, opens its next session on what was lifted
+    last time
 
-Journeys 1-15 + 22 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.
+Journeys 1-15, 22 and 30 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.
 23-29 belong to the coach and plan-controls slice of Phase 3.
