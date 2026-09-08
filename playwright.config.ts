@@ -12,6 +12,16 @@ import { defineConfig, devices } from "@playwright/test";
  */
 
 const PORT = Number(process.env.E2E_PORT ?? 3100);
+/**
+ * A second instance, with a model behind it.
+ *
+ * The coach journeys need a reply; the rest of the suite must keep proving that
+ * the app works with no model at all, and `ENABLE_AI` is read once at boot. So
+ * they are two servers rather than one, and the model is the stub on
+ * MODEL_STUB_PORT — never a provider, in CI or out of it.
+ */
+const AI_PORT = Number(process.env.E2E_AI_PORT ?? 3101);
+const STUB_PORT = Number(process.env.MODEL_STUB_PORT ?? 3199);
 
 /**
  * `localhost`, never `127.0.0.1`: a WebAuthn Relying Party ID must be a
@@ -20,6 +30,25 @@ const PORT = Number(process.env.E2E_PORT ?? 3100);
  * exempts from the secure-origin requirement, so it works over plain http.
  */
 const baseURL = `http://localhost:${PORT}`;
+const aiBaseURL = `http://localhost:${AI_PORT}`;
+const stubURL = `http://localhost:${STUB_PORT}`;
+
+/** What both instances share; only the port and the AI wiring differ. */
+const serverEnv = {
+  // Fixed, non-secret value: this instance is thrown away after the run.
+  AUTH_SECRET: "e2e-only-secret-value-not-used-anywhere-else-0123456789",
+  PASSKEY_RP_ID: "localhost",
+  PASSKEY_RP_NAME: "CycleFit e2e",
+  DATABASE_URL:
+    process.env.E2E_DATABASE_URL ??
+    "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e",
+  // Pinned for the same reason as ENABLE_AI: webServer.env merges over the
+  // ambient environment, so without this a shell that had sourced .env
+  // would boot the test server against a real embedding endpoint.
+  ENABLE_EMBEDDINGS: "false",
+  DEFAULT_TIMEZONE: "America/Chicago",
+  MEDIA_STORAGE_PATH: "/tmp/cyclefit-e2e-media",
+};
 
 export default defineConfig({
   testDir: "./e2e",
@@ -45,36 +74,60 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+      testIgnore: /coach-conversation\.spec\.ts/,
+    },
+    {
+      // The coach journeys, and only those: everything else must keep running
+      // against a deployment with no model.
+      name: "chromium-ai",
+      use: { ...devices["Desktop Chrome"], baseURL: aiBaseURL },
+      testMatch: /coach-conversation\.spec\.ts/,
     },
   ],
 
-  webServer: {
-    // The real production artifact: the standalone server, serving a build
-    // that actually contains a service worker. `next start` refuses to run
-    // against `output: "standalone"`, and a dev server has no SW at all — the
-    // PWA journeys would be meaningless against either.
-    command: "pnpm start:standalone",
-    url: `${baseURL}/api/health`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-    env: {
-      APP_URL: baseURL,
-      // Fixed, non-secret value: this instance is thrown away after the run.
-      AUTH_SECRET: "e2e-only-secret-value-not-used-anywhere-else-0123456789",
-      PASSKEY_RP_ID: "localhost",
-      PASSKEY_RP_NAME: "CycleFit e2e",
-      PASSKEY_ORIGIN: baseURL,
-      DATABASE_URL:
-        process.env.E2E_DATABASE_URL ??
-        "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e",
-      ENABLE_AI: "false",
-      // Pinned for the same reason as ENABLE_AI: webServer.env merges over the
-      // ambient environment, so without this a shell that had sourced .env
-      // would boot the test server against a real embedding endpoint.
-      ENABLE_EMBEDDINGS: "false",
-      DEFAULT_TIMEZONE: "America/Chicago",
-      MEDIA_STORAGE_PATH: "/tmp/cyclefit-e2e-media",
-      PORT: String(PORT),
+  webServer: [
+    {
+      // The real production artifact: the standalone server, serving a build
+      // that actually contains a service worker. `next start` refuses to run
+      // against `output: "standalone"`, and a dev server has no SW at all — the
+      // PWA journeys would be meaningless against either.
+      command: "pnpm start:standalone",
+      url: `${baseURL}/api/health`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: {
+        ...serverEnv,
+        APP_URL: baseURL,
+        PASSKEY_ORIGIN: baseURL,
+        ENABLE_AI: "false",
+        PORT: String(PORT),
+      },
     },
-  },
+    {
+      command: "node e2e/support/model-stub.mjs",
+      url: `${stubURL}/__health`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 30_000,
+      env: { MODEL_STUB_PORT: String(STUB_PORT) },
+    },
+    {
+      // The same artifact again, with the stub as its model. The models are
+      // named, not real: the gateway only needs a string to send.
+      command: "pnpm start:standalone",
+      url: `${aiBaseURL}/api/health`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      env: {
+        ...serverEnv,
+        APP_URL: aiBaseURL,
+        PASSKEY_ORIGIN: aiBaseURL,
+        ENABLE_AI: "true",
+        AI_GATEWAY_BASE_URL: stubURL,
+        AI_GATEWAY_API_KEY: "e2e-stub-key-not-a-credential",
+        AI_PLANNER_MODEL: "stub/planner-model",
+        AI_FAST_MODEL: "stub/coach-model",
+        PORT: String(AI_PORT),
+      },
+    },
+  ],
 });
