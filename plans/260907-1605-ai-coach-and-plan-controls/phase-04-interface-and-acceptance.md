@@ -89,13 +89,13 @@ Before writing Next.js code, read relevant installed guides in `node_modules/nex
       and offline queue/snapshot regression tests stay green.
 - [x] Typecheck, lint, changed-file formatting, repository verify and production build pass.
 - [ ] Desktop production browser journeys cover the acceptance matrix, including offline reconnect.
-- [ ] Security/data-integrity review covers proposal authority, locks and retained late logs.
+- [x] Security/data-integrity review covers proposal authority, locks and retained late logs.
 - [ ] Pre-upgrade offline start after a rest swap reaches recovery; recovery never duplicates the moved workout.
 - [ ] Empty-history requests explain why no numeric increase is offered; valid deterministic options remain selectable.
 - [ ] Cancel/deleted thread cannot receive late replies or proposals; chat timeout does not shorten plan generation.
 - [ ] Authorized live smoke uses synthetic input and records actual model/latency/errors.
 - [ ] Phone/passkey/airplane-mode real-device checks remain visibly deferred.
-- [ ] Parent plan updated with evidence; knowledge publication not falsely marked complete.
+- [x] Parent plan updated with evidence; knowledge publication not falsely marked complete.
 
 ## Checkpoint 2026-09-07
 
@@ -260,3 +260,48 @@ Plan readiness re-review passed; implementation still must prove late-device
 recovery and all acceptance tests. Real phone/gym testing remains deferred under
 the parent. Qualified policy review/publication belongs to the separate knowledge
 slice, not this feature's completion claim.
+
+## Checkpoint 2026-09-08, security and data-integrity review
+
+The review the checklist asked for is done and recorded in
+[security-260908-0927-coach-plan-authority.md](../reports/security-260908-0927-coach-plan-authority.md).
+It is source review at `5fc3cf7` over the change routes, the coach routes, the
+recovery route and the services, domain modules, repositories and boundary
+helpers behind them. No penetration testing, no deployed environment, no live
+model call.
+
+No critical or high-severity issue. The three named areas hold:
+
+| Area               | What the review confirmed                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Proposal authority | A model reply is accepted only when it names an offer the server computed in the same turn; an option id is a content hash used purely as a lookup key into freshly recomputed offers, so forging it resolves to nothing; the only numeric path is the schema-bounded `user_explicit`, unreachable from a model reply                                                                        |
+| Locks              | Apply recomputes the change under `SELECT … FOR UPDATE` on the owned cycle row — the same row session start locks — so the started-workout check cannot race a start; the edit path also locks the owner row so the same evidence cannot be consumed twice; `contextHash` and the pinned request date refuse any drift between review and approval; an applied row replays its stored result |
+| Retained late logs | The recovery token is HMAC-SHA256 with domain separation, a 15-minute expiry and a timing-safe compare, bound to owner, operation, entity, payload hash, cycle, day, revision, planned date and snapshot hash; double delivery is blocked by the unique operation id and by strict prior-operation equality; discarding is user-initiated only and returns the payload                       |
+
+Five findings, none fixed:
+
+1. **Medium.** `src/features/workouts/failed-operations.tsx:255` discards a
+   queued operation — the only copy of sets logged offline — on one click, with
+   the payload behind a collapsed `<details>`. Deleting a _draft_ cycle, which
+   loses nothing logged, requires a confirm sheet.
+2. **Low-medium.** Deleting a coach thread does not cancel a pending proposal a
+   completed turn recorded, nor its draft payload. This is why the checklist's
+   cancel/deleted-thread box stays open: late _replies_ are handled, late
+   _proposals_ are not.
+3. **Low.** The prompt fence strips only the exact `</user-data>`, so
+   whitespace and case variants survive in user-controlled text. Impact is
+   capped by the enforcement layer, not by the prompt.
+4. **Low.** The recovery route rate-limits after authenticating, unlike every
+   other route in this surface.
+5. **Informational.** Superseded `plan_drafts` are never closed; only the
+   success path marks a draft decided.
+
+Two defense-in-depth notes (owner predicate absent from two statements whose
+ids are proven owned upstream) and one recorded margin: CSRF protection on
+every mutation rests entirely on the `sameSite: "lax"` session cookie, because
+the body parser checks neither `Content-Type` nor `Origin`. Correct today;
+one cookie attribute away from not being.
+
+The parent plan's Phase 3 row and its dated progress entry now carry this
+slice's evidence and its open gates. No knowledge publication, deployment,
+phone verification or live-model claim is made or implied.
