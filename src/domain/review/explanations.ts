@@ -1,0 +1,166 @@
+import { describe, type TargetBundle } from "@/domain/planning/edit-permissions";
+import type { Unit } from "@/domain/progression/policies";
+import type { ReasonCode } from "@/lib/reviews/contract";
+
+/**
+ * One sentence per reason code (PRODUCT_SPEC §16: every decision carries a
+ * reason code and a human explanation; the AI may reword it, never invent it).
+ *
+ * A `Record` over the closed list rather than a switch with a default, so a
+ * reason code added to the contract fails to compile here instead of reaching
+ * the user as a blank row. Its exhaustiveness test walks `REASON_CODES` and
+ * asks each template for a sentence.
+ *
+ * The wording is deliberately plain: no policy names, no "AMRAP", no RIR. The
+ * numbers come from the arguments when the caller has them and the sentence
+ * still reads without them, because a blocked action often has nothing to name
+ * — "this is not on offer" is the whole message.
+ */
+
+export type ExplanationArgs = {
+  exerciseName?: string | null | undefined;
+  /** The day's own name, e.g. `Upper`. */
+  dayName?: string | null | undefined;
+  /** 0-13 within the cycle; rendered as a human day number. */
+  dayIndex?: number | null | undefined;
+  /** Where a never-trained day could move to. */
+  restDayIndex?: number | null | undefined;
+  /** The targets the sentence is about — what is proposed, or what stands. */
+  targets?: TargetBundle | null | undefined;
+  unit?: Unit | undefined;
+  /** Completed sessions of this exercise inside the cycle. */
+  sessions?: number | null | undefined;
+  stallCount?: number | null | undefined;
+  /** Average check-in soreness, on the five-point scale. */
+  soreness?: number | null | undefined;
+  estimatedMinutes?: number | null | undefined;
+  averageMinutes?: number | null | undefined;
+  /** How many exercises the day carries. */
+  exercises?: number | null | undefined;
+};
+
+export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string> = {
+  every_set_hit: (args) =>
+    `${subject(args)} hit every set last cycle, so the weight goes up${to(args)}.`,
+  amrap_beat_target: (args) =>
+    `${subject(args)} beat its target on the last set, so the weight goes up${to(args)}.`,
+  top_of_range: (args) =>
+    `${subject(args)} reached the top of its rep range in every set, so it steps up${to(args)}.`,
+  held_full_time: (args) =>
+    `${subject(args)} was held for the full time in every set, so the hold gets longer${to(args)}.`,
+  rep_climb: (args) =>
+    `${subject(args)} was clean last cycle, so the rep target goes up${to(args)}.`,
+  missed_target: (args) =>
+    `${subject(args)} came up short of its target, so it stays where it is${at(args)}.`,
+  stalled: (args) =>
+    `${subject(args)} has not moved for ${sessionRun(args.stallCount)}, so something about it is worth changing.`,
+  deload_due: (args) =>
+    `${subject(args)} has stalled long enough that backing off beats pushing on${to(args)}.`,
+  pain_reported: (args) =>
+    args.exerciseName == null || args.exerciseName === ""
+      ? "Pain was flagged this cycle, so nothing is added until it has settled."
+      : `Pain was flagged on ${args.exerciseName}, so nothing is added to it until that has settled.`,
+  insufficient_history: (args) => insufficientHistory(args),
+  progression_off: (args) =>
+    `${subject(args)} progresses by hand, so the app changes none of its targets.`,
+  bodyweight_max_sets: (args) =>
+    `${subject(args)} is already at ${setCount(args.targets)}, so more sets are no longer the way forward — added load or a harder movement is.`,
+  workout_never_done: (args) =>
+    `${dayName(args)} was never trained this cycle, so it may sit better${onRestDay(args)}.`,
+  workouts_ran_long: (args) =>
+    `${dayName(args)} ${ranLong(args)}, so a shorter session would fit the time you have.`,
+  soreness_high: (args) =>
+    args.soreness == null
+      ? "Soreness ran high this cycle, so an extra easy day is worth taking."
+      : `Soreness averaged ${format(args.soreness)} out of 5 this cycle, so an extra easy day is worth taking.`,
+  rep_range_unchanged: () =>
+    "The rep range stays as it is; nothing in this cycle points to a different one.",
+  no_change_needed: () => "Nothing in this cycle calls for that change.",
+  inspiration_pipeline_absent: () =>
+    "Suggested new exercises are not available yet, so there is nothing to add from them.",
+  keep_structure: () =>
+    "The days and their order worked, so the next cycle keeps the same shape.",
+};
+
+/** The sentence for one reason code. Never empty, whatever the caller knows. */
+export function explain(reasonCode: ReasonCode, args: ExplanationArgs = {}): string {
+  return EXPLANATIONS[reasonCode](args);
+}
+
+function subject(args: ExplanationArgs): string {
+  const name = args.exerciseName;
+  return name == null || name === "" ? "This exercise" : name;
+}
+
+function dayName(args: ExplanationArgs): string {
+  const name = args.dayName;
+  if (name != null && name !== "") return name;
+  return args.dayIndex == null ? "This workout" : `Day ${String(args.dayIndex + 1)}`;
+}
+
+/** ` to 3 sets, 8–12 reps, at 62.5 kg`, or nothing when no target is named. */
+function to(args: ExplanationArgs): string {
+  const targets = describeTargets(args);
+  return targets === null ? "" : ` to ${targets}`;
+}
+
+function at(args: ExplanationArgs): string {
+  const targets = describeTargets(args);
+  return targets === null ? "" : `: ${targets}`;
+}
+
+function describeTargets(args: ExplanationArgs): string | null {
+  const targets = args.targets;
+  if (!targets) return null;
+  const empty =
+    targets.sets === null &&
+    targets.repMin === null &&
+    targets.repMax === null &&
+    targets.targetLoad === null &&
+    targets.targetDurationSeconds === null;
+  return empty ? null : describe(targets, args.unit ?? "kg");
+}
+
+function sessionRun(stallCount: number | null | undefined): string {
+  return stallCount == null || stallCount <= 0
+    ? "several sessions"
+    : plural(stallCount, "session");
+}
+
+function insufficientHistory(args: ExplanationArgs): string {
+  const sessions = args.sessions;
+  if (sessions == null)
+    return `${subject(args)} has too little logged history to base a change on.`;
+  if (sessions === 0)
+    return `${subject(args)} has no completed session in this cycle, so there is nothing to base a change on.`;
+  return `${subject(args)} has only ${plural(sessions, "completed session")} in this cycle, which is too little to base a change on.`;
+}
+
+function setCount(targets: TargetBundle | null | undefined): string {
+  const sets = targets?.sets;
+  return sets == null ? "as many sets as are useful" : plural(sets, "set");
+}
+
+function onRestDay(args: ExplanationArgs): string {
+  return args.restDayIndex == null
+    ? " on another day"
+    : ` on day ${String(args.restDayIndex + 1)}, which was rest`;
+}
+
+function ranLong(args: ExplanationArgs): string {
+  const average = args.averageMinutes;
+  const estimated = args.estimatedMinutes;
+  if (average == null) return "ran longer than it was planned to";
+  if (estimated == null) return `took about ${format(average)} minutes`;
+  return `took about ${format(average)} minutes against the ${format(estimated)} it was planned for`;
+}
+
+function plural(count: number, noun: string): string {
+  return `${format(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Whole numbers read as whole numbers; a mean keeps one decimal. */
+function format(value: number | null | undefined): string {
+  if (value == null) return "";
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}

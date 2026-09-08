@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Metrics, actions and records domain"
-status: in-progress
+status: completed
 ---
 
 # Phase 2: Metrics, actions and records domain
@@ -144,11 +144,32 @@ reviewId)` → `PlanDraftPayload` (`src/domain/planning/contract.ts`,
 
 ## Todo
 
-- [ ] A: e1RM and PR domain, records service, finish hook, backfill, tests.
-- [ ] B: six metrics with hand-computed, rotation and DST cases.
-- [ ] C: explanations exhaustive, thirteen kinds assembled, deterministic payload builder, tests.
+- [x] A: e1RM and PR domain, records service, finish hook, backfill, tests.
+- [x] B: six metrics with hand-computed, rotation and DST cases.
+- [x] C: explanations exhaustive, thirteen kinds assembled, deterministic payload builder, tests.
 
 ## Success Criteria
 
 - All three report green typecheck/lint/unit; A's integration file passes.
 - No file is touched by two agents; no schema change outside phase 1.
+
+## Checkpoint 2026-09-08
+
+Three parallel agents, disjoint files, no conflicts. A: `src/domain/records/`
+(`e1rm.ts`, `prs.ts`), `src/server/services/records.ts` called inside the
+`finishSession` transaction, `scripts/backfill-records.ts` behind
+`pnpm db:backfill-records`; records attach to the exercise actually performed.
+Two engine helpers (`sessionModeFor`, `loggedWeightKg`) are restated because the
+backfill runs under plain Node, which cannot resolve `@/` imports; both are
+test-pinned to the originals. B: `src/domain/metrics/` six modules,
+`computeReview` also returns the two percentage columns and
+`unscheduledSessions`; an unusable time zone throws rather than reframing days.
+C: `src/domain/review/` emits all thirteen kinds per cycle (every exercise gets
+the nine exercise-scope kinds, the engine's choice unblocked); a timed deload is
+reported as `decrease_weight`; `rotate-rest-day.ts` not reused because it swaps
+with a future day. Found: `PlanDraftPayload` carries no load, so the built draft
+cannot yet carry an `increase_weight`; phase 3 adds an optional load to the
+draft exercise and passes it through activation. Gates: typecheck, lint,
+prettier, unit+dom 154 files / 2028 tests; integration `records.test.ts` +
+`workout-ops-appliers.test.ts` 88 tests (run once by A). Reports:
+`plans/reports/fullstack-260908-phase-2{a-records,b-metrics,c-actions-and-next-cycle}.md`.

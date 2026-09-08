@@ -23,6 +23,7 @@ import {
   cycleRevisions,
   type CycleRevisionSnapshot,
 } from "@/server/db/schema/cycle-revisions";
+import { refreshSessionRecords } from "@/server/services/records";
 import {
   expectedPlannedSetRows,
   validatePlannedTargets,
@@ -1109,6 +1110,11 @@ export async function finishSession(
     .returning({ id: workoutSessions.id });
 
   if (updated.length === 0) return notFound("That workout session does not exist.");
+
+  // Records and estimated one-rep maxes are written here, in the transaction
+  // that closes the session: a finished workout and the records it set commit
+  // together. Replaying the finish re-runs this and changes nothing.
+  await refreshSessionRecords(tx, userId, operation.entityId);
 
   return { ok: true, detail: { sessionId: operation.entityId, status: "completed" } };
 }

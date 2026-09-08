@@ -21,6 +21,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/db-migrate.ts",
     "db:seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/db-seed.ts",
+    "db:backfill-records": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/backfill-records.ts",
     "import:exercises": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/import-exercises.ts",
     "media:fetch": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/fetch-exercise-media.ts",
     "backfill:embeddings": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/backfill-embeddings.ts",
