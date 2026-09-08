@@ -45,7 +45,6 @@ export default async function StatsPage({
     <StatsScreen
       initialTab={readStatsTab(resolved.tab)}
       sessions={sessions}
-      userId={user.id}
       // Imperial when there is no profile row, which is the column's own
       // default — so a user whose profile has not been written yet reads the
       // same units the database would have given them.

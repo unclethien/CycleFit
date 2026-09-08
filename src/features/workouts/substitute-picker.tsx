@@ -32,9 +32,9 @@ import type {
  * change the controls beneath a set in progress, so it is not a free change to
  * make later.
  *
- * Rendered as a search sheet. The sheet renderer mounts outside the screen's
- * `SyncEngineProvider`, so the engine and the store arrive as props from the
- * card that opened it.
+ * Rendered as a search sheet. The sheet host mounts in the layout, not in the
+ * screen's tree, so the engine and the store arrive as props from the card that
+ * opened it.
  */
 
 type ExerciseLog = SnapshotActiveSessionPayload["exerciseLogs"][number];

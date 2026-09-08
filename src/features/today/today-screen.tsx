@@ -23,7 +23,6 @@ import { CycleProgress } from "@/features/today/cycle-progress";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
-import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { greetingFor, greetingLine } from "@/lib/today/greeting";
@@ -83,9 +82,11 @@ export function TodayScreen() {
   /**
    * Who this device belongs to, even with no network.
    *
-   * The offline queue is one database per user, so the cold start this route
-   * exists for needs an id the session endpoint cannot supply in airplane mode.
-   * See the same read in the logger for the trade this accepts.
+   * The cards below read the offline queue, which is one database per user, so
+   * the cold start this route exists for needs an id the session endpoint
+   * cannot supply in airplane mode. The queue itself is opened by the `(app)`
+   * layout from the same cookie; this decides only whether there is anyone to
+   * show cards to. See the same read in the logger for the trade it accepts.
    */
   const userId = session.data?.user?.id ?? readUserIdCookie();
 
@@ -204,7 +205,7 @@ export function TodayScreen() {
       ) : null}
 
       {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
-        <SyncEngineProvider userId={userId}>
+        <>
           <TodaySyncBadge />
           <WorkoutCard />
           {/*
@@ -237,7 +238,7 @@ export function TodayScreen() {
               unitSystem={onboarding.data.unitSystem}
             />
           ) : null}
-        </SyncEngineProvider>
+        </>
       ) : null}
 
       <InstallGuidance />

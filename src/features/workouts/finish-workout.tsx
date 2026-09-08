@@ -59,8 +59,8 @@ import {
  * Both keep every set: the abandon applier changes `status` and `completed_at`
  * and touches no log, because an abandoned workout still happened (§17).
  *
- * The sheets render outside the screen's `SyncEngineProvider`, so the engine
- * and the store arrive as props from the header that opened them.
+ * The sheets render in the layout's sheet host, not in the screen's tree, so the
+ * engine and the store arrive as props from the header that opened them.
  */
 
 type EndProps = {

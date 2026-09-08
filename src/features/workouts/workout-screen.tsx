@@ -17,10 +17,7 @@ import { Button } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
-import {
-  SyncEngineProvider,
-  useSyncEngine,
-} from "@/features/offline/sync-engine-provider";
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
   openSheet,
   type SheetHandle,
@@ -107,11 +104,7 @@ export function WorkoutScreen() {
     );
   }
 
-  return (
-    <SyncEngineProvider userId={userId}>
-      <ActiveWorkout />
-    </SyncEngineProvider>
-  );
+  return <ActiveWorkout />;
 }
 
 function ActiveWorkout() {
