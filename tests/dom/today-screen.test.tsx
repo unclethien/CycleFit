@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { TodayScreen } from "@/features/today/today-screen";
 import { resetUi } from "@/features/ui/sheet-store";
+import { greetingFor } from "@/lib/today/greeting";
 
 /**
  * What `/today` does before it has anything to show.
@@ -52,9 +53,10 @@ function respond(
   url: string,
   onboarded: boolean | "error",
   coach: CoachStatus | null,
+  user: typeof USER | null,
 ): Response {
   if (url.startsWith("/api/auth/session")) {
-    return new Response(JSON.stringify({ user: USER }), {
+    return new Response(JSON.stringify({ user }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -85,10 +87,11 @@ function respond(
 function renderScreen(
   onboarded: boolean | "error",
   coach: CoachStatus | null = null,
+  user: typeof USER | null = USER,
 ): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach))),
+    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach, user))),
   );
 
   const queryClient = new QueryClient({
@@ -168,15 +171,33 @@ describe("today screen", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it("greets the user by name under a date the device wrote", async () => {
+  it("greets the user by time of day and name, under a date the device wrote", async () => {
     renderScreen(true);
 
+    // The device's clock decides the bucket, here as in the screen; which hour
+    // falls in which bucket is greeting.test.ts's business.
+    const phrase = greetingFor(new Date().getHours());
+
     await waitFor(() =>
-      expect(screen.getByTestId("today-greeting").textContent).toBe("Hi Planner"),
+      expect(screen.getByTestId("today-greeting").textContent).toBe(
+        `${phrase}, Planner`,
+      ),
     );
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
+      ),
+    );
+  });
+
+  it("greets with the bare phrase when there is no name to use", async () => {
+    // Signed out — and offline, where the session read fails outright — there
+    // is no name on this device, and the greeting is the time of day alone.
+    renderScreen(true, null, null);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("today-greeting").textContent).toBe(
+        greetingFor(new Date().getHours()),
       ),
     );
   });

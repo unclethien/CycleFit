@@ -169,7 +169,7 @@ true under the new copy), the three docs above.
 
 - [ ] Read the installed Next.js guides for route handlers and client
       components (`node_modules/next/dist/docs/`) before writing code
-- [ ] Greeting module + unit tests for the three buckets and both name states;
+- [x] Greeting module + unit tests for the three buckets and both name states;
       `TodayScreen` uses it; DOM test updated to the new copy, not loosened
 - [ ] Shared `displayNameSchema`; both WebAuthn routes import it; their tests
       still pass unchanged

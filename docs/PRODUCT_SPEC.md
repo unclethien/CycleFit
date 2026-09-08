@@ -164,9 +164,9 @@ contract: docs/DATA_MODEL.md.
 
 ## 13. Workout experience requirements
 
-- **Today screen** (`/today`): today's workout, check-in, estimated duration,
-  progression explanation, previous performance, start, reschedule, upcoming;
-  rest-day state.
+- **Today screen** (`/today`): a greeting by time of day and name, today's
+  workout, check-in, estimated duration, progression explanation, previous
+  performance, start, reschedule, upcoming; rest-day state.
 - **Take rest today**: brings the nearest later rest day in the same plan week
   forward and shifts the workouts between them by one day, preserving their
   order and the cycle's own dates. It never crosses a plan week, never drops a
