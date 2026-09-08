@@ -284,9 +284,10 @@ Defense layers:
    quoting data, and so a human reviewing a prompt/log can tell which field
    produced which output.
    The coach's prompt fences every string a person typed — the message, the
-   conversation so far, the goal, a restriction, the coach's own name — in a
-   labeled `<user-data …>` block and strips the closing marker rather than
-   escaping it, so a break-out attempt loses its terminator.
+   conversation so far, the goal, a restriction, the coach's own name, an
+   exercise or candidate name inside an offer or limit line — in a labeled
+   `<user-data …>` block and strips the closing marker rather than escaping it,
+   so a break-out attempt loses its terminator.
 3. **Output is validated regardless of prompt content.** Even if an injection
    attempt partially succeeds in shaping the model's text, the structured-
    output pipeline (Zod → domain validation, AI_ARCHITECTURE) still enforces
