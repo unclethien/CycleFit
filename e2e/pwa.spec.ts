@@ -61,6 +61,24 @@ test.describe("progressive web app shell", () => {
     expect(source).toMatch(/revision:\s*"[^"]+"/);
   });
 
+  test("serves the pre-paint theme script in a form the browser will run", async ({
+    request,
+  }) => {
+    /*
+     * The script sets the theme and accent while the HTML is still parsing, so
+     * a returning light-theme user never sees a black flash. It carries an
+     * inert `type` on the client render, because React re-renders the layout on
+     * a soft navigation and warns about `<script>` tags it produces there — and
+     * an inert type in the SERVED html would silently kill the prepaint while
+     * every other test still passed.
+     */
+    const html = await (await request.get("/login")).text();
+
+    expect(html).toContain("h.dataset.theme");
+    expect(html).toMatch(/<script type="text\/javascript"[^>]*>\(function\(\)/);
+    expect(html).not.toMatch(/<script type="text\/plain"[^>]*>\(function\(\)/);
+  });
+
   test("renders the offline fallback page", async ({ page }) => {
     await page.goto("/~offline");
 

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { ServiceWorkerRegistrar } from "@/features/pwa/service-worker-registrar";
-import { PREPAINT_SCRIPT } from "@/features/ui/prepaint-script";
+import { Prepaint } from "@/features/ui/prepaint";
 import { DEFAULT_ACCENT, DEFAULT_THEME, THEME_COLORS } from "@/lib/settings/appearance";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -51,7 +51,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: PREPAINT_SCRIPT }} />
+        <Prepaint />
       </head>
       <body className="antialiased">
         <ServiceWorkerRegistrar />
