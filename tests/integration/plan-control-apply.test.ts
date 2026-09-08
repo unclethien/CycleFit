@@ -17,6 +17,7 @@ import type * as cycleRevisionRepository from "@/server/repositories/cycle-revis
 import { applyPlanChange, previewPlanControl } from "@/server/services/plan-controls";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
+import { addDays, localDateIn, weekdayOf } from "../fixtures/local-dates";
 
 const signedInUser = { id: "", displayName: "Plan apply fixture", isAdmin: false };
 vi.mock("@/server/auth/middleware", () => ({
@@ -44,11 +45,26 @@ vi.mock("@/server/repositories/cycle-revisions", async (importOriginal) => {
 const { POST } = await import("@/app/api/cycles/[cycleId]/changes/apply/route");
 
 /** Offset 0 is a workout, offset 2 the nearest rest in the same week block. */
-const NOW = new Date("2026-09-07T15:00:00Z");
-const START = "2026-09-07";
 const WORKOUT_OFFSETS = [0, 1, 3, 7, 8, 10];
-/** Rotating 0→1 lands a workout on a Wednesday, which the profile excludes. */
-const UNAVAILABLE = "2026-09-09";
+const TIMEZONE = "America/Chicago";
+/**
+ * The plan starts today, wherever today falls.
+ *
+ * The route under test takes no clock, so it resolves the owner's local date
+ * from the process one. The service calls pass `NOW` and the route calls do
+ * not, and both have to agree that day 0 is today — which they only do if the
+ * fixture reads the same clock rather than pinning a date.
+ */
+const NOW = new Date();
+const START = localDateIn(TIMEZONE, NOW);
+const TOMORROW = addDays(START, 1);
+/** Rotating 0→1 lands a workout two days out, the one day the profile excludes. */
+const UNAVAILABLE = addDays(START, 2);
+const AVAILABLE_DAYS = [
+  weekdayOf(START),
+  weekdayOf(TOMORROW),
+  weekdayOf(addDays(START, 3)),
+];
 
 let ownerId: string;
 let otherId: string;
@@ -72,7 +88,7 @@ async function seedCycle(userId: string) {
     .values({
       userId,
       startsOn: START,
-      endsOn: "2026-09-20",
+      endsOn: addDays(START, 13),
       status: "active",
       goal: "Move today's workout",
       source: "manual",
@@ -169,8 +185,8 @@ beforeEach(async () => {
   await db.insert(userProfiles).values(
     [ownerId, otherId].map((userId) => ({
       userId,
-      timezone: "America/Chicago",
-      availableDays: [1, 2, 4],
+      timezone: TIMEZONE,
+      availableDays: AVAILABLE_DAYS,
       primaryGoal: "Strength",
       trainingExperience: "intermediate" as const,
       maxWorkoutMinutes: 60,
@@ -207,8 +223,8 @@ describe("rest-day rotation apply", () => {
     });
     // The rest day took today; the two workouts each moved one date later.
     expect(applied.result.moves).toEqual([
-      { workoutDayId: dayIds[0], fromDate: START, toDate: "2026-09-08" },
-      { workoutDayId: dayIds[1], fromDate: "2026-09-08", toDate: UNAVAILABLE },
+      { workoutDayId: dayIds[0], fromDate: START, toDate: TOMORROW },
+      { workoutDayId: dayIds[1], fromDate: TOMORROW, toDate: UNAVAILABLE },
       { workoutDayId: dayIds[2], fromDate: UNAVAILABLE, toDate: START },
     ]);
 
@@ -247,7 +263,7 @@ describe("rest-day rotation apply", () => {
     const after = snapshots[1]!.snapshot.days;
     expect(after.find((day) => day.id === dayIds[0])).toMatchObject({
       dayOffset: 1,
-      plannedFor: "2026-09-08",
+      plannedFor: TOMORROW,
     });
   });
 
