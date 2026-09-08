@@ -11,9 +11,10 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  *
  * plan-controls.spec.ts covers what the deterministic controls do with
  * `ENABLE_AI=false`; these are the acceptance rows that need a reply to exist
- * at all — a question answered against a manual plan, a proposal reviewed and
- * approved, a proposal that names something the server never offered, a
- * provider that is down, and a conversation deleted.
+ * at all — a question answered against a manual plan, a plan with nothing logged
+ * against it, a proposal reviewed and approved, one rejected, a proposal that
+ * names something the server never offered, a provider that is down, and a
+ * conversation deleted.
  *
  * The model is the stub on MODEL_STUB_PORT (e2e/support/model-stub.mjs), and
  * this project's server is booted with `ENABLE_AI=true` pointed at it
@@ -49,6 +50,22 @@ async function useScenario(
   if (!response.ok) throw new Error(`the model stub refused the scenario`);
 }
 
+/**
+ * The prompt the app actually sent, read back from the stub.
+ *
+ * Some acceptance rows are about what the server tells the model, not about
+ * what the model says back — with a stub answering, the reply text proves
+ * nothing, but the prompt is the app's own work and is worth asserting.
+ */
+async function lastPrompt(): Promise<string> {
+  const response = await fetch(`${STUB}/__requests`);
+  if (!response.ok) throw new Error("the model stub would not report its requests");
+  const { requests } = (await response.json()) as { requests: { prompt: string }[] };
+  const last = requests.at(-1);
+  if (last === undefined) throw new Error("the app never called the model");
+  return last.prompt;
+}
+
 test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
@@ -68,7 +85,14 @@ async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
   }
 }
 
-/** The plan's revision and the pending change requests against it. */
+/**
+ * The plan's revision and its open change requests, read from the database.
+ *
+ * Every journey compares against the revision the cycle had once it was
+ * activated rather than a literal: activating a draft is itself a revision, so
+ * a freshly built plan does not start at zero. What matters is that a question
+ * leaves the number where it was and an approval moves it exactly once.
+ */
 async function planState(cycleId: string): Promise<{
   revision: number;
   requests: { status: string; kind: string }[];
@@ -207,6 +231,7 @@ test.describe("asking the coach in a browser", () => {
       await register(page, "Curious");
       await onboard(page);
       const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
 
       await askFromPlan(page, "What does my plan say for today?");
 
@@ -216,7 +241,10 @@ test.describe("asking the coach in a browser", () => {
       );
       // A question is a read: no proposal card, and the plan is untouched.
       await expect(page.getByTestId("coach-proposal")).toHaveCount(0);
-      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+      expect(await planState(cycleId)).toMatchObject({
+        revision: activated,
+        requests: [],
+      });
     } finally {
       await authenticator.dispose();
     }
@@ -230,6 +258,7 @@ test.describe("asking the coach in a browser", () => {
       await register(page, "Forged");
       await onboard(page);
       const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_unoffered_option",
         reply: "I have raised Thursday for you.",
@@ -241,7 +270,43 @@ test.describe("asking the coach in a browser", () => {
       // nobody can approve: the id resolves to nothing the server computed.
       await expect(page.getByTestId("coach-failure")).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId("coach-proposal")).toHaveCount(0);
-      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+      expect(await planState(cycleId)).toMatchObject({
+        revision: activated,
+        requests: [],
+      });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("with nothing logged, the server tells the model why nothing can go up", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Fresh");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
+
+      await askFromPlan(page, "Can I add weight on Thursday?");
+      await expect(page.getByTestId("coach-reply")).toBeVisible({ timeout: 60_000 });
+
+      /*
+       * A brand-new plan has no completed set anywhere, so the engine can offer
+       * no increase. The reason for that is the server's to write: a model left
+       * to explain an empty option list invents a progression rule. What the
+       * browser can show is that the reason was sent and that no numeric option
+       * was offered alongside it.
+       */
+      const prompt = await lastPrompt();
+      expect(prompt).toContain("Why some exercises have no target option");
+      expect(prompt).toContain("No completed working set");
+      expect(prompt).not.toMatch(/- target option [^:]+: raise/);
+      expect(await planState(cycleId)).toMatchObject({
+        revision: activated,
+        requests: [],
+      });
     } finally {
       await authenticator.dispose();
     }
@@ -256,6 +321,7 @@ test.describe("asking the coach in a browser", () => {
       await onboard(page);
       const cycleId = await buildAndActivate(page);
       await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
         reply: "Your logged sets support a small step up on the next session.",
@@ -267,17 +333,51 @@ test.describe("asking the coach in a browser", () => {
       await expect(proposal).toBeVisible({ timeout: 60_000 });
       // Recorded as intent, and nothing has moved yet.
       const reviewed = await planState(cycleId);
-      expect(reviewed.revision).toBe(0);
+      expect(reviewed.revision).toBe(activated);
       expect(reviewed.requests).toEqual([{ status: "pending", kind: "edit" }]);
 
       await page.getByTestId("coach-proposal-approve").click();
-      await expect(page.getByTestId("coach-proposal-settled")).toBeVisible({
-        timeout: 30_000,
-      });
+
+      // The approval is confirmed to the user, and the review controls go: an
+      // applied change must not be sitting there approvable a second time.
+      await expect(page.getByText("Plan updated")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
 
       const applied = await planState(cycleId);
-      expect(applied.revision).toBe(1);
+      expect(applied.revision).toBe(activated + 1);
       expect(applied.requests).toEqual([{ status: "applied", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("rejecting the proposal leaves the plan exactly as it was", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Declining");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_option",
+        reply: "Your logged sets support a small step up on the next session.",
+      });
+
+      await askFromPlan(page, "Can I go up next time?");
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+
+      await page.getByTestId("coach-proposal-reject").click();
+
+      // Declining is a decision the app has to record, not a no-op it can
+      // forget: the request is closed so the same suggestion cannot be
+      // approved later, and the plan itself never moved.
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      const after = await planState(cycleId);
+      expect(after.revision).toBe(activated);
+      expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
     } finally {
       await authenticator.dispose();
     }
@@ -291,12 +391,16 @@ test.describe("asking the coach in a browser", () => {
       await register(page, "Stranded");
       await onboard(page);
       const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
       await useScenario({ kind: "down" });
 
       await askFromPlan(page, "How is my week looking?");
 
       await expect(page.getByTestId("coach-failure")).toBeVisible({ timeout: 60_000 });
-      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+      expect(await planState(cycleId)).toMatchObject({
+        revision: activated,
+        requests: [],
+      });
 
       // The deterministic control beside it is unaffected: a plan can still be
       // changed and a workout can still be started with no model answering.
@@ -309,7 +413,7 @@ test.describe("asking the coach in a browser", () => {
       await expect(page.getByTestId("today-workout-rest")).toBeVisible({
         timeout: 20_000,
       });
-      expect((await planState(cycleId)).revision).toBe(1);
+      expect((await planState(cycleId)).revision).toBe(activated + 1);
     } finally {
       await authenticator.dispose();
     }
@@ -324,6 +428,7 @@ test.describe("asking the coach in a browser", () => {
       await onboard(page);
       const cycleId = await buildAndActivate(page);
       await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
       await useScenario({
         kind: "propose_option",
         reply: "Here is a step up for the next session.",
@@ -342,7 +447,7 @@ test.describe("asking the coach in a browser", () => {
       // …and so is the authority the conversation left behind: the proposal is
       // withdrawn rather than sitting there approvable, and the plan is intact.
       const after = await planState(cycleId);
-      expect(after.revision).toBe(0);
+      expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
     } finally {
       await authenticator.dispose();

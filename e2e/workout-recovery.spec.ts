@@ -221,11 +221,12 @@ async function stripQueuedProvenance(page: Page): Promise<number> {
           let stripped = 0;
           for (const row of all.result as {
             seq: number;
-            operation?: { kind: string; payload: Record<string, unknown> };
+            kind: string;
+            payload: Record<string, unknown>;
           }[]) {
-            if (row.operation?.kind !== "start_session") continue;
-            delete row.operation.payload["planRevision"];
-            delete row.operation.payload["plannedFor"];
+            if (row.kind !== "start_session") continue;
+            delete row.payload["planRevision"];
+            delete row.payload["plannedFor"];
             store.put(row);
             stripped += 1;
           }

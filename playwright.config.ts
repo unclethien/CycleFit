@@ -126,6 +126,11 @@ export default defineConfig({
         AI_GATEWAY_API_KEY: "e2e-stub-key-not-a-credential",
         AI_PLANNER_MODEL: "stub/planner-model",
         AI_FAST_MODEL: "stub/coach-model",
+        // Named because boot validation demands the whole set with AI on, not
+        // because the journeys use them: embeddings stay off and no journey
+        // asks for a video.
+        AI_VIDEO_MODEL: "stub/video-model",
+        AI_EMBEDDING_MODEL: "stub/embedding-model",
         PORT: String(AI_PORT),
       },
     },
