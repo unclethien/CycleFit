@@ -1,6 +1,6 @@
 ---
 title: "Phase 5: Coach bubble and panel"
-status: todo
+status: completed
 ---
 
 # Phase 5: Coach bubble and panel
@@ -163,14 +163,14 @@ while `next dev` runs; browser evidence comes from the worktree build.
 
 ## Todo
 
-- [ ] Wave A: one `SyncEngineProvider` in the app layout; per-screen mounts removed; DOM suite green.
-- [ ] `CoachConversation` extracted; `/coach` renders it unchanged (existing coach-screen DOM tests pass).
-- [ ] Panel store, dock, bubble and panel CSS; hidden on `/coach` and `/workout`; absent with AI off or signed out.
-- [ ] Entry cards open the panel with the right `cycleId`; test ids unchanged.
-- [ ] Minimize keeps draft, in-flight reply and pending proposal; Escape minimizes and restores focus.
-- [ ] Browser journey: propose from the cycle page, minimize, check the plan, move to Today, approve from the bubble.
-- [ ] AI-off journey asserts no bubble; `/coach` still explains.
-- [ ] PRODUCT_SPEC §13/§27 and DESIGN_SYSTEM §4 updated; parent plan rows updated with evidence.
+- [x] Wave A: one `SyncEngineProvider` in the app layout; per-screen mounts removed; DOM suite green.
+- [x] `CoachConversation` extracted; `/coach` renders it unchanged (existing coach-screen DOM tests pass).
+- [x] Panel store, dock, bubble and panel CSS; hidden on `/coach` and `/workout`; absent with AI off or signed out.
+- [x] Entry cards open the panel with the right `cycleId`; test ids unchanged.
+- [x] Minimize keeps draft, in-flight reply and pending proposal; Escape minimizes and restores focus.
+- [x] Browser journey: propose from the cycle page, minimize, check the plan, move to Today, approve from the bubble.
+- [x] AI-off journey asserts no bubble; `/coach` still explains.
+- [x] PRODUCT_SPEC §13/§27 and DESIGN_SYSTEM §4 updated; parent plan rows updated with evidence.
 
 ## Success Criteria
 
@@ -203,3 +203,29 @@ while `next dev` runs; browser evidence comes from the worktree build.
 - The panel covers the lower part of the plan on phones by design; the user
   accepted this trade-off in the brainstorm ("on a phone the panel still covers
   the plan"). If it proves too tall in dogfooding, lower `max-height` first.
+
+## Checkpoint 2026-09-08
+
+Shipped in three commits: `f5a9021` (one `SyncEngineProvider` in the app layout,
+cookie-derived, per-screen mounts removed), `fbd6d67` (conversation extracted to
+`coach-conversation.tsx`, panel store, dock with bubble and always-mounted panel,
+entry cards as buttons, CSS, journeys, spec and design-system updates) and the
+plan update. Reports: [wave A](../reports/fullstack-260908-wave-a-sync-provider.md),
+[wave B1](../reports/fullstack-260908-wave-b1-coach-panel.md),
+[wave B2](../reports/fullstack-260908-wave-b2-journeys-docs.md).
+
+Two decisions beyond the design above: the conversation mounts on the first open
+(idle screens make no coach requests) and stays mounted afterwards; on `/coach`
+and `/workout` the dock hides with the `hidden` attribute instead of unmounting,
+so a proposal made before tapping Start is still there afterwards. The tucked
+bubble keeps `opacity: 0` with `tabIndex=-1` while the panel is open because it
+is the focus-restore target.
+
+Evidence, all local: typecheck, lint and prettier clean; unit and DOM projects
+147 files / 1900 tests; integration once, 43 files / 736 tests; browser suite from
+a worktree build of `fbd6d67`, 53 journeys including the new panel journey
+(propose from the cycle page, minimize, plan still visible, Today, reopen from the
+bubble, approve) and the AI-off journey asserting no bubble. No phone-viewport
+screenshot was captured; the journey asserts the plan card is visible under the
+minimized panel instead. Reload still loses a pending proposal, as recorded in
+Risks. No phone, deployment or live-model check ran.

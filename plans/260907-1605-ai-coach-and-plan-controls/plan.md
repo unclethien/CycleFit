@@ -53,7 +53,7 @@ The four packages below do not replace whole-app Phases 1–7.
 | 2   | [Reset and same-week controls](./phase-02-plan-controls.md)          | In progress |
 | 3   | [Coach conversation and proposals](./phase-03-coach-conversation.md) | In progress |
 | 4   | [Interface and acceptance](./phase-04-interface-and-acceptance.md)   | In progress |
-| 5   | [Coach bubble and panel](./phase-05-coach-bubble-and-panel.md)       | Todo        |
+| 5   | [Coach bubble and panel](./phase-05-coach-bubble-and-panel.md)       | Complete    |
 
 Dependencies: 1 → 2 → 3 → 4 → 5. Phase 5 (decided 2026-09-08) moves the
 conversation into a floating panel mounted in the app layout so a proposal survives
