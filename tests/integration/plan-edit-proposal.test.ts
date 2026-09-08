@@ -394,7 +394,7 @@ describe("edit offers", () => {
     expect(new Set(targetOffers.map((offer) => offer.plannedExerciseId))).toEqual(
       new Set([plannedFuture, plannedLater]),
     );
-    expect(computed.explanations.get(plannedToday)).toMatch(/later than today/);
+    expect(computed.explanations.get(plannedToday)?.reason).toMatch(/later than today/);
 
     const prescribed = prescribedOption(computed, plannedFuture);
     expect(prescribed?.prescription).toMatchObject({ policy: "linear", kind: "up" });
@@ -473,7 +473,7 @@ describe("drafting and applying a permission edit", () => {
     // spent id names nothing now that the revision has moved.
     const again = await offers();
     expect(prescribedOption(again, plannedLater)).toBeUndefined();
-    expect(again.explanations.get(plannedLater)).toMatch(/already applied/);
+    expect(again.explanations.get(plannedLater)?.reason).toMatch(/already applied/);
     const repeat = await draftViaRoute({
       requestId: uuidv7(),
       expectedRevision: await revisionOf(),
