@@ -187,20 +187,49 @@ See [snapshot parsing](../src/lib/workouts/snapshot.ts),
 [operation validation](../src/lib/workouts/operations.ts) and the
 [end-to-end provenance coverage](../tests/integration/cycle-revision-provenance.test.ts).
 
-The server stores nullable original provenance on the session and rejects supplied
-revision/date mismatches before creating it. A rejected start and dependent sets
-remain in the queue under the existing conflict behavior; there is no automatic
-relabeling or implemented plan-change recovery endpoint. Legacy starts remain
-compatible while active-plan controls are unavailable. Accepted ledger replays
-return their original result rather than reconsidering a later revision.
+The server stores nullable original provenance on the session. Supplied stale
+revision/date conflicts retain the start and dependent sets; legacy absence stays
+compatible only on the unchanged first-active baseline, not after an active-plan
+change. Draft edits before activation are not active-plan mutations. Accepted
+ordinary ledger replays keep their original result.
 
-A revision cannot reveal a start on another disconnected device. Before active
-plan mutation is enabled, its release contract requires explicit retained-data
-recovery and a consistent read of cycle metadata/revision and plan children.
-The current [snapshot service](../src/server/services/workout-snapshot.ts) reads
-those separately, which is safe from active-tree rotation today because no such
-writer ships. A future writer must not allow a snapshot to combine a revision
-from before a change with days or prescriptions from after it.
+The authenticated [recovery endpoint](../src/app/api/workouts/recovery/route.ts)
+and [failed-workout review](../src/features/workouts/workout-recovery.tsx) provide
+explicit original-schedule approval without rewriting the queued envelope. The
+[recovery service](../src/server/services/workout-recovery.ts) owns exact operation,
+payload and immutable-snapshot binding; dependent sets continue through the original
+ledger. A lost approval response is not permission to mint replacement IDs.
+The [real-route queue test](../tests/integration/workout-recovery-drain.test.ts)
+owns this retained-data invariant. Recovery cannot finish another active session.
+
+Missing historical exercise metadata, deleted/incompatible original identities and
+current completed cycles remain visibly unresolved. Old immutable snapshots are
+not backfilled with today's catalog semantics. These limits remain release gates
+for active plan controls. The snapshot's optional `completedSessionId` protects
+recovered workout identity at its moved date; old caches remain readable. See the
+[contract/guard tests](../tests/dom/workout-recovery.test.tsx).
+
+A revision cannot reveal a start on another disconnected device. Active plan
+mutation still requires explicit retained-data recovery before release. The
+[snapshot service](../src/server/services/workout-snapshot.ts) now reads from one
+read-only repeatable-read view so revision, schedule, prescriptions and related
+workout data describe the same committed state. Preserve this invariant as new
+readers or writers are added; the [concurrent-read tests](../tests/integration/workout-snapshot-consistency.test.ts)
+own its evidence against rotation, replacement and changed prescription/history.
+
+The online [plan-preview endpoint](../src/app/api/cycles/[cycleId]/changes/preview/route.ts)
+does not alter a cycle or queue and does not authorize plan application.
+Preview context can become stale after it is read, so
+[approval](../src/app/api/cycles/[cycleId]/changes/apply/route.ts) rechecks the
+plan, profile, equipment and session state under the cycle's row lock — the same
+lock a session start takes — and refuses, marking the request stale, when the
+fingerprint the user reviewed no longer matches. A reset additionally refuses if
+any session exists on the cycle, and a replacement that fails activation rolls
+the archive back. The [client gate](../src/lib/cycles/plan-change-client.ts) keeps both controls closed
+while this device has any queued row — pending, in flight or failed — because a
+queued start or set was written against the plan the control would move. The
+controls re-read the engine's state right before approving, and after an apply the
+live snapshot query is invalidated so Today re-renders from the moved plan.
 
 ## 3. Client operation IDs
 

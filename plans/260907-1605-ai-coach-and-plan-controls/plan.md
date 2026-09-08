@@ -14,8 +14,14 @@ created: 2026-09-07
 
 Execution slice within [whole-app Phase 3](../260824-1805-cyclefit-whole-app-implementation/phase-03-workout-logger-with-offline-sync.md).
 User accepted the outcome on 2026-09-07; package 1's foundation checks are complete.
-Packages 2–4 remain planned. The default-build environment limitation is recorded
-in the execution evidence below.
+Package 2 has read-only preview, consistent snapshots, late-device recovery,
+server-side application of both controls — rest-day rotation and reset with
+replacement approval — and the gated Today/Plan controls that call them.
+Package 3 has the coach turn, the edit permission layer and the shared apply
+path on the server; package 4 has the conversation surface, the proposal review
+and the named entry points. Structural edits, the acceptance-matrix browser
+journeys and the live smoke test remain. The default-build environment
+limitation is recorded in the execution evidence below.
 The four packages below do not replace whole-app Phases 1–7.
 
 - Ask **Kai**, a friendly AI workout coach, from Today and Plan, including existing manual plans.
@@ -35,17 +41,18 @@ The four packages below do not replace whole-app Phases 1–7.
 - Online-only controls preserve offline logging. Unknown starts on another disconnected
   device require explicit reconciliation; see package 2, not an impossible global guarantee.
 - Preserve 14-day cycles, 2–7 weekly frequency, prescriptions and AI-disabled use.
-  Phone testing remains deferred, not passed. No commit or deployment is included
-  in the current foundation delivery.
+  Phone testing remains deferred, not passed. The foundation was committed as
+  `aee063f` and `227abfd`; the current preview/recovery checkpoints are uncommitted and no
+  deployment is included.
 
 ## Phases
 
-| #   | Package                                                              | Status  |
-| --- | -------------------------------------------------------------------- | ------- |
-| 1   | [Contracts, profile and persistence](./phase-01-start.md)            | Pending |
-| 2   | [Reset and same-week controls](./phase-02-plan-controls.md)          | Pending |
-| 3   | [Coach conversation and proposals](./phase-03-coach-conversation.md) | Pending |
-| 4   | [Interface and acceptance](./phase-04-interface-and-acceptance.md)   | Pending |
+| #   | Package                                                              | Status      |
+| --- | -------------------------------------------------------------------- | ----------- |
+| 1   | [Contracts, profile and persistence](./phase-01-start.md)            | Complete    |
+| 2   | [Reset and same-week controls](./phase-02-plan-controls.md)          | In progress |
+| 3   | [Coach conversation and proposals](./phase-03-coach-conversation.md) | In progress |
+| 4   | [Interface and acceptance](./phase-04-interface-and-acceptance.md)   | In progress |
 
 Dependencies: 1 → 2 → 3 → 4. Existing logger, preferences, gateway and validation
 are prerequisites already present; reverify at execution. Knowledge appraisal,
@@ -56,11 +63,11 @@ surface any conflict with the unchanged 2026-10-15 dogfood target.
 
 ## Acceptance
 
-- [ ] Today/Plan expose conversation and old profiles default to Kai/supportive/concise.
-- [ ] Coach preferences persist; questions are read-only and changes require approval.
-- [ ] Invalid, stale or unapproved proposals cannot change plans.
-- [ ] Reset preserves profile/history and a recoverable old plan if replacement fails.
-- [ ] Skip previews dates, availability conflicts and consecutive workouts; preserves order/identity.
+- [x] Today/Plan expose conversation and old profiles default to Kai/supportive/concise.
+- [x] Coach preferences persist; questions are read-only and changes require approval.
+- [x] Invalid, stale or unapproved proposals cannot change plans.
+- [x] Reset preserves profile/history and a recoverable old plan if replacement fails.
+- [x] Skip previews dates, availability conflicts and consecutive workouts; preserves order/identity.
 - [ ] Concurrent starts, replayed confirmations and late offline operations lose no logged data.
 - [ ] AI-disabled/offline/error paths and regression suites pass; no device verification claims.
 
@@ -78,8 +85,38 @@ its execution evidence is recorded in [phase 1](./phase-01-start.md) and the
 The remaining packages are provisionally **8–13 engineering days**: controls/recovery
 3–4, conversation/permissions 4–6, interface/acceptance 1–3. This is a scope estimate,
 not a productivity forecast or promise of the unchanged 2026-10-15 dogfood target.
-Recovery, consistent snapshot reads and transport/permission verification remain
-the principal uncertainties; reassess when package 2's recovery gate is proven.
+Recovery and transport/permission verification remain the principal uncertainties;
+reassess when package 2's recovery gate is proven. Its
+[preview checkpoint](../reports/pm-260907-plan-previews.md) implements consistent
+snapshot reads and read-only previewing without completing the application workflow.
+The [recovery checkpoint](../reports/pm-260907-workout-recovery.md) adds original
+schedule approval and retained queue draining. Metadata-free historical revisions
+and current completed cycles remain unresolved; no full recovery release gate is
+claimed. The [rest-day apply](../reports/pm-260907-1857-rest-day-apply.md) and
+[reset/replacement](../reports/pm-260907-1940-plan-replacement.md) checkpoints
+complete package 2's server workflow, and the
+[controls checkpoint](../reports/pm-260907-1955-plan-controls-ui.md) puts both
+controls on Today and the active cycle page behind the queue gate. The two
+acceptance boxes above are checked on test evidence only — no browser or phone
+run. Package 2's simultaneous-edit writer now exists in package 3, so its last
+checklist item is closed. Package 3's
+[conversation checkpoint](../reports/pm-260907-2110-coach-conversation.md) adds
+the coach turn end to end on the server, the deterministic edit permission layer
+and the shared apply path for edits. The third acceptance box above is checked on
+test evidence only. Package 4's
+[interface checkpoint](../reports/pm-260907-2145-coach-interface.md) adds the
+coach route, the conversation with its pending/failure/retry and deletion
+states, the proposal review that approves through the same recorded-request
+path as a manual control, and the named entry points on Today, the plan list and
+a saved cycle. The first two acceptance boxes are now checked on test evidence
+only — nothing has been opened in a browser or on a phone. The last two boxes
+stay open: the acceptance-matrix journeys have not been run in a production
+browser, so the AI-disabled, provider-down and offline paths are proven by DOM
+and route tests alone. Also still open: a proposal is reviewable only in the
+session that produced it, an offline cold start shows no coach entry until the
+status read answers, structural group/order/frequency edits are unimplemented,
+the production bundle was not rerun, and the authorized live smoke test has not
+been run.
 Progress stays in these files; no external task board, upload or deployment.
 
 <!-- slug: ai-coach-and-plan-controls -->

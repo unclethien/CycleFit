@@ -120,6 +120,111 @@ assumptions remain; there is no new setup/transition constant or claim that an
 estimate guarantees workout length. These are contract checks, not reviewed
 physiological workload/recovery policies.
 
+## The coach
+
+A coach turn is a conversation, not an actor. Its chain is shorter than the
+planner's but the trust boundaries are the same:
+
+```
+DB (plan, log, profile, restrictions, equipment)
+  → allowlisted CoachContext (src/server/services/coach-context.ts)
+  → server-computed offers (the plan controls' own read-only previews, plus
+    deterministic edit permissions)
+  → AiGateway.coachReply (fast role, strict coach_response_v1 schema)
+  → Zod parse
+  → offer check (a proposal must name an offer that was made and is available)
+  → pending plan_change_requests row — intent, not a change
+  → user approval → the Phase 2 apply path, under the cycle's row lock
+```
+
+What the model may and may not do:
+
+- **It may pick, never author.** A rest-day move, a reset, a target bundle and
+  a substitution are all offered by the server first; the reply may name one by
+  its exact id. It cannot write a weight, a rep count, a set count or a date as
+  a change. A proposal naming anything else fails the turn, the assistant
+  message is stored as `failed`, and no request row is written.
+- **It never applies anything.** A surviving proposal is a pending request the
+  user reviews. Approval re-derives the change inside a transaction that locks
+  the cycle, so an answer the user liked yesterday cannot move today's plan.
+- **No logs means no logs.** The history block is the whole record the app has
+  for the plan's exercises, and the prompt says so. A completed workout, a
+  lift or a strength level that is not in it is the failure this feature guards
+  hardest against.
+- **Boundaries are said out loud.** Anything the user asks for that no offer
+  covers — weekly frequency, a day outside the plan week, editing a started
+  workout, new equipment — comes back in `unsupportedRequest` with what is
+  possible instead, rather than a change that quietly does not happen.
+- **Not a clinician.** The reply states that it is an AI coach. Pain and injury
+  are referred to a qualified professional, and the app offers to work around
+  the movement; the deterministic pain rules below still bind regardless of
+  what the reply says.
+- **One turn at a time, cancellable.** A thread holds at most one pending turn,
+  claimed in the database before the model is called, so a retry or a second
+  device finds it rather than starting another. Cancellation and thread
+  deletion are authoritative in the database: a late answer is discarded
+  because completion only writes to a turn that is still pending.
+
+### The conversation surface
+
+`/coach` (`src/features/coach/`) is where the chain above meets a person, and
+it carries the parts of the boundary a user can only learn from the screen:
+
+- **The disclosure is on the screen, not only in the reply.** The coach is
+  named as an AI that is not a coach, physiotherapist or doctor, that knows
+  only what the app has recorded, and that cannot change the plan itself.
+- **A reply is text.** It is rendered as text, with its own line breaks and
+  nothing else — no HTML, no markdown, no links — because the model's output is
+  untrusted content, not markup.
+- **No approval without a diff.** The review shows the values about to be
+  written, before and after, per planned exercise, with the engine's reasons and
+  the preview's warnings. A replayed proposal carries no preview, and that
+  screen offers no approval at all — only a link to the plan.
+- **Authority is labelled.** Each changed row says where its values came from:
+  an option the app computed from the log, a substitution from the app's
+  candidates, or values the user typed and confirmed. The three are not
+  interchangeable and the screen does not blur them.
+- **Approval is the same path as the manual controls.** The recorded request is
+  approved or cancelled by id; the screen never describes a change of its own,
+  and it re-asks this device's queue immediately before approving.
+- **Failures are named.** The server's reason — off on this deployment, timed
+  out, cancelled, a reply already running, context too large — decides what the
+  screen says and whether a retry is offered. A turn still being generated can
+  be stopped. Offline, the conversation says so and workout logging carries on.
+- **Deleting is confirmed and says what it keeps.** The conversation and its
+  messages go; the plan, the workouts and any approved change stay.
+
+### Deterministic edit permissions
+
+Target changes to a live plan are decided by the progression engine, not by the
+model and not by a client. `src/domain/planning/edit-permissions.ts` computes,
+per planned exercise, the options a person may be shown:
+
+- **Which rows are editable.** Only a day later than today whose workout has
+  not been started. A restricted exercise and one missing from the catalog are
+  refused with an explanation rather than silently omitted.
+- **What may change.** A `keep` option, always; a `prescribed` option only when
+  the engine has something new to say — there is at least one completed working
+  set, the strategy is one it drives, the sequence is not per-set, and the
+  result differs from the current targets. A first session yields no load: the
+  first working weight is the user's to choose.
+- **The option id is the whole bundle.** It is a hash of the policy version,
+  owner, cycle, revision, day, planned exercise, exercise, unit, profile
+  fingerprint, the bundle itself, the prescription's policy and kind, and a
+  fingerprint of the completed working sets it was derived from. So a forged id
+  names nothing, and an id drafted before the plan, the profile or the log moved
+  no longer resolves. Approval recomputes the options under the lock and
+  compares whole bundles.
+- **Evidence is spent once.** Applying a prescribed bundle records its
+  owner/exercise/evidence key in the request's result. The same key cannot
+  produce another applied edit, so asking the coach twice does not compound the
+  same increase; a new completed session is what unlocks the next step.
+- **A person's own numbers stay their own.** A `user_explicit` item carries
+  values a person typed and confirmed, bounded exactly as the plan editor's are,
+  and is applied with a warning that the app has not checked them against the
+  log. The envelope refuses a coach-sourced proposal that contains one — the
+  model does not get to call its numbers the user's.
+
 ## Safety rules independent of AI
 
 These hold even if AI is disabled (`ENABLE_AI=false`) or OmniRouter is
@@ -178,6 +283,10 @@ Defense layers:
    (notes vs. transcript vs. description) so the model has context that it is
    quoting data, and so a human reviewing a prompt/log can tell which field
    produced which output.
+   The coach's prompt fences every string a person typed — the message, the
+   conversation so far, the goal, a restriction, the coach's own name — in a
+   labeled `<user-data …>` block and strips the closing marker rather than
+   escaping it, so a break-out attempt loses its terminator.
 3. **Output is validated regardless of prompt content.** Even if an injection
    attempt partially succeeds in shaping the model's text, the structured-
    output pipeline (Zod → domain validation, AI_ARCHITECTURE) still enforces
@@ -191,6 +300,14 @@ Defense layers:
 
 ## Privacy
 
+- **Coach input allowlist.** `coachReply` input is assembled field by field in
+  `src/server/services/coach-context.ts`: the profile fields the planner reads,
+  equipment slugs, restriction descriptions and patterns, this plan's days and
+  planned exercises, per-exercise history counts and last working sets, the
+  offers, the coach preferences, and the conversation's own messages. The
+  user's time zone, display name, email and every other account's data stay
+  out of the prompt, and `ai_runs` stores hashes of the message and the
+  conversation rather than their text.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
   session length, previous cycle, cycle review, progression state, allowed

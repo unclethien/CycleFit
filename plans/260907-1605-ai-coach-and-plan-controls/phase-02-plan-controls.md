@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Reset and same-week plan controls"
-status: pending
+status: in-progress
 ---
 
 # Phase 2: Reset and same-week plan controls
@@ -62,12 +62,12 @@ Proposed: `src/domain/planning/rotate-rest-day.ts`,
   while sending, failed or unresolved local operations exist; recheck before apply.
 - Server locks the same cycle row as session start, validates fresh revision,
   profile and session state, then atomically applies and records idempotent result.
-- Before enabling an active-plan writer, make `buildTodayPlan` read the owned
-  cycle metadata/revision and complete day/group/prescription tree from one
-  consistent database view (for example a repeatable-read transaction or one
-  suitable owned read/lock boundary). Today these are separate repository queries.
-  Prove a concurrent reset/rotation/edit cannot return an old revision with a new
-  tree or mixed schedule/prescriptions. Do not hold this read boundary over model calls.
+- Preserve the consistent read boundary now implemented by `getWorkoutSnapshot`:
+  cycle metadata/revision, day/group/prescription tree and related workout reads
+  share one read-only repeatable-read transaction. The
+  [concurrency tests](../../tests/integration/workout-snapshot-consistency.test.ts)
+  hold this invariant against rotation, replacement and changed prescriptions.
+  Future snapshot readers must use the same handle; do not hold it over model calls.
 - Start admission under that lock has explicit branches:
   - Supplied revision/date matches authoritative current plan: ordinary validation.
   - Supplied stale/unknown revision or mismatched original date: recovery conflict;
@@ -120,20 +120,207 @@ Proposed: `src/domain/planning/rotate-rest-day.ts`,
 
 ## Validation checklist
 
-- [ ] Every week position, both weeks, 2–7 workouts, absent/nearest rest and timezone/DST tested.
-- [ ] Identity/order/count/bounds invariants and full consecutive-day preview tested.
-- [ ] Reset failure/cancel/start-race leaves old plan usable.
-- [ ] Availability exceptions, ownership, stale profile, replay/body mismatch tested.
-- [ ] DB unique-offset and injected-failure rollback tests pass.
+- [x] Every week position, both weeks, 2–7 workouts, absent/nearest rest and timezone/DST tested.
+- [x] Identity/order/count/bounds invariants and full consecutive-day preview tested.
+- [x] Reset failure/cancel/start-race leaves old plan usable.
+- [x] Availability exceptions, ownership, stale profile, replay/body mismatch tested.
+- [x] DB unique-offset and injected-failure rollback tests pass.
 - [ ] Simultaneous reset/skip/edit/start and abandoned zero-set session tests pass.
-- [ ] Concurrent snapshot reads return a consistent revision, schedule and complete prescription tree.
-- [ ] Two-device late-start/set recovery retains all data and original prescription.
-- [ ] Pre-upgrade queued start after rotation conflicts despite matching IDs/targets.
-- [ ] Legacy start on unchanged cycle still works; stale version/date never upgraded silently.
-- [ ] Recovery approval/replay/dependent sets are idempotent; no duplicate moved workout.
+- [x] Concurrent snapshot reads return a consistent revision, schedule and complete prescription tree.
+- [x] Two-device late-start/set recovery retains all data and original prescription.
+- [x] Pre-upgrade queued start after rotation conflicts despite matching IDs/targets.
+- [x] Legacy start on unchanged cycle still works; stale version/date never upgraded silently.
+- [x] Recovery approval/replay/dependent sets are idempotent; no duplicate moved workout.
 
 ## Risk and rollback
 
 Recovery is a release blocker, not a best-effort promise. Disable control endpoints
 and UI on rollback, preserve records/archives and keep recovery available.
 Never reverse already logged history or discard operations to make checks pass.
+
+## Read-only checkpoint — 2026-09-07
+
+Implemented the pure nearest same-week rest rotation, current-plan reset/start
+eligibility and authenticated read-only preview endpoint, plus consistent workout
+snapshot reads. The server derives date mappings, availability warnings and
+context/revision evidence; it creates no intent record and applies no plan change.
+The current implementation is uncommitted after foundation commits `aee063f` and
+`227abfd`; no deployment or migration is part of this checkpoint.
+
+Evidence: 42 pure rotation tests cover both weeks/positions, 2–7 workouts, IDs/order,
+unavailable dates and cross-boundary consecutive runs. The controller reports
+1,705 unit/DOM and 619 integration tests passed (2,324 total). A subsequent
+94-test affected-suite rerun passed after query serialization with no PostgreSQL
+warnings. See the [checkpoint report](../reports/pm-260907-plan-previews.md)
+for final counts and the [review](../reports/code-reviewer-260907-plan-previews.md)
+for the resolved malformed-UUID expectation mismatch and remaining boundaries.
+
+Source follow-up confirms snapshot and prescription queries now run sequentially
+on their shared transaction connection; this avoids the concurrent-client warning
+without weakening the repeatable-read invariant. Before replacement approval,
+bind all planner-relevant preferences, including effort scale, novelty and onboarding
+state, rather than treating the preview's narrower context hash as full authorization.
+
+Checkpoint lint/typecheck and webpack/Serwist production build passed. The prior
+default Turbopack port-binding limitation was not retested; no default `pnpm build`,
+browser or phone success is claimed. Remaining work is pending within the accepted
+phase scope, not removed from it.
+
+This is partial evidence for the rotation/eligibility and snapshot-read criteria.
+At that checkpoint, apply/replacement, idempotent approval, active-plan baseline
+admission, late-device recovery and user-facing controls were still pending. No entire phase is checked: the
+live CLI only offers all-checkbox checking, and its legacy Pending labels do not
+reflect partial evidence. The overall plan remains in progress.
+
+## Recovery checkpoint — 2026-09-07
+
+The [recovery service and UI](../reports/pm-260907-workout-recovery.md) now support
+explicit original-schedule selection, signed approval and retry of the unchanged
+queued group. Ordinary admission recognizes the first-active baseline; recovery
+retains original session/set identities and prescriptions. Completed recovered
+identity is visible at its moved date rather than offered as a second workout.
+The [independent review](../reports/code-reviewer-260907-workout-recovery.md)
+records the sheet-dismissal race correction and database-trigger label correction.
+
+This supplies partial evidence for legacy admission, idempotent recovery and
+dependent-set preservation, not complete phase acceptance. Old immutable snapshots
+without canonical metadata, missing/incompatible original identities and current
+completed cycles remain unresolved. Reset/rotation apply, replacement workflow,
+approval races and their UI remain pending. No existing queue or historical
+snapshot is rewritten to bypass those gates.
+
+The full integration suite is now green at 38 files / 654 tests, alongside 133 files
+/ 1,734 unit and DOM tests, a clean lint and a clean typecheck. The seven earlier
+knowledge failures were traced to a test fixture that stamped its review timestamp
+from the test process while the database compares that column against its own clock;
+the fixture now takes the timestamp from the database and the future-dated guard
+itself is unchanged and still asserted. No browser, phone, deployment or default
+Turbopack build success is claimed.
+
+No migration or metadata backfill is needed for the optional snapshot JSON evidence;
+no production database write or deployment occurred. Changes remain uncommitted
+after the foundation commits. Final verification is recorded in the linked report.
+CLI status/check handling remains unchanged: partial evidence cannot safely use the
+all-checkbox operation, and legacy Pending table/frontmatter labels are not manually
+rewritten. All four phase files were swept; later conversation/interface acceptance
+still depends on the unfinished control workflow.
+
+## Rest-day apply checkpoint — 2026-09-07
+
+Rotation now applies. The approval names a request already recorded as intent by
+`recordPlanChangeRequest`; nothing a client sends describes the change itself.
+Under the cycle's row lock the server reloads state, recomputes the canonical
+rotation and refuses when the context fingerprint no longer matches the one the
+user approved, marking that request stale rather than applying a plan the user
+never saw. A replay reads the stored result instead of rotating twice, and an
+unacknowledged availability exception leaves the request answerable.
+
+Preview and apply share one context loader, `plan-control-context.ts`, because a
+fingerprint derived two ways would never match under the lock. The loader binds
+the planner-relevant profile fields, not the narrower preview context, which
+closes the follow-up recorded at the read-only checkpoint.
+
+Day offsets are rewritten in two passes through a parking range, since
+`workout_days_cycle_day_offset_key` is checked per row rather than at commit.
+The prior revision is snapshotted before the rewrite and the revision advances
+after it, so the schedule a user started from stays readable.
+
+Evidence: 13 new integration tests covering the rotation itself, revision and
+snapshot capture, replay, context change, stale revision, a started workout in
+the affected run, the availability gate, forged approvals, cross-owner and
+mis-addressed cycles, the route, the unique-offset constraint that makes the
+two-pass rewrite load-bearing, and an injected mid-apply failure that leaves no
+parked offset behind. Full integration passed 39 files / 667 tests; unit and DOM
+passed 133 files / 1,734 tests; lint and typecheck clean. No migration was
+needed: `plan_change_requests` already exists from migration 0015.
+
+Reset and replacement approval remain unimplemented, so the reset control stays
+gated. No user-facing rotation control is wired yet, and the client-side gate
+that must drain pending cycle operations before offering a control is still
+pending. No deployment, browser, phone or live model verification.
+
+## Reset and replacement checkpoint — 2026-09-07
+
+Reset now runs end to end on the server. Three requests, each idempotent: record
+the intent (`POST /api/cycles/{cycleId}/changes`), plan the replacement
+(`POST …/changes/replacement`), approve (`POST …/changes/apply`); a fourth,
+`POST …/changes/cancel`, withdraws a pending request and discards its draft.
+Only approval touches the live plan. Under the cycle's row lock the server
+reloads state, refuses if any session exists on the cycle — active, completed or
+abandoned with zero sets — or if the context fingerprint moved, then snapshots
+the old cycle, archives it, advances its revision, links the replacement through
+`previous_cycle_id` and activates it with the same validity checks a first cycle
+gets. A replacement that fails those checks throws inside the transaction, so the
+archive rolls back with it and the request stays pending and answerable.
+
+The apply route dispatches on the recorded request's `kind`; the caller never
+chooses what runs. Resolution of an approval — mis-addressed cycle, hash or
+revision mismatch, replay of an applied row — is shared by rotation and reset in
+`plan-change-approval.ts`. Generation reuses `generateFirstCycle` with an explicit
+`replacement` option that only this workflow sets; activation's core was split into
+`activateDraftCycle` so it can run inside the approving transaction. No schema
+change: `plan_change_requests.draft_id` already existed to bind a draft to intent.
+
+Evidence: 18 new integration tests in `plan-replacement.test.ts` — the drafted
+replacement leaves the current plan live and binds to the request; the waiting
+draft is reused unless regeneration is asked for; a started workout refuses both
+generation and approval; approval archives and activates in one step with the old
+revision snapshotted; replay; approval with no replacement; a workout started
+after the intent, an abandoned zero-set session, a profile change and a plan
+revision each refuse and close the request; a damaged replacement rolls the
+archive back; a concurrent approval and session start let exactly one win; a
+forged fingerprint; cancel discards the draft and marks it rejected; applied
+requests cannot be cancelled; the four routes including mis-addressed, replay and
+conflict responses. The rotation suite gained the matching rotation-versus-start
+race (14 tests). Full integration passed 40 files / 685 tests; unit and DOM
+133 files / 1,734; lint and typecheck clean. Both race tests ran three further
+times without a failure.
+
+Checklist item 6 stays open: reset↔start, skip↔start and the abandoned zero-set
+session are covered, but simultaneous `edit` is not — edit application belongs
+to the phase 3 proposal workflow and has no writer yet.
+
+Still pending in this phase: the Today "Take rest today" and Plan "Reset plan"
+controls, the client-side gate that drains pending cycle operations before a
+control is offered, snapshot/Today/Plan refresh and proposal invalidation after
+an apply (step 6). Both controls stay disabled in the UI until then. No
+deployment, browser, phone or live model verification; the production bundle was
+not rerun.
+
+## Controls checkpoint — 2026-09-07
+
+Step 6 is in place. **Take rest today** sits under the Start button on the Today
+card (`rest-today-control.tsx`) and **Reset plan** on an active cycle's page
+(`reset-plan-control.tsx`, mounted by the page inside the sync provider so it
+can read the queue). Both go through one client module,
+`src/lib/cycles/plan-change-client.ts`, which parses every response and owns the
+drain gate: a control is closed while the engine reports any queued row, an
+unreachable network, an uninitialized queue or a pending re-login, with the
+reason shown in words. Each control re-reads the engine's state immediately
+before recording and approving, so a set logged during the review stops the
+change. The request id is minted once per review and reused, so a retried
+approval replays rather than records twice.
+
+After an apply the live snapshot query and the cycle queries are invalidated and
+the route refreshed; reset navigates to the replacement. On the server, a
+successful apply now marks the cycle's other pending requests stale
+(`markOthersStale`), closing proposals reviewed against the plan that no longer
+exists rather than waiting for each to fail its revision check.
+
+`EditableCycle` gained `revision` so the Plan page can name what a preview must
+match. No schema change.
+
+Evidence: 6 DOM tests for the rest control (hidden without a revision, closed
+while syncing, preview → record → approve naming one request, acknowledgement
+required for an availability exception, stop before recording when the queue
+filled during review, a refusal shown and the stale review dropped); 5 for the
+reset control (closed while syncing, preview → draft → approve with navigation,
+keep cancels the recorded request, plan-again only with a model, a refusal
+leaves the user on the failed step); 6 unit cases for the gate; 1 integration
+test for eager staleness. Full integration 40 files / 687 tests; unit and DOM
+136 files / 1,751; lint and typecheck clean.
+
+Not done: the production bundle was not rerun (the shell hook refuses the
+command), and no browser, phone or live model verification. Phase 4 still owns
+the coach-named copy, the "why no rest is eligible" explanation and the
+acceptance pass; today a refused preview shows the server's message.
