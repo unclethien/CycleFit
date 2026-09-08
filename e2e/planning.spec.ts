@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -28,7 +29,10 @@ test.describe.configure({ mode: "serial", timeout: 120_000 });
  * it the weekday the test picks and the weekday the server plans on disagree
  * for a few hours a day, wherever the suite happens to run.
  */
-test.use({ timezoneId: "America/Chicago" });
+test.use({
+  timezoneId: "America/Chicago",
+  extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.planning),
+});
 
 const WEEKDAY_COUNT = 7;
 const CYCLE_DAYS = 14;

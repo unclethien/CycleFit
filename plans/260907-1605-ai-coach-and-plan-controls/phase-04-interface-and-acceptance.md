@@ -84,10 +84,10 @@ Before writing Next.js code, read relevant installed guides in `node_modules/nex
 
 ## Validation checklist
 
-- [ ] Focused domain, DOM, route and DB integration tests pass.
-- [ ] Existing preferences, first-cycle generation/activation, structured prescriptions
+- [x] Focused domain, DOM, route and DB integration tests pass.
+- [x] Existing preferences, first-cycle generation/activation, structured prescriptions
       and offline queue/snapshot regression tests stay green.
-- [ ] Typecheck, lint, changed-file formatting, repository verify and production build pass.
+- [x] Typecheck, lint, changed-file formatting, repository verify and production build pass.
 - [ ] Desktop production browser journeys cover the acceptance matrix, including offline reconnect.
 - [ ] Security/data-integrity review covers proposal authority, locks and retained late logs.
 - [ ] Pre-upgrade offline start after a rest swap reaches recovery; recovery never duplicates the moved workout.
@@ -168,6 +168,79 @@ Remaining in this package:
   validated replacement — are still unimplemented in package 3's permission
   layer, so the coach cannot propose them.
 - The authorized synthetic live smoke test.
+
+## Checkpoint 2026-09-07, browser journeys
+
+Ten journeys now run against the production standalone artifact — `pnpm
+start:standalone` on `:3100`, serving the bundle `pnpm verify` produced, with
+`ENABLE_AI=false` and `ENABLE_EMBEDDINGS=false` pinned by the Playwright web
+server. No dev server stood in for it.
+
+New spec files:
+
+- `e2e/plan-controls.spec.ts` (7): the rest-day rotation with the exact day
+  order and unchanged cycle dates; a move onto an untrained weekday that stays
+  disabled until the exception is acknowledged; a fully-booked plan week that
+  explains why nothing can move; reset held at the draft until approval, with
+  the old cycle still `Active` and the replacement still `Draft` on a second
+  page; a started workout closing both controls, and a forged
+  `POST /api/cycles/{id}/changes/apply` carrying an unrecorded request id
+  rejected without a 5xx; two tabs previewing the same move and applying it
+  once; and an instance with no model behind it saying so while logging and
+  planning still work.
+- `e2e/coach-preferences.spec.ts` (2): the coach renamed and re-toned, surviving
+  a reload and readable from the status endpoint every screen reads; and a blank
+  name refused with the saved name intact.
+- `e2e/workout-recovery.spec.ts` (1): a workout started on a disconnected device
+  against a plan a second device then moved — the badge reports the failure, the
+  sheet offers the original schedule, and the confirmed recovery lands the
+  session in history exactly once.
+
+The suite needed one fix that was not a product defect. The auth limiter allows
+20 ceremonies a minute per client address and `TRUSTED_PROXY_HOPS` defaults to
+1, so a browser talking straight to localhost sends no `X-Forwarded-For` and
+every spec file shared the single "unknown" bucket. Ten more registering
+journeys pushed the suite past that ceiling and `planning.spec.ts` met "Too many
+requests" on a screen with nothing to do with rate limiting.
+`e2e/support/client-address.ts` now gives each spec file its own documentation-
+range address, which is the shape a deployment behind a proxy already has. A
+direct probe of the running server confirms the bucketing: 20 requests from one
+forwarded address are accepted, the 21st is 429, and a different address is
+unaffected.
+
+| Gate                       | Evidence                                                         |
+| -------------------------- | ---------------------------------------------------------------- |
+| Production browser suite   | 42 passed in 49.6s, 10 of them new                               |
+| Pre-existing browser specs | auth, library, offline-workout, planning, pwa, workouts green    |
+| Production bundle          | `pnpm verify` passed, including `next build` and `serwist build` |
+| Typecheck / lint / format  | Clean, `prettier --check` clean over e2e and the config          |
+| Phone / real device        | Not performed                                                    |
+| Live smoke test            | Not run                                                          |
+
+Acceptance-matrix coverage after this run. Every gap needs a model turn: the
+standalone server picks its gateway from `ENABLE_AI`, and the deterministic fake
+is bindable in-process only, so no conversation journey can run in this process
+without a real provider call.
+
+| Journey                                   | Browser evidence                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Existing manual plan → Ask Kai → question | None — needs a model                                                                                     |
+| Change personality/name                   | Saved, reloaded, readable by every screen's status read; the name on a visible entry point needs a model |
+| No workout history                        | None — needs a model                                                                                     |
+| Ask to change future plan                 | None — needs a model                                                                                     |
+| Started workout → reset/affected edit     | Covered, including the forged apply                                                                      |
+| Reset → provider failure/cancel           | Cancel and approval covered; the provider failure needs a model                                          |
+| Skip → nearest same-week rest             | Covered                                                                                                  |
+| Skip → no rest/unavailable day            | Covered, both branches                                                                                   |
+| Two tabs/devices and stale proposal       | Covered for the manual control; a stale coach proposal needs a model                                     |
+| Late offline start/sets after plan change | Covered, and the recovered session lands exactly once                                                    |
+| AI off/provider down/offline              | AI-off covered; provider-down proven by DOM and route tests only                                         |
+| Delete thread                             | None — deleting needs a thread, which needs a model                                                      |
+
+The desktop-matrix checklist box therefore stays open: four rows are covered end
+to end, four in part, and four not at all. The legacy pre-upgrade queue shape —
+an operation recorded before provenance existed — is still covered by
+integration tests rather than a browser, so that box stays open too.
 
 ## Rollout and rollback
 

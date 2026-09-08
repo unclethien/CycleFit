@@ -1,0 +1,34 @@
+/**
+ * A distinct client address per spec file, for the auth rate limiter's sake.
+ *
+ * The limiter (`src/server/http/rate-limit.ts`) allows 20 passkey ceremonies a
+ * minute per client address, and `TRUSTED_PROXY_HOPS` defaults to 1, so the
+ * bucket key is the last `X-Forwarded-For` hop — the address an appending
+ * proxy would have written. A browser talking straight to localhost sends no
+ * such header, so every journey in the suite falls into the single "unknown"
+ * bucket and they consume one shared allowance between them. With enough
+ * journeys registering in quick succession, a later one meets "Too many
+ * requests" on a screen that has nothing to do with rate limiting.
+ *
+ * Giving each spec file its own address restores the production shape, where
+ * two people registering from two networks do not spend each other's budget.
+ * It costs no coverage: the limiter's own behaviour is a unit-tested contract,
+ * and no journey asserts on it.
+ *
+ * Addresses come from the RFC 5737 documentation range, which is never
+ * routable. Keep them distinct — a duplicate silently re-shares a bucket.
+ */
+export const CLIENT_ADDRESS = {
+  auth: "192.0.2.1",
+  coachPreferences: "192.0.2.2",
+  library: "192.0.2.3",
+  offlineWorkout: "192.0.2.4",
+  planControls: "192.0.2.5",
+  planning: "192.0.2.6",
+  workoutRecovery: "192.0.2.7",
+} as const;
+
+/** Headers presenting `address` as the client a trusted proxy forwarded. */
+export function forwardedFor(address: string): Record<string, string> {
+  return { "x-forwarded-for": address };
+}
