@@ -11,7 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -38,6 +38,25 @@ import type { SessionUser } from "@/server/auth/session";
  * shell (PWA.md §2) so the cold open renders, and the cards fill in from the
  * Dexie snapshot before the network is consulted.
  */
+
+/**
+ * The device's hour, or `null` on the server and while hydrating.
+ *
+ * The route is `force-static`: its shell is rendered once, at build time, and
+ * precached. A clock read during that render stamps the build machine's hour
+ * into HTML that every device hydrates at some other hour, and React discards
+ * the tree as a hydration mismatch. So the server snapshot is no hour at all,
+ * and the heading says "Today" until the client's first render — the same
+ * reason the date line waits for the session query.
+ */
+const subscribeToNothing = () => () => {};
+function useDeviceHour(): number | null {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => new Date().getHours(),
+    () => null,
+  );
+}
 
 /** The header's date line, in the device's own words. */
 function formatToday(): string {
@@ -102,6 +121,7 @@ export function TodayScreen() {
   }, [needsOnboarding, router]);
 
   const offline = session.isError;
+  const hour = useDeviceHour();
 
   /**
    * While the redirect is in flight, render a screen with nothing on it to
@@ -133,15 +153,14 @@ export function TodayScreen() {
       <div className="hdr">
         <div>
           {/*
-            The hour is read at render, like the date line below: the device's
-            clock is the only one available offline. A screen left open across
-            noon keeps the greeting it was rendered with.
+            The device's clock decides the bucket — the only clock available
+            offline. A screen left open across noon keeps the greeting it was
+            rendered with.
           */}
           <h1 data-testid="today-greeting">
-            {greetingLine(
-              greetingFor(new Date().getHours()),
-              user?.displayName ?? null,
-            )}
+            {hour === null
+              ? "Today"
+              : greetingLine(greetingFor(hour), user?.displayName ?? null)}
           </h1>
           {/*
             The date waits for the session query to settle. Rendering it on the
