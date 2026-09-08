@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "AI Planner (M4 — MVP complete)"
-status: pending
+status: in-progress
 priority: P1
 effort: "2w"
 dependencies: [4]
@@ -137,6 +137,16 @@ domain validation gate before approval.
   exercise target adjustments + swap from allowed substitutions only.
 
 ## Revision Log
+
+### 2026-09-08 — child plan for the review-driven next cycle
+
+Delivery is planned in
+[`260908-1827-review-driven-ai-next-cycle`](../260908-1827-review-driven-ai-next-cycle/plan.md):
+review gates 11–13 (gate 10 deferred, the allowed-action cap bounds what the
+engine offers), a next-cycle prompt selected by `cycleReviewId`, loads copied
+from the engine's action rather than the model, a precomputed diff in
+`plan_drafts.diff`, the `ai-plan` route and the drafted-plan actions. The
+14-day real-data criterion stays open; nothing below is ticked by planning.
 
 ### 2026-09-07 — reuse coach without weakening review requirements
 
