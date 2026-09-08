@@ -69,10 +69,8 @@ implemented — coach preferences and persistence, the reset and same-week rest-
 rotation on the server behind a recorded-request and cycle-lock protocol, the coach
 turn with its deterministic edit-permission layer, and the conversation, proposal
 review and named entry points. Ten browser journeys now run against the production
-standalone bundle with `ENABLE_AI=false`; the whole browser suite is green at 43
-tests and the bundle passed `pnpm verify` (1842 unit/component tests). Six of the
-child plan's seven acceptance boxes are checked; the seventh stays open because a
-provider-down run in a browser has no evidence. The
+standalone bundle with `ENABLE_AI=false`; the bundle passed `pnpm verify`
+(1842 unit/component tests). The
 [security and data-integrity review](../reports/security-260908-0927-coach-plan-authority.md)
 found no critical or high issue: a model reply can only name a server-computed
 offer, apply recomputes the change under the same `training_cycles` row lock that
@@ -93,11 +91,17 @@ raise yet now tells the coach why in the server's own words — reasons
 evidence for the model-dependent rows now has a harness rather than a plan: an
 OmniRouter-compatible stub server the app reaches through
 `AI_GATEWAY_BASE_URL`, so the real gateway runs with no provider call and no
-test-only code in the shipped bundle. Five coach journeys and a pre-upgrade
-recovery journey are written against it and **not yet run** — building the
-standalone artifact they need would collide with a development server holding
-`.next`. Still unproven: those six journeys, structural group/order/frequency
-edits, and any phone, passkey, airplane-mode, deployment or live-model check. Knowledge review, publication and grounding remain separate open Phase 3
+test-only code in the shipped bundle. Seven coach journeys and a pre-upgrade
+recovery journey run against it, and the whole browser suite is green at 51
+tests against the production standalone artifact: a question that changes
+nothing, a reply naming an option the server never minted (the turn fails and
+records no proposal), a plan with nothing logged that gets the server's own
+reason rather than a guess, a proposal applied only on approval and the same
+one rejected, a provider outage beside a working rest-day control, a deleted
+thread that withdraws what it proposed, and a start queued without provenance
+that still reaches recovery without duplicating the moved workout. All seven of the child plan's acceptance
+boxes are now checked. Still unproven: structural group/order/frequency edits,
+and any phone, passkey, airplane-mode, deployment or live-model check. Knowledge review, publication and grounding remain separate open Phase 3
 gates that this slice does not touch.
 
 **Prior execution decision (2026-09-05):** continue Phase 3 with

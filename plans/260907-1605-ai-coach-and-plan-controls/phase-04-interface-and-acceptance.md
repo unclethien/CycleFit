@@ -88,9 +88,9 @@ Before writing Next.js code, read relevant installed guides in `node_modules/nex
 - [x] Existing preferences, first-cycle generation/activation, structured prescriptions
       and offline queue/snapshot regression tests stay green.
 - [x] Typecheck, lint, changed-file formatting, repository verify and production build pass.
-- [ ] Desktop production browser journeys cover the acceptance matrix, including offline reconnect.
+- [x] Desktop production browser journeys cover the acceptance matrix, including offline reconnect.
 - [x] Security/data-integrity review covers proposal authority, locks and retained late logs.
-- [ ] Pre-upgrade offline start after a rest swap reaches recovery; recovery never duplicates the moved workout.
+- [x] Pre-upgrade offline start after a rest swap reaches recovery; recovery never duplicates the moved workout.
 - [x] Empty-history requests explain why no numeric increase is offered; valid deterministic options remain selectable.
 - [x] Cancel/deleted thread cannot receive late replies or proposals; chat timeout does not shorten plan generation.
 - [ ] Authorized live smoke uses synthetic input and records actual model/latency/errors.
@@ -341,8 +341,8 @@ policy turns the planner case red — so it is not passing vacuously.
 `deletion withdraws the proposal the conversation left open` and `deletion wins`
 in the same integration suite.
 
-The third item — the pre-upgrade offline start — is written as a second journey
-in `e2e/workout-recovery.spec.ts` and **not yet run**; see below.
+The third item — the pre-upgrade offline start — is a second journey in
+`e2e/workout-recovery.spec.ts`, and it runs; see below.
 
 ### The model-dependent journeys now have a harness
 
@@ -358,21 +358,53 @@ scenarios read the option id back out of the prompt they were sent, so they
 propose what the server actually offered rather than a literal the fixture
 would have to keep in step with.
 
-`e2e/coach-conversation.spec.ts` covers five acceptance rows against it: a
-question about an existing manual plan that changes nothing, a reply naming an
-option the server never minted (the turn must fail and record no proposal), a
-proposal the user reviews and applies only on approval, a provider outage where
-the deterministic rest-day control still works, and deleting the thread. Each
-asserts the plan's revision and its change requests from the database, not just
-the screen.
+`e2e/coach-conversation.spec.ts` covers seven journeys against it: a question
+about an existing manual plan that changes nothing, a reply naming an option
+the server never minted (the turn must fail and record no proposal), a plan
+with nothing logged against it, a proposal the user reviews and applies only on
+approval, the same proposal rejected, a provider outage where the deterministic
+rest-day control still works, and deleting the thread. Each asserts the plan's
+revision and its change requests from the database, not just the screen.
 
-**Unrun.** `pnpm start:standalone` needs `.next/standalone/server.js`, and
-building it means `next build && serwist build` over the same `.next` a
-development server is currently holding. Nothing here may be reported as
-passing until the suite has actually been executed. What it will prove when it
-runs: the browser-journeys row for those five, and the pre-upgrade recovery
-item. What it will never prove: that the real provider's replies have this
-shape. That is what an authorized live smoke is for, and it stays unchecked.
+Two of those seven exist because the matrix was checked row by row rather than
+in aggregate, and two rows had no browser evidence. "No workout history" now
+reads the prompt back out of the stub and asserts the server sent its own
+reason and offered no increase — with a stub answering, the reply text proves
+nothing, but the prompt is the app's own work. "Reject leaves state unchanged"
+now has a journey of its own: declining closes the request so the same
+suggestion cannot be approved later, and the revision never moves.
+
+**The whole suite is green at 51 tests**, across both projects, against the
+production standalone artifact. Three assertions had to be corrected before it
+was, and each was the test being wrong about the app rather than the app being
+wrong:
+
+- Activating a draft cycle is itself a revision, so a freshly built plan starts
+  at 1, not 0. The journeys now compare against the revision the cycle had once
+  it was activated — a question must leave the number where it was and an
+  approval must move it exactly once — which is what the acceptance rows
+  actually mean.
+- The settled proposal card is unmounted by the `router.refresh()` that follows
+  an approval, so waiting for it was a race. The journey now waits for the
+  confirmation the user sees and asserts the review controls are gone, so an
+  applied change cannot sit there approvable twice.
+- A queued operation is flat — `kind` and `payload` at the top level, not nested
+  under an envelope — so the first version of the strip found nothing to strip
+  and would have passed while proving nothing. It now asserts that exactly one
+  operation was rewritten before the reconnect.
+
+`AI_VIDEO_MODEL` and `AI_EMBEDDING_MODEL` are named in the AI project's
+environment too: boot validation demands the whole set when `ENABLE_AI=true`,
+though embeddings stay off and no journey asks for a video.
+
+The evidence was produced from a detached git worktree with its own `.next`,
+because building in place would have collided with a running development
+server. `pnpm test:e2e` from the repository root is the same run once no dev
+server holds `.next`.
+
+What this still does not prove: that the real provider's replies have this
+shape. That is what an authorized live smoke is for, and it stays unchecked,
+along with the phone, passkey and airplane-mode gates.
 
 One margin, unchanged in scope deliberately: exercise and candidate names reach
 the prompt in the offer and limit lines, which sit outside a fenced data block.
