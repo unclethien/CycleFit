@@ -28,13 +28,36 @@ import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
  * A toast says that something failed, the moment it does; a row says what and
  * stays until it is dealt with; the sheet behind the row shows each failed
  * change with its payload before offering to throw it away — which §11
- * requires and PRODUCT_SPEC's "nothing silently lost" is the reason for. The
+ * requires and PRODUCT_SPEC's "nothing silently lost" is the reason for.
+ * Throwing it away takes a second, deliberate tap that names what is lost,
+ * because the server never received the operation and nothing else holds it. The
  * sheet closes after either action so what the row then says is derived from a
  * queue the engine has re-read, never from a list captured before the tap.
  */
 
 function describe(op: PendingOp): string {
   return `${op.kind.replace(/_/g, " ")}${op.lastError ? ` — ${op.lastError}` : ""}`;
+}
+
+/**
+ * What discarding this operation actually destroys.
+ *
+ * Named by kind rather than left generic, because "discard this change" reads
+ * like undoing an edit when for a logged set it is the loss of work nobody else
+ * has a copy of.
+ */
+function discardWarning(op: PendingOp): string {
+  const subject =
+    op.kind === "complete_set" || op.kind === "add_set" || op.kind === "edit_set"
+      ? "the set logged here"
+      : op.kind === "start_session"
+        ? "this workout and its place in the plan"
+        : op.kind === "finish_session"
+          ? "the end of this workout"
+          : op.kind === "checkin" || op.kind === "flag_pain"
+            ? "what you recorded"
+            : "this change";
+  return `Discarding removes ${subject} for good. The server never received it, so this device holds the only copy and no other device can bring it back.`;
 }
 
 function countLabel(count: number): string {
@@ -152,6 +175,16 @@ function FailedOperationsSheet({
    */
   const [failed, setFailed] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The operation whose discard is awaiting confirmation, if any.
+   *
+   * Discarding is the one action here that cannot be undone and that no other
+   * device can repair: the server never received this operation, so this queue
+   * holds the only copy of what it carries. `Try again` and recovery are both
+   * safe to mistap; this is not, so it asks first — the same bargain the draft
+   * cycle deletion makes for something that loses far less.
+   */
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   useEffect(() => {
     if (db === null) return;
@@ -246,16 +279,43 @@ function FailedOperationsSheet({
               />
             ) : null}
 
-            <Button
-              disabled={recovering}
-              size="sm"
-              variant="danger"
-              icon="trash"
-              data-testid={`discard-${op.opId}`}
-              onClick={() => void run((store) => discardOperation(store, op.opId))}
-            >
-              Discard this change
-            </Button>
+            {confirming === op.opId ? (
+              <div data-testid={`discard-confirm-${op.opId}`}>
+                <p className="small err" role="alert">
+                  {discardWarning(op)}
+                </p>
+                <Button
+                  disabled={recovering}
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  data-testid={`discard-confirmed-${op.opId}`}
+                  onClick={() => void run((store) => discardOperation(store, op.opId))}
+                >
+                  Discard permanently
+                </Button>
+                <Button
+                  disabled={recovering}
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`discard-cancel-${op.opId}`}
+                  onClick={() => setConfirming(null)}
+                >
+                  Keep it
+                </Button>
+              </div>
+            ) : (
+              <Button
+                disabled={recovering}
+                size="sm"
+                variant="danger"
+                icon="trash"
+                data-testid={`discard-${op.opId}`}
+                onClick={() => setConfirming(op.opId)}
+              >
+                Discard this change
+              </Button>
+            )}
           </li>
         ))}
       </ul>

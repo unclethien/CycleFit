@@ -258,7 +258,7 @@ export async function applyPlanChange(
             ? await applyRotationWithin(tx, userId, recorded, approval, now)
             : await applyEditWithin(tx, userId, recorded, approval, now);
       if (!outcome.ok) return fail(outcome.reason);
-      await markOthersStale(tx, cycleId, recorded.id, now);
+      await markOthersStale(tx, userId, cycleId, recorded.id, now);
       return { ok: true, result: outcome.result, replayed: false };
     });
   } catch (error) {
@@ -284,23 +284,23 @@ async function applyRotationWithin(
     lock: true,
   });
   if (!loaded.ok) {
-    if (loaded.reason === "stale_revision") await markStale(tx, recorded.id, now);
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
     return fail(loaded.reason);
   }
   const context = loaded.context;
   if (context.contextHash !== recorded.contextHash) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return fail("context_changed");
   }
   // A rotation approved yesterday must not move today's plan: the date the
   // user reviewed is part of the request, not re-derived at apply time.
   if (recorded.payload.requestedDate !== context.today) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return fail("context_changed");
   }
   const rotation = rotationFor(context);
   if (!rotation.ok) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return fail(rotation.reason);
   }
   if (

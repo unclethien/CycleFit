@@ -33,6 +33,7 @@ import {
 } from "@/server/services/coach-plan-proposal";
 import { applyPlanChange } from "@/server/services/plan-controls";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
+import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
 
 /**
  * Edits to a live plan: offered, drafted and applied against a real database.
@@ -58,10 +59,24 @@ const editRoute = await import("@/app/api/cycles/[cycleId]/changes/edit/route");
 const threads = await import("@/app/api/coach/threads/route");
 const messages = await import("@/app/api/coach/threads/[threadId]/messages/route");
 
-const NOW = new Date("2026-09-07T15:00:00Z");
-const START = "2026-09-07";
-/** 15:00Z on the start date is already day 1 in Auckland. */
 const TIMEZONE = "Pacific/Auckland";
+/**
+ * The plan is seeded around the real clock, not a pinned date.
+ *
+ * Drafting goes through a route, which takes no clock and resolves the owner's
+ * local date from the process one. Starting the cycle yesterday in the owner's
+ * zone keeps today on day 1, so `FUTURE_DAY` and `LATER_DAY` stay in the
+ * future whatever the real date is.
+ */
+const NOW = new Date();
+const TODAY = localDateIn(TIMEZONE, NOW);
+const START = addDays(TODAY, -1);
+/** Today and the day after are training days; the day after that is not. */
+const AVAILABLE_DAYS = [
+  weekdayOf(TODAY),
+  weekdayOf(addDays(TODAY, 1)),
+  weekdayOf(addDays(TODAY, 3)),
+];
 const FUTURE_DAY = 3;
 const LATER_DAY = 7;
 
@@ -169,7 +184,7 @@ async function seedCycle(userId: string, exercise: string) {
     .values({
       userId,
       startsOn: START,
-      endsOn: "2026-09-20",
+      endsOn: addDays(START, 13),
       status: "active",
       goal: "Build strength",
       source: "manual",
@@ -270,7 +285,7 @@ beforeEach(async () => {
     [ownerId, otherId].map((userId) => ({
       userId,
       timezone: TIMEZONE,
-      availableDays: [1, 2, 4],
+      availableDays: AVAILABLE_DAYS,
       primaryGoal: "Build strength",
       trainingExperience: "beginner" as const,
       maxWorkoutMinutes: 60,
@@ -352,12 +367,7 @@ beforeEach(async () => {
   ];
   const other = await seedCycle(otherId, otherOwnersExerciseId);
   otherPlanned = other.planned[1]!;
-  await seedCompletedSession(
-    ownerId,
-    squatId,
-    new Date("2026-09-04T10:00:00Z"),
-    "60.00",
-  );
+  await seedCompletedSession(ownerId, squatId, daysBefore(3, NOW), "60.00");
 });
 
 afterEach(async () => {
@@ -531,6 +541,15 @@ describe("drafting and applying a permission edit", () => {
     expect(applied).toMatchObject({ ok: false, reason: "evidence_consumed" });
     expect((await requestRow(requestId))!.status).toBe("stale");
     expect((await plannedRow(plannedFuture)).targetLoadKg).toBe("60.00");
+
+    // The envelope goes with the request it belonged to. Nothing can approve it
+    // once the request is closed, so leaving it open keeps a dead proposal — and
+    // the log it was computed from — alive for no one.
+    const [envelope] = await db
+      .select({ status: planDrafts.status })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, recorded!.draftId!));
+    expect(envelope!.status).toBe("rejected");
   });
 
   it("refuses at approval when new evidence arrived since the draft", async () => {
@@ -552,12 +571,7 @@ describe("drafting and applying a permission edit", () => {
     });
     expect(drafted.ok).toBe(true);
 
-    await seedCompletedSession(
-      ownerId,
-      squatId,
-      new Date("2026-09-06T10:00:00Z"),
-      "62.50",
-    );
+    await seedCompletedSession(ownerId, squatId, daysBefore(1, NOW), "62.50");
 
     const applied = await approve(requestId);
     expect(applied).toMatchObject({ ok: false, reason: "context_changed" });

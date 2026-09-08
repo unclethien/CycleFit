@@ -330,6 +330,33 @@ export async function deleteCoachThread(userId: string, threadId: string) {
   });
 }
 
+/**
+ * The still-open plan changes this thread's messages proposed.
+ *
+ * Read before the thread is deleted, because the link lives on the message row
+ * and cascades away with it. A proposal outliving the conversation that made it
+ * is approvable from a screen the user believes they closed.
+ */
+export async function findThreadProposals(
+  userId: string,
+  threadId: string,
+): Promise<{ cycleId: string; requestId: string }[]> {
+  return db
+    .select({
+      cycleId: planChangeRequests.cycleId,
+      requestId: planChangeRequests.requestId,
+    })
+    .from(coachMessages)
+    .innerJoin(planChangeRequests, eq(planChangeRequests.id, coachMessages.proposalId))
+    .where(
+      and(
+        eq(coachMessages.userId, userId),
+        eq(coachMessages.threadId, threadId),
+        eq(planChangeRequests.status, "pending"),
+      ),
+    );
+}
+
 export async function findPlanChangeRequestById(userId: string, id: string) {
   const [row] = await db
     .select()

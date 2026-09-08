@@ -32,6 +32,7 @@ import { apiError } from "@/server/http/request";
 import { resetRateLimits } from "@/server/http/rate-limit";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { applyPlanChange } from "@/server/services/plan-controls";
+import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
 
 /**
  * One coach turn against a real database and the fake model.
@@ -59,9 +60,24 @@ const messages = await import("@/app/api/coach/threads/[threadId]/messages/route
 const cancel =
   await import("@/app/api/coach/threads/[threadId]/messages/[messageId]/cancel/route");
 
-const NOW = new Date("2026-09-07T15:00:00Z");
-const START = "2026-09-07";
 const PRIVATE_TIMEZONE = "Pacific/Auckland";
+/**
+ * The plan is seeded around the real clock, not a pinned date.
+ *
+ * The coach routes take no clock, so they read the process one and resolve the
+ * owner's local date from it. Anchoring the fixture to the same clock keeps
+ * today on day 1 of the plan whatever the real date is.
+ */
+const NOW = new Date();
+const TODAY = localDateIn(PRIVATE_TIMEZONE, NOW);
+const START = addDays(TODAY, -1);
+const ENDS_ON = addDays(START, 13);
+/** Today and the day after are training days; the day after that is not. */
+const AVAILABLE_DAYS = [
+  weekdayOf(TODAY),
+  weekdayOf(addDays(TODAY, 1)),
+  weekdayOf(addDays(TODAY, 3)),
+];
 const OTHER_EXERCISE_NAME = "Other owner's secret movement";
 
 let ownerId: string;
@@ -127,7 +143,7 @@ async function seedCycle(userId: string, exercise: string) {
     .values({
       userId,
       startsOn: START,
-      endsOn: "2026-09-20",
+      endsOn: ENDS_ON,
       status: "active",
       goal: "Build strength",
       source: "manual",
@@ -144,7 +160,7 @@ async function seedCycle(userId: string, exercise: string) {
       })),
     )
     .returning();
-  // The profile's zone is Auckland, where 15:00Z on the start date is already day 1.
+  // The cycle starts yesterday in the owner's zone, so today is day 1.
   const today = days.find((day) => day.dayOffset === 1)!;
   await db.insert(plannedExercises).values({
     workoutDayId: today.id,
@@ -212,7 +228,7 @@ beforeEach(async () => {
     [ownerId, otherId].map((userId) => ({
       userId,
       timezone: PRIVATE_TIMEZONE,
-      availableDays: [1, 2, 4],
+      availableDays: AVAILABLE_DAYS,
       primaryGoal: "Build strength",
       trainingExperience: "beginner" as const,
       maxWorkoutMinutes: 60,
@@ -293,7 +309,7 @@ describe("a coach turn", () => {
   });
 
   it("tells the coach what the log actually holds", async () => {
-    await seedCompletedSession(ownerId, exerciseId, new Date("2026-09-04T10:00:00Z"));
+    await seedCompletedSession(ownerId, exerciseId, daysBefore(3, NOW));
     const threadId = await openThread();
     const { json } = await send(threadId, "What did I lift last time?");
 
@@ -374,7 +390,7 @@ describe("what the coach is shown", () => {
     expect(Object.keys(input.context).sort()).toEqual(
       ["cycle", "equipmentSlugs", "history", "profile", "today", "unit"].sort(),
     );
-    expect(input.context.today).toBe("2026-09-08"); // Auckland is already tomorrow at 15:00Z
+    expect(input.context.today).toBe(TODAY); // the owner's local date, not the server's
     expect(input.context.cycle?.id).toBe(cycleId);
     expect(input.context.history).toEqual([
       expect.objectContaining({
@@ -392,7 +408,7 @@ describe("what the coach is shown", () => {
 
 describe("proposals", () => {
   it("records an offered rest day as intent the apply path decides on", async () => {
-    // Auckland's today is day 1 of the plan, a workout day with rest days ahead.
+    // Today is day 1 of the plan, a workout day with rest days ahead.
     const threadId = await openThread();
     const { response, json } = await send(threadId, "Can I rest today?");
 
@@ -544,6 +560,48 @@ describe("failure and cancellation", () => {
       { params: Promise.resolve({ threadId, messageId: pending.id }) },
     );
     expect(again.status).toBe(409);
+  });
+
+  it("deletion withdraws the proposal the conversation left open", async () => {
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Can I rest today?");
+    const proposal = json["proposal"] as Record<string, unknown>;
+    const proposalId = proposal["proposalId"] as string;
+
+    const deleted = await thread.DELETE(
+      new Request(`http://localhost/api/coach/threads/${threadId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ threadId }) },
+    );
+    expect(deleted.status).toBe(204);
+
+    // The proposal is a row of its own, so deleting the thread does not remove
+    // it. It must be closed, or a screen still holding the approval could apply
+    // what the deleted conversation suggested.
+    const [recorded] = await db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.id, proposalId));
+    expect(recorded).toMatchObject({ status: "cancelled" });
+
+    const applied = await applyPlanChange(
+      ownerId,
+      cycleId,
+      {
+        requestId: recorded!.requestId,
+        expectedRevision: recorded!.baseRevision,
+        contextHash: recorded!.contextHash,
+        acknowledgeAvailabilityException: true,
+      },
+      NOW,
+    );
+    expect(applied).toMatchObject({ ok: false, reason: "not_pending" });
+    const [cycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle!.revision).toBe(0);
   });
 
   it("deletion wins: a reply cannot recreate a deleted thread", async () => {

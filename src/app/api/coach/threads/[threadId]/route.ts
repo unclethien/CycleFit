@@ -5,11 +5,10 @@ import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit } from "@/server/http/request";
 import {
   CoachRepositoryError,
-  deleteCoachThread,
   findCoachThread,
   readCoachMessages,
 } from "@/server/repositories/coach";
-import { abortThreadInFlight, toView } from "@/server/services/coach-conversation";
+import { deleteCoachConversation, toView } from "@/server/services/coach-conversation";
 
 import { threadView } from "../route";
 
@@ -47,7 +46,8 @@ export async function GET(request: Request, context: Params): Promise<NextRespon
 /**
  * Deletes the conversation and everything in it. Deletion wins against a reply
  * still being generated: the row it would complete is gone, and the upstream
- * call this process holds is aborted.
+ * call this process holds is aborted. Any proposal the conversation left open
+ * is withdrawn with it, so nothing it suggested survives to be approved.
  */
 export async function DELETE(request: Request, context: Params): Promise<NextResponse> {
   const limited = enforceRateLimit(request, "coach-thread-delete", MUTATION_RATE_LIMIT);
@@ -59,8 +59,7 @@ export async function DELETE(request: Request, context: Params): Promise<NextRes
     return apiError("not_found", "That conversation does not exist.");
 
   try {
-    await deleteCoachThread(auth.user.id, threadId);
-    abortThreadInFlight(threadId);
+    await deleteCoachConversation(auth.user.id, threadId);
     return new NextResponse(null, {
       status: 204,
       headers: { "Cache-Control": "no-store" },
