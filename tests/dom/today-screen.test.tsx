@@ -238,7 +238,9 @@ describe("today screen", () => {
 
     const entry = await screen.findByTestId("today-coach-entry");
     expect(entry.textContent).toContain("Ask Coach Mai");
-    expect(entry.getAttribute("href")).toBe("/coach");
+    // A button, not a link: the conversation opens over this screen, so the
+    // workout the question is about is still behind it.
+    expect(entry.tagName).toBe("BUTTON");
   });
 
   it("offers no coach when this deployment has no model behind it", async () => {

@@ -12,9 +12,9 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * plan-controls.spec.ts covers what the deterministic controls do with
  * `ENABLE_AI=false`; these are the acceptance rows that need a reply to exist
  * at all — a question answered against a manual plan, a plan with nothing logged
- * against it, a proposal reviewed and approved, one rejected, a proposal that
- * names something the server never offered, a provider that is down, and a
- * conversation deleted.
+ * against it, a proposal reviewed and approved, one checked against the plan and
+ * approved from another screen, one rejected, a proposal that names something the
+ * server never offered, a provider that is down, and a conversation deleted.
  *
  * The model is the stub on MODEL_STUB_PORT (e2e/support/model-stub.mjs), and
  * this project's server is booted with `ENABLE_AI=true` pointed at it
@@ -213,11 +213,17 @@ async function logAndFinishToday(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 }
 
-/** Opens the coach from the plan screen, the way the acceptance row names it. */
+/**
+ * Opens the coach from the plan screen, the way the acceptance row names it.
+ *
+ * The entry opens the panel over the screen the user is on instead of
+ * navigating, so there is no URL to wait for: the panel becoming visible is
+ * what says the conversation is ready to take a question.
+ */
 async function askFromPlan(page: Page, question: string): Promise<void> {
   await page.goto("/plan");
   await page.getByTestId("plan-coach-entry").click();
-  await expect(page).toHaveURL(/\/coach/, { timeout: 20_000 });
+  await expect(page.getByTestId("coach-panel")).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("coach-input").fill(question);
   await page.getByTestId("coach-send").click();
 }
@@ -342,6 +348,82 @@ test.describe("asking the coach in a browser", () => {
       // applied change must not be sitting there approvable a second time.
       await expect(page.getByText("Plan updated")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+
+      const applied = await planState(cycleId);
+      expect(applied.revision).toBe(activated + 1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a proposal stays reviewable while the user checks the plan and moves screens", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Comparing");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_option",
+        reply: "Your logged sets support a small step up on the next session.",
+      });
+
+      // --- asked from the cycle page, answered over it ----------------------
+      await page.goto(`/plan/${cycleId}`);
+      await page.getByTestId("cycle-coach-entry").click();
+      const panel = page.getByTestId("coach-panel");
+      await expect(panel).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("coach-input").fill("Can I go up next time?");
+      await page.getByTestId("coach-send").click();
+
+      await expect(panel.getByTestId("coach-proposal")).toBeVisible({
+        timeout: 60_000,
+      });
+      const reviewed = await planState(cycleId);
+      expect(reviewed.revision).toBe(activated);
+      expect(reviewed.requests).toEqual([{ status: "pending", kind: "edit" }]);
+
+      /*
+       * The point of the panel: reading the plan the suggestion is about costs
+       * the user nothing. Minimizing leaves the route alone, so the day the
+       * change lands on is right there and the proposal is not abandoned — the
+       * bubble says a review is still waiting.
+       */
+      await page.getByTestId("coach-panel-minimize").click();
+      await expect(panel).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`/plan/${cycleId}$`));
+      await expect(page.getByTestId("day-card-2")).toBeVisible();
+      await expect(page.getByTestId("coach-bubble")).toHaveAttribute(
+        "aria-label",
+        /1 change waiting/,
+      );
+
+      // --- and it survives leaving the screen entirely ----------------------
+      await page.getByTestId("nav-today").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+      await expect(page.getByTestId("today-greeting")).toBeVisible({
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("coach-bubble").click();
+      await expect(panel).toBeVisible();
+      // The same pending review, not a re-asked question: one request, still open.
+      await expect(panel.getByTestId("coach-proposal")).toBeVisible();
+      expect((await planState(cycleId)).requests).toEqual([
+        { status: "pending", kind: "edit" },
+      ]);
+
+      await page.getByTestId("coach-proposal-approve").click();
+
+      // Approved from wherever the user happened to be, with the same
+      // confirmation and the same withdrawal of the review controls.
+      await expect(page.getByText("Plan updated")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/today/);
 
       const applied = await planState(cycleId);
       expect(applied.revision).toBe(activated + 1);

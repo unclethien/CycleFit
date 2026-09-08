@@ -484,10 +484,13 @@ test.describe("plan controls in a browser", () => {
         timeout: 20_000,
       });
       await expect(page.getByTestId("today-coach-entry")).toHaveCount(0);
+      // Not even the floating one, which is on every screen where a model exists.
+      await expect(page.getByTestId("coach-bubble")).toHaveCount(0);
 
       await page.goto("/plan");
       await expect(page.getByTestId(/^cycle-card-/).first()).toBeVisible();
       await expect(page.getByTestId("plan-coach-entry")).toHaveCount(0);
+      await expect(page.getByTestId("coach-bubble")).toHaveCount(0);
 
       await page.goto(`/plan/${cycleId}`);
       await expect(page.getByTestId("cycle-coach-entry")).toHaveCount(0);

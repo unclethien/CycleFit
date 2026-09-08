@@ -203,8 +203,14 @@ contract: docs/DATA_MODEL.md.
 - **RIR and RPE**: both supported, user picks preferred scale, history preserves
   which scale was recorded; never treated as identical.
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
-  The coach is its own route (`/coach`), entered from Today and the plan screens
-  under the name the user gave it, not from a sixth bar slot.
+  The coach is a floating bubble under the name the user gave it, on every app
+  screen except `/coach` (which is the conversation already) and `/workout`
+  (the rest-timer bar owns that corner). It opens a non-modal panel over the
+  screen and minimizes back to the bubble, so a suggestion can be checked
+  against the plan underneath without leaving it; the entries on Today and the
+  plan screens open that same panel. `/coach` remains the full-screen route for
+  deep links, the no-model explanation and desktop. No sixth bar slot either
+  way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).
@@ -388,6 +394,8 @@ compact inline list gets renumbered by the formatter.
 30. Previous-performance prefill: an exercise left on manual progression, where
     the engine prescribes nothing, opens its next session on what was lifted
     last time
+31. Ask for a plan change from the coach panel, minimize it, check the plan
+    underneath and on Today, approve from the bubble without leaving the screen
 
 Journeys 1-15, 22 and 30 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.
-23-29 belong to the coach and plan-controls slice of Phase 3.
+23-29 and 31 belong to the coach and plan-controls slice of Phase 3.
