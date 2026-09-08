@@ -35,6 +35,18 @@ export type SheetHandle = {
   id: number;
   close: () => void;
   lock: (locked: boolean) => void;
+  /**
+   * Replaces this sheet's body with one built from fresher values.
+   *
+   * The store keeps the closure it was handed, and `<Sheets />` re-runs it only
+   * when the store itself changes — so a sheet opened from a screen's render
+   * reports the state of that render for as long as it is open, however far the
+   * screen moves on behind it. An opener whose sheet displays live data
+   * re-registers the body when that data changes; the sheet keeps its own React
+   * state across the swap, because neither the element's type nor its place in
+   * the stack changes. A closed sheet ignores this.
+   */
+  update: (render: SheetRender) => void;
 };
 
 export type UiState = {
@@ -84,13 +96,24 @@ export function openSheet(
   return {
     id,
     close: () => closeSheet(id),
-    lock: (value) =>
-      setState({
-        sheets: state.sheets.map((sheet) =>
-          sheet.id === id ? { ...sheet, locked: value } : sheet,
-        ),
-      }),
+    lock: (value) => patchSheet(id, { locked: value }),
+    update: (value) => patchSheet(id, { render: value }),
   };
+}
+
+/**
+ * One field of one open sheet. A sheet already closed — by its own button, the
+ * backdrop or Escape, none of which go through the handle — is left alone rather
+ * than reopened, and costs no re-render.
+ */
+function patchSheet(id: number, patch: Partial<SheetEntry>): void {
+  if (!state.sheets.some((sheet) => sheet.id === id)) return;
+
+  setState({
+    sheets: state.sheets.map((sheet) =>
+      sheet.id === id ? { ...sheet, ...patch } : sheet,
+    ),
+  });
 }
 
 export function closeSheet(id: number): void {
