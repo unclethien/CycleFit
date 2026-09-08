@@ -365,21 +365,67 @@ describe("a coach turn", () => {
 });
 
 describe("what the coach is shown", () => {
-  it("is the allowlisted context and nothing else", async () => {
-    let seen: CoachReplyInput | null = null;
+  /** Captures the input the gateway is handed, and still answers the turn. */
+  function captureInput(): { seen: () => CoachReplyInput } {
+    let captured: CoachReplyInput | null = null;
     const fake = new FakeGateway({ runs: aiRunWriter });
     setAiGatewayForTests({
       ...fake,
       coachReply: (input, options) => {
-        seen = input;
+        captured = input;
         return fake.coachReply(input, options);
       },
     } as AiGateway);
+    return {
+      seen: () => {
+        if (captured === null) throw new Error("the gateway was never called");
+        return captured;
+      },
+    };
+  }
+
+  it("carries the server's reason a future target cannot go up yet", async () => {
+    // A future training day with work on it, and no completed set anywhere.
+    const [future] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.dayOffset, 3)));
+    await db.insert(plannedExercises).values({
+      workoutDayId: future!.id,
+      exerciseId,
+      position: 0,
+      sets: 3,
+      repMin: 5,
+      repMax: 8,
+      targetLoadKg: "60.00",
+      restSeconds: 150,
+    });
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "Can I add weight on Thursday?");
+
+    const input = capture.seen();
+    const limit = input.editLimits.find((row) => row.dayOffset === 3);
+    // The engine has no evidence to raise anything, and says so itself rather
+    // than leaving the coach to explain an empty option list.
+    expect(limit?.reason).toMatch(/No completed working set/);
+    expect(limit?.exerciseName).toBe("Coach squat fixture");
+    expect(JSON.stringify(buildCoachMessages(input))).toContain(
+      "Why some exercises have no target option",
+    );
+
+    // Keeping the plan as it stands is still an option the user can pick; only
+    // the numeric increase is missing.
+    const targets = input.offers.filter((offer) => offer.kind === "target_option");
+    expect(targets.map((offer) => offer.mode)).toEqual(["keep"]);
+  });
+
+  it("is the allowlisted context and nothing else", async () => {
+    const capture = captureInput();
     const threadId = await openThread();
     await send(threadId, "What is my plan?");
 
-    expect(seen).not.toBeNull();
-    const input = seen as unknown as CoachReplyInput;
+    const input = capture.seen();
     // What actually leaves the process: the prompt, not the envelope the run row needs.
     const prompt = JSON.stringify(buildCoachMessages(input));
     expect(prompt).not.toContain(PRIVATE_TIMEZONE);

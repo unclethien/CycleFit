@@ -116,6 +116,7 @@ export function coachReplyInput(
     },
     context: coachContext,
     offers: coachOffers,
+    editLimits: [],
     history: [],
     historyTrimmed: false,
     message: "How does today look?",
