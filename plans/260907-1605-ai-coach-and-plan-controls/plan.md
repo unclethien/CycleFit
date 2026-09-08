@@ -68,7 +68,7 @@ surface any conflict with the unchanged 2026-10-15 dogfood target.
 - [x] Invalid, stale or unapproved proposals cannot change plans.
 - [x] Reset preserves profile/history and a recoverable old plan if replacement fails.
 - [x] Skip previews dates, availability conflicts and consecutive workouts; preserves order/identity.
-- [ ] Concurrent starts, replayed confirmations and late offline operations lose no logged data.
+- [x] Concurrent starts, replayed confirmations and late offline operations lose no logged data.
 - [ ] AI-disabled/offline/error paths and regression suites pass; no device verification claims.
 
 ## Review and handoff
@@ -111,12 +111,25 @@ path as a manual control, and the named entry points on Today, the plan list and
 a saved cycle. The first two acceptance boxes are now checked on test evidence
 only — nothing has been opened in a browser or on a phone. The last two boxes
 stay open: the acceptance-matrix journeys have not been run in a production
-browser, so the AI-disabled, provider-down and offline paths are proven by DOM
-and route tests alone. Also still open: a proposal is reviewable only in the
-session that produced it, an offline cold start shows no coach entry until the
-status read answers, structural group/order/frequency edits are unimplemented,
-the production bundle was not rerun, and the authorized live smoke test has not
-been run.
+browser, so the AI-disabled, provider-down and offline paths were proven by DOM
+and route tests alone. The
+[browser-journey checkpoint](../reports/pm-260907-2227-browser-journeys.md)
+closes part of that: ten journeys now run against the production standalone
+bundle with the AI switch off, the whole browser suite is green at 42 tests, and
+the production bundle itself passed `pnpm verify`. The sixth acceptance box is
+now checked on that evidence — two tabs apply a move once, a forged apply with
+an unrecorded request id is refused, and a workout started on a disconnected
+device against a moved plan is recovered into history exactly once. The seventh
+box stays open: AI-off and offline have browser evidence, but a provider-down
+run in a browser needs a real model call or a new deterministic-gateway boot
+seam, so that path is still proven by DOM and route tests only. Four
+acceptance-matrix rows are covered end to end, four in part and four not at all;
+every gap needs a model turn. Also still open: a proposal is reviewable only in
+the session that produced it, an offline cold start shows no coach entry until
+the status read answers, structural group/order/frequency edits are
+unimplemented, the legacy pre-upgrade queue shape is integration-tested rather
+than browser-tested, and no phone run, deployment or authorized live smoke test
+has happened.
 Progress stays in these files; no external task board, upload or deployment.
 
 <!-- slug: ai-coach-and-plan-controls -->

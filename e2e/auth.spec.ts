@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
@@ -16,6 +17,7 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * "stay signed in" has to live in a single test.
  */
 test.describe.configure({ mode: "serial" });
+test.use({ extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.auth) });
 
 test.describe("passkey authentication", () => {
   test("first visitor registers, stays signed in, manages passkeys, and signs out", async ({

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -48,6 +49,7 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  */
 
 test.describe.configure({ mode: "serial" });
+test.use({ extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.offlineWorkout) });
 
 test.beforeAll(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
