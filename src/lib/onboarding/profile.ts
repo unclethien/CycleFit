@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { EFFORT_SCALES } from "@/lib/workouts/operations";
+import { timezoneSchema } from "@/lib/profile/timezone";
 import {
   availableDaysSchema,
   workoutsPerWeekSchema,
@@ -94,6 +95,22 @@ const restriction = z.object({
   movementPatternSlug: slug.optional(),
 });
 
+/**
+ * The two answers that describe the trainee rather than the session.
+ *
+ * Exported because Settings edits them too (`preferencesSchema`), and a second
+ * copy of the rule would let one screen accept what the other refuses.
+ */
+export const primaryGoalSchema = z
+  .string()
+  .trim()
+  .min(1, "What are you training for?")
+  .max(MAX_GOAL_LENGTH);
+
+export const trainingExperienceSchema = z.enum(TRAINING_EXPERIENCES, {
+  error: "Pick your experience level.",
+});
+
 export const onboardingSchema = z
   .object({
     unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
@@ -102,15 +119,18 @@ export const onboardingSchema = z
       error: "Pick how you rate effort.",
     }),
 
-    primaryGoal: z
-      .string()
-      .trim()
-      .min(1, "What are you training for?")
-      .max(MAX_GOAL_LENGTH),
+    primaryGoal: primaryGoalSchema,
 
-    trainingExperience: z.enum(TRAINING_EXPERIENCES, {
-      error: "Pick your experience level.",
-    }),
+    trainingExperience: trainingExperienceSchema,
+
+    /**
+     * The device's own zone, sent by the form; nothing is asked on screen.
+     *
+     * Optional so a client that sends none keeps the `DEFAULT_TIMEZONE`
+     * registration wrote, rather than being refused for a field the user was
+     * never shown.
+     */
+    timezone: timezoneSchema.optional(),
 
     noveltyPreference: z.enum(NOVELTY_PREFERENCES).default("balanced"),
 

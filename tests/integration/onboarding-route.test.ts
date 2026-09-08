@@ -67,6 +67,14 @@ function validInput(overrides: Partial<OnboardingInput> = {}): OnboardingInput {
   };
 }
 
+async function storedZone(): Promise<string | undefined> {
+  const [row] = await db
+    .select({ timezone: userProfiles.timezone })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, signedInUser.id));
+  return row?.timezone;
+}
+
 async function storedRestrictions(userId: string) {
   return db
     .select({
@@ -199,6 +207,37 @@ describe("PUT /api/onboarding", () => {
     expect(restrictions[0]?.movementPatternId).not.toBeNull();
     // A restriction the user could not map to a pattern is still recorded.
     expect(restrictions[1]?.movementPatternId).toBeNull();
+  });
+
+  it("keeps the registration zone when the client sends none", async () => {
+    // An older form, or a device that will not report its zone. Onboarding must
+    // still succeed — the field is optional precisely so it cannot block it.
+    expect((await PUT(put(validInput()))).status).toBe(200);
+    expect(await storedZone()).toBe(env.DEFAULT_TIMEZONE);
+  });
+
+  it("stores the device zone when the client sends one", async () => {
+    const response = await PUT(put(validInput({ timezone: "Asia/Tokyo" })));
+
+    expect(response.status).toBe(200);
+    // The column every "what is today" decision reads: the snapshot, the
+    // planner, the rest-day rotation and the coach's context.
+    expect(await storedZone()).toBe("Asia/Tokyo");
+  });
+
+  it("rejects a zone the planner could not do date math with, without onboarding", async () => {
+    const response = await PUT(put(validInput({ timezone: "Mars/Olympus_Mons" })));
+
+    expect(response.status).toBe(400);
+    const [profile] = await db
+      .select({
+        timezone: userProfiles.timezone,
+        onboardedAt: userProfiles.onboardedAt,
+      })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(profile?.timezone).toBe(env.DEFAULT_TIMEZONE);
+    expect(profile?.onboardedAt).toBeNull();
   });
 
   it("replaces equipment as a set, so unchecking removes the row", async () => {

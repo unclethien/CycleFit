@@ -93,6 +93,30 @@ describe("onboarding shape", () => {
   });
 });
 
+describe("onboarding timezone", () => {
+  it("keeps the field optional, so a client that sends none keeps the default", () => {
+    // Registration wrote `DEFAULT_TIMEZONE`; a form that cannot read the device
+    // zone must still be able to onboard.
+    expect(onboardingSchema.parse(VALID).timezone).toBeUndefined();
+  });
+
+  it("carries the device's zone when the form sends one", () => {
+    expect(
+      onboardingSchema.parse({ ...VALID, timezone: "  Asia/Tokyo  " }).timezone,
+    ).toBe("Asia/Tokyo");
+  });
+
+  it("refuses a zone the planner could not do date math with", () => {
+    expect(
+      onboardingSchema.safeParse({ ...VALID, timezone: "Mars/Olympus_Mons" }).success,
+    ).toBe(false);
+    expect(onboardingSchema.safeParse({ ...VALID, timezone: "" }).success).toBe(false);
+    expect(onboardingSchema.safeParse({ ...VALID, timezone: null }).success).toBe(
+      false,
+    );
+  });
+});
+
 describe("onboarding training schedule", () => {
   it("normalizes availability before comparing the requested count", () => {
     const parsed = onboardingSchema.parse({

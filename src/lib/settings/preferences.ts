@@ -8,8 +8,11 @@ import {
 import {
   EFFORT_SCALES,
   equipmentSlugsSchema,
+  primaryGoalSchema,
+  trainingExperienceSchema,
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
+import { timezoneSchema } from "@/lib/profile/timezone";
 import { ACCENTS, THEMES } from "@/lib/settings/appearance";
 import {
   availableDaysSchema,
@@ -66,6 +69,20 @@ export const preferencesSchema = z
     coachResponseLength: z
       .enum(COACH_RESPONSE_LENGTHS, { error: "Pick a response length." })
       .optional(),
+
+    /**
+     * The profile fields onboarding asked for, editable here afterwards. Same
+     * rules as onboarding's, optional for the same reason as the coach fields
+     * above: an older client that omits them must preserve what is stored, not
+     * blank a goal it never knew about.
+     *
+     * The zone decides which calendar day the whole app calls "today", so it is
+     * validated by construction rather than against a fixed list — see
+     * `src/lib/profile/timezone.ts`.
+     */
+    primaryGoal: primaryGoalSchema.optional(),
+    trainingExperience: trainingExperienceSchema.optional(),
+    timezone: timezoneSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const message = scheduleIssue(value);

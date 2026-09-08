@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
 import { Sheets } from "@/features/ui/sheets";
 import { resetUi } from "@/features/ui/sheet-store";
-import { onboardingKeys, workoutKeys } from "@/lib/query/keys";
+import { authKeys, onboardingKeys, workoutKeys } from "@/lib/query/keys";
 import {
   DEFAULT_COACH_PREFERENCES,
   type CoachPreferences,
@@ -53,6 +53,9 @@ const PAYLOAD = {
     equipmentSlugs: ["dumbbell"],
     theme: "dark",
     accent: "lime",
+    primaryGoal: "Get stronger",
+    trainingExperience: "intermediate",
+    timezone: "America/Chicago",
   },
   equipment: [
     { id: "e1", name: "Barbell", slug: "barbell", category: "commercial-gym" },
@@ -66,9 +69,10 @@ const PAYLOAD = {
   ],
 };
 
-let sent: { method: string | undefined; body: unknown }[] = [];
+let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 let putStatus = 200;
 let getStatus = 200;
+let accountStatus = 200;
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -81,6 +85,9 @@ function renderScreen(
   schedule: Partial<CoachPreferences> & {
     availableDays?: number[] | null;
     workoutsPerWeek?: number | null;
+    primaryGoal?: string | undefined;
+    trainingExperience?: string | undefined;
+    timezone?: string | undefined;
   } = {},
 ): QueryClient {
   vi.stubGlobal(
@@ -88,7 +95,30 @@ function renderScreen(
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "PUT") {
         const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
-        sent.push({ method: "PUT", body });
+        sent.push({ url, method: "PUT", body });
+
+        // The name saves through its own route, because it lives on `users`
+        // rather than on the profile the preferences PUT replaces.
+        if (url === "/api/settings/account") {
+          return Promise.resolve(
+            accountStatus === 200
+              ? json(
+                  {
+                    user: {
+                      id: "u1",
+                      displayName: body.displayName as string,
+                      isAdmin: false,
+                    },
+                  },
+                  200,
+                )
+              : json(
+                  { error: { code: "internal", message: "Name already taken." } },
+                  500,
+                ),
+          );
+        }
+
         return Promise.resolve(
           putStatus === 200
             ? json({ preferences: body }, 200)
@@ -137,6 +167,7 @@ beforeEach(() => {
   sent = [];
   putStatus = 200;
   getStatus = 200;
+  accountStatus = 200;
   localStorage.clear();
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.accent;
@@ -348,6 +379,7 @@ describe("preferences screen", () => {
 
     await waitFor(() => expect(sent).toHaveLength(1));
     // One PUT with every field, not a patch of what changed.
+    expect(sent[0]?.url).toBe("/api/settings/preferences");
     expect(sent[0]?.body).toEqual({
       ...DEFAULT_COACH_PREFERENCES,
       unitSystem: "metric",
@@ -357,6 +389,9 @@ describe("preferences screen", () => {
       equipmentSlugs: ["barbell", "dumbbell"],
       theme: "light",
       accent: "sky",
+      primaryGoal: "Get stronger",
+      trainingExperience: "intermediate",
+      timezone: "America/Chicago",
     });
 
     expect(await screen.findByTestId("preferences-saved")).toBeDefined();
@@ -411,6 +446,110 @@ describe("preferences screen", () => {
 
     expect(await screen.findByTestId("preferences-load-error")).toBeDefined();
     expect(screen.queryByTestId("preferences-form")).toBeNull();
+  });
+
+  it("seeds the profile section from the read and carries it in the PUT", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    const goal = await screen.findByTestId<HTMLInputElement>("preferences-goal");
+    expect(goal.value).toBe("Get stronger");
+    expect(screen.getByTestId("preferences-experience").textContent).toContain(
+      "A few years in",
+    );
+    expect(screen.getByTestId("preferences-timezone").textContent).toContain(
+      "America/Chicago",
+    );
+
+    await user.clear(goal);
+    await user.type(goal, "  Squat 405  ");
+    await user.click(screen.getByTestId("preferences-experience"));
+    await user.click(screen.getByTestId("pick-preferences-experience-advanced"));
+    await user.click(screen.getByTestId("preferences-timezone"));
+    await user.click(screen.getByTestId("pick-preferences-timezone-Europe/Berlin"));
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() =>
+      expect(sent[0]?.body).toMatchObject({
+        primaryGoal: "Squat 405",
+        trainingExperience: "advanced",
+        timezone: "Europe/Berlin",
+      }),
+    );
+  });
+
+  it("treats a cleared goal as preserve rather than blocking every other change", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    // Blank is an omission, which the Route Handler reads as "leave it alone";
+    // sending "" would fail validation and lock the whole screen for a profile
+    // that never answered the question.
+    await user.clear(await screen.findByTestId("preferences-goal"));
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).not.toHaveProperty("primaryGoal");
+    expect(screen.queryByTestId("goal-error")).toBeNull();
+  });
+
+  it("offers the stored zone even when the canonical list omits it", async () => {
+    const user = userEvent.setup();
+    renderScreen({ timezone: "US/Central" });
+
+    expect((await screen.findByTestId("preferences-timezone")).textContent).toContain(
+      "US/Central",
+    );
+    await user.click(screen.getByTestId("preferences-timezone"));
+    expect(
+      screen
+        .getByTestId("pick-preferences-timezone-US/Central")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("renames the account from its own row, refusing a blank name first", async () => {
+    const user = userEvent.setup();
+    const queryClient = renderScreen();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+
+    await user.click(await screen.findByTestId("account-name"));
+    const name = await screen.findByTestId<HTMLInputElement>("account-name-input");
+    expect(name.value).toBe("Sam");
+
+    // Refused by the shared schema before anything is sent.
+    await user.clear(name);
+    await user.click(screen.getByTestId("save-account-name"));
+    expect(await screen.findByTestId("account-name-error")).toBeDefined();
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(sent).toHaveLength(0);
+
+    await user.type(name, "  Thien  ");
+    await user.click(screen.getByTestId("save-account-name"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      url: "/api/settings/account",
+      method: "PUT",
+      body: { displayName: "Thien" },
+    });
+    // `/today` greets from the session read, so it is the cache that must go.
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: authKeys.all }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("account-name-input")).toBeNull());
+  });
+
+  it("keeps the rename sheet open and says why when the save fails", async () => {
+    const user = userEvent.setup();
+    accountStatus = 500;
+    renderScreen();
+
+    await user.click(await screen.findByTestId("account-name"));
+    await user.click(await screen.findByTestId("save-account-name"));
+
+    expect(await screen.findByText("Name already taken.")).toBeDefined();
+    expect(screen.getByTestId("account-name-input")).toBeDefined();
   });
 
   it("keeps the account and about rows whatever the read does", async () => {

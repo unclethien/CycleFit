@@ -51,6 +51,7 @@ import {
   type Onboarding,
   type OnboardingInput,
 } from "@/lib/onboarding/profile";
+import { deviceTimeZone } from "@/lib/profile/timezone";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
@@ -169,7 +170,13 @@ export function OnboardingForm({
     mutationFn: (input: Onboarding) =>
       fetchJson<{ onboardedAt: string }>("/api/onboarding", {
         method: "PUT",
-        body: JSON.stringify(input),
+        /**
+         * The zone travels with the answers rather than being asked for: the
+         * device already knows, and every "what is today" decision in the app
+         * reads it. A device that will not say leaves the field off, and the
+         * deployment default registration wrote stands. Settings can correct it.
+         */
+        body: JSON.stringify({ ...input, timezone: deviceTimeZone() ?? undefined }),
       }),
     onSuccess: (_saved, submitted) => {
       /**
