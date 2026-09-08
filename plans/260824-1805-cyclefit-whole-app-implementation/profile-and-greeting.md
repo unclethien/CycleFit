@@ -200,10 +200,10 @@ true under the new copy), the three docs above.
       stored zone the canonical list omits is still offered; onboarding form
       sends the device zone and omits it when `Intl` gives none (both assert the
       body)
-- [ ] One browser journey: rename in Settings → `/today` greets by the new
-      name — written as the tail of the planning journey (`e2e/planning.spec.ts`,
-      "Planner" → "Planner Prime"), UNRUN: a `next dev` holds `.next`, so
-      `pnpm test:e2e` was not attempted
+- [x] One browser journey: rename in Settings → `/today` greets by the new
+      name — the tail of the planning journey (`e2e/planning.spec.ts`,
+      "Planner" → "Planner Prime"); run 2026-09-08 against the production
+      standalone build of `8377357` in a throwaway worktree, full suite 52 passed
 - [x] `pnpm test` 1883 passed / 145 files, `pnpm typecheck`, `pnpm lint`,
       `pnpm format:check` clean; `pnpm test:integration` 734 passed with 2
       pre-existing failures in `tests/integration/plan-edit-proposal.test.ts`
