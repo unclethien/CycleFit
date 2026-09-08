@@ -116,6 +116,15 @@ equipment, preferred/disliked exercises, movement restrictions, recovery
 preferences, novelty preference, RIR-vs-RPE preference, notes.
 Cycle length: 14 calendar days.
 
+Where each is edited: the display name in Settings → Account (its own
+`PUT /api/settings/account`, because the name is on `users` while the
+preferences are on `user_profiles`); the primary goal, training experience and
+timezone in Settings → Profile, travelling in the preferences PUT. The timezone
+is captured from the device at onboarding — the deployment default applies only
+when the device reports no usable zone — and it decides which calendar day the
+snapshot, the planner, the rest-day rotation and the coach call "today", so a
+change moves which day is today from the next read on.
+
 ## 8. Novelty preference
 
 `consistent | balanced | fresh | experimental` — from mostly-established

@@ -167,35 +167,54 @@ true under the new copy), the three docs above.
 
 ## Execution checklist
 
-- [ ] Read the installed Next.js guides for route handlers and client
+- [x] Read the installed Next.js guides for route handlers and client
       components (`node_modules/next/dist/docs/`) before writing code
 - [x] Greeting module + unit tests for the three buckets and both name states;
       `TodayScreen` uses it; DOM test updated to the new copy, not loosened
-- [ ] Shared `displayNameSchema`; both WebAuthn routes import it; their tests
-      still pass unchanged
-- [ ] `renameUser` + `PUT /api/settings/account`; integration tests: 401
-      anonymous, 429 under the mutation limit, 400 on blank and 81-char names,
-      persisted and returned name, `SessionUser` read reflects it
-- [ ] Account-name sheet in Settings; DOM test: opens from the row, refuses an
-      empty name before sending, PUTs, invalidates `authKeys.all`
-- [ ] `timezone.ts`; unit tests: canonical id accepted, alias accepted,
-      garbage refused, list contains the current value
-- [ ] Shared goal/experience schemas; `preferencesSchema` and
-      `onboardingSchema` extended; schema unit tests for presence, absence
-      and an invalid zone
-- [ ] `findPreferences`/`savePreferences`/`saveOnboarding` read and write the
+- [x] Shared `displayNameSchema` (`src/lib/auth/display-name.ts`); both
+      WebAuthn routes import it; `auth-challenges` and `first-user-bootstrap`
+      pass unchanged
+- [x] `renameUser` + `PUT /api/settings/account`; `account-route.test.ts`
+      covers 401 anonymous, 429 with a retry window, 400 on blank/whitespace/
+      81-char/null/absent names, the persisted and returned name, and
+      `getSessionUser()` reporting it (the guard runs unmocked there)
+- [x] Account-name sheet in Settings; DOM test: opens from the `account-name`
+      row, refuses an empty name before sending, PUTs to
+      `/api/settings/account`, invalidates `authKeys.all`, and keeps the sheet
+      open with the reason when the save fails
+- [x] `timezone.ts`; unit tests: canonical id accepted, an unlisted alias
+      accepted (discovered at runtime — Node 24 lists `Asia/Calcutta`, so the
+      case uses whichever of `US/Central`/`Japan`/`GMT`/`Zulu` this ICU omits),
+      garbage refused, list carries the current value exactly once
+- [x] Shared `primaryGoalSchema`/`trainingExperienceSchema`;
+      `preferencesSchema` and `onboardingSchema` extended; schema unit tests for
+      presence, absence and an invalid zone
+- [x] `findPreferences`/`savePreferences`/`saveOnboarding` read and write the
       three fields; route integration tests: omitted fields preserve stored
-      values, sent fields persist, onboarding with no zone keeps the default,
-      onboarding with a zone stores it, an invalid zone is 400
-- [ ] Profile section in Settings; DOM test: seeds from the read, travels in
-      the PUT; onboarding form sends the device zone (DOM test asserts the body)
+      values, sent fields persist and read back, a blank goal is 400 and leaves
+      the stored one, onboarding with no zone keeps `DEFAULT_TIMEZONE`,
+      onboarding with a zone stores it, an invalid zone is 400 and leaves the
+      user un-onboarded
+- [x] Profile section in Settings; DOM tests: seeds from the read, travels in
+      the PUT, a cleared goal is an omission rather than a blocked save, and a
+      stored zone the canonical list omits is still offered; onboarding form
+      sends the device zone and omits it when `Intl` gives none (both assert the
+      body)
 - [ ] One browser journey: rename in Settings → `/today` greets by the new
-      name (extend the auth or planning journey; register and onboard as the
-      existing helpers do)
-- [ ] `pnpm test`, `pnpm test:integration`, `pnpm typecheck`, `pnpm lint`,
-      `pnpm format:check` green; `pnpm test:e2e` when no dev server holds `.next`
-- [ ] Docs updated; this checklist and the Phase 3 row in `plan.md` record
-      what actually ran
+      name — written as the tail of the planning journey (`e2e/planning.spec.ts`,
+      "Planner" → "Planner Prime"), UNRUN: a `next dev` holds `.next`, so
+      `pnpm test:e2e` was not attempted
+- [x] `pnpm test` 1883 passed / 145 files, `pnpm typecheck`, `pnpm lint`,
+      `pnpm format:check` clean; `pnpm test:integration` 734 passed with 2
+      pre-existing failures in `tests/integration/plan-edit-proposal.test.ts`
+      (the coach slice's `explanations` map now holds `CoachEditLimit` objects
+      where that test still expects strings — not this slice's files).
+      `pnpm test:e2e` still owed
+- [x] Docs updated: PRODUCT_SPEC §7 (where each profile field is edited, the
+      device zone at onboarding, what changing it moves) and
+      FRONTEND_DATA_ARCHITECTURE §6 (the account route beside the preferences
+      PUT — the settings routes are listed nowhere else). §13, the DESIGN_SYSTEM
+      Today row and the greeting box belong to the greeting change
 
 ## Risks
 
