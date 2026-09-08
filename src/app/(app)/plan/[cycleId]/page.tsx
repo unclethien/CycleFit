@@ -4,7 +4,6 @@ import { notFound } from "next/navigation";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { ResetPlanControl } from "@/features/cycles/reset-plan-control";
-import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
@@ -46,16 +45,14 @@ export default async function CyclePage({
         ) : null
       }
       resetControl={
-        // Reset needs the device's queue drained first, and the queue lives
-        // behind the sync provider the editor otherwise has no use for.
+        // Reset needs the device's queue drained first; it reads that queue
+        // through the provider the `(app)` layout mounts.
         cycle.status === "active" ? (
-          <SyncEngineProvider userId={user.id}>
-            <ResetPlanControl
-              cycleId={cycle.id}
-              revision={cycle.revision}
-              aiEnabled={env.ENABLE_AI}
-            />
-          </SyncEngineProvider>
+          <ResetPlanControl
+            cycleId={cycle.id}
+            revision={cycle.revision}
+            aiEnabled={env.ENABLE_AI}
+          />
         ) : null
       }
     />

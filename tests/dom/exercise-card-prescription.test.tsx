@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
@@ -194,8 +195,10 @@ async function renderWith(prescription: Prescription | null): Promise<QueryClien
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <WorkoutScreen />
-      <Sheets />
+      <AppSyncProvider>
+        <WorkoutScreen />
+        <Sheets />
+      </AppSyncProvider>
     </QueryClientProvider>,
   );
   return queryClient;

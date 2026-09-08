@@ -73,10 +73,11 @@ const noUser = () => null;
  * Whether a workout is under way, read the way the logger reads it: the cached
  * snapshot plus the queue, resolved together (OFFLINE_SYNC.md §2).
  *
- * The bar sits outside every screen's `SyncEngineProvider` and must not mount
- * a second one, so it reads the cookie and the Dexie tables directly. The
- * keys are the logger's own, so a set logged on `/workout` updates this
- * through the shared cache rather than through a second read.
+ * Read from the cookie and the Dexie tables directly rather than through the
+ * layout's sync provider: the bar wants the tables, not the engine, and this
+ * read is the same one an offline cold start makes. The keys are the logger's
+ * own, so a set logged on `/workout` updates this through the shared cache
+ * rather than through a second read.
  */
 function useHasActiveSession(): boolean {
   // Server renders have no cookie; the client's first answer replaces null

@@ -65,16 +65,9 @@ function renderStats(initialTab: StatsTab = "overview", sessions = [summary()]) 
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const userId = newOperationId();
-
   const tree = (tab: StatsTab) => (
     <QueryClientProvider client={client}>
-      <StatsScreen
-        initialTab={tab}
-        sessions={sessions}
-        userId={userId}
-        unitSystem="imperial"
-      />
+      <StatsScreen initialTab={tab} sessions={sessions} unitSystem="imperial" />
     </QueryClientProvider>
   );
 

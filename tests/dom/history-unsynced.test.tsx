@@ -8,6 +8,7 @@ import { HistorySegment } from "@/features/stats/history-segment";
 import {
   getSyncEngine,
   resetSyncEngine,
+  SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
 import { getOfflineDb } from "@/lib/offline/db";
 import { enqueueOperation } from "@/lib/offline/queue";
@@ -100,7 +101,11 @@ function queryClient(): QueryClient {
 function renderHistory(sessions: SessionSummary[] = [], client = queryClient()): void {
   render(
     <QueryClientProvider client={client}>
-      <HistorySegment sessions={sessions} userId={userId} />
+      {/* The `(app)` layout owns this provider in the app; the segment reads
+          the queue through it. */}
+      <SyncEngineProvider userId={userId}>
+        <HistorySegment sessions={sessions} />
+      </SyncEngineProvider>
     </QueryClientProvider>,
   );
 }

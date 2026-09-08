@@ -43,14 +43,11 @@ const OVERVIEW_WEEKS = 26;
 export function StatsScreen({
   initialTab,
   sessions,
-  userId,
   unitSystem,
 }: {
   initialTab: StatsTab;
   /** History is server-rendered with the page, as it was on `/history`. */
   sessions: readonly SessionSummary[];
-  /** The offline queue is one database per user, so the island needs the id. */
-  userId: string;
   unitSystem: UnitSystem;
 }) {
   const router = useRouter();
@@ -110,9 +107,7 @@ export function StatsScreen({
       ) : null}
       {tab === "body" ? <BodySegment /> : null}
       {tab === "exercises" ? <ExercisesSegment unit={unit} /> : null}
-      {tab === "history" ? (
-        <HistorySegment sessions={sessions} userId={userId} />
-      ) : null}
+      {tab === "history" ? <HistorySegment sessions={sessions} /> : null}
     </main>
   );
 }

@@ -5,7 +5,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  resetSyncEngine,
+  SyncEngineProvider,
+} from "@/features/offline/sync-engine-provider";
 import { TodayScreen } from "@/features/today/today-screen";
 import { resetUi } from "@/features/ui/sheet-store";
 import { greetingFor } from "@/lib/today/greeting";
@@ -101,7 +104,13 @@ function renderScreen(
 
   render(
     <QueryClientProvider client={queryClient}>
-      <TodayScreen />
+      {/* The queue is opened by the `(app)` layout, above this screen; the
+          cards below read it through context. Named explicitly rather than via
+          the cookie so the screen's own signed-in branch is what these tests
+          exercise. */}
+      <SyncEngineProvider userId={USER.id}>
+        <TodayScreen />
+      </SyncEngineProvider>
     </QueryClientProvider>,
   );
 }

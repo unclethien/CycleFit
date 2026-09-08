@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
@@ -170,9 +171,11 @@ function renderLogger(): void {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <WorkoutScreen />
-      <Sheets />
-      <Toast />
+      <AppSyncProvider>
+        <WorkoutScreen />
+        <Sheets />
+        <Toast />
+      </AppSyncProvider>
     </QueryClientProvider>,
   );
 }

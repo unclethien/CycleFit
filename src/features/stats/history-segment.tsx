@@ -13,7 +13,6 @@ import Link from "next/link";
 
 import { Icon } from "@/components/icon";
 import { UnsyncedSessions } from "@/features/history/unsynced-sessions";
-import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { formatSessionDate, statusLabel } from "@/lib/workouts/session-display";
 import type { SessionSummary } from "@/server/repositories/session-history";
 
@@ -31,19 +30,11 @@ import type { SessionSummary } from "@/server/repositories/session-history";
  * nine sets for a workout that ended after one would make the list useless for
  * the only question it is asked: what did I actually do.
  */
-export function HistorySegment({
-  sessions,
-  userId,
-}: {
-  sessions: readonly SessionSummary[];
-  /** The offline queue is one database per user, so the island needs the id. */
-  userId: string;
-}) {
+export function HistorySegment({ sessions }: { sessions: readonly SessionSummary[] }) {
   return (
     <>
-      <SyncEngineProvider userId={userId}>
-        <UnsyncedSessions />
-      </SyncEngineProvider>
+      {/* Reads this device's queue through the `(app)` layout's provider. */}
+      <UnsyncedSessions />
 
       {sessions.length === 0 ? (
         <div className="empty" data-testid="history-empty">

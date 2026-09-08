@@ -44,10 +44,9 @@ import {
  * row carries that status, because the row is what stays on screen once the
  * sheet has closed.
  *
- * The sheet renders in the signed-in layout, outside this screen's
- * `SyncEngineProvider`, so the form cannot reach the engine through context. It
- * gets the engine and the queue as props from the row that opened it, which is
- * inside the provider.
+ * The sheet host renders in the signed-in layout, not in this screen's tree, so
+ * the form takes the engine and the queue as props from the row that opened it
+ * instead of reading them from context.
  */
 
 const SCALES = [
