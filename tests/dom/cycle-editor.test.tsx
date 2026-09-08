@@ -38,6 +38,7 @@ function activeCycle(): EditableCycle {
   return {
     id: "01936b3c-0000-7000-8000-0000000000ff",
     status: "active",
+    revision: 0,
     startsOn: "2026-09-07",
     endsOn: "2026-09-20",
     goal: "Peak",
@@ -137,6 +138,26 @@ function offeredGroupId(dayIndex: number, exerciseIndex: number): string {
 }
 
 describe("cycle editor", () => {
+  it("offers the coach on a saved cycle, and not while writing a new one", () => {
+    const entry = <span data-testid="stub-coach">Ask Kai</span>;
+
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={activeCycle()} coachEntry={entry} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("stub-coach")).toBeDefined();
+    unmount();
+
+    // A cycle that does not exist yet is nothing to ask questions about.
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor coachEntry={entry} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("stub-coach")).toBeNull();
+  });
+
   it("starts from fourteen empty days", () => {
     renderEditor();
 

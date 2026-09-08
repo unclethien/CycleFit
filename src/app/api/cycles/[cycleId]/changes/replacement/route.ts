@@ -1,0 +1,59 @@
+import { NextResponse } from "next/server";
+import { requireApiUser } from "@/server/auth/middleware";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import {
+  generateReplacementCycle,
+  replacementGenerationSchema,
+} from "@/server/services/plan-replacement";
+
+export const dynamic = "force-dynamic";
+
+const MESSAGES = {
+  not_found: "That reset request does not exist.",
+  not_pending: "That reset request is no longer open.",
+  not_active: "Only an active plan can be reset.",
+  stale_revision: "The plan changed since you reviewed it. Preview again.",
+  context_changed:
+    "Your plan or preferences changed since you reviewed it. Preview again.",
+  started_workout: "This plan has a logged workout, so it cannot be reset.",
+  not_onboarded: "Finish onboarding before planning a replacement.",
+  unsupported_schedule: "Adjust your training schedule before planning a replacement.",
+  no_replacement: "Plan a replacement before approving the reset.",
+  replacement_invalid:
+    "The replacement no longer passes its checks. Plan it again before approving.",
+} as const;
+
+/**
+ * Plans the replacement for a recorded reset. The current plan stays live; the
+ * generated cycle waits as a draft until the owner approves the reset.
+ */
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ cycleId: string }> },
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(
+    request,
+    "cycle-change-replacement",
+    MUTATION_RATE_LIMIT,
+  );
+  if (limited) return limited;
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+  const body = await parseJsonBody(request, replacementGenerationSchema, 1024);
+  if (!body.ok) return body.response;
+  const { cycleId } = await context.params;
+
+  const outcome = await generateReplacementCycle(auth.user.id, cycleId, body.data);
+  if (!outcome.ok) {
+    return apiError(
+      outcome.reason === "not_found" ? "not_found" : "conflict",
+      outcome.message ?? MESSAGES[outcome.reason],
+      { details: { reason: outcome.reason } },
+    );
+  }
+  return NextResponse.json(
+    { replacement: outcome },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}

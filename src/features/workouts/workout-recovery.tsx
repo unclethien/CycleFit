@@ -1,0 +1,213 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/controls";
+import type { OfflineDb, PendingOp } from "@/lib/offline/db";
+import { retryFailedOperations, toOperation } from "@/lib/offline/queue";
+import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
+import type { SyncEngine } from "@/lib/offline/sync-engine";
+import { HttpError } from "@/lib/query/client";
+import { fetchJson } from "@/lib/query/fetch-json";
+import {
+  workoutRecoveryPreviewSchema,
+  workoutRecoveryResultSchema,
+  type RecoveryCandidate,
+} from "@/lib/workouts/recovery";
+import type { StartSessionOperation } from "@/lib/workouts/operations";
+
+export function isRecoverablePlannedStart(op: PendingOp): boolean {
+  try {
+    const operation = toOperation(op);
+    return (
+      op.status === "failed" &&
+      operation.kind === "start_session" &&
+      operation.payload.cycleId != null &&
+      operation.payload.workoutDayId != null
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Explicit server approval never edits the queued session tree or its identity. */
+export function WorkoutRecovery({
+  op,
+  db,
+  engine,
+  queueOwnerId,
+  disabled,
+  onBusyChange,
+  onRecovered,
+}: {
+  op: PendingOp;
+  db: OfflineDb | null;
+  engine: SyncEngine | null;
+  queueOwnerId: string | null;
+  disabled: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onRecovered: () => void;
+}) {
+  const [review, setReview] = useState<{
+    operation: StartSessionOperation;
+    candidates: RecoveryCandidate[];
+    alreadyApplied: boolean;
+  } | null>(null);
+  const [selected, setSelected] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [reauth, setReauth] = useState(false);
+
+  async function currentOperation(): Promise<StartSessionOperation> {
+    if (!db || !queueOwnerId)
+      throw new Error("Sign in to this workout's account to recover it.");
+    const current = await db.pendingOps.where("opId").equals(op.opId).first();
+    if (!current || !isRecoverablePlannedStart(current))
+      throw new Error(
+        "This queued workout changed. Close this sheet and review it again.",
+      );
+    return toOperation(current) as StartSessionOperation;
+  }
+
+  async function perform(action: "preview" | "recover") {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
+    onBusyChange(true);
+    setError(null);
+    setReauth(false);
+    if (action === "preview") {
+      setReview(null);
+      setSelected("");
+    }
+    try {
+      const operation = await currentOperation();
+      if (action === "preview") {
+        const response = workoutRecoveryPreviewSchema.parse(
+          await fetchJson<unknown>("/api/workouts/recovery", {
+            method: "POST",
+            signal: controller.signal,
+            headers: { [QUEUE_OWNER_HEADER]: queueOwnerId! },
+            body: JSON.stringify({ action, operation }),
+          }),
+        );
+        if (
+          response.alreadyApplied &&
+          response.alreadyApplied.entityId !== operation.entityId
+        )
+          throw new Error(
+            "The server returned a different workout. Keep this workout queued.",
+          );
+        setReview({
+          operation,
+          candidates: response.candidates,
+          alreadyApplied: Boolean(response.alreadyApplied),
+        });
+      } else {
+        if (!review || JSON.stringify(operation) !== JSON.stringify(review.operation)) {
+          setReview(null);
+          setSelected("");
+          throw new Error(
+            "This queued workout changed. Review its original schedule again.",
+          );
+        }
+        if (!review.alreadyApplied) {
+          const candidate = review.candidates.find((item) => item.token === selected);
+          if (!candidate)
+            throw new Error("Choose the original workout schedule first.");
+          const result = workoutRecoveryResultSchema.parse(
+            await fetchJson("/api/workouts/recovery", {
+              method: "POST",
+              signal: controller.signal,
+              headers: { [QUEUE_OWNER_HEADER]: queueOwnerId! },
+              body: JSON.stringify({ action, operation, token: candidate.token }),
+            }),
+          );
+          if (result.entityId !== operation.entityId)
+            throw new Error(
+              "The server returned a different workout. Keep this workout queued.",
+            );
+        }
+        // Server success is durable. Retrying uses the original ledger key, even
+        // if the response was lost; subsequent sets drain without being rebuilt.
+        await retryFailedOperations(db!, op.queueGroup);
+        await engine?.refreshState();
+        onRecovered();
+        void engine?.triggerDrain().catch(() => undefined);
+      }
+    } catch (caught) {
+      setReauth(
+        caught instanceof HttpError && (caught.status === 401 || caught.status === 403),
+      );
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Recovery could not be confirmed. Your queued workout is still retained.",
+      );
+    } finally {
+      clearTimeout(timeout);
+      onBusyChange(false);
+    }
+  }
+
+  return (
+    <div data-testid={`recovery-${op.opId}`}>
+      <Button
+        size="sm"
+        disabled={disabled || !queueOwnerId || !db}
+        onClick={() => void perform("preview")}
+      >
+        Review original schedule
+      </Button>
+      {review ? (
+        <fieldset disabled={disabled} style={{ marginTop: 12 }}>
+          <legend>Original workout</legend>
+          <p className="muted small">
+            Your pending sets will keep their original IDs. Recovery does not change
+            your current plan or finish another active workout.
+          </p>
+          {review.candidates.map((candidate) => (
+            <label
+              key={candidate.token}
+              className="row"
+              style={{ gap: 8, marginTop: 8 }}
+            >
+              <input
+                type="radio"
+                name={`recovery-schedule-${op.opId}`}
+                checked={selected === candidate.token}
+                onChange={() => setSelected(candidate.token)}
+              />
+              <span>
+                {candidate.plannedFor} · {candidate.dayName ?? "Workout"}{" "}
+                <span className="muted small">(version {candidate.revision})</span>
+              </span>
+            </label>
+          ))}
+          {!review.alreadyApplied && review.candidates.length === 0 ? (
+            <p role="status">
+              No preserved schedule matches. Keep this workout queued; nothing has been
+              discarded.
+            </p>
+          ) : null}
+          {review.alreadyApplied ? (
+            <p role="status">
+              This start is already saved. Retry its remaining queued changes.
+            </p>
+          ) : null}
+          <Button
+            variant="primary"
+            disabled={disabled || (!review.alreadyApplied && !selected)}
+            onClick={() => void perform("recover")}
+          >
+            {review.alreadyApplied ? "Retry remaining changes" : "Confirm recovery"}
+          </Button>
+        </fieldset>
+      ) : null}
+      {error ? (
+        <p className="small err" role="alert">
+          {error} Your queued changes are retained.
+        </p>
+      ) : null}
+      {reauth ? <Link href="/login">Sign in to this workout’s account</Link> : null}
+    </div>
+  );
+}

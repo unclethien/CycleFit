@@ -44,8 +44,9 @@ export type ProfileSnapshotSettings = {
  */
 export async function findProfileSnapshotSettings(
   userId: string,
+  tx: TransactionRunner = db,
 ): Promise<ProfileSnapshotSettings | undefined> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       timezone: userProfiles.timezone,
       unitSystem: userProfiles.unitSystem,
@@ -73,6 +74,8 @@ export async function findProfileSnapshotSettings(
 export type OnboardingStatus = {
   onboardedAt: Date | null;
   unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
+  /** What the user calls the coach; every screen that offers it needs the name. */
+  coachName: string;
 };
 
 export async function findOnboardingStatus(
@@ -82,6 +85,7 @@ export async function findOnboardingStatus(
     .select({
       onboardedAt: userProfiles.onboardedAt,
       unitSystem: userProfiles.unitSystem,
+      coachName: userProfiles.coachName,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))

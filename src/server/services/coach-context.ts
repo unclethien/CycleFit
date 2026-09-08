@@ -1,0 +1,299 @@
+import "server-only";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+
+import { groupHistory, loggedWeightKg } from "@/domain/progression/from-cyclefit";
+import {
+  entryUnitFor,
+  fromKilograms,
+  type UnitSystem,
+} from "@/lib/workouts/load-units";
+import type {
+  CoachContext,
+  CoachContextCycle,
+  CoachContextProfile,
+  CoachHistoryEntry,
+} from "@/server/ai/gateway/types";
+import { db, type TransactionRunner } from "@/server/db/client";
+import {
+  equipment,
+  exercises,
+  movementPatterns,
+  movementRestrictions,
+  plannedExercises,
+  trainingCycles,
+  userEquipment,
+  workoutDays,
+  workoutSessions,
+} from "@/server/db/schema";
+import { findPlannerProfile } from "@/server/repositories/profile";
+import { findExerciseHistory } from "@/server/repositories/sessions";
+import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
+import { localDate, resolveTimeZone } from "@/server/time/zone";
+
+/**
+ * What the coach is told, assembled field by field (docs/AI_SAFETY.md
+ * "Privacy"). Every value here is a named column or a number derived from the
+ * log; nothing is a row spread into JSON, so adding a column to a table cannot
+ * widen the prompt. Check-in narratives, bodyweight, credentials and other
+ * users' records have no path in.
+ *
+ * The log is handed over as computed facts — sessions completed, the last
+ * working sets — so the model explains rather than derives, and an exercise
+ * with no history is listed as having none rather than left out, which a model
+ * could read as "unknown" and fill in.
+ */
+
+export type CoachContextRead = {
+  context: CoachContext;
+  /** The cycle the context was read from, for offers and proposals. */
+  cycle: { id: string; revision: number; status: string } | null;
+  timeZone: string;
+};
+
+export async function assembleCoachContext(
+  userId: string,
+  requestedCycleId: string | null,
+  now: Date,
+  tx: TransactionRunner = db,
+): Promise<CoachContextRead> {
+  const stored = await findPlannerProfile(userId, tx);
+  const timeZone = resolveTimeZone(stored?.timezone);
+  const today = localDate(now, timeZone);
+  const unitSystem: UnitSystem =
+    stored?.unitSystem === "imperial" ? "imperial" : "metric";
+  const unit = entryUnitFor(unitSystem);
+
+  const [equipmentRows, restrictionRows] = await Promise.all([
+    tx
+      .select({ slug: equipment.slug })
+      .from(userEquipment)
+      .innerJoin(equipment, eq(equipment.id, userEquipment.equipmentId))
+      .where(eq(userEquipment.userId, userId))
+      .orderBy(asc(equipment.slug)),
+    tx
+      .select({
+        description: movementRestrictions.description,
+        patternSlug: movementPatterns.slug,
+      })
+      .from(movementRestrictions)
+      .leftJoin(
+        movementPatterns,
+        eq(movementPatterns.id, movementRestrictions.movementPatternId),
+      )
+      .where(
+        and(
+          eq(movementRestrictions.userId, userId),
+          eq(movementRestrictions.active, true),
+        ),
+      )
+      .orderBy(asc(movementRestrictions.id)),
+  ]);
+
+  const profile: CoachContextProfile | null =
+    stored &&
+    stored.goal !== null &&
+    stored.experience !== null &&
+    stored.availableDays !== null &&
+    stored.maxWorkoutMinutes !== null
+      ? {
+          goal: stored.goal,
+          experience: stored.experience,
+          availableDays: stored.availableDays,
+          workoutsPerWeek: stored.workoutsPerWeek ?? null,
+          maxWorkoutMinutes: stored.maxWorkoutMinutes,
+          effortScale: stored.effortScale,
+          unitSystem,
+          restrictions: restrictionRows.map((row) => ({
+            description: row.description,
+            movementPatternSlug: row.patternSlug,
+          })),
+        }
+      : null;
+
+  const cycleRow = await selectCycle(tx, userId, requestedCycleId);
+  const cycle = cycleRow ? await readCycle(tx, userId, cycleRow, unit) : null;
+
+  const exerciseIds = [
+    ...new Set(
+      cycle?.days.flatMap((day) =>
+        day.exercises.map((exercise) => exercise.exerciseId),
+      ) ?? [],
+    ),
+  ];
+  const namesById = new Map(
+    cycle?.days.flatMap((day) =>
+      day.exercises.map((exercise) => [exercise.exerciseId, exercise.name] as const),
+    ) ?? [],
+  );
+  const history = await readHistory(tx, userId, exerciseIds, namesById, unit);
+
+  return {
+    context: {
+      today,
+      unit,
+      cycle,
+      profile,
+      equipmentSlugs: equipmentRows.map((row) => row.slug),
+      history,
+    },
+    cycle: cycleRow
+      ? { id: cycleRow.id, revision: cycleRow.revision, status: cycleRow.status }
+      : null,
+    timeZone,
+  };
+}
+
+type CycleRow = typeof trainingCycles.$inferSelect;
+
+/** The thread's cycle when it has one, else the user's active plan. */
+async function selectCycle(
+  tx: TransactionRunner,
+  userId: string,
+  requestedCycleId: string | null,
+): Promise<CycleRow | undefined> {
+  if (requestedCycleId !== null) {
+    const [row] = await tx
+      .select()
+      .from(trainingCycles)
+      .where(
+        and(eq(trainingCycles.id, requestedCycleId), eq(trainingCycles.userId, userId)),
+      )
+      .limit(1);
+    return row;
+  }
+  const [row] = await tx
+    .select()
+    .from(trainingCycles)
+    .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "active")))
+    .orderBy(desc(trainingCycles.startsOn), desc(trainingCycles.id))
+    .limit(1);
+  return row;
+}
+
+async function readCycle(
+  tx: TransactionRunner,
+  userId: string,
+  cycle: CycleRow,
+  unit: "kg" | "lb",
+): Promise<CoachContextCycle> {
+  const days = await tx
+    .select({
+      id: workoutDays.id,
+      dayOffset: workoutDays.dayOffset,
+      name: workoutDays.name,
+      isRest: workoutDays.isRest,
+    })
+    .from(workoutDays)
+    .where(eq(workoutDays.cycleId, cycle.id))
+    .orderBy(asc(workoutDays.dayOffset));
+  const dayIds = days.map((day) => day.id);
+
+  const [planned, sessions] = await Promise.all([
+    dayIds.length
+      ? tx
+          .select({
+            id: plannedExercises.id,
+            workoutDayId: plannedExercises.workoutDayId,
+            exerciseId: plannedExercises.exerciseId,
+            name: exercises.name,
+            position: plannedExercises.position,
+            sets: plannedExercises.sets,
+            repMin: plannedExercises.repMin,
+            repMax: plannedExercises.repMax,
+            targetLoadKg: plannedExercises.targetLoadKg,
+            targetDurationSeconds: plannedExercises.targetDurationSeconds,
+            restSeconds: plannedExercises.restSeconds,
+            progressionStrategy: plannedExercises.progressionStrategy,
+            note: plannedExercises.note,
+          })
+          .from(plannedExercises)
+          .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+          .where(inArray(plannedExercises.workoutDayId, dayIds))
+          .orderBy(asc(plannedExercises.position), asc(plannedExercises.id))
+      : Promise.resolve([]),
+    tx
+      .select({ workoutDayId: workoutSessions.workoutDayId })
+      .from(workoutSessions)
+      .where(
+        and(eq(workoutSessions.cycleId, cycle.id), eq(workoutSessions.userId, userId)),
+      ),
+  ]);
+  const startedDayIds = new Set(
+    sessions.flatMap((session) => (session.workoutDayId ? [session.workoutDayId] : [])),
+  );
+
+  return {
+    id: cycle.id,
+    revision: cycle.revision,
+    startsOn: cycle.startsOn,
+    endsOn: cycle.endsOn,
+    goal: cycle.goal,
+    source: cycle.source,
+    days: days.map((day) => ({
+      dayOffset: day.dayOffset,
+      date: addDays(cycle.startsOn, day.dayOffset),
+      name: day.name,
+      isRest: day.isRest,
+      started: startedDayIds.has(day.id),
+      exercises: planned
+        .filter((exercise) => exercise.workoutDayId === day.id)
+        .map((exercise) => ({
+          plannedExerciseId: exercise.id,
+          exerciseId: exercise.exerciseId,
+          name: exercise.name,
+          sets: exercise.sets,
+          repMin: exercise.repMin,
+          repMax: exercise.repMax,
+          targetLoad:
+            exercise.targetLoadKg === null
+              ? null
+              : fromKilograms(Number(exercise.targetLoadKg), unit),
+          targetDurationSeconds: exercise.targetDurationSeconds,
+          restSeconds: exercise.restSeconds,
+          progressionStrategy: exercise.progressionStrategy,
+          note: exercise.note,
+        })),
+    })),
+  };
+}
+
+/**
+ * One entry per planned exercise, including the ones with nothing logged: an
+ * absent entry could be read as unknown, and "no sessions" is the fact.
+ */
+async function readHistory(
+  tx: TransactionRunner,
+  userId: string,
+  exerciseIds: string[],
+  namesById: Map<string, string>,
+  unit: "kg" | "lb",
+): Promise<CoachHistoryEntry[]> {
+  const rows = await findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS, tx);
+  const sessions = groupHistory(rows);
+
+  return exerciseIds.map((exerciseId) => {
+    const finished = sessions.get(exerciseId) ?? [];
+    const last = finished.at(-1);
+    return {
+      exerciseId,
+      name: namesById.get(exerciseId) ?? "Unknown exercise",
+      completedSessions: finished.length,
+      lastPerformedOn: last ? last.performedAt.slice(0, 10) : null,
+      lastWorkingSets: last
+        ? last.sets
+            .filter((row) => !row.isWarmup && row.completed)
+            .map((row) => ({
+              weight: fromKilograms(loggedWeightKg(row), unit),
+              reps: row.reps,
+              seconds: row.durationSeconds,
+            }))
+        : [],
+      painFlagged: last?.painFlag ?? false,
+    };
+  });
+}
+
+function addDays(date: string, days: number): string {
+  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}

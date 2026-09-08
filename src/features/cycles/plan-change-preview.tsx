@@ -1,0 +1,188 @@
+import type {
+  EditPreview,
+  PlanEditChange,
+  ResetPreview,
+  RestDayPreview,
+} from "@/lib/cycles/plan-change-client";
+
+/**
+ * What a plan change would do, in the server's own words.
+ *
+ * One presentational module for all three previews, so a change reviewed from
+ * the Today card, the plan screen and a coach proposal reads the same way. It
+ * renders only what the preview carries: nothing here recomputes a date, a
+ * rotation or a target, because a screen that derives its own numbers can
+ * disagree with the ones about to be written.
+ */
+
+/** Where an edit's values came from — different authority, said out loud. */
+const MODE_LABELS: Record<PlanEditChange["mode"], string> = {
+  permission: "App’s computed option",
+  user_explicit: "Your confirmed values",
+  substitute: "Exercise swap",
+};
+
+const MODE_TITLES: Record<PlanEditChange["mode"], string> = {
+  permission:
+    "Computed by the app from your logged sets. The coach could only pick it.",
+  user_explicit: "The exact values you typed and confirmed, not a suggestion.",
+  substitute: "A different exercise in the same slot, from the app’s candidates.",
+};
+
+export function SkipPreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: RestDayPreview;
+  testId?: string;
+}) {
+  const consecutive = preview.consecutiveWorkouts[0];
+  return (
+    <>
+      <ul className="small" data-testid={testId}>
+        {preview.moves.map((move) => (
+          <li key={move.workoutDayId}>
+            {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
+            {move.toDate}
+          </li>
+        ))}
+      </ul>
+      {consecutive ? (
+        <p className="muted small">
+          This makes {consecutive.days} workouts in a row from {consecutive.startsOn}.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function ResetPreviewDetails({ preview }: { preview: ResetPreview }) {
+  return (
+    <p className="small">
+      Your current plan ({preview.currentStartsOn} – {preview.currentEndsOn}) stays in
+      place until you approve a replacement. Nothing is archived yet.
+    </p>
+  );
+}
+
+export function EditPreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: EditPreview;
+  testId?: string;
+}) {
+  return (
+    <div data-testid={testId}>
+      <ul className="pcdiff-list">
+        {preview.changes.map((change) => (
+          <li key={change.plannedExerciseId} className="pcdiff">
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <span className="tt">{change.exerciseName}</span>
+              <span className="tag" title={MODE_TITLES[change.mode]}>
+                {MODE_LABELS[change.mode]}
+              </span>
+            </div>
+            <div className="ss">Day {change.dayOffset + 1}</div>
+            <ChangeRows change={change} unit={preview.unit} />
+            {change.why && change.why.length > 0 ? (
+              <p className="muted small" data-testid="plan-edit-why">
+                {change.why.map(String).join(" · ")}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {preview.warnings.length > 0 ? (
+        <ul className="small dim" data-testid="plan-edit-warnings">
+          {preview.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** The before/after rows, listing only what actually changes. */
+function ChangeRows({
+  change,
+  unit,
+}: {
+  change: PlanEditChange;
+  unit: EditPreview["unit"];
+}) {
+  const rows = differences(change, unit);
+  if (rows.length === 0)
+    return (
+      <p className="small dim">
+        The exercise changes; its sets, reps and rest stay as they are.
+      </p>
+    );
+
+  return (
+    <dl className="pcdiff-f">
+      {rows.map((row) => (
+        <div key={row.label} className="pcdiff-row">
+          <dt className="small dim">{row.label}</dt>
+          <dd className="small">
+            <span data-testid={`plan-edit-before-${row.label.toLowerCase()}`}>
+              {row.before}
+            </span>
+            {" → "}
+            <span
+              className="pcdiff-after"
+              data-testid={`plan-edit-after-${row.label.toLowerCase()}`}
+            >
+              {row.after}
+            </span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function differences(
+  change: PlanEditChange,
+  unit: EditPreview["unit"],
+): { label: string; before: string; after: string }[] {
+  const rows: { label: string; before: string; after: string }[] = [];
+  const add = (label: string, before: string, after: string) => {
+    if (before !== after) rows.push({ label, before, after });
+  };
+  add("Sets", plain(change.before.sets), plain(change.after.sets));
+  add("Reps", reps(change.before), reps(change.after));
+  add(
+    "Load",
+    load(change.before.targetLoad, unit),
+    load(change.after.targetLoad, unit),
+  );
+  add(
+    "Time",
+    duration(change.before.targetDurationSeconds),
+    duration(change.after.targetDurationSeconds),
+  );
+  return rows;
+}
+
+const NONE = "—";
+
+function plain(value: number | null): string {
+  return value === null ? NONE : String(value);
+}
+
+function reps(bundle: PlanEditChange["before"]): string {
+  const min = bundle.repMin ?? bundle.repMax;
+  const max = bundle.repMax ?? bundle.repMin;
+  if (min === null || max === null) return NONE;
+  return min === max ? String(min) : `${String(min)}–${String(max)}`;
+}
+
+function load(value: number | null, unit: EditPreview["unit"]): string {
+  return value === null ? NONE : `${String(value)} ${unit}`;
+}
+
+function duration(value: number | null): string {
+  return value === null ? NONE : `${String(value)} s`;
+}

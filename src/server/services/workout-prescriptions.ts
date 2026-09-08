@@ -1,4 +1,5 @@
 import "server-only";
+import { db, type TransactionRunner } from "@/server/db/client";
 import {
   needsManualSetProgression,
   MANUAL_SET_SEQUENCE_REASON,
@@ -70,16 +71,18 @@ export async function getPrescriptions(
   userId: string,
   planned: readonly PlannedExerciseRow[],
   unitSystem: UnitSystem,
+  tx: TransactionRunner = db,
 ): Promise<Map<string, SnapshotPrescription>> {
   if (planned.length === 0) return new Map();
 
   const unit = entryUnitFor(unitSystem);
   const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
-  const [history, facts, configs] = await Promise.all([
-    findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS),
-    findExerciseProgressionFacts(exerciseIds),
-    findPlannedExerciseProgressionConfigs(planned.map((row) => row.id)),
-  ]);
+  const history = await findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS, tx);
+  const facts = await findExerciseProgressionFacts(exerciseIds, tx);
+  const configs = await findPlannedExerciseProgressionConfigs(
+    planned.map((row) => row.id),
+    tx,
+  );
   const sessions = groupHistory(history);
 
   const out = new Map<string, SnapshotPrescription>();

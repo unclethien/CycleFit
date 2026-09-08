@@ -16,6 +16,8 @@ import { useEffect } from "react";
 import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
+import { CoachEntry } from "@/features/coach/coach-entry";
+import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { CycleProgress } from "@/features/today/cycle-progress";
 import { WorkoutCard } from "@/features/today/workout-card";
@@ -81,9 +83,13 @@ export function TodayScreen() {
   const onboarding = useQuery({
     queryKey: onboardingKeys.status(),
     queryFn: () =>
-      fetchJson<{ onboarded: boolean; unitSystem: "imperial" | "metric" }>(
-        "/api/onboarding/status",
-      ),
+      fetchJson<{
+        onboarded: boolean;
+        unitSystem: "imperial" | "metric";
+        /** The saved coach name, so the entry point below is offered by it. */
+        coachName?: string;
+        aiEnabled?: boolean;
+      }>("/api/onboarding/status"),
     enabled: signedIn,
     retry: false,
   });
@@ -173,6 +179,21 @@ export function TodayScreen() {
         <SyncEngineProvider userId={userId}>
           <TodaySyncBadge />
           <WorkoutCard />
+          {/*
+            Offered only when this deployment has a model behind the coach, and
+            only once the status read has answered: an entry point to a screen
+            that can only say "not available" is worse than no entry point, and
+            offline that answer has not arrived.
+          */}
+          {onboarding.data?.aiEnabled ? (
+            <CoachEntry
+              coachName={
+                onboarding.data.coachName ?? DEFAULT_COACH_PREFERENCES.coachName
+              }
+              subtitle="Questions about today’s workout or your plan"
+              testId="today-coach-entry"
+            />
+          ) : null}
           <CycleProgress />
           {/*
             The check-in waits for the profile; the workout does not.

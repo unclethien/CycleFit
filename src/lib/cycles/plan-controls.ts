@@ -1,5 +1,19 @@
 import { z } from "zod";
 
+/** The server derives mapping and context; clients cannot submit either as a preview. */
+export const planControlPreviewSchema = z
+  .strictObject({
+    kind: z.enum(["reset", "skip"]),
+    expectedRevision: z.int().nonnegative(),
+    requestedDate: z.iso.date().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.kind === "reset" && input.requestedDate !== undefined) {
+      ctx.addIssue({ code: "custom", message: "Reset does not accept a target date." });
+    }
+  });
+export type PlanControlPreviewInput = z.infer<typeof planControlPreviewSchema>;
+
 /** A preview references existing validated drafts; it does not duplicate their schema. */
 export const planChangeRequestSchema = z
   .strictObject({
@@ -35,9 +49,12 @@ export const planChangeRequestSchema = z
 
 export type PlanChangeRequest = z.infer<typeof planChangeRequestSchema>;
 
+/** Approval names an already-recorded request; it never describes the change. */
 export const planChangeApprovalSchema = z.strictObject({
   requestId: z.uuid(),
   expectedRevision: z.int().nonnegative(),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
   acknowledgeAvailabilityException: z.boolean().default(false),
 });
+
+export type PlanChangeApproval = z.infer<typeof planChangeApprovalSchema>;

@@ -43,6 +43,31 @@ async function lockThread(tx: TransactionRunner, userId: string, threadId: strin
   return thread;
 }
 
+export type CoachThreadRow = typeof coachThreads.$inferSelect;
+export type CoachMessageRow = typeof coachMessages.$inferSelect;
+
+export async function findCoachThread(
+  userId: string,
+  threadId: string,
+): Promise<CoachThreadRow | undefined> {
+  const [thread] = await db
+    .select()
+    .from(coachThreads)
+    .where(and(eq(coachThreads.id, threadId), eq(coachThreads.userId, userId)))
+    .limit(1);
+  return thread;
+}
+
+/** The owner's threads, most recently active first. Bounded like the messages. */
+export async function listCoachThreads(userId: string): Promise<CoachThreadRow[]> {
+  return db
+    .select()
+    .from(coachThreads)
+    .where(eq(coachThreads.userId, userId))
+    .orderBy(desc(coachThreads.updatedAt), desc(coachThreads.id))
+    .limit(100);
+}
+
 export async function createCoachThread(userId: string, cycleId?: string) {
   return db.transaction(async (tx) => {
     if (cycleId) {
@@ -189,6 +214,61 @@ export async function completeCoachTurn(
   });
 }
 
+/**
+ * Closes a pending turn the model did not answer usably. Only a turn that is
+ * still pending changes: a cancellation or an expiry that got there first wins,
+ * and the caller learns that from the null.
+ */
+export async function failCoachTurn(
+  userId: string,
+  threadId: string,
+  requestId: string,
+  status: "failed" | "timeout",
+) {
+  return db.transaction(async (tx) => {
+    await lockThread(tx, userId, threadId);
+    const [message] = await tx
+      .update(coachMessages)
+      .set({ status, completedAt: new Date() })
+      .where(
+        and(
+          eq(coachMessages.userId, userId),
+          eq(coachMessages.threadId, threadId),
+          eq(coachMessages.requestId, requestId),
+          eq(coachMessages.role, "assistant"),
+          eq(coachMessages.status, "pending"),
+        ),
+      )
+      .returning();
+    return message ?? null;
+  });
+}
+
+/** The pending assistant message a cancel route names by id, not by request. */
+export async function cancelCoachMessage(
+  userId: string,
+  threadId: string,
+  messageId: string,
+) {
+  return db.transaction(async (tx) => {
+    await lockThread(tx, userId, threadId);
+    const [message] = await tx
+      .update(coachMessages)
+      .set({ status: "cancelled", completedAt: new Date() })
+      .where(
+        and(
+          eq(coachMessages.id, messageId),
+          eq(coachMessages.userId, userId),
+          eq(coachMessages.threadId, threadId),
+          eq(coachMessages.role, "assistant"),
+          eq(coachMessages.status, "pending"),
+        ),
+      )
+      .returning();
+    return message ?? null;
+  });
+}
+
 export async function cancelCoachTurn(
   userId: string,
   threadId: string,
@@ -248,6 +328,15 @@ export async function deleteCoachThread(userId: string, threadId: string) {
       .delete(coachThreads)
       .where(and(eq(coachThreads.id, threadId), eq(coachThreads.userId, userId)));
   });
+}
+
+export async function findPlanChangeRequestById(userId: string, id: string) {
+  const [row] = await db
+    .select()
+    .from(planChangeRequests)
+    .where(and(eq(planChangeRequests.id, id), eq(planChangeRequests.userId, userId)))
+    .limit(1);
+  return row;
 }
 
 /** Records intent only. It does not validate training safety or apply a plan. */

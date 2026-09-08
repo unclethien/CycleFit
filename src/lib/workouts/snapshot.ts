@@ -188,6 +188,8 @@ const snapshotTodayPlan = z.object({
   date: localDate,
   dayOffset: z.int(),
   workoutDayId: z.uuid(),
+  /** Absent on old caches; a recovered moved workout must not be offered twice. */
+  completedSessionId: z.uuid().nullable().optional(),
   name: z.string().nullable(),
   isRest: z.boolean(),
   estimatedMinutes: z.int().nullable(),

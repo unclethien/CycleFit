@@ -1,0 +1,198 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { Button, Check } from "@/components/controls";
+import { SkipPreviewDetails } from "@/features/cycles/plan-change-preview";
+import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { toast } from "@/features/ui/sheet-store";
+import {
+  approvePlanChange,
+  PLAN_CONTROL_UNAVAILABLE,
+  planControlAvailability,
+  previewRestDay,
+  recordPlanChange,
+  type RestDayPreview,
+} from "@/lib/cycles/plan-change-client";
+import { newOperationId } from "@/lib/offline/uuid";
+import { cycleKeys, workoutKeys } from "@/lib/query/keys";
+import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
+
+/**
+ * "Take rest today": bring the nearest rest day of this plan week forward and
+ * shift the workouts between here and there one day later (PRODUCT_SPEC, plan
+ * controls). Online only, and only once this device's queue has drained — the
+ * server applies nothing a preview did not show, and this screen shows nothing
+ * the server did not compute.
+ */
+export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { engine, state, queueOwnerId } = useSyncEngine();
+  const [review, setReview] = useState<RestDayPreview | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
+  // Minted once per review so a retried approval replays rather than records twice.
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  // A cached plan from before revisions were recorded cannot be previewed
+  // against a revision the server can check, so it offers nothing.
+  if (plan.planRevision === undefined || plan.isRest) return null;
+  const revision = plan.planRevision;
+
+  const availability = planControlAvailability(state);
+  const ready = availability === "ready" && engine !== null;
+
+  async function preview(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    setAcknowledged(false);
+    try {
+      setReview(
+        await previewRestDay(plan.cycleId, {
+          expectedRevision: revision,
+          requestedDate: plan.date,
+        }),
+      );
+      setRequestId(newOperationId());
+    } catch (caught) {
+      setReview(null);
+      setError(
+        caught instanceof Error ? caught.message : "Could not preview the change.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm(): Promise<void> {
+    if (!review || !requestId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Re-ask the queue right before approving: a set logged while the preview
+      // was open is a reason to stop, not something to move the plan under.
+      const fresh = await engine!.refreshState();
+      if (planControlAvailability(fresh) !== "ready")
+        throw new Error(
+          PLAN_CONTROL_UNAVAILABLE[
+            planControlAvailability(fresh) as keyof typeof PLAN_CONTROL_UNAVAILABLE
+          ],
+        );
+      await recordPlanChange({
+        schemaVersion: 1,
+        requestId,
+        cycleId: review.cycleId,
+        kind: "skip",
+        expectedRevision: review.expectedRevision,
+        contextHash: review.contextHash,
+        requestedDate: review.today,
+      });
+      const applied = await approvePlanChange(review.cycleId, {
+        requestId,
+        expectedRevision: review.expectedRevision,
+        contextHash: review.contextHash,
+        acknowledgeAvailabilityException: acknowledged,
+      });
+      if (applied.result.kind !== "skip")
+        throw new Error("The server applied a different change.");
+      setReview(null);
+      setDone("Rest day taken. Your workouts moved one day later.");
+      toast("Rest day taken");
+      if (queueOwnerId)
+        void queryClient.invalidateQueries({
+          queryKey: workoutKeys.liveSnapshot(queueOwnerId),
+        });
+      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      router.refresh();
+    } catch (caught) {
+      // Whatever refused, the reviewed plan may no longer be the live one.
+      setReview(null);
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "The change could not be applied. Your plan is unchanged.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div data-testid="rest-today" style={{ marginTop: 12 }}>
+      {review === null ? (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="moon"
+            disabled={!ready || busy}
+            onClick={() => void preview()}
+            data-testid="rest-today-preview"
+          >
+            {busy ? "Checking…" : "Take rest today"}
+          </Button>
+          {availability !== "ready" ? (
+            <p className="muted small" data-testid="rest-today-gate">
+              {PLAN_CONTROL_UNAVAILABLE[availability]}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <fieldset disabled={busy} data-testid="rest-today-review">
+          <legend>Rest today</legend>
+          <SkipPreviewDetails preview={review} testId="rest-today-moves" />
+          {review.requiresAvailabilityConfirmation ? (
+            <label className="row" style={{ gap: 8, marginTop: 8 }}>
+              <Check
+                checked={acknowledged}
+                onChange={setAcknowledged}
+                aria-label="Train on a day I usually do not"
+                data-testid="rest-today-acknowledge"
+              />
+              <span className="small">
+                A workout lands on {review.unavailableDates.join(", ")}, a day you
+                usually do not train. Move it anyway.
+              </span>
+            </label>
+          ) : null}
+          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={
+                busy || (review.requiresAvailabilityConfirmation && !acknowledged)
+              }
+              onClick={() => void confirm()}
+              data-testid="rest-today-confirm"
+            >
+              {busy ? "Applying…" : "Confirm rest day"}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setReview(null)}
+              data-testid="rest-today-cancel"
+            >
+              Keep today’s workout
+            </Button>
+          </div>
+        </fieldset>
+      )}
+      {done ? (
+        <p role="status" className="small" data-testid="rest-today-done">
+          {done}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="small err" data-testid="rest-today-error">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

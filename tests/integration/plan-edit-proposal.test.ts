@@ -1,0 +1,866 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { and, eq, inArray } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { db, pool } from "@/server/db/client";
+import {
+  equipment,
+  exerciseEquipment,
+  exerciseLogs,
+  exerciseMovementPatterns,
+  exercises,
+  movementPatterns,
+  planChangeRequests,
+  planDrafts,
+  plannedExercises,
+  setLogs,
+  trainingCycles,
+  userEquipment,
+  userProfiles,
+  users,
+  workoutDays,
+  workoutSessions,
+} from "@/server/db/schema";
+import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
+import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
+import { apiError } from "@/server/http/request";
+import { resetRateLimits } from "@/server/http/rate-limit";
+import { aiRunWriter } from "@/server/repositories/ai-runs";
+import {
+  computeEditOffers,
+  draftEditProposal,
+  type PlanEditResult,
+} from "@/server/services/coach-plan-proposal";
+import { applyPlanChange } from "@/server/services/plan-controls";
+import { cancelPlanChange } from "@/server/services/plan-replacement";
+
+/**
+ * Edits to a live plan: offered, drafted and applied against a real database.
+ *
+ * The properties under test are the ones a client or a model cannot be trusted
+ * with — an option id is the whole bundle, so a forged or stale one names
+ * nothing; only future untouched days are editable; a prescription derived from
+ * the log is applied once per evidence; ids from another account never resolve;
+ * and approval runs through the same service as every other plan change.
+ */
+
+const signedInUser = { id: "", displayName: "Edit fixture", isAdmin: false };
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () =>
+    Promise.resolve(
+      signedInUser.id
+        ? { ok: true, user: signedInUser }
+        : { ok: false, response: apiError("unauthorized", "Sign in required.") },
+    ),
+}));
+
+const editRoute = await import("@/app/api/cycles/[cycleId]/changes/edit/route");
+const threads = await import("@/app/api/coach/threads/route");
+const messages = await import("@/app/api/coach/threads/[threadId]/messages/route");
+
+const NOW = new Date("2026-09-07T15:00:00Z");
+const START = "2026-09-07";
+/** 15:00Z on the start date is already day 1 in Auckland. */
+const TIMEZONE = "Pacific/Auckland";
+const FUTURE_DAY = 3;
+const LATER_DAY = 7;
+
+let ownerId: string;
+let otherId: string;
+let cycleId: string;
+let patternId: string;
+let otherPatternId: string;
+let equipmentId: string;
+let squatId: string;
+let altSquatId: string;
+let lungeId: string;
+let otherOwnersExerciseId: string;
+let plannedToday: string;
+let plannedFuture: string;
+let plannedLater: string;
+let otherPlanned: string;
+
+function post(url: string, body: unknown) {
+  return new Request(`http://localhost${url}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function draftViaRoute(body: Record<string, unknown>, cycle = cycleId) {
+  const response = await editRoute.POST(
+    post(`/api/cycles/${cycle}/changes/edit`, body),
+    {
+      params: Promise.resolve({ cycleId: cycle }),
+    },
+  );
+  return { response, json: (await response.json()) as Record<string, unknown> };
+}
+
+async function revisionOf(cycle = cycleId): Promise<number> {
+  const [row] = await db
+    .select()
+    .from(trainingCycles)
+    .where(eq(trainingCycles.id, cycle));
+  return row!.revision;
+}
+
+async function plannedRow(id: string) {
+  const [row] = await db
+    .select()
+    .from(plannedExercises)
+    .where(eq(plannedExercises.id, id));
+  return row!;
+}
+
+async function requestRow(requestId: string) {
+  const [row] = await db
+    .select()
+    .from(planChangeRequests)
+    .where(
+      and(
+        eq(planChangeRequests.userId, ownerId),
+        eq(planChangeRequests.requestId, requestId),
+      ),
+    );
+  return row;
+}
+
+async function offers(cycle = cycleId) {
+  const computed = await computeEditOffers(
+    ownerId,
+    cycle,
+    await revisionOf(cycle),
+    NOW,
+  );
+  expect(computed).not.toBeNull();
+  return computed!;
+}
+
+function prescribedOption(
+  computed: Awaited<ReturnType<typeof offers>>,
+  planned: string,
+) {
+  return [...computed.optionsById.values()].find(
+    (option) => option.plannedExerciseId === planned && option.mode === "prescribed",
+  );
+}
+
+async function approve(requestId: string) {
+  const recorded = await requestRow(requestId);
+  expect(recorded).toBeDefined();
+  return applyPlanChange(
+    ownerId,
+    cycleId,
+    {
+      requestId,
+      expectedRevision: recorded!.baseRevision,
+      contextHash: recorded!.contextHash,
+      acknowledgeAvailabilityException: false,
+    },
+    NOW,
+  );
+}
+
+async function seedCycle(userId: string, exercise: string) {
+  const [cycle] = await db
+    .insert(trainingCycles)
+    .values({
+      userId,
+      startsOn: START,
+      endsOn: "2026-09-20",
+      status: "active",
+      goal: "Build strength",
+      source: "manual",
+    })
+    .returning();
+  const days = await db
+    .insert(workoutDays)
+    .values(
+      Array.from({ length: 14 }, (_unused, dayOffset) => ({
+        cycleId: cycle!.id,
+        dayOffset,
+        name: `Day ${String(dayOffset)}`,
+        isRest: ![0, 1, FUTURE_DAY, LATER_DAY, 8, 10].includes(dayOffset),
+      })),
+    )
+    .returning();
+  const dayId = (offset: number) => days.find((day) => day.dayOffset === offset)!.id;
+  const rows = await db
+    .insert(plannedExercises)
+    .values(
+      [1, FUTURE_DAY, LATER_DAY].map((offset) => ({
+        workoutDayId: dayId(offset),
+        exerciseId: exercise,
+        position: 0,
+        sets: 3,
+        repMin: 5,
+        repMax: 8,
+        targetLoadKg: "60.00",
+        restSeconds: 150,
+        progressionStrategy: "linear" as const,
+      })),
+    )
+    .returning();
+  return { cycleId: cycle!.id, days, planned: rows.map((row) => row.id) };
+}
+
+async function seedCompletedSession(
+  userId: string,
+  exercise: string,
+  startedAt: Date,
+  loadKg: string,
+) {
+  const [session] = await db
+    .insert(workoutSessions)
+    .values({
+      userId,
+      status: "completed",
+      startedAt,
+      completedAt: startedAt,
+      timezone: "UTC",
+    })
+    .returning();
+  const logId = uuidv7();
+  await db.insert(exerciseLogs).values({
+    id: logId,
+    sessionId: session!.id,
+    exerciseId: exercise,
+    position: 1,
+    exerciseNameSnapshot: "Edit squat fixture",
+    exerciseSlugSnapshot: "edit-squat-fixture",
+    exerciseModalitySnapshot: "strength",
+    exerciseLateralitySnapshot: "bilateral",
+  });
+  await db.insert(setLogs).values(
+    [1, 2, 3].map((setNumber) => ({
+      id: uuidv7(),
+      exerciseLogId: logId,
+      setNumber,
+      completed: true,
+      isWarmup: false,
+      loadKg,
+      reps: 8,
+      completedAt: startedAt,
+    })),
+  );
+}
+
+beforeEach(async () => {
+  ownerId = uuidv7();
+  otherId = uuidv7();
+  patternId = uuidv7();
+  otherPatternId = uuidv7();
+  equipmentId = uuidv7();
+  squatId = uuidv7();
+  altSquatId = uuidv7();
+  lungeId = uuidv7();
+  otherOwnersExerciseId = uuidv7();
+  signedInUser.id = ownerId;
+  resetRateLimits();
+  resetAiGateway();
+  setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+
+  await db.insert(users).values([
+    { id: ownerId, displayName: "Edit owner" },
+    { id: otherId, displayName: "Edit other" },
+  ]);
+  await db.insert(userProfiles).values(
+    [ownerId, otherId].map((userId) => ({
+      userId,
+      timezone: TIMEZONE,
+      availableDays: [1, 2, 4],
+      primaryGoal: "Build strength",
+      trainingExperience: "beginner" as const,
+      maxWorkoutMinutes: 60,
+      unitSystem: "metric" as const,
+      onboardedAt: NOW,
+    })),
+  );
+  await db.insert(movementPatterns).values([
+    { id: patternId, slug: `edit-squat-${patternId}`, name: `Edit squat ${patternId}` },
+    {
+      id: otherPatternId,
+      slug: `edit-lunge-${otherPatternId}`,
+      name: `Edit lunge ${otherPatternId}`,
+    },
+  ]);
+  await db.insert(equipment).values({
+    id: equipmentId,
+    slug: `edit-equipment-${equipmentId}`,
+    name: `Edit equipment ${equipmentId}`,
+  });
+  await db.insert(userEquipment).values([
+    { userId: ownerId, equipmentId },
+    { userId: otherId, equipmentId },
+  ]);
+  await db.insert(exercises).values([
+    {
+      id: squatId,
+      slug: `edit-squat-${squatId}`,
+      name: "Edit squat fixture",
+      modality: "strength",
+      difficulty: "beginner",
+      createdBy: ownerId,
+    },
+    {
+      id: altSquatId,
+      slug: `edit-alt-${altSquatId}`,
+      name: "Edit goblet squat fixture",
+      modality: "strength",
+      difficulty: "beginner",
+      createdBy: ownerId,
+    },
+    {
+      id: lungeId,
+      slug: `edit-lunge-${lungeId}`,
+      name: "Edit lunge fixture",
+      modality: "strength",
+      difficulty: "beginner",
+      createdBy: ownerId,
+    },
+    {
+      id: otherOwnersExerciseId,
+      slug: `edit-other-${otherOwnersExerciseId}`,
+      name: "Other owner's movement",
+      modality: "strength",
+      difficulty: "beginner",
+      createdBy: otherId,
+    },
+  ]);
+  await db.insert(exerciseMovementPatterns).values([
+    { exerciseId: squatId, movementPatternId: patternId, rank: 1 },
+    { exerciseId: altSquatId, movementPatternId: patternId, rank: 1 },
+    { exerciseId: lungeId, movementPatternId: otherPatternId, rank: 1 },
+    { exerciseId: otherOwnersExerciseId, movementPatternId: patternId, rank: 1 },
+  ]);
+  await db.insert(exerciseEquipment).values(
+    [squatId, altSquatId, lungeId, otherOwnersExerciseId].map((exerciseId) => ({
+      exerciseId,
+      equipmentId,
+      role: "primary" as const,
+    })),
+  );
+
+  const seeded = await seedCycle(ownerId, squatId);
+  cycleId = seeded.cycleId;
+  [plannedToday, plannedFuture, plannedLater] = seeded.planned as [
+    string,
+    string,
+    string,
+  ];
+  const other = await seedCycle(otherId, otherOwnersExerciseId);
+  otherPlanned = other.planned[1]!;
+  await seedCompletedSession(
+    ownerId,
+    squatId,
+    new Date("2026-09-04T10:00:00Z"),
+    "60.00",
+  );
+});
+
+afterEach(async () => {
+  resetAiGateway();
+  await db.delete(users).where(inArray(users.id, [ownerId, otherId]));
+  await db.delete(exercises).where(inArray(exercises.createdBy, [ownerId, otherId]));
+  await db
+    .delete(movementPatterns)
+    .where(inArray(movementPatterns.id, [patternId, otherPatternId]));
+  await db.delete(equipment).where(eq(equipment.id, equipmentId));
+});
+
+afterAll(async () => {
+  await pool.end();
+});
+
+describe("edit offers", () => {
+  it("offers keep, the engine's next bundle and same-pattern substitutes for future untouched days only", async () => {
+    const computed = await offers();
+
+    const targetOffers = computed.offers.filter(
+      (offer) => offer.kind === "target_option",
+    );
+    expect(new Set(targetOffers.map((offer) => offer.plannedExerciseId))).toEqual(
+      new Set([plannedFuture, plannedLater]),
+    );
+    expect(computed.explanations.get(plannedToday)).toMatch(/later than today/);
+
+    const prescribed = prescribedOption(computed, plannedFuture);
+    expect(prescribed?.prescription).toMatchObject({ policy: "linear", kind: "up" });
+    expect(prescribed?.bundle.targetLoad).toBeGreaterThan(60);
+    expect(prescribed?.unit).toBe("kg");
+
+    // Substitution is by pattern and equipment across the catalog; a different
+    // pattern never qualifies.
+    const substitutes = computed.substitutesByPlanned.get(plannedFuture) ?? [];
+    expect(new Set(substitutes.map((c) => c.exerciseId))).toEqual(
+      new Set([altSquatId, otherOwnersExerciseId]),
+    );
+    expect(substitutes.map((c) => c.exerciseId)).not.toContain(lungeId);
+  });
+
+  it("returns nothing for a cycle the user does not own", async () => {
+    const [otherCycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.userId, otherId));
+    expect(
+      await computeEditOffers(ownerId, otherCycle!.id, otherCycle!.revision, NOW),
+    ).toBeNull();
+  });
+});
+
+describe("drafting and applying a permission edit", () => {
+  it("records the prescribed bundle, applies it once, and consumes its evidence", async () => {
+    const option = prescribedOption(await offers(), plannedFuture)!;
+    const requestId = uuidv7();
+    const { response, json } = await draftViaRoute({
+      requestId,
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    expect(response.status).toBe(201);
+    const preview = json["preview"] as {
+      changes: { before: { targetLoad: number }; after: { targetLoad: number } }[];
+    };
+    expect(preview.changes).toHaveLength(1);
+    expect(preview.changes[0]!.before.targetLoad).toBe(60);
+    expect(preview.changes[0]!.after.targetLoad).toBe(option.bundle.targetLoad);
+
+    const recorded = await requestRow(requestId);
+    expect(recorded).toMatchObject({ kind: "edit", status: "pending" });
+    expect(recorded!.draftId).not.toBeNull();
+    const before = await revisionOf();
+
+    const applied = await approve(requestId);
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+    const result = applied.result as PlanEditResult;
+    expect(result.kind).toBe("edit");
+    expect(result.consumed).toEqual([
+      { exerciseId: squatId, evidenceFingerprint: option.evidenceFingerprint },
+    ]);
+    expect(await revisionOf()).toBe(before + 1);
+    expect(Number((await plannedRow(plannedFuture)).targetLoadKg)).toBe(
+      option.bundle.targetLoad,
+    );
+    // The other day's row is untouched.
+    expect((await plannedRow(plannedLater)).targetLoadKg).toBe("60.00");
+    const [draft] = await db
+      .select()
+      .from(planDrafts)
+      .where(eq(planDrafts.id, recorded!.draftId!));
+    expect(draft!.status).toBe("approved");
+
+    // The same evidence yields no prescribed option for the other day, and the
+    // spent id names nothing now that the revision has moved.
+    const again = await offers();
+    expect(prescribedOption(again, plannedLater)).toBeUndefined();
+    expect(again.explanations.get(plannedLater)).toMatch(/already applied/);
+    const repeat = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedLater,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    expect(repeat.response.status).toBe(400);
+    expect(repeat.json).toMatchObject({
+      error: { details: { reason: "invalid_edit" } },
+    });
+  });
+
+  it("refuses at approval when the same evidence was consumed after the draft", async () => {
+    const option = prescribedOption(await offers(), plannedFuture)!;
+    const requestId = uuidv7();
+    const drafted = await draftEditProposal(ownerId, cycleId, {
+      requestId,
+      expectedRevision: await revisionOf(),
+      source: "user",
+      reason: null,
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    expect(drafted.ok).toBe(true);
+
+    // A concurrent apply elsewhere (another cycle, another device) used the key.
+    const recorded = await requestRow(requestId);
+    await db.insert(planChangeRequests).values({
+      userId: ownerId,
+      cycleId,
+      requestId: uuidv7(),
+      payloadHash: "seeded",
+      kind: "edit",
+      baseRevision: recorded!.baseRevision,
+      contextHash: recorded!.contextHash,
+      payload: {
+        schemaVersion: 1,
+        requestId: uuidv7(),
+        cycleId,
+        kind: "edit",
+        expectedRevision: 0,
+        contextHash: recorded!.contextHash,
+        draftId: recorded!.draftId!,
+      },
+      status: "applied",
+      result: {
+        kind: "edit",
+        consumed: [
+          { exerciseId: squatId, evidenceFingerprint: option.evidenceFingerprint },
+        ],
+      },
+    });
+
+    const applied = await approve(requestId);
+    expect(applied).toMatchObject({ ok: false, reason: "evidence_consumed" });
+    expect((await requestRow(requestId))!.status).toBe("stale");
+    expect((await plannedRow(plannedFuture)).targetLoadKg).toBe("60.00");
+  });
+
+  it("refuses at approval when new evidence arrived since the draft", async () => {
+    const option = prescribedOption(await offers(), plannedFuture)!;
+    const requestId = uuidv7();
+    const before = await revisionOf();
+    const drafted = await draftEditProposal(ownerId, cycleId, {
+      requestId,
+      expectedRevision: before,
+      source: "user",
+      reason: null,
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    expect(drafted.ok).toBe(true);
+
+    await seedCompletedSession(
+      ownerId,
+      squatId,
+      new Date("2026-09-06T10:00:00Z"),
+      "62.50",
+    );
+
+    const applied = await approve(requestId);
+    expect(applied).toMatchObject({ ok: false, reason: "context_changed" });
+    expect((await requestRow(requestId))!.status).toBe("stale");
+    expect(await revisionOf()).toBe(before);
+  });
+
+  it("refuses a forged option id without recording anything", async () => {
+    const { response, json } = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: "forged-option-0000",
+        },
+      ],
+    });
+    expect(response.status).toBe(400);
+    expect(json).toMatchObject({ error: { details: { reason: "invalid_edit" } } });
+    expect(
+      await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.userId, ownerId)),
+    ).toHaveLength(0);
+    expect(
+      await db.select().from(planDrafts).where(eq(planDrafts.userId, ownerId)),
+    ).toHaveLength(0);
+  });
+
+  it("refuses today's workout and a started day", async () => {
+    const today = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        { mode: "permission", plannedExerciseId: plannedToday, optionId: "anything" },
+      ],
+    });
+    expect(today.response.status).toBe(400);
+    expect(today.json).toMatchObject({
+      error: { details: { reason: "not_editable" } },
+    });
+
+    const futureRow = await plannedRow(plannedFuture);
+    await db.insert(workoutSessions).values({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: futureRow.workoutDayId,
+      status: "active",
+      startedAt: NOW,
+      timezone: "UTC",
+    });
+    const option = prescribedOption(await offers(), plannedLater)!;
+    expect(prescribedOption(await offers(), plannedFuture)).toBeUndefined();
+    const started = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    expect(started.response.status).toBe(400);
+    expect(started.json).toMatchObject({
+      error: { details: { reason: "not_editable" } },
+    });
+  });
+
+  it("never resolves another account's planned exercise or cycle", async () => {
+    const foreign = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        { mode: "permission", plannedExerciseId: otherPlanned, optionId: "anything" },
+      ],
+    });
+    expect(foreign.response.status).toBe(400);
+    expect(foreign.json).toMatchObject({
+      error: { details: { reason: "invalid_edit" } },
+    });
+
+    const [otherCycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.userId, otherId));
+    const wrongCycle = await draftViaRoute(
+      {
+        requestId: uuidv7(),
+        expectedRevision: otherCycle!.revision,
+        items: [
+          { mode: "permission", plannedExerciseId: otherPlanned, optionId: "anything" },
+        ],
+      },
+      otherCycle!.id,
+    );
+    expect(wrongCycle.response.status).toBe(404);
+  });
+
+  it("refuses a stale revision", async () => {
+    const { response, json } = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: (await revisionOf()) + 5,
+      items: [
+        { mode: "permission", plannedExerciseId: plannedFuture, optionId: "anything" },
+      ],
+    });
+    expect(response.status).toBe(409);
+    expect(json).toMatchObject({ error: { details: { reason: "stale_revision" } } });
+  });
+});
+
+describe("substitution", () => {
+  it("swaps the exercise, clears the load and keeps the slot's sets and reps", async () => {
+    const requestId = uuidv7();
+    const { response, json } = await draftViaRoute({
+      requestId,
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "substitute",
+          plannedExerciseId: plannedFuture,
+          replacementExerciseId: altSquatId,
+        },
+      ],
+    });
+    expect(response.status).toBe(201);
+    expect((json["preview"] as { warnings: string[] }).warnings.join(" ")).toMatch(
+      /without a target load/,
+    );
+
+    const applied = await approve(requestId);
+    expect(applied.ok).toBe(true);
+    const row = await plannedRow(plannedFuture);
+    expect(row).toMatchObject({
+      exerciseId: altSquatId,
+      targetLoadKg: null,
+      targetAssistedLoadKg: null,
+      sets: 3,
+      repMin: 5,
+      repMax: 8,
+      restSeconds: 150,
+    });
+  });
+
+  it("refuses a replacement outside the same-pattern pool", async () => {
+    for (const replacementExerciseId of [lungeId, uuidv7()]) {
+      const { response, json } = await draftViaRoute({
+        requestId: uuidv7(),
+        expectedRevision: await revisionOf(),
+        items: [
+          {
+            mode: "substitute",
+            plannedExerciseId: plannedFuture,
+            replacementExerciseId,
+          },
+        ],
+      });
+      expect(response.status).toBe(400);
+      expect(json).toMatchObject({ error: { details: { reason: "invalid_edit" } } });
+    }
+  });
+});
+
+describe("user-entered targets", () => {
+  it("applies confirmed values within bounds and warns that they are unchecked", async () => {
+    const requestId = uuidv7();
+    const { response, json } = await draftViaRoute({
+      requestId,
+      expectedRevision: await revisionOf(),
+      reason: "Deload week",
+      items: [
+        {
+          mode: "user_explicit",
+          plannedExerciseId: plannedLater,
+          confirmed: true,
+          targets: {
+            sets: 4,
+            repMin: 6,
+            repMax: 10,
+            targetLoad: 52.5,
+            targetDurationSeconds: null,
+            restSeconds: 120,
+          },
+        },
+      ],
+    });
+    expect(response.status).toBe(201);
+    expect((json["preview"] as { warnings: string[] }).warnings.join(" ")).toMatch(
+      /user-entered target/,
+    );
+
+    const applied = await approve(requestId);
+    expect(applied.ok).toBe(true);
+    expect(await plannedRow(plannedLater)).toMatchObject({
+      sets: 4,
+      repMin: 6,
+      repMax: 10,
+      targetLoadKg: "52.50",
+      restSeconds: 120,
+    });
+    if (applied.ok) expect((applied.result as PlanEditResult).consumed).toEqual([]);
+  });
+
+  it("refuses values outside the plan editor's bounds before anything is recorded", async () => {
+    const { response } = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "user_explicit",
+          plannedExerciseId: plannedLater,
+          confirmed: true,
+          targets: {
+            sets: 51,
+            repMin: 6,
+            repMax: 10,
+            targetLoad: 52.5,
+            targetDurationSeconds: null,
+            restSeconds: 120,
+          },
+        },
+      ],
+    });
+    expect(response.status).toBe(400);
+    expect(
+      await db.select().from(planDrafts).where(eq(planDrafts.userId, ownerId)),
+    ).toHaveLength(0);
+  });
+});
+
+describe("cancelling", () => {
+  it("withdraws the draft with the request", async () => {
+    const option = prescribedOption(await offers(), plannedFuture)!;
+    const requestId = uuidv7();
+    await draftEditProposal(ownerId, cycleId, {
+      requestId,
+      expectedRevision: await revisionOf(),
+      source: "user",
+      reason: null,
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: option.optionId,
+        },
+      ],
+    });
+    const cancelled = await cancelPlanChange(ownerId, cycleId, requestId, NOW);
+    expect(cancelled.ok).toBe(true);
+    const recorded = await requestRow(requestId);
+    expect(recorded!.status).toBe("cancelled");
+    const [draft] = await db
+      .select()
+      .from(planDrafts)
+      .where(eq(planDrafts.id, recorded!.draftId!));
+    expect(draft!.status).toBe("rejected");
+    expect(await approve(requestId)).toMatchObject({
+      ok: false,
+      reason: "not_pending",
+    });
+  });
+});
+
+describe("through the coach", () => {
+  it("records a picked option as a coach-sourced edit that the shared apply path decides on", async () => {
+    const option = prescribedOption(await offers(), plannedFuture)!;
+    const opened = await threads.POST(post("/api/coach/threads", {}));
+    const { thread } = (await opened.json()) as { thread: { id: string } };
+    const response = await messages.POST(
+      post(`/api/coach/threads/${thread.id}/messages`, {
+        requestId: uuidv7(),
+        text: `Please apply option ${option.optionId}`,
+      }),
+      { params: Promise.resolve({ threadId: thread.id }) },
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as {
+      proposal: {
+        kind: string;
+        requestId: string;
+        preview: { changes: unknown[] } | null;
+      } | null;
+    };
+    expect(json.proposal).toMatchObject({ kind: "edit" });
+    expect(json.proposal?.preview?.changes).toHaveLength(1);
+
+    const recorded = await requestRow(json.proposal!.requestId);
+    expect(recorded).toMatchObject({ kind: "edit", status: "pending" });
+    const [draft] = await db
+      .select()
+      .from(planDrafts)
+      .where(eq(planDrafts.id, recorded!.draftId!));
+    expect(draft!.payload).toMatchObject({ kind: "edit_proposal", source: "coach" });
+
+    const applied = await approve(json.proposal!.requestId);
+    expect(applied.ok).toBe(true);
+    expect(Number((await plannedRow(plannedFuture)).targetLoadKg)).toBe(
+      option.bundle.targetLoad,
+    );
+  });
+});

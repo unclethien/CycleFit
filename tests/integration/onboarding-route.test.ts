@@ -9,6 +9,8 @@ import {
   userProfiles,
   users,
 } from "@/server/db/schema";
+import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
+import { env } from "@/server/env";
 import { apiError } from "@/server/http/request";
 import type { OnboardingInput } from "@/lib/onboarding/profile";
 import { saveOnboarding } from "@/server/repositories/profile";
@@ -37,6 +39,7 @@ vi.mock("@/server/auth/middleware", () => ({
 }));
 
 const { GET, PUT } = await import("@/app/api/onboarding/route");
+const { GET: STATUS } = await import("@/app/api/onboarding/status/route");
 
 function put(body: unknown): Request {
   return new Request("http://localhost/api/onboarding", {
@@ -130,6 +133,40 @@ describe("GET /api/onboarding", () => {
   it("refuses an anonymous caller", async () => {
     authenticated = false;
     expect((await GET()).status).toBe(401);
+  });
+});
+
+describe("GET /api/onboarding/status", () => {
+  /**
+   * `/today` asks this on every open, and it is where the coach entry point
+   * gets both facts it cannot guess: the name the user chose, and whether this
+   * deployment has a model behind the coach at all.
+   */
+  it("carries the saved coach name and whether the coach exists here", async () => {
+    await db
+      .update(userProfiles)
+      .set({ coachName: "Rina" })
+      .where(eq(userProfiles.userId, signedInUser.id));
+
+    const body = await (await STATUS()).json();
+
+    expect(body.onboarded).toBe(false);
+    expect(body.unitSystem).toBe("imperial");
+    expect(body.coachName).toBe("Rina");
+    expect(body.aiEnabled).toBe(env.ENABLE_AI);
+  });
+
+  it("falls back to the default name for a user with no profile row", async () => {
+    await db.delete(userProfiles).where(eq(userProfiles.userId, signedInUser.id));
+
+    const body = await (await STATUS()).json();
+
+    expect(body.coachName).toBe(DEFAULT_COACH_PREFERENCES.coachName);
+  });
+
+  it("refuses an anonymous caller", async () => {
+    authenticated = false;
+    expect((await STATUS()).status).toBe(401);
   });
 });
 

@@ -41,6 +41,8 @@ export async function startWorkout(
     exerciseNames?: WorkoutSnapshotPayload["exerciseNames"];
   } = {},
 ): Promise<string> {
+  if (plan.completedSessionId)
+    throw new Error("This workout has already been completed.");
   const session = materializeSession(plan, {
     now: options.now ?? new Date(),
     exerciseNames: options.exerciseNames ?? [],

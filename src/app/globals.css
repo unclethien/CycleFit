@@ -2760,6 +2760,111 @@ body.resting .app-shell {
     box-shadow: 0 6px 18px -4px rgba(0, 0, 0, 0.4);
   }
 
+  /* --- coach conversation (CycleFit) --- */
+  /* A transcript, not a chat app: no avatars, no tails, no timestamps. Two
+     fills and an alignment carry who said what, which is all this screen has
+     to distinguish — and the coach's side stays on a plain surface so a reply
+     never looks like an approved change. */
+  .coach-log {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .bub {
+    max-width: 86%;
+    padding: 10px 13px;
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    font-size: 15px;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+  .bub.me {
+    align-self: flex-end;
+    background: var(--acc-soft);
+    border: var(--hair) solid var(--acc-line);
+  }
+  .bub.coach {
+    align-self: flex-start;
+  }
+  /* A turn with no reply in it — pending, cancelled, timed out — reads as a
+     note about the conversation rather than as something the coach said. */
+  .bub.note,
+  .bub.thinking {
+    background: none;
+    padding: 2px 0;
+    font-size: 13px;
+    color: var(--label-2);
+  }
+  .bub .who {
+    display: block;
+    margin-bottom: 2px;
+  }
+  /* The reply is plain text by contract, so its own line breaks are the only
+     formatting it has; a long unbroken token still cannot widen the page. */
+  .bub .txt {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .coach-starters {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  /* Sentence-shaped, so unlike `.chip` it wraps and keeps its own casing. */
+  .starter {
+    text-align: left;
+    padding: 9px 13px;
+    border-radius: var(--r);
+    background: var(--surface);
+    color: var(--label);
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .coach-composer {
+    margin: 12px 0 8px;
+  }
+  .coach-proposal {
+    border: var(--hair) solid var(--acc-line);
+  }
+
+  /* --- plan change preview (CycleFit) --- */
+  .pcdiff-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .pcdiff {
+    padding: 10px 12px;
+    border-radius: var(--r);
+    background: var(--surface-2);
+  }
+  .pcdiff-f {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .pcdiff-row {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+  .pcdiff-row dt {
+    min-width: 44px;
+  }
+  .pcdiff-row dd {
+    margin: 0;
+  }
+  /* The value about to be written, the one to check before approving. */
+  .pcdiff-after {
+    font-weight: 600;
+    color: var(--label);
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {

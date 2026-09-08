@@ -13,6 +13,7 @@ import {
   retryFailedOperations,
 } from "@/lib/offline/queue";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
+import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
 
 /**
  * The way out of a halted queue (OFFLINE_SYNC.md §6, §11).
@@ -60,7 +61,7 @@ export function FailedOperations({
   sessionId?: string;
   ops: PendingOp[];
 }) {
-  const { engine, db } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncEngine();
 
   const group = sessionId === undefined ? null : sessionQueueGroup(sessionId);
   const failed = ops.filter(
@@ -97,7 +98,9 @@ export function FailedOperations({
               : `${describe(first)} · and ${failed.length - 1} more`
         }
         accessory="chevron"
-        onClick={() => openFailedOperations({ failed, group, engine, db })}
+        onClick={() =>
+          openFailedOperations({ failed, group, engine, db, queueOwnerId })
+        }
         testId="failed-operations"
       />
     </Section>
@@ -111,8 +114,16 @@ export function openFailedOperations(input: {
   group: string | null;
   engine: SyncEngine | null;
   db: OfflineDb | null;
+  queueOwnerId: string | null;
 }): SheetHandle {
-  return openSheet((close) => <FailedOperationsSheet {...input} close={close} />);
+  const handle: SheetHandle = openSheet((close) => (
+    <FailedOperationsSheet
+      {...input}
+      close={close}
+      lock={(busy) => handle.lock(busy)}
+    />
+  ));
+  return handle;
 }
 
 function FailedOperationsSheet({
@@ -120,14 +131,19 @@ function FailedOperationsSheet({
   group,
   engine,
   db,
+  queueOwnerId,
   close,
+  lock,
 }: {
   failed: PendingOp[];
   group: string | null;
   engine: SyncEngine | null;
   db: OfflineDb | null;
+  queueOwnerId: string | null;
   close: () => void;
+  lock: (busy: boolean) => void;
 }) {
+  const [recovering, setRecovering] = useState(false);
   /**
    * Re-read from the queue on open rather than trusted from the tap. The
    * Today badge can be tapped before its own list of operations has loaded,
@@ -211,7 +227,27 @@ function FailedOperationsSheet({
               </pre>
             </details>
 
+            {isRecoverablePlannedStart(op) ? (
+              <WorkoutRecovery
+                key={JSON.stringify([op.opId, op.payload])}
+                op={op}
+                db={db}
+                engine={engine}
+                queueOwnerId={queueOwnerId}
+                disabled={recovering}
+                onBusyChange={(busy) => {
+                  lock(busy);
+                  setRecovering(busy);
+                }}
+                onRecovered={() => {
+                  toast("Recovery accepted. Remaining changes are syncing.");
+                  close();
+                }}
+              />
+            ) : null}
+
             <Button
+              disabled={recovering}
               size="sm"
               variant="danger"
               icon="trash"
@@ -235,6 +271,7 @@ function FailedOperationsSheet({
           variant="primary"
           icon="reset"
           data-testid="retry-failed"
+          disabled={recovering}
           onClick={() =>
             void run((store) => retryFailedOperations(store, group ?? undefined))
           }

@@ -13,7 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation, uniqueViolationConstraint } from "@/server/db/errors";
 import {
   equipment,
@@ -32,7 +32,6 @@ import {
 import { uuidv7 } from "uuidv7";
 
 import { normalizeAlias, slugify } from "@/server/imports/exercise-database/normalize";
-import type { TransactionRunner } from "@/server/db/client";
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
 
 /**
@@ -531,10 +530,11 @@ export type ExerciseProgressionFacts = {
  */
 export async function findExerciseProgressionFacts(
   ids: string[],
+  tx: TransactionRunner = db,
 ): Promise<Map<string, ExerciseProgressionFacts>> {
   if (ids.length === 0) return new Map();
 
-  const rows = await db
+  const rows = await tx
     .select({
       id: exercises.id,
       modality: exercises.modality,

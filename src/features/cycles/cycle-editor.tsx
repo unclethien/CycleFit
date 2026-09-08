@@ -12,7 +12,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
 
 import { Icon } from "@/components/icon";
@@ -150,10 +150,19 @@ function DiscardConfirm({
 export function CycleEditor({
   cycle,
   aiEnabled = false,
+  resetControl = null,
+  coachEntry = null,
 }: {
   cycle?: EditableCycle;
   /** Whether asking a model again is on the table; see the banner. */
   aiEnabled?: boolean;
+  /**
+   * The reset control for an active cycle, mounted by the page because it needs
+   * the offline queue's provider and the editor itself does not.
+   */
+  resetControl?: ReactNode;
+  /** The coach entry point, when this deployment has a coach to enter. */
+  coachEntry?: ReactNode;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -294,6 +303,10 @@ export function CycleEditor({
           </p>
         </section>
       ) : null}
+
+      {cycle !== undefined ? coachEntry : null}
+
+      {cycle?.status === "active" ? resetControl : null}
 
       <FormProvider {...form}>
         <form

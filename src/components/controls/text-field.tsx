@@ -7,7 +7,12 @@
  */
 "use client";
 
-import type { ChangeEvent, InputHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type {
+  ChangeEvent,
+  InputHTMLAttributes,
+  RefAttributes,
+  TextareaHTMLAttributes,
+} from "react";
 
 import { Icon } from "@/components/icon";
 
@@ -17,7 +22,13 @@ export function TextField({ className = "", ...rest }: TextFieldProps) {
   return <input className={className ? `field ${className}` : "field"} {...rest} />;
 }
 
-export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
+/**
+ * `ref` is part of the props (React 19) and spread onto the textarea, so a
+ * caller that has to move focus — the coach composer, after a question starter
+ * fills it — can hold one without wrapping the control.
+ */
+export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> &
+  RefAttributes<HTMLTextAreaElement>;
 
 export function TextArea({ className = "", ...rest }: TextAreaProps) {
   return (

@@ -1,0 +1,643 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { and, asc, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { resetAiGateway } from "@/server/ai/gateway";
+import { db, pool } from "@/server/db/client";
+import {
+  cycleRevisions,
+  planChangeRequests,
+  planDrafts,
+  plannedExercises,
+  trainingCycles,
+  userEquipment,
+  userProfiles,
+  users,
+  workoutDays,
+  workoutSessions,
+} from "@/server/db/schema";
+import { resetRateLimits } from "@/server/http/rate-limit";
+import { recordPlanChangeRequest } from "@/server/repositories/coach";
+import { activateCycle } from "@/server/services/cycle-activation";
+import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+import { applyPlanChange, previewPlanControl } from "@/server/services/plan-controls";
+import {
+  cancelPlanChange,
+  generateReplacementCycle,
+} from "@/server/services/plan-replacement";
+import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
+import {
+  EQUIPMENT_ITEMS,
+  resetCatalog,
+  seedCatalog,
+} from "../fixtures/exercise-catalog";
+
+/**
+ * Resetting a plan: record the intent, plan a replacement while the current
+ * cycle stays live, then approve. The claims that matter are that nothing but
+ * approval touches the live plan, that approval is one commit — archive and
+ * activate together or not at all — that a plan anyone trained on is refused,
+ * and that the same lock a session start takes decides a race between the two.
+ */
+
+const signedInUser = { id: "", displayName: "Replacement fixture", isAdmin: false };
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () => Promise.resolve({ ok: true, user: signedInUser }),
+}));
+
+const routes = {
+  record: (await import("@/app/api/cycles/[cycleId]/changes/route")).POST,
+  replacement: (await import("@/app/api/cycles/[cycleId]/changes/replacement/route"))
+    .POST,
+  apply: (await import("@/app/api/cycles/[cycleId]/changes/apply/route")).POST,
+  cancel: (await import("@/app/api/cycles/[cycleId]/changes/cancel/route")).POST,
+};
+
+/** The cycle starts today, so the schedule is pinned to today's UTC weekday. */
+const startsOnWeekday = new Date().getUTCDay();
+const AVAILABLE_DAYS = [
+  startsOnWeekday,
+  (startsOnWeekday + 2) % 7,
+  (startsOnWeekday + 4) % 7,
+];
+
+let userId: string;
+let cycleId: string;
+/** Activation snapshots the draft and advances the cycle, so the live plan starts past zero. */
+let baseRevision: number;
+
+async function equip(...slugs: string[]): Promise<void> {
+  const { equipment } = await import("@/server/db/schema");
+  const rows = await db
+    .select({ id: equipment.id, slug: equipment.slug })
+    .from(equipment);
+  for (const slug of slugs) {
+    const row = rows.find((candidate) => candidate.slug === slug);
+    if (!row) throw new Error(`fixture has no equipment ${slug}`);
+    await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+  }
+}
+
+async function cycleRow(id = cycleId) {
+  const [row] = await db.select().from(trainingCycles).where(eq(trainingCycles.id, id));
+  return row;
+}
+async function storedRequest(requestId: string) {
+  const [row] = await db
+    .select()
+    .from(planChangeRequests)
+    .where(
+      and(
+        eq(planChangeRequests.userId, userId),
+        eq(planChangeRequests.requestId, requestId),
+      ),
+    );
+  return row!;
+}
+async function draftStatus(draftId: string) {
+  const [row] = await db
+    .select({ status: planDrafts.status })
+    .from(planDrafts)
+    .where(eq(planDrafts.id, draftId));
+  return row?.status;
+}
+
+/** Preview the reset and record it as intent, as the client would. */
+async function recordedReset(now = new Date()) {
+  const preview = await previewPlanControl(
+    userId,
+    cycleId,
+    { kind: "reset", expectedRevision: baseRevision },
+    now,
+  );
+  if (!preview.ok) throw new Error(`Expected a preview, got ${preview.reason}`);
+  const requestId = uuidv7();
+  await recordPlanChangeRequest(userId, {
+    schemaVersion: 1,
+    requestId,
+    cycleId,
+    kind: "reset",
+    expectedRevision: preview.preview.expectedRevision,
+    contextHash: preview.preview.contextHash,
+  });
+  return {
+    requestId,
+    approval: {
+      requestId,
+      expectedRevision: preview.preview.expectedRevision,
+      contextHash: preview.preview.contextHash,
+      acknowledgeAvailabilityException: false,
+    },
+  };
+}
+
+async function generatedReplacement(requestId: string, regenerate = false) {
+  const outcome = await generateReplacementCycle(userId, cycleId, {
+    requestId,
+    regenerate,
+  });
+  if (!outcome.ok) throw new Error(`Expected a replacement, got ${outcome.reason}`);
+  return outcome.cycleId;
+}
+
+/** A start_session for the first training day of the live cycle. */
+async function startSessionOperation() {
+  const [day] = await db
+    .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+    .from(workoutDays)
+    .where(and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.isRest, false)))
+    .orderBy(asc(workoutDays.dayOffset));
+  const planned = await db
+    .select({
+      id: plannedExercises.id,
+      exerciseId: plannedExercises.exerciseId,
+      sets: plannedExercises.sets,
+    })
+    .from(plannedExercises)
+    .where(eq(plannedExercises.workoutDayId, day!.id))
+    .orderBy(asc(plannedExercises.position));
+  return workoutOperationSchema.options[0].parse({
+    operationId: uuidv7(),
+    kind: "start_session",
+    entityId: uuidv7(),
+    payload: {
+      cycleId,
+      workoutDayId: day!.id,
+      startedAt: new Date().toISOString(),
+      timezone: "UTC",
+      exerciseLogs: planned.map((exercise, position) => ({
+        id: uuidv7(),
+        plannedExerciseId: exercise.id,
+        exerciseId: exercise.exerciseId,
+        position,
+        setLogs: Array.from({ length: exercise.sets ?? 1 }, (_, index) => ({
+          id: uuidv7(),
+          setNumber: index + 1,
+        })),
+      })),
+    },
+  });
+}
+
+async function startedSession() {
+  const operation = await startSessionOperation();
+  const started = await applyWorkoutOperation({ userId, operation });
+  if (started.status !== "applied")
+    throw new Error(`Expected the session to start, got ${started.status}`);
+  return operation.entityId;
+}
+
+function httpContext(id = cycleId) {
+  return { params: Promise.resolve({ cycleId: id }) };
+}
+function httpRequest(path: string, body: unknown, id = cycleId) {
+  return new Request(`http://localhost/api/cycles/${id}/changes${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+beforeEach(async () => {
+  resetAiGateway();
+  resetRateLimits();
+  await resetCatalog();
+  await seedCatalog();
+  userId = uuidv7();
+  signedInUser.id = userId;
+  await db.insert(users).values({ id: userId, displayName: "Replacement owner" });
+  await db.insert(userProfiles).values({
+    userId,
+    timezone: "UTC",
+    primaryGoal: "Get stronger",
+    trainingExperience: "advanced",
+    availableDays: AVAILABLE_DAYS,
+    maxWorkoutMinutes: 60,
+    onboardedAt: new Date(),
+  });
+  await equip(
+    EQUIPMENT_ITEMS[0].slug,
+    EQUIPMENT_ITEMS[1].slug,
+    EQUIPMENT_ITEMS[2].slug,
+  );
+
+  const generated = await generateFirstCycle(userId);
+  if (!generated.ok) throw new Error(`fixture generation refused: ${generated.reason}`);
+  cycleId = generated.cycleId;
+  const activated = await activateCycle(userId, cycleId);
+  if (!activated.ok) throw new Error(`fixture activation refused: ${activated.reason}`);
+  baseRevision = (await cycleRow())!.revision;
+});
+
+afterEach(async () => {
+  await db.delete(users).where(eq(users.id, userId));
+});
+afterAll(async () => {
+  await resetCatalog();
+  await pool.end();
+});
+
+describe("planning the replacement", () => {
+  it("drafts a new cycle bound to the request while the current plan stays live", async () => {
+    const { requestId } = await recordedReset();
+    const outcome = await generateReplacementCycle(userId, cycleId, {
+      requestId,
+      regenerate: false,
+    });
+    if (!outcome.ok) throw new Error(`Expected a replacement, got ${outcome.reason}`);
+
+    expect(outcome.existing).toBe(false);
+    expect((await cycleRow())?.status).toBe("active");
+    const replacement = await cycleRow(outcome.cycleId);
+    expect(replacement?.status).toBe("draft");
+    expect((await storedRequest(requestId)).draftId).toBe(replacement?.planDraftId);
+    expect((await storedRequest(requestId)).status).toBe("pending");
+  });
+
+  it("hands back the waiting replacement unless asked to plan again", async () => {
+    const { requestId } = await recordedReset();
+    const first = await generatedReplacement(requestId);
+
+    const again = await generateReplacementCycle(userId, cycleId, {
+      requestId,
+      regenerate: false,
+    });
+    expect(again).toMatchObject({ ok: true, cycleId: first, existing: true });
+
+    const second = await generatedReplacement(requestId, true);
+    expect(second).not.toBe(first);
+    expect(await cycleRow(first)).toBeUndefined();
+    expect((await storedRequest(requestId)).draftId).toBe(
+      (await cycleRow(second))?.planDraftId,
+    );
+  });
+
+  it("refuses once any workout on the plan has been started", async () => {
+    const { requestId } = await recordedReset();
+    await startedSession();
+
+    expect(
+      await generateReplacementCycle(userId, cycleId, { requestId, regenerate: false }),
+    ).toEqual({ ok: false, reason: "started_workout" });
+    expect((await storedRequest(requestId)).draftId).toBeNull();
+  });
+
+  it("refuses a request that is not a pending reset", async () => {
+    const { requestId, approval } = await recordedReset();
+    await cancelPlanChange(userId, cycleId, requestId);
+
+    expect(
+      await generateReplacementCycle(userId, cycleId, { requestId, regenerate: false }),
+    ).toEqual({ ok: false, reason: "not_pending" });
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "not_pending",
+    });
+    expect(
+      await generateReplacementCycle(userId, cycleId, {
+        requestId: uuidv7(),
+        regenerate: false,
+      }),
+    ).toEqual({ ok: false, reason: "not_found" });
+  });
+});
+
+describe("approving the reset", () => {
+  it("archives the current cycle and activates the replacement in one step", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+
+    const applied = await applyPlanChange(userId, cycleId, approval);
+    if (!applied.ok) throw new Error(`Expected an apply, got ${applied.reason}`);
+
+    expect(applied.replayed).toBe(false);
+    expect(applied.result).toMatchObject({
+      kind: "reset",
+      archivedCycleId: cycleId,
+      replacementCycleId: replacementId,
+    });
+    const archived = await cycleRow();
+    expect(archived?.status).toBe("archived");
+    expect(archived?.revision).toBe(baseRevision + 1);
+    const live = await cycleRow(replacementId);
+    expect(live?.status).toBe("active");
+    expect(live?.previousCycleId).toBe(cycleId);
+    expect(await draftStatus(live!.planDraftId!)).toBe("approved");
+    // Both the schedule the user trained against and the archived state are kept.
+    const snapshots = await db
+      .select({ revision: cycleRevisions.revision })
+      .from(cycleRevisions)
+      .where(eq(cycleRevisions.cycleId, cycleId))
+      .orderBy(asc(cycleRevisions.revision));
+    expect(snapshots.map((row) => row.revision)).toEqual([
+      ...Array.from({ length: baseRevision + 1 }, (_, revision) => revision),
+      baseRevision + 1,
+    ]);
+    const stored = await storedRequest(requestId);
+    expect(stored.status).toBe("applied");
+    expect(stored.result).toEqual(applied.result);
+  });
+
+  it("replays an applied reset instead of archiving twice", async () => {
+    const { approval } = await recordedReset();
+    await generatedReplacement(approval.requestId);
+    const first = await applyPlanChange(userId, cycleId, approval);
+    const replay = await applyPlanChange(userId, cycleId, approval);
+
+    expect(replay).toEqual({ ...first, replayed: true });
+    const cycles = await db
+      .select({ status: trainingCycles.status })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.userId, userId));
+    expect(cycles.map((cycle) => cycle.status).sort()).toEqual(["active", "archived"]);
+  });
+
+  it("needs a replacement before it will archive anything", async () => {
+    const { requestId, approval } = await recordedReset();
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "no_replacement",
+    });
+    expect((await cycleRow())?.status).toBe("active");
+    expect((await storedRequest(requestId)).status).toBe("pending");
+  });
+
+  it("refuses when a workout was started after the intent was recorded", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+    await startedSession();
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "started_workout",
+    });
+    expect((await cycleRow())?.status).toBe("active");
+    expect((await cycleRow(replacementId))?.status).toBe("draft");
+    expect((await storedRequest(requestId)).status).toBe("stale");
+  });
+
+  it("counts an abandoned session with no sets as a started plan", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+    const sessionId = await startedSession();
+    const abandon = workoutOperationSchema.parse({
+      operationId: uuidv7(),
+      kind: "abandon_session",
+      entityId: sessionId,
+      payload: { completedAt: new Date().toISOString() },
+    });
+    expect(await applyWorkoutOperation({ userId, operation: abandon })).toMatchObject({
+      status: "applied",
+    });
+    const [session] = await db
+      .select({ status: workoutSessions.status })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, sessionId));
+    expect(session?.status).toBe("abandoned");
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "started_workout",
+    });
+  });
+
+  it("refuses when the profile changed after the intent was recorded", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+    await db
+      .update(userProfiles)
+      .set({ maxWorkoutMinutes: 45 })
+      .where(eq(userProfiles.userId, userId));
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "context_changed",
+    });
+    expect((await cycleRow())?.status).toBe("active");
+    expect((await storedRequest(requestId)).status).toBe("stale");
+  });
+
+  it("refuses when the plan was revised after the intent was recorded", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+    await db
+      .update(trainingCycles)
+      .set({ revision: baseRevision + 1 })
+      .where(eq(trainingCycles.id, cycleId));
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "stale_revision",
+    });
+    expect((await storedRequest(requestId)).status).toBe("stale");
+  });
+
+  it("restores the current plan when the replacement no longer activates", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+    // Only the replacement's own plan is damaged, so the reviewed context still
+    // matches and the refusal has to come from activation, after the archive.
+    const [replacementDay] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(and(eq(workoutDays.cycleId, replacementId), eq(workoutDays.isRest, false)))
+      .orderBy(asc(workoutDays.dayOffset));
+    await db
+      .update(plannedExercises)
+      .set({ repMin: 60, repMax: 1 })
+      .where(eq(plannedExercises.workoutDayId, replacementDay!.id));
+
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "replacement_invalid",
+    });
+    const current = await cycleRow();
+    expect(current?.status).toBe("active");
+    expect(current?.revision).toBe(baseRevision);
+    expect((await cycleRow(replacementId))?.status).toBe("draft");
+    expect((await storedRequest(requestId)).status).toBe("pending");
+    const snapshots = await db
+      .select({ revision: cycleRevisions.revision })
+      .from(cycleRevisions)
+      .where(eq(cycleRevisions.cycleId, cycleId));
+    expect(snapshots.map((row) => row.revision)).not.toContain(baseRevision + 1);
+  });
+
+  it("lets exactly one of a concurrent approval and session start win", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+    const operation = await startSessionOperation();
+
+    const [applied, started] = await Promise.all([
+      applyPlanChange(userId, cycleId, approval),
+      applyWorkoutOperation({ userId, operation }),
+    ]);
+
+    const sessionStarted = started.status === "applied";
+    expect(applied.ok).not.toBe(sessionStarted);
+    const current = await cycleRow();
+    if (applied.ok) {
+      expect(current?.status).toBe("archived");
+      expect((await cycleRow(replacementId))?.status).toBe("active");
+    } else {
+      expect(applied.reason).toBe("started_workout");
+      expect(current?.status).toBe("active");
+      expect((await storedRequest(requestId)).status).toBe("stale");
+    }
+    const sessions = await db
+      .select({ id: workoutSessions.id })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.cycleId, cycleId));
+    expect(sessions).toHaveLength(sessionStarted ? 1 : 0);
+  });
+
+  it("refuses an approval that names a different fingerprint", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+
+    expect(
+      await applyPlanChange(userId, cycleId, {
+        ...approval,
+        contextHash: "0".repeat(64),
+      }),
+    ).toMatchObject({ ok: false, reason: "approval_mismatch" });
+    expect((await storedRequest(requestId)).status).toBe("pending");
+  });
+});
+
+describe("cancelling", () => {
+  it("discards the drafted replacement and closes the request", async () => {
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+    const draftId = (await cycleRow(replacementId))!.planDraftId!;
+
+    expect(await cancelPlanChange(userId, cycleId, requestId)).toEqual({
+      ok: true,
+      status: "cancelled",
+      discardedCycleId: replacementId,
+    });
+    expect(await cycleRow(replacementId)).toBeUndefined();
+    expect(await draftStatus(draftId)).toBe("rejected");
+    expect((await cycleRow())?.status).toBe("active");
+    expect((await storedRequest(requestId)).status).toBe("cancelled");
+
+    expect(await cancelPlanChange(userId, cycleId, requestId)).toEqual({
+      ok: true,
+      status: "cancelled",
+      discardedCycleId: null,
+    });
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: false,
+      reason: "not_pending",
+    });
+  });
+
+  it("will not cancel an applied reset", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+    await applyPlanChange(userId, cycleId, approval);
+
+    expect(await cancelPlanChange(userId, cycleId, requestId)).toEqual({
+      ok: false,
+      reason: "not_pending",
+    });
+    expect(await cancelPlanChange(userId, uuidv7(), requestId)).toEqual({
+      ok: false,
+      reason: "not_found",
+    });
+  });
+});
+
+describe("routes", () => {
+  it("records, plans, approves and reports the reset", async () => {
+    const preview = await previewPlanControl(userId, cycleId, {
+      kind: "reset",
+      expectedRevision: baseRevision,
+    });
+    if (!preview.ok) throw new Error(`Expected a preview, got ${preview.reason}`);
+    const requestId = uuidv7();
+    const intent = {
+      schemaVersion: 1,
+      requestId,
+      cycleId,
+      kind: "reset",
+      expectedRevision: baseRevision,
+      contextHash: preview.preview.contextHash,
+    };
+
+    const misaddressed = await routes.record(
+      httpRequest("", intent, uuidv7()),
+      httpContext(uuidv7()),
+    );
+    expect(misaddressed.status).toBe(400);
+
+    const recorded = await routes.record(httpRequest("", intent), httpContext());
+    expect(recorded.status).toBe(200);
+    expect(await recorded.json()).toMatchObject({
+      replayed: false,
+      request: { requestId, kind: "reset", status: "pending", draftId: null },
+    });
+    const replayed = await routes.record(httpRequest("", intent), httpContext());
+    expect(await replayed.json()).toMatchObject({ replayed: true });
+    const conflicting = await routes.record(
+      httpRequest("", { ...intent, expectedRevision: baseRevision + 3 }),
+      httpContext(),
+    );
+    expect(conflicting.status).toBe(409);
+
+    const planned = await routes.replacement(
+      httpRequest("/replacement", { requestId }),
+      httpContext(),
+    );
+    expect(planned.status).toBe(200);
+    const { replacement } = await planned.json();
+    expect(replacement).toMatchObject({ ok: true, existing: false });
+
+    const applied = await routes.apply(
+      httpRequest("/apply", {
+        requestId,
+        expectedRevision: baseRevision,
+        contextHash: preview.preview.contextHash,
+      }),
+      httpContext(),
+    );
+    expect(applied.status).toBe(200);
+    expect(await applied.json()).toMatchObject({
+      replayed: false,
+      result: {
+        kind: "reset",
+        archivedCycleId: cycleId,
+        replacementCycleId: replacement.cycleId,
+      },
+    });
+
+    const cancelled = await routes.cancel(
+      httpRequest("/cancel", { requestId }),
+      httpContext(),
+    );
+    expect(cancelled.status).toBe(409);
+    expect(await cancelled.json()).toMatchObject({
+      error: { code: "conflict", details: { reason: "not_pending" } },
+    });
+  });
+
+  it("reports a plan that cannot be replaced", async () => {
+    const { requestId } = await recordedReset();
+    await startedSession();
+
+    const planned = await routes.replacement(
+      httpRequest("/replacement", { requestId }),
+      httpContext(),
+    );
+    expect(planned.status).toBe(409);
+    expect(await planned.json()).toMatchObject({
+      error: { code: "conflict", details: { reason: "started_workout" } },
+    });
+    const unknown = await routes.cancel(
+      httpRequest("/cancel", { requestId: uuidv7() }),
+      httpContext(),
+    );
+    expect(unknown.status).toBe(404);
+  });
+});

@@ -81,13 +81,24 @@ type Accepted = {
 
 export async function generateFirstCycle(
   userId: string,
-  options: { regenerate?: boolean } = {},
+  options: {
+    regenerate?: boolean;
+    /**
+     * Plan again while a cycle is still live. Only the reset workflow sets
+     * this, after it has recorded the user's intent against that cycle; the
+     * public generate endpoint never does, so its `already_active` refusal
+     * stands. The live cycle is untouched here — approval, not generation,
+     * decides whether it is ever archived.
+     */
+    replacement?: boolean;
+  } = {},
 ): Promise<FirstCycleGeneration> {
   const planning = await loadPlanningContext(userId);
 
   if (planning === null) return { ok: false, reason: "not_onboarded" };
 
-  if (await hasActiveCycle(userId)) return { ok: false, reason: "already_active" };
+  if (options.replacement !== true && (await hasActiveCycle(userId)))
+    return { ok: false, reason: "already_active" };
 
   const waiting = await findGeneratedDraftCycle(userId);
 

@@ -45,7 +45,14 @@ const USER = {
   isAdmin: false,
 };
 
-function respond(url: string, onboarded: boolean | "error"): Response {
+/** What `/api/onboarding/status` says about the coach, when it says anything. */
+type CoachStatus = { coachName?: string; aiEnabled: boolean };
+
+function respond(
+  url: string,
+  onboarded: boolean | "error",
+  coach: CoachStatus | null,
+): Response {
   if (url.startsWith("/api/auth/session")) {
     return new Response(JSON.stringify({ user: USER }), {
       status: 200,
@@ -69,16 +76,19 @@ function respond(url: string, onboarded: boolean | "error"): Response {
     });
   }
 
-  return new Response(JSON.stringify({ onboarded, unitSystem: "metric" }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(
+    JSON.stringify({ onboarded, unitSystem: "metric", ...(coach ?? {}) }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
 }
 
-function renderScreen(onboarded: boolean | "error"): void {
+function renderScreen(
+  onboarded: boolean | "error",
+  coach: CoachStatus | null = null,
+): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => Promise.resolve(respond(url, onboarded))),
+    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach))),
   );
 
   const queryClient = new QueryClient({
@@ -169,6 +179,23 @@ describe("today screen", () => {
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
       ),
     );
+  });
+
+  it("offers the coach by the name the user gave it", async () => {
+    renderScreen(true, { coachName: "Coach Mai", aiEnabled: true });
+
+    const entry = await screen.findByTestId("today-coach-entry");
+    expect(entry.textContent).toContain("Ask Coach Mai");
+    expect(entry.getAttribute("href")).toBe("/coach");
+  });
+
+  it("offers no coach when this deployment has no model behind it", async () => {
+    renderScreen(true, { aiEnabled: false });
+
+    // The entry point renders after the same status read as the check-in, so
+    // once the check-in is up its absence is a decision, not a pending query.
+    expect(await screen.findByTestId("checkin")).toBeDefined();
+    expect(screen.queryByTestId("today-coach-entry")).toBeNull();
   });
 
   it("stays put when the status cannot be read", async () => {

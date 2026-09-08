@@ -102,6 +102,8 @@ export type EditableDay = {
 export type EditableCycle = {
   id: string;
   status: TrainingCycleStatus;
+  /** What a plan-change preview must name; stale after any plan mutation. */
+  revision: number;
   startsOn: string;
   endsOn: string;
   goal: string | null;
@@ -173,6 +175,7 @@ export async function findEditableCycle(
     .select({
       id: trainingCycles.id,
       status: trainingCycles.status,
+      revision: trainingCycles.revision,
       startsOn: trainingCycles.startsOn,
       endsOn: trainingCycles.endsOn,
       goal: trainingCycles.goal,
