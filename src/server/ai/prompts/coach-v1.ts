@@ -23,7 +23,8 @@ import type {
  * may propose only the actions the server already offered, by id; anything
  * else it must describe as a boundary. And every string a person typed — the
  * message, the conversation so far, the goal, a restriction, the coach's own
- * name — is fenced as data (docs/AI_SAFETY.md, "Prompt injection").
+ * name, an exercise name inside an offer or limit line — is fenced as data
+ * (docs/AI_SAFETY.md, "Prompt injection").
  */
 
 export const COACH_PROMPT_VERSION = "coach-v1";
@@ -166,8 +167,23 @@ function planData(context: CoachContext): Record<string, unknown> {
   };
 }
 
+/**
+ * A user-authored exercise name, fenced where it stands.
+ *
+ * The offer and limit lines are the server's own instructions — "propose only
+ * these, by id" — so they cannot go inside a data block without contradicting
+ * the rule that says everything in such a block is data. The name alone is
+ * fenced instead, the same inline form the coach's chosen name uses, so a name
+ * someone typed is still marked as text rather than as part of the sentence
+ * around it. `sanitize` is what makes the inline block safe: with the markers
+ * stripped, a name cannot close the block it was placed in.
+ */
+function fencedName(name: string): string {
+  return `${BLOCK.open} label="exercise-name">${sanitize(name)}${BLOCK.close}`;
+}
+
 function limitLine(limit: CoachEditLimit): string {
-  return `- day ${String(limit.dayOffset)}, ${sanitize(limit.exerciseName)}: ${limit.reason}`;
+  return `- day ${String(limit.dayOffset)}, ${fencedName(limit.exerciseName)}: ${limit.reason}`;
 }
 
 function offerLine(offer: CoachActionOffer): string {
@@ -181,10 +197,10 @@ function offerLine(offer: CoachActionOffer): string {
         ? "- reset_plan: archive this plan and plan a fresh one from the current profile (proposal kind reset_plan)."
         : `- reset_plan: not available${offer.reason ? ` — ${offer.reason}` : ""}.`;
     case "target_option":
-      return `- target option ${offer.optionId}: day ${String(offer.dayOffset)}, ${sanitize(offer.exerciseName)}, ${offer.mode === "keep" ? "keep current targets" : "apply the app's computed next targets"}: ${offer.summary} (proposal kind apply_target_option with this optionId).`;
+      return `- target option ${offer.optionId}: day ${String(offer.dayOffset)}, ${fencedName(offer.exerciseName)}, ${offer.mode === "keep" ? "keep current targets" : "apply the app's computed next targets"}: ${offer.summary} (proposal kind apply_target_option with this optionId).`;
     case "substitute":
-      return `- substitute ${offer.plannedExerciseId}: day ${String(offer.dayOffset)}, ${sanitize(offer.exerciseName)}, may be replaced by one of: ${offer.candidates
-        .map((candidate) => `${sanitize(candidate.name)} [${candidate.exerciseId}]`)
+      return `- substitute ${offer.plannedExerciseId}: day ${String(offer.dayOffset)}, ${fencedName(offer.exerciseName)}, may be replaced by one of: ${offer.candidates
+        .map((candidate) => `${fencedName(candidate.name)} [${candidate.exerciseId}]`)
         .join(", ")} (proposal kind substitute_exercise).`;
   }
 }

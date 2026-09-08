@@ -406,8 +406,9 @@ What this still does not prove: that the real provider's replies have this
 shape. That is what an authorized live smoke is for, and it stays unchecked,
 along with the phone, passkey and airplane-mode gates.
 
-One margin, unchanged in scope deliberately: exercise and candidate names reach
-the prompt in the offer and limit lines, which sit outside a fenced data block.
-The fence markers are stripped from those names, so no name can close a block
-that was opened — but the lines themselves are not fenced, and fencing them is
-a prompt-structure change with its own regression surface.
+The exercise and candidate names in the offer and limit lines now carry their
+own inline `<user-data label="exercise-name">` block, the same treatment the
+user's chosen coach name already had, so the lines stay server instructions
+while the names in them read as data. `tests/unit/coach-prompt.test.ts` asserts
+the fenced form, that a candidate name is fenced too, and that a name carrying
+the closing marker cannot close the block it was placed in.
