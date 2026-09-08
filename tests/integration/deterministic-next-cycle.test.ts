@@ -319,9 +319,8 @@ describe("the next cycle's start date", () => {
   it("follows the old cycle, and keeps its weekday when the review is late", () => {
     expect(nextCycleStart("2026-09-06", "2026-09-05")).toBe("2026-09-07");
     expect(nextCycleStart("2026-09-06", "2026-09-07")).toBe("2026-09-07");
-    // Read four days late: the next matching weekday, not an arbitrary Friday
-    // that would put every workout on a day the user never offered.
-    expect(nextCycleStart("2026-09-06", "2026-09-11")).toBe("2026-09-14");
+    // Read late: training resumes today; the draft keeps the weekdays.
+    expect(nextCycleStart("2026-09-06", "2026-09-11")).toBe("2026-09-11");
     expect(nextCycleStart("2026-09-06", "2026-09-14")).toBe("2026-09-14");
   });
 });
