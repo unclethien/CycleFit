@@ -1,0 +1,351 @@
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { Pool } from "pg";
+
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
+import { addVirtualAuthenticator } from "./support/virtual-authenticator";
+
+/**
+ * The conversation itself, in a browser, against a model.
+ *
+ * plan-controls.spec.ts covers what the deterministic controls do with
+ * `ENABLE_AI=false`; these are the acceptance rows that need a reply to exist
+ * at all — a question answered against a manual plan, a proposal reviewed and
+ * approved, a proposal that names something the server never offered, a
+ * provider that is down, and a conversation deleted.
+ *
+ * The model is the stub on MODEL_STUB_PORT (e2e/support/model-stub.mjs), and
+ * this project's server is booted with `ENABLE_AI=true` pointed at it
+ * (playwright.config.ts). So the gateway, its transport policy and its
+ * `ai_runs` accounting are the real ones and nothing leaves the machine. What
+ * these journeys cannot show is that a real provider answers in this shape;
+ * that is what an authorized live smoke is for, and it has not been run.
+ *
+ * Serial, and each test registers its own user: registration is invite-only
+ * after the first, so the identity reset runs before EACH test and a journey
+ * spanning several screens lives in one test.
+ */
+
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+
+test.use({
+  timezoneId: "America/Chicago",
+  extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.coachConversation),
+});
+
+const STUB = `http://localhost:${String(process.env.MODEL_STUB_PORT ?? 3199)}`;
+const CYCLE_DAYS = 14;
+
+/** What the stub answers with for the rest of this test. */
+async function useScenario(
+  scenario: Record<string, unknown> & { kind: string },
+): Promise<void> {
+  const response = await fetch(`${STUB}/__scenario`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(scenario),
+  });
+  if (!response.ok) throw new Error(`the model stub refused the scenario`);
+}
+
+test.beforeEach(async () => {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await resetIdentity(pool);
+  } finally {
+    await pool.end();
+  }
+  await useScenario({ kind: "answer", reply: "Your plan has one workout today." });
+});
+
+async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    return await work(pool);
+  } finally {
+    await pool.end();
+  }
+}
+
+/** The plan's revision and the pending change requests against it. */
+async function planState(cycleId: string): Promise<{
+  revision: number;
+  requests: { status: string; kind: string }[];
+}> {
+  return withPool(async (pool) => {
+    const cycle = await pool.query<{ revision: number }>(
+      "select revision from training_cycles where id = $1",
+      [cycleId],
+    );
+    const requests = await pool.query<{ status: string; kind: string }>(
+      "select status, kind from plan_change_requests where cycle_id = $1",
+      [cycleId],
+    );
+    return { revision: cycle.rows[0]!.revision, requests: requests.rows };
+  });
+}
+
+async function register(page: Page, displayName: string): Promise<void> {
+  await page.goto("/register");
+  await page.getByTestId("display-name-input").fill(displayName);
+  await page.getByTestId("register-button").click();
+}
+
+async function onboard(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await page.getByTestId("goal-input").fill("Get stronger");
+  await page.getByTestId("experience-select-intermediate").click();
+  await page.getByTestId("pick-unit-system-metric").click();
+  await page.getByTestId("pick-effort-scale-rir").click();
+  for (const weekday of [0, 1, 2, 3, 4, 5, 6]) {
+    await page.getByTestId(`pick-day-${String(weekday)}`).click();
+  }
+  await page.getByTestId("max-minutes-input-value").fill("60");
+  await page.getByTestId("equipment-select-all").click();
+  await page.getByTestId("save-onboarding").click();
+  await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+}
+
+/**
+ * A manual plan whose day 0 and day 2 carry the same exercise, activated so
+ * that day 0 is today.
+ *
+ * The repeated exercise is what makes an edit proposal possible: a target
+ * option the engine computed needs a completed working set for the exercise
+ * the option is about, and the day it lands on has to be in the future.
+ */
+async function buildAndActivate(page: Page): Promise<string> {
+  await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  // Onboarding's own generated draft is discarded: a leftover draft is what a
+  // replacement planner would reuse, which is not what these journeys assert.
+  await page.getByTestId("delete-cycle").click();
+  await page.getByTestId("delete-cycle-confirmed").click();
+  await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  await page.goto("/plan/new");
+  await expect(page.getByTestId("cycle-form")).toBeVisible();
+  await page.getByTestId("cycle-goal-input").fill("Base building");
+
+  for (const dayIndex of [0, 2]) {
+    await page.getByTestId(`day-name-${String(dayIndex)}`).fill(`Full body`);
+    await page.getByTestId(`add-exercise-${String(dayIndex)}`).click();
+    await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+    const offered = page.getByTestId(/^pick-exercise-/).first();
+    await expect(offered).toBeVisible({ timeout: 10_000 });
+    await offered.click();
+    await expect(page.getByTestId(`exercise-row-${String(dayIndex)}-0`)).toBeVisible();
+  }
+
+  for (const dayIndex of [
+    1,
+    ...Array.from({ length: CYCLE_DAYS - 3 }, (_u, i) => i + 3),
+  ]) {
+    await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
+  }
+
+  await page.getByTestId("save-cycle").click();
+  await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  const cycleId = page.url().split("/plan/")[1]!;
+
+  await page.getByTestId("activate-cycle").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  return cycleId;
+}
+
+function field(row: Locator, name: "load" | "reps"): Locator {
+  return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
+}
+
+/**
+ * Today's workout, logged and finished, so the engine has evidence.
+ *
+ * Three completed working sets at the planned target is what a linear
+ * progression needs to offer the next one; without them the only target option
+ * on any day is "keep", and the proposal journey would be asserting nothing.
+ */
+async function logAndFinishToday(page: Page): Promise<void> {
+  await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("start-workout").click();
+  await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+  const rows = page.getByTestId(/^set-row-/);
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+  const count = await rows.count();
+
+  for (let index = 0; index < count; index += 1) {
+    const row = rows.nth(index);
+    await expect(row.getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await field(row, "load").fill("60");
+    await field(row, "reps").fill("8");
+    await row.getByTestId(/^complete-set-/).click();
+    await expect(row.getByTestId(/^set-sync-/)).toHaveCount(0, { timeout: 20_000 });
+  }
+
+  await page.getByTestId("finish-workout").click();
+  await page.getByTestId("finish-session").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+}
+
+/** Opens the coach from the plan screen, the way the acceptance row names it. */
+async function askFromPlan(page: Page, question: string): Promise<void> {
+  await page.goto("/plan");
+  await page.getByTestId("plan-coach-entry").click();
+  await expect(page).toHaveURL(/\/coach/, { timeout: 20_000 });
+  await page.getByTestId("coach-input").fill(question);
+  await page.getByTestId("coach-send").click();
+}
+
+test.describe("asking the coach in a browser", () => {
+  test("answers a question about an existing manual plan and changes nothing", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Curious");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+
+      await askFromPlan(page, "What does my plan say for today?");
+
+      await expect(page.getByTestId("coach-reply")).toContainText(
+        "Your plan has one workout today.",
+        { timeout: 60_000 },
+      );
+      // A question is a read: no proposal card, and the plan is untouched.
+      await expect(page.getByTestId("coach-proposal")).toHaveCount(0);
+      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("fails the turn when the reply names an option the server never offered", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Forged");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await useScenario({
+        kind: "propose_unoffered_option",
+        reply: "I have raised Thursday for you.",
+      });
+
+      await askFromPlan(page, "Add weight to my next session");
+
+      // The turn fails outright rather than showing a reply with a proposal
+      // nobody can approve: the id resolves to nothing the server computed.
+      await expect(page.getByTestId("coach-failure")).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("coach-proposal")).toHaveCount(0);
+      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("records a proposal the user reviews, and applies it only on approval", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Progressing");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      await useScenario({
+        kind: "propose_option",
+        reply: "Your logged sets support a small step up on the next session.",
+      });
+
+      await askFromPlan(page, "Can I go up next time?");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      // Recorded as intent, and nothing has moved yet.
+      const reviewed = await planState(cycleId);
+      expect(reviewed.revision).toBe(0);
+      expect(reviewed.requests).toEqual([{ status: "pending", kind: "edit" }]);
+
+      await page.getByTestId("coach-proposal-approve").click();
+      await expect(page.getByTestId("coach-proposal-settled")).toBeVisible({
+        timeout: 30_000,
+      });
+
+      const applied = await planState(cycleId);
+      expect(applied.revision).toBe(1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("says so when the model is down, and the plan still works without it", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Stranded");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await useScenario({ kind: "down" });
+
+      await askFromPlan(page, "How is my week looking?");
+
+      await expect(page.getByTestId("coach-failure")).toBeVisible({ timeout: 60_000 });
+      expect(await planState(cycleId)).toMatchObject({ revision: 0, requests: [] });
+
+      // The deterministic control beside it is unaffected: a plan can still be
+      // changed and a workout can still be started with no model answering.
+      await page.goto("/today");
+      await page.getByTestId("rest-today-preview").click();
+      await expect(page.getByTestId("rest-today-review")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("rest-today-confirm").click();
+      await expect(page.getByTestId("today-workout-rest")).toBeVisible({
+        timeout: 20_000,
+      });
+      expect((await planState(cycleId)).revision).toBe(1);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("deleting the conversation removes it and withdraws what it proposed", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Deleting");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      await useScenario({
+        kind: "propose_option",
+        reply: "Here is a step up for the next session.",
+      });
+
+      await askFromPlan(page, "Can I go up next time?");
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+
+      await page.getByTestId("coach-delete").click();
+      await page.getByTestId("coach-delete-confirm-button").click();
+
+      // The content is gone from the screen…
+      await expect(page.getByTestId("coach-empty")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("coach-reply")).toHaveCount(0);
+
+      // …and so is the authority the conversation left behind: the proposal is
+      // withdrawn rather than sitting there approvable, and the plan is intact.
+      const after = await planState(cycleId);
+      expect(after.revision).toBe(0);
+      expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});

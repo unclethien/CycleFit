@@ -20,6 +20,7 @@
  */
 export const CLIENT_ADDRESS = {
   auth: "192.0.2.1",
+  coachConversation: "192.0.2.8",
   coachPreferences: "192.0.2.2",
   library: "192.0.2.3",
   offlineWorkout: "192.0.2.4",
