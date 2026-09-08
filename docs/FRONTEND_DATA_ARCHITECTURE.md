@@ -168,6 +168,17 @@ validation alone). Forms:
 - Onboarding (goals, availability, equipment, preferences, limitations)
 - Settings (profile fields, unit system, novelty preference, RIR/RPE
   preference, wake-lock toggle, rest-timer default)
+  - `PUT /api/settings/preferences` carries the whole answer, including the
+    primary goal, training experience and timezone; those three are optional in
+    `preferencesSchema` so an older client that omits them preserves what is
+    stored instead of blanking it, and the goal/experience rules come from
+    `src/lib/onboarding/profile.ts` rather than a second copy.
+  - The display name saves beside it through `PUT /api/settings/account`: it
+    lives on `users`, not on the profile that PUT replaces, and it shares
+    `displayNameSchema` with the two WebAuthn registration routes. On success
+    the sheet invalidates `authKeys.all` (the session read `/today` greets from)
+    and calls `router.refresh()` for the Server Component that passed the name
+    down.
 - Exercise editing (user-created/edited exercises)
 - Profile fields
 - Manual planning (creating/editing a `training_cycle`/`workout_day`/
