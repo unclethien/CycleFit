@@ -149,6 +149,17 @@ evaluation → allowed-actions assembly → persistence → UI.
 
 ## Revision Log
 
+### 2026-09-08 — child plan for the remaining scope
+
+The unbuilt half of this phase (records, the six metrics, allowed actions with
+explanations, the review screen and the deterministic next cycle) is planned in
+[Cycle review and deterministic next cycle](../260908-1639-cycle-review-and-deterministic-next-cycle/plan.md),
+four phases: schema and contract, pure domain, services and routes, interface
+and journeys. `progression_decisions` is not created: the engine stays stateless
+and the persisted `allowed_actions` rows carry each decision and its reason. No
+criterion above is checked by this planning revision; the real-data gate stays
+open until fourteen days of the user's logs exist.
+
 ### 2026-09-07 — account for explicit plan changes
 
 The new Phase 3 child plan adds user-requested changes, not computed progression.
