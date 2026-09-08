@@ -21,7 +21,7 @@ import {
 } from "@/lib/cycles/edit-proposal";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import { entryUnitFor, fromKilograms, toKilograms } from "@/lib/workouts/load-units";
-import type { CoachActionOffer } from "@/server/ai/gateway/types";
+import type { CoachActionOffer, CoachEditLimit } from "@/server/ai/gateway/types";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
   exerciseMovementPatterns,
@@ -80,7 +80,8 @@ export type EditOffers = {
   optionsById: Map<string, TargetOption>;
   substitutesByPlanned: Map<string, { exerciseId: string; name: string }[]>;
   /** Why a planned exercise has no prescribed option, by planned exercise id. */
-  explanations: Map<string, string>;
+  /** Why a planned row has no numeric option, keyed by planned exercise id. */
+  explanations: Map<string, CoachEditLimit>;
 };
 
 export type PlanEditChange = {
@@ -380,21 +381,27 @@ function offersFrom(
     string,
     { exerciseId: string; name: string }[]
   >();
-  const explanations = new Map<string, string>();
+  const explanations = new Map<string, CoachEditLimit>();
 
   for (const row of inputs.planned) {
     const computed = permissionFor(inputs, userId, row);
     if (!computed) continue;
     const { permission, dayOffset } = computed;
+    const limit = (reason: string): CoachEditLimit => ({
+      plannedExerciseId: row.id,
+      exerciseName: row.exerciseName,
+      dayOffset,
+      reason,
+    });
     if (!permission.ok) {
-      explanations.set(row.id, permission.explanation);
+      explanations.set(row.id, limit(permission.explanation));
       continue;
     }
     if (permission.missingEvidence)
-      explanations.set(row.id, permission.missingEvidence);
+      explanations.set(row.id, limit(permission.missingEvidence));
     for (const option of permission.options) {
       if (option.mode === "prescribed" && isConsumed(inputs, option)) {
-        explanations.set(row.id, CONSUMED_EXPLANATION);
+        explanations.set(row.id, limit(CONSUMED_EXPLANATION));
         if (hideConsumed) continue;
       }
       optionsById.set(option.optionId, option);

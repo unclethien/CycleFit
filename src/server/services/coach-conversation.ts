@@ -15,6 +15,7 @@ import type {
   CoachActionOffer,
   CoachProposal,
   CoachReply,
+  CoachEditLimit,
   CoachReplyInput,
   CoachTurn,
 } from "@/server/ai/gateway/types";
@@ -176,7 +177,7 @@ export async function sendCoachMessage(
 
   try {
     const assembled = await assembleCoachContext(userId, thread.cycleId, now());
-    const offers = await offersFor(userId, assembled, now());
+    const { offers, limits } = await offersFor(userId, assembled, now());
     const preferences = withCoachDefaults((await findPreferences(userId)) ?? {});
     const turns = (await readCoachMessages(userId, threadId))
       .filter((row) => row.status === "completed" && row.requestId !== requestId)
@@ -187,6 +188,7 @@ export async function sendCoachMessage(
       preferences,
       context: assembled.context,
       offers: offers.map((offer) => offer.offer),
+      editLimits: limits,
       message: send.text,
     };
     const fitted = fitHistoryToBudget(turns, (history) =>
@@ -366,9 +368,9 @@ async function offersFor(
   userId: string,
   assembled: Awaited<ReturnType<typeof assembleCoachContext>>,
   now: Date,
-): Promise<OfferWithPreview[]> {
+): Promise<{ offers: OfferWithPreview[]; limits: CoachEditLimit[] }> {
   const cycle = assembled.cycle;
-  if (cycle === null || cycle.status !== "active") return [];
+  if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
 
   const [rest, reset, edits] = await Promise.all([
     previewPlanControl(
@@ -390,28 +392,33 @@ async function offersFor(
     computeEditOffers(userId, cycle.id, cycle.revision, now),
   ]);
 
-  return [
-    rest.ok
-      ? {
-          offer: { kind: "rest_today", available: true, reason: null },
-          preview: rest.preview,
-        }
-      : {
-          offer: { kind: "rest_today", available: false, reason: rest.message },
-          preview: null,
-        },
-    reset.ok
-      ? {
-          offer: { kind: "reset_plan", available: true, reason: null },
-          preview: reset.preview,
-        }
-      : {
-          offer: { kind: "reset_plan", available: false, reason: reset.message },
-          preview: null,
-        },
-    // Edit offers carry their whole bundle in the option id; the draft records them.
-    ...(edits?.offers ?? []).map((offer) => ({ offer, preview: null })),
-  ];
+  return {
+    offers: [
+      rest.ok
+        ? {
+            offer: { kind: "rest_today", available: true, reason: null },
+            preview: rest.preview,
+          }
+        : {
+            offer: { kind: "rest_today", available: false, reason: rest.message },
+            preview: null,
+          },
+      reset.ok
+        ? {
+            offer: { kind: "reset_plan", available: true, reason: null },
+            preview: reset.preview,
+          }
+        : {
+            offer: { kind: "reset_plan", available: false, reason: reset.message },
+            preview: null,
+          },
+      // Edit offers carry their whole bundle in the option id; the draft records them.
+      ...(edits?.offers ?? []).map((offer) => ({ offer, preview: null })),
+    ],
+    // A row the engine cannot raise yet is not an offer, but the reason is the
+    // answer to "why can't I go up?", and only the server knows it.
+    limits: [...(edits?.explanations.values() ?? [])],
+  };
 }
 
 /**

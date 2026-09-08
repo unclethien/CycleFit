@@ -7,6 +7,7 @@ import {
 import type {
   CoachActionOffer,
   CoachContext,
+  CoachEditLimit,
   CoachReplyInput,
 } from "@/server/ai/gateway/types";
 
@@ -93,6 +94,13 @@ function userMessage(input: CoachReplyInput): string {
     "Offered actions (propose only these, by id, only when available):",
     offers.length === 0 ? "- none" : offers.map(offerLine).join("\n"),
     "",
+    ...(input.editLimits.length === 0
+      ? []
+      : [
+          "Why some exercises have no target option (relay these reasons; do not invent another):",
+          input.editLimits.map(limitLine).join("\n"),
+          "",
+        ]),
     `${BLOCK.open} label="conversation">`,
     input.historyTrimmed
       ? "(Older messages were left out to fit the budget.)"
@@ -144,7 +152,7 @@ function planData(context: CoachContext): Record<string, unknown> {
       started: day.started,
       exercises: day.exercises.map((exercise) => ({
         plannedExerciseId: exercise.plannedExerciseId,
-        name: exercise.name,
+        name: sanitize(exercise.name),
         sets: exercise.sets,
         repMin: exercise.repMin,
         repMax: exercise.repMax,
@@ -158,6 +166,10 @@ function planData(context: CoachContext): Record<string, unknown> {
   };
 }
 
+function limitLine(limit: CoachEditLimit): string {
+  return `- day ${String(limit.dayOffset)}, ${sanitize(limit.exerciseName)}: ${limit.reason}`;
+}
+
 function offerLine(offer: CoachActionOffer): string {
   switch (offer.kind) {
     case "rest_today":
@@ -169,10 +181,10 @@ function offerLine(offer: CoachActionOffer): string {
         ? "- reset_plan: archive this plan and plan a fresh one from the current profile (proposal kind reset_plan)."
         : `- reset_plan: not available${offer.reason ? ` — ${offer.reason}` : ""}.`;
     case "target_option":
-      return `- target option ${offer.optionId}: day ${String(offer.dayOffset)}, ${offer.exerciseName}, ${offer.mode === "keep" ? "keep current targets" : "apply the app's computed next targets"}: ${offer.summary} (proposal kind apply_target_option with this optionId).`;
+      return `- target option ${offer.optionId}: day ${String(offer.dayOffset)}, ${sanitize(offer.exerciseName)}, ${offer.mode === "keep" ? "keep current targets" : "apply the app's computed next targets"}: ${offer.summary} (proposal kind apply_target_option with this optionId).`;
     case "substitute":
-      return `- substitute ${offer.plannedExerciseId}: day ${String(offer.dayOffset)}, ${offer.exerciseName}, may be replaced by one of: ${offer.candidates
-        .map((candidate) => `${candidate.name} [${candidate.exerciseId}]`)
+      return `- substitute ${offer.plannedExerciseId}: day ${String(offer.dayOffset)}, ${sanitize(offer.exerciseName)}, may be replaced by one of: ${offer.candidates
+        .map((candidate) => `${sanitize(candidate.name)} [${candidate.exerciseId}]`)
         .join(", ")} (proposal kind substitute_exercise).`;
   }
 }

@@ -240,6 +240,21 @@ export type CoachActionOffer =
       candidates: { exerciseId: string; name: string }[];
     };
 
+/**
+ * Why an exercise carries no numeric option this turn.
+ *
+ * The server decides what a target may become, so it owns the reason nothing
+ * may. Handed only a list with `keep` in it, a coach asked why it cannot go up
+ * would have to guess, and a guess about progression is the one thing this
+ * surface must never produce — so the reason travels as text the server wrote.
+ */
+export type CoachEditLimit = {
+  plannedExerciseId: string;
+  exerciseName: string;
+  dayOffset: number;
+  reason: string;
+};
+
 export type CoachTurn = { role: "user" | "assistant"; text: string };
 
 export type CoachReplyInput = {
@@ -247,6 +262,8 @@ export type CoachReplyInput = {
   preferences: CoachPreferences;
   context: CoachContext;
   offers: CoachActionOffer[];
+  /** Server-written reasons an exercise has no numeric option to offer. */
+  editLimits: CoachEditLimit[];
   /** Recent turns, oldest first, already trimmed to the input budget. */
   history: CoachTurn[];
   /** Older turns were dropped to fit the budget; the coach is told so. */
