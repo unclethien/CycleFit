@@ -9,6 +9,7 @@ import {
   resolveOmniRouterConfig,
 } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
+import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
 import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
 import { COACH_RESPONSE_SCHEMA_VERSION } from "@/server/ai/schemas/coach-response";
@@ -153,6 +154,35 @@ function gatewayWith(responses: (Response | (() => never))[]) {
   return { gateway, ...recorded };
 }
 
+/**
+ * A gateway whose clock burns the coach's whole deadline on every answer.
+ *
+ * The two paths differ only in the budget they hand the transport, and a budget
+ * is invisible until time passes: with `COACH_REQUEST_DEADLINE_MS` already
+ * spent, a call that carries the coach's total deadline has nothing left for a
+ * repair and one that carries the planner's own policy still does.
+ */
+function gatewayWithSpentClock(responses: (Response | (() => never))[]) {
+  const recorded = recorder();
+  let elapsed = 0;
+  const answer = stubFetch(responses);
+  let calls = 0;
+
+  const gateway = new OmniRouterGateway({
+    config: CONFIG,
+    runs: recorded.runs,
+    fetch: (url, init) => {
+      calls += 1;
+      elapsed += COACH_REQUEST_DEADLINE_MS;
+      return answer(url, init);
+    },
+    now: () => elapsed,
+    sleep: () => Promise.resolve(),
+  });
+
+  return { gateway, ...recorded, requests: () => calls };
+}
+
 describe("OmniRouterGateway.generateWorkoutPlan", () => {
   it("opens the run with what it asked for and closes it with what answered", async () => {
     const { gateway, started, finished } = gatewayWith([completion(validDraft())]);
@@ -256,6 +286,21 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     // A call that never answered has no model to attribute and no cost.
     expect(finished[0]?.input.resolvedModel).toBeNull();
     expect(finished[0]?.input.costMetadata).toBeNull();
+  });
+
+  it("keeps its own budget when the coach's deadline is already spent", async () => {
+    const { gateway, requests } = gatewayWithSpentClock([
+      completion("not json at all"),
+      completion(validDraft()),
+    ]);
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    // Plan generation carries no coach deadline, so 45 seconds of chat time
+    // gone does not cost it its repair.
+    expect(result.outcome).toBe("ok");
+    expect(result.repaired).toBe(true);
+    expect(requests()).toBe(2);
   });
 
   it("keeps the key out of the run row and out of the failure it reports", async () => {
@@ -446,6 +491,21 @@ describe("OmniRouterGateway.coachReply", () => {
     expect(signals[0]).toBeInstanceOf(AbortSignal);
     expect(result.outcome).toBe("failed_error");
     expect(recorded.finished[0]?.input.status).toBe("failed_error");
+  });
+
+  it("stops at its own deadline instead of borrowing the planner's", async () => {
+    const { gateway, requests } = gatewayWithSpentClock([
+      completion(JSON.stringify({ schemaVersion: 1, reply: "" })),
+      completion(validCoachAnswer("Second try.")),
+    ]);
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    // The same two answers the planner repairs. The coach's 45 seconds are
+    // gone, so the repair it would otherwise send is never sent.
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repaired).toBe(false);
+    expect(requests()).toBe(1);
   });
 
   it("strips the schema version from the reply the service receives", async () => {
