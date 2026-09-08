@@ -99,8 +99,24 @@ DATABASE_URL=postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e pnpm db:mi
 pnpm build && pnpm test:e2e
 ```
 
+The `CREATE DATABASE` line is one-time; `pnpm db:migrate` against each of them
+is not. Nothing migrates these databases automatically, so re-run it after new
+migrations land or a run fails on a column that does not exist yet — the symptom
+is a raw `Failed query: insert into "user_profiles"` alert during registration
+rather than a migration error. Compare what a database has applied with:
+
+```bash
+docker compose -f docker-compose.dev.yml exec postgres \
+  psql -U cyclefit -d cyclefit_e2e \
+  -tAc 'select count(*) from drizzle.__drizzle_migrations'
+```
+
 The passkey e2e journeys drive a Chrome DevTools virtual authenticator, so the
 e2e project is Chromium-only. Face ID on a real iPhone is verified by hand.
+Each spec file presents its own `X-Forwarded-For` address
+(`e2e/support/client-address.ts`): the auth limiter is per client address, and
+without it the whole suite shares one 20-ceremonies-a-minute allowance. A new
+spec file needs a new address.
 
 ## Deployment
 

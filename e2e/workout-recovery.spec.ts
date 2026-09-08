@@ -8,7 +8,7 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
  * A workout started on a disconnected device, against a plan that moved while
- * it was away (PRODUCT_SPEC.md §27 and the acceptance matrix of
+ * it was away (PRODUCT_SPEC.md §27 journey 28, and the acceptance matrix of
  * plans/260907-1605-ai-coach-and-plan-controls/phase-04).
  *
  * The plan control's own gate only knows about the device it runs on: a second
