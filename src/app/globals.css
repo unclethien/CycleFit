@@ -1947,6 +1947,140 @@ body.resting .app-shell {
     margin-left: auto;
     min-width: 84px;
   }
+
+  /* ------------------------------------------------- coach bubble/panel --- */
+  /* The one non-modal floating layer: above the tab bar (50), below the rest
+     timer (60), the sheet stack (100) and the toast (200) — so a sheet or a
+     confirmation opened from inside the panel still stacks over it, and a
+     running rest timer is never hidden by a conversation. */
+  #coach-bubble {
+    position: fixed;
+    right: 16px;
+    bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+    z-index: 55;
+    width: 52px;
+    height: 52px;
+    min-height: 52px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    background: var(--acc);
+    /* The accent's own readable ink, so a yellow or teal accent is not white
+       on white — the same pair `.btn.primary` uses. */
+    color: var(--on-acc);
+    box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+    transition:
+      opacity var(--fast),
+      transform var(--fast);
+  }
+  #coach-bubble:active {
+    transform: scale(0.94);
+  }
+  /* The open panel covers this corner. The bubble stays put rather than
+     unmounting, because it is the control focus returns to on minimize, and a
+     detached element cannot take focus back. */
+  #coach-bubble.tucked {
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* `display: flex` above would otherwise beat the browser's own rule for the
+     attribute; the bubble is hidden, not removed, on the coach and logger routes. */
+  #coach-bubble[hidden] {
+    display: none;
+  }
+  /* A review waiting to be settled is the one thing the bubble has to say
+     without its label being read out. */
+  #coach-bubble.waiting::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--red);
+    border: 2px solid var(--bg);
+  }
+
+  #coach-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    z-index: 55;
+    display: flex;
+    flex-direction: column;
+    max-height: min(70dvh, 640px);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-top: var(--hair) solid var(--sep-op);
+    box-shadow: 0 -10px 30px -12px rgba(0, 0, 0, 0.5);
+    animation: slideup var(--med) var(--ease);
+  }
+  /* `display: flex` above beats the user agent's own `[hidden]` rule, so
+     minimizing would leave the panel on screen without this. It has to stay in
+     the DOM: the draft, the reply being generated and a pending review are its
+     React state. */
+  #coach-panel[hidden] {
+    display: none;
+  }
+  #coach-panel > .hd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    padding: 8px 10px 8px 16px;
+    border-bottom: var(--hair) solid var(--sep-op);
+  }
+  #coach-panel > .hd .nm {
+    flex: 1;
+    min-width: 0;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.014em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The conversation scrolls; the page behind the panel keeps its own scroll,
+     which is the whole point of a non-modal layer. */
+  #coach-panel > .bd {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 16px calc(8px + var(--sab));
+  }
+  /* The box stays reachable however long the transcript above it grows. */
+  #coach-panel .coach-composer {
+    position: sticky;
+    bottom: 0;
+    margin: 10px 0 0;
+    padding: 8px 0 2px;
+    background: var(--surface);
+    border-top: var(--hair) solid var(--sep-op);
+  }
+
+  /* Wide enough to read the plan beside the conversation instead of under it. */
+  @media (min-width: 48rem) {
+    #coach-panel {
+      left: auto;
+      right: 16px;
+      width: min(26rem, 100vw - 2rem);
+      bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+      border: var(--hair) solid var(--sep-op);
+      border-radius: var(--r-xl);
+      overflow: hidden;
+    }
+    #coach-panel > .bd {
+      padding-bottom: 8px;
+    }
+  }
+
   /* ---------------------------------------------------------------- modal -- */
   #modal-root {
     position: fixed;

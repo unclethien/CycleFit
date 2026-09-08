@@ -41,6 +41,7 @@ export default async function CyclePage({
             coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
             subtitle="Questions about this plan"
             testId="cycle-coach-entry"
+            cycleId={cycle.id}
           />
         ) : null
       }

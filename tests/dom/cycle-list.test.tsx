@@ -125,7 +125,9 @@ describe("cycle list", () => {
 
     const entry = screen.getByTestId("plan-coach-entry");
     expect(entry.textContent).toContain("Ask Kai");
-    expect(entry.getAttribute("href")).toBe("/coach");
+    // A button, not a link: the conversation opens over the plan list rather
+    // than replacing it.
+    expect(entry.tagName).toBe("BUTTON");
   });
 
   it("offers no coach when this deployment has no model behind it", () => {

@@ -238,6 +238,16 @@ Rule (validation V3): input flows are sheets (exercise picker, substitute picker
 finish workout, check-in, bodyweight, exercise config, confirmations); detail
 pages (`/history/[sessionId]`, `/library/[id]`) stay routes.
 
+The one exception to the modal grammar above is the coach panel
+(`src/features/coach/coach-dock.tsx`): a non-modal floating layer, `role="dialog"`
+with `aria-modal="false"`, no focus trap, no body scroll lock, and Escape
+minimizes rather than closes — the screen under it stays readable and usable,
+which is the whole point of it. It sits at `z-index: 55`, between the tab bar
+(50) and the rest-timer bar (60), so sheets (`#modal-root`, 100) and toast (200)
+still stack above it and a confirmation opened from the panel behaves like any
+other sheet. It hides on `/coach`, which is the same conversation full-screen,
+and on `/workout`, where the timer bar owns that corner.
+
 Rest and work timers stay in CycleFit's `use-active-session` / `rest-timer`
 (timestamp-based); openGym's `startRest`/`startWork` are not copied.
 
