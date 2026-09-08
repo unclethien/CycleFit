@@ -91,8 +91,8 @@ Before writing Next.js code, read relevant installed guides in `node_modules/nex
 - [ ] Desktop production browser journeys cover the acceptance matrix, including offline reconnect.
 - [x] Security/data-integrity review covers proposal authority, locks and retained late logs.
 - [ ] Pre-upgrade offline start after a rest swap reaches recovery; recovery never duplicates the moved workout.
-- [ ] Empty-history requests explain why no numeric increase is offered; valid deterministic options remain selectable.
-- [ ] Cancel/deleted thread cannot receive late replies or proposals; chat timeout does not shorten plan generation.
+- [x] Empty-history requests explain why no numeric increase is offered; valid deterministic options remain selectable.
+- [x] Cancel/deleted thread cannot receive late replies or proposals; chat timeout does not shorten plan generation.
 - [ ] Authorized live smoke uses synthetic input and records actual model/latency/errors.
 - [ ] Phone/passkey/airplane-mode real-device checks remain visibly deferred.
 - [x] Parent plan updated with evidence; knowledge publication not falsely marked complete.
@@ -278,26 +278,32 @@ No critical or high-severity issue. The three named areas hold:
 | Locks              | Apply recomputes the change under `SELECT … FOR UPDATE` on the owned cycle row — the same row session start locks — so the started-workout check cannot race a start; the edit path also locks the owner row so the same evidence cannot be consumed twice; `contextHash` and the pinned request date refuse any drift between review and approval; an applied row replays its stored result |
 | Retained late logs | The recovery token is HMAC-SHA256 with domain separation, a 15-minute expiry and a timing-safe compare, bound to owner, operation, entity, payload hash, cycle, day, revision, planned date and snapshot hash; double delivery is blocked by the unique operation id and by strict prior-operation equality; discarding is user-initiated only and returns the payload                       |
 
-Five findings, none fixed:
+Five findings, all fixed with tests in `a3d23fe`:
 
-1. **Medium.** `src/features/workouts/failed-operations.tsx:255` discards a
-   queued operation — the only copy of sets logged offline — on one click, with
-   the payload behind a collapsed `<details>`. Deleting a _draft_ cycle, which
-   loses nothing logged, requires a confirm sheet.
-2. **Low-medium.** Deleting a coach thread does not cancel a pending proposal a
-   completed turn recorded, nor its draft payload. This is why the checklist's
-   cancel/deleted-thread box stays open: late _replies_ are handled, late
-   _proposals_ are not.
-3. **Low.** The prompt fence strips only the exact `</user-data>`, so
-   whitespace and case variants survive in user-controlled text. Impact is
-   capped by the enforcement layer, not by the prompt.
-4. **Low.** The recovery route rate-limits after authenticating, unlike every
-   other route in this surface.
-5. **Informational.** Superseded `plan_drafts` are never closed; only the
-   success path marks a draft decided.
+1. **Medium.** A queued operation — the only copy of sets logged offline — was
+   discarded on one click, while deleting a _draft_ cycle, which loses nothing
+   logged, needed a confirm sheet. Discarding now takes a second, deliberate tap
+   that names what is lost; `tests/dom/workout-logger.test.tsx` proves the first
+   tap only asks and that answering no keeps the operation.
+2. **Low-medium.** Deleting a coach thread left a pending proposal a completed
+   turn had recorded. `deleteCoachConversation` now withdraws every open
+   proposal on the thread through the same dismissal path before the thread
+   goes, so a drafted replacement cycle is discarded with it;
+   `tests/integration/coach-conversation.test.ts` proves the request ends
+   `cancelled` and can no longer be approved.
+3. **Low.** The prompt fence stripped only the exact `</user-data>`. Both
+   prompts now share `src/server/ai/prompts/user-data-block.ts`, which strips
+   the whitespace, case and opening variants a model still reads as a tag;
+   `tests/unit/first-cycle-prompt.test.ts` covers each variant.
+4. **Low.** The recovery route now limits before it authenticates, like every
+   other handler in this surface.
+5. **Informational.** A stale plan-change request now retires its edit draft.
+   Only an edit's draft: a reset's draft owns a generated draft cycle whose
+   deletion belongs to `cancelPlanChange`.
 
-Two defense-in-depth notes (owner predicate absent from two statements whose
-ids are proven owned upstream) and one recorded margin: CSRF protection on
+The two defense-in-depth notes are closed as well: `markOthersStale` and the
+planned-exercise write now name the owner and the day, so each statement is
+safe read on its own. One recorded margin stands: CSRF protection on
 every mutation rests entirely on the `sameSite: "lax"` session cookie, because
 the body parser checks neither `Content-Type` nor `Origin`. Correct today;
 one cookie attribute away from not being.
@@ -305,3 +311,71 @@ one cookie attribute away from not being.
 The parent plan's Phase 3 row and its dated progress entry now carry this
 slice's evidence and its open gates. No knowledge publication, deployment,
 phone verification or live-model claim is made or implied.
+
+## Checkpoint 2026-09-08, the last provider-free items
+
+Two of the three checklist items that needed no model are closed.
+
+**Empty history explains itself.** The gap was in the implementation, not the
+evidence: `computeEditOffers` already collected a per-row explanation of why a
+target cannot move — no completed working set, an active restriction — and
+nothing consumed it. A row the engine cannot raise yet is not an offer, but
+"why can't I go up?" is exactly the question that row provokes, and only the
+server knows the answer. `CoachEditLimit` now carries those reasons to the
+prompt, under an instruction to relay them and invent no other, because a guess
+about progression is the one thing this surface must never produce.
+`tests/integration/coach-conversation.test.ts` proves the reason arrives with
+the exercise's own name and that the deterministic `keep` option is still
+offered alongside it; `tests/unit/coach-prompt.test.ts` proves the section is
+absent when every row has its options, and that a name carrying the fence
+marker cannot forge a block boundary.
+
+**A chat deadline stays a chat deadline.** `tests/unit/omnirouter-gateway.test.ts`
+now runs the coach's whole 45-second budget off the clock on every answer and
+asserts what each caller does with it: the planner still gets its repair pass
+and returns `ok`, the coach stops at one attempt and returns
+`failed_validation`. Mutation-checked — swapping the planner to the coach's
+policy turns the planner case red — so it is not passing vacuously.
+
+**Cancellation and deletion** were already proven: `cancellation wins`,
+`deletion withdraws the proposal the conversation left open` and `deletion wins`
+in the same integration suite.
+
+The third item — the pre-upgrade offline start — is written as a second journey
+in `e2e/workout-recovery.spec.ts` and **not yet run**; see below.
+
+### The model-dependent journeys now have a harness
+
+`e2e/support/model-stub.mjs` is an OmniRouter-compatible HTTP server. The app
+resolves its gateway from `AI_GATEWAY_BASE_URL`, so pointing that at the stub
+exercises the real `OmniRouterGateway` — transport policy, repair pass,
+`ai_runs` accounting — with nothing leaving the machine, no provider bill and
+**no production code path that exists only for tests**. `playwright.config.ts`
+now boots three servers and runs two projects: the existing AI-off app on 3100,
+the stub on 3199, and a second standalone instance on 3101 with `ENABLE_AI`
+and the stub as its gateway. The stub answers by scenario, and the "propose"
+scenarios read the option id back out of the prompt they were sent, so they
+propose what the server actually offered rather than a literal the fixture
+would have to keep in step with.
+
+`e2e/coach-conversation.spec.ts` covers five acceptance rows against it: a
+question about an existing manual plan that changes nothing, a reply naming an
+option the server never minted (the turn must fail and record no proposal), a
+proposal the user reviews and applies only on approval, a provider outage where
+the deterministic rest-day control still works, and deleting the thread. Each
+asserts the plan's revision and its change requests from the database, not just
+the screen.
+
+**Unrun.** `pnpm start:standalone` needs `.next/standalone/server.js`, and
+building it means `next build && serwist build` over the same `.next` a
+development server is currently holding. Nothing here may be reported as
+passing until the suite has actually been executed. What it will prove when it
+runs: the browser-journeys row for those five, and the pre-upgrade recovery
+item. What it will never prove: that the real provider's replies have this
+shape. That is what an authorized live smoke is for, and it stays unchecked.
+
+One margin, unchanged in scope deliberately: exercise and candidate names reach
+the prompt in the offer and limit lines, which sit outside a fenced data block.
+The fence markers are stripped from those names, so no name can close a block
+that was opened — but the lines themselves are not fenced, and fencing them is
+a prompt-structure change with its own regression surface.
