@@ -21,6 +21,33 @@ import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
  */
 
 /**
+ * Every move a cycle review may offer (PRODUCT_SPEC §16).
+ *
+ * Data rather than a bare union because three things have to agree on it: the
+ * Postgres enum behind `allowed_actions.action`, the review contract the client
+ * parses, and the planner that chooses among them. A kind added to one spelling
+ * of the list and missed in another is a review the database refuses to store,
+ * so there is exactly one list and the other two derive from it.
+ */
+export const ALLOWED_ACTION_KINDS = [
+  "keep",
+  "increase_repetitions",
+  "increase_weight",
+  "decrease_weight",
+  "increase_sets",
+  "decrease_sets",
+  "change_rep_range",
+  "substitute_exercise",
+  "move_workout",
+  "shorten_workout",
+  "add_recovery",
+  "introduce_inspiration_exercise",
+  "no_change",
+] as const;
+
+export type AllowedActionKind = (typeof ALLOWED_ACTION_KINDS)[number];
+
+/**
  * One action the deterministic engine has already decided is legal for this
  * exercise. The planner picks from this set and may not invent alternatives.
  *

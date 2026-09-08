@@ -1,5 +1,6 @@
 import { relations } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -12,6 +13,7 @@ import {
 
 import { users } from "./auth.ts";
 import { createdAt, primaryKeyId, timestampTz } from "./columns.ts";
+import { cycleReviews } from "./reviews.ts";
 
 /**
  * AI runs and plan drafts (DATA_MODEL.md "Domain: AI").
@@ -95,11 +97,14 @@ export const planDrafts = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     /**
-     * Plain uuid, not a foreign key: `cycle_reviews` arrives with the cycle
-     * review work, and a draft for the very first cycle has no review to
-     * reference in any case.
+     * Null for the very first cycle, which has no review to plan from. Nulls
+     * rather than cascades: recomputing a review must not delete the draft the
+     * user is looking at.
      */
-    cycleReviewId: uuid("cycle_review_id"),
+    cycleReviewId: uuid("cycle_review_id").references(
+      (): AnyPgColumn => cycleReviews.id,
+      { onDelete: "set null" },
+    ),
     /** Null marks a deterministic template draft — no model was involved. */
     aiRunId: uuid("ai_run_id").references(() => aiRuns.id, { onDelete: "set null" }),
     /** The PlanDraft envelope, carrying its own schemaVersion. */
@@ -126,4 +131,8 @@ export const aiRunsRelations = relations(aiRuns, ({ one, many }) => ({
 export const planDraftsRelations = relations(planDrafts, ({ one }) => ({
   user: one(users, { fields: [planDrafts.userId], references: [users.id] }),
   aiRun: one(aiRuns, { fields: [planDrafts.aiRunId], references: [aiRuns.id] }),
+  cycleReview: one(cycleReviews, {
+    fields: [planDrafts.cycleReviewId],
+    references: [cycleReviews.id],
+  }),
 }));

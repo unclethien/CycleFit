@@ -120,6 +120,13 @@
       "when": 1788817906761,
       "tag": "0016_immutable-cycle-revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1788904254737,
+      "tag": "0017_records-and-cycle-reviews",
+      "breakpoints": true
     }
   ]
 }

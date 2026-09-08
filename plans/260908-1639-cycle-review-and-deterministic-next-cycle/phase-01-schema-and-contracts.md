@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Schema and contracts"
-status: todo
+status: completed
 ---
 
 # Phase 1: Schema and contracts
@@ -134,13 +134,28 @@ type ReviewEligibility =
 
 ## Todo
 
-- [ ] `schema/reviews.ts` with the four tables and enums; exported.
-- [ ] Migration `0017` generated, read, additive only.
-- [ ] `src/lib/reviews/contract.ts` with schemas, types and `REASON_CODES`; unit test.
-- [ ] Databases backed up and migrated by the controller (dev, test, e2e).
+- [x] `schema/reviews.ts` with the four tables and enums; exported.
+- [x] Migration `0017` generated, read, additive only.
+- [x] `src/lib/reviews/contract.ts` with schemas, types and `REASON_CODES`; unit test.
+- [x] Databases backed up and migrated by the controller (dev, test, e2e).
 
 ## Success Criteria
 
 - `pnpm typecheck`, `pnpm lint`, unit project green; the migration applies to
   an empty database and to the dev database after backup.
 - No existing table or column is altered.
+
+## Checkpoint 2026-09-08
+
+Landed as one migration (`drizzle/0017_records-and-cycle-reviews.sql`): four
+enums, four tables, three indexes, eleven constraints on the new tables and the
+single `ADD CONSTRAINT` on `plan_drafts.cycle_review_id`; no existing column
+altered. Dev database dumped to `backups/cyclefit-dev-pre-0017-*.dump`
+(verified with `pg_restore --list`), then dev, test and e2e migrated to 18
+entries. Contract at `src/lib/reviews/contract.ts`; unit suite 148 files /
+1911 tests; the record uniqueness case passes in
+`tests/integration/workout-schema-constraints.test.ts`. Report:
+`plans/reports/fullstack-260908-phase-1-schema-and-contract.md`. Open:
+`AllowedAction.kind` in the planning contract stays `string` because a
+gateway test fixture uses kinds outside the thirteen; DATA_MODEL amendments
+belong to phase 4.
