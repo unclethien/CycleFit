@@ -7,12 +7,14 @@
  * no week schedule or starter plan.
  */
 import Link from "next/link";
+import { Fragment } from "react";
 
 import { Icon, type IconName } from "@/components/icon";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle-button";
 import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
+import { todayLocalDate } from "@/lib/dates/local-date";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
 /**
@@ -43,6 +45,24 @@ const SECTIONS: { title: string; statuses: CycleSummary["status"][] }[] = [
   { title: "Done", statuses: ["completed", "archived"] },
 ];
 
+/**
+ * Whether this cycle has a review to open.
+ *
+ * A completed cycle always does; an active one does once its window has
+ * closed, because measuring it is the user action that completes it. A cycle
+ * the user reset is archived and never gets one, and a draft has nothing to
+ * measure.
+ *
+ * `today` is read from this render's clock, which on the server is the server's
+ * calendar rather than the reader's. Being a few hours early is harmless: the
+ * review screen asks the server for eligibility again and tells anyone who
+ * arrived too soon when the window actually closes.
+ */
+function isReviewable(cycle: CycleSummary, today: string): boolean {
+  if (cycle.status === "completed") return true;
+  return cycle.status === "active" && cycle.endsOn < today;
+}
+
 export function CycleList({
   cycles,
   coachName,
@@ -53,6 +73,7 @@ export function CycleList({
   coachName?: string;
   aiEnabled?: boolean;
 }) {
+  const today = todayLocalDate();
   const sections = SECTIONS.map((section) => ({
     ...section,
     cycles: cycles.filter((cycle) => section.statuses.includes(cycle.status)),
@@ -98,37 +119,52 @@ export function CycleList({
             <h4 className="sec">{section.title}</h4>
             <div className="list">
               {section.cycles.map((cycle) => (
-                <Link
-                  key={cycle.id}
-                  href={`/plan/${cycle.id}`}
-                  className="item"
-                  data-testid={`cycle-card-${cycle.id}`}
-                >
-                  <span className="lrow-i">
-                    <Icon name={STATUS_ICONS[cycle.status]} />
-                  </span>
-                  <div className="grow">
-                    <div className="tt">{cycle.goal ?? "Training cycle"}</div>
-                    <div className="ss">
-                      {formatDateRange(cycle.startsOn, cycle.endsOn)} ·{" "}
-                      {cycle.workoutDayCount} days · {cycle.plannedExerciseCount}{" "}
-                      exercises
-                      {/* Where it came from sits on the facts line rather than
+                /* The card is itself a link, so the review affordance is a
+                   sibling rather than a control inside it — an anchor cannot
+                   contain another one. */
+                <Fragment key={cycle.id}>
+                  <Link
+                    href={`/plan/${cycle.id}`}
+                    className="item"
+                    data-testid={`cycle-card-${cycle.id}`}
+                  >
+                    <span className="lrow-i">
+                      <Icon name={STATUS_ICONS[cycle.status]} />
+                    </span>
+                    <div className="grow">
+                      <div className="tt">{cycle.goal ?? "Training cycle"}</div>
+                      <div className="ss">
+                        {formatDateRange(cycle.startsOn, cycle.endsOn)} ·{" "}
+                        {cycle.workoutDayCount} days · {cycle.plannedExerciseCount}{" "}
+                        exercises
+                        {/* Where it came from sits on the facts line rather than
                           in a second chip: a phone-width row has space for one
                           tag before the title starts losing words. */}
-                      {TRAINING_CYCLE_SOURCE_LABELS[cycle.source] === null ? null : (
-                        <> · {TRAINING_CYCLE_SOURCE_LABELS[cycle.source]}</>
-                      )}
+                        {TRAINING_CYCLE_SOURCE_LABELS[cycle.source] === null ? null : (
+                          <> · {TRAINING_CYCLE_SOURCE_LABELS[cycle.source]}</>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <span
-                    className={cycle.status === "active" ? "tag acc" : "tag"}
-                    data-testid={`cycle-status-${cycle.id}`}
-                  >
-                    {STATUS_LABELS[cycle.status]}
-                  </span>
-                  <Icon name="chevronRight" className="chev" />
-                </Link>
+                    <span
+                      className={cycle.status === "active" ? "tag acc" : "tag"}
+                      data-testid={`cycle-status-${cycle.id}`}
+                    >
+                      {STATUS_LABELS[cycle.status]}
+                    </span>
+                    <Icon name="chevronRight" className="chev" />
+                  </Link>
+                  {isReviewable(cycle, today) ? (
+                    <Link
+                      href={`/review/${cycle.id}`}
+                      className="btn sm tinted"
+                      style={{ alignSelf: "flex-start" }}
+                      data-testid={`cycle-review-${cycle.id}`}
+                    >
+                      <Icon name="chartLine" />
+                      <span>Review</span>
+                    </Link>
+                  ) : null}
+                </Fragment>
               ))}
             </div>
           </section>

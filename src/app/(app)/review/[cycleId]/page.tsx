@@ -1,0 +1,52 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+
+import { ReviewScreen } from "@/features/reviews/review-screen";
+import { requirePageUser } from "@/server/auth/middleware";
+import { listCycles } from "@/server/repositories/cycle-editor";
+import { findOnboardingStatus } from "@/server/repositories/profile";
+
+export const metadata: Metadata = { title: "Cycle review" };
+
+/**
+ * `force-dynamic`. A review is a reading of the log as it stands, and the
+ * screen's first question — has this cycle's window closed, and has anyone
+ * measured it — has a different answer every day. Nothing here is on the
+ * offline path: the review is computed by a request and the next cycle is
+ * drafted by one (PRODUCT_SPEC §14 keeps aggregates out of the offline scope).
+ */
+export const dynamic = "force-dynamic";
+
+/**
+ * `/review/[cycleId]` — a Server Component shell around the client screen.
+ *
+ * The shell answers only what the client cannot: whether this cycle belongs to
+ * the person asking, and which unit their loads should be read in. Someone
+ * else's cycle is not found rather than forbidden, matching the Route
+ * Handlers — answering differently would confirm the id exists.
+ */
+export default async function CycleReviewPage({
+  params,
+}: {
+  params: Promise<{ cycleId: string }>;
+}) {
+  const user = await requirePageUser();
+  const { cycleId } = await params;
+
+  const [cycles, status] = await Promise.all([
+    listCycles(user.id),
+    findOnboardingStatus(user.id),
+  ]);
+
+  if (!cycles.some((cycle) => cycle.id === cycleId)) notFound();
+
+  return (
+    <ReviewScreen
+      cycleId={cycleId}
+      // Imperial with no profile row, which is the column's own default, so a
+      // user whose profile has not been written yet reads the units the
+      // database would have given them.
+      unitSystem={status?.unitSystem ?? "imperial"}
+    />
+  );
+}

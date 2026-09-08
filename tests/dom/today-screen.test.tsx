@@ -53,11 +53,15 @@ const USER = {
 /** What `/api/onboarding/status` says about the coach, when it says anything. */
 type CoachStatus = { coachName?: string; aiEnabled: boolean };
 
+/** As much of a cycle as the ended-cycle card reads. */
+type ListedCycle = { id: string; status: string; endsOn: string };
+
 function respond(
   url: string,
   onboarded: boolean | "error",
   coach: CoachStatus | null,
   user: typeof USER | null,
+  cycles: ListedCycle[],
 ): Response {
   if (url.startsWith("/api/auth/session")) {
     return new Response(JSON.stringify({ user }), {
@@ -73,6 +77,13 @@ function respond(
       JSON.stringify({ activeSession: null, todayPlan: null, exerciseNames: [] }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
+  }
+
+  if (url.startsWith("/api/cycles")) {
+    return new Response(JSON.stringify({ cycles }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
   }
 
   if (onboarded === "error") {
@@ -92,10 +103,13 @@ function renderScreen(
   onboarded: boolean | "error",
   coach: CoachStatus | null = null,
   user: typeof USER | null = USER,
+  cycles: ListedCycle[] = [],
 ): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach, user))),
+    vi.fn((url: string) =>
+      Promise.resolve(respond(url, onboarded, coach, user, cycles)),
+    ),
   );
 
   const queryClient = new QueryClient({
@@ -250,6 +264,39 @@ describe("today screen", () => {
     // once the check-in is up its absence is a decision, not a pending query.
     expect(await screen.findByTestId("checkin")).toBeDefined();
     expect(screen.queryByTestId("today-coach-entry")).toBeNull();
+  });
+
+  it("offers the review of a cycle whose fourteen days are behind the user", async () => {
+    const cycleId = "01936b3c-0000-7000-8000-0000000000c1";
+    renderScreen(true, null, USER, [
+      { id: cycleId, status: "active", endsOn: "2020-01-01" },
+    ]);
+
+    const card = await screen.findByTestId("cycle-ended");
+    expect(card.textContent).toContain("Your cycle finished");
+    expect(screen.getByTestId("cycle-ended-link").getAttribute("href")).toBe(
+      `/review/${cycleId}`,
+    );
+  });
+
+  it("says nothing about a review while the cycle is still running", async () => {
+    renderScreen(true, null, USER, [
+      {
+        id: "01936b3c-0000-7000-8000-0000000000c2",
+        status: "active",
+        endsOn: "2999-01-01",
+      },
+      // A measured cycle is already completed, and the plan list is where its
+      // review is offered; Today is about what to do next.
+      {
+        id: "01936b3c-0000-7000-8000-0000000000c3",
+        status: "completed",
+        endsOn: "2020-01-01",
+      },
+    ]);
+
+    expect(await screen.findByTestId("checkin")).toBeDefined();
+    expect(screen.queryByTestId("cycle-ended")).toBeNull();
   });
 
   it("stays put when the status cannot be read", async () => {

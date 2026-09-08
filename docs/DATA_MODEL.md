@@ -377,43 +377,67 @@ unchanged. The ledger records accepted writes, not proof of earlier rejection.
 
 ## Domain: progression & records (M3)
 
-**progression_decisions** — id, user_id FK, exercise_id FK, cycle_id FK
-nullable, session_id FK nullable, strategy enum (same as planned_exercises),
-decision enum(`increase_weight`,`increase_repetitions`,`increase_sets`,
-`increase_duration`,`hold`,`deload_weight`,`deload_volume`,`change_rep_range`,
-`blocked_pain`,`insufficient_history`) — vocabulary deliberately matches
-allowed_actions.action (spec §56 names), previous jsonb, proposed jsonb,
-reason_code text,
-explanation text (deterministic; AI may reword, never invent), created_at.
-Append-only.
+**progression_decisions** — planned here, deliberately NOT created. The
+progression engine is stateless: `docs/PROGRESSION_ENGINE.md` derives every
+decision from the log each time one is needed, so a stored decision could only
+drift from the history it claims to describe, and nothing would ever read it
+back. What a person actually approves is a review's `allowed_actions` row,
+which carries the decision, its reason code and its explanation. This section
+is amended rather than pending; see the [schema
+comment](../src/server/db/schema/reviews.ts) for the same reasoning next to the
+tables that did ship.
 
 **personal_records** — id, user_id FK, exercise_id FK, category
 enum(`highest_load`,`highest_e1rm`,`most_reps_at_load`,`longest_duration`,
-`longest_distance`,`fastest_pace`), value numeric, secondary_value numeric
-nullable (e.g. load for most-reps-at-load), set_log_id FK, achieved_at.
-Index (user_id, exercise_id, category).
+`longest_distance`,`fastest_pace`), value numeric(8,2), secondary_value
+numeric(8,2) nullable (e.g. load for most-reps-at-load), set_log_id FK,
+achieved_at, created_at. A row is the current best rather than an append-only
+log, and the unique key on (user_id, exercise_id, category) is what makes
+"beaten" an in-place update instead of a read-then-insert two finishing
+workouts could both win. Index (set_log_id) serves the cascade and "which
+record did this set set?". A record attaches to the exercise that was
+_performed_, not to the planned slot: a substituted movement's best set is that
+movement's record.
 
 **estimated_1rms** — id, user_id FK, exercise_id FK, set_log_id FK, formula
 enum(`epley`,`brzycki`), value_kg numeric(6,2), calculated_at. Only for
-appropriate modalities (domain-enforced).
+appropriate modalities (domain-enforced); unique on set_log_id, so a set is
+never estimated twice. Both tables cascade from `set_logs`: deleting a mistyped
+set must not leave a record claiming it.
 
 ## Domain: cycle review & allowed actions (M3)
 
-**cycle_reviews** — id, cycle_id FK unique, schema_version int, computed_at,
-adherence_pct numeric(5,2), set_completion_pct numeric(5,2), metrics jsonb
-(versioned envelope: per-exercise progression status, load/e1RM trends, avg
-RIR/RPE, stalls, deload indicators, skipped exercises, duration trend,
-energy/soreness aggregates, pain summary, boredom signals, missing-data list).
-Core scalar metrics as columns; long tail in jsonb — additive metric growth
-without migrations. Deterministic only; AI never computes these.
+**cycle_reviews** — id, cycle_id FK unique, user_id FK, schema_version int,
+computed_at, adherence_pct numeric(5,2), set_completion_pct numeric(5,2),
+metrics jsonb (versioned envelope: the window and the zone it was read in,
+scheduled/completed/abandoned workouts, planned/completed sets, per-exercise
+progression status with trend, average effort, stalls and pain counts, the
+record count, and the missing-data list; the long tail of PRODUCT_SPEC §16 is
+additive later). Core scalar metrics as columns; long tail in jsonb — additive
+metric growth without migrations. `schema_version` records
+`REVIEW_METRICS_SCHEMA_VERSION` as of the computation, and an envelope from an
+older version is recomputed rather than read: a review is cheap to rebuild from
+the logs and a half-understood one is worse than none. One review per cycle
+(unique on cycle_id) because a late-recovered log makes the existing row stale
+and it is replaced in place — a second row would leave the screen choosing
+between two answers about the same fourteen days. Index (user_id).
+Deterministic only; AI never computes these.
 
-**allowed_actions** — id, cycle_review_id FK, action enum(`keep`,
+**allowed_actions** — id, cycle_review_id FK (cascade), action enum(`keep`,
 `increase_repetitions`,`increase_weight`,`decrease_weight`,`increase_sets`,
 `decrease_sets`,`change_rep_range`,`substitute_exercise`,`move_workout`,
 `shorten_workout`,`add_recovery`,`introduce_inspiration_exercise`,`no_change`),
 scope enum(`exercise`,`workout_day`,`cycle`), exercise_id FK nullable,
 workout_day_id FK nullable, current jsonb, proposed jsonb, reason_code text,
-explanation text, blocked bool, blocking_reasons jsonb, created_at.
+explanation text, blocked bool, blocking_reasons jsonb, position int,
+created_at. Index (cycle_review_id). `position` is display order decided by the
+engine rather than by the read query, so the same review reads the same way
+every time it is opened. `reason_code` is text rather than an enum: a new code
+is copy, not a migration, and every code is held to having an explanation
+template by an exhaustiveness test. The action enum is generated from
+`ALLOWED_ACTION_KINDS` in the planning contract, so the Postgres enum, the
+client's parser and the planner cannot disagree about the thirteen kinds.
+These rows ARE the progression decision — see `progression_decisions` above.
 
 ## Domain: AI (ai_runs + plan_drafts ship in M2 with the AI first cycle; used through M5)
 
@@ -436,6 +460,14 @@ written when the draft is created, so the cycle carries plan_draft_id from the
 start and approval is activation: the same transaction re-runs the gates, sets
 the draft to `approved` with decided_at, and flips training_cycles.status to
 `active`. Discarding the draft cycle marks the draft `rejected`.
+
+`cycle_review_id` is populated for a deterministic next-cycle draft: the review
+whose allowed actions the plan was built from, with `ai_run_id` null because no
+model was asked. That pair of columns is how a draft answers "where did this
+come from" — a review id and no run means the engine decided it, a run id means
+a model proposed it, and the two are never both set. Approving such a draft
+completes the measured cycle and activates the new one in the same transaction,
+so a person is never left owning two active cycles or none.
 
 ## Domain: private coach persistence
 

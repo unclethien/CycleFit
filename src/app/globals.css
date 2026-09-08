@@ -2999,6 +2999,14 @@ body.resting .app-shell {
     color: var(--label);
   }
 
+  /* --- cycle review (CycleFit) --- */
+  /* A move the engine offered and cannot apply yet. Dimmed rather than
+     removed: "why can I not do this?" is one of the two questions the review
+     exists to answer, and its reasons are printed on the row. */
+  .item.blocked {
+    opacity: 0.55;
+  }
+
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
     #tabbar {
