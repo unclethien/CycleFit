@@ -8,7 +8,6 @@ import {
   validateFirstCycle,
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
-import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { db } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
@@ -129,12 +128,16 @@ export async function createDeterministicNextCycle(
     };
   }
 
+  /*
+   * The gates read the profile exactly as approval will read it again, with
+   * the saved weekly frequency and not a derived one. A first cycle is held to
+   * the frequency the user requested because a generator chose its days; this
+   * draft repeats the days the user has just trained on, so the only schedule
+   * questions left are the ones approval asks of every draft — offered
+   * weekdays, and an explicit frequency when the profile states one.
+   */
   const context: FirstCycleContext = {
     ...planning.gates,
-    profile: {
-      ...planning.profile,
-      workoutsPerWeek: requestedWorkouts(planning.profile),
-    },
     startsOn,
     newId: uuidv7,
   };

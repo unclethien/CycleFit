@@ -51,11 +51,14 @@ function ActionRow({
           {exerciseName === undefined ? null : ` · ${exerciseName}`}
         </div>
         <div className="ss">{action.explanation}</div>
-        {action.blockingReasons.map((reason) => (
-          <div className="ss" key={reason.reasonCode}>
-            {reason.explanation}
-          </div>
-        ))}
+        {action.blockingReasons
+          // The main line already says why when the block is the reason itself.
+          .filter((reason) => reason.explanation !== action.explanation)
+          .map((reason) => (
+            <div className="ss" key={reason.reasonCode}>
+              {reason.explanation}
+            </div>
+          ))}
       </div>
       <span className={action.blocked ? "tag" : "tag acc"}>
         {action.blocked ? "Blocked" : "Ready"}
