@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Review services, routes and next cycle"
-status: in-progress
+status: complete
 ---
 
 # Phase 3: Review services, routes and next cycle
@@ -82,11 +82,35 @@ null`, `cycleReviewId`, then `createCycle` with `source: "deterministic"`,
 
 ## Todo
 
-- [ ] Evidence reader, review upsert and staleness query.
-- [ ] Eligibility, compute (completes an ended active cycle), read.
-- [ ] Deterministic next cycle as a draft cycle with provenance.
-- [ ] Activation completes the ended previous cycle in the same transaction.
-- [ ] Routes, client and query keys; integration and route tests.
+- [x] Evidence reader, review upsert and staleness query.
+- [x] Eligibility, compute (completes an ended active cycle), read.
+- [x] Deterministic next cycle as a draft cycle with provenance.
+- [x] Activation completes the ended previous cycle in the same transaction.
+- [x] Routes; integration and route tests. The client (`review-client.ts`,
+      `reviewKeys`) belongs to the interface work and is not done here.
+
+## Checkpoint 2026-09-08
+
+Three decisions the requirements above did not settle:
+
+- The next cycle starts on the later of the day after `endsOn` and today, moved
+  forward to the next matching weekday. The draft repeats the previous cycle's
+  day offsets, so any other phase lands its workouts on weekdays the user never
+  offered and gate 2 refuses the whole plan — a review read two days late would
+  otherwise be unbuildable.
+- A draft the app writes itself is validated by `storedPlanDraftSchema`, a
+  second schema that accepts `targetLoadKg`. The schema that reads model output
+  still refuses it, which is what keeps a generated plan from naming a weight it
+  has no basis for.
+- Only an externally loaded movement carries that weight. The engine prescribes
+  one for bodyweight work too — what would hang from a belt — and a plan row has
+  no column for it, so `ReviewPlannedExercise` gained an optional `modality` and
+  the draft leaves those rows unloaded.
+
+The review recomputes the engine's prescriptions to feed the action assembler,
+because `computeReview` keeps its own copy private. Both readings come from the
+same public helpers and the same rows; the integration suite pins their
+agreement through the offered action and the reported status.
 
 ## Success Criteria
 

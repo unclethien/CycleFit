@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import {
+  cyclePlanSchema,
+  CYCLE_DAY_COUNT,
+  emptyCyclePlan,
+} from "@/lib/cycles/plan-input";
+import {
+  MAX_TARGET_LOAD_KG,
   PLAN_DRAFT_SCHEMA_VERSION,
   planDraftJsonSchema,
   planDraftSchema,
+  storedPlanDraftSchema,
 } from "@/server/ai/schemas/plan-draft";
 
 /**
@@ -127,6 +133,38 @@ describe("planDraftSchema", () => {
     expect(planDraftSchema.safeParse(draft({ schemaVersion: 99 })).success).toBe(false);
   });
 
+  it("keeps its own load ceiling in step with the plan column", () => {
+    const withLoad = (targetLoadKg: number) => {
+      const plan = emptyCyclePlan("2026-09-07");
+      plan.days[0] = {
+        ...plan.days[0]!,
+        exercises: [
+          {
+            id: EXERCISE_ID,
+            exerciseId: EXERCISE_ID,
+            groupId: null,
+            sets: 3,
+            repMin: 8,
+            repMax: 12,
+            targetLoadKg,
+            targetAssistedLoadKg: null,
+            targetRir: 2,
+            targetRpe: null,
+            targetDurationSeconds: null,
+            targetDistanceM: null,
+            restSeconds: 120,
+            progressionStrategy: "linear",
+            sourceType: "progression",
+          },
+        ],
+      };
+      return cyclePlanSchema.safeParse(plan).success;
+    };
+
+    expect(withLoad(MAX_TARGET_LOAD_KG)).toBe(true);
+    expect(withLoad(MAX_TARGET_LOAD_KG + 0.01)).toBe(false);
+  });
+
   it("accepts a null effort target but not both scales at once bounds", () => {
     const both = draft();
     both.days[0] = {
@@ -145,6 +183,40 @@ describe("planDraftSchema", () => {
     } as never;
 
     expect(planDraftSchema.safeParse(outOfRange).success).toBe(false);
+  });
+});
+
+describe("storedPlanDraftSchema", () => {
+  it("accepts the load only the app's own writers can know", () => {
+    const priced = draft();
+    priced.days[0] = {
+      ...priced.days[0],
+      exercises: [exercise({ targetLoadKg: 62.5 })],
+    } as never;
+
+    const parsed = storedPlanDraftSchema.safeParse(priced);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.days[0]?.exercises[0]?.targetLoadKg).toBe(62.5);
+
+    // The model's schema still refuses it, which is what stops a generated
+    // plan naming a weight it has no basis for.
+    expect(planDraftSchema.safeParse(priced).success).toBe(false);
+  });
+
+  it("reads a draft stored before loads existed", () => {
+    const parsed = storedPlanDraftSchema.safeParse(draft());
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.days[0]?.exercises[0]?.targetLoadKg).toBeNull();
+  });
+
+  it("refuses a load past the column's precision", () => {
+    const overflow = draft();
+    overflow.days[0] = {
+      ...overflow.days[0],
+      exercises: [exercise({ targetLoadKg: MAX_TARGET_LOAD_KG + 0.01 })],
+    } as never;
+
+    expect(storedPlanDraftSchema.safeParse(overflow).success).toBe(false);
   });
 });
 

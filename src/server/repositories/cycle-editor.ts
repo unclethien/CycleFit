@@ -311,6 +311,8 @@ export class CycleNotEditableError extends Error {
 export type CycleOrigin = {
   source: "manual" | "deterministic" | "ai";
   planDraftId: string | null;
+  /** The cycle this one follows, when it was planned from that cycle's review. */
+  previousCycleId?: string | null;
 };
 
 const MANUAL: CycleOrigin = { source: "manual", planDraftId: null };
@@ -342,6 +344,7 @@ export async function createCycle(
       goal: plan.goal,
       source: origin.source,
       planDraftId: origin.planDraftId,
+      previousCycleId: origin.previousCycleId ?? null,
     });
 
     await writePlanTree(tx, cycleId, plan);

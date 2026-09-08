@@ -32,6 +32,17 @@ export type ReviewPlannedExercise = {
   plannedExerciseId: string;
   exerciseId: string;
   name: string;
+  /**
+   * `exercises.modality`, when the caller has it.
+   *
+   * Read for one question only: whether a plan row for this exercise may state
+   * a weight at all. The engine prescribes a number for every loaded movement
+   * and for every bodyweight one — for the latter it means what goes on the
+   * belt — and only the first of those has a column to hold it. Optional
+   * because nothing else here needs it and a caller that omits it is treated as
+   * loaded, which is the modality of every exercise that has a load to move.
+   */
+  modality?: string | undefined;
   groupId: string | null;
   plannedSets: PlannedSets | null;
   sets: number | null;

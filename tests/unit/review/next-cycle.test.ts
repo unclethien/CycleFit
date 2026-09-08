@@ -19,15 +19,16 @@ import type {
 } from "@/lib/reviews/contract";
 import {
   MAX_CYCLE_TITLE_LENGTH,
-  planDraftSchema,
+  storedPlanDraftSchema,
 } from "@/server/ai/schemas/plan-draft";
 
 /**
  * The draft is checked against the two schemas a real draft has to survive:
- * the wire shape it is stored as (`planDraftSchema`) and the plan tree the
- * gates convert it to before anything is written (`cyclePlanSchema`, through
- * `toCyclePlan` — gate 8 of the safety chain, which is what
- * `first-cycle-generation` runs before `insertDraft`).
+ * the wire shape it is stored as (`storedPlanDraftSchema` — the app's own
+ * draft shape, which unlike the one that reads model output may name a load)
+ * and the plan tree the gates convert it to before anything is written
+ * (`cyclePlanSchema`, through `toCyclePlan` — gate 8 of the safety chain,
+ * which is what `first-cycle-generation` runs before `insertDraft`).
  *
  * A payload that reads well and fails those is not a plan; it is a draft the
  * user waits for and then cannot approve.
@@ -365,7 +366,7 @@ describe("buildDeterministicDraft", () => {
   it("passes the schemas a stored draft has to survive", () => {
     const { payload } = draft();
 
-    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
 
     const plan = cyclePlanSchema.safeParse(
       toCyclePlan(payload, { startsOn: STARTS_ON, newId: minter(5000) }),
@@ -379,19 +380,69 @@ describe("buildDeterministicDraft", () => {
     const { payload } = draft(previousCycle({ title: longTitle }));
 
     expect(payload.cycleTitle).toHaveLength(MAX_CYCLE_TITLE_LENGTH);
-    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
   it("carries a weight increase as the action that authorised it", () => {
     const { payload, actions } = draft();
     const bench = rowFor(payload, BENCH);
 
-    // The payload has no load column, and never has: the prescribed weight
-    // lives on the allowed action this row points at.
     expect(bench.allowedActionId).toBe(actionId(actions, BENCH, "increase_weight"));
     expect(bench.sourceType).toBe("progression");
     expect(bench.explanation).toContain("62.5 kg");
-    expect(bench).toMatchObject({ sets: 3, repMin: 5, repMax: 5, restSeconds: 120 });
+    // 60 kg last cycle, 62.5 prescribed: the number the row carries is the
+    // number the sentence promises, not the old one.
+    expect(bench).toMatchObject({
+      sets: 3,
+      repMin: 5,
+      repMax: 5,
+      restSeconds: 120,
+      targetLoadKg: 62.5,
+    });
+  });
+
+  it("states loads in kilograms however the review was framed", () => {
+    const { payload } = draft(
+      previousCycle({
+        unit: "lb",
+        days: days().map((day) => ({
+          ...day,
+          exercises: day.exercises.map((exercise) =>
+            exercise.exerciseId === BENCH
+              ? { ...exercise, targetLoad: 132.5 }
+              : exercise,
+          ),
+        })),
+      }),
+    );
+
+    // The engine prescribed 62.5 kg; a pound review reads that as 137.80 lb
+    // (snapped to the quarter-plate quantum) and the column stores 62.51 —
+    // the honest cost of showing a lifter their own numbers.
+    expect(rowFor(payload, BENCH).targetLoadKg).toBe(62.51);
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("never puts a weight on a movement the body is the load for", () => {
+    const { payload } = draft(
+      previousCycle({
+        days: days().map((day) => ({
+          ...day,
+          exercises: day.exercises.map((exercise) =>
+            exercise.exerciseId === BENCH
+              ? { ...exercise, modality: "bodyweight" }
+              : exercise,
+          ),
+        })),
+      }),
+    );
+
+    // The engine prescribed 62.5 kg for it either way — for a bodyweight
+    // movement that is what would hang from a belt, and a plan row has no
+    // column for that. Written into the load it would claim the movement
+    // itself weighs 62.5 kg, which the target validator refuses outright.
+    expect(rowFor(payload, BENCH).targetLoadKg).toBeNull();
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
   it("applies an added set to the row and to its individual set targets", () => {
@@ -416,12 +467,12 @@ describe("buildDeterministicDraft", () => {
     const { payload } = draft();
 
     expect(rowFor(payload, PLANK).targetDurationSeconds).toBe(50);
-    // The deload is a load change, so the row's own targets are untouched and
-    // the new weight rides on the action.
+    // The deload moves the weight and nothing else: 100 kg down to 90.
     expect(rowFor(payload, SQUAT)).toMatchObject({
       sets: 5,
       repMin: 5,
       repMax: 5,
+      targetLoadKg: 90,
       sourceType: "progression",
     });
   });
@@ -430,10 +481,12 @@ describe("buildDeterministicDraft", () => {
     const { payload, actions } = draft();
     const curl = rowFor(payload, CURL);
 
+    // Last cycle's 15 kg, held: nothing is added until the pain is clear.
     expect(curl).toMatchObject({
       sets: 3,
       repMin: 8,
       repMax: 8,
+      targetLoadKg: 15,
       sourceType: "established",
     });
     expect(curl.allowedActionId).toBe(actionId(actions, CURL, "no_change"));
@@ -503,7 +556,7 @@ describe("buildDeterministicDraft", () => {
     expect(payload.warnings).toContain(
       "Day 1 drops its superset because its exercises no longer share a set count.",
     );
-    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
   it("refuses a review that offers one exercise two contradictory moves", () => {

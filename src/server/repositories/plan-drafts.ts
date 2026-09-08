@@ -32,6 +32,12 @@ export type InsertDraftInput = {
   aiRunId: string | null;
   payload: PlanDraftPayload;
   status: Extract<PlanDraftStatus, "draft" | "invalid">;
+  /**
+   * The review this draft was planned from. Null for a first cycle, which has
+   * no fortnight behind it; set for a next cycle so the numbers that chose its
+   * targets can still be read back beside it.
+   */
+  cycleReviewId?: string | null;
   /** The gates that refused it. Only ever set alongside `invalid`. */
   validationErrors?: GateError[];
 };
@@ -42,7 +48,7 @@ export async function insertDraft(input: InsertDraftInput): Promise<string> {
   await db.insert(planDrafts).values({
     id,
     userId: input.userId,
-    cycleReviewId: null,
+    cycleReviewId: input.cycleReviewId ?? null,
     aiRunId: input.aiRunId,
     payload: input.payload,
     status: input.status,
