@@ -17,12 +17,15 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<NextResponse> {
+  // Limit before authenticating, as every other handler does: this endpoint has
+  // the largest body allowance in the app, and the session lookup is a database
+  // round trip that an unauthenticated flood should not reach.
+  const limited = enforceRateLimit(request, "workout-recovery", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
   if (request.headers.get(QUEUE_OWNER_HEADER) !== auth.user.id)
     return apiError("forbidden", "This queued workout belongs to a different account.");
-  const limited = enforceRateLimit(request, "workout-recovery", MUTATION_RATE_LIMIT);
-  if (limited) return limited;
   // The original queue operation may already occupy its full body allowance.
   // Recovery adds a bounded signed token and wrapper without shrinking that limit.
   const body = await parseJsonBody(

@@ -769,12 +769,12 @@ export async function applyEditWithin(
     lock: true,
   });
   if (!loaded.ok) {
-    if (loaded.reason === "stale_revision") await markStale(tx, recorded.id, now);
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
     return { ok: false, reason: loaded.reason };
   }
   const context = loaded.context;
   if (context.contextHash !== recorded.contextHash) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return { ok: false, reason: "context_changed" };
   }
 
@@ -793,18 +793,18 @@ export async function applyEditWithin(
     envelope.data.baseRevision !== recorded.baseRevision ||
     envelope.data.policyVersion !== EDIT_PERMISSION_POLICY_VERSION
   ) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return { ok: false, reason: "invalid_edit" };
   }
 
   const inputs = await loadEditInputs(tx, userId, context);
   if (inputs.unit !== envelope.data.unit) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     return { ok: false, reason: "context_changed" };
   }
   const items = resolveItems(inputs, userId, envelope.data.items);
   if (!items.ok) {
-    await markStale(tx, recorded.id, now);
+    await markStale(tx, recorded, now);
     // An id that no longer resolves means the plan or the log moved under the
     // review; the specific reasons keep their own message.
     return {
@@ -831,7 +831,15 @@ export async function applyEditWithin(
         restSeconds: item.write.restSeconds,
         ...(item.change.mode === "substitute" ? { targetAssistedLoadKg: null } : {}),
       })
-      .where(eq(plannedExercises.id, item.row.id));
+      // The day is named as well as the row. The row id came from the locked
+      // owned cycle, so this cannot narrow the write today; it means the
+      // statement is still safe read on its own tomorrow.
+      .where(
+        and(
+          eq(plannedExercises.id, item.row.id),
+          eq(plannedExercises.workoutDayId, item.row.workoutDayId),
+        ),
+      );
   }
   await advanceCycleRevision(tx, userId, recorded.cycleId);
   await markDecided(tx, userId, recorded.draftId, "approved");

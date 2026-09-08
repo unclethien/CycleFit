@@ -1,5 +1,9 @@
 import type { CoachPreferences } from "@/lib/coach/preferences";
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
+import {
+  BLOCK,
+  sanitizeUserText as sanitize,
+} from "@/server/ai/prompts/user-data-block";
 import type {
   CoachActionOffer,
   CoachContext,
@@ -22,8 +26,6 @@ import type {
  */
 
 export const COACH_PROMPT_VERSION = "coach-v1";
-
-const BLOCK = { open: "<user-data", close: "</user-data>" } as const;
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -173,9 +175,4 @@ function offerLine(offer: CoachActionOffer): string {
         .map((candidate) => `${candidate.name} [${candidate.exerciseId}]`)
         .join(", ")} (proposal kind substitute_exercise).`;
   }
-}
-
-/** The closing marker is stripped, not escaped: a break-out attempt loses it. */
-function sanitize(text: string): string {
-  return text.split(BLOCK.close).join("");
 }

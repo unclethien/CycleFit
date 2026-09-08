@@ -300,7 +300,7 @@ async function resetEligibility(
     lock,
   });
   const refuse = async (reason: ReplacementFailure) => {
-    if (lock) await markStale(tx, recorded.id, now);
+    if (lock) await markStale(tx, recorded, now);
     return { ok: false as const, reason };
   };
   if (!loaded.ok) return refuse(loaded.reason);

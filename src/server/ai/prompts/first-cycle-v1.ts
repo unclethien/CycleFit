@@ -11,6 +11,7 @@ import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
+import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
@@ -31,9 +32,6 @@ import type { ChatMessage } from "@/server/ai/gateway/structured-output";
  */
 
 export const PROMPT_VERSION = "first-cycle-v3";
-
-/** The fence around anything the user typed. */
-const BLOCK = { open: "<user-data", close: "</user-data>" } as const;
 
 const WEEKDAY_NAMES = [
   "Sunday",
@@ -166,15 +164,4 @@ function candidateLine(candidate: PlanCandidate): string {
     // on three thousand lines; what varies is which of the rest apply.
     allowed.length === 0 ? "sets+restSeconds only" : allowed.join("+"),
   ].join(" | ");
-}
-
-/**
- * User text, made safe to sit inside the data block.
- *
- * The closing marker is stripped rather than escaped: a user whose goal
- * genuinely contains it loses twelve characters, and a user trying to break out
- * of the block loses the attempt.
- */
-function sanitizeUserText(text: string): string {
-  return text.split(BLOCK.close).join("");
 }

@@ -645,12 +645,31 @@ describe("an operation the server refused", () => {
     expect(await screen.findByTestId(`discard-${op.opId}`)).toBeDefined();
   });
 
+  it("asks before discarding it, and keeps it if the answer is no", async () => {
+    const opId = await withFailedOp();
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("failed-operations"));
+    await userEvent.click(await screen.findByTestId(`discard-${opId}`));
+
+    // The first tap only asks. Nothing is thrown away yet, and the sheet says
+    // what would be lost.
+    const confirm = await screen.findByTestId(`discard-confirm-${opId}`);
+    expect(confirm.textContent).toContain("only copy");
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+
+    await userEvent.click(screen.getByTestId(`discard-cancel-${opId}`));
+    expect(screen.queryByTestId(`discard-confirm-${opId}`)).toBeNull();
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+  });
+
   it("can discard it, which unblocks the rest of the session", async () => {
     const opId = await withFailedOp();
     renderLogger();
 
     await userEvent.click(await screen.findByTestId("failed-operations"));
     await userEvent.click(await screen.findByTestId(`discard-${opId}`));
+    await userEvent.click(await screen.findByTestId(`discard-confirmed-${opId}`));
 
     await waitFor(async () => {
       expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);

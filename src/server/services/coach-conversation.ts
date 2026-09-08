@@ -29,8 +29,10 @@ import {
   failCoachTurn,
   findCoachThread,
   findPlanChangeRequestById,
+  findThreadProposals,
   readCoachMessages,
   recordPlanChangeRequest,
+  deleteCoachThread,
   type CoachMessageRow,
 } from "@/server/repositories/coach";
 import { findPreferences } from "@/server/repositories/profile";
@@ -305,6 +307,29 @@ export function abortThreadInFlight(threadId: string): void {
     entry.controller.abort(new DOMException("thread deleted", "AbortError"));
     inFlight.delete(messageId);
   }
+}
+
+/**
+ * Deletes a conversation and revokes what it proposed.
+ *
+ * Three things have to end together, because each outlives the other two on its
+ * own. The rows go, so the content is gone. Any reply still being generated is
+ * aborted, so nothing arrives to complete a message that no longer exists. And
+ * every still-open proposal the conversation recorded is withdrawn — a proposal
+ * is a row in `plan_change_requests`, not a message, so deleting the thread
+ * leaves it approvable from a screen the user believes they closed. Withdrawal
+ * runs first: the link to the proposal lives on the message and cascades away
+ * with the thread. Cancelling goes through the same path a dismissal from the
+ * review card takes, so a drafted replacement cycle is discarded with it.
+ */
+export async function deleteCoachConversation(
+  userId: string,
+  threadId: string,
+): Promise<void> {
+  for (const proposal of await findThreadProposals(userId, threadId))
+    await cancelPlanChange(userId, proposal.cycleId, proposal.requestId);
+  await deleteCoachThread(userId, threadId);
+  abortThreadInFlight(threadId);
 }
 
 export function toView(row: CoachMessageRow): CoachMessageView {

@@ -3,6 +3,7 @@ import { and, eq, ne } from "drizzle-orm";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { TransactionRunner } from "@/server/db/client";
 import { planChangeRequests } from "@/server/db/schema";
+import { markDecided } from "@/server/repositories/plan-drafts";
 
 /**
  * What every plan control shares once a user approves a recorded request.
@@ -54,18 +55,41 @@ export async function resolveApproval(
   return { kind: "pending", recorded };
 }
 
+/**
+ * Retires the proposal envelope behind a closed edit request.
+ *
+ * Only an edit's draft is retired here. An edit's draft *is* the proposal — it
+ * holds the items and nothing else points at it — so a closed request leaves it
+ * with nothing that could ever approve it. A reset's draft owns a generated
+ * draft cycle, which has to be deleted in the same breath or it is orphaned;
+ * withdrawing one is `cancelPlanChange`'s job, not this one's.
+ */
+async function retireEditDraft(
+  tx: TransactionRunner,
+  row: { userId: string; kind: string; draftId: string | null },
+): Promise<void> {
+  if (row.kind !== "edit" || row.draftId === null) return;
+  await markDecided(tx, row.userId, row.draftId, "rejected");
+}
+
 /** A request whose reviewed context no longer holds is closed, not retried. */
 export async function markStale(
   tx: TransactionRunner,
-  id: string,
+  recorded: Pick<RecordedPlanChange, "id" | "userId" | "kind" | "draftId">,
   now: Date,
 ): Promise<void> {
-  await tx
+  const [closed] = await tx
     .update(planChangeRequests)
     .set({ status: "stale", decidedAt: now })
     .where(
-      and(eq(planChangeRequests.id, id), eq(planChangeRequests.status, "pending")),
-    );
+      and(
+        eq(planChangeRequests.id, recorded.id),
+        eq(planChangeRequests.status, "pending"),
+      ),
+    )
+    .returning({ id: planChangeRequests.id });
+  // Nothing to retire when the row was already decided by someone else.
+  if (closed) await retireEditDraft(tx, recorded);
 }
 
 /**
@@ -76,20 +100,31 @@ export async function markStale(
  */
 export async function markOthersStale(
   tx: TransactionRunner,
+  userId: string,
   cycleId: string,
   appliedId: string,
   now: Date,
 ): Promise<void> {
-  await tx
+  const closed = await tx
     .update(planChangeRequests)
     .set({ status: "stale", decidedAt: now })
     .where(
       and(
+        // The owner is named as well as the cycle. A cycle belongs to one user,
+        // so this cannot narrow the update today; it means the statement does
+        // not rely on a caller having proved ownership first.
+        eq(planChangeRequests.userId, userId),
         eq(planChangeRequests.cycleId, cycleId),
         eq(planChangeRequests.status, "pending"),
         ne(planChangeRequests.id, appliedId),
       ),
-    );
+    )
+    .returning({
+      userId: planChangeRequests.userId,
+      kind: planChangeRequests.kind,
+      draftId: planChangeRequests.draftId,
+    });
+  for (const row of closed) await retireEditDraft(tx, row);
 }
 
 export async function markApplied(
