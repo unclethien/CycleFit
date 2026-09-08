@@ -8,7 +8,8 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
  * The plan controls and the coach entry points, against the real standalone
- * server (phase 4 of plans/260907-1605-ai-coach-and-plan-controls).
+ * server: PRODUCT_SPEC.md §27 journeys 26, 27 and 29, and phase 4 of
+ * plans/260907-1605-ai-coach-and-plan-controls.
  *
  * `ENABLE_AI` is pinned false for this instance (playwright.config.ts), which
  * is deliberate here rather than a limitation: it is the deployment shape the

@@ -7,7 +7,8 @@ import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
- * The coach's name, personality and answer length, saved in Settings.
+ * The coach's name, personality and answer length, saved in Settings
+ * (PRODUCT_SPEC.md §27 journey 25).
  *
  * These are ordinary preferences with no model behind them, so this is the one
  * part of the coach a browser journey can prove end to end on an instance with

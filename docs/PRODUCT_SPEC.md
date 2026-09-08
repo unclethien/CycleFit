@@ -156,12 +156,27 @@ Tables per docs/DATA_MODEL.md. Cycle = exactly 14 days, start/end dates, goal,
 optional previous-cycle ref, source metadata, approval required before
 activation. Statuses: draft/active/completed/archived. One active cycle per user.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
+**Reset**: an active cycle with no started workout can be replaced. The current
+cycle stays active and usable while the replacement is planned and reviewed; the
+swap happens only when the user approves the draft, and cancelling leaves the
+original untouched. A started workout refuses the reset and says so. Endpoint
+contract: docs/DATA_MODEL.md.
 
 ## 13. Workout experience requirements
 
 - **Today screen** (`/today`): today's workout, check-in, estimated duration,
   progression explanation, previous performance, start, reschedule, upcoming;
   rest-day state.
+- **Take rest today**: brings the nearest later rest day in the same plan week
+  forward and shifts the workouts between them by one day, preserving their
+  order and the cycle's own dates. It never crosses a plan week, never drops a
+  session and never moves a started workout. When the move would land a workout
+  on a weekday the user does not train, it needs an explicit one-off exception;
+  when the plan week has no later rest day, it explains that instead of moving
+  anything. Both this and **Reset plan** are online-only server operations
+  applied against the plan revision the user reviewed — a plan that changed in
+  between is refused, not applied blind — and neither is offered while the
+  offline queue holds work. Offline logging is unaffected.
 - **Logger** (phone-optimized, NOT a generic table): large tap targets,
   one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
   select, previous values prefilled, add/remove set, substitution, pain flag,
@@ -324,13 +339,43 @@ lower priority than Excel.
 
 ## 27. E2E journey list (canonical — referenced by tests and plan criteria)
 
-1. First-user setup · 2. Passkey auth · 3. Onboarding · 4. Exercise browsing ·
-2. Exercise filtering · 6. Manual plan creation · 7. Start workout ·
-3. Log strength sets · 9. Log bodyweight set · 10. Log timed exercise ·
-4. Rest timer · 12. Resume partial workout · 13. Finish workout ·
-5. View history · 15. Progression calculation · 16. Cycle review ·
-6. Fake-AI plan generation · 18. Plan approval · 19. Inspiration submission ·
-7. Candidate review · 21. Exercise matching · 22. Offline workout recovery
-   (incl. cold-start: force-quit → airplane mode → open → log).
+One journey per line, because the numbers are referenced elsewhere and a
+compact inline list gets renumbered by the formatter.
+
+1. First-user setup
+2. Passkey auth
+3. Onboarding
+4. Exercise browsing
+5. Exercise filtering
+6. Manual plan creation
+7. Start workout
+8. Log strength sets
+9. Log bodyweight set
+10. Log timed exercise
+11. Rest timer
+12. Resume partial workout
+13. Finish workout
+14. View history
+15. Progression calculation
+16. Cycle review
+17. Fake-AI plan generation
+18. Plan approval
+19. Inspiration submission
+20. Candidate review
+21. Exercise matching
+22. Offline workout recovery (incl. cold-start: force-quit → airplane mode →
+    open → log)
+23. Ask the coach a question from Today or a plan screen, under the name the
+    user gave it
+24. Review a coach proposal: before/after diff, explicit approve or reject
+25. Change coach name, personality and response length
+26. Take rest today: the nearest later rest day in the same plan week comes
+    forward, workout order preserved
+27. Reset a plan: the current one stays live until the replacement is approved
+28. A workout started on a disconnected device against a plan that moved,
+    recovered against the schedule it was written for
+29. An instance with no model behind it: the coach says so, deterministic
+    planning and logging still work
 
 Journeys 1-15 + 22 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.
+23-29 belong to the coach and plan-controls slice of Phase 3.

@@ -178,9 +178,25 @@ Details: TRUENAS_DEPLOYMENT.md, BACKUP_RESTORE.md.
   idempotency ledger, import pipeline, transactional approval.
 - features/: RTL + TanStack Query behavior (optimistic/rollback/retry/offline).
 - e2e/: Playwright, journey list = PRODUCT_SPEC.md §27; offline via
-  context.setOffline (incl. cold-start scenario).
+  context.setOffline (incl. cold-start scenario). The suite runs the production
+  standalone artifact (`pnpm start:standalone`), never a dev server — a dev
+  server has no service worker, so the offline and PWA journeys would prove
+  nothing against it.
+- Each e2e spec file declares its own forwarded client address
+  (`e2e/support/client-address.ts`). The auth limiter allows 20 ceremonies a
+  minute per client address and `TRUSTED_PROXY_HOPS` defaults to 1, so a browser
+  talking straight to localhost sends no `X-Forwarded-For` and every spec would
+  share one "unknown" bucket — a registering journey then fails with "Too many
+  requests" in whichever spec happens to run when the suite crosses the ceiling.
+  A new spec needs a new address; a duplicate silently re-shares a bucket.
+- The coach's conversation journeys (§27 23, 24) are the one part of the list the
+  e2e process cannot reach: the server picks its gateway from `ENABLE_AI` and the
+  deterministic fake is bindable in-process only, so a browser run of those needs
+  either a real provider call or an env-selected gateway seam that does not exist.
+  They are covered by DOM and route tests instead.
 - AI: FakeGateway everywhere; CI never calls OmniRouter.
-  `pnpm verify` = lint + typecheck + unit + component + build. The unit and
-  component suites are separate Vitest projects only because they need different
-  environments (node vs jsdom); both are hermetic, so the gate never needs a
-  database.
+  `pnpm verify` = format:check + lint + typecheck + unit + component + build. The
+  unit and component suites are separate Vitest projects only because they need
+  different environments (node vs jsdom); both are hermetic, so the gate never
+  needs a database. Integration tests need Postgres and run separately
+  (`pnpm test:integration`).
