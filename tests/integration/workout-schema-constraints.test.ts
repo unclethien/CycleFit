@@ -11,6 +11,7 @@ import {
   bodyweightEntries,
   exerciseLogs,
   exercises,
+  personalRecords,
   setLogs,
   trainingCycles,
   users,
@@ -354,6 +355,57 @@ describe("once-a-day rows", () => {
       db
         .insert(bodyweightEntries)
         .values({ userId, measuredOn: "2026-08-25", weightKg: "81.00" }),
+    ).rejects.toSatisfy(isUniqueViolation);
+  });
+});
+
+describe("the current best per exercise", () => {
+  it("refuses a second record in the same category for one exercise", async () => {
+    const plan = await seedPlan({ userId, catalog });
+    const sessionId = await insertSession({ userId, status: "completed" });
+    const planned = plan.planned[0];
+    if (!planned) throw new Error("fixture produced no planned exercises");
+
+    const exerciseLogId = uuidv7();
+    await db.insert(exerciseLogs).values({
+      id: exerciseLogId,
+      sessionId,
+      plannedExerciseId: planned.id,
+      exerciseId: planned.exerciseId,
+      position: 0,
+      ...exerciseHistorySnapshots(planned.exerciseId),
+    });
+
+    const firstSetId = uuidv7();
+    const secondSetId = uuidv7();
+    await db.insert(setLogs).values([
+      { id: firstSetId, exerciseLogId, setNumber: 1, completed: true, loadKg: "95.00" },
+      {
+        id: secondSetId,
+        exerciseLogId,
+        setNumber: 2,
+        completed: true,
+        loadKg: "100.00",
+      },
+    ]);
+
+    const record = {
+      userId,
+      exerciseId: planned.exerciseId,
+      category: "highest_load" as const,
+      achievedAt: new Date(),
+    };
+    await db
+      .insert(personalRecords)
+      .values({ ...record, value: "95.00", setLogId: firstSetId });
+
+    // A record row is the current best, not a log of every best. Beating it is
+    // an update; two finishing workouts racing to insert must not both win and
+    // leave the review choosing between two answers for one exercise.
+    await expect(
+      db
+        .insert(personalRecords)
+        .values({ ...record, value: "100.00", setLogId: secondSetId }),
     ).rejects.toSatisfy(isUniqueViolation);
   });
 });
