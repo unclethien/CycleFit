@@ -8,10 +8,13 @@ import {
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
 import { sameBundle, type TargetBundle } from "@/domain/planning/edit-permissions";
+import type { Unit } from "@/domain/progression/policies";
 import {
   needsManualSetProgression,
   type PlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
+import { toKilograms } from "@/lib/workouts/load-units";
+import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 import type { AllowedActionKind, AllowedActionView } from "@/lib/reviews/contract";
 
 import type {
@@ -31,10 +34,10 @@ import type {
  * it twice — nothing in it is a surprise.
  *
  * The action's `id` travels on every row as `allowedActionId`, so what the
- * draft did can be traced back to the decision that authorised it, and the load
- * the engine prescribed stays where the review put it: the payload carries no
- * load column (a draft has never carried one), so the bundle on the allowed
- * action remains the authority for what the new working weight is.
+ * draft did can be traced back to the decision that authorised it, and the
+ * weight the engine prescribed travels with it as `targetLoadKg` — in
+ * kilograms, whatever unit the review was framed in, because that is the only
+ * unit the plan columns store.
  *
  * Pure, and deterministic in the strong sense: the same review produces the
  * same payload, byte for byte.
@@ -140,6 +143,7 @@ export function buildDeterministicDraft(
             row,
             groupIds,
             explanationFor(row.exercise.exerciseId, byExercise),
+            input.previous.unit,
           ),
         ),
       } satisfies PlanDraftDay;
@@ -154,6 +158,14 @@ export function buildDeterministicDraft(
   };
 }
 
+/** Whether a plan row for this exercise may state a weight. */
+function carriesLoad(exercise: ReviewPlannedExercise): boolean {
+  return variantHasField(
+    setVariantFor({ modality: exercise.modality ?? "strength" }),
+    "load",
+  );
+}
+
 type DraftRow = {
   exercise: ReviewPlannedExercise;
   bundle: TargetBundle;
@@ -165,6 +177,7 @@ function draftExercise(
   row: DraftRow,
   groupIds: ReadonlySet<string>,
   explanation: string,
+  unit: Unit,
 ): PlanDraftExercise {
   const { exercise, bundle } = row;
   const sets = Math.max(1, bundle.sets ?? exercise.plannedSets?.items.length ?? 1);
@@ -180,6 +193,20 @@ function draftExercise(
     sets,
     repMin: bundle.repMin,
     repMax: bundle.repMax,
+    /*
+     * The bundle is in the review's unit; the column is kilograms. Converted
+     * once, here, rather than left for whoever writes the row to remember.
+     *
+     * Only where the movement is externally loaded. A pull-up's prescribed
+     * weight is what would hang from a belt, and a plan row has nowhere to put
+     * that — writing it into `target_load_kg` would say the pull-up itself
+     * weighs 2.5 kg, which the target validator rightly refuses.
+     */
+    targetLoadKg: carriesLoad(exercise)
+      ? bundle.targetLoad === null
+        ? null
+        : toKilograms(bundle.targetLoad, unit)
+      : null,
     targetDurationSeconds: bundle.targetDurationSeconds,
     targetRir: exercise.targetRir,
     targetRpe: exercise.targetRpe,

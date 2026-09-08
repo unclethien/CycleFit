@@ -210,6 +210,17 @@ export type PlanDraftExercise = {
   sets: number;
   repMin: number | null;
   repMax: number | null;
+  /**
+   * The working load in kilograms, when the plan has a basis for one.
+   *
+   * Optional because most drafts have none and must keep their existing shape:
+   * a first cycle has no history to read a weight off, and a model is never
+   * offered the field at all (`@/server/ai/schemas/plan-draft` leaves it out of
+   * the schema that parses model output, so an invented number cannot arrive).
+   * The deterministic next cycle is the one producer — it takes the weight the
+   * progression engine derived from the log.
+   */
+  targetLoadKg?: number | null | undefined;
   targetDurationSeconds: number | null;
   targetRir: number | null;
   targetRpe: number | null;

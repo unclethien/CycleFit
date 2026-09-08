@@ -212,6 +212,30 @@ describe("validateFirstCycle", () => {
     ).toBe(true);
   });
 
+  it("carries a stated load into the plan tree and refuses one the exercise cannot hold", () => {
+    const priced = defaultDays().map((day) =>
+      day.isRest
+        ? day
+        : { ...day, exercises: [repExercise({ targetLoadKg: 62.5 }), holdExercise()] },
+    );
+    const result = validateFirstCycle(draft(priced), context());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.plan.days[0]?.exercises[0]?.targetLoadKg).toBe(62.5);
+    // The hold still states none, and the plank is what proves a load is not
+    // just passed through unexamined.
+    expect(result.plan.days[0]?.exercises[1]?.targetLoadKg).toBeNull();
+
+    const onAHold = defaultDays().map((day) =>
+      day.isRest
+        ? day
+        : { ...day, exercises: [repExercise(), holdExercise({ targetLoadKg: 20 })] },
+    );
+
+    expect(gatesOf(validateFirstCycle(draft(onAHold), context()))).toEqual([7]);
+  });
+
   it("rejects wrong-day group references and incompatible individual targets", () => {
     const days = defaultDays();
     days[0]!.exercises = [repExercise({ groupId: "elsewhere" })];

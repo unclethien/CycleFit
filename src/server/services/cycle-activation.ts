@@ -10,6 +10,7 @@ import {
   exercises,
   plannedExercises,
   trainingCycles,
+  userProfiles,
   workoutDays,
 } from "@/server/db/schema";
 import { markDecided } from "@/server/repositories/plan-drafts";
@@ -19,6 +20,7 @@ import {
 } from "@/server/repositories/cycle-revisions";
 import { loadPlanningContext } from "@/server/services/planning-context";
 import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
+import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
  * Making a cycle live.
@@ -80,6 +82,7 @@ export async function activateDraftCycle(
       startsOn: trainingCycles.startsOn,
       goal: trainingCycles.goal,
       planDraftId: trainingCycles.planDraftId,
+      previousCycleId: trainingCycles.previousCycleId,
     })
     .from(trainingCycles)
     .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
@@ -284,6 +287,23 @@ export async function activateDraftCycle(
    * on a cycle that is already live. The same read-then-write shape had to
    * be fixed once already in the custom exercise create.
    */
+  /*
+   * The cycle this draft follows, if any, has to stop being live in the same
+   * commit: the one-active index permits exactly one, so completing the old
+   * fortnight and starting the new one are two halves of one act. A cycle
+   * whose fortnight has not run out yet is not finished, and the honest answer
+   * to "start the next one" is that one is already running.
+   */
+  if (cycle.previousCycleId !== null) {
+    const closed = await completePreviousCycle(
+      tx,
+      userId,
+      cycle.previousCycleId,
+      activatedAt,
+    );
+    if (!closed.ok) return closed;
+  }
+
   await captureCycleRevision(tx, userId, cycleId);
   const activated = await tx
     .update(trainingCycles)
@@ -302,6 +322,59 @@ export async function activateDraftCycle(
   }
 
   return { ok: true, activatedAt } as const;
+}
+
+/**
+ * Ends the fortnight the draft succeeds, when it is still running.
+ *
+ * A previous cycle that is already archived or completed needs nothing — the
+ * reset workflow archives it before activating the replacement, and reviewing
+ * a cycle completes it — so only a live one is touched here. Its snapshot is
+ * appended after the status change, matching every other close, because
+ * recovery reads only the revisions that were active.
+ */
+async function completePreviousCycle(
+  tx: TransactionRunner,
+  userId: string,
+  previousCycleId: string,
+  activatedAt: Date,
+): Promise<ActivationOutcome> {
+  const [previous] = await tx
+    .select({
+      id: trainingCycles.id,
+      status: trainingCycles.status,
+      endsOn: trainingCycles.endsOn,
+    })
+    .from(trainingCycles)
+    .where(
+      and(eq(trainingCycles.id, previousCycleId), eq(trainingCycles.userId, userId)),
+    )
+    .for("update")
+    .limit(1);
+
+  if (!previous || previous.status !== "active") return { ok: true, activatedAt };
+
+  const [profile] = await tx
+    .select({ timezone: userProfiles.timezone })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId))
+    .limit(1);
+  const today = localDate(activatedAt, resolveTimeZone(profile?.timezone));
+
+  if (today <= previous.endsOn) return { ok: false, reason: "already_active" };
+
+  await captureCycleRevision(tx, userId, previous.id);
+  const completed = await tx
+    .update(trainingCycles)
+    .set({ status: "completed" })
+    .where(and(eq(trainingCycles.id, previous.id), eq(trainingCycles.status, "active")))
+    .returning({ id: trainingCycles.id });
+
+  // Something else changed it under the lock we thought we held.
+  if (completed.length === 0) return { ok: false, reason: "already_active" };
+  await advanceCycleRevision(tx, userId, previous.id);
+
+  return { ok: true, activatedAt };
 }
 
 function numeric(value: string | null): number | null {

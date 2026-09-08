@@ -1,0 +1,618 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { asc, eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+
+import { resetAiGateway } from "@/server/ai/gateway";
+import { db, pool } from "@/server/db/client";
+import {
+  equipment,
+  exercises,
+  planDrafts,
+  plannedExercises,
+  trainingCycles,
+  userEquipment,
+  userProfiles,
+  users,
+  workoutDays,
+} from "@/server/db/schema";
+import { resetRateLimits } from "@/server/http/rate-limit";
+import { activateCycle } from "@/server/services/cycle-activation";
+import { computeCycleReview } from "@/server/services/cycle-review";
+import {
+  createDeterministicNextCycle,
+  nextCycleStart,
+} from "@/server/services/deterministic-plan";
+import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { sidesFor } from "@/lib/workouts/modality";
+import {
+  EQUIPMENT_ITEMS,
+  resetCatalog,
+  seedCatalog,
+} from "../fixtures/exercise-catalog";
+import { addDays, resetWorkouts } from "../fixtures/workout-plan";
+
+/**
+ * The loop that keeps training going: a fortnight ends, its review chooses one
+ * move per exercise, and the next fortnight is built from those moves and
+ * approved by hand.
+ *
+ * The previous cycle is generated rather than hand-seeded because the draft it
+ * produces has to pass the same gates a generated plan does — it repeats the
+ * old cycle's exercises, so those exercises must still be ones the user's
+ * equipment, restrictions and schedule allow. Its window is then moved back a
+ * whole fortnight, which closes it without shifting a single weekday.
+ */
+
+const signedInUser = { id: "", displayName: "Planner", isAdmin: false };
+vi.mock("@/server/auth/middleware", () => ({
+  requireApiUser: () => Promise.resolve({ ok: true, user: signedInUser }),
+}));
+
+const planRoute =
+  await import("@/app/api/cycles/[cycleId]/review/deterministic-plan/route");
+
+/** The generated cycle starts today, so the schedule is pinned to its weekday. */
+const startsOnWeekday = new Date().getUTCDay();
+const AVAILABLE_DAYS = [
+  startsOnWeekday,
+  (startsOnWeekday + 2) % 7,
+  (startsOnWeekday + 4) % 7,
+];
+
+const TODAY = new Date().toISOString().slice(0, 10);
+/** Moved back two whole weeks: the window closed yesterday, weekdays unchanged. */
+const SHIFT_DAYS = 14;
+
+let userId: string;
+let previousCycleId: string;
+let previousStartsOn: string;
+let previousEndsOn: string;
+
+type PlannedRow = {
+  id: string;
+  workoutDayId: string;
+  dayOffset: number;
+  exerciseId: string;
+  position: number;
+  sets: number | null;
+  repMax: number | null;
+  targetLoadKg: string | null;
+  targetDurationSeconds: number | null;
+  laterality: string | null;
+  modality: string;
+};
+
+async function equip(...slugs: string[]): Promise<void> {
+  const rows = await db
+    .select({ id: equipment.id, slug: equipment.slug })
+    .from(equipment);
+  for (const slug of slugs) {
+    const row = rows.find((candidate) => candidate.slug === slug);
+    if (!row) throw new Error(`fixture has no equipment ${slug}`);
+    await db.insert(userEquipment).values({ userId, equipmentId: row.id });
+  }
+}
+
+/** The cycle's plan as the rows hold it, in the order it is trained. */
+async function planOf(cycleId: string): Promise<PlannedRow[]> {
+  return db
+    .select({
+      id: plannedExercises.id,
+      workoutDayId: plannedExercises.workoutDayId,
+      dayOffset: workoutDays.dayOffset,
+      exerciseId: plannedExercises.exerciseId,
+      position: plannedExercises.position,
+      sets: plannedExercises.sets,
+      repMax: plannedExercises.repMax,
+      targetLoadKg: plannedExercises.targetLoadKg,
+      targetDurationSeconds: plannedExercises.targetDurationSeconds,
+      laterality: exercises.laterality,
+      modality: exercises.modality,
+    })
+    .from(plannedExercises)
+    .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+    .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+    .where(eq(workoutDays.cycleId, cycleId))
+    .orderBy(asc(workoutDays.dayOffset), asc(plannedExercises.position));
+}
+
+async function daysOf(cycleId: string) {
+  return db
+    .select({
+      dayOffset: workoutDays.dayOffset,
+      isRest: workoutDays.isRest,
+      name: workoutDays.name,
+    })
+    .from(workoutDays)
+    .where(eq(workoutDays.cycleId, cycleId))
+    .orderBy(asc(workoutDays.dayOffset));
+}
+
+async function cycleRow(cycleId: string) {
+  const [row] = await db
+    .select()
+    .from(trainingCycles)
+    .where(eq(trainingCycles.id, cycleId));
+  return row!;
+}
+
+type StartedDay = {
+  sessionId: string;
+  dayDate: string;
+  rows: PlannedRow[];
+  logs: { plannedExerciseId: string; setLogs: { id: string }[] }[];
+};
+
+/**
+ * Starts the day's workout with a row for every planned set, which is what the
+ * phone mints from the snapshot and what the applier insists on.
+ */
+async function startDay(dayOffset: number): Promise<StartedDay> {
+  const rows = (await planOf(previousCycleId)).filter(
+    (row) => row.dayOffset === dayOffset,
+  );
+  if (rows.length === 0) throw new Error(`day ${dayOffset} plans no work`);
+
+  const dayDate = addDays(previousStartsOn, dayOffset);
+  const sessionId = uuidv7();
+  const logs = rows.map((row) => ({
+    id: uuidv7(),
+    plannedExerciseId: row.id,
+    exerciseId: row.exerciseId,
+    position: row.position,
+    setLogs: Array.from({ length: row.sets ?? 0 }, (_unused, index) =>
+      sidesFor(row.laterality).map((side) => ({
+        id: uuidv7(),
+        setNumber: index + 1,
+        ...(side === "both" ? {} : { side }),
+      })),
+    ).flat(),
+  }));
+
+  const started = await applyWorkoutOperation({
+    userId,
+    operation: {
+      operationId: uuidv7(),
+      kind: "start_session",
+      entityId: sessionId,
+      payload: {
+        cycleId: previousCycleId,
+        workoutDayId: rows[0]!.workoutDayId,
+        startedAt: `${dayDate}T17:00:00.000Z`,
+        timezone: "UTC",
+        exerciseLogs: logs,
+      },
+    },
+  });
+  if (started.status === "rejected")
+    throw new Error(`start refused: ${started.message}`);
+
+  return { sessionId, dayDate, rows, logs };
+}
+
+/**
+ * Ticks every set at the top of what the plan asked for, in the measurement
+ * the exercise is logged in: a load and reps for weights, reps alone for
+ * bodyweight work, seconds for a hold.
+ */
+async function tickEverySet(day: StartedDay): Promise<void> {
+  for (const [logIndex, log] of day.logs.entries()) {
+    const row = day.rows[logIndex]!;
+    const measured =
+      row.modality === "isometric" || row.modality === "timed"
+        ? { durationSeconds: row.targetDurationSeconds ?? 60 }
+        : row.modality === "bodyweight"
+          ? { reps: row.repMax ?? 12 }
+          : { reps: row.repMax ?? 12, loadKg: Number(row.targetLoadKg ?? 60) };
+
+    for (const [index, set] of log.setLogs.entries()) {
+      const completed = await applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: set.id,
+          payload: {
+            completedAt: `${day.dayDate}T17:${String(10 + index).padStart(2, "0")}:00.000Z`,
+            ...measured,
+          },
+        },
+      });
+      if (completed.status === "rejected")
+        throw new Error(`set refused: ${completed.message}`);
+    }
+  }
+}
+
+async function finishDay(day: StartedDay): Promise<void> {
+  const finished = await applyWorkoutOperation({
+    userId,
+    operation: {
+      operationId: uuidv7(),
+      kind: "finish_session",
+      entityId: day.sessionId,
+      payload: { completedAt: `${day.dayDate}T18:00:00.000Z` },
+    },
+  });
+  if (finished.status === "rejected")
+    throw new Error(`finish refused: ${finished.message}`);
+}
+
+/** One finished workout of a day, every set at the top of its target. */
+async function trainDay(dayOffset: number): Promise<void> {
+  const day = await startDay(dayOffset);
+  await tickEverySet(day);
+  await finishDay(day);
+}
+
+/** The offsets the cycle plans work on, in order. */
+async function workoutOffsets(): Promise<number[]> {
+  return (await daysOf(previousCycleId))
+    .filter((day) => !day.isRest)
+    .map((day) => day.dayOffset);
+}
+
+/** Trains the cycle's first two workout days, then reviews the fortnight. */
+async function trainAndReview(): Promise<string> {
+  for (const dayOffset of (await workoutOffsets()).slice(0, 2)) {
+    await trainDay(dayOffset);
+  }
+
+  const computed = await computeCycleReview(userId, previousCycleId);
+  if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+  return computed.review.id;
+}
+
+beforeEach(async () => {
+  resetRateLimits();
+  resetAiGateway();
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  await seedCatalog();
+
+  userId = uuidv7();
+  signedInUser.id = userId;
+  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db.insert(userProfiles).values({
+    userId,
+    timezone: "UTC",
+    unitSystem: "metric",
+    primaryGoal: "Get stronger",
+    trainingExperience: "advanced",
+    availableDays: AVAILABLE_DAYS,
+    maxWorkoutMinutes: 90,
+    onboardedAt: new Date(),
+  });
+  await equip(
+    EQUIPMENT_ITEMS[0].slug,
+    EQUIPMENT_ITEMS[1].slug,
+    EQUIPMENT_ITEMS[2].slug,
+  );
+
+  const generated = await generateFirstCycle(userId);
+  if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
+  previousCycleId = generated.cycleId;
+  const activated = await activateCycle(userId, previousCycleId);
+  if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+  // A whole fortnight back, so the window is closed and every day still falls
+  // on the weekday the plan was written for.
+  previousStartsOn = addDays(TODAY, -SHIFT_DAYS);
+  previousEndsOn = addDays(previousStartsOn, 13);
+  await db
+    .update(trainingCycles)
+    .set({ startsOn: previousStartsOn, endsOn: previousEndsOn })
+    .where(eq(trainingCycles.id, previousCycleId));
+});
+
+afterAll(async () => {
+  resetAiGateway();
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  await pool.end();
+});
+
+describe("the next cycle's start date", () => {
+  it("follows the old cycle, and keeps its weekday when the review is late", () => {
+    expect(nextCycleStart("2026-09-06", "2026-09-05")).toBe("2026-09-07");
+    expect(nextCycleStart("2026-09-06", "2026-09-07")).toBe("2026-09-07");
+    // Read four days late: the next matching weekday, not an arbitrary Friday
+    // that would put every workout on a day the user never offered.
+    expect(nextCycleStart("2026-09-06", "2026-09-11")).toBe("2026-09-14");
+    expect(nextCycleStart("2026-09-06", "2026-09-14")).toBe("2026-09-14");
+  });
+});
+
+describe("planning the next cycle from a review", () => {
+  it("repeats the old fortnight with the targets the engine moved", async () => {
+    const reviewId = await trainAndReview();
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+    expect(created.existing).toBe(false);
+
+    const next = await cycleRow(created.cycleId);
+    expect(next.status).toBe("draft");
+    expect(next.source).toBe("deterministic");
+    expect(next.previousCycleId).toBe(previousCycleId);
+    expect(next.startsOn).toBe(addDays(previousEndsOn, 1));
+    expect(next.endsOn).toBe(addDays(next.startsOn, 13));
+
+    // The draft records which review chose its targets, and no model was asked.
+    const [draft] = await db
+      .select({
+        id: planDrafts.id,
+        status: planDrafts.status,
+        aiRunId: planDrafts.aiRunId,
+        cycleReviewId: planDrafts.cycleReviewId,
+      })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, next.planDraftId!));
+    expect(draft?.status).toBe("draft");
+    expect(draft?.aiRunId).toBeNull();
+    expect(draft?.cycleReviewId).toBe(reviewId);
+
+    // The shape carries over: same days, same rests, same exercises in order.
+    const [oldDays, newDays] = await Promise.all([
+      daysOf(previousCycleId),
+      daysOf(created.cycleId),
+    ]);
+    expect(newDays.map((day) => [day.dayOffset, day.isRest])).toEqual(
+      oldDays.map((day) => [day.dayOffset, day.isRest]),
+    );
+
+    const [oldPlan, newPlan] = await Promise.all([
+      planOf(previousCycleId),
+      planOf(created.cycleId),
+    ]);
+    expect(newPlan.map((row) => [row.dayOffset, row.position, row.exerciseId])).toEqual(
+      oldPlan.map((row) => [row.dayOffset, row.position, row.exerciseId]),
+    );
+    // New rows, not the old ones re-parented: history stays attached to the
+    // cycle it was logged against.
+    expect(newPlan.filter((row) => oldPlan.some((old) => old.id === row.id))).toEqual(
+      [],
+    );
+
+    /*
+     * The first cycle named no weights — it had no history to read one off —
+     * and every set of the two days trained was taken to the top of its range
+     * at 60 kg. So the next cycle is the first plan in this user's history to
+     * state a load, and it states one above what was lifted. An exercise
+     * nobody trained still has nothing to read, and a movement the body is the
+     * load for never acquires a weight at all.
+     *
+     * Trained is a property of the exercise, not of the day: the second week
+     * repeats the first, and one exercise has one progression decision however
+     * many days ask for it.
+     */
+    const trainedOffsets = new Set((await workoutOffsets()).slice(0, 2));
+    const trained = new Set(
+      oldPlan
+        .filter((row) => trainedOffsets.has(row.dayOffset))
+        .map((row) => row.exerciseId),
+    );
+    const oldAt = (row: PlannedRow) =>
+      oldPlan.find(
+        (candidate) =>
+          candidate.dayOffset === row.dayOffset && candidate.position === row.position,
+      );
+
+    const heavier = newPlan.filter(
+      (row) =>
+        trained.has(row.exerciseId) &&
+        row.modality === "strength" &&
+        row.targetLoadKg !== null &&
+        Number(row.targetLoadKg) > 60,
+    );
+    expect(heavier.length).toBeGreaterThan(0);
+
+    for (const row of newPlan) {
+      const old = oldAt(row);
+      expect(old?.targetLoadKg).toBeNull();
+
+      if (row.modality !== "strength" || !trained.has(row.exerciseId)) {
+        expect(row.targetLoadKg).toBeNull();
+        continue;
+      }
+      expect(Number(row.targetLoadKg)).toBeGreaterThan(60);
+    }
+
+    // Reps come back to the floor of the range when the weight goes up.
+    for (const row of heavier) {
+      const old = oldAt(row);
+      expect(row.repMax).toBe(old?.repMax ?? null);
+    }
+  });
+
+  it("hands back the draft it already planned instead of a second one", async () => {
+    await trainAndReview();
+
+    const first = await createDeterministicNextCycle(userId, previousCycleId);
+    const second = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!first.ok || !second.ok) throw new Error("planning refused");
+
+    expect(second).toEqual({ ok: true, cycleId: first.cycleId, existing: true });
+    const drafts = await db
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.status, "draft"));
+    expect(drafts).toEqual([{ id: first.cycleId }]);
+  });
+
+  it("refuses without a review, and while one is stale", async () => {
+    expect(await createDeterministicNextCycle(userId, previousCycleId)).toEqual({
+      ok: false,
+      reason: "no_review",
+    });
+
+    const offsets = await workoutOffsets();
+    await trainDay(offsets[0]!);
+
+    // A workout still open when the review was computed, drained afterwards.
+    const late = await startDay(offsets[1]!);
+    await tickEverySet(late);
+
+    const computed = await computeCycleReview(
+      userId,
+      previousCycleId,
+      new Date(Date.now() - 3_600_000),
+    );
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const finished = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: late.sessionId,
+        payload: { completedAt: new Date().toISOString() },
+      },
+    });
+    if (finished.status === "rejected")
+      throw new Error(`finish refused: ${finished.message}`);
+
+    expect(await createDeterministicNextCycle(userId, previousCycleId)).toEqual({
+      ok: false,
+      reason: "stale_review",
+    });
+
+    // Recomputed, and the plan can be built from numbers that read the whole log.
+    const refreshed = await computeCycleReview(userId, previousCycleId);
+    if (!refreshed.ok) throw new Error(`recompute refused: ${refreshed.reason}`);
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    expect(created.ok).toBe(true);
+  });
+
+  it("refuses while another plan is waiting or another cycle is live", async () => {
+    await trainAndReview();
+
+    const other = uuidv7();
+    await db.insert(trainingCycles).values({
+      id: other,
+      userId,
+      status: "draft",
+      startsOn: TODAY,
+      endsOn: addDays(TODAY, 13),
+      goal: "A plan of their own",
+      source: "manual",
+    });
+    expect(await createDeterministicNextCycle(userId, previousCycleId)).toEqual({
+      ok: false,
+      reason: "draft_exists",
+    });
+
+    await db
+      .update(trainingCycles)
+      .set({ status: "active" })
+      .where(eq(trainingCycles.id, other));
+    expect(await createDeterministicNextCycle(userId, previousCycleId)).toEqual({
+      ok: false,
+      reason: "already_active",
+    });
+  });
+});
+
+describe("activating the cycle that follows another", () => {
+  it("ends the fortnight it succeeds and goes live in its place", async () => {
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok) throw new Error(`planning refused: ${created.reason}`);
+
+    // The review already completed the old cycle; put it back to live to prove
+    // activation closes it rather than relying on that having happened.
+    await db
+      .update(trainingCycles)
+      .set({ status: "active" })
+      .where(eq(trainingCycles.id, previousCycleId));
+    const before = await cycleRow(previousCycleId);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    const previous = await cycleRow(previousCycleId);
+    const next = await cycleRow(created.cycleId);
+    expect(previous.status).toBe("completed");
+    expect(previous.revision).toBe(before.revision + 1);
+    expect(next.status).toBe("active");
+    expect(next.approvedAt).not.toBeNull();
+
+    const [draft] = await db
+      .select({ status: planDrafts.status, decidedAt: planDrafts.decidedAt })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, next.planDraftId!));
+    expect(draft?.status).toBe("approved");
+    expect(draft?.decidedAt).not.toBeNull();
+  });
+
+  it("refuses while the fortnight it succeeds is still running", async () => {
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok) throw new Error(`planning refused: ${created.reason}`);
+
+    // Live again and not yet over: starting the next cycle now would leave the
+    // user with two live plans, and the honest answer is that one is running.
+    await db
+      .update(trainingCycles)
+      .set({ status: "active", endsOn: addDays(TODAY, 3) })
+      .where(eq(trainingCycles.id, previousCycleId));
+
+    expect(await activateCycle(userId, created.cycleId)).toEqual({
+      ok: false,
+      reason: "already_active",
+    });
+    expect((await cycleRow(previousCycleId)).status).toBe("active");
+    expect((await cycleRow(created.cycleId)).status).toBe("draft");
+  });
+});
+
+describe("the deterministic plan endpoint", () => {
+  const params = (cycleId: string) => ({ params: Promise.resolve({ cycleId }) });
+  const url = (cycleId: string) =>
+    `http://localhost/api/cycles/${cycleId}/review/deterministic-plan`;
+
+  it("plans once, then reports the plan already waiting", async () => {
+    await trainAndReview();
+
+    const first = await planRoute.POST(
+      new Request(url(previousCycleId), { method: "POST" }),
+      params(previousCycleId),
+    );
+    expect(first.status).toBe(200);
+    const created = (await first.json()) as { cycleId: string; existing: boolean };
+    expect(created.existing).toBe(false);
+
+    const second = await planRoute.POST(
+      new Request(url(previousCycleId), { method: "POST" }),
+      params(previousCycleId),
+    );
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ cycleId: created.cycleId, existing: true });
+  });
+
+  it("answers 409 for a cycle nobody has reviewed and 404 for an unknown one", async () => {
+    const unreviewed = await planRoute.POST(
+      new Request(url(previousCycleId), { method: "POST" }),
+      params(previousCycleId),
+    );
+    expect(unreviewed.status).toBe(409);
+    expect(await unreviewed.json()).toMatchObject({ error: { code: "conflict" } });
+
+    const unknown = uuidv7();
+    const missing = await planRoute.POST(
+      new Request(url(unknown), { method: "POST" }),
+      params(unknown),
+    );
+    expect(missing.status).toBe(404);
+
+    const nonsense = await planRoute.POST(
+      new Request(url("not-a-cycle"), { method: "POST" }),
+      params("not-a-cycle"),
+    );
+    expect(nonsense.status).toBe(404);
+  });
+});

@@ -75,6 +75,8 @@ export type FirstCycleResult =
  */
 export type GateExercise = TimedExercise & {
   exerciseId: string;
+  /** Absent on the drafts that carry no load; a stored row always states one. */
+  targetLoadKg?: number | null | undefined;
   targetRir: number | null;
   targetRpe: number | null;
 };
@@ -103,9 +105,13 @@ export function weekdayForOffset(startsOn: string, dayOffset: number): number {
 /**
  * The draft as a `CyclePlan`, ready for `cyclePlanSchema`.
  *
- * A first cycle never carries load: no history means no basis for a number, and
- * a made-up 60 kg is exactly the kind of confident fabrication the safety chain
- * exists to stop. The logger asks for the weight on the first set instead.
+ * Load travels only when the draft states one, which a first cycle never does:
+ * no history means no basis for a number, and a made-up 60 kg is exactly the
+ * kind of confident fabrication the safety chain exists to stop — so the
+ * schema that reads model output has no field for it and the logger asks for
+ * the weight on the first set. A deterministic next cycle does have a basis,
+ * having read the weight off the log through the progression engine, and its
+ * number is carried through here rather than dropped and re-derived.
  */
 export function toCyclePlan(
   draft: PlanDraftPayload,
@@ -148,7 +154,7 @@ export function toCyclePlan(
           sets: exercise.sets,
           repMin: exercise.repMin,
           repMax: exercise.repMax,
-          targetLoadKg: null,
+          targetLoadKg: exercise.targetLoadKg ?? null,
           targetAssistedLoadKg: null,
           targetRir: exercise.targetRir,
           targetRpe: exercise.targetRpe,
@@ -409,7 +415,10 @@ function checkExercises(
         plannedSets: exercise.plannedSets,
         repMin: exercise.repMin,
         repMax: exercise.repMax,
-        targetLoadKg: null,
+        // A load on an exercise that cannot hold one — a plank, a treadmill
+        // interval — is caught here rather than at the insert.
+        targetLoadKg:
+          exercise.targetLoadKg == null ? null : String(exercise.targetLoadKg),
         targetAssistedLoadKg: null,
         targetRir: exercise.targetRir,
         targetRpe: exercise.targetRpe === null ? null : String(exercise.targetRpe),
