@@ -10,6 +10,7 @@ import {
   verifyAuthentication,
   verifyRegistration,
 } from "@/server/auth/webauthn";
+import { displayNameSchema } from "@/lib/auth/display-name";
 import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { createSession, getSessionUser } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
@@ -37,7 +38,7 @@ const credentialResponseSchema = z
 const bodySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("registration"),
-    displayName: z.string().trim().min(1).max(80),
+    displayName: displayNameSchema,
     credentialLabel: z.string().trim().min(1).max(60).optional(),
     inviteToken: z.string().trim().min(1).max(200).optional(),
     response: credentialResponseSchema,

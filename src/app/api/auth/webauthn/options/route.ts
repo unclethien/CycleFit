@@ -6,6 +6,7 @@ import {
   buildRegistrationOptions,
   sweepExpiredChallenges,
 } from "@/server/auth/webauthn";
+import { displayNameSchema } from "@/lib/auth/display-name";
 import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { getSessionUser, sweepExpiredSessions } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
@@ -21,7 +22,7 @@ export const dynamic = "force-dynamic";
 const bodySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("registration"),
-    displayName: z.string().trim().min(1).max(80),
+    displayName: displayNameSchema,
     /** Required for every registration after the first user. */
     inviteToken: z.string().trim().min(1).max(200).optional(),
   }),
