@@ -87,7 +87,7 @@ function FailedSyncBadge({
   pendingCount: number;
   ops: PendingOp[];
 }) {
-  const { engine, db } = useSyncEngine();
+  const { engine, db, queueOwnerId } = useSyncEngine();
   const failed = ops.filter((op) => op.status === "failed");
 
   return (
@@ -104,7 +104,9 @@ function FailedSyncBadge({
           aria-label={`Sync failed. ${pendingCount} pending ${
             pendingCount === 1 ? "change" : "changes"
           }. Review sync problems.`}
-          onClick={() => openFailedOperations({ failed, group: null, engine, db })}
+          onClick={() =>
+            openFailedOperations({ failed, group: null, engine, db, queueOwnerId })
+          }
           data-testid="today-sync-badge"
         >
           <span className="tag danger">{label}</span>

@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+
+import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
+import {
+  COACH_RESPONSE_SCHEMA_VERSION,
+  coachResponseJsonSchema,
+  coachResponseSchema,
+  MAX_COACH_NOTE_LENGTH,
+  MAX_COACH_REPLY_LENGTH,
+} from "@/server/ai/schemas/coach-response";
+
+/**
+ * The only reader of raw coach output. What it refuses matters more than what
+ * it accepts: a proposal shaped like a change in the model's own words, a
+ * weight smuggled in beside an option id, a field the contract never named.
+ * The strict-mode recursion is checked here because the gateway's 400 would
+ * name the request, not the node.
+ */
+
+const PLANNED = "0192f2c2-9f3a-7000-8000-00000000a001";
+const REPLACEMENT = "0192f2c2-9f3a-7000-8000-00000000e002";
+
+function response(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
+    reply: "Today is a full-body day with one squat movement.",
+    proposal: null,
+    proposalReason: null,
+    unsupportedRequest: null,
+    ...overrides,
+  };
+}
+
+describe("coachResponseSchema", () => {
+  it("accepts a plain reply with no proposal", () => {
+    expect(coachResponseSchema.safeParse(response()).success).toBe(true);
+  });
+
+  it("accepts each proposal variant the server can act on", () => {
+    for (const proposal of [
+      { kind: "rest_today" },
+      { kind: "reset_plan" },
+      { kind: "apply_target_option", optionId: "opt-1" },
+      {
+        kind: "substitute_exercise",
+        plannedExerciseId: PLANNED,
+        replacementExerciseId: REPLACEMENT,
+      },
+    ]) {
+      const parsed = coachResponseSchema.safeParse(
+        response({ proposal, proposalReason: "Because you asked." }),
+      );
+      expect(parsed.success, JSON.stringify(proposal)).toBe(true);
+    }
+  });
+
+  it("refuses a proposal kind it has never heard of", () => {
+    expect(
+      coachResponseSchema.safeParse(response({ proposal: { kind: "change_load" } }))
+        .success,
+    ).toBe(false);
+  });
+
+  it("refuses numbers smuggled in beside an option id", () => {
+    expect(
+      coachResponseSchema.safeParse(
+        response({
+          proposal: { kind: "apply_target_option", optionId: "opt-1", weight: 80 },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("refuses a substitution whose ids are not uuids", () => {
+    expect(
+      coachResponseSchema.safeParse(
+        response({
+          proposal: {
+            kind: "substitute_exercise",
+            plannedExerciseId: "day-1-squat",
+            replacementExerciseId: REPLACEMENT,
+          },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("refuses a property the contract does not name", () => {
+    expect(
+      coachResponseSchema.safeParse(response({ appliedChange: true })).success,
+    ).toBe(false);
+  });
+
+  it("refuses an empty reply and a reply that would not fit the column with its notes", () => {
+    expect(coachResponseSchema.safeParse(response({ reply: "   " })).success).toBe(
+      false,
+    );
+    expect(
+      coachResponseSchema.safeParse(
+        response({ reply: "x".repeat(MAX_COACH_REPLY_LENGTH + 1) }),
+      ).success,
+    ).toBe(false);
+    // The reply plus both notes and their separators is exactly the column.
+    expect(MAX_COACH_REPLY_LENGTH + 2 * (MAX_COACH_NOTE_LENGTH + 2)).toBe(
+      COACH_RESPONSE_CHARACTER_LIMIT,
+    );
+  });
+
+  it("bounds the notes that sit under a reply", () => {
+    expect(
+      coachResponseSchema.safeParse(
+        response({ unsupportedRequest: "y".repeat(MAX_COACH_NOTE_LENGTH + 1) }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("refuses a schema version it does not speak", () => {
+    expect(coachResponseSchema.safeParse(response({ schemaVersion: 2 })).success).toBe(
+      false,
+    );
+  });
+});
+
+function objectNodes(node: unknown, found: Record<string, unknown>[] = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) objectNodes(child, found);
+    return found;
+  }
+  if (typeof node !== "object" || node === null) return found;
+
+  const record = node as Record<string, unknown>;
+  if (record["type"] === "object") found.push(record);
+  for (const value of Object.values(record)) objectNodes(value, found);
+
+  return found;
+}
+
+describe("coachResponseJsonSchema", () => {
+  it("is strict-mode compatible at every level, including each proposal variant", () => {
+    const nodes = objectNodes(coachResponseJsonSchema);
+
+    // The envelope plus the four proposal variants.
+    expect(nodes.length).toBeGreaterThanOrEqual(5);
+
+    for (const node of nodes) {
+      expect(node["additionalProperties"]).toBe(false);
+      const properties = Object.keys(
+        (node["properties"] ?? {}) as Record<string, unknown>,
+      );
+      expect(node["required"]).toEqual(properties);
+    }
+  });
+});

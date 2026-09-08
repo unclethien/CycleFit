@@ -2,7 +2,7 @@ import "server-only";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { and, asc, eq, inArray } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
+import { db, type TransactionRunner } from "@/server/db/client";
 import {
   exerciseGroups,
   plannedExercises,
@@ -70,8 +70,9 @@ export type ExerciseGroupRow = {
 /** The user's live cycle, or undefined when they have none. */
 export async function findActiveCycle(
   userId: string,
+  tx: TransactionRunner = db,
 ): Promise<ActiveCycle | undefined> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       id: trainingCycles.id,
       revision: trainingCycles.revision,
@@ -90,8 +91,9 @@ export async function findActiveCycle(
 export async function findWorkoutDay(
   cycleId: string,
   dayOffset: number,
+  tx: TransactionRunner = db,
 ): Promise<PlannedDay | undefined> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       id: workoutDays.id,
       dayOffset: workoutDays.dayOffset,
@@ -110,9 +112,10 @@ export async function findWorkoutDay(
 /** A day's planned exercises, in the order they are meant to be performed. */
 export async function findPlannedExercises(
   workoutDayId: string,
+  tx: TransactionRunner = db,
 ): Promise<PlannedExerciseRow[]> {
   return (
-    db
+    tx
       .select({
         id: plannedExercises.id,
         exerciseId: plannedExercises.exerciseId,
@@ -155,10 +158,11 @@ export async function findPlannedExercises(
  */
 export async function findPlannedExerciseProgressionConfigs(
   ids: string[],
+  tx: TransactionRunner = db,
 ): Promise<Map<string, unknown>> {
   if (ids.length === 0) return new Map();
 
-  const rows = await db
+  const rows = await tx
     .select({
       id: plannedExercises.id,
       progressionConfig: plannedExercises.progressionConfig,
@@ -171,8 +175,9 @@ export async function findPlannedExerciseProgressionConfigs(
 
 export async function findExerciseGroups(
   workoutDayId: string,
+  tx: TransactionRunner = db,
 ): Promise<ExerciseGroupRow[]> {
-  return db
+  return tx
     .select({
       id: exerciseGroups.id,
       kind: exerciseGroups.kind,

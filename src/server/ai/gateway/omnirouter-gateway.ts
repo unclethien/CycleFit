@@ -3,22 +3,34 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
+import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
+import { buildCoachMessages, COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import {
   buildFirstCycleMessages,
   firstCycleProfileData,
   PROMPT_VERSION,
 } from "@/server/ai/prompts/first-cycle-v1";
+import {
+  COACH_RESPONSE_SCHEMA_VERSION,
+  coachResponseJsonSchema,
+  coachResponseSchema,
+} from "@/server/ai/schemas/coach-response";
 import { planDraftJsonSchema, planDraftSchema } from "@/server/ai/schemas/plan-draft";
-import type { AiRunWriter } from "@/server/repositories/ai-runs";
+import type { AiRunWriter, FinishRunInput } from "@/server/repositories/ai-runs";
 
 import {
   callForJson,
   type FetchLike,
   type ResponseMetadata,
+  type StructuredResult,
+  type TransportPolicy,
 } from "./structured-output";
 import type {
   AiGateway,
   AiResult,
+  CoachReply,
+  CoachReplyInput,
+  CoachReplyOptions,
   EmbeddingInput,
   EmbeddingResult,
   ExerciseMediaAnalysis,
@@ -52,6 +64,8 @@ export type OmniRouterConfig = {
   baseUrl: string;
   apiKey: string;
   plannerModel: string;
+  /** The `fast` role: the coach answers inside a 45-second budget. */
+  fastModel: string;
 };
 
 export type OmniRouterDeps = {
@@ -72,6 +86,30 @@ const PLANNER_TEMPERATURE = 0.4;
 
 /** The `json_schema.name` the strict response format is registered under. */
 const PLAN_DRAFT_SCHEMA_NAME = "plan_draft_v1";
+const COACH_RESPONSE_SCHEMA_NAME = "coach_response_v1";
+
+/** Conversational, but a proposal must still pick the same option twice. */
+const COACH_TEMPERATURE = 0.5;
+
+/**
+ * The coach's generation cap. A reply plus a proposal fits comfortably; a
+ * model that wants more has wandered, and the truncated answer is rejected.
+ */
+export const COACH_OUTPUT_TOKEN_CAP = 2_000;
+
+/**
+ * One request, no transport retry, one repair only if the 45 seconds allow it.
+ *
+ * An inference POST that failed is not replayed: the user sees the failure and
+ * chooses to retry with a new request id, so a slow provider cannot be billed
+ * twice for one press of Send. The planner keeps its own retries.
+ */
+export const COACH_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
+  requestTimeoutMs: COACH_REQUEST_DEADLINE_MS,
+  totalDeadlineMs: COACH_REQUEST_DEADLINE_MS,
+  retryTransport: false,
+  repair: true,
+};
 
 /**
  * A method this gateway will implement in a later slice.
@@ -122,42 +160,53 @@ export class OmniRouterGateway implements AiGateway {
       },
     );
 
-    const answered = result.attempts.at(-1) ?? null;
+    await runs.finishRun(runId, finishInput(result));
 
-    await runs.finishRun(runId, {
-      status: result.outcome === "ok" ? "succeeded" : result.outcome,
-      resolvedModel: answered?.resolvedModel ?? null,
-      provider: answered?.provider ?? null,
-      // The gateway's own number when it reports one, because it excludes the
-      // time this process spent waiting on its own event loop.
-      latencyMs: answered?.reportedLatencyMs ?? result.measuredLatencyMs,
-      validationErrorCount: result.validationErrorCount,
-      repairAttempted: result.repairAttempted,
-      outputHash: result.raw === null ? null : sha256(result.raw),
-      costMetadata: costMetadata(result.attempts),
+    return envelope(result, runId);
+  }
+
+  async coachReply(
+    input: CoachReplyInput,
+    options: CoachReplyOptions = {},
+  ): Promise<AiResult<CoachReply>> {
+    const { config, runs } = this.deps;
+
+    const runId = await runs.startRun({
+      userId: input.userId,
+      task: "coach_conversation",
+      requestedModel: config.fastModel,
+      promptVersion: COACH_PROMPT_VERSION,
+      schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
+      inputHash: hashCoachInput(input),
     });
 
-    const resolvedModel = answered?.resolvedModel ?? null;
+    const result = await callForJson(
+      {
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+        model: config.fastModel,
+        messages: buildCoachMessages(input),
+        schemaName: COACH_RESPONSE_SCHEMA_NAME,
+        jsonSchema: coachResponseJsonSchema,
+        temperature: COACH_TEMPERATURE,
+        maxOutputTokens: COACH_OUTPUT_TOKEN_CAP,
+      },
+      coachResponseSchema,
+      {
+        fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
+        ...(this.deps.now ? { now: this.deps.now } : {}),
+        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+        policy: { ...COACH_TRANSPORT_POLICY, signal: options.signal },
+      },
+    );
 
-    if (result.outcome === "ok" && result.data !== null) {
-      return {
-        outcome: "ok",
-        data: result.data,
-        runId,
-        resolvedModel,
-        repaired: result.repaired,
-      };
-    }
+    await runs.finishRun(runId, finishInput(result));
 
-    return {
-      // `ok` with no data cannot happen, but the type allows it and a silent
-      // success carrying null would be the worst of the possible readings.
-      outcome: result.outcome === "ok" ? "failed_validation" : result.outcome,
-      data: null,
-      runId,
-      resolvedModel,
-      repaired: false,
-    };
+    const wrapped = envelope(result, runId);
+    if (wrapped.outcome !== "ok") return wrapped;
+
+    const { schemaVersion: _version, ...reply } = wrapped.data;
+    return { ...wrapped, data: reply };
   }
 
   analyzeExerciseMedia(
@@ -175,9 +224,51 @@ export class OmniRouterGateway implements AiGateway {
   }
 }
 
+/** What a finished exchange writes to its run row, success or failure. */
+function finishInput(result: StructuredResult<unknown>): FinishRunInput {
+  const answered = result.attempts.at(-1) ?? null;
+
+  return {
+    status: result.outcome === "ok" ? "succeeded" : result.outcome,
+    resolvedModel: answered?.resolvedModel ?? null,
+    provider: answered?.provider ?? null,
+    // The gateway's own number when it reports one, because it excludes the
+    // time this process spent waiting on its own event loop.
+    latencyMs: answered?.reportedLatencyMs ?? result.measuredLatencyMs,
+    validationErrorCount: result.validationErrorCount,
+    repairAttempted: result.repairAttempted,
+    outputHash: result.raw === null ? null : sha256(result.raw),
+    costMetadata: costMetadata(result.attempts),
+  };
+}
+
+function envelope<T>(result: StructuredResult<T>, runId: string): AiResult<T> {
+  const resolvedModel = result.attempts.at(-1)?.resolvedModel ?? null;
+
+  if (result.outcome === "ok" && result.data !== null) {
+    return {
+      outcome: "ok",
+      data: result.data,
+      runId,
+      resolvedModel,
+      repaired: result.repaired,
+    };
+  }
+
+  return {
+    // `ok` with no data cannot happen, but the type allows it and a silent
+    // success carrying null would be the worst of the possible readings.
+    outcome: result.outcome === "ok" ? "failed_validation" : result.outcome,
+    data: null,
+    runId,
+    resolvedModel,
+    repaired: false,
+  };
+}
+
 /**
  * Builds the gateway's configuration, naming what is missing and echoing
- * nothing — one of these three values is a credential.
+ * nothing — one of these values is a credential.
  *
  * `env.ts` already refuses to boot with `ENABLE_AI=true` and any of them unset,
  * so this should be unreachable. It exists because "should be unreachable" is
@@ -187,9 +278,15 @@ export function resolveOmniRouterConfig(source: {
   AI_GATEWAY_BASE_URL?: string | undefined;
   AI_GATEWAY_API_KEY?: string | undefined;
   AI_PLANNER_MODEL?: string | undefined;
+  AI_FAST_MODEL?: string | undefined;
 }): OmniRouterConfig {
   const missing = (
-    ["AI_GATEWAY_BASE_URL", "AI_GATEWAY_API_KEY", "AI_PLANNER_MODEL"] as const
+    [
+      "AI_GATEWAY_BASE_URL",
+      "AI_GATEWAY_API_KEY",
+      "AI_PLANNER_MODEL",
+      "AI_FAST_MODEL",
+    ] as const
   ).filter((key) => {
     const value = source[key];
     return value === undefined || value.trim() === "";
@@ -206,6 +303,7 @@ export function resolveOmniRouterConfig(source: {
     baseUrl: (source.AI_GATEWAY_BASE_URL ?? "").replace(/\/+$/, ""),
     apiKey: source.AI_GATEWAY_API_KEY ?? "",
     plannerModel: source.AI_PLANNER_MODEL ?? "",
+    fastModel: source.AI_FAST_MODEL ?? "",
   };
 }
 
@@ -248,6 +346,35 @@ function hashInput(input: PlanGenerationInput): string {
       startsOn: input.startsOn,
       profile: firstCycleProfileData(input.profile),
       candidateIds: input.candidates.map((candidate) => candidate.exerciseId),
+    }),
+  );
+}
+
+/**
+ * The identity of one coach turn, without the turn itself.
+ *
+ * The message and the conversation are hashed as a whole rather than stored:
+ * `ai_runs` must let two turns be compared and must not become a second copy
+ * of a private chat. Offers are named by id, which is what the model was
+ * actually allowed to choose among.
+ */
+function hashCoachInput(input: CoachReplyInput): string {
+  return sha256(
+    JSON.stringify({
+      today: input.context.today,
+      cycleId: input.context.cycle?.id ?? null,
+      revision: input.context.cycle?.revision ?? null,
+      offers: input.offers.map((offer) =>
+        offer.kind === "target_option"
+          ? offer.optionId
+          : offer.kind === "substitute"
+            ? `${offer.kind}:${offer.plannedExerciseId}`
+            : `${offer.kind}:${String(offer.available)}`,
+      ),
+      conversation: sha256(
+        JSON.stringify(input.history.map((turn) => [turn.role, turn.text])),
+      ),
+      message: sha256(input.message),
     }),
   );
 }

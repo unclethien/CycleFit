@@ -9,6 +9,7 @@
 import Link from "next/link";
 
 import { Icon, type IconName } from "@/components/icon";
+import { CoachEntry } from "@/features/coach/coach-entry";
 import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle-button";
 import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
@@ -42,7 +43,16 @@ const SECTIONS: { title: string; statuses: CycleSummary["status"][] }[] = [
   { title: "Done", statuses: ["completed", "archived"] },
 ];
 
-export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
+export function CycleList({
+  cycles,
+  coachName,
+  aiEnabled = false,
+}: {
+  cycles: CycleSummary[];
+  /** The saved coach name; the entry point is offered under it. */
+  coachName?: string;
+  aiEnabled?: boolean;
+}) {
   const sections = SECTIONS.map((section) => ({
     ...section,
     cycles: cycles.filter((cycle) => section.statuses.includes(cycle.status)),
@@ -59,6 +69,17 @@ export function CycleList({ cycles }: { cycles: CycleSummary[] }) {
           <Icon name="house" />
         </Link>
       </div>
+
+      {/* Offered for the plans that already exist, not only from the empty
+          state: the questions a person has about a plan are mostly about one
+          they are already training on. */}
+      {aiEnabled && coachName ? (
+        <CoachEntry
+          coachName={coachName}
+          subtitle="Questions about any of your plans"
+          testId="plan-coach-entry"
+        />
+      ) : null}
 
       {cycles.length === 0 ? (
         <div className="empty" data-testid="no-cycles">

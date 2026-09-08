@@ -284,3 +284,228 @@ describe("redactKey", () => {
     expect(redactKey("nothing to hide", "")).toBe("nothing to hide");
   });
 });
+
+/**
+ * The coach's policy: one request, no retry, a total deadline the repair and
+ * every body read must fit inside, an output ceiling the provider enforces, and
+ * a caller that can walk away. None of it may change what the planner gets when
+ * it passes no policy, which the cases above already pin.
+ */
+describe("callForJson transport policy", () => {
+  function truncatedCompletion(content: string): Response {
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content }, finish_reason: "length" }],
+        usage: { total_tokens: 12 },
+      }),
+      { status: 200 },
+    );
+  }
+
+  it("sends the output ceiling and leaves it out when none is set", async () => {
+    const { fetch, calls } = stubFetch([
+      completion(JSON.stringify({ name: "ok", count: 1 })),
+      completion(JSON.stringify({ name: "ok", count: 1 })),
+    ]);
+
+    await callForJson({ ...request, maxOutputTokens: 2_000 }, schema, deps(fetch));
+    await callForJson(request, schema, deps(fetch));
+
+    expect(bodyOf(calls[0]?.init as RequestInit)["max_tokens"]).toBe(2_000);
+    expect("max_tokens" in bodyOf(calls[1]?.init as RequestInit)).toBe(false);
+  });
+
+  it("rejects an answer the provider cut off and does not ask for a repair", async () => {
+    const { fetch, calls } = stubFetch([truncatedCompletion('{"name":"ok","cou')]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.message).toMatch(/cut off/);
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rejects a repaired answer that was cut off even when it happens to parse", async () => {
+    const { fetch } = stubFetch([
+      completion("not json"),
+      truncatedCompletion(JSON.stringify({ name: "ok", count: 1 })),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repaired).toBe(false);
+    expect(result.data).toBeNull();
+  });
+
+  it("does not retry a failed POST when the policy forbids it", async () => {
+    const delays: number[] = [];
+    const { fetch, calls } = stubFetch([new Response("down", { status: 503 })]);
+
+    const result = await callForJson(request, schema, {
+      ...deps(fetch, delays),
+      policy: { retryTransport: false },
+    });
+
+    expect(result.outcome).toBe("failed_error");
+    expect(calls).toHaveLength(1);
+    expect(delays).toEqual([]);
+  });
+
+  it("skips the repair when the policy forbids it", async () => {
+    const { fetch, calls } = stubFetch([completion("prose")]);
+
+    const result = await callForJson(request, schema, {
+      ...deps(fetch),
+      policy: { repair: false },
+    });
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repairAttempted).toBe(false);
+    expect(result.validationErrorCount).toBe(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("bounds the repair by what is left of the total deadline, not a fresh one", async () => {
+    let clock = 0;
+    const timeouts: number[] = [];
+    const { fetch } = stubFetch([completion("prose"), completion("still prose")]);
+    const recordingFetch: FetchLike = (url, init) => {
+      // `AbortSignal.timeout` gives no way to read its delay back, so the clock
+      // is advanced per call and the allowance inferred from the next one.
+      clock += 10_000;
+      timeouts.push(clock);
+      return fetch(url, init);
+    };
+
+    const result = await callForJson(request, schema, {
+      fetch: recordingFetch,
+      now: () => clock,
+      sleep: () => Promise.resolve(),
+      policy: { totalDeadlineMs: 45_000, requestTimeoutMs: 45_000 },
+    });
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repairAttempted).toBe(true);
+    expect(timeouts).toEqual([10_000, 20_000]);
+    expect(result.measuredLatencyMs).toBe(20_000);
+  });
+
+  it("reports the first failure instead of starting a repair the deadline cannot fit", async () => {
+    let clock = 0;
+    const { fetch, calls } = stubFetch([completion("prose"), completion("prose")]);
+    const slowFetch: FetchLike = (url, init) => {
+      clock += 45_000;
+      return fetch(url, init);
+    };
+
+    const result = await callForJson(request, schema, {
+      fetch: slowFetch,
+      now: () => clock,
+      sleep: () => Promise.resolve(),
+      policy: { totalDeadlineMs: 45_000 },
+    });
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not spend a retry delay the deadline cannot cover", async () => {
+    let clock = 0;
+    const delays: number[] = [];
+    const { fetch, calls } = stubFetch([
+      new Response("down", { status: 503 }),
+      new Response("down", { status: 503 }),
+    ]);
+    const slowFetch: FetchLike = (url, init) => {
+      clock += 44_800;
+      return fetch(url, init);
+    };
+
+    const result = await callForJson(request, schema, {
+      fetch: slowFetch,
+      now: () => clock,
+      sleep: (ms) => {
+        delays.push(ms);
+        return Promise.resolve();
+      },
+      policy: { totalDeadlineMs: 45_000 },
+    });
+
+    expect(result.outcome).toBe("failed_error");
+    expect(calls).toHaveLength(1);
+    expect(delays).toEqual([]);
+  });
+
+  it("reports the caller's abort as a cancellation, not a provider fault", async () => {
+    const controller = new AbortController();
+    const fetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+
+    const pending = callForJson(request, schema, {
+      fetch,
+      policy: { signal: controller.signal, retryTransport: true },
+    });
+    controller.abort();
+    const result = await pending;
+
+    expect(result.outcome).toBe("failed_error");
+    expect(result.cancelled).toBe(true);
+    expect(result.message).toMatch(/cancelled/);
+  });
+
+  it("refuses to send anything on a signal that is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { fetch, calls } = stubFetch([]);
+
+    const result = await callForJson(request, schema, {
+      fetch,
+      policy: { signal: controller.signal },
+    });
+
+    expect(result.cancelled).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("times out a body that never finishes arriving", async () => {
+    const neverEnding = new Response(
+      new ReadableStream({
+        start() {
+          // Headers arrive, the body does not.
+        },
+      }),
+      { status: 200 },
+    );
+    const { fetch } = stubFetch([neverEnding]);
+
+    const result = await callForJson(request, schema, {
+      fetch,
+      policy: { requestTimeoutMs: 20, totalDeadlineMs: 20 },
+    });
+
+    expect(result.outcome).toBe("timeout");
+    expect(result.attempts).toHaveLength(0);
+  });
+
+  it("leaves the planner's defaults alone when no policy is given", async () => {
+    const delays: number[] = [];
+    const { fetch, calls } = stubFetch([
+      new Response("down", { status: 503 }),
+      completion("prose"),
+      completion(JSON.stringify({ name: "fixed", count: 1 })),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch, delays));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.repaired).toBe(true);
+    expect(result.cancelled).toBe(false);
+    expect(calls).toHaveLength(3);
+    expect(delays).toEqual([TRANSPORT_RETRY_DELAYS_MS[0]]);
+  });
+});

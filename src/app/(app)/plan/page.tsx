@@ -1,14 +1,27 @@
 import type { Metadata } from "next";
 
 import { CycleList } from "@/features/cycles/cycle-list";
+import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 import { listCycles } from "@/server/repositories/cycle-editor";
+import { findOnboardingStatus } from "@/server/repositories/profile";
 
 export const metadata: Metadata = { title: "Plans" };
 export const dynamic = "force-dynamic";
 
 export default async function PlanPage() {
   const user = await requirePageUser();
+  const [cycles, status] = await Promise.all([
+    listCycles(user.id),
+    findOnboardingStatus(user.id),
+  ]);
 
-  return <CycleList cycles={await listCycles(user.id)} />;
+  return (
+    <CycleList
+      cycles={cycles}
+      coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
+      aiEnabled={env.ENABLE_AI}
+    />
+  );
 }

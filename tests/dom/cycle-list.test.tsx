@@ -27,10 +27,13 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-function renderList(cycles: CycleSummary[]): void {
+function renderList(
+  cycles: CycleSummary[],
+  coach: { coachName?: string; aiEnabled?: boolean } = {},
+): void {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <CycleList cycles={cycles} />
+      <CycleList cycles={cycles} {...coach} />
     </QueryClientProvider>,
   );
 }
@@ -112,6 +115,23 @@ describe("cycle list", () => {
     expect(
       within(screen.getByTestId("cycle-card-no-goal")).getByText("Training cycle"),
     ).toBeDefined();
+  });
+
+  it("offers the coach above the plans it can talk about", () => {
+    renderList([cycle({ id: "live-1", status: "active" })], {
+      coachName: "Kai",
+      aiEnabled: true,
+    });
+
+    const entry = screen.getByTestId("plan-coach-entry");
+    expect(entry.textContent).toContain("Ask Kai");
+    expect(entry.getAttribute("href")).toBe("/coach");
+  });
+
+  it("offers no coach when this deployment has no model behind it", () => {
+    renderList([cycle({ id: "live-1", status: "active" })], { coachName: "Kai" });
+
+    expect(screen.queryByTestId("plan-coach-entry")).toBeNull();
   });
 
   it("counts the days and exercises on the card", () => {

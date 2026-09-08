@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, pool } from "@/server/db/client";
 import {
   trainingKnowledgeSources as sources,
@@ -38,7 +38,15 @@ async function fixture(cardKey = "example", patch: Partial<KnowledgeContent> = {
   return { ...result, sourceId };
 }
 
-/** Test-only attestation bypasses maintenance tooling to exercise database guards. */
+/**
+ * Test-only attestation bypasses maintenance tooling to exercise database guards.
+ *
+ * The review timestamp comes from the database, not this process. Both the
+ * approval guard and the retrieval filter compare `reviewed_at` against the
+ * database clock, so a host clock even milliseconds ahead of the database would
+ * make a just-now attestation read as future-dated. Real attestations carry a
+ * reviewer's own past timestamp and are never this close to the boundary.
+ */
 async function approve(id: string, sourceId: string) {
   await db
     .update(sources)
@@ -51,7 +59,7 @@ async function approve(id: string, sourceId: string) {
       reviewedBy: "Synthetic test reviewer",
       reviewerQualification: "Fixture only",
       reviewRationale: "Tests storage contract, not source quality",
-      reviewedAt: new Date(),
+      reviewedAt: sql`now()`,
     })
     .where(eq(versions.id, id));
 }

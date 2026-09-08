@@ -11,6 +11,14 @@ import {
 /** Full historical tree: row identities and numeric precision survive draft replacement. */
 export type CycleRevisionSnapshot = {
   version: 1;
+  /** Older snapshots lack this evidence and cannot authorize historical recovery. */
+  exerciseMetadata?: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    modality: string;
+    laterality: string | null;
+  }>;
   cycle: Omit<typeof trainingCycles.$inferSelect, "createdAt" | "approvedAt"> & {
     createdAt: string;
     approvedAt: string | null;

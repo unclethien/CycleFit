@@ -1,4 +1,5 @@
 import "server-only";
+import { db, type TransactionRunner } from "@/server/db/client";
 
 import {
   findPreviousPerformance,
@@ -52,8 +53,9 @@ export type PreviousPerformance = {
 export async function getPreviousPerformance(
   userId: string,
   exerciseIds: string[],
+  tx: TransactionRunner = db,
 ): Promise<Map<string, PreviousPerformance>> {
-  const rows = await findPreviousPerformance(userId, [...new Set(exerciseIds)]);
+  const rows = await findPreviousPerformance(userId, [...new Set(exerciseIds)], tx);
   const byExercise = new Map<string, PreviousPerformance>();
 
   for (const row of rows) {

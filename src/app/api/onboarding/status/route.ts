@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requireApiUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 
 /**
@@ -26,5 +28,11 @@ export async function GET(): Promise<NextResponse> {
     // Carried here so /today needs one round-trip rather than two before it can
     // label a weight field.
     unitSystem: status?.unitSystem ?? "imperial",
+    // And so it can offer the coach by the name the user chose, only where
+    // there is a model behind it. Same reasoning as the unit: `/today` already
+    // asks this question on every open, and a second request for a label is a
+    // second request the cold start does not need.
+    coachName: withCoachDefaults({ coachName: status?.coachName }).coachName,
+    aiEnabled: env.ENABLE_AI,
   });
 }

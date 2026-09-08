@@ -1,0 +1,578 @@
+import "server-only";
+import { uuidv7 } from "uuidv7";
+
+import { COACH_REQUEST_DEADLINE_MS, type CoachSend } from "@/lib/coach/contracts";
+import {
+  COACH_INPUT_BYTE_BUDGET,
+  fitHistoryToBudget,
+  serializedBytes,
+} from "@/lib/coach/input-budget";
+import { withCoachDefaults } from "@/lib/coach/preferences";
+import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
+import { getAiGateway } from "@/server/ai/gateway";
+import type {
+  AiGateway,
+  CoachActionOffer,
+  CoachProposal,
+  CoachReply,
+  CoachReplyInput,
+  CoachTurn,
+} from "@/server/ai/gateway/types";
+import { COACH_OUTPUT_TOKEN_CAP } from "@/server/ai/gateway/omnirouter-gateway";
+import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
+import { coachResponseJsonSchema } from "@/server/ai/schemas/coach-response";
+import {
+  beginCoachTurn,
+  cancelCoachMessage as cancelCoachMessageRow,
+  CoachRepositoryError,
+  completeCoachTurn,
+  failCoachTurn,
+  findCoachThread,
+  findPlanChangeRequestById,
+  readCoachMessages,
+  recordPlanChangeRequest,
+  type CoachMessageRow,
+} from "@/server/repositories/coach";
+import { findPreferences } from "@/server/repositories/profile";
+import { assembleCoachContext } from "@/server/services/coach-context";
+import {
+  computeEditOffers,
+  draftEditProposal,
+  type PlanEditPreview,
+} from "@/server/services/coach-plan-proposal";
+import {
+  previewPlanControl,
+  type PlanControlPreview,
+} from "@/server/services/plan-controls";
+import { cancelPlanChange } from "@/server/services/plan-replacement";
+
+/**
+ * One coach turn, end to end (docs/AI_SAFETY.md "The coach").
+ *
+ * The turn is claimed durably first, so a second device or a retried request
+ * finds it rather than starting another. The model is then shown allowlisted
+ * context and the actions the server has already decided are possible, and
+ * whatever it proposes is checked against that same list before anything is
+ * recorded. A proposal that survives becomes a pending `plan_change_requests`
+ * row — intent, not a change — and approval goes through the Phase 2 apply
+ * path with its own locks. The coach has no other way to touch a plan.
+ *
+ * Cancellation is authoritative in the database: the local fetch is aborted
+ * when it is reachable, and a late answer is discarded because completion only
+ * writes to a turn that is still pending and whose thread still exists.
+ */
+
+export type CoachMessageView = {
+  id: string;
+  threadId: string;
+  requestId: string;
+  role: "user" | "assistant";
+  text: string;
+  status: CoachMessageRow["status"];
+  deadlineAt: string | null;
+  aiRunId: string | null;
+  proposalId: string | null;
+  createdAt: string;
+  completedAt: string | null;
+};
+
+/** What a client needs to review and approve the proposal, and nothing it could alter. */
+export type CoachProposalView = {
+  proposalId: string;
+  requestId: string;
+  kind: "skip" | "reset" | "edit";
+  cycleId: string;
+  expectedRevision: number;
+  contextHash: string;
+  reason: string | null;
+  /**
+   * The preview the offer was computed from, on the turn that recorded it. A
+   * replayed turn carries null: recomputing a preview later could disagree with
+   * what was recorded, and approval re-derives everything under the lock anyway.
+   */
+  preview: PlanControlPreview | PlanEditPreview | null;
+};
+
+export type CoachSendFailure =
+  | "ai_disabled"
+  | "not_found"
+  | "conflict"
+  | "context_too_large"
+  | "failed"
+  | "timeout"
+  | "cancelled";
+
+export type CoachSendOutcome =
+  | {
+      ok: true;
+      replayed: boolean;
+      message: CoachMessageView;
+      proposal: CoachProposalView | null;
+    }
+  | { ok: false; reason: CoachSendFailure; message: string; messageId: string | null };
+
+const FAILURE_MESSAGES: Record<CoachSendFailure, string> = {
+  ai_disabled:
+    "The coach is not available on this deployment. Plan controls still work.",
+  not_found: "That conversation does not exist.",
+  conflict: "That conversation already has a reply in progress.",
+  context_too_large:
+    "Your plan and history are too large to send to the coach in one turn.",
+  failed: "The coach could not answer this time. Send the message again to retry.",
+  timeout: "The coach took too long to answer. Send the message again to retry.",
+  cancelled: "This message was cancelled.",
+};
+
+export type CoachConversationDeps = {
+  gateway?: AiGateway | null;
+  now?: () => Date;
+};
+
+/** Upstream calls this process can still reach, by pending assistant message id. */
+const inFlight = new Map<string, { threadId: string; controller: AbortController }>();
+
+export async function sendCoachMessage(
+  userId: string,
+  threadId: string,
+  send: Omit<CoachSend, "threadId">,
+  deps: CoachConversationDeps = {},
+): Promise<CoachSendOutcome> {
+  const gateway = deps.gateway === undefined ? getAiGateway() : deps.gateway;
+  if (gateway === null) return refuse("ai_disabled");
+  const now = deps.now ?? (() => new Date());
+
+  const thread = await findCoachThread(userId, threadId);
+  if (!thread) return refuse("not_found");
+
+  let turn: Awaited<ReturnType<typeof beginCoachTurn>>;
+  try {
+    turn = await beginCoachTurn(userId, { ...send, threadId });
+  } catch (error) {
+    if (error instanceof CoachRepositoryError) return refuse(error.reason);
+    throw error;
+  }
+  if (!turn.message) throw new Error("beginCoachTurn returned no assistant row");
+  if (turn.replayed) {
+    return {
+      ok: true,
+      replayed: true,
+      message: toView(turn.message),
+      proposal: await recordedProposalView(userId, turn.message.proposalId),
+    };
+  }
+  const pending = turn.message;
+  const requestId = send.requestId;
+
+  const controller = new AbortController();
+  inFlight.set(pending.id, { threadId, controller });
+  const deadlineAt =
+    pending.deadlineAt?.getTime() ?? now().getTime() + COACH_REQUEST_DEADLINE_MS;
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("coach deadline", "TimeoutError")),
+    Math.max(0, deadlineAt - now().getTime()),
+  );
+
+  try {
+    const assembled = await assembleCoachContext(userId, thread.cycleId, now());
+    const offers = await offersFor(userId, assembled, now());
+    const preferences = withCoachDefaults((await findPreferences(userId)) ?? {});
+    const turns = (await readCoachMessages(userId, threadId))
+      .filter((row) => row.status === "completed" && row.requestId !== requestId)
+      .map((row): CoachTurn => ({ role: row.role, text: row.text }));
+
+    const base: Omit<CoachReplyInput, "history" | "historyTrimmed"> = {
+      userId,
+      preferences,
+      context: assembled.context,
+      offers: offers.map((offer) => offer.offer),
+      message: send.text,
+    };
+    const fitted = fitHistoryToBudget(turns, (history) =>
+      inputBytes({ ...base, history, historyTrimmed: history.length < turns.length }),
+    );
+    if (!fitted.ok) {
+      await failCoachTurn(userId, threadId, requestId, "failed");
+      return refuse("context_too_large", pending.id);
+    }
+
+    const result = await gateway.coachReply(
+      { ...base, history: fitted.history, historyTrimmed: fitted.trimmed },
+      { signal: controller.signal },
+    );
+
+    if (controller.signal.aborted) {
+      return await closeAborted(
+        userId,
+        threadId,
+        requestId,
+        pending.id,
+        controller.signal,
+      );
+    }
+    if (result.outcome !== "ok") {
+      const status = result.outcome === "timeout" ? "timeout" : "failed";
+      const closed = await failCoachTurn(userId, threadId, requestId, status);
+      return refuse(closed ? status : "cancelled", pending.id);
+    }
+
+    const accepted = acceptProposal(result.data.proposal, offers);
+    if (!accepted.ok) {
+      await failCoachTurn(userId, threadId, requestId, "failed");
+      return refuse("failed", pending.id);
+    }
+
+    let recorded: RecordedProposal | null = null;
+    if (accepted.offer !== null && assembled.cycle !== null && result.data.proposal) {
+      try {
+        recorded = await recordProposal(
+          userId,
+          assembled.cycle,
+          result.data.proposal,
+          accepted.offer,
+          result.data.proposalReason,
+        );
+      } catch (error) {
+        if (!(error instanceof CoachRepositoryError)) throw error;
+        // The plan moved under the conversation; the reply stands, the proposal does not.
+        recorded = null;
+      }
+    }
+
+    const completed = await completeCoachTurn(userId, threadId, requestId, {
+      text: assistantText(result.data, recorded !== null),
+      ...(isUuid(result.runId) ? { aiRunId: result.runId } : {}),
+      ...(recorded ? { proposalId: recorded.id } : {}),
+    });
+    if (!completed) {
+      // Cancelled, expired or deleted while the model answered: nothing is kept.
+      if (recorded && assembled.cycle)
+        await cancelPlanChange(
+          userId,
+          assembled.cycle.id,
+          recorded.request.requestId,
+          now(),
+        );
+      return refuse("cancelled", pending.id);
+    }
+
+    return {
+      ok: true,
+      replayed: false,
+      message: toView(completed),
+      proposal: recorded
+        ? {
+            proposalId: recorded.id,
+            requestId: recorded.request.requestId,
+            kind: recorded.request.kind,
+            cycleId: recorded.request.cycleId,
+            expectedRevision: recorded.request.expectedRevision,
+            contextHash: recorded.request.contextHash,
+            reason: result.data.proposalReason,
+            preview: recorded.preview,
+          }
+        : null,
+    };
+  } catch (error) {
+    if (error instanceof CoachRepositoryError && error.reason === "not_found") {
+      // The thread was deleted mid-turn; deletion wins and the answer is dropped.
+      return refuse("cancelled", pending.id);
+    }
+    await failCoachTurn(userId, threadId, requestId, "failed").catch(() => null);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    inFlight.delete(pending.id);
+  }
+}
+
+/** Marks the turn cancelled and aborts the upstream call when this process holds it. */
+export async function cancelCoachMessage(
+  userId: string,
+  threadId: string,
+  messageId: string,
+): Promise<CoachMessageView | null> {
+  const cancelled = await cancelCoachMessageRow(userId, threadId, messageId);
+  inFlight
+    .get(messageId)
+    ?.controller.abort(new DOMException("cancelled", "AbortError"));
+  return cancelled ? toView(cancelled) : null;
+}
+
+/** Aborts every upstream call this process holds for a thread being deleted. */
+export function abortThreadInFlight(threadId: string): void {
+  for (const [messageId, entry] of inFlight) {
+    if (entry.threadId !== threadId) continue;
+    entry.controller.abort(new DOMException("thread deleted", "AbortError"));
+    inFlight.delete(messageId);
+  }
+}
+
+export function toView(row: CoachMessageRow): CoachMessageView {
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    requestId: row.requestId,
+    role: row.role,
+    text: row.text,
+    status: row.status,
+    deadlineAt: row.deadlineAt?.toISOString() ?? null,
+    aiRunId: row.aiRunId,
+    proposalId: row.proposalId,
+    createdAt: row.createdAt.toISOString(),
+    completedAt: row.completedAt?.toISOString() ?? null,
+  };
+}
+
+// --- offers -----------------------------------------------------------------
+
+type OfferWithPreview = {
+  offer: CoachActionOffer;
+  /** The preview an available control offer was computed from; null when closed. */
+  preview: PlanControlPreview | null;
+};
+
+/**
+ * The actions the server would let this user take right now, computed by the
+ * same read-only previews the manual controls use. An offer the preview refuses
+ * is still listed, as unavailable and with the reason, so the coach can say why
+ * rather than guess.
+ */
+async function offersFor(
+  userId: string,
+  assembled: Awaited<ReturnType<typeof assembleCoachContext>>,
+  now: Date,
+): Promise<OfferWithPreview[]> {
+  const cycle = assembled.cycle;
+  if (cycle === null || cycle.status !== "active") return [];
+
+  const [rest, reset, edits] = await Promise.all([
+    previewPlanControl(
+      userId,
+      cycle.id,
+      {
+        kind: "skip",
+        expectedRevision: cycle.revision,
+        requestedDate: assembled.context.today,
+      },
+      now,
+    ),
+    previewPlanControl(
+      userId,
+      cycle.id,
+      { kind: "reset", expectedRevision: cycle.revision },
+      now,
+    ),
+    computeEditOffers(userId, cycle.id, cycle.revision, now),
+  ]);
+
+  return [
+    rest.ok
+      ? {
+          offer: { kind: "rest_today", available: true, reason: null },
+          preview: rest.preview,
+        }
+      : {
+          offer: { kind: "rest_today", available: false, reason: rest.message },
+          preview: null,
+        },
+    reset.ok
+      ? {
+          offer: { kind: "reset_plan", available: true, reason: null },
+          preview: reset.preview,
+        }
+      : {
+          offer: { kind: "reset_plan", available: false, reason: reset.message },
+          preview: null,
+        },
+    // Edit offers carry their whole bundle in the option id; the draft records them.
+    ...(edits?.offers ?? []).map((offer) => ({ offer, preview: null })),
+  ];
+}
+
+/**
+ * A proposal is accepted only when it names an offer that was made and is
+ * available. Anything else — a kind nobody offered, an id that matches nothing,
+ * an unavailable action — is a forged or stale action and fails the turn.
+ */
+function acceptProposal(
+  proposal: CoachProposal | null,
+  offers: OfferWithPreview[],
+): { ok: true; offer: OfferWithPreview | null } | { ok: false } {
+  if (proposal === null) return { ok: true, offer: null };
+
+  const match = offers.find(({ offer }) => {
+    switch (proposal.kind) {
+      case "rest_today":
+        return offer.kind === "rest_today" && offer.available;
+      case "reset_plan":
+        return offer.kind === "reset_plan" && offer.available;
+      case "apply_target_option":
+        return offer.kind === "target_option" && offer.optionId === proposal.optionId;
+      case "substitute_exercise":
+        return (
+          offer.kind === "substitute" &&
+          offer.plannedExerciseId === proposal.plannedExerciseId &&
+          offer.candidates.some((c) => c.exerciseId === proposal.replacementExerciseId)
+        );
+    }
+  });
+
+  return match ? { ok: true, offer: match } : { ok: false };
+}
+
+type RecordedProposal = {
+  id: string;
+  request: PlanChangeRequest;
+  preview: PlanControlPreview | PlanEditPreview;
+};
+
+/**
+ * Records the accepted offer as intent, exactly as the manual control would.
+ * An edit goes through the same drafting path a user's explicit edit does, with
+ * the coach as its source; the item names an option id or a listed candidate,
+ * never a number.
+ */
+async function recordProposal(
+  userId: string,
+  cycle: { id: string; revision: number },
+  proposal: CoachProposal,
+  accepted: OfferWithPreview,
+  reason: string | null,
+): Promise<RecordedProposal> {
+  const cycleId = cycle.id;
+  if (
+    proposal.kind === "apply_target_option" ||
+    proposal.kind === "substitute_exercise"
+  ) {
+    if (accepted.offer.kind !== "target_option" && accepted.offer.kind !== "substitute")
+      throw new CoachRepositoryError("conflict");
+    const drafted = await draftEditProposal(userId, cycleId, {
+      expectedRevision: cycle.revision,
+      source: "coach",
+      reason,
+      items: [
+        proposal.kind === "apply_target_option"
+          ? {
+              mode: "permission",
+              plannedExerciseId: accepted.offer.plannedExerciseId,
+              optionId: proposal.optionId,
+            }
+          : {
+              mode: "substitute",
+              plannedExerciseId: proposal.plannedExerciseId,
+              replacementExerciseId: proposal.replacementExerciseId,
+            },
+      ],
+    });
+    if (!drafted.ok) throw new CoachRepositoryError("conflict");
+    return {
+      id: drafted.proposalId,
+      request: {
+        schemaVersion: 1,
+        requestId: drafted.requestId,
+        cycleId,
+        kind: "edit",
+        expectedRevision: drafted.preview.expectedRevision,
+        contextHash: drafted.preview.contextHash,
+        draftId: drafted.draftId,
+      },
+      preview: drafted.preview,
+    };
+  }
+
+  const preview = accepted.preview;
+  if (preview === null) throw new CoachRepositoryError("conflict");
+
+  const request: PlanChangeRequest =
+    preview.kind === "skip"
+      ? {
+          schemaVersion: 1,
+          requestId: uuidv7(),
+          cycleId,
+          kind: "skip",
+          expectedRevision: preview.expectedRevision,
+          contextHash: preview.contextHash,
+          requestedDate: preview.today,
+        }
+      : {
+          schemaVersion: 1,
+          requestId: uuidv7(),
+          cycleId,
+          kind: "reset",
+          expectedRevision: preview.expectedRevision,
+          contextHash: preview.contextHash,
+        };
+  const recorded = await recordPlanChangeRequest(userId, request);
+  return { id: recorded.request.id, request, preview };
+}
+
+/** On replay, the request a completed turn recorded, as it stands now. */
+async function recordedProposalView(
+  userId: string,
+  proposalId: string | null,
+): Promise<CoachProposalView | null> {
+  if (proposalId === null) return null;
+  const recorded = await findPlanChangeRequestById(userId, proposalId);
+  if (!recorded) return null;
+  return {
+    proposalId: recorded.id,
+    requestId: recorded.requestId,
+    kind: recorded.kind,
+    cycleId: recorded.cycleId,
+    expectedRevision: recorded.baseRevision,
+    contextHash: recorded.contextHash,
+    reason: null,
+    preview: null,
+  };
+}
+
+// --- text and budget --------------------------------------------------------
+
+function assistantText(reply: CoachReply, proposalRecorded: boolean): string {
+  const parts = [reply.reply];
+  if (proposalRecorded && reply.proposalReason) parts.push(reply.proposalReason);
+  if (reply.unsupportedRequest) parts.push(reply.unsupportedRequest);
+  return parts.join("\n\n");
+}
+
+/**
+ * The bytes the budget counts: the prompt as it will be sent, the response
+ * schema the request carries, and room for the one repair — which echoes the
+ * model's first answer back, so the output cap bounds it.
+ */
+function inputBytes(input: CoachReplyInput): number {
+  return (
+    serializedBytes(buildCoachMessages(input)) +
+    SCHEMA_BYTES +
+    COACH_OUTPUT_TOKEN_CAP * BYTES_PER_TOKEN_FOR_REPAIR
+  );
+}
+
+const SCHEMA_BYTES = serializedBytes(coachResponseJsonSchema);
+const BYTES_PER_TOKEN_FOR_REPAIR = COACH_INPUT_BYTE_BUDGET / 8_000;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value: string): boolean => UUID.test(value);
+
+async function closeAborted(
+  userId: string,
+  threadId: string,
+  requestId: string,
+  messageId: string,
+  signal: AbortSignal,
+): Promise<CoachSendOutcome> {
+  const reason = signal.reason as { name?: string } | undefined;
+  if (reason?.name === "TimeoutError") {
+    const closed = await failCoachTurn(userId, threadId, requestId, "timeout");
+    return refuse(closed ? "timeout" : "cancelled", messageId);
+  }
+  // A cancel or a deletion already wrote the terminal status.
+  return refuse("cancelled", messageId);
+}
+
+function refuse(
+  reason: CoachSendFailure,
+  messageId: string | null = null,
+): CoachSendOutcome {
+  return { ok: false, reason, message: FAILURE_MESSAGES[reason], messageId };
+}

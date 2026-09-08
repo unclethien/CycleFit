@@ -1,8 +1,8 @@
 import "server-only";
-import { desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
-import { db } from "@/server/db/client";
-import { bodyweightEntries, exercises } from "@/server/db/schema";
+import { db, type Database, type TransactionRunner } from "@/server/db/client";
+import { bodyweightEntries, exercises, workoutSessions } from "@/server/db/schema";
 import {
   findActiveCycle,
   findExerciseGroups,
@@ -88,6 +88,8 @@ export type SnapshotTodayPlan = {
   date: string;
   dayOffset: number;
   workoutDayId: string;
+  /** A recovered workout remains completed when its day identity moves. */
+  completedSessionId?: string | null | undefined;
   name: string | null;
   isRest: boolean;
   estimatedMinutes: number | null;
@@ -153,6 +155,8 @@ const CYCLE_LENGTH_DAYS = 14;
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
 const STREAK_LOOKBACK_DAYS = 53 * 7;
 
+type SnapshotReader = TransactionRunner & Pick<Database, "execute">;
+
 /**
  * `now` is a parameter rather than an ambient read because which day this
  * returns is a function of the instant AND the user's zone. Leaving the clock
@@ -163,23 +167,34 @@ export async function getWorkoutSnapshot(
   userId: string,
   now: Date = new Date(),
 ): Promise<WorkoutSnapshot> {
-  const [settings, bodyweight] = await Promise.all([
-    findProfileSnapshotSettings(userId),
-    findLatestBodyweight(userId),
-  ]);
+  // A single MVCC view includes profile, plan revision, prescriptions and logs.
+  // Concurrent plan/session changes may commit without making this cache torn.
+  return db.transaction((tx) => buildWorkoutSnapshot(userId, now, tx), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
+}
+
+async function buildWorkoutSnapshot(
+  userId: string,
+  now: Date,
+  tx: SnapshotReader,
+): Promise<WorkoutSnapshot> {
+  // A transaction owns one connection; issue its queries serially.
+  const settings = await findProfileSnapshotSettings(userId, tx);
+  const bodyweight = await findLatestBodyweight(userId, tx);
   const timezone = resolveTimeZone(settings?.timezone);
   const today = localDate(now, timezone);
 
-  const [activeSession, todayPlan] = await Promise.all([
-    buildActiveSession(userId),
-    buildTodayPlan(
-      userId,
-      today,
-      now,
-      timezone,
-      settings?.unitSystem ?? DEFAULT_PREFERENCES.unitSystem,
-    ),
-  ]);
+  const activeSession = await buildActiveSession(userId, tx);
+  const todayPlan = await buildTodayPlan(
+    userId,
+    today,
+    now,
+    timezone,
+    settings?.unitSystem ?? DEFAULT_PREFERENCES.unitSystem,
+    tx,
+  );
 
   const referenced = new Set<string>();
   for (const planned of todayPlan?.plannedExercises ?? []) {
@@ -192,14 +207,14 @@ export async function getWorkoutSnapshot(
     referenced.add(log.exerciseId);
   }
 
-  const anchors = await findExerciseNames([...referenced]);
+  const anchors = await findExerciseNames([...referenced], tx);
 
   return {
     activeSession,
     todayPlan,
     exerciseNames: withSubstitutionCandidates(
       anchors,
-      await findSubstitutionCandidates(userId, [...referenced]),
+      await findSubstitutionCandidates(userId, [...referenced], tx),
     ),
     preferences: settings
       ? {
@@ -225,8 +240,9 @@ export async function getWorkoutSnapshot(
  */
 async function findLatestBodyweight(
   userId: string,
+  tx: SnapshotReader,
 ): Promise<{ weightKg: string; measuredOn: string } | null> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       weightKg: bodyweightEntries.weightKg,
       measuredOn: bodyweightEntries.measuredOn,
@@ -241,14 +257,13 @@ async function findLatestBodyweight(
 
 async function buildActiveSession(
   userId: string,
+  tx: SnapshotReader,
 ): Promise<SnapshotActiveSession | null> {
-  const session = await findActiveSession(userId);
+  const session = await findActiveSession(userId, tx);
   if (!session) return null;
 
-  const [logs, sets] = await Promise.all([
-    findSessionExerciseLogs(session.id),
-    findSessionSetLogs(session.id),
-  ]);
+  const logs = await findSessionExerciseLogs(session.id, tx);
+  const sets = await findSessionSetLogs(session.id, tx);
 
   const setsByLog = new Map<string, SnapshotSetLog[]>();
   for (const set of sets) {
@@ -279,8 +294,9 @@ async function buildTodayPlan(
   now: Date,
   timeZone: string,
   unitSystem: SnapshotPreferences["unitSystem"],
+  tx: SnapshotReader,
 ): Promise<SnapshotTodayPlan | null> {
-  const cycle = await findActiveCycle(userId);
+  const cycle = await findActiveCycle(userId, tx);
   if (!cycle) return null;
 
   const dayOffset = daysBetween(cycle.startsOn, today);
@@ -289,22 +305,32 @@ async function buildTodayPlan(
   // as long as nobody built the next cycle.
   if (dayOffset < 0 || dayOffset >= CYCLE_LENGTH_DAYS) return null;
 
-  const day = await findWorkoutDay(cycle.id, dayOffset);
+  const day = await findWorkoutDay(cycle.id, dayOffset, tx);
   if (!day) return null;
 
-  const [planned, groups, progress] = await Promise.all([
-    findPlannedExercises(day.id),
-    findExerciseGroups(day.id),
-    buildCycleProgress(userId, cycle.id, now, timeZone),
-  ]);
-
-  const [previous, prescriptions] = await Promise.all([
-    getPreviousPerformance(
-      userId,
-      planned.map((row) => row.exerciseId),
-    ),
-    getPrescriptions(userId, planned, unitSystem),
-  ]);
+  const planned = await findPlannedExercises(day.id, tx);
+  const groups = await findExerciseGroups(day.id, tx);
+  const progress = await buildCycleProgress(userId, cycle.id, now, timeZone, tx);
+  const previous = await getPreviousPerformance(
+    userId,
+    planned.map((row) => row.exerciseId),
+    tx,
+  );
+  const prescriptions = await getPrescriptions(userId, planned, unitSystem, tx);
+  const [completed] = await tx
+    .select({ id: workoutSessions.id })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.cycleId, cycle.id),
+        eq(workoutSessions.workoutDayId, day.id),
+        eq(workoutSessions.status, "completed"),
+        ne(workoutSessions.originalPlanRevision, cycle.revision),
+      ),
+    )
+    .orderBy(desc(workoutSessions.completedAt), desc(workoutSessions.id))
+    .limit(1);
 
   return {
     cycleId: cycle.id,
@@ -313,6 +339,7 @@ async function buildTodayPlan(
     date: today,
     dayOffset,
     workoutDayId: day.id,
+    ...(completed ? { completedSessionId: completed.id } : {}),
     name: day.name,
     isRest: day.isRest,
     estimatedMinutes: day.estimatedMinutes,
@@ -337,12 +364,11 @@ async function buildCycleProgress(
   cycleId: string,
   now: Date,
   timeZone: string,
+  tx: SnapshotReader,
 ): Promise<SnapshotCycleProgress> {
   const since = new Date(now.getTime() - STREAK_LOOKBACK_DAYS * 86_400_000);
-  const [sessionsDone, starts] = await Promise.all([
-    countCompletedSessions(cycleId),
-    findCompletedSessionStarts(userId, since),
-  ]);
+  const sessionsDone = await countCompletedSessions(cycleId, tx);
+  const starts = await findCompletedSessionStarts(userId, since, tx);
 
   const dates = starts.map((session) =>
     localDate(
@@ -373,10 +399,13 @@ function mediaPath(kind: "gif" | "image"): SQL<string | null> {
   )`;
 }
 
-async function findExerciseNames(ids: string[]): Promise<SnapshotExerciseName[]> {
+async function findExerciseNames(
+  ids: string[],
+  tx: SnapshotReader,
+): Promise<SnapshotExerciseName[]> {
   if (ids.length === 0) return [];
 
-  const rows = await db
+  const rows = await tx
     .select({
       id: exercises.id,
       name: exercises.name,
@@ -470,10 +499,11 @@ const SUBSTITUTION_CANDIDATES_PER_EXERCISE = 12;
 async function findSubstitutionCandidates(
   userId: string,
   anchorIds: string[],
+  tx: SnapshotReader,
 ): Promise<{ anchorId: string; candidate: SnapshotExerciseName }[]> {
   if (anchorIds.length === 0) return [];
 
-  const rows = await db.execute<{
+  const rows = await tx.execute<{
     anchor_id: string;
     id: string;
     name: string;

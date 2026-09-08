@@ -15,7 +15,14 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import type { OperationOf, SetMeasurements } from "@/lib/workouts/operations";
-import { plannedDate } from "@/server/repositories/cycle-revisions";
+import {
+  activeBaselineRevision,
+  plannedDate,
+} from "@/server/repositories/cycle-revisions";
+import {
+  cycleRevisions,
+  type CycleRevisionSnapshot,
+} from "@/server/db/schema/cycle-revisions";
 import {
   expectedPlannedSetRows,
   validatePlannedTargets,
@@ -168,6 +175,35 @@ type SetContext = {
   side: "both" | "left" | "right";
 };
 
+async function originalAssistedTarget(
+  tx: TransactionRunner,
+  row: {
+    cycleId: string | null;
+    originalPlanRevision: number | null;
+    plannedExerciseId: string | null;
+    exerciseId: string;
+    targetAssistedLoadKg: string | null;
+  },
+): Promise<string | null> {
+  if (!row.cycleId || row.originalPlanRevision === null || !row.plannedExerciseId)
+    return row.targetAssistedLoadKg;
+  const [revision] = await tx
+    .select({ snapshot: cycleRevisions.snapshot })
+    .from(cycleRevisions)
+    .where(
+      and(
+        eq(cycleRevisions.cycleId, row.cycleId),
+        eq(cycleRevisions.revision, row.originalPlanRevision),
+      ),
+    )
+    .limit(1);
+  const original = revision?.snapshot.plannedExercises.find(
+    (planned) =>
+      planned.id === row.plannedExerciseId && planned.exerciseId === row.exerciseId,
+  );
+  return original ? original.targetAssistedLoadKg : row.targetAssistedLoadKg;
+}
+
 async function findOwnedSetContext(
   tx: TransactionRunner,
   setLogId: string,
@@ -176,6 +212,9 @@ async function findOwnedSetContext(
   const [row] = await tx
     .select({
       sessionId: workoutSessions.id,
+      cycleId: workoutSessions.cycleId,
+      originalPlanRevision: workoutSessions.originalPlanRevision,
+      plannedExerciseId: exerciseLogs.plannedExerciseId,
       exerciseId: exerciseLogs.exerciseId,
       targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
       side: setLogs.side,
@@ -187,7 +226,9 @@ async function findOwnedSetContext(
     .where(and(eq(setLogs.id, setLogId), eq(workoutSessions.userId, userId)))
     .limit(1);
 
-  return row;
+  return row
+    ? { ...row, targetAssistedLoadKg: await originalAssistedTarget(tx, row) }
+    : undefined;
 }
 
 type ExerciseLogContext = {
@@ -204,6 +245,9 @@ async function findOwnedExerciseLogContext(
   const [row] = await tx
     .select({
       sessionId: workoutSessions.id,
+      cycleId: workoutSessions.cycleId,
+      originalPlanRevision: workoutSessions.originalPlanRevision,
+      plannedExerciseId: exerciseLogs.plannedExerciseId,
       exerciseId: exerciseLogs.exerciseId,
       targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
     })
@@ -213,7 +257,9 @@ async function findOwnedExerciseLogContext(
     .where(and(eq(exerciseLogs.id, exerciseLogId), eq(workoutSessions.userId, userId)))
     .limit(1);
 
-  return row;
+  return row
+    ? { ...row, targetAssistedLoadKg: await originalAssistedTarget(tx, row) }
+    : undefined;
 }
 
 type ExerciseRow = typeof exercises.$inferSelect;
@@ -252,12 +298,84 @@ async function lockCanonicalExercises(
   return new Map(rows.map((row) => [row.id, row]));
 }
 
+type HistoricalPlannedRow = typeof plannedExercises.$inferSelect &
+  Pick<LockedCanonicalExercise, "active" | "modality" | "laterality">;
+
+async function resolveHistoricalPlannedRows(
+  tx: TransactionRunner,
+  snapshot: CycleRevisionSnapshot,
+  dayId: string,
+): Promise<Applied<HistoricalPlannedRow[]>> {
+  if (!snapshot.exerciseMetadata)
+    return conflict(
+      "The saved plan lacks original exercise metadata. Keep this workout queued for reconciliation.",
+    );
+  const planned = snapshot.plannedExercises.filter((row) => row.workoutDayId === dayId);
+  const ids = planned.map((row) => row.id);
+  const retained =
+    ids.length === 0
+      ? []
+      : await tx
+          .select({
+            id: plannedExercises.id,
+            workoutDayId: plannedExercises.workoutDayId,
+            exerciseId: plannedExercises.exerciseId,
+          })
+          .from(plannedExercises)
+          .where(inArray(plannedExercises.id, ids))
+          .orderBy(asc(plannedExercises.id))
+          .for("share");
+  const canonical = await lockCanonicalExercises(
+    tx,
+    planned.map((row) => row.exerciseId),
+  );
+  const rows: HistoricalPlannedRow[] = [];
+  for (const row of planned) {
+    const live = retained.find((candidate) => candidate.id === row.id);
+    const exercise = canonical.get(row.exerciseId);
+    const original = snapshot.exerciseMetadata.find(
+      (candidate) => candidate.id === row.exerciseId,
+    );
+    if (
+      !live ||
+      live.workoutDayId !== dayId ||
+      live.exerciseId !== row.exerciseId ||
+      !exercise ||
+      !original ||
+      !exercise.active ||
+      exercise.modality !== original.modality ||
+      exercise.laterality !== original.laterality
+    ) {
+      return conflict(
+        "The original exercise identities are no longer compatible. Keep this workout queued for reconciliation.",
+      );
+    }
+    rows.push({
+      ...row,
+      active: exercise.active,
+      modality: exercise.modality,
+      laterality: exercise.laterality,
+    });
+  }
+  return { ok: true, detail: rows };
+}
+
 async function validateStartSession(
   tx: TransactionRunner,
   userId: string,
   operation: OperationOf<"start_session">,
+  historical?: CycleRevisionSnapshot,
 ): Promise<ApplyFailure | null> {
   const { payload } = operation;
+  if (
+    historical &&
+    (historical.cycle.status !== "active" ||
+      historical.cycle.id !== payload.cycleId ||
+      historical.cycle.userId !== userId ||
+      !payload.workoutDayId)
+  ) {
+    return conflict("The original active plan cannot be verified.");
+  }
   const exerciseLogIds = new Set<string>();
   const setLogIds = new Set<string>();
   const positions = new Set<number>();
@@ -370,7 +488,7 @@ async function validateStartSession(
     .limit(1);
 
   if (!cycle) return notFound("That training cycle does not exist.");
-  if (cycle.status !== "active") {
+  if (cycle.status !== "active" && !(historical && cycle.status === "archived")) {
     return conflict("Only the active cycle can start a planned workout.");
   }
 
@@ -390,44 +508,76 @@ async function validateStartSession(
     .limit(1);
 
   if (!day) return notFound("That workout day does not exist.");
-  if (day.isRest) return conflict("A rest day cannot start a planned workout.");
+  const originalDay = historical?.days.find(
+    (row) => row.id === payload.workoutDayId && row.cycleId === cycle.id,
+  );
+  if (historical && !originalDay)
+    return conflict("The original workout day cannot be verified.");
+  if ((originalDay ?? day).isRest)
+    return conflict("A rest day cannot start a planned workout.");
+  const effectiveRevision = historical?.cycle.revision ?? cycle.revision;
+  const effectiveDate =
+    originalDay?.plannedFor ?? plannedDate(cycle.startsOn, day.dayOffset);
   if (
-    (payload.planRevision !== undefined && payload.planRevision !== cycle.revision) ||
-    (payload.plannedFor !== undefined &&
-      payload.plannedFor !== plannedDate(cycle.startsOn, day.dayOffset))
+    (payload.planRevision !== undefined &&
+      payload.planRevision !== effectiveRevision) ||
+    (payload.plannedFor !== undefined && payload.plannedFor !== effectiveDate) ||
+    (!historical &&
+      (payload.planRevision === undefined || payload.plannedFor === undefined) &&
+      cycle.revision !== (await activeBaselineRevision(tx, userId, cycle.id)))
   ) {
     return conflict(
       "The original workout plan has changed. Keep this workout queued for reconciliation.",
     );
   }
-  // Draft edits and activation increment revisions, but cannot change an active
-  // schedule. Missing provenance remains accepted until active controls ship
-  // with explicit recovery admission; do not infer revision zero for old clients.
+  const [alreadyCompleted] = await tx
+    .select({ id: workoutSessions.id })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.cycleId, cycle.id),
+        eq(workoutSessions.workoutDayId, day.id),
+        eq(workoutSessions.status, "completed"),
+        historical
+          ? undefined
+          : sql`${workoutSessions.originalPlanRevision} is not null and ${workoutSessions.originalPlanRevision} <> ${cycle.revision}`,
+      ),
+    )
+    .limit(1);
+  if (alreadyCompleted)
+    return conflict("This workout was already completed on its original schedule.");
 
-  const planned = await tx
-    .select({
-      id: plannedExercises.id,
-      exerciseId: plannedExercises.exerciseId,
-      position: plannedExercises.position,
-      sets: plannedExercises.sets,
-      plannedSets: plannedExercises.plannedSets,
-      repMin: plannedExercises.repMin,
-      repMax: plannedExercises.repMax,
-      targetLoadKg: plannedExercises.targetLoadKg,
-      targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
-      targetRir: plannedExercises.targetRir,
-      targetRpe: plannedExercises.targetRpe,
-      targetDurationSeconds: plannedExercises.targetDurationSeconds,
-      targetDistanceM: plannedExercises.targetDistanceM,
-      active: exercises.active,
-      modality: exercises.modality,
-      laterality: exercises.laterality,
-    })
-    .from(plannedExercises)
-    .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
-    .where(eq(plannedExercises.workoutDayId, payload.workoutDayId))
-    .for("share")
-    .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
+  const historicalRows = historical
+    ? await resolveHistoricalPlannedRows(tx, historical, day.id)
+    : undefined;
+  if (historicalRows && !historicalRows.ok) return historicalRows;
+  const planned = historicalRows?.ok
+    ? historicalRows.detail
+    : await tx
+        .select({
+          id: plannedExercises.id,
+          exerciseId: plannedExercises.exerciseId,
+          position: plannedExercises.position,
+          sets: plannedExercises.sets,
+          plannedSets: plannedExercises.plannedSets,
+          repMin: plannedExercises.repMin,
+          repMax: plannedExercises.repMax,
+          targetLoadKg: plannedExercises.targetLoadKg,
+          targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+          targetRir: plannedExercises.targetRir,
+          targetRpe: plannedExercises.targetRpe,
+          targetDurationSeconds: plannedExercises.targetDurationSeconds,
+          targetDistanceM: plannedExercises.targetDistanceM,
+          active: exercises.active,
+          modality: exercises.modality,
+          laterality: exercises.laterality,
+        })
+        .from(plannedExercises)
+        .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
+        .where(eq(plannedExercises.workoutDayId, payload.workoutDayId))
+        .for("share")
+        .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
 
   if (planned.some((row) => !row.active)) {
     return conflict("The plan contains an exercise that is no longer active.");
@@ -534,9 +684,42 @@ export async function startSession(
 ): Promise<
   Applied<{ sessionId: string; exerciseLogIds: string[]; setLogIds: string[] }>
 > {
-  const { payload } = operation;
   const invalid = await validateStartSession(tx, userId, operation);
   if (invalid) return invalid;
+  return materializeSession(tx, userId, operation);
+}
+
+/** Server-owned historical evidence only; no wire option can enable this path. */
+export function validateRecoveredSession(
+  tx: TransactionRunner,
+  userId: string,
+  operation: OperationOf<"start_session">,
+  snapshot: CycleRevisionSnapshot,
+) {
+  return validateStartSession(tx, userId, operation, snapshot);
+}
+
+export async function startRecoveredSession(
+  tx: TransactionRunner,
+  userId: string,
+  operation: OperationOf<"start_session">,
+  snapshot: CycleRevisionSnapshot,
+) {
+  const invalid = await validateRecoveredSession(tx, userId, operation, snapshot);
+  if (invalid) return invalid;
+  return materializeSession(tx, userId, operation, snapshot);
+}
+
+async function materializeSession(
+  tx: TransactionRunner,
+  userId: string,
+  operation: OperationOf<"start_session">,
+  historical?: CycleRevisionSnapshot,
+): Promise<
+  Applied<{ sessionId: string; exerciseLogIds: string[]; setLogIds: string[] }>
+> {
+  const { payload } = operation;
+  const originalDay = historical?.days.find((day) => day.id === payload.workoutDayId);
 
   const canonical = await lockCanonicalExercises(
     tx,
@@ -557,15 +740,15 @@ export async function startSession(
       userId,
       cycleId: payload.cycleId ?? null,
       workoutDayId: payload.workoutDayId ?? null,
-      originalPlanRevision: payload.planRevision ?? null,
-      originalPlannedFor: payload.plannedFor ?? null,
+      originalPlanRevision: historical?.cycle.revision ?? payload.planRevision ?? null,
+      originalPlannedFor: originalDay?.plannedFor ?? payload.plannedFor ?? null,
       status: "active",
       startedAt: new Date(payload.startedAt),
       timezone: payload.timezone,
       energy: payload.energy,
       soreness: payload.soreness,
       notes: payload.notes,
-      dayNameSnapshot: day?.name ?? null,
+      dayNameSnapshot: originalDay ? originalDay.name : (day?.name ?? null),
       dayNameSnapshotCaptured: true,
     });
   } catch (error) {
@@ -578,6 +761,20 @@ export async function startSession(
     throw error;
   }
 
+  // Legacy INSERT triggers capture live labels. Only these newly inserted,
+  // uncommitted recovery rows are corrected from the selected immutable plan.
+  if (originalDay) {
+    await tx
+      .update(workoutSessions)
+      .set({ dayNameSnapshot: originalDay.name })
+      .where(
+        and(
+          eq(workoutSessions.id, operation.entityId),
+          eq(workoutSessions.userId, userId),
+        ),
+      );
+  }
+
   const exerciseLogIds: string[] = [];
   const setLogIds: string[] = [];
 
@@ -585,6 +782,9 @@ export async function startSession(
     exerciseLogIds.push(log.id);
     const performed = canonical.get(log.exerciseId);
     if (!performed) return notFound("That exercise does not exist.");
+    const originalExercise = historical?.exerciseMetadata?.find(
+      (row) => row.id === log.exerciseId,
+    );
 
     await tx.insert(exerciseLogs).values({
       id: log.id,
@@ -593,11 +793,25 @@ export async function startSession(
       exerciseId: log.exerciseId,
       position: log.position,
       notes: log.notes,
-      exerciseNameSnapshot: performed.name,
-      exerciseSlugSnapshot: performed.slug,
+      exerciseNameSnapshot: originalExercise?.name ?? performed.name,
+      exerciseSlugSnapshot: originalExercise?.slug ?? performed.slug,
       exerciseModalitySnapshot: performed.modality,
       exerciseLateralitySnapshot: performed.laterality ?? "none",
     });
+    if (originalExercise) {
+      await tx
+        .update(exerciseLogs)
+        .set({
+          exerciseNameSnapshot: originalExercise.name,
+          exerciseSlugSnapshot: originalExercise.slug,
+        })
+        .where(
+          and(
+            eq(exerciseLogs.id, log.id),
+            eq(exerciseLogs.sessionId, operation.entityId),
+          ),
+        );
+    }
 
     for (const set of log.setLogs) {
       setLogIds.push(set.id);
@@ -1074,10 +1288,11 @@ export type PreviousSetRow = {
 export async function findPreviousPerformance(
   userId: string,
   exerciseIds: string[],
+  tx: TransactionRunner = db,
 ): Promise<PreviousSetRow[]> {
   if (exerciseIds.length === 0) return [];
 
-  const ranked = db
+  const ranked = tx
     .select({
       exerciseId: exerciseLogs.exerciseId,
       // Aliased explicitly: `workout_sessions.id` and `set_logs.id` both
@@ -1124,7 +1339,7 @@ export async function findPreviousPerformance(
   // duplicate list was a drift hazard: adding a measurement to the inner select
   // and forgetting the outer one would drop it from every prefill silently. The
   // extra ranking column rides along unused.
-  return db
+  return tx
     .select()
     .from(ranked)
     .where(eq(ranked.rank, 1))
@@ -1161,10 +1376,11 @@ export async function findExerciseHistory(
   userId: string,
   exerciseIds: string[],
   sessionsPerExercise: number,
+  tx: TransactionRunner = db,
 ): Promise<HistorySetRow[]> {
   if (exerciseIds.length === 0 || sessionsPerExercise < 1) return [];
 
-  const ranked = db
+  const ranked = tx
     .select({
       exerciseId: exerciseLogs.exerciseId,
       sessionId: sql<string>`${workoutSessions.id}`.as("session_id"),
@@ -1196,7 +1412,7 @@ export async function findExerciseHistory(
     )
     .as("ranked");
 
-  const rows = await db
+  const rows = await tx
     .select()
     .from(ranked)
     .where(lte(ranked.rank, sessionsPerExercise))
@@ -1258,8 +1474,11 @@ export type SessionSetLogRow = {
 
 /** The user's live session, or undefined when no workout is in progress. */
 /** Sessions of one cycle that were brought to an end rather than abandoned. */
-export async function countCompletedSessions(cycleId: string): Promise<number> {
-  const [row] = await db
+export async function countCompletedSessions(
+  cycleId: string,
+  tx: TransactionRunner = db,
+): Promise<number> {
+  const [row] = await tx
     .select({ count: count() })
     .from(workoutSessions)
     .where(
@@ -1280,8 +1499,9 @@ export async function countCompletedSessions(cycleId: string): Promise<number> {
 export async function findCompletedSessionStarts(
   userId: string,
   since: Date,
+  tx: TransactionRunner = db,
 ): Promise<{ startedAt: Date; timezone: string | null }[]> {
-  return db
+  return tx
     .select({
       startedAt: workoutSessions.startedAt,
       timezone: workoutSessions.timezone,
@@ -1298,8 +1518,9 @@ export async function findCompletedSessionStarts(
 
 export async function findActiveSession(
   userId: string,
+  tx: TransactionRunner = db,
 ): Promise<ActiveSessionRow | undefined> {
-  const [row] = await db
+  const [row] = await tx
     .select({
       id: workoutSessions.id,
       cycleId: workoutSessions.cycleId,
@@ -1321,8 +1542,9 @@ export async function findActiveSession(
 
 export async function findSessionExerciseLogs(
   sessionId: string,
+  tx: TransactionRunner = db,
 ): Promise<SessionExerciseLogRow[]> {
-  return db
+  return tx
     .select({
       id: exerciseLogs.id,
       plannedExerciseId: exerciseLogs.plannedExerciseId,
@@ -1341,8 +1563,9 @@ export async function findSessionExerciseLogs(
 /** Every set of a session, ordered so the client can group them as they come. */
 export async function findSessionSetLogs(
   sessionId: string,
+  tx: TransactionRunner = db,
 ): Promise<SessionSetLogRow[]> {
-  return db
+  return tx
     .select({
       id: setLogs.id,
       exerciseLogId: setLogs.exerciseLogId,

@@ -7,8 +7,8 @@
  * only, so swapping implementations is a binding change rather than a
  * conditional threaded through every call site.
  *
- * Only `generateWorkoutPlan` is implemented for real; the other three roles
- * throw until the slices that need them.
+ * `generateWorkoutPlan` and `coachReply` are implemented for real; the other
+ * three roles throw until the slices that need them.
  *
  * AI never touches Drizzle and never computes progression — it selects among
  * deterministic allowed-actions and writes human explanations.
@@ -62,7 +62,11 @@ export type AiModelRole = "planner" | "video" | "fast" | "embedding";
  * import from `src/server/`. A gateway that owned them would drag the whole of
  * `src/server/` into the domain's import graph.
  */
-import type { PlanDraftPayload, PlanGenerationInput } from "@/domain/planning/contract";
+import type {
+  PlanDraftPayload,
+  PlanGenerationInput,
+  PlannerRestriction,
+} from "@/domain/planning/contract";
 
 export type {
   AllowedAction,
@@ -124,10 +128,152 @@ export type EmbeddingResult = {
   dimensions: number;
 };
 
+// --- coach -----------------------------------------------------------------
+
+import type { CoachPreferences } from "@/lib/coach/preferences";
+import type { CoachProposal } from "@/server/ai/schemas/coach-response";
+
+export type { CoachProposal } from "@/server/ai/schemas/coach-response";
+
+/**
+ * One planned exercise as the coach may see it. Loads are in the user's own
+ * unit; nothing here is a row, every field is named on purpose.
+ */
+export type CoachContextExercise = {
+  plannedExerciseId: string;
+  exerciseId: string;
+  name: string;
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetLoad: number | null;
+  targetDurationSeconds: number | null;
+  restSeconds: number | null;
+  progressionStrategy: string;
+  note: string | null;
+};
+
+export type CoachContextDay = {
+  dayOffset: number;
+  date: string;
+  name: string | null;
+  isRest: boolean;
+  /** A session exists on this day; its plan cannot be moved or edited. */
+  started: boolean;
+  exercises: CoachContextExercise[];
+};
+
+export type CoachContextCycle = {
+  id: string;
+  revision: number;
+  startsOn: string;
+  endsOn: string;
+  goal: string | null;
+  source: "manual" | "deterministic" | "ai";
+  days: CoachContextDay[];
+};
+
+/** What the log actually says about one exercise; never a projection. */
+export type CoachHistoryEntry = {
+  exerciseId: string;
+  name: string;
+  completedSessions: number;
+  lastPerformedOn: string | null;
+  /** Working sets of the most recent finished session, in order. */
+  lastWorkingSets: {
+    weight: number | null;
+    reps: number | null;
+    seconds: number | null;
+  }[];
+  painFlagged: boolean;
+};
+
+export type CoachContextProfile = {
+  goal: string;
+  experience: string;
+  availableDays: number[];
+  workoutsPerWeek: number | null;
+  maxWorkoutMinutes: number;
+  effortScale: string;
+  unitSystem: string;
+  restrictions: PlannerRestriction[];
+};
+
+/**
+ * Everything the coach is told about the user, assembled field by field by the
+ * conversation service (docs/AI_SAFETY.md "Privacy"). No check-in narrative,
+ * no bodyweight, no credentials, no other user.
+ */
+export type CoachContext = {
+  today: string;
+  unit: "kg" | "lb";
+  cycle: CoachContextCycle | null;
+  profile: CoachContextProfile | null;
+  equipmentSlugs: string[];
+  history: CoachHistoryEntry[];
+};
+
+/**
+ * An action the server has already decided the coach may propose.
+ *
+ * The model chooses among these and nothing else. A `target_option` carries a
+ * server-minted id whose bundle the server recomputes at approval; the model
+ * never sees or returns a number it could alter.
+ */
+export type CoachActionOffer =
+  | { kind: "rest_today"; available: boolean; reason: string | null }
+  | { kind: "reset_plan"; available: boolean; reason: string | null }
+  | {
+      kind: "target_option";
+      optionId: string;
+      plannedExerciseId: string;
+      exerciseName: string;
+      dayOffset: number;
+      mode: "keep" | "prescribed";
+      summary: string;
+    }
+  | {
+      kind: "substitute";
+      plannedExerciseId: string;
+      exerciseName: string;
+      dayOffset: number;
+      candidates: { exerciseId: string; name: string }[];
+    };
+
+export type CoachTurn = { role: "user" | "assistant"; text: string };
+
+export type CoachReplyInput = {
+  userId: string;
+  preferences: CoachPreferences;
+  context: CoachContext;
+  offers: CoachActionOffer[];
+  /** Recent turns, oldest first, already trimmed to the input budget. */
+  history: CoachTurn[];
+  /** Older turns were dropped to fit the budget; the coach is told so. */
+  historyTrimmed: boolean;
+  message: string;
+};
+
+export type CoachReply = {
+  reply: string;
+  proposal: CoachProposal | null;
+  proposalReason: string | null;
+  unsupportedRequest: string | null;
+};
+
+export type CoachReplyOptions = {
+  /** The owner cancelled or the thread was deleted; stop waiting on the model. */
+  signal?: AbortSignal | undefined;
+};
+
 // --- gateway ---------------------------------------------------------------
 
 export interface AiGateway {
   generateWorkoutPlan(input: PlanGenerationInput): Promise<AiResult<PlanDraftPayload>>;
+  coachReply(
+    input: CoachReplyInput,
+    options?: CoachReplyOptions,
+  ): Promise<AiResult<CoachReply>>;
   analyzeExerciseMedia(
     input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>>;

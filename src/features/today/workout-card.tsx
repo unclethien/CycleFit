@@ -14,6 +14,7 @@ import { useState, type CSSProperties } from "react";
 
 import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { RestTodayControl } from "@/features/today/rest-today-control";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { startWorkout } from "@/features/workouts/start-workout";
 import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
@@ -94,6 +95,21 @@ export function WorkoutCard() {
         <Link href="/plan" className="btn primary" data-testid="today-plan-link">
           <Icon name="plus" />
           <span>Plan a cycle</span>
+        </Link>
+      </section>
+    );
+  }
+
+  if (plan.completedSessionId) {
+    return (
+      <section className="card" data-testid="today-workout-completed">
+        <h2>{plan.name ?? "Workout"} completed</h2>
+        <p className="muted small">
+          Your recovered workout is saved. You do not need to repeat it on its moved
+          date.
+        </p>
+        <Link href={`/history/${plan.completedSessionId}`} className="btn">
+          View workout
         </Link>
       </section>
     );
@@ -196,6 +212,8 @@ export function WorkoutCard() {
         </span>
         <span className="tag acc">{starting ? "Starting…" : "Start"}</span>
       </button>
+
+      <RestTodayControl plan={plan} />
 
       {error === null ? null : (
         <span className="alert" role="alert">

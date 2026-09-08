@@ -110,6 +110,18 @@ export const cycleKeys = {
 };
 
 /**
+ * Coach conversations. `thread` holds the thread row and its messages together
+ * because that is how the server answers and how the screen renders: splitting
+ * them would only let a reply appear beside a header from before it.
+ */
+export const coachKeys = {
+  all: ["coach"] as const,
+  lists: () => [...coachKeys.all, "list"] as const,
+  threads: () => [...coachKeys.all, "thread"] as const,
+  thread: (threadId: string) => [...coachKeys.threads(), threadId] as const,
+};
+
+/**
  * Stats. Each key carries its own window, because the window IS the question:
  * a body map over seven days and one over twenty-eight are different answers,
  * not the same answer at two zoom levels, and caching them under one key would

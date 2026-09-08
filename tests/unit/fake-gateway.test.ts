@@ -14,6 +14,11 @@ import type {
   FinishRunInput,
   StartRunInput,
 } from "@/server/repositories/ai-runs";
+import {
+  COACH_OPTION_ID,
+  coachOffers,
+  coachReplyInput,
+} from "../fixtures/coach-reply-input";
 
 /**
  * The fake is what every test and every `ENABLE_AI=false` dev session plans
@@ -367,5 +372,142 @@ describe("FakeGateway other operations", () => {
     const [first] = data.detected;
     expect(first?.confidence).toBeGreaterThan(0);
     expect(first?.confidence).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("FakeGateway.coachReply", () => {
+  it("answers deterministically, naming itself an AI and what the log holds", async () => {
+    const gateway = new FakeGateway();
+    const first = dataOf(await gateway.coachReply(coachReplyInput()));
+    const second = dataOf(await gateway.coachReply(coachReplyInput()));
+
+    expect(first).toEqual(second);
+    expect(first.reply).toContain("Kai");
+    expect(first.reply).toContain("an AI coach");
+    expect(first.reply).toContain("2 completed workouts");
+    expect(first.proposal).toBeNull();
+  });
+
+  it("says there is nothing yet when the history is empty", async () => {
+    const reply = dataOf(
+      await new FakeGateway().coachReply(
+        coachReplyInput({ context: { ...coachReplyInput().context, history: [] } }),
+      ),
+    );
+
+    expect(reply.reply).toContain("no completed workouts recorded yet");
+  });
+
+  it("proposes a rest day only when the server offered one", async () => {
+    const gateway = new FakeGateway();
+
+    const offered = dataOf(
+      await gateway.coachReply(coachReplyInput({ message: "Can I rest today?" })),
+    );
+    expect(offered.proposal).toEqual({ kind: "rest_today" });
+    expect(offered.proposalReason).not.toBeNull();
+
+    const closed = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({
+          message: "Can I rest today?",
+          offers: [
+            { kind: "rest_today", available: false, reason: "No rest day left." },
+          ],
+        }),
+      ),
+    );
+    expect(closed.proposal).toBeNull();
+    expect(closed.unsupportedRequest).toBe("No rest day left.");
+
+    const never = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({ message: "Can I rest today?", offers: [] }),
+      ),
+    );
+    expect(never.proposal).toBeNull();
+  });
+
+  it("picks an offered target option by id and refuses one that was not offered", async () => {
+    const gateway = new FakeGateway();
+
+    const picked = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({ message: `Please apply option ${COACH_OPTION_ID}` }),
+      ),
+    );
+    expect(picked.proposal).toEqual({
+      kind: "apply_target_option",
+      optionId: COACH_OPTION_ID,
+    });
+
+    const refused = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({ message: "Please apply option opt-nope" }),
+      ),
+    );
+    expect(refused.proposal).toBeNull();
+    expect(refused.unsupportedRequest).toMatch(/not one the app offered/);
+  });
+
+  it("names a frequency change as unsupported instead of pretending", async () => {
+    const reply = dataOf(
+      await new FakeGateway().coachReply(
+        coachReplyInput({ message: "Make it four days a week" }),
+      ),
+    );
+
+    expect(reply.proposal).toBeNull();
+    expect(reply.unsupportedRequest).toMatch(/frequency/);
+  });
+
+  it("can forge a proposal nobody offered, for the service's check", async () => {
+    const reply = dataOf(
+      await new FakeGateway({ failWith: "forged_action" }).coachReply(
+        coachReplyInput(),
+      ),
+    );
+
+    expect(reply.proposal?.kind).toBe("apply_target_option");
+    const offeredIds = coachOffers.flatMap((offer) =>
+      offer.kind === "target_option" ? [offer.optionId] : [],
+    );
+    expect(
+      reply.proposal?.kind === "apply_target_option" &&
+        offeredIds.includes(reply.proposal.optionId),
+    ).toBe(false);
+  });
+
+  it("reports the shared faults as themselves and records the run", async () => {
+    for (const [fault, outcome] of [
+      ["zod", "failed_validation"],
+      ["timeout", "timeout"],
+      ["error", "failed_error"],
+    ] as const) {
+      const runs = recorder();
+      const result = await new FakeGateway({ runs, failWith: fault }).coachReply(
+        coachReplyInput(),
+      );
+
+      expect(result.outcome).toBe(outcome);
+      expect(result.data).toBeNull();
+      expect(runs.started[0]).toMatchObject({
+        task: "coach_conversation",
+        requestedModel: "fast",
+      });
+      expect(runs.finished[0]?.status).toBe(outcome);
+    }
+  });
+
+  it("does not answer a turn that was already cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await new FakeGateway().coachReply(coachReplyInput(), {
+      signal: controller.signal,
+    });
+
+    expect(result.outcome).toBe("failed_error");
+    expect(result.data).toBeNull();
   });
 });

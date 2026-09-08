@@ -1,0 +1,363 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CoachScreen } from "@/features/coach/coach-screen";
+
+/**
+ * The coach conversation. What is worth pinning: the screen says which failure
+ * happened rather than "something went wrong", a failed turn leaves the typed
+ * message where the user can send it again, a reply still being generated can
+ * be stopped, deleting the conversation is confirmed first, and a deployment
+ * with no model — or a device with no connection — says so instead of offering
+ * a box that cannot work.
+ */
+
+const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
+type QueueState = {
+  initialized: boolean;
+  status: string;
+  pendingCount: number;
+  reauthRequired: boolean;
+  reachable: boolean;
+};
+const sync = vi.hoisted(() => ({
+  db: null,
+  queueOwnerId: "coach-owner" as string | null,
+  state: {
+    initialized: true,
+    status: "saved",
+    pendingCount: 0,
+    reauthRequired: false,
+    reachable: true,
+  } as QueueState,
+  engine: {
+    subscribe: vi.fn(() => () => {}),
+    refreshState: vi.fn(async () => sync.state),
+    triggerDrain: vi.fn(async () => {}),
+    getState: () => sync.state,
+  },
+}));
+vi.mock("@/features/offline/sync-engine-provider", () => ({
+  useSyncEngine: () => sync,
+}));
+
+const THREAD = "01936b3c-0000-7000-8000-00000000a001";
+const USER_MESSAGE = "01936b3c-0000-7000-8000-00000000a002";
+const REPLY = "01936b3c-0000-7000-8000-00000000a003";
+const REQUEST = "01936b3c-0000-7000-8000-00000000a004";
+const AT = "2026-09-07T10:00:00.000Z";
+
+const thread = () => ({
+  id: THREAD,
+  cycleId: null,
+  createdAt: AT,
+  updatedAt: AT,
+});
+
+const question = (text: string) => ({
+  id: USER_MESSAGE,
+  threadId: THREAD,
+  requestId: REQUEST,
+  role: "user" as const,
+  text,
+  status: "completed" as const,
+  deadlineAt: null,
+  aiRunId: null,
+  proposalId: null,
+  createdAt: AT,
+  completedAt: AT,
+});
+
+const reply = (
+  text: string,
+  status: "completed" | "pending" | "cancelled" = "completed",
+) => ({
+  id: REPLY,
+  threadId: THREAD,
+  requestId: REQUEST,
+  role: "assistant" as const,
+  text,
+  status,
+  deadlineAt: status === "pending" ? "2026-09-07T10:00:45.000Z" : null,
+  aiRunId: null,
+  proposalId: null,
+  createdAt: AT,
+  completedAt: status === "completed" ? AT : null,
+});
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+let calls: Call[] = [];
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function stubNetwork(
+  handler: (url: string, method: string) => Response | Promise<Response>,
+) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({
+        url,
+        method,
+        body:
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : null,
+      });
+      return Promise.resolve(handler(url, method));
+    }),
+  );
+}
+
+/** No threads yet, one reply waiting, and the thread read that follows it. */
+function stubOneTurn(replyText: string, messages?: () => unknown[]) {
+  stubNetwork((url, method) => {
+    if (url === "/api/coach/threads" && method === "GET") return json({ threads: [] });
+    if (url === "/api/coach/threads" && method === "POST")
+      return json({ thread: thread() }, 201);
+    if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+      return json({ replayed: false, message: reply(replyText), proposal: null });
+    if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+      return json({
+        thread: thread(),
+        messages: messages?.() ?? [question("What now?"), reply(replyText)],
+      });
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+}
+
+function renderScreen({ aiEnabled = true } = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CoachScreen coachName="Kai" aiEnabled={aiEnabled} />
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
+
+const input = () => screen.getByTestId("coach-input") as HTMLTextAreaElement;
+const send = () => screen.getByTestId("coach-send") as HTMLButtonElement;
+
+beforeEach(() => {
+  calls = [];
+  router.refresh.mockClear();
+  sync.state = {
+    initialized: true,
+    status: "saved",
+    pendingCount: 0,
+    reauthRequired: false,
+    reachable: true,
+  };
+});
+
+describe("CoachScreen", () => {
+  it("says it is an AI, and that it cannot change the plan itself", () => {
+    stubOneTurn("Squats first.");
+    renderScreen();
+    const disclosure = screen.getByTestId("coach-disclosure").textContent ?? "";
+    expect(disclosure).toContain("Kai is an AI");
+    expect(disclosure).toContain("cannot change your plan");
+  });
+
+  it("asks a question, shows the reply and only then clears the box", async () => {
+    stubOneTurn("Squats first, then rows.");
+    const user = renderScreen();
+
+    await user.type(input(), "What now?");
+    await user.click(send());
+
+    expect((await screen.findByTestId("coach-reply")).textContent).toContain(
+      "Squats first, then rows.",
+    );
+    await waitFor(() => {
+      expect(input().value).toBe("");
+    });
+    const sent = calls.find((call) => call.url.endsWith("/messages"));
+    expect(sent?.body?.text).toBe("What now?");
+    // A request id per attempt, so a retried send replays rather than asks twice.
+    expect(typeof sent?.body?.requestId).toBe("string");
+  });
+
+  it("keeps the typed message and offers a retry when the turn times out", async () => {
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [] });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return json(
+          {
+            error: {
+              code: "unavailable",
+              message:
+                "The coach took too long to answer. Send the message again to retry.",
+              details: { reason: "timeout", messageId: REPLY },
+            },
+          },
+          503,
+        );
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Should I deadlift?");
+    await user.click(send());
+
+    expect((await screen.findByTestId("coach-failure")).textContent).toContain(
+      "took too long",
+    );
+    expect(input().value).toBe("Should I deadlift?");
+    expect(screen.getByTestId("coach-retry")).toBeTruthy();
+  });
+
+  it("does not offer a retry for a deployment with no coach behind it", async () => {
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [] });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return json(
+          {
+            error: {
+              code: "unavailable",
+              message:
+                "The coach is not available on this deployment. Plan controls still work.",
+              details: { reason: "ai_disabled", messageId: null },
+            },
+          },
+          503,
+        );
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Hello?");
+    await user.click(send());
+
+    expect((await screen.findByTestId("coach-failure")).textContent).toContain(
+      "not available on this deployment",
+    );
+    expect(screen.queryByTestId("coach-retry")).toBeNull();
+  });
+
+  it("stops a reply that is still being generated", async () => {
+    let cancelled = false;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: [
+            question("Long one?"),
+            reply("", cancelled ? "cancelled" : "pending"),
+          ],
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages/${REPLY}/cancel`) {
+        cancelled = true;
+        return json({ message: reply("", "cancelled") });
+      }
+      // The send never answers: that is what makes Stop the only way out.
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return new Promise<Response>(() => undefined);
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+
+    const stop = await screen.findByTestId("coach-stop");
+    await user.click(stop);
+
+    expect(
+      (await screen.findByTestId("coach-message-cancelled")).textContent,
+    ).toContain("You stopped this reply.");
+  });
+
+  it("confirms before deleting the conversation, and says what deletion keeps", async () => {
+    let deleted = false;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: deleted ? [] : [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [question("What now?")] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "DELETE") {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.click(await screen.findByTestId("coach-delete"));
+    expect(screen.getByTestId("coach-delete-confirm").textContent).toContain(
+      "stay exactly as they are",
+    );
+    // Nothing has been asked of the server yet.
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+    await user.click(screen.getByTestId("coach-delete-confirm-button"));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "DELETE")).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("coach-empty")).toBeTruthy();
+    });
+  });
+
+  it("puts a question starter in the box rather than sending it", async () => {
+    stubOneTurn("Squats first.");
+    const user = renderScreen();
+
+    const starters = await screen.findByTestId("coach-starters");
+    await user.click(starters.querySelectorAll("button")[0]!);
+
+    expect(input().value.length).toBeGreaterThan(0);
+    expect(calls.some((call) => call.url.endsWith("/messages"))).toBe(false);
+  });
+
+  it("is honest and closed when the coach is off on this deployment", () => {
+    stubNetwork(() => json({ threads: [] }));
+    renderScreen({ aiEnabled: false });
+
+    expect(screen.getByTestId("coach-unavailable").textContent).toContain(
+      "not available on this deployment",
+    );
+    expect(input().disabled).toBe(true);
+    expect(send().disabled).toBe(true);
+    // Nothing is asked of an endpoint that has no model behind it.
+    expect(calls).toEqual([]);
+  });
+
+  it("is honest and closed offline, without touching workout logging", async () => {
+    sync.state = {
+      initialized: true,
+      status: "offline",
+      pendingCount: 0,
+      reauthRequired: false,
+      reachable: false,
+    };
+    stubOneTurn("Squats first.");
+    renderScreen();
+
+    expect((await screen.findByTestId("coach-offline")).textContent).toContain(
+      "workouts still log offline",
+    );
+    expect(input().disabled).toBe(true);
+  });
+});

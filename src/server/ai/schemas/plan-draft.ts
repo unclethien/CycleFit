@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { plannedSetsWireSchema } from "@/domain/workouts/planned-set-prescription";
 
+import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
+
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
   CYCLE_DAY_COUNT,
@@ -101,45 +103,10 @@ export const planDraftSchema = z.strictObject({
 
 export type PlanDraft = z.infer<typeof planDraftSchema>;
 
-type JsonSchemaNode = Record<string, unknown>;
-
-/**
- * Walks an emitted JSON schema and makes every object node strict.
- *
- * `z.toJSONSchema` already does this for `strictObject`, but the gateway
- * rejects the whole request over one non-conforming node and the error names
- * the request, not the node. Enforcing it here — and asserting it recursively
- * in a test — turns "the model call 400s" into a failure at build time.
- */
-function enforceStrict(node: unknown): void {
-  if (Array.isArray(node)) {
-    for (const child of node) enforceStrict(child);
-    return;
-  }
-  if (typeof node !== "object" || node === null) return;
-
-  const record = node as JsonSchemaNode;
-
-  if (record["type"] === "object") {
-    const properties = (record["properties"] ?? {}) as JsonSchemaNode;
-    record["additionalProperties"] = false;
-    record["required"] = Object.keys(properties);
-  }
-
-  for (const value of Object.values(record)) enforceStrict(value);
-}
-
 /**
  * The strict-mode JSON schema handed to the gateway's `json_schema` response
  * format. Built once at module load — it is a pure function of the Zod schema.
  */
-export const planDraftJsonSchema: JsonSchemaNode = (() => {
-  const schema = z.toJSONSchema(
-    planDraftSchema.extend({ schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION) }),
-    {
-      target: "draft-7",
-    },
-  ) as JsonSchemaNode;
-  enforceStrict(schema);
-  return schema;
-})();
+export const planDraftJsonSchema: JsonSchemaNode = strictJsonSchemaOf(
+  planDraftSchema.extend({ schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION) }),
+);

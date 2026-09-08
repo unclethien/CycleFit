@@ -71,12 +71,51 @@ export type StructuredRequest = {
   schemaName: string;
   jsonSchema: Record<string, unknown>;
   temperature: number;
+  /**
+   * Provider-side ceiling on generated tokens, sent as `max_tokens`. Omitted
+   * for the planner, whose output is a whole fortnight and whose provider
+   * default has been enough. An answer the provider cut at this ceiling is
+   * rejected rather than parsed: a truncated JSON object never validates, and
+   * asking for a repair would only spend the budget a second time.
+   */
+  maxOutputTokens?: number | undefined;
+};
+
+/**
+ * How patient one exchange is allowed to be.
+ *
+ * Every field defaults to the planner's behaviour — a two-minute request, up to
+ * two transport retries, one schema repair, no caller abort — so a call that
+ * passes no policy runs exactly as it did before the policy existed. The coach
+ * passes a tighter one: one request, no retry, and a total deadline that the
+ * optional repair and every body read must fit inside.
+ */
+export type TransportPolicy = {
+  /** Deadline for one request, including reading its body. */
+  requestTimeoutMs?: number | undefined;
+  /**
+   * Wall clock for the whole exchange. Later requests get what is left of it,
+   * never a fresh allowance, and an exchange with no time left for a repair
+   * reports the first answer's failure instead of starting one.
+   */
+  totalDeadlineMs?: number | undefined;
+  /** Retry a failed POST (5xx, refused connection) while budget remains. */
+  retryTransport?: boolean | undefined;
+  /** Send the model its own malformed answer once and ask for a corrected one. */
+  repair?: boolean | undefined;
+  /**
+   * The caller's abort. A cancellation is reported as `failed_error` with
+   * `cancelled: true`, so the run row records a failure and the caller can
+   * tell it from one the provider caused.
+   */
+  signal?: AbortSignal | undefined;
 };
 
 export type StructuredDeps = {
   fetch: FetchLike;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  policy?: TransportPolicy | undefined;
 };
 
 /** What one answered request reported about itself. */
@@ -114,12 +153,56 @@ export type StructuredResult<T> = {
   measuredLatencyMs: number;
   /** Why it failed, safe to log — the key is stripped. Null on success. */
   message: string | null;
+  /** The caller's own signal ended it. Only ever true with `failed_error`. */
+  cancelled: boolean;
 };
 
 const chatCompletionSchema = z.object({
-  choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+  choices: z
+    .array(
+      z.object({
+        message: z.object({ content: z.string() }),
+        finish_reason: z.string().nullable().optional(),
+      }),
+    )
+    .min(1),
   usage: z.unknown().optional(),
 });
+
+/**
+ * The per-request clock and the exchange's overall one, resolved once.
+ *
+ * `remaining()` is what a request may still spend: the smaller of its own
+ * timeout and whatever the total deadline has left. Zero or less means the
+ * exchange is over before the request starts.
+ */
+type Budget = {
+  remaining: () => number;
+  retryTransport: boolean;
+  repair: boolean;
+  signal: AbortSignal | undefined;
+  requestTimeoutMs: number;
+};
+
+function resolveBudget(
+  policy: TransportPolicy | undefined,
+  now: () => number,
+  startedAt: number,
+): Budget {
+  const requestTimeoutMs = policy?.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  const deadlineAt =
+    policy?.totalDeadlineMs === undefined
+      ? Number.POSITIVE_INFINITY
+      : startedAt + policy.totalDeadlineMs;
+
+  return {
+    remaining: () => Math.min(requestTimeoutMs, deadlineAt - now()),
+    retryTransport: policy?.retryTransport ?? true,
+    repair: policy?.repair ?? true,
+    signal: policy?.signal,
+    requestTimeoutMs,
+  };
+}
 
 export async function callForJson<T>(
   request: StructuredRequest,
@@ -128,22 +211,24 @@ export async function callForJson<T>(
 ): Promise<StructuredResult<T>> {
   const now = deps.now ?? (() => Date.now());
   const startedAt = now();
+  const budget = resolveBudget(deps.policy, now, startedAt);
   const attempts: ResponseMetadata[] = [];
   let repairAttempted = false;
 
   const finish = (
     partial: Omit<
       StructuredResult<T>,
-      "attempts" | "measuredLatencyMs" | "repairAttempted"
-    >,
+      "attempts" | "measuredLatencyMs" | "repairAttempted" | "cancelled"
+    > & { cancelled?: boolean },
   ): StructuredResult<T> => ({
     ...partial,
+    cancelled: partial.cancelled ?? false,
     attempts,
     repairAttempted,
     measuredLatencyMs: now() - startedAt,
   });
 
-  const first = await post(request, request.messages, deps);
+  const first = await post(request, request.messages, deps, budget);
 
   if (!first.ok) {
     return finish({
@@ -153,6 +238,7 @@ export async function callForJson<T>(
       repaired: false,
       validationErrorCount: 0,
       message: first.message,
+      cancelled: first.cancelled,
     });
   }
 
@@ -185,6 +271,23 @@ export async function callForJson<T>(
     });
   }
 
+  // A truncated answer is the provider's ceiling speaking, not the model
+  // misunderstanding the schema; a repair would be cut at the same place.
+  if (!budget.repair || first.truncated || budget.remaining() <= 0) {
+    return finish({
+      outcome: "failed_validation",
+      data: null,
+      raw: first.content,
+      repaired: false,
+      validationErrorCount: firstParse.issues.length,
+      message: first.truncated
+        ? "The model's answer was cut off at the output limit."
+        : `The model's output did not match the schema: ${
+            firstParse.issues[0] ?? "no issue reported"
+          }`,
+    });
+  }
+
   // One repair, never two. A model that cannot produce the shape when handed its
   // own output and the exact complaints will not find it on a third pass, and
   // the user is waiting for a deterministic plan that already exists.
@@ -198,6 +301,7 @@ export async function callForJson<T>(
       { role: "user", content: repairInstruction(firstParse.issues) },
     ],
     deps,
+    budget,
   );
 
   if (!second.ok) {
@@ -208,6 +312,7 @@ export async function callForJson<T>(
       repaired: false,
       validationErrorCount: firstParse.issues.length,
       message: second.message,
+      cancelled: second.cancelled,
     });
   }
 
@@ -226,7 +331,7 @@ export async function callForJson<T>(
 
   const secondParse = parseContent(second.content, schema);
 
-  if (secondParse.ok) {
+  if (secondParse.ok && !second.truncated) {
     return finish({
       outcome: "ok",
       data: secondParse.data,
@@ -245,10 +350,12 @@ export async function callForJson<T>(
     // The count that matters is what is still wrong, not what was wrong before
     // the repair: this is the number a reader compares across runs to see
     // whether a prompt change is helping.
-    validationErrorCount: secondParse.issues.length,
-    message: `The model's output still did not match the schema after one repair: ${
-      secondParse.issues[0] ?? "no issue reported"
-    }`,
+    validationErrorCount: secondParse.ok ? 0 : secondParse.issues.length,
+    message: second.truncated
+      ? "The model's repaired answer was cut off at the output limit."
+      : `The model's output still did not match the schema after one repair: ${
+          (secondParse.ok ? undefined : secondParse.issues[0]) ?? "no issue reported"
+        }`,
   });
 }
 
@@ -258,10 +365,17 @@ type PostResult =
       metadata: ResponseMetadata;
       /** Null when the response was not a chat completion at all. */
       content: string | null;
+      /** The provider stopped generating at its output ceiling. */
+      truncated: boolean;
       /** Only meaningful when `content` is null. */
       envelopeError: string;
     }
-  | { ok: false; outcome: "failed_error" | "timeout"; message: string };
+  | {
+      ok: false;
+      outcome: "failed_error" | "timeout";
+      message: string;
+      cancelled: boolean;
+    };
 
 /**
  * One chat request, retried while the failure looks like the network's fault.
@@ -277,6 +391,7 @@ async function post(
   request: StructuredRequest,
   messages: ChatMessage[],
   deps: StructuredDeps,
+  budget: Budget,
 ): Promise<PostResult> {
   const sleep =
     deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -287,6 +402,9 @@ async function post(
     // without it, and a stream cannot be parsed as one JSON object.
     stream: false,
     temperature: request.temperature,
+    ...(request.maxOutputTokens === undefined
+      ? {}
+      : { max_tokens: request.maxOutputTokens }),
     messages,
     response_format: {
       type: "json_schema",
@@ -301,14 +419,15 @@ async function post(
   let attempt = 0;
 
   for (;;) {
-    const sent = await sendOnce(request, body, deps.fetch);
+    const sent = await sendOnce(request, body, deps.fetch, budget);
 
-    if (!sent.retryable) return sent.result;
+    if (!sent.retryable || !budget.retryTransport) return sent.result;
 
     const delay = TRANSPORT_RETRY_DELAYS_MS[attempt];
 
-    // Retries exhausted: the last failure is the one worth reporting.
-    if (delay === undefined) return sent.result;
+    // Retries exhausted, or no time left to spend on another attempt: the last
+    // failure is the one worth reporting.
+    if (delay === undefined || budget.remaining() <= delay) return sent.result;
 
     attempt += 1;
     await sleep(delay);
@@ -319,7 +438,21 @@ async function sendOnce(
   request: StructuredRequest,
   body: string,
   fetchImpl: FetchLike,
+  budget: Budget,
 ): Promise<{ retryable: boolean; result: PostResult }> {
+  const allowance = budget.remaining();
+
+  if (budget.signal?.aborted) {
+    return { retryable: false, result: cancelledResult() };
+  }
+
+  if (allowance <= 0) {
+    return { retryable: false, result: timeoutResult(budget.requestTimeoutMs) };
+  }
+
+  const timeout = AbortSignal.timeout(allowance);
+  const signal = budget.signal ? AbortSignal.any([timeout, budget.signal]) : timeout;
+
   let response: Response;
 
   try {
@@ -330,20 +463,15 @@ async function sendOnce(
         Authorization: `Bearer ${request.apiKey}`,
       },
       body,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
     });
   } catch (error) {
-    if (isTimeout(error)) {
-      return {
-        retryable: false,
-        result: {
-          ok: false,
-          outcome: "timeout",
-          message: `The model did not answer within ${String(
-            REQUEST_TIMEOUT_MS / 1_000,
-          )} seconds.`,
-        },
-      };
+    if (budget.signal?.aborted) {
+      return { retryable: false, result: cancelledResult() };
+    }
+
+    if (isTimeout(error) || timeout.aborted) {
+      return { retryable: false, result: timeoutResult(budget.requestTimeoutMs) };
     }
 
     return {
@@ -352,14 +480,21 @@ async function sendOnce(
         ok: false,
         outcome: "failed_error",
         message: `The model gateway could not be reached: ${safeMessage(error, request.apiKey)}`,
+        cancelled: false,
       },
     };
   }
 
+  // The body read spends the same allowance as the request: a provider that
+  // answers the headers promptly and then trickles the body is still late.
+  const read = await readBody(response, signal, budget);
+
+  if (!read.ok) return { retryable: false, result: read.result };
+
   if (!response.ok) {
     // The body carries the provider's own explanation, which is not a secret and
     // is usually the only thing that says which field it objected to.
-    const detail = await response.text().catch(() => "");
+    const detail = read.text;
     const result: PostResult = {
       ok: false,
       outcome: "failed_error",
@@ -368,13 +503,14 @@ async function sendOnce(
           (detail === "" ? "" : `: ${detail.slice(0, 300)}`),
         request.apiKey,
       ),
+      cancelled: false,
     };
 
     return { retryable: response.status >= 500, result };
   }
 
   const metadata = readMetadata(response.headers);
-  const text = await response.text();
+  const text = read.text;
 
   let envelope: unknown;
 
@@ -387,6 +523,7 @@ async function sendOnce(
         ok: true,
         metadata,
         content: null,
+        truncated: false,
         envelopeError: text.trimStart().startsWith("data:")
           ? "The gateway streamed the response as server-sent events despite stream:false."
           : "The gateway returned a body that is not JSON.",
@@ -403,20 +540,71 @@ async function sendOnce(
         ok: true,
         metadata,
         content: null,
+        truncated: false,
         envelopeError:
           "The gateway returned a body that is not an OpenAI-compatible chat completion.",
       },
     };
   }
 
+  const choice = parsed.data.choices[0];
+
   return {
     retryable: false,
     result: {
       ok: true,
       metadata: { ...metadata, usage: parsed.data.usage ?? null },
-      content: parsed.data.choices[0]?.message.content ?? null,
+      content: choice?.message.content ?? null,
+      truncated: choice?.finish_reason === "length",
       envelopeError: "",
     },
+  };
+}
+
+/**
+ * Reads the body under the request's own signal.
+ *
+ * `fetch` resolves once the headers arrive, so a deadline on the request alone
+ * would let the body take as long as it liked. The read is raced against the
+ * signal that bounded the request, and a body that never finishes reports as
+ * the timeout or cancellation it is rather than hanging the caller.
+ */
+async function readBody(
+  response: Response,
+  signal: AbortSignal,
+  budget: Budget,
+): Promise<{ ok: true; text: string } | { ok: false; result: PostResult }> {
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+
+  try {
+    return { ok: true, text: await Promise.race([response.text(), aborted]) };
+  } catch {
+    if (budget.signal?.aborted) return { ok: false, result: cancelledResult() };
+    if (signal.aborted) {
+      return { ok: false, result: timeoutResult(budget.requestTimeoutMs) };
+    }
+    return { ok: true, text: "" };
+  }
+}
+
+function timeoutResult(requestTimeoutMs: number): PostResult {
+  return {
+    ok: false,
+    outcome: "timeout",
+    message: `The model did not answer within ${String(requestTimeoutMs / 1_000)} seconds.`,
+    cancelled: false,
+  };
+}
+
+function cancelledResult(): PostResult {
+  return {
+    ok: false,
+    outcome: "failed_error",
+    message: "The request was cancelled before the model answered.",
+    cancelled: true,
   };
 }
 

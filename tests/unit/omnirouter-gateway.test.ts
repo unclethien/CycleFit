@@ -3,17 +3,21 @@ import { describe, expect, it } from "vitest";
 import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contract";
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
+  COACH_OUTPUT_TOKEN_CAP,
   NotImplementedError,
   OmniRouterGateway,
   resolveOmniRouterConfig,
 } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
+import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
+import { COACH_RESPONSE_SCHEMA_VERSION } from "@/server/ai/schemas/coach-response";
 import type {
   AiRunWriter,
   FinishRunInput,
   StartRunInput,
 } from "@/server/repositories/ai-runs";
+import { coachReplyInput } from "../fixtures/coach-reply-input";
 
 /**
  * The gateway's own job: one call in, one honest `ai_runs` row out.
@@ -31,6 +35,7 @@ const CONFIG = {
   baseUrl: "https://router.example.test/v1",
   apiKey: API_KEY,
   plannerModel: "planner-role",
+  fastModel: "fast-role",
 };
 
 const CANDIDATE: PlanCandidate = {
@@ -280,6 +285,178 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
   });
 });
 
+/** A schema-valid coach answer with no proposal. */
+function validCoachAnswer(reply = "Today is a full-body day. No logs yet."): string {
+  return JSON.stringify({
+    schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
+    reply,
+    proposal: null,
+    proposalReason: null,
+    unsupportedRequest: null,
+  });
+}
+
+/** A fetch that records each request body and answers from a queue. */
+function recordingFetch(responses: (Response | (() => never))[]) {
+  const bodies: Record<string, unknown>[] = [];
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const queued = stubFetch(responses);
+
+  const fetchImpl: FetchLike = (url, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    signals.push(init?.signal);
+    return queued(url, init);
+  };
+
+  return { fetchImpl, bodies, signals };
+}
+
+describe("OmniRouterGateway.coachReply", () => {
+  it("asks the fast role, caps the output and records the run under coach_conversation", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validCoachAnswer())]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({
+      reply: "Today is a full-body day. No logs yet.",
+      proposal: null,
+      proposalReason: null,
+      unsupportedRequest: null,
+    });
+    expect(result.resolvedModel).toBe("anthropic/claude-fable-5");
+
+    expect(bodies[0]).toMatchObject({
+      model: "fast-role",
+      max_tokens: COACH_OUTPUT_TOKEN_CAP,
+      response_format: { type: "json_schema" },
+    });
+
+    expect(recorded.started[0]).toMatchObject({
+      userId: "user-1",
+      task: "coach_conversation",
+      requestedModel: "fast-role",
+      promptVersion: COACH_PROMPT_VERSION,
+      schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
+    });
+    expect(recorded.started[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(recorded.finished[0]?.input.status).toBe("succeeded");
+  });
+
+  it("hashes the turn without storing it, and the hash follows the message", async () => {
+    const a = recorder();
+    const b = recorder();
+    const answer = () => completion(validCoachAnswer());
+
+    await new OmniRouterGateway({
+      config: CONFIG,
+      runs: a.runs,
+      fetch: stubFetch([answer()]),
+    }).coachReply(coachReplyInput({ message: "Can I rest today?" }));
+    await new OmniRouterGateway({
+      config: CONFIG,
+      runs: b.runs,
+      fetch: stubFetch([answer()]),
+    }).coachReply(coachReplyInput({ message: "Can I rest tomorrow?" }));
+
+    expect(a.started[0]?.inputHash).not.toBe(b.started[0]?.inputHash);
+    expect(JSON.stringify(a.started)).not.toContain("rest today");
+  });
+
+  it("does not replay a failed POST: one press of Send is one inference request", async () => {
+    let calls = 0;
+    const { gateway, finished } = gatewayWith([
+      () => {
+        calls += 1;
+        throw new Error("connection reset");
+      },
+      completion(validCoachAnswer()),
+    ]);
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(calls).toBe(1);
+    expect(result.outcome).toBe("failed_error");
+    expect(finished[0]?.input.status).toBe("failed_error");
+  });
+
+  it("repairs one invalid answer when the budget allows", async () => {
+    const { gateway, finished } = gatewayWith([
+      completion(JSON.stringify({ schemaVersion: 1, reply: "" })),
+      completion(validCoachAnswer("Second try.")),
+    ]);
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(result.outcome).toBe("ok");
+    expect(result.repaired).toBe(true);
+    expect(finished[0]?.input.repairAttempted).toBe(true);
+  });
+
+  it("rejects an answer the model cut off rather than repairing a fragment", async () => {
+    const truncated = new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: { content: '{"schemaVersion":1,"reply":"On' },
+            finish_reason: "length",
+          },
+        ],
+        usage: { prompt_tokens: 900, completion_tokens: 2000, total_tokens: 2900 },
+      }),
+      { status: 200, headers: HEADERS },
+    );
+    const { gateway, finished } = gatewayWith([
+      truncated,
+      completion(validCoachAnswer()),
+    ]);
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(finished[0]?.input.repairAttempted).toBe(false);
+  });
+
+  it("hands the caller's signal to the request and reports an abort as a failure", async () => {
+    const controller = new AbortController();
+    const recorded = recorder();
+    const { fetchImpl, signals } = recordingFetch([
+      () => {
+        controller.abort();
+        throw new DOMException("aborted", "AbortError");
+      },
+    ]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+    });
+
+    const result = await gateway.coachReply(coachReplyInput(), {
+      signal: controller.signal,
+    });
+
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(result.outcome).toBe("failed_error");
+    expect(recorded.finished[0]?.input.status).toBe("failed_error");
+  });
+
+  it("strips the schema version from the reply the service receives", async () => {
+    const { gateway } = gatewayWith([completion(validCoachAnswer())]);
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(result.outcome === "ok" && "schemaVersion" in result.data).toBe(false);
+  });
+});
+
 describe("resolveOmniRouterConfig", () => {
   it("drops a trailing slash so the path never doubles up", () => {
     expect(
@@ -287,6 +464,7 @@ describe("resolveOmniRouterConfig", () => {
         AI_GATEWAY_BASE_URL: "https://router.example.test/v1/",
         AI_GATEWAY_API_KEY: API_KEY,
         AI_PLANNER_MODEL: "planner-role",
+        AI_FAST_MODEL: "fast-role",
       }).baseUrl,
     ).toBe("https://router.example.test/v1");
   });
@@ -297,7 +475,7 @@ describe("resolveOmniRouterConfig", () => {
         AI_GATEWAY_BASE_URL: "https://router.example.test/v1",
         AI_GATEWAY_API_KEY: API_KEY,
       }),
-    ).toThrow(/AI_PLANNER_MODEL/);
+    ).toThrow(/AI_PLANNER_MODEL.*AI_FAST_MODEL|AI_FAST_MODEL.*AI_PLANNER_MODEL/);
 
     try {
       resolveOmniRouterConfig({ AI_GATEWAY_API_KEY: API_KEY });

@@ -1,0 +1,278 @@
+import { z } from "zod";
+import type { PlanChangeApproval, PlanChangeRequest } from "@/lib/cycles/plan-controls";
+import type { SyncEngineState } from "@/lib/offline/sync-engine";
+import { fetchJson } from "@/lib/query/fetch-json";
+
+/**
+ * The client half of a plan change (docs/OFFLINE_SYNC.md, plan controls).
+ *
+ * Four requests, each idempotent by the request id the client mints: preview,
+ * record the intent, for a reset plan the replacement, then approve. Responses
+ * are parsed rather than cast — the server that answers may be newer than the
+ * client asking, and a preview the client misreads is a change the user never
+ * saw. Browser-safe: no server imports.
+ */
+
+const localDate = z.iso.date();
+const contextHash = z.string().regex(/^[a-f0-9]{64}$/);
+
+const previewBase = {
+  cycleId: z.uuid(),
+  expectedRevision: z.int().min(0),
+  contextHash,
+  today: localDate,
+  previewOnly: z.literal(true),
+};
+
+export const restDayPreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("skip"),
+  restDayId: z.uuid(),
+  moves: z.array(
+    z.object({
+      workoutDayId: z.uuid(),
+      name: z.string().nullable(),
+      isRest: z.boolean(),
+      fromDate: localDate,
+      toDate: localDate,
+    }),
+  ),
+  unavailableDates: z.array(localDate),
+  consecutiveWorkouts: z.array(
+    z.object({ startsOn: localDate, endsOn: localDate, days: z.int() }),
+  ),
+  requiresAvailabilityConfirmation: z.boolean(),
+});
+export type RestDayPreview = z.infer<typeof restDayPreviewSchema>;
+
+export const resetPreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("reset"),
+  currentStartsOn: localDate,
+  currentEndsOn: localDate,
+  keepsCurrentPlan: z.literal(true),
+  requiresReplacementApproval: z.literal(true),
+});
+export type ResetPreview = z.infer<typeof resetPreviewSchema>;
+
+/**
+ * One planned exercise's whole target, before and after. A bundle is applied
+ * as one, so the diff is read as one: the app never pairs a load it computed
+ * with a rep count from somewhere else.
+ */
+const targetBundleSchema = z.object({
+  exerciseId: z.uuid(),
+  sets: z.number().nullable(),
+  repMin: z.number().nullable(),
+  repMax: z.number().nullable(),
+  targetLoad: z.number().nullable(),
+  targetDurationSeconds: z.number().nullable(),
+});
+
+export const planEditChangeSchema = z.object({
+  plannedExerciseId: z.uuid(),
+  dayOffset: z.int().nonnegative(),
+  exerciseName: z.string(),
+  /**
+   * Where the values came from. `permission` is a bundle the app computed from
+   * the log, `user_explicit` is what the owner typed and confirmed, and
+   * `substitute` swaps the exercise in the slot. The screen must say which:
+   * they carry different authority and the user is the one deciding.
+   */
+  mode: z.enum(["permission", "user_explicit", "substitute"]),
+  before: targetBundleSchema,
+  after: targetBundleSchema,
+  /** The progression engine's own account of a computed bundle. */
+  why: z.array(z.union([z.string(), z.number()])).nullable(),
+});
+export type PlanEditChange = z.infer<typeof planEditChangeSchema>;
+
+/**
+ * An edit preview. Unlike the other two it carries no `today` or `previewOnly`:
+ * an edit is a set of writes to named planned exercises, not a rotation of the
+ * calendar around the current date.
+ */
+export const editPreviewSchema = z.object({
+  kind: z.literal("edit"),
+  cycleId: z.uuid(),
+  expectedRevision: z.int().min(0),
+  contextHash,
+  unit: z.enum(["kg", "lb"]),
+  changes: z.array(planEditChangeSchema),
+  warnings: z.array(z.string()),
+});
+export type EditPreview = z.infer<typeof editPreviewSchema>;
+
+const previewResponseSchema = z.object({
+  preview: z.discriminatedUnion("kind", [restDayPreviewSchema, resetPreviewSchema]),
+});
+
+const recordResponseSchema = z.object({
+  replayed: z.boolean(),
+  request: z.object({
+    requestId: z.uuid(),
+    kind: z.enum(["reset", "skip", "edit"]),
+    status: z.string(),
+  }),
+});
+
+export const restDayResultSchema = z.object({
+  kind: z.literal("skip"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  today: localDate,
+  moves: z.array(
+    z.object({ workoutDayId: z.uuid(), fromDate: localDate, toDate: localDate }),
+  ),
+  unavailableDates: z.array(localDate),
+});
+export const resetResultSchema = z.object({
+  kind: z.literal("reset"),
+  archivedCycleId: z.uuid(),
+  replacementCycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+});
+export const editResultSchema = z.object({
+  kind: z.literal("edit"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  changes: z.array(planEditChangeSchema),
+  /** Evidence keys this apply spent, so the same increase cannot compound. */
+  consumed: z.array(
+    z.object({ exerciseId: z.uuid(), evidenceFingerprint: z.string() }),
+  ),
+});
+const applyResponseSchema = z.object({
+  replayed: z.boolean(),
+  result: z.discriminatedUnion("kind", [
+    restDayResultSchema,
+    resetResultSchema,
+    editResultSchema,
+  ]),
+});
+export type PlanChangeResult = z.infer<typeof applyResponseSchema>["result"];
+
+const replacementResponseSchema = z.object({
+  replacement: z.object({
+    ok: z.literal(true),
+    cycleId: z.uuid(),
+    existing: z.boolean(),
+    source: z.enum(["deterministic", "ai"]).optional(),
+    summary: z.string().optional(),
+    warnings: z.array(z.string()).optional(),
+  }),
+});
+export type ReplacementDraft = z.infer<typeof replacementResponseSchema>["replacement"];
+
+const cancelResponseSchema = z.object({
+  ok: z.literal(true),
+  status: z.literal("cancelled"),
+  discardedCycleId: z.uuid().nullable(),
+});
+
+const changes = (cycleId: string, path = "") => `/api/cycles/${cycleId}/changes${path}`;
+const post = (url: string, body: unknown, signal?: AbortSignal) =>
+  fetchJson<unknown>(url, {
+    method: "POST",
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+
+export async function previewRestDay(
+  cycleId: string,
+  input: { expectedRevision: number; requestedDate: string },
+  signal?: AbortSignal,
+): Promise<RestDayPreview> {
+  const { preview } = previewResponseSchema.parse(
+    await post(changes(cycleId, "/preview"), { kind: "skip", ...input }, signal),
+  );
+  if (preview.kind !== "skip")
+    throw new Error("The server previewed a different change.");
+  return preview;
+}
+
+export async function previewReset(
+  cycleId: string,
+  input: { expectedRevision: number },
+  signal?: AbortSignal,
+): Promise<ResetPreview> {
+  const { preview } = previewResponseSchema.parse(
+    await post(changes(cycleId, "/preview"), { kind: "reset", ...input }, signal),
+  );
+  if (preview.kind !== "reset")
+    throw new Error("The server previewed a different change.");
+  return preview;
+}
+
+export async function recordPlanChange(
+  request: PlanChangeRequest,
+  signal?: AbortSignal,
+): Promise<z.infer<typeof recordResponseSchema>> {
+  return recordResponseSchema.parse(
+    await post(changes(request.cycleId), request, signal),
+  );
+}
+
+export async function approvePlanChange(
+  cycleId: string,
+  approval: PlanChangeApproval,
+  signal?: AbortSignal,
+): Promise<z.infer<typeof applyResponseSchema>> {
+  return applyResponseSchema.parse(
+    await post(changes(cycleId, "/apply"), approval, signal),
+  );
+}
+
+export async function planReplacement(
+  cycleId: string,
+  input: { requestId: string; regenerate: boolean },
+  signal?: AbortSignal,
+): Promise<ReplacementDraft> {
+  return replacementResponseSchema.parse(
+    await post(changes(cycleId, "/replacement"), input, signal),
+  ).replacement;
+}
+
+export async function cancelPlanChange(
+  cycleId: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<z.infer<typeof cancelResponseSchema>> {
+  return cancelResponseSchema.parse(
+    await post(changes(cycleId, "/cancel"), { requestId }, signal),
+  );
+}
+
+/**
+ * Whether this device may offer a plan control right now.
+ *
+ * A control changes the plan other queued operations were written against, so
+ * the queue must be empty first: a pending, in-flight or failed row is a start
+ * or a set the server has not yet seen, and moving the plan under it is how a
+ * workout lands on the wrong day. The engine's own state is the input rather
+ * than a fresh Dexie read, and callers re-ask right before approving.
+ */
+export type PlanControlAvailability =
+  "ready" | "syncing" | "offline" | "reauth" | "unknown";
+
+export function planControlAvailability(
+  state: SyncEngineState,
+): PlanControlAvailability {
+  if (!state.initialized) return "unknown";
+  if (state.reauthRequired) return "reauth";
+  if (!state.reachable) return "offline";
+  if (state.pendingCount > 0) return "syncing";
+  return "ready";
+}
+
+export const PLAN_CONTROL_UNAVAILABLE: Record<
+  Exclude<PlanControlAvailability, "ready">,
+  string
+> = {
+  unknown: "Checking this device's queued changes…",
+  syncing: "Finish syncing this device's changes before changing your plan.",
+  offline: "Plan changes need a connection. Your workouts still log offline.",
+  reauth: "Sign in again before changing your plan.",
+};
