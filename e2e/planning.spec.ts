@@ -165,6 +165,23 @@ test.describe("onboarding and planning", () => {
       const card = page.getByTestId(/^cycle-card-/).first();
       await expect(card).toContainText("Active");
       await expect(card).toContainText("Starter template");
+
+      // --- the name Today greets by is the user's to change ----------------
+      await page.goto("/settings");
+      await page.getByTestId("account-name").click();
+      const nameField = page.getByTestId("account-name-input");
+      await expect(nameField).toHaveValue("Planner");
+      await nameField.fill("Planner Prime");
+      await page.getByTestId("save-account-name").click();
+      await expect(page.getByTestId("account-name-input")).toHaveCount(0);
+      await expect(page.getByTestId("account-name")).toContainText("Planner Prime", {
+        timeout: 20_000,
+      });
+
+      await page.goto("/today");
+      await expect(page.getByTestId("today-greeting")).toContainText("Planner Prime", {
+        timeout: 20_000,
+      });
     } finally {
       await authenticator.dispose();
     }

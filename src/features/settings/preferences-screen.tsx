@@ -30,11 +30,22 @@ import { withCoachDefaults } from "@/lib/coach/preferences";
 import { signOut } from "@/features/auth/sign-out";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
+import { openAccountNameSheet } from "@/features/settings/account-name-sheet";
 import { AppearanceSection } from "@/features/settings/appearance-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { applyAppearance } from "@/features/ui/theme";
-import { EFFORT_SCALE_LABELS, UNIT_SYSTEM_LABELS } from "@/lib/onboarding/labels";
-import { EFFORT_SCALES, UNIT_SYSTEMS } from "@/lib/onboarding/profile";
+import {
+  EFFORT_SCALE_LABELS,
+  TRAINING_EXPERIENCE_LABELS,
+  UNIT_SYSTEM_LABELS,
+} from "@/lib/onboarding/labels";
+import {
+  EFFORT_SCALES,
+  MAX_GOAL_LENGTH,
+  TRAINING_EXPERIENCES,
+  UNIT_SYSTEMS,
+} from "@/lib/onboarding/profile";
+import { listTimeZones } from "@/lib/profile/timezone";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys, settingsKeys, workoutKeys } from "@/lib/query/keys";
 import {
@@ -67,6 +78,12 @@ const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
 const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
   value: scale,
   label: scale.toUpperCase(),
+}));
+
+const EXPERIENCE_OPTIONS = TRAINING_EXPERIENCES.map((level) => ({
+  value: level,
+  label: TRAINING_EXPERIENCE_LABELS[level].label,
+  subtitle: TRAINING_EXPERIENCE_LABELS[level].description,
 }));
 
 const COACH_PERSONALITY_OPTIONS = [
@@ -118,7 +135,10 @@ export function PreferencesScreen({
           icon="personCircle"
           iconTint="var(--grey)"
           title={displayName}
-          subtitle="Signed in with a passkey"
+          subtitle="Signed in with a passkey · tap to rename"
+          accessory="chevron"
+          onClick={() => openAccountNameSheet(displayName)}
+          testId="account-name"
         />
         <Row
           icon="key"
@@ -191,7 +211,13 @@ function PreferencesForm({
 
   const form = useForm<PreferencesInput, unknown, Preferences>({
     resolver: zodResolver(preferencesSchema),
-    defaultValues: { ...initial, ...withCoachDefaults(initial) },
+    defaultValues: {
+      ...initial,
+      ...withCoachDefaults(initial),
+      // A profile that predates the question has no experience stored; the
+      // onboarding form shows the same first level rather than a blank row.
+      trainingExperience: initial.trainingExperience ?? "beginner",
+    },
   });
 
   const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
@@ -214,6 +240,11 @@ function PreferencesForm({
     control: form.control,
     name: "coachResponseLength",
   });
+  const trainingExperience = useWatch({
+    control: form.control,
+    name: "trainingExperience",
+  });
+  const timezone = useWatch({ control: form.control, name: "timezone" });
 
   /**
    * Appearance previews as it is picked, without touching the mirror the
@@ -254,6 +285,17 @@ function PreferencesForm({
   const write = { shouldDirty: true, shouldValidate: form.formState.isSubmitted };
   const restError = form.formState.errors.restTimerDefaultSeconds?.message;
   const coachNameError = form.formState.errors.coachName?.message;
+  const goalError = form.formState.errors.primaryGoal?.message;
+
+  /**
+   * Every zone `Intl` knows, with the stored one guaranteed present — an alias
+   * the canonical list omits must still show as the current value rather than
+   * as a blank row on the screen that edits it.
+   */
+  const timezoneOptions = listTimeZones(timezone).map((id) => ({
+    value: id,
+    label: id,
+  }));
 
   return (
     <form
@@ -267,6 +309,60 @@ function PreferencesForm({
         )(event);
       }}
     >
+      <Section
+        title="Profile"
+        footer={
+          goalError ? (
+            <span className="err" role="alert" data-testid="goal-error">
+              {goalError}
+            </span>
+          ) : (
+            "What the planner builds around. Your time zone decides which day is today for your plan; leave the goal blank to keep the one that is stored."
+          )
+        }
+      >
+        <Row title={<label htmlFor="primary-goal">Training for</label>}>
+          <TextField
+            id="primary-goal"
+            style={{ width: "60%", minWidth: 0 }}
+            maxLength={MAX_GOAL_LENGTH}
+            autoComplete="off"
+            placeholder="e.g. Squat 405"
+            aria-invalid={Boolean(goalError)}
+            aria-describedby={goalError ? "goal-error" : undefined}
+            data-testid="preferences-goal"
+            {...form.register("primaryGoal", {
+              // Blank means "leave it alone", which is what omitting an
+              // optional field means to the Route Handler. Sending "" instead
+              // would fail validation and block every other change on the
+              // screen for a profile that never answered the question.
+              setValueAs: (value: unknown) =>
+                typeof value === "string" && value.trim() === "" ? undefined : value,
+            })}
+          />
+        </Row>
+        <SelectRow
+          icon="flame"
+          iconTint="var(--purple)"
+          title="Experience"
+          sheetTitle="How long have you been training?"
+          value={trainingExperience ?? "beginner"}
+          options={EXPERIENCE_OPTIONS}
+          onChange={(value) => form.setValue("trainingExperience", value, write)}
+          testId="preferences-experience"
+        />
+        <SelectRow
+          icon="timer"
+          iconTint="var(--blue)"
+          title="Time zone"
+          sheetTitle="Time zone"
+          value={timezone ?? ""}
+          options={timezoneOptions}
+          onChange={(value) => form.setValue("timezone", value, write)}
+          testId="preferences-timezone"
+        />
+      </Section>
+
       <Section
         title="AI coach"
         footer="Save your preferences for upcoming AI coach chat. Personality changes the tone; the same training safety rules always apply."

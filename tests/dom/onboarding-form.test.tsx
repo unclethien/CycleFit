@@ -274,6 +274,44 @@ describe("onboarding form", () => {
     ]);
   });
 
+  it("sends the device's own time zone with the answers", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    await waitFor(() => expect(sent[0]).toBeDefined());
+    // Nothing on screen asks for it: the device already knows, and every "what
+    // is today" decision in the app reads the column this writes.
+    expect(sent[0]?.body).toMatchObject({
+      timezone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+  });
+
+  it("onboards without a zone when the device will not report one", async () => {
+    const user = userEvent.setup();
+    // A browser whose Intl gives nothing usable. The field is optional so the
+    // deployment default registration wrote stands, rather than blocking setup.
+    const formatter = vi
+      .spyOn(Intl, "DateTimeFormat")
+      .mockImplementation(
+        () => ({ resolvedOptions: () => ({ timeZone: "" }) }) as Intl.DateTimeFormat,
+      );
+
+    try {
+      renderForm();
+
+      await fillValidForm(user);
+      await user.click(screen.getByTestId("save-onboarding"));
+
+      await waitFor(() => expect(sent[0]).toBeDefined());
+      expect(sent[0]?.body).not.toHaveProperty("timezone");
+    } finally {
+      formatter.mockRestore();
+    }
+  });
+
   it("sends someone who already has cycles to today", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", answering({ cycles: [{ id: "existing" }] }));

@@ -11,6 +11,7 @@ import {
   DEFAULT_COACH_PREFERENCES,
   withCoachDefaults,
 } from "@/lib/coach/preferences";
+import { MAX_GOAL_LENGTH } from "@/lib/onboarding/profile";
 
 /**
  * The settings contract, checked without a database.
@@ -159,6 +160,59 @@ describe("preferences shape", () => {
   it("rejects a rest default that is not whole seconds", () => {
     expect(settingsAccept(90.5)).toBe(false);
     expect(settingsAccept(Number.NaN)).toBe(false);
+  });
+});
+
+describe("preferences profile fields", () => {
+  it("keeps an omission an omission, so persistence preserves what is stored", () => {
+    const parsed = preferencesSchema.parse(VALID);
+
+    expect(parsed.primaryGoal).toBeUndefined();
+    expect(parsed.trainingExperience).toBeUndefined();
+    expect(parsed.timezone).toBeUndefined();
+  });
+
+  it("carries the three when they are sent, trimmed", () => {
+    const parsed = preferencesSchema.parse({
+      ...VALID,
+      primaryGoal: "  Squat 405  ",
+      trainingExperience: "advanced",
+      timezone: "  Europe/Berlin  ",
+    });
+
+    expect(parsed.primaryGoal).toBe("Squat 405");
+    expect(parsed.trainingExperience).toBe("advanced");
+    expect(parsed.timezone).toBe("Europe/Berlin");
+  });
+
+  it("applies onboarding's own rules rather than a second copy of them", () => {
+    expect(preferencesSchema.safeParse({ ...VALID, primaryGoal: "" }).success).toBe(
+      false,
+    );
+    expect(preferencesSchema.safeParse({ ...VALID, primaryGoal: "   " }).success).toBe(
+      false,
+    );
+    expect(
+      preferencesSchema.safeParse({
+        ...VALID,
+        primaryGoal: "x".repeat(MAX_GOAL_LENGTH + 1),
+      }).success,
+    ).toBe(false);
+    expect(
+      preferencesSchema.safeParse({ ...VALID, trainingExperience: "elite" }).success,
+    ).toBe(false);
+  });
+
+  it("refuses a zone no date math could be done with", () => {
+    // Storing one would move the failure to the planner, which reads this
+    // column to decide which calendar day is today.
+    expect(
+      preferencesSchema.safeParse({ ...VALID, timezone: "Mars/Olympus_Mons" }).success,
+    ).toBe(false);
+    expect(preferencesSchema.safeParse({ ...VALID, timezone: "" }).success).toBe(false);
+    expect(preferencesSchema.safeParse({ ...VALID, timezone: null }).success).toBe(
+      false,
+    );
   });
 });
 

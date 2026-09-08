@@ -68,6 +68,19 @@ function validInput(overrides: Partial<PreferencesInput> = {}): PreferencesInput
   };
 }
 
+/**
+ * The profile columns `onboard()` leaves behind.
+ *
+ * A PUT that omits them echoes the body it was sent, while the read that
+ * follows carries the preserved values — so the two are deliberately not the
+ * same object in the assertions below.
+ */
+const ONBOARDED_PROFILE = {
+  primaryGoal: "Get stronger",
+  trainingExperience: "intermediate",
+  timezone: "America/Chicago",
+};
+
 /** The answers onboarding wrote, so a settings save has something to leave alone. */
 async function onboard(): Promise<Date> {
   const { onboardedAt } = await saveOnboarding(
@@ -100,6 +113,8 @@ async function storedProfile() {
       coachResponseLength: userProfiles.coachResponseLength,
       onboardedAt: userProfiles.onboardedAt,
       primaryGoal: userProfiles.primaryGoal,
+      trainingExperience: userProfiles.trainingExperience,
+      timezone: userProfiles.timezone,
       availableDays: userProfiles.availableDays,
       workoutsPerWeek: userProfiles.workoutsPerWeek,
     })
@@ -156,6 +171,10 @@ describe("GET /api/settings/preferences", () => {
       accent: "lime",
       availableDays: null,
       workoutsPerWeek: null,
+      // Written at registration from `DEFAULT_TIMEZONE`. The goal and the
+      // experience are absent rather than null: nothing has answered them, and
+      // the form has nothing to seed from.
+      timezone: "America/Chicago",
     });
     expect(body.equipment).toEqual(
       expect.arrayContaining([
@@ -281,7 +300,82 @@ describe("PUT /api/settings/preferences", () => {
       ...validInput(),
       availableDays: [1, 3, 5],
       workoutsPerWeek: null,
+      // Untouched by a PUT that omitted them, and read back beside the rest.
+      primaryGoal: "Get stronger",
+      trainingExperience: "intermediate",
+      timezone: "America/Chicago",
     });
+  });
+
+  it("stores the profile fields it is sent and reads them back", async () => {
+    await onboard();
+
+    const response = await PUT(
+      put(
+        validInput({
+          primaryGoal: "  Squat 405  ",
+          trainingExperience: "advanced",
+          timezone: "Europe/Berlin",
+        }),
+      ),
+    );
+    expect(response.status).toBe(200);
+
+    expect(await storedProfile()).toMatchObject({
+      primaryGoal: "Squat 405",
+      trainingExperience: "advanced",
+      timezone: "Europe/Berlin",
+    });
+
+    const read = await (await GET()).json();
+    expect(read.preferences).toMatchObject({
+      primaryGoal: "Squat 405",
+      trainingExperience: "advanced",
+      timezone: "Europe/Berlin",
+    });
+  });
+
+  it("preserves the stored profile fields when a client omits them", async () => {
+    await onboard();
+    await PUT(
+      put(
+        validInput({
+          primaryGoal: "Squat 405",
+          trainingExperience: "advanced",
+          timezone: "Europe/Berlin",
+        }),
+      ),
+    );
+
+    // The same PUT an older client sends: every field it knows about, none of
+    // the three. Omission preserves rather than blanking, and it rides the same
+    // row lock as the coach and schedule fields.
+    expect((await PUT(put(validInput()))).status).toBe(200);
+
+    expect(await storedProfile()).toMatchObject({
+      primaryGoal: "Squat 405",
+      trainingExperience: "advanced",
+      timezone: "Europe/Berlin",
+    });
+  });
+
+  it("refuses a zone the planner could not do date math with", async () => {
+    await onboard();
+
+    const response = await PUT(put(validInput({ timezone: "Mars/Olympus_Mons" })));
+
+    expect(response.status).toBe(400);
+    // Refused whole: the row still carries the zone registration wrote, because
+    // every "what is today" decision in the app reads this column.
+    expect((await storedProfile())?.timezone).toBe("America/Chicago");
+  });
+
+  it("refuses a blank goal rather than clearing the stored one", async () => {
+    await onboard();
+
+    expect((await PUT(put(validInput({ primaryGoal: "" })))).status).toBe(400);
+    expect((await PUT(put(validInput({ primaryGoal: "   " })))).status).toBe(400);
+    expect((await storedProfile())?.primaryGoal).toBe("Get stronger");
   });
 
   it("round-trips a normalized schedule without changing onboarding, active plans or history", async () => {
@@ -334,7 +428,10 @@ describe("PUT /api/settings/preferences", () => {
       workoutsPerWeek: 2,
     };
     expect((await response.json()).preferences).toEqual(expected);
-    expect((await (await GET()).json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual({
+      ...expected,
+      ...ONBOARDED_PROFILE,
+    });
     expect(await storedProfile()).toMatchObject({
       availableDays: [1, 3, 5],
       workoutsPerWeek: 2,
@@ -359,7 +456,10 @@ describe("PUT /api/settings/preferences", () => {
       workoutsPerWeek: 3,
     };
     expect((await response.json()).preferences).toEqual(expected);
-    expect((await (await GET()).json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual({
+      ...expected,
+      ...ONBOARDED_PROFILE,
+    });
   });
 
   it("refuses an availability-only update that invalidates the saved count atomically", async () => {
@@ -402,7 +502,10 @@ describe("PUT /api/settings/preferences", () => {
       workoutsPerWeek: null,
     };
     expect((await response.json()).preferences).toEqual(expected);
-    expect((await (await GET()).json()).preferences).toEqual(expected);
+    expect((await (await GET()).json()).preferences).toEqual({
+      ...expected,
+      ...ONBOARDED_PROFILE,
+    });
   });
 
   it("rejects a count without any stored availability", async () => {

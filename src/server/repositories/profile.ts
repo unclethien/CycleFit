@@ -243,6 +243,9 @@ export async function findPreferences(
       coachResponseLength: userProfiles.coachResponseLength,
       availableDays: userProfiles.availableDays,
       workoutsPerWeek: userProfiles.workoutsPerWeek,
+      primaryGoal: userProfiles.primaryGoal,
+      trainingExperience: userProfiles.trainingExperience,
+      timezone: userProfiles.timezone,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -250,9 +253,16 @@ export async function findPreferences(
 
   if (!profile) return undefined;
 
+  const { primaryGoal, trainingExperience, ...columns } = profile;
+
   return {
-    ...profile,
+    ...columns,
     ...withCoachDefaults(profile),
+    // Absent rather than null: the schema's optional fields mean "preserve",
+    // and a profile that never answered these has nothing to seed the form
+    // with. The zone is `not null`, so it always comes through.
+    ...(primaryGoal === null ? {} : { primaryGoal }),
+    ...(trainingExperience === null ? {} : { trainingExperience }),
     equipmentSlugs: await listUserEquipmentSlugs(userId),
   };
 }
@@ -280,6 +290,14 @@ export async function savePreferences(
         wakeLockEnabled: input.wakeLockEnabled,
         theme: input.theme,
         accent: input.accent,
+        // Set only when sent. These three arrived after older clients shipped,
+        // and the whole PUT is a replacement — writing `undefined` through as a
+        // value would blank a goal or a zone the caller never meant to touch.
+        ...(input.primaryGoal === undefined ? {} : { primaryGoal: input.primaryGoal }),
+        ...(input.trainingExperience === undefined
+          ? {}
+          : { trainingExperience: input.trainingExperience }),
+        ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
         ...merged,
         updatedAt: new Date(),
       })
@@ -408,6 +426,9 @@ export async function saveOnboarding(
         noveltyPreference: input.noveltyPreference,
         primaryGoal: input.primaryGoal,
         trainingExperience: input.trainingExperience,
+        // The device's zone when the form sent one; otherwise the
+        // `DEFAULT_TIMEZONE` registration wrote stays as it is.
+        ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
         ...merged,
         maxWorkoutMinutes: input.maxWorkoutMinutes,
         onboardedAt,
