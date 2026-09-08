@@ -85,6 +85,11 @@ export type ReviewCycleDay = {
 export type ReviewCycleStructure = {
   cycleId: string;
   title: string | null;
+  /**
+   * ISO local date of day 0. The next cycle's draft reads the weekday phase
+   * from it, so a later start keeps every day on the weekday it was trained.
+   */
+  startsOn: string;
   /** The unit every load in this structure and in every bundle is expressed in. */
   unit: Unit;
   /** All fourteen days, in `dayIndex` order. */

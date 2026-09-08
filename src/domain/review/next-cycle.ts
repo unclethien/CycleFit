@@ -47,7 +47,11 @@ export type DeterministicDraftInput = {
   /** The reviewed cycle, whose shape the draft repeats. */
   previous: ReviewCycleStructure;
   actions: readonly AllowedActionView[];
-  /** ISO local date the new cycle's day 0 falls on. */
+  /**
+   * ISO local date the new cycle's day 0 falls on. Any date is fine: when it
+   * is not a whole number of weeks after the previous start, the fortnight is
+   * rotated so each day keeps its weekday rather than shifted onto new ones.
+   */
   startsOn: string;
   /**
    * The review this draft descends from. Accepted so the whole input arrives as
@@ -105,6 +109,16 @@ export function buildDeterministicDraft(
   const counts = { up: 0, held: 0, deloaded: 0, pain: 0 };
   const counted = new Set<string>();
 
+  /*
+   * A day is defined by its weekday as much as by its contents: Monday's push
+   * day is Monday's. A start that is not a whole number of weeks after the
+   * previous one would drag every day onto a new weekday — and onto days the
+   * user never offered — so the fortnight is rotated by the phase difference
+   * instead. The first days of the new cycle are then the days that would have
+   * fallen this week, and nothing waits for a matching calendar date.
+   */
+  const shift = phaseShift(input.previous.startsOn, input.startsOn);
+
   const days = [...input.previous.days]
     .sort((a, b) => a.dayIndex - b.dayIndex)
     .map((day) => {
@@ -134,7 +148,7 @@ export function buildDeterministicDraft(
       const groupIds = new Set(groups.map((group) => group.id));
 
       return {
-        dayOffset: day.dayIndex,
+        dayOffset: (day.dayIndex - shift + CYCLE_DAYS) % CYCLE_DAYS,
         name: dayName(day),
         isRest: day.isRest,
         groups,
@@ -147,7 +161,8 @@ export function buildDeterministicDraft(
           ),
         ),
       } satisfies PlanDraftDay;
-    });
+    })
+    .sort((a, b) => a.dayOffset - b.dayOffset);
 
   return {
     schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
@@ -156,6 +171,18 @@ export function buildDeterministicDraft(
     warnings,
     days,
   };
+}
+
+const CYCLE_DAYS = 14;
+
+/** Days the new start sits ahead of the previous start's weekday, 0 to 6. */
+function phaseShift(previousStartsOn: string, startsOn: string): number {
+  const days = Math.round(
+    (Date.parse(`${startsOn}T00:00:00.000Z`) -
+      Date.parse(`${previousStartsOn}T00:00:00.000Z`)) /
+      86_400_000,
+  );
+  return ((days % 7) + 7) % 7;
 }
 
 /** Whether a plan row for this exercise may state a weight. */

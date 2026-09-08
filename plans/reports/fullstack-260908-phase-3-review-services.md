@@ -71,11 +71,12 @@ messages. Rate limited under `cycle-deterministic-plan`.
 - **A review that will not parse is no review.** `loadReviewView` safe-parses
   the stored envelope, so an older shape reads as `ended` rather than rendering
   half-understood numbers — the contract's own stated intent.
-- **The next cycle keeps the previous cycle's weekday phase.** `nextCycleStart`
-  is the later of `endsOn + 1` and today, advanced to the next date congruent
-  mod 7. The draft repeats the old day offsets, so any other start date puts
-  workouts on weekdays the user never offered and gate 2 refuses the plan; the
-  spec's rule alone made a review read two days late unbuildable.
+- **The next cycle keeps each day's weekday.** `nextCycleStart` is the later
+  of `endsOn + 1` and today; the draft builder rotates the fortnight by the
+  phase difference so no workout lands on a weekday the user never offered
+  and no start waits for a matching date (controller revision: the first cut
+  advanced the start to the next congruent date, which left Today empty for
+  up to six days).
 - **Two draft schemas.** `planDraftSchema` (model output) still refuses
   `targetLoadKg`; `storedPlanDraftSchema` accepts it and now validates the
   app's own payload before `insertDraft`.

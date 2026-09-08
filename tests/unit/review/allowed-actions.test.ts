@@ -292,7 +292,13 @@ function assemble(
 ): AllowedActionView[] {
   return assembleAllowedActions({
     metrics: metrics(),
-    cycle: { cycleId: uuid(99), title: "Strength block", unit: "kg", days: days() },
+    cycle: {
+      cycleId: uuid(99),
+      title: "Strength block",
+      startsOn: "2026-08-24",
+      unit: "kg",
+      days: days(),
+    },
     prescriptions: PRESCRIPTIONS,
     dayCompletions: COMPLETIONS,
     sorenessAverage: 2.5,

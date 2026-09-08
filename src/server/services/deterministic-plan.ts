@@ -170,31 +170,18 @@ export async function createDeterministicNextCycle(
 }
 
 /**
- * The day the next fortnight begins.
- *
- * Never before the old cycle is over and never in the past, and always on the
- * same weekday phase as the cycle it repeats: the draft carries the previous
- * cycle's day offsets, so a start that shifted the phase would land its
- * workouts on weekdays the user never offered and the schedule gate would
- * refuse the whole plan. A review read three days late therefore starts the
- * next cycle on the following matching day rather than being unbuildable.
+ * The day the next fortnight begins: the day after the old one ends, or today
+ * when the review is read later. Weekdays are the draft's concern — it rotates
+ * the fortnight to the new start's phase — so nothing here waits for a
+ * matching calendar date, and a review read late starts training at once.
  */
 export function nextCycleStart(endsOn: string, today: string): string {
   const first = addDays(endsOn, 1);
-  if (today <= first) return first;
-
-  const gap = daysBetween(first, today);
-  return addDays(first, Math.ceil(gap / 7) * 7);
+  return today <= first ? first : today;
 }
 
 function addDays(date: string, days: number): string {
   const shifted = new Date(`${date}T00:00:00.000Z`);
   shifted.setUTCDate(shifted.getUTCDate() + days);
   return shifted.toISOString().slice(0, 10);
-}
-
-function daysBetween(from: string, to: string): number {
-  const millis =
-    Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`);
-  return Math.round(millis / 86_400_000);
 }

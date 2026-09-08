@@ -280,6 +280,7 @@ function previousCycle(
   return {
     cycleId: uuid(99),
     title: "Strength block",
+    startsOn: "2026-08-24",
     unit: "kg",
     days: days(),
     ...overrides,
@@ -361,6 +362,31 @@ describe("buildDeterministicDraft", () => {
       "manual",
       "linear",
     ]);
+  });
+
+  it("starts at once after a late review, keeping every day on its weekday", () => {
+    // Three days past the fortnight boundary: day 3 of the old cycle is the
+    // day that falls today, so it opens the new one and the rest follow in
+    // order, the first three days wrapping to the end.
+    const previous = previousCycle();
+    const payload = buildDeterministicDraft({
+      previous,
+      actions: review(previous),
+      startsOn: "2026-09-10",
+    });
+
+    expect(payload.days.map((day) => day.dayOffset)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    ]);
+    const rotated = [...days()].sort(
+      (a, b) => ((a.dayIndex - 3 + 14) % 14) - ((b.dayIndex - 3 + 14) % 14),
+    );
+    expect(payload.days.map((day) => day.name)).toEqual(rotated.map((day) => day.name));
+    expect(
+      payload.days.filter((day) => !day.isRest).map((day) => day.dayOffset),
+    ).toEqual(
+      TRAINING_DAYS.map((offset) => (offset - 3 + 14) % 14).sort((a, b) => a - b),
+    );
   });
 
   it("passes the schemas a stored draft has to survive", () => {

@@ -499,6 +499,7 @@ export async function findReviewEvidence(
   const structure: ReviewCycleStructure = {
     cycleId: cycle.id,
     title: cycle.goal,
+    startsOn: cycle.startsOn,
     unit,
     days: days.map((day): ReviewCycleDay => ({
       workoutDayId: day.id,

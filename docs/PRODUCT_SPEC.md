@@ -307,7 +307,10 @@ progression decisions, with no model involved. The draft opens on the plan
 screen, where the user can edit it or throw it away like any other draft;
 approving it completes the old cycle and activates the new one in one
 transaction. It is refused while the review is stale, and asking twice opens
-the draft that already exists rather than planning a second one.
+the draft that already exists rather than planning a second one. The new cycle
+starts the day after the old one ends, or today when the review is read later;
+each day keeps the weekday it was trained on, so a late start rotates the
+fortnight rather than shifting it onto other days.
 
 ## 17. Safety rules (enforced independently of AI)
 
