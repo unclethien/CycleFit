@@ -1,0 +1,132 @@
+"use client";
+
+import { statusChip, TREND_METRIC_LABELS } from "@/features/reviews/action-copy";
+import { renderWhy } from "@/lib/progression/why-copy";
+import type {
+  ReviewExerciseMetrics,
+  ReviewExerciseStatus,
+} from "@/lib/reviews/contract";
+import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
+
+/**
+ * One exercise's fortnight: where it stands, whether the numbers moved, how
+ * hard it felt, and the engine's own sentence about why.
+ *
+ * Nothing here is computed. The status, the trend, the average effort and the
+ * stall count are fields of the review; the only work this component does is
+ * turn the stored kilograms into the unit the reader works in and a template
+ * into a sentence.
+ */
+
+/** The chip's tone. Up is the accent; a deload is a caution, pain is a stop. */
+const CHIP_TONE: Record<ReviewExerciseStatus, string> = {
+  first: "tag",
+  up: "tag acc",
+  hold: "tag",
+  deload: "tag warn",
+  off: "tag",
+  pain: "tag danger",
+};
+
+/**
+ * A trend end, in the reader's own unit.
+ *
+ * Loads are kilograms in the contract — the unit the column stores — so a
+ * review computed while the profile said metric still reads correctly in
+ * pounds after the profile changes. Seconds and reps are unit-free counts and
+ * are printed as they are.
+ */
+function formatTrendValue(
+  value: number,
+  trendUnit: "kg" | "s" | "reps",
+  unit: EntryUnit,
+): string {
+  if (trendUnit === "kg") return `${formatLoad(fromKilograms(value, unit))} ${unit}`;
+  return trendUnit === "s" ? `${String(value)} s` : String(value);
+}
+
+export function ReviewExerciseCard({
+  exercise,
+  unit,
+}: {
+  exercise: ReviewExerciseMetrics;
+  unit: EntryUnit;
+}) {
+  const chip = statusChip(exercise.status);
+  const { trend } = exercise;
+  const why = renderWhy(exercise.why);
+
+  return (
+    <section
+      className="card"
+      aria-label={exercise.name}
+      data-testid={`review-exercise-${exercise.exerciseId}`}
+    >
+      <div className="row between" style={{ marginBottom: 8 }}>
+        <span className="t-head">{exercise.name}</span>
+        {chip === null ? null : (
+          <span
+            className={CHIP_TONE[exercise.status]}
+            data-testid={`review-status-${exercise.exerciseId}`}
+          >
+            {chip}
+          </span>
+        )}
+      </div>
+
+      <p className="small" data-testid={`review-trend-${exercise.exerciseId}`}>
+        {trend.metric === null ||
+        trend.unit === null ||
+        trend.first === null ||
+        trend.last === null ? (
+          <span className="dim">Not enough sessions to show a trend.</span>
+        ) : (
+          <>
+            {TREND_METRIC_LABELS[trend.metric]}{" "}
+            {formatTrendValue(trend.first, trend.unit, unit)} →{" "}
+            {formatTrendValue(trend.last, trend.unit, unit)}
+          </>
+        )}
+      </p>
+
+      <div className="stats">
+        <div className="stat">
+          <div className="l">Sets</div>
+          <div className="v" data-testid={`review-sets-${exercise.exerciseId}`}>
+            {exercise.completedSets}
+            <span className="unit"> of {exercise.plannedSets}</span>
+          </div>
+        </div>
+        <div className="stat">
+          <div className="l">Effort</div>
+          <div className="v" data-testid={`review-effort-${exercise.exerciseId}`}>
+            {exercise.avgRir === null ? (
+              <span className="unit">Not rated</span>
+            ) : (
+              <>
+                {exercise.avgRir}
+                <span className="unit"> RIR</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="stat">
+          <div className="l">Stalls</div>
+          <div className="v" data-testid={`review-stalls-${exercise.exerciseId}`}>
+            {exercise.stallCount}
+          </div>
+        </div>
+      </div>
+
+      {why === null ? null : (
+        <p
+          className="small dim"
+          style={{ marginTop: 10 }}
+          data-testid={`review-why-${exercise.exerciseId}`}
+        >
+          {why}
+        </p>
+      )}
+    </section>
+  );
+}

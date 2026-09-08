@@ -81,11 +81,11 @@ route shapes, in parallel with phase 3.
 
 ## Todo
 
-- [ ] Review route and screen with all four eligibility states.
-- [ ] Tiles, exercise cards, actions list, deterministic-plan button.
-- [ ] Today ended card and plan-list review affordance.
-- [ ] Browser journeys written; DOM tests green.
-- [ ] PRODUCT_SPEC, DATA_MODEL, PROGRESSION_ENGINE updated.
+- [x] Review route and screen with all four eligibility states.
+- [x] Tiles, exercise cards, actions list, deterministic-plan button.
+- [x] Today ended card and plan-list review affordance.
+- [x] Browser journeys written; DOM tests green.
+- [x] PRODUCT_SPEC, DATA_MODEL, PROGRESSION_ENGINE updated.
 
 ## Success Criteria
 

@@ -113,8 +113,28 @@ No per-set load is generated, and recorded values always win.
 
 `one-rm.ts`: Epley `w × (1 + r/30)` (default) and Brzycki `w × 36/(37 − r)`;
 reps above twelve are not estimated. `effort.ts` converts RIR and RPE and labels
-effort. Personal records are computed at set completion by the workouts service,
-not here.
+effort.
+
+## Records at finish
+
+Records are not the engine's output; they are the log's. `refreshSessionRecords`
+([service](../src/server/services/records.ts)) runs inside the transaction that
+finishes a session ([`finishSession`](../src/server/repositories/sessions.ts)),
+so a completed workout and the records it set commit together or not at all —
+never a record for a workout that was rolled back, never a finished workout
+whose best set is missing from the review that reads it a fortnight later.
+
+Both writes are idempotent, so a replayed finish is free: an estimate is one row
+per set keyed by `set_log_id`, and a record is replaced only when a candidate
+BEATS the stored best, with a tie leaving the row and its timestamp alone.
+
+A record attaches to the exercise that was PERFORMED — `exercise_logs.exercise_id`,
+which a substitution rewrites — not to the planned slot, and the modality comes
+from the log's own snapshot. A later correction to an exercise definition
+therefore cannot reinterpret a plank as a barbell lift. Sessions completed
+before this shipped are filled in by `pnpm db:backfill-records`
+([script](../scripts/backfill-records.ts)), which calls the same function per
+session rather than reimplementing the rules.
 
 ## Known limits
 

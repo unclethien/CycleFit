@@ -1,0 +1,414 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { ReviewScreen } from "@/features/reviews/review-screen";
+import {
+  REVIEW_METRICS_SCHEMA_VERSION,
+  type AllowedActionView,
+  type CycleReviewView,
+  type ReviewEligibility,
+  type ReviewExerciseMetrics,
+} from "@/lib/reviews/contract";
+import type { UnitSystem } from "@/lib/workouts/load-units";
+
+/**
+ * The review screen's four answers, and the two buttons that change something.
+ *
+ * The screen is the one place a person reads the engine's verdict, so what is
+ * asserted here is that every figure on it comes from the payload and that a
+ * refusal is stated rather than silently rendered as an inert control: a
+ * disabled button with no reason beside it is indistinguishable from a bug.
+ */
+
+const router = { push: vi.fn(), replace: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/review/cycle",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+const CYCLE_ID = "01936b3c-0000-7000-8000-00000000c001";
+const REVIEW_ID = "01936b3c-0000-7000-8000-00000000e001";
+const BENCH_ID = "01936b3c-0000-7000-8000-0000000000b1";
+const DAY_ID = "01936b3c-0000-7000-8000-0000000000d1";
+
+function exercise(
+  overrides: Partial<ReviewExerciseMetrics> = {},
+): ReviewExerciseMetrics {
+  return {
+    exerciseId: BENCH_ID,
+    name: "Bench press",
+    modality: "weight_reps",
+    sessions: 4,
+    plannedSets: 12,
+    completedSets: 11,
+    status: "up",
+    stallCount: 0,
+    trend: { metric: "e1rm", first: 100, last: 105, unit: "kg" },
+    avgRir: 1.5,
+    painSessions: 0,
+    why: ["Every set hit {0} reps — add {1} {2}.", 8, 2.5, "kg"],
+    ...overrides,
+  };
+}
+
+function action(overrides: Partial<AllowedActionView> = {}): AllowedActionView {
+  return {
+    id: "01936b3c-0000-7000-8000-00000000a001",
+    action: "increase_weight",
+    scope: "exercise",
+    exerciseId: BENCH_ID,
+    workoutDayId: null,
+    current: null,
+    proposed: null,
+    reasonCode: "every_set_hit",
+    explanation: "Every set hit its target, so the load goes up.",
+    blocked: false,
+    blockingReasons: [],
+    ...overrides,
+  };
+}
+
+function review(overrides: Partial<CycleReviewView> = {}): CycleReviewView {
+  return {
+    id: REVIEW_ID,
+    cycleId: CYCLE_ID,
+    computedAt: "2026-09-08T12:00:00.000Z",
+    schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
+    adherencePct: 66.67,
+    setCompletionPct: 91.67,
+    stale: false,
+    metrics: {
+      schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
+      window: {
+        startsOn: "2026-08-24",
+        endsOn: "2026-09-06",
+        timeZone: "America/Chicago",
+      },
+      scheduledWorkouts: 6,
+      completedWorkouts: 4,
+      abandonedWorkouts: 1,
+      plannedSets: 12,
+      completedSets: 11,
+      exercises: [exercise()],
+      stalls: [],
+      painExercises: [],
+      records: 2,
+      missingData: ["effort"],
+    },
+    actions: [action()],
+    ...overrides,
+  };
+}
+
+type Payload = { eligibility: ReviewEligibility; review: CycleReviewView | null };
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/**
+ * Stubs the three endpoints the screen speaks to. `computed` is what a POST
+ * answers with, so a test can prove the button refetches rather than merely
+ * firing.
+ */
+function renderScreen(
+  payload: Payload,
+  options: {
+    computed?: CycleReviewView;
+    unitSystem?: UnitSystem;
+    conflict?: string;
+  } = {},
+): { fetch: ReturnType<typeof vi.fn> } {
+  let current = payload;
+
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/deterministic-plan")) {
+      if (options.conflict !== undefined) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: options.conflict },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        json({ cycleId: "01936b3c-0000-7000-8000-00000000c002", existing: false }),
+      );
+    }
+
+    if (init?.method === "POST") {
+      const computed = options.computed ?? current.review ?? review();
+      current = {
+        eligibility: {
+          status: "reviewed",
+          reviewId: computed.id,
+          stale: computed.stale,
+        },
+        review: computed,
+      };
+      return Promise.resolve(json({ review: computed }));
+    }
+
+    return Promise.resolve(json(current));
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        })
+      }
+    >
+      <ReviewScreen cycleId={CYCLE_ID} unitSystem={options.unitSystem ?? "metric"} />
+    </QueryClientProvider>,
+  );
+
+  return { fetch: fetchMock };
+}
+
+afterEach(() => {
+  router.push.mockClear();
+  vi.unstubAllGlobals();
+});
+
+describe("review screen", () => {
+  it("says when the window closes and offers nothing to compute", async () => {
+    renderScreen({
+      eligibility: { status: "open", endsOn: "2026-09-20", today: "2026-09-08" },
+      review: null,
+    });
+
+    const card = await screen.findByTestId("review-window-open");
+    expect(card.textContent).toContain("window closes");
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+    expect(screen.queryByTestId("use-deterministic-plan")).toBeNull();
+  });
+
+  it("refuses a reset cycle a review", async () => {
+    renderScreen({ eligibility: { status: "archived" }, review: null });
+
+    expect((await screen.findByTestId("review-archived")).textContent).toContain(
+      "reset this cycle",
+    );
+    expect(screen.queryByTestId("compute-review")).toBeNull();
+  });
+
+  it("computes an ended cycle on request and then shows the numbers", async () => {
+    const { fetch } = renderScreen({ eligibility: { status: "ended" }, review: null });
+
+    const button = await screen.findByTestId("compute-review");
+    // Nothing is measured by opening the screen: computing completes the cycle,
+    // which is a decision and not a page load.
+    expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
+
+    button.click();
+
+    expect((await screen.findByTestId("review-tile-adherence")).textContent).toBe(
+      "67%",
+    );
+    expect(screen.getByTestId("review-tile-set-completion").textContent).toBe("92%");
+    expect(screen.getByTestId("review-tile-workouts").textContent).toBe("4 of 6");
+    expect(screen.getByTestId("review-tile-records").textContent).toBe("2");
+  });
+
+  it("draws each exercise from the review and nothing else", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review(),
+    });
+
+    const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
+    expect(within(card).getByTestId(`review-status-${BENCH_ID}`).textContent).toBe(
+      "↑ Up",
+    );
+    expect(within(card).getByTestId(`review-trend-${BENCH_ID}`).textContent).toContain(
+      "Estimated 1RM 100 kg → 105 kg",
+    );
+    expect(within(card).getByTestId(`review-sets-${BENCH_ID}`).textContent).toContain(
+      "11",
+    );
+    expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toContain(
+      "1.5",
+    );
+    expect(within(card).getByTestId(`review-stalls-${BENCH_ID}`).textContent).toBe("0");
+    // The engine hands over a template and its arguments; the sentence is made here.
+    expect(within(card).getByTestId(`review-why-${BENCH_ID}`).textContent).toBe(
+      "Every set hit 8 reps — add 2.5 kg.",
+    );
+    expect(screen.getByTestId("review-missing-data").textContent).toContain(
+      "how hard your sets felt",
+    );
+  });
+
+  it("reads a stored kilogram trend in the unit the reader works in", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { unitSystem: "imperial" },
+    );
+
+    expect(
+      (await screen.findByTestId(`review-trend-${BENCH_ID}`)).textContent,
+    ).toContain("220.45 lb → 231.5 lb");
+  });
+
+  it("says a trend needs two sessions rather than drawing a line from one", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        metrics: {
+          ...review().metrics,
+          exercises: [
+            exercise({
+              status: "first",
+              trend: { metric: null, first: null, last: null, unit: null },
+              avgRir: null,
+              why: null,
+            }),
+          ],
+        },
+      }),
+    });
+
+    const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
+    expect(within(card).getByTestId(`review-trend-${BENCH_ID}`).textContent).toBe(
+      "Not enough sessions to show a trend.",
+    );
+    expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toBe(
+      "Not rated",
+    );
+    expect(within(card).queryByTestId(`review-why-${BENCH_ID}`)).toBeNull();
+  });
+
+  it("groups the moves by what they apply to and prints why a blocked one is", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        actions: [
+          action(),
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a002",
+            action: "introduce_inspiration_exercise",
+            scope: "cycle",
+            exerciseId: null,
+            blocked: true,
+            reasonCode: "inspiration_pipeline_absent",
+            explanation: "Something new could go in here.",
+            blockingReasons: [
+              {
+                reasonCode: "inspiration_pipeline_absent",
+                explanation: "The inspiration inbox is not built yet.",
+              },
+            ],
+          }),
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a003",
+            action: "shorten_workout",
+            scope: "workout_day",
+            exerciseId: null,
+            workoutDayId: DAY_ID,
+            reasonCode: "workouts_ran_long",
+            explanation: "This day ran long every time.",
+          }),
+        ],
+      }),
+    });
+
+    await screen.findByTestId("review-actions-exercise");
+    expect(screen.getByTestId("review-actions-workout_day")).toBeDefined();
+    expect(screen.getByTestId("review-actions-cycle")).toBeDefined();
+
+    // An exercise-scope row names its exercise, because nine of the thirteen
+    // kinds are emitted once per exercise.
+    const ready = screen.getByTestId(`review-action-increase_weight-${BENCH_ID}`);
+    expect(ready.textContent).toContain("Add weight");
+    expect(ready.textContent).toContain("Bench press");
+    expect(ready.className).not.toContain("blocked");
+
+    const blocked = screen.getByTestId("review-action-introduce_inspiration_exercise");
+    expect(blocked.className).toContain("blocked");
+    expect(blocked.textContent).toContain("The inspiration inbox is not built yet.");
+
+    expect(
+      screen.getByTestId(`review-action-shorten_workout-${DAY_ID}`).textContent,
+    ).toContain("Shorten the workout");
+  });
+
+  it("offers a refresh and withholds the next cycle while the numbers are behind", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: true },
+      review: review({ stale: true }),
+    });
+
+    expect(await screen.findByTestId("review-stale")).toBeDefined();
+    expect(screen.getByTestId("refresh-review")).toBeDefined();
+
+    const plan = screen.getByTestId("use-deterministic-plan");
+    expect((plan as HTMLButtonElement).disabled).toBe(true);
+    // Disabled is not an explanation; the reason sits beside the button.
+    expect(screen.getByTestId("use-deterministic-plan-blocked").textContent).toContain(
+      "Refresh it before planning",
+    );
+  });
+
+  it("opens the drafted plan once the deterministic draft exists", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review(),
+    });
+
+    const plan = await screen.findByTestId("use-deterministic-plan");
+    expect((plan as HTMLButtonElement).disabled).toBe(false);
+    plan.click();
+
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-00000000c002",
+      );
+    });
+  });
+
+  it("shows the server's refusal when the next cycle cannot be drafted", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { conflict: "You already have another cycle waiting to start." },
+    );
+
+    (await screen.findByTestId("use-deterministic-plan")).click();
+
+    expect((await screen.findByTestId("deterministic-plan-error")).textContent).toBe(
+      "You already have another cycle waiting to start.",
+    );
+    expect(router.push).not.toHaveBeenCalled();
+  });
+});

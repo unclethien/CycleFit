@@ -240,17 +240,74 @@ appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
 
 ## 16. Cycle review & allowed actions (deterministic — AI never computes these)
 
-Review metrics (MVP starts with core 6: adherence %, set completion %, per-
-exercise progression status, e1RM/load trend, avg RIR/RPE, stall detection; rest
-added later): scheduled/started/completed workouts, planned/completed sets,
-performance, duration trend, substitutions, skipped exercises, PRs, stalls,
-deload indicators, energy/recovery/soreness, pain flags, boredom, missing data.
+A review is computed on demand from the review screen once the cycle's window
+has closed — there is no cron, and the same user action that measures a cycle
+completes it. A cycle the user reset is archived and never gets a review; a
+workout recovered from a disconnected device after a review was taken makes it
+stale, and it is recomputed in place rather than reconciled.
+
+The MVP computes six metrics. Each is defined here exactly as the code
+computes it (`src/domain/metrics/`), because these are the numbers a person
+changes their training on:
+
+1. **Adherence %** — distinct cycle days carrying a completed session, divided
+   by the cycle's non-rest days. Days, not intentions: a second session on the
+   same day counts once, and a rest-day rotation is invisible here because it
+   moves a day's offset without changing how many days are workouts. Sessions
+   with no day left in the cycle (ad-hoc work, a day an edit removed) are
+   reported separately rather than folded in.
+2. **Set completion %** — completed working sets over planned working sets,
+   counted over completed sessions only: an unfinished workout has no honest
+   denominator, and adherence already reports the ones abandoned. Extra sets are
+   capped at what the slot planned, or one bonus set would make a day read as
+   fully done. Individual per-set targets are the authority when the plan states
+   them; warm-ups are never scored. Everything is attributed to the planned
+   slot, so a substituted exercise still completes the slot's work.
+3. **Per-exercise progression status** — the engine's own verdict for the
+   exercise actually performed: first, up, hold, deload or off (§15), plus
+   `pain`, which is not a prescription but the absence of one.
+4. **Trend** — first against last performance of the exercise, and only ever
+   like against like. One metric is chosen for the pair: the highest-priority
+   one both ends can answer, in the order e1RM → load → duration → reps (e1RM
+   and load only where a load exists, duration only for timed and cardio work).
+   Two sessions is the floor; one point is not a trend. Loads are stored in
+   kilograms and read in the user's own unit.
+5. **Average effort** — the mean of the rated working sets in reps-in-reserve.
+   An RPE log is converted, never mixed, so a history spanning a scale change
+   is one series rather than two half-empty ones.
+6. **Stalls** — consecutive sessions that missed the target, per §15's
+   configurable threshold, with the exercises at that threshold flagged as
+   deload-due.
+
+Alongside them the envelope carries scheduled / completed / abandoned workouts,
+planned / completed sets, personal records set inside the window, the
+pain-flagged exercises, and a **missing-data** list naming what was never
+recorded (effort, load, check-ins) so the review can say so instead of
+averaging the three sets that happen to carry a number. The long tail —
+substitutions, duration trend beyond the shorten signal, energy/recovery
+aggregates, boredom — is additive later; the envelope is versioned so a new
+metric costs no migration.
 
 Allowed actions generated deterministically: keep, increase_repetitions,
 increase_weight, decrease_weight, increase_sets, decrease_sets, change_rep_range,
 substitute_exercise, move_workout, shorten_workout, add_recovery,
 introduce_inspiration_exercise, no_change. Each: id, scope, current, proposed,
-reason code, explanation, blocked + reasons. AI selects among these.
+reason code, explanation, blocked + reasons. AI selects among these. Every kind
+is emitted for a reviewed cycle whether or not it applies, because "why can I
+not do this?" is a question the review has to answer; a blocked action carries
+its reasons. A pain-flagged exercise offers only substitute_exercise,
+add_recovery and no_change unblocked (§17). A timed exercise's deload surfaces
+as `decrease_weight` — the engine shortens the hold, and there is no separate
+kind for it. `introduce_inspiration_exercise` is always blocked until the
+inspiration pipeline exists (§19).
+
+**Use deterministic plan.** From the review, one button drafts the next cycle:
+it keeps the previous cycle's structure and applies only the unblocked
+progression decisions, with no model involved. The draft opens on the plan
+screen, where the user can edit it or throw it away like any other draft;
+approving it completes the old cycle and activates the new one in one
+transaction. It is refused while the review is stale, and asking twice opens
+the draft that already exists rather than planning a second one.
 
 ## 17. Safety rules (enforced independently of AI)
 
@@ -372,7 +429,9 @@ compact inline list gets renumbered by the formatter.
 13. Finish workout
 14. View history
 15. Progression calculation
-16. Cycle review
+16. Cycle review: a finished cycle measured on request, its six metrics,
+    per-exercise verdicts, and the allowed actions with the reasons the blocked
+    ones carry
 17. Fake-AI plan generation
 18. Plan approval
 19. Inspiration submission
@@ -396,6 +455,10 @@ compact inline list gets renumbered by the formatter.
     last time
 31. Ask for a plan change from the coach panel, minimize it, check the plan
     underneath and on Today, approve from the bubble without leaving the screen
+32. Deterministic next cycle approved with no model: from the review, "Use
+    deterministic plan" drafts the next fortnight, the plan screen activates
+    it, the old cycle reads Completed and the new one Active
 
-Journeys 1-15, 22 and 30 land by Phase 4; 16-18 by Phase 5; 19-21 in Phase 6.
-23-29 and 31 belong to the coach and plan-controls slice of Phase 3.
+Journeys 1-15, 22 and 30 land by Phase 4; 16 and 32 with the cycle-review
+slice of the same phase; 17-18 by Phase 5; 19-21 in Phase 6. 23-29 and 31
+belong to the coach and plan-controls slice of Phase 3.

@@ -18,6 +18,7 @@ import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys, onboardingKeys } from "@/lib/query/keys";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
+import { EndedCycleCard } from "@/features/reviews/ended-cycle-card";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { CycleProgress } from "@/features/today/cycle-progress";
 import { WorkoutCard } from "@/features/today/workout-card";
@@ -207,6 +208,13 @@ export function TodayScreen() {
       {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
         <>
           <TodaySyncBadge />
+          {/*
+            A finished cycle is the one thing more urgent than today's workout:
+            there is no workout until the next fourteen days are planned. Asked
+            for only once the profile has answered, because the question needs a
+            connection anyway.
+          */}
+          <EndedCycleCard enabled={onboarding.data?.onboarded === true} />
           <WorkoutCard />
           {/*
             Offered only when this deployment has a model behind the coach, and

@@ -110,6 +110,19 @@ export const cycleKeys = {
 };
 
 /**
+ * Cycle reviews. Keyed on the CYCLE rather than on the review's own id: the
+ * screen is opened from a cycle and asks "what does this cycle's review say",
+ * an answer that includes "there is none yet" — a key carrying a review id
+ * could not name that state, and computing one would then have nothing to
+ * invalidate.
+ */
+export const reviewKeys = {
+  all: ["reviews"] as const,
+  details: () => [...reviewKeys.all, "detail"] as const,
+  detail: (cycleId: string) => [...reviewKeys.details(), cycleId] as const,
+};
+
+/**
  * Coach conversations. `thread` holds the thread row and its messages together
  * because that is how the server answers and how the screen renders: splitting
  * them would only let a reply appear beside a header from before it.

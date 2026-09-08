@@ -136,6 +136,39 @@ describe("cycle list", () => {
     expect(screen.queryByTestId("plan-coach-entry")).toBeNull();
   });
 
+  it("offers a review of every cycle that has one", () => {
+    // "Today" is this render's own date, so the windows are stated relative to
+    // dates no calendar can drift past.
+    renderList([
+      cycle({ id: "done-1", status: "completed" }),
+      cycle({
+        id: "closed-1",
+        status: "active",
+        startsOn: "2020-01-01",
+        endsOn: "2020-01-14",
+      }),
+      cycle({
+        id: "running-1",
+        status: "active",
+        startsOn: "2999-01-01",
+        endsOn: "2999-01-14",
+      }),
+      cycle({ id: "draft-1" }),
+      cycle({ id: "archived-1", status: "archived" }),
+    ]);
+
+    expect(screen.getByTestId("cycle-review-done-1").getAttribute("href")).toBe(
+      "/review/done-1",
+    );
+    // An active cycle whose window closed: measuring it is what completes it.
+    expect(screen.getByTestId("cycle-review-closed-1")).toBeDefined();
+
+    // Nothing to measure yet, nothing to measure ever, nothing measured.
+    expect(screen.queryByTestId("cycle-review-running-1")).toBeNull();
+    expect(screen.queryByTestId("cycle-review-draft-1")).toBeNull();
+    expect(screen.queryByTestId("cycle-review-archived-1")).toBeNull();
+  });
+
   it("counts the days and exercises on the card", () => {
     renderList([cycle({ id: "c1", workoutDayCount: 14, plannedExerciseCount: 22 })]);
 
