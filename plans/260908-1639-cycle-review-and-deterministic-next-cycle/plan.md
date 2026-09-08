@@ -1,7 +1,7 @@
 ---
 title: "Cycle review and deterministic next cycle — whole-app Phase 4"
 description: "Personal records and e1RM rows, the core six review metrics, allowed actions with reasons, and a deterministic next cycle that activates with no model"
-status: in-progress
+status: completed
 priority: P1
 effort: "7–9 engineering days, four waves"
 tags: [cyclefit, review, progression, phase-4]
@@ -70,18 +70,33 @@ activates the new one in one transaction. No model is involved anywhere.
 | --- | --------------------------------------------------------------------------------------------- | -------- |
 | 1   | [Schema and contracts](./phase-01-schema-and-contracts.md)                                    | Complete |
 | 2   | [Metrics, actions and records domain](./phase-02-metrics-actions-and-records-domain.md)       | Complete |
-| 3   | [Review services, routes and next cycle](./phase-03-review-services-routes-and-next-cycle.md) | Pending  |
-| 4   | [Review interface, journeys and docs](./phase-04-review-interface-journeys-and-docs.md)       | Pending  |
+| 3   | [Review services, routes and next cycle](./phase-03-review-services-routes-and-next-cycle.md) | Complete |
+| 4   | [Review interface, journeys and docs](./phase-04-review-interface-journeys-and-docs.md)       | Complete |
 
 Dependencies: 1 → 2 → 3; 4 runs alongside 3 against the contract phase 1 fixes.
 Phase 2 is three parallel agents on disjoint directories.
 
 ## Acceptance
 
-- [ ] `personal_records` and `estimated_1rms` rows appear when a workout finishes, from the ported `one-rm` functions, with categories per modality; a backfill script fills them for sessions already logged.
-- [ ] Adherence and set completion on a seeded 14-day cycle equal the hand-computed values written in the test, including a rest-day rotation and a DST change inside the window (America/Chicago).
-- [ ] Every one of the thirteen action kinds is emitted for a reviewed cycle with a reason code and an explanation; blocked actions carry reasons; a pain-flagged exercise offers only substitute, recovery and no change.
-- [ ] Every reason code has an explanation template (exhaustiveness test).
-- [ ] With `ENABLE_AI=false`, the deterministic draft is produced from the review, approved on the plan screen, and the new cycle is active while the old one is completed, in a browser journey.
-- [ ] Zero migrations touch Phase 2–3 tables; `pnpm verify` green from a worktree build; integration once.
-- [ ] Docs updated: PRODUCT_SPEC §16/§27, DATA_MODEL, PROGRESSION_ENGINE, parent Phase 4 rows. Real-data validation left unchecked.
+- [x] `personal_records` and `estimated_1rms` rows appear when a workout finishes, from the ported `one-rm` functions, with categories per modality; a backfill script fills them for sessions already logged.
+- [x] Adherence and set completion on a seeded 14-day cycle equal the hand-computed values written in the test, including a rest-day rotation and a DST change inside the window (America/Chicago).
+- [x] Every one of the thirteen action kinds is emitted for a reviewed cycle with a reason code and an explanation; blocked actions carry reasons; a pain-flagged exercise offers only substitute, recovery and no change.
+- [x] Every reason code has an explanation template (exhaustiveness test).
+- [x] With `ENABLE_AI=false`, the deterministic draft is produced from the review, approved on the plan screen, and the new cycle is active while the old one is completed, in a browser journey.
+- [x] Zero migrations touch Phase 2–3 tables; `pnpm verify` green from a worktree build; integration once.
+- [x] Docs updated: PRODUCT_SPEC §16/§27, DATA_MODEL, PROGRESSION_ENGINE, parent Phase 4 rows. Real-data validation left unchecked.
+
+## Checkpoint 2026-09-08
+
+Delivered in six commits on `main`: `4d2acd4` schema and contract, `41246a6`
+domain (records, metrics, actions, draft builder), `9ad8840` services and
+routes, `c69bcf2` screen, journeys and docs, `8aaf0f0` and `db3c74c` the two
+fixes the browser suite forced (gate context, weekday rotation). Gates: prettier,
+lint, typecheck, unit+dom 155 files / 2049 tests, integration once 46 files /
+763 tests, standalone build and 55 Playwright journeys from a worktree at
+`db3c74c`. Databases dev/test/e2e at 18 migrations; dev dumped first.
+Open: the real-data review after fourteen days of the user's own logs; a
+phone check of the review screen; `AllowedAction.kind` in the planning
+contract stays `string` because a gateway fixture uses kinds outside the
+thirteen; two engine helpers restated in `src/domain/records/` for the Node
+backfill; `findReviewEvidence` runs several queries per review.
