@@ -75,7 +75,7 @@ clients that omit coach fields preserve the saved choices under the profile lock
 an omitted field must never mean reset. Names are bounded, trimmed display text,
 never instructions. The [coach preference contract](../src/lib/coach/preferences.ts)
 owns the allowed choices and validation. Settings can save these preferences for
-upcoming AI chat; conversation and plan-control endpoints are not enabled.
+upcoming AI chat; conversation and plan-change application remain unavailable.
 
 **user_equipment** — user_id FK, equipment_id FK, PK(user_id, equipment_id).
 
@@ -196,6 +196,43 @@ prescriptions. Legacy cycles are captured before their first mutation. See the
 [capture/advance owner](../src/server/repositories/cycle-revisions.ts) and
 [database immutability guard](../drizzle/0016_immutable-cycle-revisions.sql).
 Cycle/account deletion may cascade; ordinary plan changes must preserve this history.
+New snapshots also preserve canonical exercise metadata: historical identity must
+not acquire today's labels or movement semantics during recovery. Older snapshots
+without that evidence remain immutable and cannot authorize historical recovery;
+see the [recovery validator](../src/server/repositories/sessions.ts).
+
+The authenticated [plan-preview endpoint](../src/app/api/cycles/[cycleId]/changes/preview/route.ts)
+provides a read-only eligibility/schedule preview. Its
+[service](../src/server/services/plan-controls.ts) owns the current revision/context
+evidence; a preview is neither persisted intent nor permission to mutate a plan.
+Applying a change is three further steps, each idempotent by client request id:
+[record the intent](../src/app/api/cycles/[cycleId]/changes/route.ts) into
+`plan_change_requests`, for a reset [plan the replacement](../src/app/api/cycles/[cycleId]/changes/replacement/route.ts)
+as a draft cycle bound to that request, then
+[approve](../src/app/api/cycles/[cycleId]/changes/apply/route.ts). The recorded
+`kind` decides what approval runs; the [shared resolver](../src/server/services/plan-change-approval.ts)
+refuses a mismatched fingerprint or revision and replays an applied row. A reset
+snapshots and archives the old cycle, links the replacement through
+`previous_cycle_id` and activates it in one transaction (see the
+[replacement service](../src/server/services/plan-replacement.ts)); a
+[cancel](../src/app/api/cycles/[cycleId]/changes/cancel/route.ts) discards the draft.
+Edits to a live plan are the third recorded `kind`. A target change exists only
+as an option the [permission layer](../src/domain/planning/edit-permissions.ts)
+computed from the progression engine, whose id binds the plan revision, the
+profile and the completed working sets it was derived from; a substitution must
+name a candidate from the user's own pool. The
+[proposal service](../src/server/services/coach-plan-proposal.ts) records the
+whole edit as a `plan_drafts` envelope plus a pending request, re-checks every
+item under the cycle's lock at approval, and spends each evidence key once, so
+the same completed workouts cannot raise the same exercise twice. A person's own
+confirmed values travel as a separate item mode and are never attributed to the
+coach. Drafting endpoint:
+[/api/cycles/[cycleId]/changes/edit](../src/app/api/cycles/[cycleId]/changes/edit/route.ts).
+Two controls call them: **Take rest today** on the Today card and **Reset plan** on an active cycle's page. Both are hidden behind the device's queue — see the [client gate](../src/lib/cycles/plan-change-client.ts) — and both re-check it immediately before approving. A successful apply also closes the cycle's other pending requests, since each was reviewed against a plan that no longer exists.
+The separate [original-workout recovery endpoint](../src/app/api/workouts/recovery/route.ts)
+restores logging against approved historical evidence, not authority to change
+the current plan. This distinction keeps read access from becoming implicit
+training-change authorization.
 
 **workout_days** — id, cycle_id FK, day_offset int (0-13,
 unique(cycle_id, day_offset)), name text, is_rest bool, estimated_minutes int,
@@ -275,6 +312,12 @@ zero or today's date. They are never rewritten from a refreshed plan. The
 [session repository](../src/server/repositories/sessions.ts) owns admission and
 persistence; the [offline contract](./OFFLINE_SYNC.md#original-plan-provenance)
 explains compatibility and retained conflicts.
+Explicit recovery may resolve unknown provenance from a selected immutable
+snapshot; it never rewrites the queued operation or existing completed history.
+The [recovery service](../src/server/services/workout-recovery.ts) and
+[integration evidence](../tests/integration/workout-recovery.test.ts) own this
+exception to ordinary start admission. Current completed cycles and metadata-free
+historical snapshots are not recoverable through this path.
 
 **exercise_logs** — id (client UUIDv7), session_id FK, planned_exercise_id FK
 nullable, exercise_id FK (performed), position int, substituted bool,
@@ -286,6 +329,9 @@ canonical owner-scoped exercise row at start and substitution; history keeps a
 read fallback to current metadata during rollback compatibility.
 Database triggers populate these fields for an older start/substitution writer
 during the rollback window; catalog edits alone never fire them.
+Recovery must preserve the selected historical labels despite those legacy insert
+triggers. Its materializer corrects only newly created, uncommitted rows; this is
+not permission to rewrite existing workout history.
 Index (session_id). Previous-performance index (exercise_id, session_id).
 
 **set_logs** — id (client UUIDv7), exercise_log_id FK, set_number int,
@@ -323,6 +369,11 @@ Idempotency ledger: mutation Route Handlers INSERT ... ON CONFLICT (operation_id
 DO NOTHING; on conflict return stored result. Replays across redeploys are safe
 (Route Handlers, not Server Actions — Server Action IDs are per-build).
 Swept after 90 days.
+
+Recovery reuses this ledger rather than introducing a second operation identity.
+Its [signed approval](../src/server/workouts/recovery-token.ts) adds exact
+owner/operation/payload and selected-snapshot binding; ordinary replay policy is
+unchanged. The ledger records accepted writes, not proof of earlier rejection.
 
 ## Domain: progression & records (M3)
 
@@ -392,8 +443,19 @@ The [coach schema](../src/server/db/schema/coach.ts) and
 [repository](../src/server/repositories/coach.ts) own private threads, bounded
 messages and owner-scoped plan-change request identities. A request records
 intent with revision/context evidence; it does not authorize or apply a plan.
-The storage layer supports deadlines, cancellation and deletion. Conversation
-runtime, model calls and control endpoints are not yet available.
+The storage layer supports deadlines, cancellation and deletion. The
+separate read-only plan preview does not write these request records.
+
+The [conversation service](../src/server/services/coach-conversation.ts) runs one
+turn against these rows: the turn is claimed before any model call, the reply is
+built from an [allowlisted context](../src/server/services/coach-context.ts), and
+a proposal survives only if it names an action the server had already computed.
+It is then recorded as a pending `plan_change_requests` row and decided by the
+same approval path as a manual control. Cancellation and thread deletion are
+authoritative here — completion only writes to a turn that is still pending and
+whose thread still exists. Routes live under
+[/api/coach/threads](../src/app/api/coach/threads/route.ts). `ENABLE_AI=false`
+leaves every plan control working and refuses only the conversation.
 
 Private messages persist until their thread or account is deleted. Thread deletion
 removes message content and its optional AI-run/proposal links while preserving

@@ -179,6 +179,8 @@ Groups: normal/superset/circuit — grouping independent of exercise identity.
 - **RIR and RPE**: both supported, user picks preferred scale, history preserves
   which scale was recorded; never treated as identical.
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
+  The coach is its own route (`/coach`), entered from Today and the plan screens
+  under the name the user gave it, not from a sixth bar slot.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).

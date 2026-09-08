@@ -141,5 +141,7 @@ limitation and later-package release gates. No claim of full feature release is 
 
 Remaining packages are provisionally 8–13 engineering days, with the 2026-10-15
 dogfood target unchanged and no throughput-based completion prediction. Package 2
-must distinguish the first active snapshot revision from pre-activation edits and
-must make snapshot metadata/tree reads consistent before active mutations ship.
+must distinguish the first active snapshot revision from pre-activation edits.
+Consistent snapshot metadata/tree reads are implemented in the subsequent
+[read-only preview checkpoint](../reports/pm-260907-plan-previews.md); active
+mutations still require the remaining recovery and approval gates.

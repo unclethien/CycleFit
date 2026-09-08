@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Interface, acceptance and rollout"
-status: pending
+status: in-progress
 ---
 
 # Phase 4: Interface, acceptance and rollout
@@ -96,6 +96,78 @@ Before writing Next.js code, read relevant installed guides in `node_modules/nex
 - [ ] Authorized live smoke uses synthetic input and records actual model/latency/errors.
 - [ ] Phone/passkey/airplane-mode real-device checks remain visibly deferred.
 - [ ] Parent plan updated with evidence; knowledge publication not falsely marked complete.
+
+## Checkpoint 2026-09-07
+
+The conversation surface and the proposal review exist with test evidence. The
+package is not complete: no acceptance-matrix journey has been run in a browser,
+on a phone or against a live model, and the production bundle was not rebuilt.
+
+Implementation:
+
+- `src/app/(app)/coach/page.tsx` is the coach route: a Server Component shell
+  that reads the saved coach name and this deployment's AI switch, then renders
+  the conversation inside the sync-engine provider. No sixth bottom-nav slot.
+- `src/features/coach/coach-screen.tsx` holds one conversation at a time: the AI
+  disclosure, the owned message history oldest-first, the pending reply with a
+  Stop action, question starters that fill the box without sending, and a
+  delete that confirms first and says what it keeps. A failed turn keeps the
+  typed text in the box and offers `Try again` with a fresh request id; only a
+  succeeded turn clears it. The live status line is `role="status"` with
+  `aria-live="polite"` and does not move focus.
+- `src/lib/coach/coach-client.ts` is a typed browser client with its own fetch,
+  because the coach's failures are not interchangeable: `ai_disabled`,
+  `not_found`, `conflict`, `context_too_large`, `failed`, `timeout` and
+  `cancelled` reach the screen by name, and only `failed`/`timeout` offer a
+  retry. `fetchJson` drops `error.details`, so it could not carry them.
+- `src/features/coach/coach-proposal-review.tsx` reviews a proposal against the
+  same recorded-request path a manual control uses: it approves by
+  `{requestId, expectedRevision, contextHash, acknowledgeAvailabilityException}`,
+  refuses when the applied kind differs from the reviewed one, rejects through
+  `cancelPlanChange`, and offers no approval at all when a replay returns no
+  preview. Reset keeps its two steps — draft the replacement, then approve.
+- `src/features/cycles/plan-change-preview.tsx` renders the diffs both the coach
+  and the manual controls show: moved and unavailable dates and consecutive
+  workouts for a skip, and per-exercise before/after set targets for an edit,
+  each labelled by authority — the app's computed option, the user's confirmed
+  values, or an exercise swap.
+- `src/features/coach/coach-entry.tsx` is the one entry point, used by Today,
+  the plan list and a saved cycle, under the name the user gave the coach and
+  only where a plan exists to ask about.
+- `/api/onboarding/status` now also answers `coachName` and `aiEnabled`, which
+  is how Today learns both without a second round trip. The consequence is
+  recorded below.
+
+Verification on 2026-09-07:
+
+| Gate                     | Evidence                                              |
+| ------------------------ | ----------------------------------------------------- |
+| Typecheck                | Clean                                                 |
+| Lint                     | Clean on every touched file                           |
+| Formatting               | `prettier --check` clean over src, tests, docs, plans |
+| Unit                     | 83 files / 1,267 tests passed                         |
+| DOM                      | 59 files / 575 tests passed                           |
+| Integration              | 42 files / 716 tests passed                           |
+| New DOM tests            | 24 (conversation 9, proposal review 10, entries 5)    |
+| New integration tests    | 3 (status route coach name and AI switch)             |
+| Production bundle        | Not rerun; the shell hook refuses the command         |
+| Browser/phone/deployment | Not performed                                         |
+| Live smoke test          | Not run                                               |
+
+Remaining in this package:
+
+- Every acceptance-matrix journey still needs a production browser run,
+  including offline reconnect; none has been done.
+- A proposal is reviewable only in the session that produced it. A reload loses
+  the preview, and the review then offers a link to the plan instead of an
+  approval.
+- An offline cold start shows no coach entry until the status read answers,
+  because the entry is gated on this deployment's AI switch and that answer is
+  not in the offline snapshot.
+- Structural edits — groups, exercise order, frequency or availability through a
+  validated replacement — are still unimplemented in package 3's permission
+  layer, so the coach cannot propose them.
+- The authorized synthetic live smoke test.
 
 ## Rollout and rollback
 

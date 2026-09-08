@@ -58,6 +58,10 @@ interface AiGateway {
   ): Promise<AiResult<ExerciseMediaAnalysis>>;
   summarizeWorkout(input: SummaryInput): Promise<AiResult<WorkoutSummary>>;
   createEmbeddings(input: EmbeddingInput): Promise<AiResult<EmbeddingResult>>;
+  coachReply(
+    input: CoachReplyInput,
+    options?: { signal?: AbortSignal },
+  ): Promise<AiResult<CoachReply>>;
 }
 
 type AiResult<T> = {
@@ -89,12 +93,12 @@ a conditional scattered through call sites.
 
 Env vars name a **role**, never a provider's model string:
 
-| Env var              | Role      | Used by                                          |
-| -------------------- | --------- | ------------------------------------------------ |
-| `AI_PLANNER_MODEL`   | planner   | `generateWorkoutPlan`                            |
-| `AI_VIDEO_MODEL`     | video     | `analyzeExerciseMedia`                           |
-| `AI_FAST_MODEL`      | fast      | `summarizeWorkout`, categorization, text cleanup |
-| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings`                               |
+| Env var              | Role      | Used by                                                        |
+| -------------------- | --------- | -------------------------------------------------------------- |
+| `AI_PLANNER_MODEL`   | planner   | `generateWorkoutPlan`                                          |
+| `AI_VIDEO_MODEL`     | video     | `analyzeExerciseMedia`                                         |
+| `AI_FAST_MODEL`      | fast      | `summarizeWorkout`, `coachReply`, categorization, text cleanup |
+| `AI_EMBEDDING_MODEL` | embedding | `createEmbeddings`                                             |
 
 `OmniRouterGateway` sends the role's configured value as the `model` field of
 the OpenAI-compatible request; OmniRouter resolves it to an actual
@@ -119,7 +123,23 @@ INSPIRATION_PIPELINE.md`.
 **fast** (`AI_FAST_MODEL`) — cheap/low-latency tasks: workout summaries,
 category/tag cleanup, muscle-label normalization suggestions (still
 constrained to the controlled taxonomy per DATA_MODEL §10), rewording
-deterministic explanations for tone.
+deterministic explanations for tone, and the coach conversation.
+
+The coach turn (`coachReply`) is a `fast`-role call with a strict
+`coach_response_v1` schema: a plain-text reply plus at most one proposal drawn
+from the actions the server computed before the prompt was built. It cannot
+write a weight, a rep count or a set count as a change — a target change exists
+only as an option id the app minted. Prompt: `src/server/ai/prompts/coach-v1.ts`
+(`prompt_version` `coach-v1`); the conversation service and the safety
+properties are in `docs/AI_SAFETY.md`, "The coach".
+
+The client half is `src/lib/coach/coach-client.ts` and `src/features/coach/`.
+It parses every response rather than casting it, and it has its own fetch
+instead of `fetchJson` for one reason: the endpoints answer a failure with a
+`reason`, and "the coach is off here", "it timed out", "you cancelled it" and
+"a reply is already running" ask different things of the user. A screen built
+on the status alone would offer a retry for a turn the user deliberately
+stopped.
 
 **embedding** (`AI_EMBEDDING_MODEL`) — vectors for similarity/search/dedupe/
 matching (exercise KB semantic search, inspiration candidate matching against
@@ -238,6 +258,13 @@ later using real data, not guesses.
   non-2xx response, or endpoint-local timeout) may try the optional fallback.
   Caller cancellation is authoritative and stops fallback; a structurally
   invalid provider response fails immediately rather than trying another endpoint.
+- The coach's is a fixed 45 s (`COACH_REQUEST_DEADLINE_MS`), applied as both the
+  per-request timeout and the whole turn's deadline, and carried in the pending
+  `coach_messages` row so a second device sees the same expiry. A failed POST is
+  never replayed: the user is waiting on a chat message, and a second attempt
+  spends the rest of their deadline. One schema repair is allowed within
+  whatever time is left. The caller's `AbortSignal` reaches the fetch, so a
+  cancelled or deleted conversation stops the call rather than waiting it out.
 - Exactly one repair attempt on schema validation failure (above) — not a
   network retry.
 - Network/5xx from OmniRouter: bounded retry (two, at 500 ms then 1500 ms) for
@@ -271,6 +298,12 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   triggers-repair-then-succeeds, triggers-repair-then-fails-fallback.
 - Still writes real `ai_runs` rows (with `provider: "fake"`) so approval-rate
   and other downstream logic can be tested against real persisted state.
+- `coachReply` is computed rather than fixture-backed: the reply states the
+  planned exercise count and what the log actually holds, and a proposal is
+  produced only for a keyword that matches an available offer (rest, reset, an
+  offered option id). It says out loud that it is a placeholder and no model was
+  called. The `forged_action` fault makes it name an option nobody offered, so
+  the conversation service's check has something real to refuse.
 
 ## Test list
 
@@ -281,6 +314,10 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   per-task fallback, every path writes one `ai_runs` row with correct status.
 - FakeGateway determinism: identical input twice → identical output +
   identical `input_hash`.
+- Coach turn: the `fast` role and output cap are sent, the input hash follows
+  the message without storing its text, a failed POST is not replayed, one
+  repair is attempted, a truncated answer is refused, and the caller's signal
+  aborts the call.
 - Env: `ENABLE_AI=false` → DI resolves no gateway, no `fetch` to
   `AI_GATEWAY_BASE_URL` occurs (assert via network mock throwing on any call).
 - Embedding model-mismatch guard: query helper rejects/filters cross-model

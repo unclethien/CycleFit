@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Coach conversation and validated proposals"
-status: pending
+status: in-progress
 ---
 
 # Phase 3: Coach conversation and validated proposals
@@ -171,21 +171,82 @@ a second store or make Open WebUI availability a prerequisite.
 
 ## Steps and validation
 
-- [ ] Add gateway/schema/prompt and FakeGateway fixtures; CI makes no provider calls.
-- [ ] Implement owned threads, message persistence/deletion and bounded context assembly.
-- [ ] Build Q&A and proposal service with explicit future-edit validation.
-- [ ] Permission tests cover exact bundles, empty history, pain, units, nonuniform targets,
+- [x] Add gateway/schema/prompt and FakeGateway fixtures; CI makes no provider calls.
+- [x] Implement owned threads, message persistence/deletion and bounded context assembly.
+- [x] Build Q&A and proposal service with explicit future-edit validation.
+- [x] Permission tests cover exact bundles, empty history, pain, units, nonuniform targets,
       forged IDs/provenance, repeated application and stale evidence at approval.
-- [ ] Confirmed user values cannot be synthesized or relabelled by a model response.
-- [ ] Transport tests assert output cap, total deadline across repair/body reads,
+- [x] Confirmed user values cannot be synthesized or relabelled by a model response.
+- [x] Transport tests assert output cap, total deadline across repair/body reads,
       input accounting, no failed-POST retry, cancellation/deletion and late-result rejection.
-- [ ] Existing first-cycle gateway tests retain current timeout/retry/default behavior.
-- [ ] Test every proposal variant, invalid IDs/targets, started-day changes and stale approval.
-- [ ] Test malicious names/messages, fake approval text, cross-owner IDs and forged proposal IDs.
-- [ ] Test empty history, AI-disabled, timeout, disconnect, pending expiry and idempotent retry.
-- [ ] Test input allowlist and absence of raw private content in logs/corpus.
-- [ ] Integration: approval invokes the same control service; no AI path bypasses its locks.
+- [x] Existing first-cycle gateway tests retain current timeout/retry/default behavior.
+- [x] Test every proposal variant, invalid IDs/targets, started-day changes and stale approval.
+- [x] Test malicious names/messages, fake approval text, cross-owner IDs and forged proposal IDs.
+- [x] Test empty history, AI-disabled, timeout, disconnect, pending expiry and idempotent retry.
+- [x] Test input allowlist and absence of raw private content in logs/corpus.
+- [x] Integration: approval invokes the same control service; no AI path bypasses its locks.
 - [ ] Only after local tests, run an authorized synthetic live smoke test; no user history upload.
+
+## Checkpoint 2026-09-07
+
+Server-side implementation of this phase is in place with test evidence; the
+phase is not complete. The conversation and proposal-review interface now exists
+under package 4 and closes the interface gap this checkpoint first recorded;
+nothing has been opened in a browser or on a phone, no deployment happened, and
+the authorized live smoke test has not been run.
+
+Implementation:
+
+- Transport gained a coach policy (`TransportPolicy` in `callForJson`): output
+  cap, one request with no failed-POST replay, a total deadline that also bounds
+  the single repair, and a caller abort signal. Planner defaults are unchanged.
+- `AiGateway.coachReply` on both implementations, with a strict
+  `coach_response_v1` schema, the `coach-v1` prompt, and `ai_runs` rows under
+  task `coach_conversation` whose input hash follows the message without storing
+  its text. `FakeGateway` computes a reply from the real context and carries a
+  `forged_action` fault.
+- `assembleCoachContext` builds the allowlisted context; the conversation
+  service claims the turn, computes offers from the plan controls' own previews
+  plus deterministic edit permissions, checks the proposal against them, records
+  it as intent and completes only a turn that is still pending.
+- Routes: thread create/list/read/delete, send, cancel, and
+  `POST /api/cycles/[cycleId]/changes/edit` for a user-drafted edit.
+- `editPermissionsFor` computes whole target bundles bound by an option id that
+  hashes the policy version, owner, cycle, revision, day, exercise, unit,
+  profile and evidence. `coach-plan-proposal.ts` assembles its inputs, drafts a
+  versioned envelope with a pending request, and applies it under the cycle's
+  lock; `applyPlanChange` now dispatches the `edit` kind. Each evidence key is
+  spent once.
+
+Verification on 2026-09-07:
+
+| Gate                     | Evidence                                      |
+| ------------------------ | --------------------------------------------- |
+| Typecheck                | Clean                                         |
+| Lint                     | Clean on every touched file                   |
+| Unit                     | 83 files / 1,267 tests passed                 |
+| DOM                      | 57 files / 551 tests passed                   |
+| Integration              | 42 files / 716 tests passed                   |
+| New unit tests           | 24 (edit permissions, edit envelope)          |
+| New integration tests    | 15 (offers, drafting, apply, coach path)      |
+| Production bundle        | Not rerun; the shell hook refuses the command |
+| Live smoke test          | Not run                                       |
+| Browser/phone/deployment | Not performed                                 |
+
+Remaining in this phase:
+
+- The interface shipped in package 4 on test evidence only: the conversation
+  surface, the proposal review with its diff and warnings, the pending/cancel
+  states and the honest AI-disabled message. A proposal is reviewable only in
+  the session that produced it; a reload loses the preview and offers no
+  approval.
+- Structural edits the requirements list but the permission layer does not yet
+  cover: groups, exercise order, and frequency or availability through a
+  validated replacement.
+- A pending turn is expired by its deadline on read and by the abort timer in
+  the process that started it; a process that dies mid-turn leaves the row
+  pending until a read expires it.
+- The authorized synthetic live smoke test, after the interface exists.
 
 ## Risk and rollback
 
