@@ -77,12 +77,27 @@ provider-down run in a browser has no evidence. The
 found no critical or high issue: a model reply can only name a server-computed
 offer, apply recomputes the change under the same `training_cycles` row lock that
 session start takes, and a late offline workout is recovered through an
-HMAC-bound token that cannot deliver it twice. It filed five findings — worst is a
-one-click discard of queued logged sets with no confirmation — and none is fixed
-yet. Still unproven: the five model-dependent acceptance rows (each needs a real
-provider call), structural group/order/frequency edits, the pre-upgrade queue shape
-in a browser, and any phone, passkey, airplane-mode, deployment or live-model
-check. Knowledge review, publication and grounding remain separate open Phase 3
+HMAC-bound token that cannot deliver it twice. It filed five findings — worst was a
+one-click discard of queued logged sets with no confirmation — and all five plus
+the two defense-in-depth notes are fixed with tests in `a3d23fe`: discarding a
+queued operation now takes a confirming tap that names what is lost, deleting a
+conversation withdraws any proposal it left open, the prompt fence strips the
+variants a model still reads as a tag, the recovery route limits before it
+authenticates, a stale request retires its edit draft, and two statements now
+name the owner and the day they write. Two of the three provider-free
+acceptance items are now closed as well: a chat deadline no longer borrows the
+planner's budget (proven by running the coach's whole 45 seconds off the clock
+in `tests/unit/omnirouter-gateway.test.ts`), and an exercise the engine cannot
+raise yet now tells the coach why in the server's own words — reasons
+`computeEditOffers` had always computed and nothing had ever read. Browser
+evidence for the model-dependent rows now has a harness rather than a plan: an
+OmniRouter-compatible stub server the app reaches through
+`AI_GATEWAY_BASE_URL`, so the real gateway runs with no provider call and no
+test-only code in the shipped bundle. Five coach journeys and a pre-upgrade
+recovery journey are written against it and **not yet run** — building the
+standalone artifact they need would collide with a development server holding
+`.next`. Still unproven: those six journeys, structural group/order/frequency
+edits, and any phone, passkey, airplane-mode, deployment or live-model check. Knowledge review, publication and grounding remain separate open Phase 3
 gates that this slice does not touch.
 
 **Prior execution decision (2026-09-05):** continue Phase 3 with
