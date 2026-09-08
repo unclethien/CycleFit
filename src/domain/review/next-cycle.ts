@@ -1,0 +1,438 @@
+import { z } from "zod";
+
+import {
+  PLAN_DRAFT_SCHEMA_VERSION,
+  type PlanDraftDay,
+  type PlanDraftExercise,
+  type PlanDraftGroup,
+  type PlanDraftPayload,
+} from "@/domain/planning/contract";
+import { sameBundle, type TargetBundle } from "@/domain/planning/edit-permissions";
+import {
+  needsManualSetProgression,
+  type PlannedSets,
+} from "@/domain/workouts/planned-set-prescription";
+import type { AllowedActionKind, AllowedActionView } from "@/lib/reviews/contract";
+
+import type {
+  ReviewCycleDay,
+  ReviewCycleStructure,
+  ReviewPlannedExercise,
+} from "./inputs";
+
+/**
+ * The next cycle, with no model in the loop.
+ *
+ * The previous cycle's structure is the plan: the same days in the same order,
+ * the same rest pattern, the same exercises in the same groups with the same
+ * strategies. The only thing that moves is a target, and only where the review
+ * offers an unblocked progression action for that exercise. Everything else is
+ * held, which is what makes this a plan a person can approve without reading
+ * it twice — nothing in it is a surprise.
+ *
+ * The action's `id` travels on every row as `allowedActionId`, so what the
+ * draft did can be traced back to the decision that authorised it, and the load
+ * the engine prescribed stays where the review put it: the payload carries no
+ * load column (a draft has never carried one), so the bundle on the allowed
+ * action remains the authority for what the new working weight is.
+ *
+ * Pure, and deterministic in the strong sense: the same review produces the
+ * same payload, byte for byte.
+ */
+
+export type DeterministicDraftInput = {
+  /** The reviewed cycle, whose shape the draft repeats. */
+  previous: ReviewCycleStructure;
+  actions: readonly AllowedActionView[];
+  /** ISO local date the new cycle's day 0 falls on. */
+  startsOn: string;
+  /**
+   * The review this draft descends from. Accepted so the whole input arrives as
+   * one object; it is recorded by the caller on the draft row, not in the
+   * payload, which has no field for it.
+   */
+  reviewId?: string | null | undefined;
+};
+
+/** The actions that move a target. Exactly one may be unblocked per exercise. */
+const TARGET_MOVING: readonly AllowedActionKind[] = [
+  "increase_repetitions",
+  "increase_weight",
+  "increase_sets",
+  "decrease_weight",
+  "decrease_sets",
+];
+
+const INCREASES: readonly AllowedActionKind[] = [
+  "increase_repetitions",
+  "increase_weight",
+  "increase_sets",
+];
+
+/** Kinds a draft's `groups` may carry; an ungrouped row's `normal` is not one. */
+const DRAFT_GROUP_KINDS: readonly PlanDraftGroup["kind"][] = ["superset", "circuit"];
+
+const HELD_EXPLANATION = "Targets stay exactly as they were last cycle.";
+
+/**
+ * The draft schema's ceiling for `cycleTitle`. Repeated rather than imported
+ * because that schema lives under `src/server/` and this module is pure; the
+ * unit test holds the two against each other.
+ */
+const MAX_CYCLE_TITLE_LENGTH = 80;
+
+/** `AllowedActionView.proposed` is unknown by contract; a bundle has to prove itself. */
+const targetBundleSchema = z.strictObject({
+  sets: z.int().nullable(),
+  repMin: z.int().nullable(),
+  repMax: z.int().nullable(),
+  targetLoad: z.number().nullable(),
+  targetDurationSeconds: z.int().nullable(),
+});
+
+export function buildDeterministicDraft(
+  input: DeterministicDraftInput,
+): PlanDraftPayload {
+  const byExercise = groupActions(input.actions);
+  const warnings: string[] = [];
+  const warn = (message: string) => {
+    if (!warnings.includes(message)) warnings.push(message);
+  };
+
+  const counts = { up: 0, held: 0, deloaded: 0, pain: 0 };
+  const counted = new Set<string>();
+
+  const days = [...input.previous.days]
+    .sort((a, b) => a.dayIndex - b.dayIndex)
+    .map((day) => {
+      const planned = day.isRest ? [] : day.exercises;
+      const rows = planned.map((exercise) => {
+        const actions = byExercise.get(exercise.exerciseId) ?? [];
+        const move = unblockedMove(actions, exercise.exerciseId);
+        const bundle = move === null ? currentOf(exercise) : bundleOf(move, exercise);
+        const changed = !sameBundle(bundle, currentOf(exercise));
+
+        if (!counted.has(exercise.exerciseId)) {
+          counted.add(exercise.exerciseId);
+          tally(counts, move, actions);
+        }
+        if (
+          isProgressionOff(actions) &&
+          needsManualSetProgression(exercise.plannedSets)
+        )
+          warn(
+            `${exercise.name} has warm-up or varying set targets, so its targets stay exactly as they are.`,
+          );
+
+        return { exercise, bundle, changed, action: enacted(actions, move) };
+      });
+
+      const groups = keptGroups(day, rows, warn);
+      const groupIds = new Set(groups.map((group) => group.id));
+
+      return {
+        dayOffset: day.dayIndex,
+        name: dayName(day),
+        isRest: day.isRest,
+        groups,
+        exercises: rows.map((row) =>
+          draftExercise(
+            row,
+            groupIds,
+            explanationFor(row.exercise.exerciseId, byExercise),
+          ),
+        ),
+      } satisfies PlanDraftDay;
+    });
+
+  return {
+    schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+    cycleTitle: cycleTitle(input.previous),
+    summary: summarize(days.length, counts),
+    warnings,
+    days,
+  };
+}
+
+type DraftRow = {
+  exercise: ReviewPlannedExercise;
+  bundle: TargetBundle;
+  changed: boolean;
+  action: AllowedActionView | null;
+};
+
+function draftExercise(
+  row: DraftRow,
+  groupIds: ReadonlySet<string>,
+  explanation: string,
+): PlanDraftExercise {
+  const { exercise, bundle } = row;
+  const sets = Math.max(1, bundle.sets ?? exercise.plannedSets?.items.length ?? 1);
+
+  return {
+    groupId:
+      exercise.groupId !== null && groupIds.has(exercise.groupId)
+        ? exercise.groupId
+        : null,
+    plannedSets: nextPlannedSets(exercise, bundle, sets, row.changed),
+    exerciseId: exercise.exerciseId,
+    allowedActionId: row.action?.id ?? null,
+    sets,
+    repMin: bundle.repMin,
+    repMax: bundle.repMax,
+    targetDurationSeconds: bundle.targetDurationSeconds,
+    targetRir: exercise.targetRir,
+    targetRpe: exercise.targetRpe,
+    restSeconds: exercise.restSeconds ?? 0,
+    progressionStrategy: exercise.progressionStrategy,
+    // `progression` is the claim that the engine moved this row; a held target
+    // is the same established exercise it was last cycle.
+    sourceType: row.changed ? "progression" : "established",
+    explanation,
+  };
+}
+
+/**
+ * The individual set targets, rebuilt when a target moved.
+ *
+ * A sequence with warm-ups or varying targets is left exactly as it is: it
+ * progresses by hand (PROGRESSION_ENGINE.md), so the engine offered nothing to
+ * apply to it in the first place. A uniform sequence is the same target written
+ * out per set, and leaving it behind while the scalar target moved would make
+ * the row contradict itself — the logger reads the sequence first.
+ */
+function nextPlannedSets(
+  exercise: ReviewPlannedExercise,
+  bundle: TargetBundle,
+  sets: number,
+  changed: boolean,
+): PlannedSets | null {
+  const sequence = exercise.plannedSets;
+  if (sequence === null) return null;
+  if (!changed || needsManualSetProgression(sequence)) return sequence;
+
+  const first = sequence.items[0];
+  const usesReps = first?.reps != null;
+  const reps = bundle.repMin ?? first?.reps ?? null;
+  const seconds = bundle.targetDurationSeconds ?? first?.durationSeconds ?? null;
+
+  return {
+    version: 1,
+    items: Array.from({ length: sets }, (_unused, index) => ({
+      setNumber: index + 1,
+      role: "working" as const,
+      reps: usesReps ? reps : null,
+      durationSeconds: usesReps ? null : seconds,
+      // Tempo is only meaningful on a rep target, which is also the only shape
+      // the set schema accepts it in.
+      tempo: usesReps ? (first?.tempo ?? null) : null,
+    })),
+  };
+}
+
+/**
+ * The groups the day keeps.
+ *
+ * A superset's rounds are its members' set count, and the gates enforce that.
+ * When a progression gave one member an extra set the pairing no longer holds,
+ * so the group is dropped and the day says so — silently holding the set the
+ * engine awarded would be a worse trade than losing a pairing.
+ */
+function keptGroups(
+  day: ReviewCycleDay,
+  rows: readonly DraftRow[],
+  warn: (message: string) => void,
+): PlanDraftGroup[] {
+  const kept: PlanDraftGroup[] = [];
+
+  for (const group of day.groups) {
+    if (!isDraftGroupKind(group.kind)) continue;
+
+    const members = rows.filter((row) => row.exercise.groupId === group.id);
+    const rounds = members[0] ? setsOf(members[0]) : null;
+    const uniform =
+      members.length >= 2 && members.every((row) => setsOf(row) === rounds);
+
+    if (!uniform || rounds === null) {
+      warn(
+        `Day ${String(day.dayIndex + 1)} drops its ${group.kind} because its exercises no longer share a set count.`,
+      );
+      continue;
+    }
+
+    kept.push({
+      id: group.id,
+      kind: group.kind,
+      label: group.label,
+      rounds,
+      restSecondsAfter: group.restSecondsAfter ?? 0,
+    });
+  }
+
+  return kept;
+}
+
+function setsOf(row: DraftRow): number {
+  return Math.max(1, row.bundle.sets ?? row.exercise.plannedSets?.items.length ?? 1);
+}
+
+function isDraftGroupKind(kind: string): kind is PlanDraftGroup["kind"] {
+  return DRAFT_GROUP_KINDS.some((allowed) => allowed === kind);
+}
+
+function groupActions(
+  actions: readonly AllowedActionView[],
+): Map<string, AllowedActionView[]> {
+  const byExercise = new Map<string, AllowedActionView[]>();
+
+  for (const action of actions) {
+    if (action.scope !== "exercise" || action.exerciseId === null) continue;
+    const rows = byExercise.get(action.exerciseId) ?? [];
+    rows.push(action);
+    byExercise.set(action.exerciseId, rows);
+  }
+
+  return byExercise;
+}
+
+/**
+ * The one unblocked action that moves this exercise's targets, if there is one.
+ *
+ * Two would mean the review offered contradictory moves for one exercise, which
+ * no rule in `allowed-actions.ts` can produce. Refused loudly rather than
+ * resolved by picking one: a draft built from a review that disagrees with
+ * itself is not a plan anybody should be asked to approve.
+ */
+function unblockedMove(
+  actions: readonly AllowedActionView[],
+  exerciseId: string,
+): AllowedActionView | null {
+  const moves = actions.filter(
+    (action) => !action.blocked && TARGET_MOVING.includes(action.action),
+  );
+
+  if (moves.length > 1) {
+    throw new Error(
+      `Exercise ${exerciseId} has ${String(moves.length)} unblocked progression actions (${moves
+        .map((action) => action.action)
+        .join(", ")}); exactly one is allowed.`,
+    );
+  }
+
+  return moves[0] ?? null;
+}
+
+/** The action the draft enacts for one exercise: the move, else holding still. */
+function enacted(
+  actions: readonly AllowedActionView[],
+  move: AllowedActionView | null,
+): AllowedActionView | null {
+  if (move !== null) return move;
+  return (
+    actions.find((action) => !action.blocked && action.action === "keep") ??
+    actions.find((action) => !action.blocked && action.action === "no_change") ??
+    null
+  );
+}
+
+/**
+ * Why this row reads the way it does.
+ *
+ * The move's own sentence when something moved; otherwise the `keep` action's,
+ * blocked or not, because that is the row that names the cause — pain, manual
+ * progression, a missed target — while `no_change` only says that nothing
+ * changed.
+ */
+function explanationFor(
+  exerciseId: string,
+  byExercise: ReadonlyMap<string, AllowedActionView[]>,
+): string {
+  const actions = byExercise.get(exerciseId) ?? [];
+  const move = actions.find(
+    (action) => !action.blocked && TARGET_MOVING.includes(action.action),
+  );
+  if (move) return move.explanation;
+
+  const keep = actions.find((action) => action.action === "keep");
+  return keep?.explanation ?? HELD_EXPLANATION;
+}
+
+function isProgressionOff(actions: readonly AllowedActionView[]): boolean {
+  return actions.some(
+    (action) => action.action === "keep" && action.reasonCode === "progression_off",
+  );
+}
+
+function bundleOf(
+  action: AllowedActionView,
+  exercise: ReviewPlannedExercise,
+): TargetBundle {
+  const parsed = targetBundleSchema.safeParse(action.proposed);
+
+  if (!parsed.success) {
+    throw new Error(
+      `The ${action.action} action for ${exercise.name} proposes no target bundle, so there is nothing to apply.`,
+    );
+  }
+
+  return parsed.data;
+}
+
+function currentOf(exercise: ReviewPlannedExercise): TargetBundle {
+  return {
+    sets: exercise.sets,
+    repMin: exercise.repMin,
+    repMax: exercise.repMax,
+    targetLoad: exercise.targetLoad,
+    targetDurationSeconds: exercise.targetDurationSeconds,
+  };
+}
+
+function tally(
+  counts: { up: number; held: number; deloaded: number; pain: number },
+  move: AllowedActionView | null,
+  actions: readonly AllowedActionView[],
+): void {
+  if (move !== null) {
+    if (INCREASES.includes(move.action)) counts.up += 1;
+    else counts.deloaded += 1;
+    return;
+  }
+
+  const painHeld = actions.some(
+    (action) =>
+      action.action === "keep" &&
+      (action.reasonCode === "pain_reported" ||
+        action.blockingReasons.some((reason) => reason.reasonCode === "pain_reported")),
+  );
+
+  if (painHeld) counts.pain += 1;
+  else counts.held += 1;
+}
+
+function dayName(day: ReviewCycleDay): string {
+  const name = day.name?.trim();
+  if (name) return name;
+  return day.isRest ? "Rest" : `Day ${String(day.dayIndex + 1)}`;
+}
+
+function cycleTitle(previous: ReviewCycleStructure): string {
+  const title = previous.title?.trim();
+  return (title ? title : "Next cycle").slice(0, MAX_CYCLE_TITLE_LENGTH);
+}
+
+/**
+ * Counts rather than sentences. "2 up, 3 held" reads at a glance and cannot
+ * fall into the singular/plural traps a generated sentence would.
+ */
+function summarize(
+  dayCount: number,
+  counts: { up: number; held: number; deloaded: number; pain: number },
+): string {
+  const total = counts.up + counts.held + counts.deloaded + counts.pain;
+  const shape = `The same ${String(dayCount)} days, order and exercises as last cycle.`;
+
+  if (total === 0) return `${shape} There was nothing to progress.`;
+
+  return `${shape} Targets: ${String(counts.up)} up, ${String(counts.held)} held, ${String(counts.deloaded)} deloaded, ${String(counts.pain)} held while pain settles.`;
+}

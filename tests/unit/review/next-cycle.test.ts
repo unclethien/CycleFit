@@ -1,0 +1,521 @@
+import { describe, expect, it } from "vitest";
+
+import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
+import type { Prescription } from "@/domain/progression/next-prescription";
+import { assembleAllowedActions } from "@/domain/review/allowed-actions";
+import type {
+  ReviewCycleDay,
+  ReviewCycleStructure,
+  ReviewPlannedExercise,
+} from "@/domain/review/inputs";
+import { buildDeterministicDraft } from "@/domain/review/next-cycle";
+import { toCyclePlan } from "@/domain/planning/validate-first-cycle";
+import type { PlanDraftExercise, PlanDraftPayload } from "@/domain/planning/contract";
+import { cyclePlanSchema } from "@/lib/cycles/plan-input";
+import type {
+  AllowedActionView,
+  ReviewExerciseMetrics,
+  ReviewMetrics,
+} from "@/lib/reviews/contract";
+import {
+  MAX_CYCLE_TITLE_LENGTH,
+  planDraftSchema,
+} from "@/server/ai/schemas/plan-draft";
+
+/**
+ * The draft is checked against the two schemas a real draft has to survive:
+ * the wire shape it is stored as (`planDraftSchema`) and the plan tree the
+ * gates convert it to before anything is written (`cyclePlanSchema`, through
+ * `toCyclePlan` — gate 8 of the safety chain, which is what
+ * `first-cycle-generation` runs before `insertDraft`).
+ *
+ * A payload that reads well and fails those is not a plan; it is a draft the
+ * user waits for and then cannot approve.
+ */
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const BENCH = uuid(1);
+const PUSHUP = uuid(2);
+const CURL = uuid(3);
+const SQUAT = uuid(4);
+const PLANK = uuid(5);
+const CARRY = uuid(6);
+const ROW = uuid(7);
+const SUPERSET = uuid(50);
+const dayId = (dayIndex: number) => uuid(100 + dayIndex);
+const STARTS_ON = "2026-09-07";
+const TRAINING_DAYS = [0, 2, 4];
+
+const PRESCRIPTIONS: ReadonlyMap<string, Prescription> = new Map([
+  [BENCH, { policy: "linear", kind: "up", weight: 62.5 }],
+  [PUSHUP, { policy: "double", kind: "up", weight: 0, reps: 12, sets: 4 }],
+  [CURL, { policy: "greyskull", kind: "hold", weight: 15, why: [PAIN_HOLD_WHY] }],
+  [SQUAT, { policy: "linear", kind: "deload", weight: 90 }],
+  [PLANK, { policy: "time", kind: "up", seconds: 50 }],
+  [CARRY, { policy: "off", kind: "off" }],
+  [ROW, { policy: "linear", kind: "first" }],
+] satisfies readonly [string, Prescription][]);
+
+function planned(
+  overrides: Pick<ReviewPlannedExercise, "exerciseId" | "name"> &
+    Partial<ReviewPlannedExercise>,
+): ReviewPlannedExercise {
+  return {
+    plannedExerciseId: uuid(200 + Number(overrides.exerciseId.slice(-3))),
+    groupId: null,
+    plannedSets: null,
+    sets: 3,
+    repMin: 8,
+    repMax: 8,
+    targetLoad: null,
+    targetDurationSeconds: null,
+    targetRir: 2,
+    targetRpe: null,
+    restSeconds: 90,
+    progressionStrategy: "linear",
+    ...overrides,
+  };
+}
+
+const BY_DAY: Record<number, ReviewPlannedExercise[]> = {
+  0: [
+    planned({
+      exerciseId: BENCH,
+      name: "Barbell Bench Press",
+      repMin: 5,
+      repMax: 5,
+      targetLoad: 60,
+      restSeconds: 120,
+    }),
+    planned({
+      exerciseId: PUSHUP,
+      name: "Push-up",
+      repMin: 12,
+      repMax: 12,
+      progressionStrategy: "bodyweight_progression",
+      // A uniform sequence: the same working target written out per set.
+      plannedSets: {
+        version: 1,
+        items: [1, 2, 3].map((setNumber) => ({
+          setNumber,
+          role: "working" as const,
+          reps: 12,
+          durationSeconds: null,
+          tempo: null,
+        })),
+      },
+    }),
+    planned({
+      exerciseId: CURL,
+      name: "Biceps Curl",
+      targetLoad: 15,
+      progressionStrategy: "amrap_based",
+    }),
+  ],
+  2: [
+    planned({
+      exerciseId: SQUAT,
+      name: "Back Squat",
+      sets: 5,
+      repMin: 5,
+      repMax: 5,
+      targetLoad: 100,
+    }),
+    planned({
+      exerciseId: PLANK,
+      name: "Front Plank",
+      repMin: null,
+      repMax: null,
+      targetDurationSeconds: 45,
+      targetRir: null,
+      progressionStrategy: "time_progression",
+      groupId: SUPERSET,
+    }),
+    planned({
+      exerciseId: CARRY,
+      name: "Farmer Carry",
+      repMin: 10,
+      repMax: 10,
+      targetLoad: 20,
+      progressionStrategy: "manual",
+      groupId: SUPERSET,
+      // Warm-up plus working sets: a sequence the engine cannot progress.
+      plannedSets: {
+        version: 1,
+        items: [
+          {
+            setNumber: 1,
+            role: "warmup" as const,
+            reps: 5,
+            durationSeconds: null,
+            tempo: null,
+          },
+          {
+            setNumber: 2,
+            role: "working" as const,
+            reps: 10,
+            durationSeconds: null,
+            tempo: null,
+          },
+          {
+            setNumber: 3,
+            role: "working" as const,
+            reps: 10,
+            durationSeconds: null,
+            tempo: null,
+          },
+        ],
+      },
+    }),
+  ],
+  4: [planned({ exerciseId: ROW, name: "Seated Row", repMax: 12, targetLoad: 40 })],
+};
+
+function days(): ReviewCycleDay[] {
+  return Array.from({ length: 14 }, (_unused, dayIndex) => {
+    const training = TRAINING_DAYS.includes(dayIndex);
+    return {
+      workoutDayId: dayId(dayIndex),
+      dayIndex,
+      name: training ? `Workout ${String(dayIndex)}` : "Rest",
+      isRest: !training,
+      estimatedMinutes: training ? 45 : null,
+      groups:
+        dayIndex === 2
+          ? [
+              {
+                id: SUPERSET,
+                kind: "superset",
+                label: "A",
+                rounds: 3,
+                restSecondsAfter: 120,
+              },
+            ]
+          : [],
+      exercises: training ? (BY_DAY[dayIndex] ?? []) : [],
+    };
+  });
+}
+
+function exerciseMetrics(
+  overrides: Pick<ReviewExerciseMetrics, "exerciseId" | "name"> &
+    Partial<ReviewExerciseMetrics>,
+): ReviewExerciseMetrics {
+  return {
+    modality: "strength",
+    sessions: 4,
+    plannedSets: 12,
+    completedSets: 12,
+    status: "up",
+    stallCount: 0,
+    trend: { metric: null, first: null, last: null, unit: null },
+    avgRir: 2,
+    painSessions: 0,
+    why: null,
+    ...overrides,
+  };
+}
+
+function metrics(): ReviewMetrics {
+  return {
+    schemaVersion: 1,
+    window: {
+      startsOn: "2026-08-24",
+      endsOn: "2026-09-06",
+      timeZone: "America/Chicago",
+    },
+    scheduledWorkouts: 3,
+    completedWorkouts: 3,
+    abandonedWorkouts: 0,
+    plannedSets: 48,
+    completedSets: 44,
+    exercises: [
+      exerciseMetrics({ exerciseId: BENCH, name: "Barbell Bench Press" }),
+      exerciseMetrics({ exerciseId: PUSHUP, name: "Push-up" }),
+      exerciseMetrics({
+        exerciseId: CURL,
+        name: "Biceps Curl",
+        status: "pain",
+        painSessions: 2,
+      }),
+      exerciseMetrics({
+        exerciseId: SQUAT,
+        name: "Back Squat",
+        status: "deload",
+        stallCount: 3,
+      }),
+      exerciseMetrics({
+        exerciseId: PLANK,
+        name: "Front Plank",
+        modality: "isometric",
+      }),
+      exerciseMetrics({ exerciseId: CARRY, name: "Farmer Carry", status: "off" }),
+      exerciseMetrics({
+        exerciseId: ROW,
+        name: "Seated Row",
+        sessions: 1,
+        status: "first",
+      }),
+    ],
+    stalls: [SQUAT],
+    painExercises: [CURL],
+    records: 0,
+    missingData: [],
+  };
+}
+
+function minter(start: number): () => string {
+  let next = start;
+  return () => {
+    next += 1;
+    return uuid(next);
+  };
+}
+
+function previousCycle(
+  overrides: Partial<ReviewCycleStructure> = {},
+): ReviewCycleStructure {
+  return {
+    cycleId: uuid(99),
+    title: "Strength block",
+    unit: "kg",
+    days: days(),
+    ...overrides,
+  };
+}
+
+function review(previous: ReviewCycleStructure): AllowedActionView[] {
+  return assembleAllowedActions({
+    metrics: metrics(),
+    cycle: previous,
+    prescriptions: PRESCRIPTIONS,
+    dayCompletions: previous.days
+      .filter((day) => !day.isRest)
+      .map((day) => ({
+        workoutDayId: day.workoutDayId,
+        completedSessions: 2,
+        averageActualMinutes: 40,
+      })),
+    sorenessAverage: 2,
+    newId: minter(1000),
+  });
+}
+
+function draft(previous = previousCycle()): {
+  payload: PlanDraftPayload;
+  actions: AllowedActionView[];
+} {
+  const actions = review(previous);
+  return {
+    payload: buildDeterministicDraft({ previous, actions, startsOn: STARTS_ON }),
+    actions,
+  };
+}
+
+function rowFor(payload: PlanDraftPayload, exerciseId: string): PlanDraftExercise {
+  const found = payload.days
+    .flatMap((day) => day.exercises)
+    .find((exercise) => exercise.exerciseId === exerciseId);
+  if (!found) throw new Error(`No draft row for ${exerciseId}`);
+  return found;
+}
+
+function actionId(
+  actions: readonly AllowedActionView[],
+  exerciseId: string,
+  kind: AllowedActionView["action"],
+): string {
+  const found = actions.find(
+    (action) => action.exerciseId === exerciseId && action.action === kind,
+  );
+  if (!found) throw new Error(`No ${kind} for ${exerciseId}`);
+  return found.id;
+}
+
+describe("buildDeterministicDraft", () => {
+  it("repeats the previous cycle day for day", () => {
+    const { payload } = draft();
+
+    expect(payload.days.map((day) => day.dayOffset)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+    ]);
+    expect(
+      payload.days.filter((day) => !day.isRest).map((day) => day.dayOffset),
+    ).toEqual(TRAINING_DAYS);
+    expect(payload.days.map((day) => day.name)).toEqual(days().map((day) => day.name));
+    expect(
+      payload.days.flatMap((day) => day.exercises.map((row) => row.exerciseId)),
+    ).toEqual([BENCH, PUSHUP, CURL, SQUAT, PLANK, CARRY, ROW]);
+    expect(
+      payload.days.flatMap((day) =>
+        day.exercises.map((row) => row.progressionStrategy),
+      ),
+    ).toEqual([
+      "linear",
+      "bodyweight_progression",
+      "amrap_based",
+      "linear",
+      "time_progression",
+      "manual",
+      "linear",
+    ]);
+  });
+
+  it("passes the schemas a stored draft has to survive", () => {
+    const { payload } = draft();
+
+    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+
+    const plan = cyclePlanSchema.safeParse(
+      toCyclePlan(payload, { startsOn: STARTS_ON, newId: minter(5000) }),
+    );
+    expect(plan.error?.message ?? "ok").toBe("ok");
+    expect(plan.success).toBe(true);
+  });
+
+  it("keeps its own title cap in step with the draft schema", () => {
+    const longTitle = "x".repeat(MAX_CYCLE_TITLE_LENGTH + 20);
+    const { payload } = draft(previousCycle({ title: longTitle }));
+
+    expect(payload.cycleTitle).toHaveLength(MAX_CYCLE_TITLE_LENGTH);
+    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("carries a weight increase as the action that authorised it", () => {
+    const { payload, actions } = draft();
+    const bench = rowFor(payload, BENCH);
+
+    // The payload has no load column, and never has: the prescribed weight
+    // lives on the allowed action this row points at.
+    expect(bench.allowedActionId).toBe(actionId(actions, BENCH, "increase_weight"));
+    expect(bench.sourceType).toBe("progression");
+    expect(bench.explanation).toContain("62.5 kg");
+    expect(bench).toMatchObject({ sets: 3, repMin: 5, repMax: 5, restSeconds: 120 });
+  });
+
+  it("applies an added set to the row and to its individual set targets", () => {
+    const { payload, actions } = draft();
+    const pushup = rowFor(payload, PUSHUP);
+
+    expect(pushup.sets).toBe(4);
+    expect(pushup.allowedActionId).toBe(actionId(actions, PUSHUP, "increase_sets"));
+    expect(pushup.plannedSets?.items).toHaveLength(4);
+    expect(pushup.plannedSets?.items.map((item) => item.reps)).toEqual([
+      12, 12, 12, 12,
+    ]);
+    expect(pushup.plannedSets?.items.map((item) => item.role)).toEqual([
+      "working",
+      "working",
+      "working",
+      "working",
+    ]);
+  });
+
+  it("moves a hold and a deload exactly as prescribed", () => {
+    const { payload } = draft();
+
+    expect(rowFor(payload, PLANK).targetDurationSeconds).toBe(50);
+    // The deload is a load change, so the row's own targets are untouched and
+    // the new weight rides on the action.
+    expect(rowFor(payload, SQUAT)).toMatchObject({
+      sets: 5,
+      repMin: 5,
+      repMax: 5,
+      sourceType: "progression",
+    });
+  });
+
+  it("holds a painful exercise and says why", () => {
+    const { payload, actions } = draft();
+    const curl = rowFor(payload, CURL);
+
+    expect(curl).toMatchObject({
+      sets: 3,
+      repMin: 8,
+      repMax: 8,
+      sourceType: "established",
+    });
+    expect(curl.allowedActionId).toBe(actionId(actions, CURL, "no_change"));
+    expect(curl.explanation).toContain("Pain was flagged on Biceps Curl");
+  });
+
+  it("warns about a sequence that only a person can progress", () => {
+    const { payload } = draft();
+
+    expect(payload.warnings).toEqual([
+      "Farmer Carry has warm-up or varying set targets, so its targets stay exactly as they are.",
+    ]);
+    expect(rowFor(payload, CARRY).plannedSets?.items).toHaveLength(3);
+    expect(rowFor(payload, CARRY).sourceType).toBe("established");
+  });
+
+  it("keeps a superset whose members still share a set count", () => {
+    const { payload } = draft();
+    const day = payload.days.find((row) => row.dayOffset === 2);
+
+    expect(day?.groups).toEqual([
+      { id: SUPERSET, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 120 },
+    ]);
+    expect(rowFor(payload, PLANK).groupId).toBe(SUPERSET);
+    expect(rowFor(payload, CARRY).groupId).toBe(SUPERSET);
+  });
+
+  it("counts what moved in the summary", () => {
+    const { payload } = draft();
+
+    expect(payload.summary).toBe(
+      "The same 14 days, order and exercises as last cycle. Targets: 3 up, 2 held, 1 deloaded, 1 held while pain settles.",
+    );
+  });
+
+  it("drops a pairing a progression broke, rather than the progression", () => {
+    const paired = previousCycle({
+      days: days().map((day) =>
+        day.dayIndex === 0
+          ? {
+              ...day,
+              groups: [
+                {
+                  id: SUPERSET,
+                  kind: "superset",
+                  label: "B",
+                  rounds: 3,
+                  restSecondsAfter: 90,
+                },
+              ],
+              exercises: day.exercises.map((exercise) =>
+                exercise.exerciseId === BENCH || exercise.exerciseId === PUSHUP
+                  ? { ...exercise, groupId: SUPERSET }
+                  : exercise,
+              ),
+            }
+          : day,
+      ),
+    });
+    const { payload } = draft(paired);
+    const day = payload.days.find((row) => row.dayOffset === 0);
+
+    expect(rowFor(payload, PUSHUP).sets).toBe(4);
+    expect(day?.groups).toEqual([]);
+    expect(rowFor(payload, BENCH).groupId).toBeNull();
+    expect(rowFor(payload, PUSHUP).groupId).toBeNull();
+    expect(payload.warnings).toContain(
+      "Day 1 drops its superset because its exercises no longer share a set count.",
+    );
+    expect(planDraftSchema.safeParse(payload).success).toBe(true);
+  });
+
+  it("refuses a review that offers one exercise two contradictory moves", () => {
+    const previous = previousCycle();
+    const actions = review(previous).map((action) =>
+      action.exerciseId === BENCH && action.action === "increase_repetitions"
+        ? { ...action, blocked: false, blockingReasons: [] }
+        : action,
+    );
+
+    expect(() =>
+      buildDeterministicDraft({ previous, actions, startsOn: STARTS_ON }),
+    ).toThrow(/two|2 unblocked progression actions/i);
+  });
+});

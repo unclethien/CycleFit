@@ -69,7 +69,7 @@ activates the new one in one transaction. No model is involved anywhere.
 | #   | Phase                                                                                         | Status   |
 | --- | --------------------------------------------------------------------------------------------- | -------- |
 | 1   | [Schema and contracts](./phase-01-schema-and-contracts.md)                                    | Complete |
-| 2   | [Metrics, actions and records domain](./phase-02-metrics-actions-and-records-domain.md)       | Pending  |
+| 2   | [Metrics, actions and records domain](./phase-02-metrics-actions-and-records-domain.md)       | Complete |
 | 3   | [Review services, routes and next cycle](./phase-03-review-services-routes-and-next-cycle.md) | Pending  |
 | 4   | [Review interface, journeys and docs](./phase-04-review-interface-journeys-and-docs.md)       | Pending  |
 
