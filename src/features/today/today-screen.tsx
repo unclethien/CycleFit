@@ -26,6 +26,7 @@ import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { SyncEngineProvider } from "@/features/offline/sync-engine-provider";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
+import { greetingFor, greetingLine } from "@/lib/today/greeting";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -131,8 +132,16 @@ export function TodayScreen() {
     <main className="page">
       <div className="hdr">
         <div>
+          {/*
+            The hour is read at render, like the date line below: the device's
+            clock is the only one available offline. A screen left open across
+            noon keeps the greeting it was rendered with.
+          */}
           <h1 data-testid="today-greeting">
-            {user ? `Hi ${user.displayName}` : "Today"}
+            {greetingLine(
+              greetingFor(new Date().getHours()),
+              user?.displayName ?? null,
+            )}
           </h1>
           {/*
             The date waits for the session query to settle. Rendering it on the
