@@ -17,8 +17,12 @@ import {
   workoutDays,
   workoutSessions,
 } from "@/server/db/schema";
-import type { SeededCatalog } from "./exercise-catalog";
 import { sidesFor } from "@/lib/workouts/modality";
+import type { SeededCatalog } from "./exercise-catalog";
+import { addDays } from "./local-dates";
+
+/** `YYYY-MM-DD` plus a whole number of days, in UTC so no zone can shift it. */
+export { addDays };
 
 /**
  * A deterministic fourteen-day cycle for the workout suites.
@@ -187,13 +191,6 @@ export function plannedForDay(
   return plan.planned
     .filter((row) => row.dayOffset === dayOffset)
     .sort((a, b) => a.position - b.position);
-}
-
-/** `YYYY-MM-DD` plus a whole number of days, in UTC so no zone can shift it. */
-export function addDays(date: string, days: number): string {
-  const parsed = new Date(`${date}T00:00:00Z`);
-  parsed.setUTCDate(parsed.getUTCDate() + days);
-  return parsed.toISOString().slice(0, 10);
 }
 
 /**
