@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -188,6 +189,27 @@ describe("today screen", () => {
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
       ),
     );
+  });
+
+  it("renders no clock into the static shell, so any device can hydrate it", () => {
+    // The shell is built once and precached (PWA.md §2); a greeting decided by
+    // the build machine's hour would mismatch every device that opens it at
+    // another hour, and React would throw the tree away. The server render
+    // therefore says only "Today", and the greeting is the client's business.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    const queryClient = new QueryClient();
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <TodayScreen />
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('data-testid="today-greeting">Today</h1>');
+    expect(html).not.toContain("Good ");
   });
 
   it("greets with the bare phrase when there is no name to use", async () => {

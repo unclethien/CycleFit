@@ -87,8 +87,12 @@ export function greetingLine(greeting: Greeting, name: string | null): string; /
 `TodayScreen` (`src/features/today/today-screen.tsx:134`) replaces
 ``user ? `Hi ${user.displayName}` : "Today"`` with
 `greetingLine(greetingFor(new Date().getHours()), user?.displayName ?? null)`.
-The hour is read at render like `formatToday()`; the `today-greeting` test id
-stays. The onboarding-redirect branch (`<h1>Today</h1>` at line 120) is a
+The hour comes from `useSyncExternalStore` with a `null` server snapshot, so
+the `force-static` shell — rendered once at build time and precached — says
+"Today" and the greeting appears on the client's first render (the same reason
+the date line waits for the session query; a clock read during the static
+render produced a hydration mismatch on 2026-09-08). The `today-greeting` test
+id stays. The onboarding-redirect branch (`<h1>Today</h1>` at line 120) is a
 screen with nothing to click and keeps its heading.
 
 ### Display name
@@ -218,9 +222,9 @@ true under the new copy), the three docs above.
 
 ## Risks
 
-- **Greeting bucket flips during a long session.** The hour is read at render,
-  like the date line; a screen left open across noon says "morning" until it
-  re-renders. Accepted — same as the date line today.
+- **Greeting bucket flips during a long session.** The hour is read on the
+  client's render, like the date line; a screen left open across noon says
+  "morning" until it re-renders. Accepted — same as the date line today.
 - **A device zone the validator refuses.** Signal: onboarding returns 400 on
   `timezone` for a real device. Response: the validator is construction-based
   precisely to avoid this; if it still happens, drop the zone client-side and
