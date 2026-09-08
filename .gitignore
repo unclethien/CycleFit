@@ -32,7 +32,11 @@ blob-report/
 *.xlsx
 
 # service worker build output (generated from src/app/sw.ts)
-public/sw.js
+# `public/sw.js` is deliberately NOT ignored. `next dev` serves whatever sits in
+# public/ on the same origin as the app, so a worker left behind by an earlier
+# production build keeps controlling the browser and answering from a precache
+# manifest of chunk names dev has never heard of. That failure is invisible when
+# the file is ignored. Never commit it — just notice it and delete it.
 public/sw.js.map
 public/swe-worker-*.js
 
