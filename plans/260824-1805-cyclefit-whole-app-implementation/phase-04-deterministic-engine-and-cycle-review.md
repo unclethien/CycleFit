@@ -127,14 +127,14 @@ evaluation → allowed-actions assembly → persistence → UI.
 
 ## Success Criteria
 
-- [ ] The ported progression module's translated openGym tests stay green and PROGRESSION_ENGINE.md describes the ported policies (the strategy test matrix is owned by the openGym look plan's Phase 4)
-- [ ] Pain flag on an exercise blocks all progression options except substitute/recovery/no_change
-- [ ] PR + e1RM rows appear from real logged sets via the ported `onerm` functions; categories correct per modality
+- [x] The ported progression module's translated openGym tests stay green and PROGRESSION_ENGINE.md describes the ported policies (the strategy test matrix is owned by the openGym look plan's Phase 4)
+- [x] Pain flag on an exercise blocks all progression options except substitute/recovery/no_change
+- [x] PR + e1RM rows appear from real logged sets via the ported `onerm` functions; categories correct per modality
 - [ ] Cycle review on real 14-day data: adherence/set-completion match hand-computed values exactly
-- [ ] Every allowed action carries reasonCode + explanation; blocked actions carry reasons
-- [ ] Deterministic draft produced AND transactionally approved with ENABLE_AI=false — cycle 2 activates without AI (goal 3)
-- [ ] Zero breaking migrations to Phase 2-3 tables (plan-level criterion)
-- [ ] `pnpm verify` green
+- [x] Every allowed action carries reasonCode + explanation; blocked actions carry reasons
+- [x] Deterministic draft produced AND transactionally approved with ENABLE_AI=false — cycle 2 activates without AI (goal 3)
+- [x] Zero breaking migrations to Phase 2-3 tables (plan-level criterion)
+- [x] `pnpm verify` green
 
 ## Risk Assessment
 
@@ -148,6 +148,20 @@ evaluation → allowed-actions assembly → persistence → UI.
   additive later.
 
 ## Revision Log
+
+### 2026-09-08 — cycle review and deterministic next cycle shipped
+
+The child plan
+[Cycle review and deterministic next cycle](../260908-1639-cycle-review-and-deterministic-next-cycle/plan.md)
+completed the same day (`4d2acd4` … `db3c74c`): records and e1RM rows at
+finish with a backfill, the six metrics, all thirteen actions with reasons,
+the review screen with Today and plan-list entry points, and a next cycle
+drafted from the review and approved on the plan screen with no model — the
+old cycle completes and the new one activates in one transaction, proven in a
+browser journey. Every criterion above is checked except the real-data one,
+which waits for fourteen days of the user's logs. The `pnpm verify` line is
+evidenced by its parts: format, lint, typecheck and tests in the repo and the
+production build from a worktree, since the user's dev server holds `.next`.
 
 ### 2026-09-08 — child plan for the remaining scope
 

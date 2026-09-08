@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Review services, routes and next cycle"
-status: complete
+status: completed
 ---
 
 # Phase 3: Review services, routes and next cycle
@@ -93,11 +93,12 @@ null`, `cycleReviewId`, then `createCycle` with `source: "deterministic"`,
 
 Three decisions the requirements above did not settle:
 
-- The next cycle starts on the later of the day after `endsOn` and today, moved
-  forward to the next matching weekday. The draft repeats the previous cycle's
-  day offsets, so any other phase lands its workouts on weekdays the user never
-  offered and gate 2 refuses the whole plan — a review read two days late would
-  otherwise be unbuildable.
+- The next cycle starts on the later of the day after `endsOn` and today. The
+  first cut instead advanced the start to the next matching weekday, which left
+  Today empty for up to six days after a late review; the builder now rotates
+  the fortnight by the phase difference so every day keeps its weekday and
+  training resumes at once (`db3c74c`). Gate 2's offered-weekday check is
+  therefore never tripped by a late start.
 - A draft the app writes itself is validated by `storedPlanDraftSchema`, a
   second schema that accepts `targetLoadKg`. The schema that reads model output
   still refuses it, which is what keeps a generated plan from naming a weight it
@@ -117,3 +118,9 @@ agreement through the offered action and the reported status.
 - The full loop runs in integration with `ENABLE_AI=false`: ended cycle →
   review → draft → activate → old completed, new active, one transaction.
 - Recompute is idempotent; stale detection works; archived cycles refused.
+
+Controller revisions after the browser suite: the deterministic draft was gated
+with a derived weekly frequency (`requestedWorkouts`) that approval never asks
+of a draft, so a copy of a one-day manual plan was refused as "no longer fits
+your profile"; the service now hands the gates the profile exactly as
+activation does (`8aaf0f0`). Integration once: 46 files / 763 tests.

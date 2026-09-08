@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Review interface, journeys and docs"
-status: in-progress
+status: completed
 ---
 
 # Phase 4: Review interface, journeys and docs
@@ -93,3 +93,18 @@ route shapes, in parallel with phase 3.
   controller's worktree run after phase 3 lands.
 - Every number on the screen traces to a field in the contract; nothing is
   computed in the component beyond unit formatting.
+
+## Checkpoint 2026-09-08
+
+Shipped in `c69bcf2` (screen, entry points, journeys, docs), with the two fixes
+above. The Today snapshot was not extended: `buildTodayPlan` returns nothing the
+day after a cycle ends, so the ended-cycle card reads the cycle list instead
+and clears itself once the next cycle is live. Action test ids carry their
+target (`review-action-<kind>-<exerciseId>` for exercise and day scope; the
+bare kind at cycle scope). Blocking reasons that repeat the main line are not
+rendered twice. Evidence: Playwright from a worktree build of `db3c74c`, 55
+journeys passed (53 existing plus the two new ones: a finished cycle reviewed,
+its deterministic next cycle approved with AI off, old cycle Completed and new
+one Active on the plan list and on Today; an open cycle shows when its review
+opens and nothing to compute). DOM suite green; no phone check yet. Report:
+`plans/reports/fullstack-260908-phase-4-review-interface.md`.
