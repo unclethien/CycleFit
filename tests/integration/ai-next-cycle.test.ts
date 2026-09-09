@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 
 import { planDiffSchema } from "@/lib/cycles/plan-diff";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
+import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import {
   resetAiGateway,
   setAiGatewayForTests,
@@ -419,6 +420,32 @@ describe("the model-written next cycle", () => {
     expect(next.previousCycleId).toBe(previousCycleId);
     expect(next.planDraftId).toBe(drafts[0]?.id);
     expect(next.startsOn).toBe(addDays(previousEndsOn, 1));
+
+    // The model enacts the engine's decision, not the "no change" it is also
+    // offered: the prompt lists the decision first and the fake takes the first.
+    const kindsById = new Map(
+      (
+        await db
+          .select({ id: allowedActions.id, action: allowedActions.action })
+          .from(allowedActions)
+          .where(eq(allowedActions.cycleReviewId, reviewId))
+      ).map((action) => [action.id, action.action]),
+    );
+    const enacted = storedPlanDraftSchema
+      .parse(drafts[0]?.payload)
+      .days.flatMap((day) => day.exercises)
+      .map((exercise) => kindsById.get(exercise.allowedActionId ?? ""));
+    expect(enacted.length).toBeGreaterThan(0);
+    for (const kind of enacted) {
+      expect([
+        "keep",
+        "increase_repetitions",
+        "increase_weight",
+        "decrease_weight",
+        "increase_sets",
+        "decrease_sets",
+      ]).toContain(kind);
+    }
 
     // The fortnight is reproduced, not reinvented: the model was shown the old
     // cycle and told to keep it.

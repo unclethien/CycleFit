@@ -411,12 +411,13 @@ function promptGroups(day: RotatedPreviousDay): PlanDraftGroup[] {
 }
 
 /**
- * The offers per exercise, the one that moves a target first.
+ * The offers per exercise, the engine's decision first.
  *
  * Order is instruction here: the model is told to take one of an exercise's
- * offered actions, and the engine's progression decision — the only offer that
- * carries a target bundle — is the one it should weigh first. A `keep` follows
- * so holding still stays available as a named decision rather than as silence.
+ * offered actions, and the engine's progression decision is the one it should
+ * weigh first. It cannot be told apart by carrying a bundle — `no_change`
+ * carries the current targets too — so the six kinds the engine decides among
+ * lead, and the rest follow in the order the review emitted them.
  */
 function offersByExercise(
   actions: readonly AllowedActionView[],
@@ -435,16 +436,30 @@ function offersByExercise(
             repMax: action.proposed.repMax,
             targetDurationSeconds: action.proposed.targetDurationSeconds,
           };
-    const offer = { id: action.id, kind: action.action, proposed };
     const listed = offers.get(action.exerciseId) ?? [];
-
-    // A proposal-carrying offer goes to the front; everything else keeps the
-    // order the engine put it in.
-    if (proposed === null) listed.push(offer);
-    else listed.unshift(offer);
-
+    listed.push({ id: action.id, kind: action.action, proposed });
     offers.set(action.exerciseId, listed);
   }
 
+  for (const listed of offers.values()) {
+    listed.sort(
+      (a, b) => Number(!isEngineDecision(a.kind)) - Number(!isEngineDecision(b.kind)),
+    );
+  }
+
   return offers;
+}
+
+/** The kinds the progression engine decides among; one per exercise is unblocked. */
+const ENGINE_DECISIONS: readonly string[] = [
+  "keep",
+  "increase_repetitions",
+  "increase_weight",
+  "decrease_weight",
+  "increase_sets",
+  "decrease_sets",
+];
+
+function isEngineDecision(kind: string): boolean {
+  return ENGINE_DECISIONS.includes(kind);
 }
