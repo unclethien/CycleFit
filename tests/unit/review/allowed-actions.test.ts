@@ -11,10 +11,15 @@ import type {
   ReviewDayCompletion,
   ReviewPlannedExercise,
 } from "@/domain/review/inputs";
+import { TENURE_THRESHOLDS } from "@/domain/review/refresh-eligibility";
+import type { RankedRefreshCandidate } from "@/domain/review/refresh-ranking";
 import {
   ALLOWED_ACTION_KINDS,
   allowedActionViewSchema,
   inspirationProposalSchema,
+  refreshProposalSchema,
+  REVIEW_METRICS_SCHEMA_VERSION,
+  UNREAD_REFRESH_SIGNALS,
   type AllowedActionKind,
   type AllowedActionView,
   type ReviewExerciseMetrics,
@@ -207,6 +212,7 @@ function exerciseMetrics(
     Partial<ReviewExerciseMetrics>,
 ): ReviewExerciseMetrics {
   return {
+    ...UNREAD_REFRESH_SIGNALS,
     modality: "strength",
     sessions: 4,
     plannedSets: 12,
@@ -223,7 +229,7 @@ function exerciseMetrics(
 
 function metrics(): ReviewMetrics {
   return {
-    schemaVersion: 1,
+    schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
     window: {
       startsOn: "2026-08-24",
       endsOn: "2026-09-06",
@@ -236,10 +242,13 @@ function metrics(): ReviewMetrics {
     completedSets: 45,
     exercises: [
       exerciseMetrics({ exerciseId: BENCH, name: "Barbell Bench Press" }),
-      exerciseMetrics({ exerciseId: PUSHUP, name: "Push-up" }),
+      // Bodyweight, so the role classifier calls a push-up accessory work
+      // however much of a push it is.
+      exerciseMetrics({ exerciseId: PUSHUP, name: "Push-up", role: "accessory" }),
       exerciseMetrics({
         exerciseId: CURL,
         name: "Biceps Curl",
+        role: "accessory",
         sessions: 3,
         status: "pain",
         painSessions: 2,
@@ -253,11 +262,13 @@ function metrics(): ReviewMetrics {
       exerciseMetrics({
         exerciseId: PLANK,
         name: "Front Plank",
+        role: "accessory",
         modality: "isometric",
       }),
       exerciseMetrics({
         exerciseId: CARRY,
         name: "Farmer Carry",
+        role: "accessory",
         sessions: 2,
         status: "off",
       }),
@@ -356,17 +367,14 @@ function cycleAction(
 }
 
 /**
- * `refresh_exercise` is the one kind this function does not decide.
+ * Every kind, including `refresh_exercise`.
  *
- * It needs the candidate pool — the user's approved inspirations and the
- * planning catalog — which this pure assembler is never given, so it is
- * produced alongside these rows rather than among them. Named here rather than
- * dropped from the comparison, so a kind added and then never emitted anywhere
- * still fails.
+ * The refresh action is emitted for each accessory whatever the verdict — a
+ * blocked one is the review saying "not yet, and here is why" — so the whole
+ * vocabulary is decided here, and a kind added and never emitted anywhere
+ * fails this comparison.
  */
-const ASSEMBLED_KINDS = ALLOWED_ACTION_KINDS.filter(
-  (kind) => kind !== "refresh_exercise",
-);
+const ASSEMBLED_KINDS = ALLOWED_ACTION_KINDS;
 
 describe("assembleAllowedActions", () => {
   it("emits every action kind it decides, and every row parses as the contract", () => {
@@ -672,5 +680,256 @@ describe("assembleAllowedActions", () => {
     expect(keep.blocked).toBe(false);
     expect(keep.reasonCode).toBe("keep_structure");
     expect(keep.current).toEqual({ days: 14, workouts: 3, restDays: 11 });
+  });
+
+  it("offers a refresh for every accessory and for no compound", () => {
+    const refreshed = assemble()
+      .filter((action) => action.action === "refresh_exercise")
+      .map((action) => action.exerciseId);
+
+    expect(refreshed).toEqual([PUSHUP, CURL, PLANK, CARRY]);
+  });
+
+  it("blocks every refresh for a user who asked for the same lifts", () => {
+    // No novelty preference on the input reads as `consistent`: a review
+    // assembled without the profile must not rotate anything by default.
+    for (const action of assemble()) {
+      if (action.action !== "refresh_exercise") continue;
+
+      expect(action.blocked).toBe(true);
+      expect(action.proposed).toBeNull();
+      expect(action.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
+        action.exerciseId === CURL ? "pain_reported" : "novelty_consistent",
+      ]);
+    }
+  });
+
+  it("offers the ranked candidates for a disliked accessory, best first", () => {
+    const actions = assemble({
+      noveltyPreference: "fresh",
+      metrics: dislikedCarry(),
+      refreshCandidates: new Map([[CARRY, CARRY_CANDIDATES]]),
+    });
+    const refresh = forExercise(actions, CARRY).get("refresh_exercise");
+
+    expect(refresh?.blocked).toBe(false);
+    expect(refresh?.blockingReasons).toEqual([]);
+    expect(refresh?.reasonCode).toBe("refresh_due_disliked");
+    expect(refreshProposalSchema.parse(refresh?.proposed)).toEqual({
+      candidates: [
+        { ...CARRY_CANDIDATES[0], why: "refresh_due_disliked" },
+        { ...CARRY_CANDIDATES[1], why: "refresh_due_disliked" },
+      ],
+    });
+    // The sentence names the exercise going out and the one coming in, because
+    // that is the whole decision the reader is being asked to accept.
+    expect(refresh?.explanation).toContain("Farmer Carry");
+    expect(refresh?.explanation).toContain("Suitcase Carry");
+  });
+
+  it("blocks a due refresh that has nothing to offer in its place", () => {
+    const actions = assemble({ noveltyPreference: "fresh", metrics: dislikedCarry() });
+    const refresh = forExercise(actions, CARRY).get("refresh_exercise");
+
+    expect(refresh?.blocked).toBe(true);
+    expect(refresh?.proposed).toBeNull();
+    expect(refresh?.reasonCode).toBe("no_refresh_candidates");
+    expect(refresh?.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
+      "no_refresh_candidates",
+    ]);
+  });
+
+  it("blocks a refresh on a painful exercise however fresh the user asked to be", () => {
+    const actions = assemble({
+      noveltyPreference: "experimental",
+      refreshCandidates: new Map([[CURL, CARRY_CANDIDATES]]),
+    });
+    const refresh = forExercise(actions, CURL).get("refresh_exercise");
+
+    expect(refresh?.blocked).toBe(true);
+    expect(refresh?.proposed).toBeNull();
+    expect(refresh?.reasonCode).toBe("pain_reported");
+  });
+
+  it("offers a refresh on tenure alone once the level's threshold is reached", () => {
+    const actions = assemble({
+      noveltyPreference: "balanced",
+      metrics: withCarrySignals({ tenureCycles: TENURE_THRESHOLDS.balanced }),
+      refreshCandidates: new Map([[CARRY, CARRY_CANDIDATES]]),
+    });
+    const refresh = forExercise(actions, CARRY).get("refresh_exercise");
+
+    expect(refresh?.blocked).toBe(false);
+    expect(refresh?.reasonCode).toBe("refresh_due_tenure");
+    expect(refresh?.explanation).toContain("3 cycles");
+  });
+
+  it("counts the sessions a skip was measured against, skips included", () => {
+    // Two skips out of the two sessions that planned it: the metrics envelope
+    // reports the sessions that WORKED it, so the classifier has to add the
+    // skips back or a skipped exercise could never pass its own test.
+    const actions = assemble({
+      noveltyPreference: "balanced",
+      metrics: withCarrySignals({ skippedSessions: 2 }),
+      refreshCandidates: new Map([[CARRY, CARRY_CANDIDATES]]),
+    });
+    const refresh = forExercise(actions, CARRY).get("refresh_exercise");
+
+    expect(refresh?.blocked).toBe(false);
+    expect(refresh?.reasonCode).toBe("refresh_due_skipped");
+  });
+});
+
+/** Two ranked replacements for the carry, as the service would hand them over. */
+const CARRY_CANDIDATES = [
+  {
+    exerciseId: SLED,
+    name: "Suitcase Carry",
+    sets: 3,
+    repMin: 10,
+    repMax: 10,
+    source: "inspiration",
+  },
+  {
+    exerciseId: ROPE,
+    name: "Overhead Carry",
+    sets: 3,
+    repMin: 10,
+    repMax: 10,
+    source: "catalog",
+  },
+] as const satisfies readonly RankedRefreshCandidate[];
+
+/** The same review with the carry's refresh signals changed. */
+function withCarrySignals(signals: Partial<ReviewExerciseMetrics>): ReviewMetrics {
+  const base = metrics();
+
+  return {
+    ...base,
+    exercises: base.exercises.map((exercise) =>
+      exercise.exerciseId === CARRY ? { ...exercise, ...signals } : exercise,
+    ),
+  };
+}
+
+function dislikedCarry(): ReviewMetrics {
+  return withCarrySignals({ disliked: true });
+}
+
+/**
+ * 5/3/1's second week, exactly as the engine writes it: a heavier top set for
+ * fewer reps because of which week it is, not because anything was earned.
+ */
+const WAVE_WEEK_TWO: Prescription = {
+  policy: "wave",
+  kind: "up",
+  weight: 90,
+  reps: 3,
+  why: [
+    "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.",
+    2,
+    "70 % then 80 %",
+    90,
+    "kg",
+    3,
+  ],
+};
+
+/** The wave's fourth week, which takes weight off on the calendar. */
+const WAVE_LIGHT_WEEK: Prescription = {
+  policy: "wave",
+  kind: "deload",
+  weight: 60,
+  reps: 5,
+  why: [
+    "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.",
+    4,
+    60,
+    "kg",
+    5,
+  ],
+};
+
+/** The reviewed cycle reduced to one lift on 5/3/1, with its own review row. */
+function assembleWave(
+  prescription: Prescription,
+  options: { stalled?: boolean } = {},
+): AllowedActionView[] {
+  const bench = planned({
+    exerciseId: BENCH,
+    name: "Barbell Bench Press",
+    progressionStrategy: "wave_531",
+    repMin: 5,
+    repMax: 5,
+    targetLoad: 85,
+  });
+
+  return assemble({
+    prescriptions: new Map([[BENCH, prescription]]),
+    metrics: {
+      ...metrics(),
+      stalls: options.stalled === true ? [BENCH] : [],
+      painExercises: [],
+      exercises: [
+        exerciseMetrics({
+          exerciseId: BENCH,
+          name: bench.name,
+          stallCount: options.stalled === true ? 3 : 0,
+        }),
+      ],
+    },
+    cycle: {
+      cycleId: uuid(99),
+      title: "Wave block",
+      startsOn: "2026-08-24",
+      unit: "kg",
+      days: [
+        {
+          workoutDayId: dayId(0),
+          dayIndex: 0,
+          name: "Workout 0",
+          isRest: false,
+          estimatedMinutes: 45,
+          groups: [],
+          exercises: [bench],
+        },
+      ],
+    },
+  });
+}
+
+describe("a rule whose steps arrive on the calendar", () => {
+  it("offers no progression change for a wave's next week", () => {
+    const actions = assembleWave(WAVE_WEEK_TWO);
+    const bench = forExercise(actions, BENCH);
+
+    expect(unblockedKinds(actions, BENCH)).toEqual([
+      "keep",
+      "substitute_exercise",
+      "no_change",
+    ]);
+    expect(bench.get("keep")?.reasonCode).toBe("no_change_needed");
+    // The plan's own targets, because the week is derived from the sessions
+    // logged when the workout is prescribed rather than stored by the review.
+    expect(bench.get("keep")?.proposed).toEqual(bench.get("keep")?.current);
+    expect(
+      bench.get("increase_weight")?.blockingReasons.map((reason) => reason.reasonCode),
+    ).toContain("no_change_needed");
+  });
+
+  it("does not read a scheduled light week as a stall", () => {
+    const actions = assembleWave(WAVE_LIGHT_WEEK, { stalled: true });
+    const bench = forExercise(actions, BENCH);
+
+    expect(bench.get("keep")?.blocked).toBe(false);
+    expect(bench.get("keep")?.reasonCode).toBe("no_change_needed");
+    expect(
+      bench.get("decrease_weight")?.blockingReasons.map((reason) => reason.reasonCode),
+    ).toContain("no_change_needed");
+    // Three sessions short of the top set is three sessions of 5/3/1, not a
+    // stall: the rule repeats a week rather than ordering a deload for it.
+    expect(bench.get("change_rep_range")?.blocked).toBe(true);
+    expect(bench.get("change_rep_range")?.reasonCode).toBe("rep_range_unchanged");
+    expect(bench.get("substitute_exercise")?.reasonCode).toBe("no_change_needed");
   });
 });

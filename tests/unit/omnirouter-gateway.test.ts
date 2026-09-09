@@ -14,7 +14,7 @@ import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
 import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
 import { MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/media-v1";
-import { NEXT_CYCLE_PROMPT_VERSION } from "@/server/ai/prompts/next-cycle-v1";
+import { NEXT_CYCLE_PROMPT_VERSION } from "@/server/ai/prompts/next-cycle-v2";
 import { COACH_RESPONSE_SCHEMA_VERSION } from "@/server/ai/schemas/coach-response";
 import {
   EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
@@ -100,6 +100,8 @@ const REVIEW_INPUT: PlanGenerationInput = {
     missingData: [],
     /** Nothing approved in the inbox: the planner path is the same as before. */
     inspiration: [],
+    /** And nothing to rotate, so the prompt carries no refresh block either. */
+    refresh: [],
     previousCycle: {
       days: [
         {

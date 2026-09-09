@@ -23,10 +23,17 @@ export function SummaryTiles({
   summary,
   weeks,
   unit,
+  records,
 }: {
   summary: HeatmapSummary;
   weeks: number;
   unit: EntryUnit;
+  /**
+   * Records set inside the same window, or null while that read is in flight
+   * or failed. Null rather than zero: "no records in half a year" is a claim
+   * about the training, and one this tile must not make on a failed fetch.
+   */
+  records: number | null;
 }) {
   const volume = Math.round(fromKilograms(summary.volumeKg, unit));
 
@@ -75,6 +82,17 @@ export function SummaryTiles({
             spelled out; a bare number here reads as a set count. */}
           <div className="v tile-v-sm" data-testid="tile-volume">
             {volume.toLocaleString()} {unit}
+          </div>
+        </div>
+        {/* Across the pair, because five tiles in two columns would otherwise
+            leave one hanging beside a hole. */}
+        <div className="tile" style={{ gridColumn: "1 / -1" }}>
+          <div className="l">
+            <Icon name="trophy" />
+            Records
+          </div>
+          <div className="v" data-testid="tile-records">
+            {records === null ? "—" : records}
           </div>
         </div>
       </div>

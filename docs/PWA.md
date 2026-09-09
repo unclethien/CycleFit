@@ -206,21 +206,74 @@ startTime)`.
   the UX nicety, per [research]'s explicit distinction.
 
 A consequence worth stating so it is not filed as a bug during dogfooding:
-**nothing can tell the user their rest is over while the screen is locked.**
-Web Push is installed-PWA-only, opt-in and post-MVP (M6, below), there is no
-background execution to fire a local notification from, and iOS Safari has no
-Vibration API. A rest timer here is something the user looks at, not something
-that calls them back — which is the other half of why Wake Lock earns its place
-despite being unreliable on older iOS.
+**the end of a rest cannot be guaranteed to reach a locked screen.** The rest
+notification below is a `setTimeout` inside the service worker, which the
+operating system may stop before it fires and routinely does on iOS; there is
+no background execution to schedule from, and iOS Safari has no Vibration API.
+A rest timer here is primarily something the user looks at — which is the other
+half of why Wake Lock earns its place despite being unreliable on older iOS.
 
 ### Web Push
 
 Supported iOS 16.4+, installed-PWA only (not a bare Safari tab), explicit
-per-app permission, **no silent/background push** [research]. Usable for
-opt-in notifications (PRODUCT_SPEC §21, M6 — post-MVP): rest complete,
-workout reminder, cycle ending, AI plan ready. Never usable as a background
-data-sync trigger — sync remains reconnect/reopen-triggered (§4 below), never
-push-triggered.
+per-app permission, **no silent/background push** [research]. Never usable as a
+background data-sync trigger — sync remains reconnect/reopen-triggered (§4
+below), never push-triggered.
+
+Off unless the deployment sets `ENABLE_PUSH` with a VAPID trio
+(`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — mint a pair with
+`node scripts/generate-vapid-keys.ts`, which prints the four lines and stores
+nothing). With the flag off the settings section does not render and no push
+route answers 200, so an instance without keys is not an instance with a broken
+switch.
+
+**Consent is per topic.** The five topics are `rest_complete`,
+`workout_reminder`, `cycle_ending`, `ai_plan_ready` and `inspiration_analyzed`
+(`src/lib/push/contract.ts`), every one defaulting to false. The browser
+grants permission and then the person chooses topics; one tap on the master
+switch subscribes the browser and turns on `rest_complete` alone, because five
+from one tap would be consent nobody gave.
+
+**Nothing is scheduled.** There is no cron, no queue and no background worker,
+so every send is a consequence of a request that was going to happen anyway:
+
+- `ai_plan_ready` and `inspiration_analyzed` are sent from `after()` behind the
+  response that finished the work.
+- `cycle_ending` and `workout_reminder` are evaluated when a signed-in browser
+  opens Today, which posts `/api/push/today`. A reminder therefore arrives when
+  the app is next opened on some device at or after the chosen local time, not
+  at that time — and the settings copy says so rather than implying a
+  scheduler.
+- `rest_complete` never leaves the device: the workout screen posts a deadline
+  to the service worker, which shows the notification unless a window is
+  visible when it fires. Best effort, as above.
+
+**Sent once, provably.** `push_deliveries.dedupe_key` is unique, and the insert
+IS the check (`claimDelivery`): two devices opening the app in the same second
+both reach it and one loses. The key names the event — a draft id, a cycle id,
+a user and a date — never the message. It is claimed only after consent and a
+live subscription are confirmed, so turning a topic on later still sees the
+next event.
+
+**Dead endpoints are swept, not retried.** A 404 or 410 from the push service
+is a statement about the endpoint, so its row is deleted whoever owns it; any
+other failure is recorded on the delivery and the subscription kept. A
+re-subscribe of the same browser updates the row it already has — the unique
+key is on the endpoint, so a browser signing in as someone else moves the row
+rather than leaving one that would deliver the previous user's notifications.
+
+The worker's listeners are appended after the caching routes in
+`src/app/sw.ts`: `push` always calls `showNotification` (there is no silent
+push to fall back on), `notificationclick` focuses an existing same-origin
+window and navigates it rather than opening a second one,
+`pushsubscriptionchange` re-subscribes with the old application server key and
+re-posts the result, and `message` schedules the rest notification. The worker
+imports nothing from the app graph, because it is a separate compilation unit.
+
+Automated coverage stops at the push service: the browser journey stubs
+`pushManager.subscribe` and the unit tests inject a `web-push`-shaped double,
+so **nothing here has been verified against a real device** — that check stays
+open and is done by hand on an installed iPhone PWA.
 
 ### Background Sync API
 

@@ -68,6 +68,38 @@ export function estimate1RM(
 
 export type BestEstimate = { estimate: number; weight: number; reps: number };
 
+/**
+ * How much of a true maximum a training max is.
+ *
+ * 0.9 is Wendler's number and the reason a training max exists at all: an
+ * estimate drawn from a hard set of five is only ever an estimate, and every
+ * percentage taken off it inherits the error. Discounting it by a tenth means
+ * a week's prescribed top set stays makeable when the estimate was generous,
+ * which is what keeps a percentage scheme running for months instead of
+ * stalling in its third week.
+ */
+export const TRAINING_MAX_FACTOR = 0.9;
+
+/**
+ * The training max a reference implies, or null when there is no reference.
+ *
+ * Takes either a `bestEstimateOf` result or a bare number, because the two
+ * callers have different things in hand: the engine reads a stored estimate in
+ * kilograms off the database, and a test reads the best set of a session.
+ * Rounded to a tenth, like every other estimate here; the load a policy
+ * actually prescribes is snapped to a loadable step afterwards.
+ */
+export function trainingMaxOf(
+  reference: BestEstimate | number | null | undefined,
+  factor: number = TRAINING_MAX_FACTOR,
+): number | null {
+  const value = typeof reference === "number" ? reference : reference?.estimate;
+  if (value == null || !isFinite(value) || value <= 0) return null;
+  if (!isFinite(factor) || factor <= 0) return null;
+  const trainingMax = Math.round(value * factor * 10) / 10;
+  return trainingMax > 0 ? trainingMax : null;
+}
+
 /** The best estimate out of one session's completed sets. */
 export function bestEstimateOf(
   sets: readonly LoggedSet[] | null | undefined,

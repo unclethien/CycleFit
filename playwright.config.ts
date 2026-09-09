@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import webpush from "web-push";
 
 /**
  * e2e configuration (ARCHITECTURE.md "Testing strategy").
@@ -33,6 +34,21 @@ const baseURL = `http://localhost:${PORT}`;
 const aiBaseURL = `http://localhost:${AI_PORT}`;
 const stubURL = `http://localhost:${STUB_PORT}`;
 
+/**
+ * A throwaway VAPID pair, minted at config load.
+ *
+ * Generated rather than fixed and rather than read from the environment: a key
+ * pair committed to the repository would be a credential in git, and one taken
+ * from the ambient environment would tie the suite to a developer's own
+ * deployment. Nothing is stored, and the pair dies with the run.
+ *
+ * The push journey never reaches a real push service. It proves the plumbing
+ * this side of one — permission, subscribe, the subscription row, a topic
+ * round trip — and the real-device check stays open, because no browser
+ * automation can close it.
+ */
+const vapid = webpush.generateVAPIDKeys();
+
 /** What both instances share; only the port and the AI wiring differ. */
 const serverEnv = {
   // Fixed, non-secret value: this instance is thrown away after the run.
@@ -46,6 +62,10 @@ const serverEnv = {
   // ambient environment, so without this a shell that had sourced .env
   // would boot the test server against a real embedding endpoint.
   ENABLE_EMBEDDINGS: "false",
+  // Pinned off for the same reason, and overridden on the chromium instance
+  // below: every journey except the push one must keep proving that the app is
+  // whole with notifications switched off.
+  ENABLE_PUSH: "false",
   DEFAULT_TIMEZONE: "America/Chicago",
   MEDIA_STORAGE_PATH: "/tmp/cyclefit-e2e-media",
 };
@@ -100,6 +120,12 @@ export default defineConfig({
         APP_URL: baseURL,
         PASSKEY_ORIGIN: baseURL,
         ENABLE_AI: "false",
+        // The notifications journey (PRODUCT_SPEC.md §27) needs the settings
+        // section to exist and the subscription route to answer.
+        ENABLE_PUSH: "true",
+        VAPID_PUBLIC_KEY: vapid.publicKey,
+        VAPID_PRIVATE_KEY: vapid.privateKey,
+        VAPID_SUBJECT: "mailto:e2e@localhost",
         PORT: String(PORT),
       },
     },

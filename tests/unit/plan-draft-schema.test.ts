@@ -147,6 +147,8 @@ describe("planDraftSchema", () => {
             repMin: 8,
             repMax: 12,
             targetLoadKg,
+            trainingMaxKg: null,
+            percentOfMax: null,
             targetAssistedLoadKg: null,
             targetRir: 2,
             targetRpe: null,

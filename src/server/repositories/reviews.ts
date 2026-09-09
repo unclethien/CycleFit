@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gt, gte, inArray, lte, max } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, lte, max, ne } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import {
@@ -38,7 +38,9 @@ import {
   dailyCheckins,
   exerciseGroups,
   exerciseLogs,
+  exerciseMovementPatterns,
   exercises,
+  movementPatterns,
   personalRecords,
   plannedExercises,
   setLogs,
@@ -314,6 +316,23 @@ export type ReviewEvidence = {
   dayCompletions: ReviewDayCompletion[];
   /** Mean check-in soreness over the window, or null when none was recorded. */
   sorenessAverage: number | null;
+  /**
+   * The rank-1 movement pattern slug of each planned exercise, by exercise id.
+   *
+   * Read because two of the review's questions are about the pattern rather
+   * than the exercise: whether a row is one of the plan's compounds, and which
+   * exercises could stand in for it. Absent for an exercise with no pattern on
+   * file, which is an exercise nothing may be swapped for.
+   */
+  patternSlugs: Map<string, string | null>;
+  /**
+   * How many cycles in a row have planned each exercise, this one included.
+   *
+   * One is a first appearance. The run is broken by a cycle that did not plan
+   * it, so an exercise that left the plan and came back starts again — which is
+   * the honest answer to "how long have I been doing this?".
+   */
+  tenureCycles: Map<string, number>;
 };
 
 export async function findReviewEvidence(
@@ -575,6 +594,8 @@ export async function findReviewEvidence(
     })),
   };
 
+  const plannedExerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
+
   return {
     cycle,
     timeZone,
@@ -583,7 +604,112 @@ export async function findReviewEvidence(
     structure,
     dayCompletions: dayCompletionsOf(metrics),
     sorenessAverage: sorenessAverageOf(metrics),
+    patternSlugs: await findPatternSlugs(plannedExerciseIds, tx),
+    tenureCycles: await findTenureCycles(
+      { userId, cycleId, startsOn: cycle.startsOn, exerciseIds: plannedExerciseIds },
+      tx,
+    ),
   };
+}
+
+/** The rank-1 pattern slug of each exercise named; absent where it has none. */
+async function findPatternSlugs(
+  exerciseIds: readonly string[],
+  tx: TransactionRunner,
+): Promise<Map<string, string | null>> {
+  if (exerciseIds.length === 0) return new Map();
+
+  const rows = await tx
+    .select({
+      exerciseId: exerciseMovementPatterns.exerciseId,
+      slug: movementPatterns.slug,
+    })
+    .from(exerciseMovementPatterns)
+    .innerJoin(
+      movementPatterns,
+      eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
+    )
+    .where(
+      and(
+        inArray(exerciseMovementPatterns.exerciseId, [...exerciseIds]),
+        eq(exerciseMovementPatterns.rank, 1),
+      ),
+    );
+
+  return new Map(rows.map((row) => [row.exerciseId, row.slug]));
+}
+
+/**
+ * The run of consecutive cycles ending at this one that planned each exercise.
+ *
+ * Counted over the user's own cycles in date order, archived ones excluded: a
+ * cycle the user reset was abandoned rather than trained, and counting it would
+ * age an exercise for a fortnight nobody did.
+ *
+ * The reviewed cycle itself counts as one, so an accessory in its first
+ * fortnight reads as one rather than as zero — the number is answering "how
+ * many cycles has this been in my plan", which the review then says out loud.
+ */
+async function findTenureCycles(
+  input: {
+    userId: string;
+    cycleId: string;
+    startsOn: string;
+    exerciseIds: readonly string[];
+  },
+  tx: TransactionRunner,
+): Promise<Map<string, number>> {
+  const tenure = new Map(input.exerciseIds.map((exerciseId) => [exerciseId, 1]));
+  if (input.exerciseIds.length === 0) return tenure;
+
+  const rows = await tx
+    .select({
+      cycleId: trainingCycles.id,
+      startsOn: trainingCycles.startsOn,
+      exerciseId: plannedExercises.exerciseId,
+    })
+    .from(plannedExercises)
+    .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+    .innerJoin(trainingCycles, eq(trainingCycles.id, workoutDays.cycleId))
+    .where(
+      and(
+        eq(trainingCycles.userId, input.userId),
+        lt(trainingCycles.startsOn, input.startsOn),
+        ne(trainingCycles.status, "archived"),
+        inArray(plannedExercises.exerciseId, [...input.exerciseIds]),
+      ),
+    );
+
+  /*
+   * Newest first, and by id after the date so two cycles starting on one day
+   * still yield one order — the walk below stops at the first cycle that did
+   * not plan an exercise, and an unstable order would stop it in a different
+   * place each time the review was computed.
+   */
+  const earlier = [...groupBy(rows, (row) => row.cycleId).entries()]
+    .map(([cycleId, cycleRows]) => ({
+      cycleId,
+      startsOn: cycleRows[0]?.startsOn ?? "",
+      exerciseIds: new Set(cycleRows.map((row) => row.exerciseId)),
+    }))
+    .sort(
+      (a, b) =>
+        b.startsOn.localeCompare(a.startsOn) || b.cycleId.localeCompare(a.cycleId),
+    );
+
+  const running = new Set(input.exerciseIds);
+  for (const cycle of earlier) {
+    for (const exerciseId of [...running]) {
+      if (!cycle.exerciseIds.has(exerciseId)) {
+        running.delete(exerciseId);
+        continue;
+      }
+      tenure.set(exerciseId, (tenure.get(exerciseId) ?? 1) + 1);
+    }
+    if (running.size === 0) break;
+  }
+
+  return tenure;
 }
 
 /**

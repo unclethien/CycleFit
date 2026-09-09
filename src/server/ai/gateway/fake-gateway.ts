@@ -5,8 +5,10 @@ import {
   type PlannerProfile,
   type PreviousCycleExercisePrompt,
   type PreviousCyclePromptData,
+  type RefreshOfferPrompt,
 } from "@/domain/planning/contract";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
+import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 import {
   EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
   type AnalyzedExercise,
@@ -86,6 +88,19 @@ export type FakeGatewayFault =
    */
   | "forged_inspiration"
   /**
+   * A plan that takes a refresh offer's action id and puts an exercise from no
+   * offer at all on the row. The candidates were ranked for the exercise being
+   * replaced, so citing the offer for something else is a forgery, and gate 13
+   * is the only thing that can see it.
+   */
+  | "forged_refresh"
+  /**
+   * A plan that leaves every refresh offer alone. Not a fault in the sense of
+   * being wrong — declining a swap is a legal answer, and the gates must accept
+   * it — but it is a shaped output, so it travels with the others.
+   */
+  | "refresh_declined"
+  /**
    * An analysis that saw no exercise at all. A valid answer, and the one the
    * ingestion service turns into a review with no candidates, so it is an
    * output fault rather than a failure.
@@ -101,6 +116,8 @@ type FakeGatewayOutputFault =
   | "forged_action"
   | "over_cap"
   | "forged_inspiration"
+  | "forged_refresh"
+  | "refresh_declined"
   | "empty_analysis";
 
 type FakeGatewayTransportFault = Exclude<FakeGatewayFault, FakeGatewayOutputFault>;
@@ -110,6 +127,8 @@ const OUTPUT_FAULTS = [
   "forged_action",
   "over_cap",
   "forged_inspiration",
+  "forged_refresh",
+  "refresh_declined",
   "empty_analysis",
 ] as const satisfies readonly FakeGatewayOutputFault[];
 
@@ -247,7 +266,7 @@ export class FakeGateway implements AiGateway {
     const plan =
       input.cycleReviewId === null
         ? templateFirstCycle(input.profile, input.candidates, input.startsOn)
-        : adaptedCycle(input, fault === "forged_inspiration");
+        : adaptedCycle(input, fault ?? null);
 
     await this.finish(runId, "ok", startedAt, false);
 
@@ -406,13 +425,17 @@ export class FakeGateway implements AiGateway {
  */
 function adaptedCycle(
   input: PlanGenerationInput,
-  forgeInspiration: boolean,
+  fault: FakeGatewayFault | null,
 ): PlanDraftPayload {
   if (input.review !== undefined) {
-    return withInspirationRow(
-      reproducedCycle(input.profile, input.review.previousCycle),
+    return withRefreshRows(
+      withInspirationRow(
+        reproducedCycle(input.profile, input.review.previousCycle),
+        input,
+        fault === "forged_inspiration",
+      ),
       input,
-      forgeInspiration,
+      fault,
     );
   }
 
@@ -631,6 +654,101 @@ function unofferedExerciseId(input: PlanGenerationInput): string {
   return (
     input.candidates.find((candidate) => !offered.has(candidate.exerciseId))
       ?.exerciseId ?? PHANTOM_EXERCISE_ID
+  );
+}
+
+/**
+ * The plan with the review's first refresh offer taken on every day the stale
+ * exercise appeared.
+ *
+ * One offer, for the same reason the inspiration row takes one: rotating every
+ * accessory at once would test the gate's arithmetic rather than the path a
+ * user walks. Every day that exercise appeared has to change — a draft that
+ * keeps it while also planning its replacement is refused — so the rows are
+ * rewritten where they stand, group and rest intact, which is also what makes
+ * the swap read as one exercise moving rather than one added and one dropped.
+ *
+ * `refresh_declined` returns the plan untouched: that is the legal answer of a
+ * planner that weighed the offer and kept the exercise, and the gates have to
+ * accept it. `forged_refresh` keeps the offer's action id and names an exercise
+ * the offer never ranked, which is the shape only the refresh gate can refuse.
+ */
+function withRefreshRows(
+  plan: PlanDraftPayload,
+  input: PlanGenerationInput,
+  fault: FakeGatewayFault | null,
+): PlanDraftPayload {
+  const offer = input.review?.refresh[0];
+
+  if (offer === undefined || fault === "refresh_declined") return plan;
+
+  const candidate = offer.candidates[0];
+
+  if (candidate === undefined) return plan;
+
+  const exerciseId =
+    fault === "forged_refresh"
+      ? unrankedExerciseId(input, offer)
+      : candidate.exerciseId;
+  const { effortScale } = input.profile;
+
+  return {
+    ...plan,
+    days: plan.days.map((day) => ({
+      ...day,
+      exercises: day.exercises.map((exercise) =>
+        exercise.exerciseId === offer.exerciseId
+          ? {
+              ...exercise,
+              exerciseId,
+              allowedActionId: offer.actionId,
+              sets: candidate.sets,
+              repMin: candidate.repMin,
+              repMax: candidate.repMax,
+              targetDurationSeconds: null,
+              targetRir: effortScale === "rir" ? 2 : null,
+              targetRpe: effortScale === "rpe" ? 8 : null,
+              progressionStrategy: "double_progression",
+              sourceType: "refresh",
+              explanation: `Fake plan: rotating in "${candidate.name}" for variety.`,
+            }
+          : exercise,
+      ),
+    })),
+  };
+}
+
+/**
+ * An exercise this offer never ranked, for the forged refresh row.
+ *
+ * Another offer's candidate first, because it is the most convincing forgery
+ * available: a real exercise, really ranked, really rotatable — just not for
+ * this action. Falling back to the pool skips anything the fortnight already
+ * carries and anything measured in seconds, so the forgery is refused for being
+ * unranked rather than for duplicating a row or mismatching a modality.
+ */
+function unrankedExerciseId(
+  input: PlanGenerationInput,
+  offer: RefreshOfferPrompt,
+): string {
+  const ranked = new Set(offer.candidates.map((candidate) => candidate.exerciseId));
+  const planned = new Set(
+    (input.review?.previousCycle.days ?? []).flatMap((day) =>
+      day.exercises.map((exercise) => exercise.exerciseId),
+    ),
+  );
+
+  return (
+    (input.review?.refresh ?? [])
+      .flatMap((other) => other.candidates)
+      .find((other) => !ranked.has(other.exerciseId))?.exerciseId ??
+    input.candidates.find(
+      (pool) =>
+        !ranked.has(pool.exerciseId) &&
+        !planned.has(pool.exerciseId) &&
+        variantHasField(setVariantFor({ modality: pool.modality }), "reps"),
+    )?.exerciseId ??
+    PHANTOM_EXERCISE_ID
   );
 }
 

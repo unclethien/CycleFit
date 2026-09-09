@@ -2,7 +2,11 @@ import "server-only";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
-import { rotatePreviousCycle } from "@/domain/review";
+import {
+  refreshGateOffers,
+  refreshOffersOf,
+  rotatePreviousCycle,
+} from "@/domain/review";
 import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
 import { validateNextCycle } from "@/domain/planning/validate-next-cycle";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
@@ -300,8 +304,17 @@ export async function activateDraftCycle(
     const gates = await withPlannedInspirationCandidates(
       userId,
       planning,
+      /*
+       * A refreshed row is in the same position as an approved one: the review
+       * authorised the exercise for this cycle, and the pool the planner picks
+       * from need never have carried it. Both are added back by id and by id
+       * only, so every other question the gates ask about the row — equipment,
+       * restrictions, targets — is asked exactly as it would be otherwise.
+       */
       planned.flatMap((row) =>
-        row.sourceType === "inspiration" ? [row.exerciseId] : [],
+        row.sourceType === "inspiration" || row.sourceType === "refresh"
+          ? [row.exerciseId]
+          : [],
       ),
       tx,
     );
@@ -430,6 +443,15 @@ async function stillEnactsItsReview(
      * review is also the thing gate 13 is checking the plan against.
      */
     inspiration: inspirationGateOffer(inspirationOfferOf(review.actions)),
+    /*
+     * The refresh offers come out of the same stored review, and for the same
+     * reason: gate 13 is asking whether this plan still enacts the decisions
+     * that review made, and the offers are those decisions. A review recomputed
+     * since — a late log arrived, the user disliked something — mints new action
+     * ids, so a draft that no longer matches its review is refused here rather
+     * than going live on an authority nothing holds any more.
+     */
+    refresh: refreshGateOffers(refreshOffersOf(review.actions)),
   });
 
   return gated.ok;

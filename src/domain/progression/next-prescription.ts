@@ -27,11 +27,20 @@
  * succeeded.
  */
 
+import { fromKilograms } from "@/lib/workouts/load-units";
+
+import { trainingMaxOf } from "./one-rm";
 import {
+  DEFAULT_PERCENT_OF_MAX,
   DEFAULT_SEC_INCREMENT,
+  DEFAULT_TM_WORK_PERCENT,
   DELOAD_AFTER,
   DELOAD_FACTOR,
   MAX_BW_SETS,
+  MAX_SETS,
+  PERCENT_OF_MAX_BOUNDS,
+  WAVE_DELOAD_WEEK,
+  WAVE_SCHEDULE,
   defaultIncrement,
   modeOf,
   policyFor,
@@ -90,6 +99,29 @@ export type ExerciseConfig = {
    * so explicitly rather than by logging nothing.
    */
   repsOnly?: boolean | undefined;
+  /**
+   * The maximum the percentage policies take their share of, in KILOGRAMS —
+   * the user's best stored estimate for this exercise. In kilograms because
+   * that is the only unit the column stores and the engine is the one place
+   * that knows which unit it is working in; it converts once, on read.
+   *
+   * Null when the exercise has no estimate yet, which is a `first`
+   * prescription that says a reference is needed rather than a guess.
+   */
+  referenceMaxKg?: number | null | undefined;
+  /**
+   * `planned_exercises.training_max_kg`: the reference the person set, in
+   * kilograms. Overrides `referenceMaxKg` wherever a policy reads a maximum.
+   */
+  trainingMaxKg?: number | null | undefined;
+  /** The share of the reference the working sets are taken at, 0.3 to 1. */
+  percentOfMax?: number | null | undefined;
+  /**
+   * Completed sessions of this exercise so far, which is what tells a wave
+   * which of its four weeks is next. Defaults to the sessions the engine was
+   * shown; a caller that knows the cycle's own count passes it.
+   */
+  sessionIndex?: number | undefined;
 };
 
 type SessionBase = { date: string; weight: number; ok: boolean };
@@ -164,6 +196,360 @@ function deloadTo(current: number, step: number): number {
 }
 
 const num = (value: number | null | undefined): number => value ?? 0;
+
+const positive = (value: number | null | undefined): number | null =>
+  value != null && isFinite(value) && value > 0 ? value : null;
+
+/**
+ * Said instead of a number when a percentage policy has nothing to be a
+ * percentage of. Not a guess and not a zero: a share of an unknown maximum is
+ * the one prescription that cannot be derived from the log.
+ */
+export const NEEDS_REFERENCE_WHY: WhyTemplate = [
+  "No maximum recorded for this exercise yet — log a hard set or set a training max, and the percentages follow.",
+];
+
+/**
+ * The maximum a percentage policy works from, in the engine's unit.
+ *
+ * The plan's training max wins wherever it is stated: it is the number the
+ * person chose, and a stored estimate that crept up after one good set must not
+ * quietly raise a scheme they set deliberately. With none stated, `percentage`
+ * reads the estimate itself while the training-max policies discount it first —
+ * that discount is the whole point of a training max (`one-rm.ts`).
+ */
+function referenceLoad(
+  policy: Policy,
+  config: ExerciseConfig,
+  unit: Unit,
+): number | null {
+  const stated = positive(config.trainingMaxKg);
+  const estimate = positive(config.referenceMaxKg);
+  const kg = stated ?? (policy === "percentage" ? estimate : trainingMaxOf(estimate));
+  return kg === null ? null : fromKilograms(kg, unit);
+}
+
+/** The share of the reference to work at, floored and capped. */
+function percentOf(config: ExerciseConfig, fallback: number): number {
+  const stated = positive(config.percentOfMax) ?? fallback;
+  return Math.min(
+    PERCENT_OF_MAX_BOUNDS.max,
+    Math.max(PERCENT_OF_MAX_BOUNDS.min, stated),
+  );
+}
+
+/** A share of a reference, snapped to something loadable and never below one step. */
+function workingLoad(reference: number, percent: number, step: number): number {
+  return Math.max(step, snap(reference * percent, step));
+}
+
+const pct = (percent: number): number => Math.round(percent * 100);
+
+/** The rep target the plan states, or nothing — a percentage rule invents none. */
+function repTarget(
+  config: ExerciseConfig,
+  last: Session | undefined,
+): number | undefined {
+  const goal = num(config.reps) || (last && last.mode !== "time" ? last.goal : 0);
+  return goal > 0 ? goal : undefined;
+}
+
+/**
+ * `percentage` and `tm`: every working set is a share of a maximum.
+ *
+ * The maximum is evidence, not a counter — it is read fresh from the stored
+ * estimate every time — so a clean session prescribes one loadable step above
+ * the share, which is what raising the reference by the increment comes to once
+ * the numbers are snapped. Two missed sessions cut the reference itself by
+ * `DELOAD_FACTOR` rather than trimming the day's weight, because a share that
+ * keeps being missed is a statement about the maximum it came from.
+ */
+function percentagePrescription(args: {
+  policy: "percentage" | "tm";
+  config: ExerciseConfig;
+  unit: Unit;
+  increment: number;
+  sessions: readonly Session[];
+}): Prescription {
+  const { policy, config, unit, increment, sessions } = args;
+  const reference = referenceLoad(policy, config, unit);
+  if (reference === null) return { policy, kind: "first", why: NEEDS_REFERENCE_WHY };
+
+  const percent = percentOf(
+    config,
+    policy === "tm" ? DEFAULT_TM_WORK_PERCENT : DEFAULT_PERCENT_OF_MAX,
+  );
+  const share = pct(percent);
+  const target = workingLoad(reference, percent, increment);
+  const last = sessions[sessions.length - 1];
+  const reps = repTarget(config, last);
+  const noun = policy === "tm" ? "training max" : "estimated max";
+
+  if (!last) {
+    return {
+      policy,
+      kind: "first",
+      weight: target,
+      reps,
+      why: [
+        "{0} % of a {1} {2} {3} is {4} {2} — the first session sets the baseline.",
+        share,
+        reference,
+        unit,
+        noun,
+        target,
+      ],
+    };
+  }
+
+  if (last.ok) {
+    const raised = workingLoad(reference + increment, percent, increment);
+    const weight = raised > target ? raised : snap(target + increment, increment);
+    return {
+      policy,
+      kind: "up",
+      weight,
+      reps,
+      why: [
+        "Every set at {0} % — the {1} moves up, so {2} {3} this time.",
+        share,
+        noun,
+        weight,
+        unit,
+      ],
+    };
+  }
+
+  const stalls = stallCount(sessions);
+  const deloadAt = DELOAD_AFTER[policy];
+  if (stalls >= deloadAt) {
+    const cut = deloadTo(reference, increment);
+    const weight = workingLoad(cut, percent, increment);
+    return {
+      policy,
+      kind: "deload",
+      weight,
+      reps,
+      why: [
+        "Missed {0} sessions at {1} % — {2} back to {3} {4}, so {5} {4} today.",
+        stalls,
+        share,
+        noun,
+        cut,
+        unit,
+        weight,
+      ],
+    };
+  }
+
+  return {
+    policy,
+    kind: "hold",
+    weight: target,
+    reps,
+    why: [
+      "Missed reps at {0} % — same {1} {2} again ({3} of {4} to go).",
+      share,
+      target,
+      unit,
+      deloadAt - stalls,
+      deloadAt,
+    ],
+  };
+}
+
+/**
+ * `wave`: four weeks that repeat, driven by the calendar rather than by
+ * success.
+ *
+ * The week is read from how many sessions of this exercise have been logged, so
+ * nothing is stored and a corrected log lands on the right week. A missed week
+ * is repeated instead of advanced — the wave has no deload to bring forward,
+ * its light week is already scheduled — and the light week itself comes back as
+ * `deload` because that is what the plan and the review both call a week that
+ * takes weight off.
+ *
+ * One weight for a ramp of three: the engine prescribes the top set, which is
+ * the set the scheme is judged by and the one taken for as many reps as
+ * possible, and names the ramp underneath it in the `why`.
+ */
+function wavePrescription(args: {
+  config: ExerciseConfig;
+  unit: Unit;
+  increment: number;
+  sessions: readonly Session[];
+}): Prescription {
+  const { config, unit, increment, sessions } = args;
+  const policy: Policy = "wave";
+  const trainingMax = referenceLoad(policy, config, unit);
+  if (trainingMax === null) return { policy, kind: "first", why: NEEDS_REFERENCE_WHY };
+
+  const last = sessions[sessions.length - 1];
+  const missed = last !== undefined && !last.ok;
+  const logged = config.sessionIndex ?? sessions.length;
+  // A repeat steps back to the week just attempted; the modulo is written to
+  // stay non-negative for a caller that hands in 0 with a session logged.
+  const weeks = WAVE_SCHEDULE.length;
+  const index = (((missed ? logged - 1 : logged) % weeks) + weeks) % weeks;
+  const week = WAVE_SCHEDULE[index]!;
+  const number = index + 1;
+  const top = week.ramp[week.ramp.length - 1]!;
+  const weight = workingLoad(trainingMax, top, increment);
+  const ramp = week.ramp
+    .slice(0, -1)
+    .map((share) => `${String(pct(share))} %`)
+    .join(" then ");
+
+  if (!last) {
+    return {
+      policy,
+      kind: "first",
+      weight,
+      reps: week.reps,
+      why: [
+        "Wave week {0}: ramp {1} of a {2} {3} training max, then {4} {3} for {5}+ reps.",
+        number,
+        ramp,
+        trainingMax,
+        unit,
+        weight,
+        week.reps,
+      ],
+    };
+  }
+
+  if (missed) {
+    return {
+      policy,
+      kind: "hold",
+      weight,
+      reps: week.reps,
+      why: [
+        "Week {0} came up short — run it again: {1} {2} for {3}+ reps.",
+        number,
+        weight,
+        unit,
+        week.reps,
+      ],
+    };
+  }
+
+  if (index === WAVE_DELOAD_WEEK) {
+    return {
+      policy,
+      kind: "deload",
+      weight,
+      reps: week.reps,
+      why: [
+        "Week {0} is the light week — {1} {2} for {3} reps, then the wave starts again.",
+        number,
+        weight,
+        unit,
+        week.reps,
+      ],
+    };
+  }
+
+  return {
+    policy,
+    kind: "up",
+    weight,
+    reps: week.reps,
+    why: [
+      "Wave week {0}: ramp {1} of the training max, then {2} {3} for {4}+ reps.",
+      number,
+      ramp,
+      weight,
+      unit,
+      week.reps,
+    ],
+  };
+}
+
+/**
+ * `volume`: the same weight for one more set, until the sets run out.
+ *
+ * Load is the last thing to move, not the first: a clean session buys a set,
+ * and only at `MAX_SETS` — where more volume stops being the answer — does the
+ * weight go up and the sets drop back to where the plan started them.
+ */
+function volumePrescription(args: {
+  config: ExerciseConfig;
+  unit: Unit;
+  increment: number;
+  sessions: readonly Session[];
+  last: RepsSession;
+}): Prescription {
+  const { config, unit, increment, sessions, last } = args;
+  const policy: Policy = "volume";
+  const weight = last.weight;
+  const start = Math.min(MAX_SETS, Math.max(1, num(config.sets) || last.count || 1));
+  const current = Math.min(MAX_SETS, Math.max(start, last.count || start));
+  const reps = repTarget(config, last);
+
+  if (last.ok) {
+    if (current < MAX_SETS) {
+      const sets = current + 1;
+      return {
+        policy,
+        kind: "up",
+        weight,
+        sets,
+        reps,
+        why: ["Every set clean — same weight, {0} sets this time.", sets],
+      };
+    }
+    const heavier = snap(weight + increment, increment);
+    return {
+      policy,
+      kind: "up",
+      weight: heavier,
+      sets: start,
+      reps,
+      why: [
+        "{0} sets is the ceiling — {1} {2} more at {3} sets instead.",
+        MAX_SETS,
+        increment,
+        unit,
+        start,
+      ],
+    };
+  }
+
+  const stalls = stallCount(sessions);
+  const deloadAt = DELOAD_AFTER.volume;
+  if (stalls >= deloadAt) {
+    const deloaded = deloadTo(weight, increment);
+    return {
+      policy,
+      kind: "deload",
+      weight: deloaded,
+      sets: start,
+      reps,
+      why: [
+        "Stalled {0} sessions — back to {1} sets at {2} {3}.",
+        stalls,
+        start,
+        deloaded,
+        unit,
+      ],
+    };
+  }
+
+  return {
+    policy,
+    kind: "hold",
+    weight,
+    sets: current,
+    reps,
+    why: [
+      "Not every set was clean — {0} sets at {1} {2} again.",
+      current,
+      weight,
+      unit,
+    ],
+  };
+}
 
 /** The config read as a target, for history that never recorded its own. */
 function configTarget(config: ExerciseConfig): SessionTarget {
@@ -272,6 +658,21 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   const sessions = sessionsFor(entries, configTarget(config)).filter(
     (session) => session.mode === mode,
   );
+
+  /*
+   * The reference policies run ahead of everything below, including the "no
+   * history yet" answer: their number comes from a stored maximum rather than
+   * from the last session, so they have something to prescribe on the very
+   * first day — and when they do not, the reason is a missing reference, which
+   * is a more useful thing to say than "nothing logged yet".
+   */
+  if (policy === "percentage" || policy === "tm") {
+    return percentagePrescription({ policy, config, unit, increment, sessions });
+  }
+  if (policy === "wave") {
+    return wavePrescription({ config, unit, increment, sessions });
+  }
+
   const last = sessions[sessions.length - 1];
   if (!last) {
     return {
@@ -392,6 +793,10 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
     };
   }
 
+  if (policy === "volume") {
+    return volumePrescription({ config, unit, increment, sessions, last });
+  }
+
   if (policy === "double") {
     const top = num(config.reps) || last.goal || 10;
     const bottom = Math.min(num(config.repsMin) || Math.max(1, top - 2), top);
@@ -479,6 +884,16 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   };
 }
 
+/** Whether a prescription named any number at all. */
+function decidesAnything(prescription: Prescription): boolean {
+  return (
+    prescription.weight != null ||
+    prescription.reps != null ||
+    prescription.sets != null ||
+    prescription.seconds != null
+  );
+}
+
 /**
  * Apply a prescription to freshly built sets. Only the fields the policy
  * actually decided are touched, and only on sets that have not been logged yet.
@@ -487,9 +902,15 @@ export function applyPrescription<T extends LoggedSet>(
   sets: readonly T[],
   prescription: Prescription | null | undefined,
 ): readonly T[] {
-  if (!prescription || prescription.kind === "off" || prescription.kind === "first") {
-    return sets;
-  }
+  if (!prescription || prescription.kind === "off") return sets;
+  /*
+   * A first session normally carries no numbers — there is no history to draw
+   * one from — and then there is nothing to apply. The percentage policies are
+   * the exception: their first session is a share of a stored maximum, snapped
+   * to a loadable step, and that IS the target. So the test is whether the
+   * prescription decided anything, not what kind it is.
+   */
+  if (prescription.kind === "first" && !decidesAnything(prescription)) return sets;
   const out = sets.map((set) => {
     if (set.done) return set;
     const next = { ...set };

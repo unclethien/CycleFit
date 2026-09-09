@@ -12,6 +12,7 @@ import {
   MAX_NOTE_LENGTH,
   PLANNED_EXERCISE_SOURCES,
   PLANNED_TARGET_BOUNDS,
+  progressionReferenceIssue,
   PROGRESSION_STRATEGIES,
 } from "@/lib/cycles/plan-input";
 
@@ -79,22 +80,53 @@ const draftExerciseFields = {
 };
 
 /**
+ * The one rule about a strategy the shape of a row can carry.
+ *
+ * The percentage, volume and wave rules progress reps at a load, so a row
+ * measured in seconds or stating no rep target cannot have one. Which
+ * MODALITIES may carry them is gate 7's question — it has the exercise in hand
+ * and this schema does not — so the two checks are complementary rather than
+ * duplicated: the schema refuses a shape, the gate refuses an exercise.
+ *
+ * Applied as a refinement rather than a field so the JSON schema the provider
+ * is handed keeps its plain object shape.
+ */
+function withProgressionRule<T extends z.ZodType<PlanDraftRow>>(schema: T) {
+  return schema.superRefine((row, ctx) => {
+    const message = progressionReferenceIssue(row);
+    if (message)
+      ctx.addIssue({ code: "custom", path: ["progressionStrategy"], message });
+  });
+}
+
+type PlanDraftRow = {
+  progressionStrategy: string;
+  repMin: number | null;
+  repMax: number | null;
+  targetDurationSeconds: number | null;
+};
+
+/**
  * What a model may write. No load: a generated plan has no basis for a working
  * weight, and a confident invented 60 kg is exactly what the safety chain
  * exists to stop, so the field is absent here and from the JSON schema the
  * provider is given rather than merely discouraged in the prompt.
  */
-export const planDraftExerciseSchema = z.strictObject(draftExerciseFields);
+export const planDraftExerciseSchema = withProgressionRule(
+  z.strictObject(draftExerciseFields),
+);
 
 /**
  * What the app itself may write. The deterministic next cycle names a load
  * because it read one off the log through the progression engine; defaulted to
  * null so every draft stored before the field existed still parses.
  */
-export const storedPlanDraftExerciseSchema = z.strictObject({
-  ...draftExerciseFields,
-  targetLoadKg: z.number().min(0).max(MAX_TARGET_LOAD_KG).nullable().default(null),
-});
+export const storedPlanDraftExerciseSchema = withProgressionRule(
+  z.strictObject({
+    ...draftExerciseFields,
+    targetLoadKg: z.number().min(0).max(MAX_TARGET_LOAD_KG).nullable().default(null),
+  }),
+);
 
 const draftGroupSchema = z.strictObject({
   id: z.string().min(1).max(40),

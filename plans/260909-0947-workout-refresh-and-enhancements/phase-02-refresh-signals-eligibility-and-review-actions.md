@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Refresh signals, eligibility and review actions"
-status: pending
+status: completed
 ---
 
 # Phase 2: Refresh signals, eligibility and review actions
@@ -75,7 +75,8 @@ the preference writers and the screens that show it. One agent in wave B.
   asserts the action is blocked with the novelty copy.
 - Docs: `docs/PRODUCT_SPEC.md` §8 (what each level does now), §16 (the
   signals and the action), §18 (gate 13 refresh rows, the prompt block), §27
-  journey 34; `docs/AI_SAFETY.md` (refresh candidates never bypass gates 3–5,
+  journey 38 (numbers are assigned by list position, so the final number
+  differs from the plan's first guess); `docs/AI_SAFETY.md` (refresh candidates never bypass gates 3–5,
   novelty cannot unblock pain); `docs/AI_ARCHITECTURE.md` (`next-cycle-v2`);
   `docs/DATA_MODEL.md` preferences paragraph (writers) and the version-2
   envelope.
@@ -97,9 +98,9 @@ the preference writers and the screens that show it. One agent in wave B.
 
 ## Todo
 
-- [ ] Envelope version 2 with role, tenure, skips and preferences; classifier and ranking unit-tested.
-- [ ] `refresh_exercise` action, deterministic application, gate 13, prompt block, fake and stub scenarios.
-- [ ] Preference writers and route; review and library toggles; diff chip; journey; docs.
+- [x] Envelope version 2 with role, tenure, skips and preferences; classifier and ranking unit-tested.
+- [x] `refresh_exercise` action, deterministic application, gate 13, prompt block, fake and stub scenarios.
+- [x] Preference writers and route; review and library toggles; diff chip; journey; docs.
 
 ## Success Criteria
 

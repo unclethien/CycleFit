@@ -50,7 +50,7 @@ sessions, sets, records and e1RM rows; no schema change. One agent in wave B.
   Records tile reads at least 1, the timeline names the logged exercise, Body
   shows the trend with one non-empty week, Exercises marks the record on the
   line.
-- Docs: `docs/PRODUCT_SPEC.md` journey 36 and the Stats bullets in §13 or
+- Docs: `docs/PRODUCT_SPEC.md` journey 34 and the Stats bullets in §13 or
   wherever Stats is specified (read first); `docs/FRONTEND_DATA_ARCHITECTURE.md`
   stats data paragraph (new keys and routes).
 
@@ -66,9 +66,9 @@ sessions, sets, records and e1RM rows; no schema change. One agent in wave B.
 
 ## Todo
 
-- [ ] Three readers with pure aggregation helpers under test.
-- [ ] Records tile and timeline, weekly volume trend, record markers.
-- [ ] Journey and docs.
+- [x] Three readers with pure aggregation helpers under test.
+- [x] Records tile and timeline, weekly volume trend, record markers.
+- [x] Journey and docs.
 
 ## Success Criteria
 

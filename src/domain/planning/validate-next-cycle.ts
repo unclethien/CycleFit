@@ -23,11 +23,11 @@ import {
  * itself — one more set, a wider rep range, a new exercise nothing authorised —
  * is refused here rather than argued with in the prompt.
  *
- * There are exactly two routes to an exercise the previous fortnight did not
- * carry: a substitution the review offered, and an exercise the user approved
- * in the inspiration inbox. Both are checked against a decision somebody else
- * made — the engine's, or the user's own click — never against the draft's word
- * for it.
+ * There are exactly three routes to an exercise the previous fortnight did not
+ * carry: a substitution the review offered, an exercise the user approved in the
+ * inspiration inbox, and one of the replacements a refresh action listed for a
+ * stale accessory. All three are checked against a decision somebody else made —
+ * the engine's, or the user's own click — never against the draft's word for it.
  *
  * Loads are absent from these gates on purpose. The model is never offered the
  * field, and the weight is copied in afterwards from the action the row named
@@ -112,6 +112,29 @@ export type NextCycleInspirationOffer = {
   exercises: ReadonlyMap<string, InspirationOfferTargets>;
 };
 
+/** The targets one refresh candidate may be planned at. */
+export type RefreshOfferTargets = {
+  sets: number;
+  repMin: number;
+  repMax: number;
+};
+
+/**
+ * One unblocked `refresh_exercise` offer, as gate 13 reads it.
+ *
+ * Per action rather than per review, unlike the inspiration offer: a review
+ * issues one refresh action per stale accessory, so the action id says which
+ * exercise is being replaced and the candidate map says what may replace it. A
+ * row citing one action with another action's candidate is enacting a decision
+ * that was never made about either exercise.
+ */
+export type NextCycleRefreshOffer = {
+  actionId: string;
+  /** The exercise this offer replaces; it may not also stay in the draft. */
+  exerciseId: string;
+  candidates: ReadonlyMap<string, RefreshOfferTargets>;
+};
+
 export type NextCycleContext = FirstCycleContext & {
   actions: readonly ReviewAction[];
   previous: PreviousCycleForGates;
@@ -123,6 +146,15 @@ export type NextCycleContext = FirstCycleContext & {
    * inbox must not be able to wave a new exercise through by omission.
    */
   inspiration?: NextCycleInspirationOffer | null | undefined;
+  /**
+   * The review's unblocked refresh offers, or none.
+   *
+   * Absent reads as none, and none refuses every refresh row, for the same
+   * reason the inspiration offer does: a caller that did not read the review's
+   * proposals must not be able to wave an unauthorised exercise into a plan by
+   * leaving a field out.
+   */
+  refresh?: readonly NextCycleRefreshOffer[] | null | undefined;
 };
 
 /** The targets an action may move, and the only ones gate 11 compares. */
@@ -140,6 +172,9 @@ const ALLOWED_SOURCE_TYPES = ["established", "progression"] as const;
 
 /** The third: an exercise the user approved in the inspiration inbox. */
 const INSPIRATION_SOURCE = "inspiration";
+
+/** The fourth: an accessory the review offered to rotate for variety. */
+const REFRESH_SOURCE = "refresh";
 
 /** A week is the unit an approved exercise's once-per-week ceiling is counted in. */
 const DAYS_PER_WEEK = 7;
@@ -203,11 +238,30 @@ export function validateNextCycle(
         continue;
       }
 
+      /*
+       * A refresh row is the other row with no baseline: an accessory the
+       * review offered to rotate, with the exercises it may be rotated into
+       * named in the action itself. Like an inspiration row it answers to that
+       * offer rather than to the previous cycle, and it is checked here and
+       * nowhere else.
+       */
+      if (row.sourceType === REFRESH_SOURCE) {
+        checkRefresh({
+          row,
+          path,
+          offers: context.refresh ?? [],
+          draftExerciseIds,
+          usedActionIds,
+          fail,
+        });
+        continue;
+      }
+
       if (!ALLOWED_SOURCE_TYPES.some((source) => source === row.sourceType)) {
         fail(
           13,
           `${path}.sourceType`,
-          `Exercise ${row.exerciseId} has source type "${row.sourceType}"; a planned cycle may only carry established, progression or inspiration exercises.`,
+          `Exercise ${row.exerciseId} has source type "${row.sourceType}"; a planned cycle may only carry established, progression, inspiration or refresh exercises.`,
         );
       }
 
@@ -457,6 +511,105 @@ function checkInspiration(args: {
       13,
       `${path}.targetDurationSeconds`,
       `Exercise ${row.exerciseId} comes from the inspiration inbox, which times nothing, so it may carry no duration target.`,
+    );
+  }
+}
+
+/**
+ * Gate 13: an accessory rotated for variety, against the offer the review made
+ * for that exercise.
+ *
+ * Every clause answers a way the swap could stop being a swap. The row has to
+ * cite an unblocked `refresh_exercise` action, or nothing decided anything was
+ * stale. Its exercise has to be one of THAT action's candidates, because the
+ * candidates were ranked for the exercise being replaced — another action's list
+ * trains another pattern. The replaced exercise has to be gone from the draft,
+ * or the plan has gained volume instead of exchanging it. The targets are the
+ * ones the candidate inherited, held from both sides like an inspiration row.
+ * And it carries no duration: the review inherits reps, and a timed hold's
+ * seconds are not a rep range to swap into.
+ */
+function checkRefresh(args: {
+  row: DraftRow;
+  path: string;
+  offers: readonly NextCycleRefreshOffer[];
+  draftExerciseIds: ReadonlySet<string>;
+  usedActionIds: Set<string>;
+  fail: Fail;
+}): void {
+  const { row, path, offers, draftExerciseIds, usedActionIds, fail } = args;
+
+  const offer =
+    row.allowedActionId === null
+      ? undefined
+      : offers.find((candidate) => candidate.actionId === row.allowedActionId);
+
+  if (offer === undefined) {
+    fail(
+      13,
+      `${path}.allowedActionId`,
+      `Exercise ${row.exerciseId} is planned as a refresh under action ${row.allowedActionId ?? "no action"}, which is not a refresh this review offers.`,
+    );
+    return;
+  }
+
+  const targets = offer.candidates.get(row.exerciseId);
+
+  if (targets === undefined) {
+    fail(
+      13,
+      `${path}.exerciseId`,
+      `Exercise ${row.exerciseId} is not one of the exercises this review offered in place of ${offer.exerciseId}.`,
+    );
+    return;
+  }
+
+  if (draftExerciseIds.has(offer.exerciseId)) {
+    fail(
+      13,
+      `${path}.exerciseId`,
+      `Exercise ${row.exerciseId} refreshes ${offer.exerciseId}, which the draft still carries; a refresh replaces an exercise rather than adding to it.`,
+    );
+  }
+
+  if (usedActionIds.has(offer.actionId)) {
+    fail(
+      12,
+      `${path}.allowedActionId`,
+      `Action ${offer.actionId} is already enacted earlier on this day; one decision authorises one row per day.`,
+    );
+  }
+  usedActionIds.add(offer.actionId);
+
+  if (row.sets > targets.sets) {
+    fail(
+      13,
+      `${path}.sets`,
+      `Exercise ${row.exerciseId} may carry at most ${String(targets.sets)} sets as a refresh of ${offer.exerciseId}, not ${label(row.sets)}.`,
+    );
+  }
+
+  if (row.repMin === null || row.repMin < targets.repMin) {
+    fail(
+      13,
+      `${path}.repMin`,
+      `Exercise ${row.exerciseId} may not start below ${String(targets.repMin)} repetitions as a refresh of ${offer.exerciseId}, and asks for ${label(row.repMin)}.`,
+    );
+  }
+
+  if (row.repMax === null || row.repMax > targets.repMax) {
+    fail(
+      13,
+      `${path}.repMax`,
+      `Exercise ${row.exerciseId} may not reach past ${String(targets.repMax)} repetitions as a refresh of ${offer.exerciseId}, and asks for ${label(row.repMax)}.`,
+    );
+  }
+
+  if (row.targetDurationSeconds !== null) {
+    fail(
+      13,
+      `${path}.targetDurationSeconds`,
+      `Exercise ${row.exerciseId} is a refresh of ${offer.exerciseId}, which inherits a repetition range, so it may carry no duration target.`,
     );
   }
 }

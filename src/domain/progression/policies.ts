@@ -21,7 +21,16 @@ export type Unit = "kg" | "lb";
  */
 export type SessionMode = "reps" | "time" | "cardio";
 
-export type Policy = "off" | "linear" | "greyskull" | "double" | "time";
+export type Policy =
+  | "off"
+  | "linear"
+  | "greyskull"
+  | "double"
+  | "time"
+  | "percentage"
+  | "tm"
+  | "volume"
+  | "wave";
 
 export const POLICIES = [
   "off",
@@ -29,13 +38,27 @@ export const POLICIES = [
   "greyskull",
   "double",
   "time",
+  "percentage",
+  "tm",
+  "volume",
+  "wave",
 ] as const satisfies readonly Policy[];
 
 export const PRESCRIPTION_KINDS = ["first", "up", "hold", "deload", "off"] as const;
 
-/** Which policies can sensibly drive which logging mode. */
+/**
+ * Which policies can sensibly drive which logging mode.
+ *
+ * The four reference- and volume-driven policies are reps work only, and
+ * loaded reps work at that: each of them either reads a maximum expressed in
+ * kilograms or adds a plate once the sets stop growing, and a plank or a
+ * treadmill interval has neither a maximum nor a plate. `POLICIES_FOR` can
+ * only see the mode, so the modality itself is refused a step further out —
+ * `strategyAllowsModality` in `strategy-map.ts`, which the planning gates and
+ * the editor read.
+ */
 export const POLICIES_FOR: Record<SessionMode, readonly Policy[]> = {
-  reps: ["off", "linear", "greyskull", "double"],
+  reps: ["off", "linear", "greyskull", "double", "percentage", "tm", "volume", "wave"],
   time: ["off", "time"],
   cardio: ["off"],
 };
@@ -46,6 +69,10 @@ export const POLICY_NAME: Record<Policy, string> = {
   greyskull: "Greyskull LP",
   double: "Double progression",
   time: "Add time",
+  percentage: "Percentage of a maximum",
+  tm: "Training max percentages",
+  volume: "Volume progression",
+  wave: "5/3/1 waves",
 };
 
 export const POLICY_DESC: Record<Policy, string> = {
@@ -57,17 +84,33 @@ export const POLICY_DESC: Record<Policy, string> = {
   double:
     "Work up through a rep range at the same weight. Reach the top of the range in every set and the weight goes up, reps back to the bottom.",
   time: "Hold every set for the full duration and the target goes up.",
+  percentage:
+    "Every working set is a share of your best estimated maximum. Hit them all and the maximum the share is taken from moves up.",
+  tm: "Percentages of a training max — a deliberately conservative number — rather than of a true maximum. Repeated misses cut the training max by 10 %.",
+  volume:
+    "The same weight for one more set each time. At the set ceiling the weight goes up and the sets go back to where they started.",
+  wave: "Four weeks that repeat: fives, threes, a single, then a light week. Each week's top set is a percentage of your training max, taken for as many reps as you can.",
 };
 
 /**
  * Sessions of repeated misses before a deload. Greyskull resets on the first
  * failure by design; the general linear policy gives you two more cracks at it.
+ *
+ * The percentage policies are stricter than the linear ones: they prescribe a
+ * share of a maximum, so two missed sessions say the maximum itself is wrong
+ * rather than that the day was bad. The wave carries a 0 because it does not
+ * count misses at all — its light week arrives on schedule, and a missed week
+ * is repeated rather than deloaded.
  */
 export const DELOAD_AFTER: Record<Exclude<Policy, "off">, number> = {
   linear: 3,
   greyskull: 1,
   double: 3,
   time: 3,
+  percentage: 2,
+  tm: 2,
+  volume: 3,
+  wave: 0,
 };
 
 export const DELOAD_FACTOR = 0.9;
@@ -80,6 +123,56 @@ export const DEFAULT_SEC_INCREMENT = 5;
  * variation.
  */
 export const MAX_BW_SETS = 6;
+
+/**
+ * The set ceiling volume progression climbs to, for the same reason
+ * `MAX_BW_SETS` exists: past six working sets of one exercise the honest next
+ * step is a heavier bar, not a longer evening. Well inside
+ * `PLANNED_TARGET_BOUNDS.sets`, which a unit test pins it against so a plan a
+ * policy prescribed can never fail the schema that stores it.
+ */
+export const MAX_SETS = 6;
+
+/**
+ * The share of the reference a percentage policy works at when the plan states
+ * none. 0.75 is the middle of the range a five-rep working set actually sits
+ * in, and low enough that an estimate drawn from a set of twelve does not turn
+ * into a maximal attempt.
+ */
+export const DEFAULT_PERCENT_OF_MAX = 0.75;
+
+/**
+ * What a training-max policy works at when the plan states no share. Higher
+ * than `DEFAULT_PERCENT_OF_MAX` because the number it is a share OF is already
+ * discounted: `trainingMaxOf` takes 90 % of the estimate before this applies.
+ */
+export const DEFAULT_TM_WORK_PERCENT = 0.9;
+
+/**
+ * What a stated share may be. Floored because a plan asking for 5 % of a
+ * maximum is a mistyped decimal, and capped at the maximum itself: a policy
+ * that prescribes more than the reference is prescribing a personal record
+ * every session, which no progression rule should be able to do on its own.
+ */
+export const PERCENT_OF_MAX_BOUNDS = { min: 0.3, max: 1 } as const;
+
+/**
+ * The wave, week by week: the ramp its sets climb as shares of the training
+ * max, and the reps its top set is taken for.
+ *
+ * Wendler's 5/3/1 as the numbers are usually written. The fourth week is the
+ * light one, which is why it is scheduled rather than earned — a wave deloads
+ * because four weeks have passed, not because anything was missed.
+ */
+export const WAVE_SCHEDULE = [
+  { reps: 5, ramp: [0.65, 0.75, 0.85] },
+  { reps: 3, ramp: [0.7, 0.8, 0.9] },
+  { reps: 1, ramp: [0.75, 0.85, 0.95] },
+  { reps: 5, ramp: [0.4, 0.5, 0.6] },
+] as const;
+
+/** The light week's index in `WAVE_SCHEDULE`, and the length of one wave. */
+export const WAVE_DELOAD_WEEK = WAVE_SCHEDULE.length - 1;
 
 /**
  * Default load step. Lower-body lifts take the bigger jump — that is the

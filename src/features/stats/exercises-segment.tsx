@@ -14,6 +14,7 @@ import { useState } from "react";
 
 import { SelectRow } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { recordDaysOf, type RecordHistoryPoint } from "@/domain/stats/records";
 import { LineChart, type ChartPoint } from "@/features/stats/line-chart";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
@@ -22,7 +23,11 @@ import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import type { LoggedExercise } from "@/server/stats/repository";
 
 type ExercisesResponse = { exercises: LoggedExercise[] };
-type SeriesResponse = ExerciseSeries & { exerciseId: string };
+type SeriesResponse = ExerciseSeries & {
+  exerciseId: string;
+  /** Every stored estimate for this lift, which is where the markers come from. */
+  records: RecordHistoryPoint[];
+};
 
 /** What each curve is measuring, said in the reader's own units. */
 const METRIC_TITLES = {
@@ -126,16 +131,37 @@ function SeriesCard({ series, unit }: { series: SeriesResponse; unit: EntryUnit 
   const suffix =
     series.metric === "e1rm" ? unit : series.metric === "duration" ? "s" : "";
 
-  const points: ChartPoint[] = series.points.map((point) => ({
-    t: Date.parse(point.performedAt),
-    y: scale(point.value),
-    ...(point.record ? { record: true } : {}),
-    ...(point.weightKg !== undefined && point.reps !== undefined
-      ? {
-          note: `${String(Math.round(fromKilograms(point.weightKg, unit) * 10) / 10)} ${unit} × ${String(point.reps)}`,
-        }
-      : {}),
-  }));
+  /*
+   * Records come off the STORED estimates rather than off the plotted series.
+   * The curve is capped at the most recent sessions, so a running maximum over
+   * it would mark its oldest point as a record whenever the real one was set
+   * before the cap — and for a metric other than an estimate there are no
+   * stored records at all, which is why the series' own flag still stands for
+   * a rep count or a hold.
+   */
+  const recordDays = recordDaysOf(series.records ?? []);
+  const isRecord = (point: { performedAt: string; record: boolean }) =>
+    series.metric === "e1rm"
+      ? recordDays.has(point.performedAt.slice(0, 10))
+      : point.record;
+
+  const points: ChartPoint[] = series.points.map((point) => {
+    const record = isRecord(point);
+    const set =
+      point.weightKg !== undefined && point.reps !== undefined
+        ? `${String(Math.round(fromKilograms(point.weightKg, unit) * 10) / 10)} ${unit} × ${String(point.reps)}`
+        : null;
+    // Labelled as well as ringed: a ring says "look here" and the tooltip is
+    // where the reader finds out what it means.
+    const note = [set, record ? "Record" : null].filter((part) => part !== null);
+
+    return {
+      t: Date.parse(point.performedAt),
+      y: scale(point.value),
+      ...(record ? { record: true } : {}),
+      ...(note.length === 0 ? {} : { note: note.join(" · ") }),
+    };
+  });
 
   return (
     <>

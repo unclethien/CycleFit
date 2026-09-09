@@ -174,6 +174,67 @@ describe("day rules", () => {
 
     expect(parsed.days[0]?.exercises[0]?.progressionStrategy).toBe("manual");
     expect(parsed.days[0]?.exercises[0]?.sourceType).toBe("established");
+    expect(parsed.days[0]?.exercises[0]?.trainingMaxKg).toBeNull();
+    expect(parsed.days[0]?.exercises[0]?.percentOfMax).toBeNull();
+  });
+
+  const accepts = (overrides: Record<string, unknown>) =>
+    cyclePlanSchema.safeParse(dayWith({ exercises: [{ ...exercise, ...overrides }] }))
+      .success;
+
+  it("accepts a training max and a share on the rules that use them", () => {
+    expect(accepts({ progressionStrategy: "training_max", trainingMaxKg: 100 })).toBe(
+      true,
+    );
+    expect(accepts({ progressionStrategy: "wave_531", trainingMaxKg: 100 })).toBe(true);
+    expect(
+      accepts({ progressionStrategy: "percentage_based", percentOfMax: 0.75 }),
+    ).toBe(true);
+    expect(accepts({ progressionStrategy: "volume_progression" })).toBe(true);
+  });
+
+  it("refuses a percentage or wave rule on a row measured in seconds", () => {
+    for (const progressionStrategy of [
+      "percentage_based",
+      "training_max",
+      "volume_progression",
+      "wave_531",
+    ]) {
+      expect(
+        accepts({
+          progressionStrategy,
+          repMin: null,
+          repMax: null,
+          targetDurationSeconds: 45,
+        }),
+      ).toBe(false);
+      // And on one that states no rep target at all: there is nothing for the
+      // percentage to be taken for.
+      expect(accepts({ progressionStrategy, repMin: null, repMax: null })).toBe(false);
+    }
+  });
+
+  it("refuses a reference on a rule that does not read one", () => {
+    expect(accepts({ progressionStrategy: "linear", trainingMaxKg: 100 })).toBe(false);
+    expect(
+      accepts({ progressionStrategy: "percentage_based", trainingMaxKg: 100 }),
+    ).toBe(false);
+    expect(accepts({ progressionStrategy: "manual", percentOfMax: 0.75 })).toBe(false);
+  });
+
+  it("refuses a share outside the band a working set can sit in", () => {
+    expect(
+      accepts({ progressionStrategy: "percentage_based", percentOfMax: 1.2 }),
+    ).toBe(false);
+    expect(
+      accepts({ progressionStrategy: "percentage_based", percentOfMax: 0.05 }),
+    ).toBe(false);
+  });
+
+  it("rejects a training max a numeric(6,2) column would overflow", () => {
+    expect(
+      accepts({ progressionStrategy: "training_max", trainingMaxKg: 100_000 }),
+    ).toBe(false);
   });
 });
 

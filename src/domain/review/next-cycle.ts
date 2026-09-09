@@ -15,13 +15,19 @@ import {
 } from "@/domain/workouts/planned-set-prescription";
 import { toKilograms } from "@/lib/workouts/load-units";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
-import type { AllowedActionKind, AllowedActionView } from "@/lib/reviews/contract";
+import type {
+  AllowedActionKind,
+  AllowedActionView,
+  RefreshCandidate,
+} from "@/lib/reviews/contract";
 
+import { explain } from "./explanations";
 import type {
   ReviewCycleDay,
   ReviewCycleStructure,
   ReviewPlannedExercise,
 } from "./inputs";
+import { refreshOffersOf, type RefreshOffer } from "./refresh-offer";
 
 /**
  * The next cycle, with no model in the loop.
@@ -32,6 +38,12 @@ import type {
  * offers an unblocked progression action for that exercise. Everything else is
  * held, which is what makes this a plan a person can approve without reading
  * it twice — nothing in it is a surprise.
+ *
+ * One exception, and it is one the review authorised by name: where the review
+ * offers to refresh a stale accessory, the top candidate of that offer takes the
+ * slot on every day the outgoing exercise appears. The exercise changes and the
+ * slot does not — same group, same rest, the targets the offer inherited — so
+ * the swap is still a plan nobody has to read twice.
  *
  * The action's `id` travels on every row as `allowedActionId`, so what the
  * draft did can be traced back to the decision that authorised it, and the
@@ -106,8 +118,23 @@ export function buildDeterministicDraft(
     if (!warnings.includes(message)) warnings.push(message);
   };
 
-  const counts = { up: 0, held: 0, deloaded: 0, pain: 0 };
+  const counts = { up: 0, held: 0, deloaded: 0, pain: 0, refreshed: 0 };
   const counted = new Set<string>();
+
+  /*
+   * The swaps this draft carries out, by the exercise each one replaces.
+   *
+   * The top candidate, on every day the outgoing exercise appears: the review
+   * ranked them for that exercise, and leaving one day behind would keep an
+   * accessory the review found stale while adding its replacement beside it —
+   * more volume rather than a change of scenery, and a shape gate 13 refuses.
+   */
+  const refreshByExercise = new Map(
+    refreshOffersOf(input.actions).flatMap((offer) => {
+      const candidate = offer.candidates[0];
+      return candidate === undefined ? [] : [[offer.exerciseId, { offer, candidate }]];
+    }),
+  );
 
   const days = [...rotatePreviousCycle(input.previous, input.startsOn).days]
     // Built in the fortnight's own order, so the warnings and the counts read
@@ -115,7 +142,33 @@ export function buildDeterministicDraft(
     .sort((a, b) => a.dayIndex - b.dayIndex)
     .map((day) => {
       const planned = day.isRest ? [] : day.exercises;
-      const rows = planned.map((exercise) => {
+      const rows = planned.map((exercise): DraftRow => {
+        const swap = refreshByExercise.get(exercise.exerciseId);
+
+        if (swap !== undefined) {
+          if (!counted.has(exercise.exerciseId)) {
+            counted.add(exercise.exerciseId);
+            counts.refreshed += 1;
+          }
+
+          return {
+            exercise,
+            // The candidate's own targets, which are the outgoing row's
+            // inherited and clamped: the slot keeps its volume, so a superset
+            // built on a shared set count still holds after the swap.
+            bundle: {
+              sets: swap.candidate.sets,
+              repMin: swap.candidate.repMin,
+              repMax: swap.candidate.repMax,
+              targetLoad: null,
+              targetDurationSeconds: null,
+            },
+            changed: true,
+            action: null,
+            refresh: swap,
+          };
+        }
+
         const actions = byExercise.get(exercise.exerciseId) ?? [];
         const move = unblockedMove(actions, exercise.exerciseId);
         const bundle = move === null ? currentOf(exercise) : bundleOf(move, exercise);
@@ -133,7 +186,13 @@ export function buildDeterministicDraft(
             `${exercise.name} has warm-up or varying set targets, so its targets stay exactly as they are.`,
           );
 
-        return { exercise, bundle, changed, action: enacted(actions, move) };
+        return {
+          exercise,
+          bundle,
+          changed,
+          action: enacted(actions, move),
+          refresh: null,
+        };
       });
 
       const groups = keptGroups(day, rows, warn);
@@ -148,7 +207,9 @@ export function buildDeterministicDraft(
           draftExercise(
             row,
             groupIds,
-            explanationFor(row.exercise.exerciseId, byExercise),
+            row.refresh === null
+              ? explanationFor(row.exercise.exerciseId, byExercise)
+              : refreshExplanation(row.exercise, row.refresh),
             input.previous.unit,
           ),
         ),
@@ -164,6 +225,16 @@ export function buildDeterministicDraft(
     days,
   };
 }
+
+/** What the draft's summary counts, and the only tally the caller reads. */
+type DraftCounts = {
+  up: number;
+  held: number;
+  deloaded: number;
+  pain: number;
+  /** Accessories the review's refresh offer replaced. */
+  refreshed: number;
+};
 
 const CYCLE_DAYS = 14;
 
@@ -233,12 +304,30 @@ function carriesLoad(exercise: ReviewPlannedExercise): boolean {
   );
 }
 
+/** One swap this draft carries out: the offer, and the candidate it applies. */
+type AppliedRefresh = { offer: RefreshOffer; candidate: RefreshCandidate };
+
 type DraftRow = {
+  /** The row of the reviewed cycle. On a refreshed row, the one being replaced. */
   exercise: ReviewPlannedExercise;
   bundle: TargetBundle;
   changed: boolean;
   action: AllowedActionView | null;
+  /** Non-null where the review's refresh offer replaces this exercise. */
+  refresh: AppliedRefresh | null;
 };
+
+/**
+ * What a refreshed row progresses by.
+ *
+ * Not the outgoing row's strategy: that was chosen for the movement leaving the
+ * plan, and a percentage of a maximum or a training max belongs to the exercise
+ * it was measured on, not to whatever takes its place. Reps first and load once
+ * the range is full is the rule that fits every movement a candidate can be —
+ * they all count repetitions — and it invents no weight for one that has never
+ * been loaded.
+ */
+const REFRESH_STRATEGY = "double_progression";
 
 function draftExercise(
   row: DraftRow,
@@ -247,6 +336,10 @@ function draftExercise(
   unit: Unit,
 ): PlanDraftExercise {
   const { exercise, bundle } = row;
+
+  if (row.refresh !== null) {
+    return refreshedExercise(row, row.refresh, groupIds, explanation);
+  }
   const sets = Math.max(1, bundle.sets ?? exercise.plannedSets?.items.length ?? 1);
 
   return {
@@ -284,6 +377,71 @@ function draftExercise(
     sourceType: row.changed ? "progression" : "established",
     explanation,
   };
+}
+
+/**
+ * A row for the exercise that takes a stale accessory's place.
+ *
+ * The slot survives, the movement changes: the group, the rest and the position
+ * in the day are the outgoing row's, and everything the plan would have to
+ * invent for a movement nobody has logged is left empty. No load, because there
+ * is no history to carry one over from and the review authorised none; no
+ * duration, because the offer is stated in repetitions; no effort target,
+ * because the outgoing row's RIR was calibrated against another exercise.
+ *
+ * `plannedSets` is deliberately null rather than the outgoing sequence: that
+ * sequence may carry warm-ups at the old exercise's weights, and a fresh
+ * movement is planned as one uniform target the logger derives its sets from.
+ */
+function refreshedExercise(
+  row: DraftRow,
+  refresh: AppliedRefresh,
+  groupIds: ReadonlySet<string>,
+  explanation: string,
+): PlanDraftExercise {
+  const { exercise } = row;
+  const { candidate } = refresh;
+
+  return {
+    groupId:
+      exercise.groupId !== null && groupIds.has(exercise.groupId)
+        ? exercise.groupId
+        : null,
+    plannedSets: null,
+    exerciseId: candidate.exerciseId,
+    allowedActionId: refresh.offer.actionId,
+    sets: candidate.sets,
+    repMin: candidate.repMin,
+    repMax: candidate.repMax,
+    targetLoadKg: null,
+    targetDurationSeconds: null,
+    targetRir: null,
+    targetRpe: null,
+    restSeconds: exercise.restSeconds ?? 0,
+    progressionStrategy: REFRESH_STRATEGY,
+    sourceType: "refresh",
+    explanation,
+  };
+}
+
+/**
+ * Why this row replaced another, in the review's own words where it had them.
+ *
+ * The action's sentence first: it was written when the offer was assembled and
+ * already names both exercises, so the plan and the review card cannot end up
+ * saying different things about one swap. The reason code is re-rendered only
+ * when a stored action carried no sentence at all.
+ */
+function refreshExplanation(
+  exercise: ReviewPlannedExercise,
+  refresh: AppliedRefresh,
+): string {
+  if (refresh.offer.why !== "") return refresh.offer.why;
+
+  return explain(refresh.candidate.why, {
+    exerciseName: exercise.name,
+    replacementName: refresh.candidate.name,
+  });
 }
 
 /**
@@ -483,7 +641,7 @@ function currentOf(exercise: ReviewPlannedExercise): TargetBundle {
 }
 
 function tally(
-  counts: { up: number; held: number; deloaded: number; pain: number },
+  counts: DraftCounts,
   move: AllowedActionView | null,
   actions: readonly AllowedActionView[],
 ): void {
@@ -519,14 +677,18 @@ function cycleTitle(previous: ReviewCycleStructure): string {
  * Counts rather than sentences. "2 up, 3 held" reads at a glance and cannot
  * fall into the singular/plural traps a generated sentence would.
  */
-function summarize(
-  dayCount: number,
-  counts: { up: number; held: number; deloaded: number; pain: number },
-): string {
+function summarize(dayCount: number, counts: DraftCounts): string {
   const total = counts.up + counts.held + counts.deloaded + counts.pain;
-  const shape = `The same ${String(dayCount)} days, order and exercises as last cycle.`;
+  const shape =
+    counts.refreshed === 0
+      ? `The same ${String(dayCount)} days, order and exercises as last cycle.`
+      : `The same ${String(dayCount)} days and order as last cycle, with ${plural(counts.refreshed, "exercise")} swapped for variety.`;
 
   if (total === 0) return `${shape} There was nothing to progress.`;
 
   return `${shape} Targets: ${String(counts.up)} up, ${String(counts.held)} held, ${String(counts.deloaded)} deloaded, ${String(counts.pain)} held while pain settles.`;
+}
+
+function plural(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
 }

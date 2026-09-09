@@ -1,0 +1,165 @@
+import { z } from "zod";
+
+/**
+ * The Web Push contract shared by the server, the settings screen and the
+ * service worker (docs/PWA.md "Web Push", PRODUCT_SPEC.md §21).
+ *
+ * Isomorphic on purpose: the sender assembles a payload here, the settings
+ * screen reads and writes preferences against the same schemas, and the
+ * endpoint the browser hands us is validated by the same shape the route
+ * stores. A second, hand-kept notion of "what a topic is called" is exactly
+ * how a preference silently reads as "not subscribed" — `notification_preferences`
+ * has one column per topic for the same reason (DATA_MODEL.md).
+ */
+
+/**
+ * The closed topic set. Adding one is code plus a migration for the
+ * preferences column; `push_deliveries.topic` is text and needs neither.
+ */
+export const PUSH_TOPICS = [
+  "rest_complete",
+  "workout_reminder",
+  "cycle_ending",
+  "ai_plan_ready",
+  "inspiration_analyzed",
+] as const;
+
+export type PushTopic = (typeof PUSH_TOPICS)[number];
+
+/**
+ * What each switch says on the settings screen.
+ *
+ * The descriptions carry the two honest caveats rather than hiding them in
+ * docs: there is no scheduler behind the reminder, and the rest notification
+ * is a local timer an operating system may discard.
+ */
+export const PUSH_TOPIC_COPY: Record<PushTopic, { title: string; body: string }> = {
+  rest_complete: {
+    title: "Rest is over",
+    body: "Scheduled on this device when a rest starts. Best effort — iOS may suspend the timer before it fires.",
+  },
+  workout_reminder: {
+    title: "Workout reminder",
+    body: "Sent when the app is next opened on a planned day after your reminder time and you have not started yet.",
+  },
+  cycle_ending: {
+    title: "Cycle ending",
+    body: "Sent when the app is next opened and your active cycle has two days or fewer left.",
+  },
+  ai_plan_ready: {
+    title: "Plan ready",
+    body: "Sent when a next cycle has finished drafting.",
+  },
+  inspiration_analyzed: {
+    title: "Inspiration analysed",
+    body: "Sent when a clip you attached has candidates waiting for review.",
+  },
+};
+
+/**
+ * `HH:MM`, 24-hour, in the user's own zone.
+ *
+ * Wall-clock rather than an instant: "remind me at 18:30" survives the user
+ * moving between zones, which an instant would not, and the reminder is
+ * evaluated against the same profile zone the plan's days are measured in.
+ */
+export const REMINDER_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const topicSwitchShape = {
+  rest_complete: z.boolean(),
+  workout_reminder: z.boolean(),
+  cycle_ending: z.boolean(),
+  ai_plan_ready: z.boolean(),
+  inspiration_analyzed: z.boolean(),
+  // A missing key here would compile as "topic not offered" and silently never
+  // reach a switch on the screen; this makes it a type error instead.
+} satisfies Record<PushTopic, z.ZodBoolean>;
+
+export const topicSwitchesSchema = z.object(topicSwitchShape);
+
+export type TopicSwitches = z.infer<typeof topicSwitchesSchema>;
+
+export const notificationPreferencesSchema = z.object({
+  topics: topicSwitchesSchema,
+  reminderLocalTime: z
+    .string()
+    .regex(REMINDER_TIME_PATTERN, "Reminder time must be HH:MM in 24-hour form")
+    .nullable(),
+});
+
+export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
+
+/** Every topic off and no reminder time — what a user who never chose has. */
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  topics: {
+    rest_complete: false,
+    workout_reminder: false,
+    cycle_ending: false,
+    ai_plan_ready: false,
+    inspiration_analyzed: false,
+  },
+  reminderLocalTime: null,
+};
+
+/**
+ * A browser's subscription, as `PushSubscription.toJSON()` produces it.
+ *
+ * `expirationTime` is epoch milliseconds when the browser reports one at all,
+ * which is almost never; it is accepted rather than required because omitting
+ * it and reporting `null` mean the same thing and both arrive in practice.
+ */
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url("A subscription endpoint must be an absolute URL").max(2048),
+  keys: z.object({
+    p256dh: z.string().min(1).max(255),
+    auth: z.string().min(1).max(255),
+  }),
+  expirationTime: z.number().int().nonnegative().nullable().optional(),
+});
+
+export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+
+/** Identifies which endpoint to forget; the only thing a removal needs. */
+export const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().url().max(2048),
+});
+
+/**
+ * The encrypted body a notification is delivered as.
+ *
+ * `tag` collapses repeats of the same event into one notification rather than
+ * stacking them, and `url` is where a tap lands — both are read by the service
+ * worker, which validates the payload itself because any application server
+ * holding the subscription could have sent it.
+ */
+export const pushPayloadSchema = z.object({
+  topic: z.enum(PUSH_TOPICS),
+  title: z.string().min(1).max(120),
+  body: z.string().min(1).max(400),
+  /** Always app-relative, so the worker can resolve it against its own origin. */
+  url: z.string().startsWith("/", "A notification URL must be app-relative"),
+  tag: z.string().min(1).max(120),
+});
+
+export type PushPayload = z.infer<typeof pushPayloadSchema>;
+
+/** A payload without the topic the sender already knows. */
+export type PushMessage = Omit<PushPayload, "topic">;
+
+/**
+ * The message the workout screen posts to the active worker so a rest can be
+ * announced while the page is hidden (docs/PWA.md "Web Push").
+ *
+ * `at` is epoch milliseconds rather than a duration: the page may be hidden
+ * before the worker gets the message, and a deadline stays correct where a
+ * countdown started at receipt would not.
+ */
+export const REST_NOTIFICATION_MESSAGE = "schedule-rest-notification";
+
+export const restNotificationMessageSchema = z.object({
+  type: z.literal(REST_NOTIFICATION_MESSAGE),
+  at: z.number().int().positive(),
+  title: z.string().min(1).max(120),
+});
+
+export type RestNotificationMessage = z.infer<typeof restNotificationMessageSchema>;

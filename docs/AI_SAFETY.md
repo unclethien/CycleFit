@@ -106,15 +106,38 @@ approval):
     The inspiration offer is cycle-scope and names no exercise of its own, so
     its id is checked by gate 13 for the exercise it carries and by this gate
     for the once-a-day rule.
-13. `sourceType` must be `established`, `progression` or `inspiration`. An
-    `inspiration` row is checked against the offer the review made (§19) and
-    nowhere else: the offer must exist — a caller that never read the inbox
-    passes none, and no offer refuses every such row — the exercise must be one
-    it lists, the row must cite the review's own cycle-scope
+13. `sourceType` must be `established`, `progression`, `inspiration` or
+    `refresh`. An `inspiration` row is checked against the offer the review made
+    (§19) and nowhere else: the offer must exist — a caller that never read the
+    inbox passes none, and no offer refuses every such row — the exercise must
+    be one it lists, the row must cite the review's own cycle-scope
     `introduce_inspiration_exercise` id, it may not exceed the offered sets or
     reach outside the offered rep range, it may carry no duration, and it may
     appear once per plan week. An approved exercise is being tried, not
     programmed.
+
+    A `refresh` row answers to the review's `refresh_exercise` offers the same
+    way: the row must cite an unblocked offer's own action id, the exercise must
+    be one that offer ranked (never another offer's candidate — the candidates
+    were ranked for one exercise's pattern and muscles), the exercise the offer
+    replaces must be absent from the whole draft, and the row may not exceed the
+    candidate's sets or reach outside its rep range and may carry no duration. A
+    rotation replaces rather than adds, so a draft that keeps the old exercise
+    on any day and plans a candidate anywhere is refused. Declining an offer is
+    always legal: an offer is not an instruction, and a draft that took none of
+    them is a valid plan.
+
+    Refresh candidates widen nothing. The pool the gates read is
+    `findPlanningCandidates` plus the exercises approved in the inspiration
+    inbox, and the ranking that produces candidates draws from exactly that
+    pool — so gates 3, 4 and 5 still apply to every rotated row, and a
+    replacement the user's equipment, restrictions or experience would refuse
+    cannot arrive through a refresh. A disliked exercise and every exercise the
+    fortnight flagged pain on are excluded from the ranking as well. The novelty
+    preference decides only how _readily_ an accessory rotates: it can never
+    unblock a pain-flagged exercise, never rotate one of the plan's compounds,
+    and `consistent` rotates nothing at all.
+
 14. No historical mutation: validation runs against a plan targeting future
     `training_cycles`/`workout_days` only; nothing in the pipeline can write
     to a completed session, log, or past cycle.
@@ -315,7 +338,10 @@ muscle/equipment words it returned (`exercise_candidates.proposed_name` and its
 `normalized` envelope, which reach a later prompt through the review's offer),
 exercise descriptions (`exercises.description`, especially
 imported/user-created), any imported spreadsheet text (`exercise_import_records
-.raw_data`). None of this is ever treated as an instruction to the model.
+.raw_data`), and the names and reason sentences of a review's refresh offers
+(fenced in a `refresh` block by the next-cycle prompt — a candidate can be an
+exercise the user created from their own inbox, and the reason quotes an
+exercise name). None of this is ever treated as an instruction to the model.
 
 Defense layers:
 

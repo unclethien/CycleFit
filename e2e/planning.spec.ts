@@ -187,6 +187,57 @@ test.describe("onboarding and planning", () => {
     }
   });
 
+  test("a training max entered in the builder becomes today's opening weight", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Percenter");
+      await onboard(page);
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+
+      // --- the first exercise of today goes onto a training-max rule -------
+      await page.getByTestId("exercise-row-0-0").click();
+      // Reps rather than a hold: a share of a maximum for a number of reps is
+      // the only shape this rule has, and the picker offers it on no other.
+      await page.getByTestId("pick-target-mode-0-0-reps").click();
+      await page.getByTestId("rep-min-0-0-value").fill("5");
+      await page.getByTestId("rep-max-0-0-value").fill("5");
+
+      await page.getByTestId("progression-0-0").click();
+      await page.getByTestId("pick-progression-0-0-training_max").click();
+
+      // --- with the reference the percentages are taken of -----------------
+      await page.getByTestId("training-max-0-0-value").fill("100");
+      await page.getByTestId("exercise-settings-done-0-0").click();
+
+      await page.getByTestId("save-cycle").click();
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+
+      await page.getByTestId("activate-cycle").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      // --- and the first session opens on 90 % of it, not on nothing -------
+      await expect(page.getByTestId("start-workout")).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      const row = page.getByTestId(/^set-row-/).first();
+      await expect(row).toBeVisible({ timeout: 20_000 });
+      const load = row.getByRole("textbox", { name: "Load (kg)" });
+      await expect(load).toBeVisible({ timeout: 20_000 });
+
+      // Nothing has been lifted yet, so this weight can only have come from
+      // the training max — the engine invents no first load without one.
+      await expect(load).toHaveValue("90");
+      await expect(page.getByTestId(/^prescription-/).first()).toContainText("First");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("a discarded proposal leaves the manual builder as the way through", async ({
     page,
   }) => {

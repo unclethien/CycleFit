@@ -77,11 +77,15 @@ export const PROGRESSION_STRATEGY_HINTS: Record<
   time_progression: "Hold a little longer each time.",
   bodyweight_progression: "More reps, then more sets, then added load.",
   repetition_progression: "Fixed load; the reps climb.",
-  percentage_based: "Work at a share of your best estimate.",
+  percentage_based: "Work at a share of your best estimated max.",
   training_max: "Percentages of a training max you set.",
-  volume_progression: "Add a set first, then add load.",
-  wave_531: "Heavy, medium and light waves, then a deload.",
+  volume_progression: "Add a set each time, then add load.",
+  wave_531: "Fives, threes, a single, then a light week.",
 };
+
+/** Said where the four loaded-reps rules are offered, and where they are not. */
+export const LOADED_REPS_STRATEGY_NOTE =
+  "Percentage, training-max, volume and wave rules need an exercise logged with a weight and reps.";
 
 /** One line under each group kind in the builder's picker. */
 export const EXERCISE_GROUP_KIND_HINTS: Record<

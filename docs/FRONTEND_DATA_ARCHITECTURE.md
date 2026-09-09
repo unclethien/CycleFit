@@ -59,6 +59,21 @@ a partial. Never key on a subset and rely on client-side re-filtering of a
 broader cached list — that reintroduces a second, divergent notion of "what
 matches," and defeats server-side filtering (§4).
 
+`statsKeys` is the same rule applied to windows. `/stats` is a Server Component
+shell whose readings are client queries, and every reading's window is part of
+its key: `heatmap(weeks)` for `/api/stats/heatmap`, `muscles(days)` for
+`/api/stats/muscles`, `records(limit)` for `/api/stats/records`,
+`volume(weeks)` for `/api/stats/volume` (4, 8 or 12), and
+`series(exerciseId)` for `/api/stats/exercise/[exerciseId]/e1rm`, which carries the
+lift's stored estimated-1RM history alongside its series so the curve and the
+record marks on it can never come from two different reads. Picking a shorter
+volume window therefore fetches those weeks rather than slicing the ones
+already held: the buckets are aggregated per week on the server, and a client
+that re-cut a longer answer would be a second implementation of the same
+arithmetic. The Records tile counts the records inside the heatmap's own
+window, from the timeline the card below it renders — one read, so the tile and
+the list cannot disagree.
+
 ## 3. Invalidation
 
 Prefer targeted invalidation over broad:

@@ -5,6 +5,7 @@ import type { Metadata } from "next";
 
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
 import { requirePageUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 
 import pkg from "../../../../package.json";
 
@@ -42,6 +43,10 @@ export default async function SettingsPage() {
       displayName={user.displayName}
       version={pkg.version}
       notice={notice}
+      // Read on the server so the notification section is absent from the tree
+      // entirely on a deployment without push, rather than hidden by a client
+      // check against an endpoint that answers 404.
+      pushEnabled={env.ENABLE_PUSH}
     />
   );
 }

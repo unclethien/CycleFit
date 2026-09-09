@@ -131,6 +131,17 @@ change moves which day is today from the next read on.
 exercises to high accessory variation. Novelty never overrides safety, equipment,
 progression, recovery, or goals.
 
+What the level decides is how long an accessory may sit in the plan before the
+review offers to rotate it, counting the cycle just finished as its first:
+`consistent` never offers, `balanced` once it has been planned three cycles
+running, `fresh` two, `experimental` after a single one. Two things bypass tenure
+at every level except `consistent` — an exercise the user marked "Not for me",
+and one skipped in at least half of the sessions that planned it (two sessions
+minimum, so one missed workout is not read as avoidance). A favourite is immune
+to tenure alone but not to a dislike or to being skipped. The level never
+touches the plan's compounds, and never rotates an exercise the fortnight
+flagged pain on — that is a stop, not a preference.
+
 ## 9. Exercise modalities & measurements
 
 Never assume weight×reps. Modalities: strength, bodyweight, timed, distance,
@@ -214,6 +225,21 @@ contract: docs/DATA_MODEL.md.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).
+- **Stats readings**: Overview shows the training heatmap for its window with
+  sessions, sets, volume and records set inside that same window, plus the
+  standing records timeline — newest first, the category named in words, the
+  achieving set and the value in the profile's unit; the list itself is not
+  windowed, because a best set from last year is still the record held. Body
+  shows the muscle map and a stacked weekly volume trend over 4, 8 or 12 weeks,
+  one region per exercise so the stack is real tonnage; a region trained
+  without external load (bodyweight, timed, distance) counts its sets with zero
+  volume and is one tap away rather than dropped. Exercises marks the sessions
+  that set an estimated-1RM record on the curve, from the stored estimates
+  rather than from the plotted points, so a capped window cannot claim a record
+  the lifter had already beaten. Every chart carries a summary `aria-label` and
+  a visually hidden table of its values. All of it is read from logged
+  sessions, sets, records and stored estimates; nothing is recomputed for
+  display.
 
 ## 14. Offline (MVP-critical — user's gym has no internet)
 
@@ -230,7 +256,13 @@ Unsynced-count badge on Today. Details: docs/OFFLINE_SYNC.md.
 Strategy abstraction `ProgressionStrategy.evaluate(ctx) → decision`. Initial:
 manual, linear (configurable increment, lb/kg), double_progression (configurable
 rep-range rules), amrap_based, time_progression, bodyweight_progression
-(reps→sets→load→harder variation), repetition_progression. Stall = configurable
+(reps→sets→load→harder variation), repetition_progression, percentage_based (a
+share of the best stored est-1RM), training_max (a share of a training max the
+plan states), volume_progression (sets first, load only at the ceiling),
+wave_531 (fives, threes, a single, then a light week). The last four take a
+share of a recorded maximum, so they need an exercise logged with a load and
+reps and a rep target rather than a duration; with no maximum recorded they name
+no weight and ask for one instead of inventing it. Stall = configurable
 consecutive missed targets (missed WORKOUTS are not failures). Deload options on
 stall: reduce load/volume, hold, change rep range, change exercise. Pain flags
 override progression/deload. Every decision carries reason_code + human
@@ -288,10 +320,24 @@ substitutions, duration trend beyond the shorten signal, energy/recovery
 aggregates, boredom — is additive later; the envelope is versioned so a new
 metric costs no migration.
 
+Each exercise also carries the facts variety is judged on, which are read
+rather than computed: whether it is a **compound or an accessory** (decided from
+its rank-1 movement pattern and whether the movement can carry a load at all —
+a bodyweight push-up is not somebody's bench press), how many **consecutive
+earlier cycles** planned it, how many **completed sessions of a day that
+planned it logged none of its sets**, and whether the user has marked it
+**disliked** or a **favourite** along with any interest score the inbox scored
+it with. Because these arrive from outside the pure computation, an envelope
+computed without them reads every exercise as a compound, so a missing read
+offers to swap nothing rather than offering to replace somebody's squat. They
+are the second version of the envelope; a review stored in the first is not
+migrated or half-read — it fails to parse, and the screen offers to recompute
+it, which is what the versioning is for.
+
 Allowed actions generated deterministically: keep, increase_repetitions,
 increase_weight, decrease_weight, increase_sets, decrease_sets, change_rep_range,
 substitute_exercise, move_workout, shorten_workout, add_recovery,
-introduce_inspiration_exercise, no_change. Each: id, scope, current, proposed,
+introduce_inspiration_exercise, refresh_exercise, no_change. Each: id, scope, current, proposed,
 reason code, explanation, blocked + reasons. AI selects among these. Every kind
 is emitted for a reviewed cycle whether or not it applies, because "why can I
 not do this?" is a question the review has to answer; a blocked action carries
@@ -307,9 +353,34 @@ can I not add an exercise I saw?". Because the offer speaks in sets and reps,
 an approved exercise whose modality is timed, isometric, distance or cardio is
 left out of it and is added to a cycle by hand instead.
 
+`refresh_exercise` is the variety offer, and it is the one action that is not
+emitted for every exercise: a compound gets no row at all rather than a blocked
+one, because "you could swap your squat, but not yet" is not a decision this app
+wants to be one blocker away from making. Every accessory does get one, blocked
+or not, so the review can answer "why is my plan the same as last time?". The
+verdict is §8's rule read once — pain first, then the compound and the
+`consistent` answers, then a dislike, then skipping half of the sessions that
+planned it, then tenure — and unblocking it also needs somewhere to go: up to
+five replacements, best first, each at the outgoing exercise's sets and rep
+range with no weight and no duration, because a replacement has no history to
+carry a load over from. They are drawn from the user's approved inbox first —
+something they went looking for beats something the app found — and then from
+the same planning pool a cycle is built out of, so a refresh can never widen
+what the user's equipment, restrictions and experience already allow, and never
+offers something disliked, pain-flagged, already in the plan or suggested and
+passed over last cycle. Being due with an empty library is its own answer
+(`no_refresh_candidates`) rather than an empty swap. Each candidate carries the
+verdict's reason code, so the sentence on the review card, the sentence the
+planner is given and the sentence in the next plan's diff are one sentence.
+
 **Use deterministic plan.** From the review, one button drafts the next cycle:
 it keeps the previous cycle's structure and applies only the unblocked
-progression decisions, with no model involved. The draft opens on the plan
+progression decisions, with no model involved. An unblocked `refresh_exercise`
+is one of them: the top-ranked replacement takes the accessory's place on every
+day of the fortnight it was planned on, at the offer's own sets and rep range,
+and the plan's diff says it arrived for variety. The choice is deterministic —
+the first candidate, not a random one — so drafting twice cannot quietly give
+two different plans. The draft opens on the plan
 screen, where the user can edit it or throw it away like any other draft;
 approving it completes the old cycle and activates the new one in one
 transaction. It is refused while the review is stale, and asking twice opens
@@ -331,7 +402,7 @@ Input: goal, experience, schedule, equipment, session length, previous cycle,
 cycle review, progression state, allowed actions, pain flags, recovery, history,
 preferences, approved inspiration, novelty. No unrelated private data.
 Output: strict Zod-validated PlanDraft (schemaVersion, 14 days, per-day exercises
-with sets/rep-range/targets/rest/sourceType established|progression|inspiration,
+with sets/rep-range/targets/rest/sourceType established|progression|inspiration|refresh,
 changes[] with reasons, warnings[]). Validation gate: exactly 14 unique day
 offsets, available days, exercise IDs exist, equipment, restrictions, pain flags,
 modality-appropriate fields, rep/load/duration/RIR/RPE/rest bounds, session
@@ -356,9 +427,12 @@ the fortnight just finished — already rotated onto the new start date, so "day
 one" means the same thing to the prompt, the gates and the diff — and, per
 exercise, only the moves the review left unblocked, each with the targets it
 proposes. A blocked move is never sent. There is no weight in the schema and
-none in the prompt.
+none in the prompt. Where the review offered to rotate an accessory (§16) the
+prompt also carries that offer's ranked replacements, each with its sets, rep
+range and the reason the rotation is due; nothing is sent for an accessory whose
+offer is blocked, and the model may decline every offer it is shown.
 
-Three rules decide whether the answer may be shown at all, on top of the ones
+Four rules decide whether the answer may be shown at all, on top of the ones
 every generated plan passes:
 
 - Every exercise it keeps names one of the moves that exercise was offered, and
@@ -374,6 +448,12 @@ every generated plan passes:
   sets and reps the offer proposed, ask for no duration, and appear at most
   once in the fortnight. Everything else must be an established exercise or a
   progression of one.
+- A rotated-in exercise is allowed only where a refresh was offered: it names
+  that offer's own move, is one of the replacements that offer ranked, asks for
+  no more sets than the offer proposed and reps inside its range, asks for no
+  duration, and the exercise it replaces is gone from every day of the
+  fortnight. Half a rotation — the new exercise added while the old one stays —
+  is refused, and so is a replacement the offer never listed.
 
 Weights come from the engine either way. The app copies last cycle's weight
 onto each row, or the weight the named add-weight/deload move prescribed, and
@@ -444,10 +524,38 @@ Passkeys/WebAuthn via maintained library ("open app → Face ID → signed in").
 Multiple passkeys, naming, removal, recovery, admin reset. HTTPS in production.
 Alternative auth requires an ADR.
 
-## 21. Notifications (post-MVP, opt-in)
+## 21. Notifications (opt-in)
 
-Rest complete, interval complete, workout reminder, cycle ending, AI plan ready,
-inspiration analyzed. App fully functional without permission.
+Five topics: rest complete, workout reminder, cycle ending, AI plan ready,
+inspiration analyzed. Every one off until the user turns it on, and the app is
+fully functional without permission — a deployment can leave notifications
+switched off entirely (`ENABLE_PUSH`), and then the Settings section does not
+exist rather than being a switch that fails.
+
+Opt-in twice over. The master switch in Settings asks this browser for
+permission — on the tap, never on load — subscribes it, and turns on rest
+complete alone; the other four are the user's to choose. Turning the master
+switch off unsubscribes this browser and clears every topic, because "off"
+that left the browser addressable from another device would not be off.
+
+iOS bounds the design and the copy says so: notifications need CycleFit
+installed to the Home Screen, and Safari itself is never allowed to receive
+them. A browser that cannot subscribe at all is told that instead of being
+offered the switch.
+
+There is no scheduler, and the settings copy states the two consequences
+rather than implying one exists. The workout reminder and the cycle-ending
+warning are sent when the app is next opened on some device at or after the
+time they became due — a reminder set for 18:30 arrives when something opens
+Today, not at 18:30. The rest notification is a timer inside the service
+worker on the device that started the rest, which the system may stop before
+it fires; it is suppressed when the app is already visible, since the screen
+is showing the countdown. AI plan ready and inspiration analyzed are sent
+behind the response that finished the work, and each event is sent once
+however many times it is noticed.
+
+Interval complete is not a topic: intervals are watched on screen, and a
+notification per interval would be a stream of them nobody asked for.
 
 ## 22. Deployment
 
@@ -490,11 +598,44 @@ failure (lost set / broken timer / janky logging). Contingency: first dogfoodabl
 workout by 2026-10-15, else cut to the deterministic template first cycle
 (never a date slip); openGym stopgap is deep fallback only.
 
-## 26. Workout history imports (future)
+## 26. Workout history imports
 
-`WorkoutImporter { detect, parse }` for Strong/Hevy/FitNotes/CSV/CycleFit
-exports. Unknown exercises enter mapping/review, never dropped. wger importer
-lower priority than Excel.
+A history logged in another app becomes this one's, at `/history/import`. Strong
+ships; Hevy, FitNotes and a CycleFit export are the same shape behind one
+contract, `WorkoutImporter { id, detect, parse }`, and the wger importer stays
+lower priority than the exercise workbook. Details: `docs/WORKOUT_IMPORT.md`.
+
+The rule the feature is judged on is that **no row disappears**. Every data row
+of the file ends up as exactly one of four things, and the run's counts are
+counts of stored rows rather than a tally the code kept:
+
+`rows_seen = imported + pending mapping + skipped as duplicate + failed`
+
+- **Imported** — a set in a real `workout_sessions` row, with `cycle_id` and
+  `workout_day_id` null and `import_run_id` naming the run. Everything
+  downstream reads it through the same tables as a workout logged in the gym,
+  which is why records, the heatmap and the volume split need no import branch.
+- **Pending mapping** — waiting on a name the library does not hold. Only the
+  exact and alias rungs of the matching ladder may answer for the person; a
+  fuzzy or structured suggestion is shown and never applied, because a wrong
+  auto-map writes a bench press into somebody's history as a leg press with no
+  screen that would ever show it. A workout is written whole, so one unanswered
+  exercise holds back every set of the workout it appears in.
+- **Skipped as duplicate** — a workout with the same start instant and name that
+  an earlier run of this user already imported. The identical file is refused
+  outright, by content hash.
+- **Failed** — a row that produced no set, kept with the row number and a
+  sentence: an unreadable date, an unreadable number, a missing exercise name,
+  a blank row, or a rest-timer marker where a set order belongs.
+
+An answer is remembered per user (`exercise_name_mappings`), so a later export
+never asks the same question twice. A whole run can be discarded, which removes
+the workouts it wrote; the remembered names outlive it, because they were the
+person's answers rather than the file's.
+
+An imported workout carries only what the exporting app recorded — no check-in,
+no pain flag, no rest timings — so the history list labels it rather than
+letting a reader mistake a gap in the file for a workout that went badly.
 
 ## 27. E2E journey list (canonical — referenced by tests and plan criteria)
 
@@ -561,7 +702,33 @@ compact inline list gets renumbered by the formatter.
     activation completing the old cycle and starting the new one — and a second
     run with the model down landing on the deterministic plan with its reason
     line
+34. Stats after a workout: one logged session is counted by the Records tile,
+    named in the records timeline with the set that set it, stacked into its
+    body region in the weekly volume trend, and marked as a record on the
+    per-exercise estimated-1RM curve
+35. Turning notifications on: the Settings switch asks this browser for
+    permission on the tap, subscribes it, and stores the endpoint; rest
+    complete is on and the other four are not; a second topic chosen
+    deliberately survives a reload; turning the switch off forgets the browser
+    and clears every topic
+36. Importing a workout history: a Strong export uploaded at `/history/import`
+    accounts for every row on screen, writes the workouts whose names the
+    catalog answered, asks about the one it could not, and on being answered
+    releases the workout that was waiting — which then reads as ordinary
+    history, labelled as imported
+37. A percentage rule from the builder to the bar: the training-max rule picked
+    in an exercise's settings, a training max entered beside it, the cycle
+    activated, and today's first set opening on 90 % of that number rather than
+    on an empty box — while the same rule is not offered at all once the target
+    is a hold measured in seconds
+38. Rotating an accessory nobody enjoys: the exercise marked disliked on its
+    library entry, the fortnight trained and reviewed, the review offering to
+    refresh it with named replacements and the reason it is due, the
+    deterministic next cycle taking the top one and saying so in its diff — and
+    the same setup under "keep the same exercises" offering the rotation
+    blocked, with no replacements and no swap in the plan
 
 Journeys 1-15, 22 and 30 land by Phase 4; 16 and 32 with the cycle-review
 slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29 and
-31 belong to the coach and plan-controls slice of Phase 3.
+31 belong to the coach and plan-controls slice of Phase 3. 34-38 land with
+Phase 7.

@@ -33,6 +33,7 @@ import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-
 import { openAccountNameSheet } from "@/features/settings/account-name-sheet";
 import { AppearanceSection } from "@/features/settings/appearance-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
+import { NotificationsSection } from "@/features/settings/notifications-section";
 import { applyAppearance } from "@/features/ui/theme";
 import {
   EFFORT_SCALE_LABELS,
@@ -109,11 +110,19 @@ export function PreferencesScreen({
   displayName,
   version,
   notice,
+  pushEnabled = false,
 }: {
   displayName: string;
   version: string;
   /** NOTICE.md as read by the route; null when the file is not shipped. */
   notice: string | null;
+  /**
+   * `ENABLE_PUSH`, passed down by the page. Defaults to off so a deployment
+   * without push renders no notification section at all — the section's own
+   * capability checks are about the browser, not about the deployment, and
+   * asking the browser first would show a switch nothing can honour.
+   */
+  pushEnabled?: boolean;
 }) {
   const router = useRouter();
   const query = useQuery({
@@ -170,6 +179,13 @@ export function PreferencesScreen({
           equipment={query.data.equipment}
         />
       )}
+
+      {/*
+        Outside the form on purpose: consent saves the moment a switch moves,
+        because a notification setting the user believes they turned off must
+        not be waiting on a Save button they never pressed.
+      */}
+      {pushEnabled ? <NotificationsSection /> : null}
 
       <Section title="About">
         <Row icon="info" iconTint="var(--blue)" title="Version" value={version} />

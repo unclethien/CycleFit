@@ -275,12 +275,14 @@ describe("<SummaryTiles />", () => {
         summary={{ sessions: 12, sets: 140, volumeKg: 45359.2, streakWeeks: 4 }}
         weeks={26}
         unit="lb"
+        records={3}
       />,
     );
 
     expect(screen.getByTestId("tile-sessions").textContent).toBe("12");
     expect(screen.getByTestId("tile-sets").textContent).toBe("140");
     expect(screen.getByTestId("tile-streak").textContent).toBe("4");
+    expect(screen.getByTestId("tile-records").textContent).toBe("3");
     // 45,359.2 kg is 100,000 lb; a bare six-figure number reads as a set count,
     // so the tile groups it and spells the unit out.
     expect(screen.getByTestId("tile-volume").textContent).toContain("100,000 lb");
@@ -292,9 +294,25 @@ describe("<SummaryTiles />", () => {
         summary={{ sessions: 1, sets: 1, volumeKg: 1234, streakWeeks: 1 }}
         weeks={1}
         unit="kg"
+        records={null}
       />,
     );
 
     expect(screen.getByTestId("tile-volume").textContent).toContain("1,234 kg");
+  });
+
+  it("says nothing about records it could not read rather than none", () => {
+    render(
+      <SummaryTiles
+        summary={{ sessions: 1, sets: 1, volumeKg: 1234, streakWeeks: 1 }}
+        weeks={1}
+        unit="kg"
+        records={null}
+      />,
+    );
+
+    // "0 records in half a year" is a claim about the training; a failed fetch
+    // is not in a position to make it.
+    expect(screen.getByTestId("tile-records").textContent).toBe("—");
   });
 });

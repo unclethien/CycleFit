@@ -47,6 +47,15 @@ export type SessionSummary = {
   exerciseCount: number;
   completedSetCount: number;
   painFlagCount: number;
+  /**
+   * Read out of an export rather than logged here (`import_run_id` set).
+   *
+   * The list says so, because a workout the app never watched happen carries
+   * whatever the exporting app recorded and nothing it did not — no check-in,
+   * no pain flag, no rest timings. Everything else about it is an ordinary
+   * session, which is why this is a label rather than a branch.
+   */
+  imported: boolean;
 };
 
 export type SessionDetailExercise = {
@@ -159,6 +168,8 @@ export async function listRecentSessions(
         select count(*)::int from "exercise_logs" el
         where el."session_id" = "workout_sessions"."id" and el."pain_flag"
       )`,
+      /** A boolean rather than the run id: the list labels, it does not link. */
+      imported: sql<boolean>`${workoutSessions.importRunId} is not null`,
     })
     .from(workoutSessions)
     .leftJoin(workoutDays, eq(workoutDays.id, workoutSessions.workoutDayId))

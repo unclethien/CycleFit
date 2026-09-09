@@ -3,6 +3,7 @@ import {
   cyclePlanSchema,
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
+import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 
@@ -85,6 +86,13 @@ export type GateExercise = TimedExercise & {
   targetLoadKg?: number | null | undefined;
   targetRir: number | null;
   targetRpe: number | null;
+  /**
+   * One of `PROGRESSION_STRATEGIES`. Optional because both real callers — a
+   * parsed draft and a stored plan — always state it, while a fixture asking
+   * only about schedules or budgets has no reason to; an absent strategy is
+   * read as `manual`, which no rule here restricts.
+   */
+  progressionStrategy?: string | null | undefined;
 };
 
 export type GateDay = {
@@ -434,6 +442,22 @@ function checkExercises(
 
       if (targetProblem !== null) {
         fail(7, path, targetProblem);
+      }
+
+      /*
+       * Gate 7 again, about the rule rather than the numbers: the percentage,
+       * volume and wave rules each need a maximum in kilograms or a plate to
+       * add, and a plank, a treadmill interval and a bodyweight movement have
+       * neither. Same gate because it is the same question — a target this
+       * exercise could never be given.
+       */
+      const strategy = exercise.progressionStrategy ?? "manual";
+      if (!strategyAllowsModality(strategy, candidate.modality)) {
+        fail(
+          7,
+          `${path}.progressionStrategy`,
+          `${candidate.name} is a ${candidate.modality} exercise, so it cannot progress by "${strategy}", which reads a maximum in kilograms.`,
+        );
       }
     }
   }

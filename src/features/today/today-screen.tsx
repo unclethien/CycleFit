@@ -21,6 +21,7 @@ import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { EndedCycleCard } from "@/features/reviews/ended-cycle-card";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { CycleProgress } from "@/features/today/cycle-progress";
+import { TodayPushTriggers } from "@/features/today/push-triggers";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
@@ -207,6 +208,12 @@ export function TodayScreen() {
 
       {(onboarding.data?.onboarded ?? offline) && userId !== null ? (
         <>
+          {/*
+            Renders nothing. Asks the server whether a cycle-ending or reminder
+            notification is due, because this deployment has no scheduler and
+            Today is the screen someone opens (docs/PWA.md "Web Push").
+          */}
+          <TodayPushTriggers />
           <TodaySyncBadge />
           {/*
             A finished cycle is the one thing more urgent than today's workout:

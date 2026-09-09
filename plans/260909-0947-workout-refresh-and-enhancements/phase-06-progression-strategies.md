@@ -1,6 +1,6 @@
 ---
 title: "Phase 6: Progression strategies"
-status: pending
+status: complete
 ---
 
 # Phase 6: Progression strategies
@@ -63,7 +63,7 @@ gate acceptance. Enum values from phase 1. One agent in wave B.
   the Today target derived from it.
 - Docs: `docs/PROGRESSION_ENGINE.md` "Policies" and "Strategy mapping"
   tables, a "Reference maxes" paragraph; `docs/PRODUCT_SPEC.md` §15 and
-  journey 38.
+  journey 37.
 
 ## Implementation Steps
 
@@ -79,9 +79,9 @@ gate acceptance. Enum values from phase 1. One agent in wave B.
 
 ## Todo
 
-- [ ] Four policies with table-driven tests and bounds.
-- [ ] Callers pass reference and training maxes; actions derive sensibly.
-- [ ] Editor fields, validators, prompts, journey, docs.
+- [x] Four policies with table-driven tests and bounds.
+- [x] Callers pass reference and training maxes; actions derive sensibly.
+- [x] Editor fields, validators, prompts, journey, docs.
 
 ## Success Criteria
 

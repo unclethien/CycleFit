@@ -88,6 +88,18 @@ PK(user_id, exercise_id), favorite bool, disliked bool, interest_score real,
 novelty_score real, times_performed int default 0, last_performed_at,
 last_suggested_at, notes, updated_at.
 
+Four writers, each owning different columns, all through
+`server/repositories/user-exercise-preferences.ts` as `insert … on conflict do
+update` so any order of arrival composes: finishing a session increments
+`times_performed` and advances `last_performed_at` (never backwards — a
+recovered session drains after a newer one); deciding an inspiration candidate
+replaces `interest_score`; computing a review stamps `last_suggested_at` for the
+candidates it actually offered; `PUT /api/exercises/[exerciseId]/preference`
+writes `favorite` and `disliked` together, since they are one answer with three
+states. A dislike is a veto (the review stops offering the exercise and brings a
+rotation of it forward) and a favourite is a brake (it holds a rotation back);
+neither can put an exercise into a plan that the planning pool refused.
+
 ## Domain: exercise knowledge base (M1)
 
 **muscles** — id, name unique, slug unique, region text, parent_id FK nullable
@@ -187,10 +199,36 @@ logged set here rather than a catalog exercise. `pending_mapping` is what keeps
 a row naming an unrecognised exercise waiting for an answer instead of being
 counted as failed.
 
+Behaviour (`docs/WORKOUT_IMPORT.md`, PRODUCT_SPEC §26). One row per data row of
+the file, written in the same transaction as the sessions, and the run's counts
+are read back out of these rows rather than tallied in code:
+`rows_seen = rows_created + rows_skipped + rows_failed + pending_mapping`. The
+service asserts that identity inside the transaction, so a lost row aborts the
+import instead of producing a plausible summary.
+
+`raw_data` here is more than a debugging copy — unlike
+`exercise_import_records`, it is REPLAYED. It holds the verbatim cells plus the
+parsed session, exercise and set that row stood for, which is what lets a name
+answered days later write the workout that was waiting with no access to the
+original file. A `pending_mapping` row whose `exercise_id` is already set is
+waiting on a DIFFERENT name in the same workout: a workout is written whole, so
+one unanswered exercise holds back every set of it, and the screen only asks
+about the rows whose own name is still unknown.
+
+An imported session is an ordinary `workout_sessions` row — `cycle_id` and
+`workout_day_id` null, `import_run_id` set, `status = 'completed'`, its
+`day_name_snapshot` the file's workout name. Because `workout_day_id` is null,
+the migration-0008 insert trigger nulls that snapshot, so the importer writes it
+with a follow-up UPDATE the way `startRecoveredSession` does. Deleting a run
+deletes those sessions explicitly: `import_run_id` is `set null`, so dropping
+the run alone would leave unattributed workouts in the history.
+
 **exercise_name_mappings** — user_id FK (cascade), source_name text (stored
 normalized by `normalizeAlias`), exercise_id FK (cascade), created_at, PK
 (user_id, source_name). Index (exercise_id). Per user, not global: one lifter's
-"Row" is not another's.
+"Row" is not another's. Written only when a person answers a name, and it
+outlives the run that asked: discarding an import leaves the mapping, so a later
+export never asks the same question twice.
 
 **external_references** — id, entity_type text, entity_id uuid, source_id FK,
 external_id text, unique(source_id, entity_type, external_id).
@@ -439,7 +477,12 @@ metrics jsonb (versioned envelope: the window and the zone it was read in,
 scheduled/completed/abandoned workouts, planned/completed sets, per-exercise
 progression status with trend, average effort, stalls and pain counts, the
 record count, and the missing-data list; the long tail of PRODUCT_SPEC §16 is
-additive later). Core scalar metrics as columns; long tail in jsonb — additive
+additive later). Version 2 adds the staleness signals every exercise row
+carries: its `role` (`compound` or `accessory`, read from the movement pattern
+and the modality), `tenureCycles` (consecutive earlier cycles that planned it),
+`skippedSessions` (completed sessions of a day that planned it and ticked none
+of its sets), and the user's own `disliked`, `favorite` and `interestScore` from
+`user_exercise_preferences`. Core scalar metrics as columns; long tail in jsonb — additive
 metric growth without migrations. `schema_version` records
 `REVIEW_METRICS_SCHEMA_VERSION` as of the computation, and an envelope from an
 older version is recomputed rather than read: a review is cheap to rebuild from
@@ -630,6 +673,35 @@ unique, status enum(`sent`,`failed`,`expired`), error text, sent_at. Index
 request happens to read the relevant screen, so the unique `dedupe_key` is what
 makes "notify once" a database guarantee rather than a race. `topic` is text
 rather than an enum so a new topic is code, not a migration.
+
+**How the three are used.** One repository owns all of them
+(`src/server/push/subscriptions.ts`), because a send touches them in a fixed
+order and a caller with access to two of the three could take two of the three
+steps. That order is the behaviour worth stating:
+
+1. Read `notification_preferences`. A missing row reads as every topic off —
+   the honest state of a user who never opened the settings screen — and a
+   topic that is off ends the send here.
+2. Read this user's `push_subscriptions`. No rows also ends it, deliberately
+   before step 3, so the dedupe key is not spent on an event nobody could have
+   been told about.
+3. Insert into `push_deliveries` as `sent`. The insert is the claim: a conflict
+   on `dedupe_key` means somebody already sent this event and this caller
+   stops. Only if every endpoint then failed is the row corrected — to
+   `expired` when the push service said they were all gone, `failed`
+   otherwise, with the first error kept.
+
+Writes come from two places and nowhere else. The settings screen replaces
+`notification_preferences` whole on every switch — a partial patch is refused,
+so a topic the user believes they turned off cannot survive a concurrent save.
+The subscribe route upserts on the endpoint. A 404 or 410 from the push service
+deletes the row by endpoint alone, not scoped to the user the send was for,
+because the endpoint being gone is a fact about the endpoint.
+
+`reminder_local_time` is a wall clock with no zone: the reminder is due at that
+time wherever the person is, and it is compared against the user's profile
+timezone when a request happens to look. Nothing schedules it — see PWA.md
+"Web Push".
 
 ## Cross-cutting queries & indexes
 

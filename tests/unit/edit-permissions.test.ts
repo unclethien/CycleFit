@@ -245,6 +245,69 @@ describe("editPermissionsFor: options", () => {
     expect(manual.options.map((o) => o.mode)).toEqual(["keep"]);
     expect(manual.missingEvidence).toMatch(/Progression is off/);
   });
+
+  it("prescribes from a training max the plan states", () => {
+    const permission = okOptions(
+      editPermissionsFor(
+        input({
+          planned: {
+            ...input().planned,
+            progressionStrategy: "training_max",
+            trainingMaxKg: 100,
+          },
+        }),
+      ),
+    );
+    const prescribed = permission.options.find(
+      (option) => option.mode === "prescribed",
+    );
+
+    // 90 % of a 100 kg training max, one step on from it after a clean
+    // session: the whole bundle moves with the reference, and nothing else
+    // about the row does.
+    expect(prescribed?.prescription).toMatchObject({ policy: "tm", kind: "up" });
+    expect(prescribed?.bundle.targetLoad).toBe(92.5);
+    expect(prescribed?.bundle.sets).toBe(3);
+  });
+
+  it("offers nothing to a percentage rule with no reference recorded", () => {
+    const permission = okOptions(
+      editPermissionsFor(
+        input({
+          planned: {
+            ...input().planned,
+            progressionStrategy: "percentage_based",
+          },
+        }),
+      ),
+    );
+
+    expect(permission.options.map((option) => option.mode)).toEqual(["keep"]);
+    expect(permission.missingEvidence).toMatch(/first working weight/);
+  });
+
+  it("prescribes from the stored estimate when no training max is set", () => {
+    const permission = okOptions(
+      editPermissionsFor(
+        input({
+          planned: {
+            ...input().planned,
+            progressionStrategy: "percentage_based",
+            referenceMaxKg: 100,
+          },
+        }),
+      ),
+    );
+    const prescribed = permission.options.find(
+      (option) => option.mode === "prescribed",
+    );
+
+    expect(prescribed?.prescription).toMatchObject({
+      policy: "percentage",
+      kind: "up",
+    });
+    expect(prescribed?.bundle.targetLoad).toBe(77.5);
+  });
 });
 
 describe("editPermissionsFor: option ids", () => {

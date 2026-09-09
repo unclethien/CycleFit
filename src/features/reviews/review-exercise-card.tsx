@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@/components/controls";
+import { useExercisePreference } from "@/features/exercises/use-exercise-preference";
 import { statusChip, TREND_METRIC_LABELS } from "@/features/reviews/action-copy";
 import { renderWhy } from "@/lib/progression/why-copy";
 import type {
@@ -55,6 +57,10 @@ export function ReviewExerciseCard({
   const chip = statusChip(exercise.status);
   const { trend } = exercise;
   const why = renderWhy(exercise.why);
+  const preference = useExercisePreference(exercise.exerciseId, {
+    favorite: exercise.favorite,
+    disliked: exercise.disliked,
+  });
 
   return (
     <section
@@ -127,6 +133,38 @@ export function ReviewExerciseCard({
           {why}
         </p>
       )}
+
+      {/*
+        Here rather than only in the library because this is the moment the
+        question is live: the fortnight just ended, the reader is looking at
+        what it cost them, and a dislike recorded now is what the next review
+        reads when it decides whether to rotate this exercise out.
+      */}
+      <div className="row" style={{ marginTop: 10 }}>
+        <Button
+          variant={preference.flags.disliked ? "danger" : "plain"}
+          size="sm"
+          icon="xmark"
+          aria-pressed={preference.flags.disliked}
+          disabled={preference.save.isPending}
+          data-testid={`review-dislike-${exercise.exerciseId}`}
+          onClick={() =>
+            preference.save.mutate({ disliked: !preference.flags.disliked })
+          }
+        >
+          {preference.flags.disliked ? "Not for me" : "Not for me?"}
+        </Button>
+      </div>
+
+      {preference.save.isError ? (
+        <p
+          className="small err"
+          role="alert"
+          data-testid={`review-dislike-error-${exercise.exerciseId}`}
+        >
+          That did not save. {preference.save.error.message}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import "server-only";
 import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
 import { SECONDS_PER_REP, WARM_UP_MINUTES } from "@/domain/planning/estimate-duration";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
+import { LOADED_REPS_STRATEGIES } from "@/domain/progression/strategy-map";
 import { CYCLE_DAY_COUNT, PROGRESSION_STRATEGIES } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
@@ -63,6 +64,7 @@ export function setAndBudgetRules(): string[] {
 export function strategyAndLanguageRules(): string[] {
   return [
     `9. progressionStrategy must be one of: ${PROGRESSION_STRATEGIES.join(", ")}.`,
+    `${LOADED_REPS_STRATEGIES.join(", ")} take a share of a recorded maximum for a number of repetitions, so choose one only for an exercise whose candidate line permits both a load and repetitions, and give that exercise a rep target rather than a duration.`,
     "10. Write no medical, diagnostic, or therapeutic language. You are not treating an injury; you are avoiding movements the user asked you to avoid.",
   ];
 }

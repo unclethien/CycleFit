@@ -159,3 +159,233 @@ const serwist = new Serwist({
 });
 
 serwist.addEventListeners();
+
+/* -------------------------------------------------------------------------- */
+/* Web Push (PWA.md "Web Push")                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The payload shape, checked here rather than imported.
+ *
+ * This module is a separate compilation unit — @serwist/next bundles it on its
+ * own — and it deliberately imports nothing from the app graph, so it stays a
+ * worker rather than becoming a second copy of the client. The check is
+ * therefore hand-written, and it is a check rather than a cast because any
+ * application server holding this browser's subscription could have sent the
+ * message: `src/lib/push/contract.ts` is the schema our own sender validates
+ * against before it ever reaches the wire.
+ */
+type WorkerPushPayload = {
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+};
+
+function payloadOf(event: PushEvent): WorkerPushPayload | null {
+  if (!event.data) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = event.data.json();
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+
+  if (
+    typeof record.title !== "string" ||
+    typeof record.body !== "string" ||
+    typeof record.url !== "string" ||
+    typeof record.tag !== "string" ||
+    record.title === "" ||
+    !record.url.startsWith("/")
+  ) {
+    return null;
+  }
+
+  return {
+    title: record.title,
+    body: record.body,
+    url: record.url,
+    tag: record.tag,
+  };
+}
+
+/**
+ * A pushed notification.
+ *
+ * iOS grants push to an installed PWA only and allows no silent push, so there
+ * is no branch where a payload arrives and nothing is shown: `showNotification`
+ * is mandatory, and skipping it on a malformed payload would spend the
+ * browser's patience for delivering one at all. Hence the fallback text —
+ * something honest rather than nothing.
+ *
+ * `tag` collapses repeats of the same event into one notification rather than
+ * stacking them; `data.url` is what `notificationclick` navigates to.
+ */
+self.addEventListener("push", (event) => {
+  const payload = payloadOf(event);
+
+  event.waitUntil(
+    self.registration.showNotification(payload?.title ?? "CycleFit", {
+      body: payload?.body ?? "Open CycleFit to see what changed.",
+      tag: payload?.tag ?? "cyclefit",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: payload?.url ?? "/today" },
+    }),
+  );
+});
+
+/**
+ * A tap on a notification.
+ *
+ * Focusing an open client beats opening a window: the app is a single-page
+ * client with an offline queue per browser, and a second window would mean a
+ * second engine draining the same queue. Only when nothing is open does this
+ * open one.
+ */
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+
+  const data: unknown = event.notification.data;
+  const url =
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as { url?: unknown }).url === "string"
+      ? (data as { url: string }).url
+      : "/today";
+  const target = new URL(url, self.location.origin);
+
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const open = clients.find(
+        (client) => new URL(client.url).origin === target.origin,
+      );
+
+      if (open === undefined) {
+        await self.clients.openWindow(target.href);
+        return;
+      }
+
+      // Focused first, then navigated: a client that refuses navigation (some
+      // iOS versions do) still comes forward showing the app.
+      await open.focus().catch(() => undefined);
+      await open.navigate(target.href).catch(() => undefined);
+    })(),
+  );
+});
+
+/**
+ * The browser rotating this subscription behind our back.
+ *
+ * Without this the endpoint in the database goes dead silently and the person
+ * never hears from the app again while their settings still say notifications
+ * are on. Re-subscribing needs the same application server key, which the
+ * expiring subscription still carries.
+ */
+self.addEventListener("pushsubscriptionchange", (event) => {
+  /*
+   * `lib.dom` types this event as a bare `Event` — the spec's
+   * `PushSubscriptionChangeEvent` has no TypeScript definition — so the two
+   * subscriptions and `waitUntil` are asserted here. Both are read
+   * defensively below, which is what makes the assertion safe rather than
+   * hopeful.
+   */
+  const change = event as ExtendableEvent & {
+    oldSubscription?: PushSubscription | null;
+    newSubscription?: PushSubscription | null;
+  };
+
+  change.waitUntil(
+    (async () => {
+      const applicationServerKey =
+        change.oldSubscription?.options.applicationServerKey ?? null;
+
+      const subscription =
+        change.newSubscription ??
+        (applicationServerKey === null
+          ? null
+          : await self.registration.pushManager
+              .subscribe({ userVisibleOnly: true, applicationServerKey })
+              .catch(() => null));
+
+      if (subscription === null) return;
+
+      const json = subscription.toJSON();
+      const keys = json.keys ?? {};
+      if (
+        typeof json.endpoint !== "string" ||
+        typeof keys.p256dh !== "string" ||
+        typeof keys.auth !== "string"
+      ) {
+        return;
+      }
+
+      await fetch("/api/push/subscriptions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: { p256dh: keys.p256dh, auth: keys.auth },
+          expirationTime: subscription.expirationTime,
+        }),
+      }).catch(() => undefined);
+    })(),
+  );
+});
+
+/**
+ * A rest deadline the page asks the worker to announce.
+ *
+ * A local timer, not a push: the deadline is known on the device, the gym has
+ * no signal, and a server round trip would add a dependency to the one feature
+ * that must work without one. It is best effort and documented as such — the
+ * worker can be stopped at any time, and iOS stops it routinely — so the page
+ * remains the thing that actually shows the rest.
+ *
+ * Nothing fires while a window is visible: the bar on screen is already saying
+ * it, and a notification over the top of the page you are looking at is noise.
+ */
+const MAX_REST_NOTIFICATION_DELAY_MS = 60 * 60 * 1000;
+
+self.addEventListener("message", (event) => {
+  const data: unknown = event.data;
+  if (typeof data !== "object" || data === null) return;
+
+  const message = data as { type?: unknown; at?: unknown; title?: unknown };
+  if (message.type !== "schedule-rest-notification") return;
+  if (typeof message.at !== "number" || typeof message.title !== "string") return;
+
+  const delay = message.at - Date.now();
+  // A deadline already past has nothing to announce, and one an hour out is a
+  // clock that disagrees with ours rather than a rest anybody is taking.
+  if (delay <= 0 || delay > MAX_REST_NOTIFICATION_DELAY_MS) return;
+
+  const title = message.title;
+
+  setTimeout(() => {
+    void (async () => {
+      const clients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      if (clients.some((client) => client.visibilityState === "visible")) return;
+
+      await self.registration.showNotification(title, {
+        body: "Your rest is over.",
+        tag: "rest-complete",
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data: { url: "/workout" },
+      });
+    })();
+  }, delay);
+});

@@ -12,10 +12,12 @@ import { buildDeterministicDraft } from "@/domain/review/next-cycle";
 import { toCyclePlan } from "@/domain/planning/validate-first-cycle";
 import type { PlanDraftExercise, PlanDraftPayload } from "@/domain/planning/contract";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
-import type {
-  AllowedActionView,
-  ReviewExerciseMetrics,
-  ReviewMetrics,
+import {
+  REVIEW_METRICS_SCHEMA_VERSION,
+  UNREAD_REFRESH_SIGNALS,
+  type AllowedActionView,
+  type ReviewExerciseMetrics,
+  type ReviewMetrics,
 } from "@/lib/reviews/contract";
 import {
   MAX_CYCLE_TITLE_LENGTH,
@@ -204,6 +206,7 @@ function exerciseMetrics(
     Partial<ReviewExerciseMetrics>,
 ): ReviewExerciseMetrics {
   return {
+    ...UNREAD_REFRESH_SIGNALS,
     modality: "strength",
     sessions: 4,
     plannedSets: 12,
@@ -220,7 +223,7 @@ function exerciseMetrics(
 
 function metrics(): ReviewMetrics {
   return {
-    schemaVersion: 1,
+    schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
     window: {
       startsOn: "2026-08-24",
       endsOn: "2026-09-06",
@@ -598,3 +601,147 @@ describe("buildDeterministicDraft", () => {
     ).toThrow(/two|2 unblocked progression actions/i);
   });
 });
+
+describe("a refresh the review offered", () => {
+  it("puts the top candidate where the stale accessory stood", () => {
+    const { payload, actions } = refreshedDraft();
+    const row = rowFor(payload, SUITCASE);
+
+    expect(
+      payload.days
+        .flatMap((day) => day.exercises)
+        .map((exercise) => exercise.exerciseId),
+    ).not.toContain(CARRY);
+    expect(row.allowedActionId).toBe(actionId(actions, CARRY, "refresh_exercise"));
+    expect(row.sourceType).toBe("refresh");
+    expect(row).toMatchObject({ sets: 3, repMin: 10, repMax: 10 });
+    // A rotation is not a progression: the replacement has no history to carry
+    // a weight over from, and nothing timed it.
+    expect(row.targetLoadKg ?? null).toBeNull();
+    expect(row.targetDurationSeconds).toBeNull();
+    expect(row.targetRir).toBeNull();
+    expect(row.targetRpe).toBeNull();
+    expect(row.plannedSets).toBeNull();
+  });
+
+  it("keeps the slot's own pairing, rest and a strategy the movement allows", () => {
+    const { payload } = refreshedDraft();
+    const row = rowFor(payload, SUITCASE);
+    const day = payload.days.find((entry) => entry.exercises.includes(row));
+
+    expect(row.groupId).toBe(SUPERSET);
+    expect(row.restSeconds).toBe(90);
+    // Inheriting `manual` or a percentage strategy would put a strategy on a
+    // movement that may have no weight to compute one from.
+    expect(row.progressionStrategy).toBe("double_progression");
+    expect(day?.groups).toEqual([
+      { id: SUPERSET, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 120 },
+    ]);
+  });
+
+  it("says which exercise left and which arrived, and counts it in the summary", () => {
+    const { payload } = refreshedDraft();
+
+    expect(rowFor(payload, SUITCASE).explanation).toContain("Farmer Carry");
+    expect(rowFor(payload, SUITCASE).explanation).toContain("Suitcase Carry");
+    expect(payload.summary).toContain("1 exercise swapped for variety");
+  });
+
+  it("passes the schemas a stored draft has to survive", () => {
+    const { payload } = refreshedDraft();
+
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
+
+    const plan = cyclePlanSchema.safeParse(
+      toCyclePlan(payload, { startsOn: STARTS_ON, newId: minter(5000) }),
+    );
+    expect(plan.error?.message ?? "ok").toBe("ok");
+    expect(plan.success).toBe(true);
+  });
+
+  it("keeps the exercise when the review blocked the refresh", () => {
+    const previous = previousCycle();
+    const actions = refreshActions(previous).map((action) =>
+      action.action === "refresh_exercise"
+        ? {
+            ...action,
+            blocked: true,
+            proposed: null,
+            blockingReasons: [
+              {
+                reasonCode: "novelty_consistent" as const,
+                explanation: "Not asked for.",
+              },
+            ],
+          }
+        : action,
+    );
+    const payload = buildDeterministicDraft({ previous, actions, startsOn: STARTS_ON });
+
+    expect(rowFor(payload, CARRY).sourceType).not.toBe("refresh");
+    expect(
+      payload.days
+        .flatMap((day) => day.exercises)
+        .map((exercise) => exercise.exerciseId),
+    ).not.toContain(SUITCASE);
+  });
+});
+
+/** The replacement the review ranked first for the carry. */
+const SUITCASE = uuid(11);
+
+/** The same review, with the carry disliked and one candidate ranked for it. */
+function refreshActions(previous: ReviewCycleStructure): AllowedActionView[] {
+  const base = metrics();
+
+  return assembleAllowedActions({
+    metrics: {
+      ...base,
+      exercises: base.exercises.map((exercise) =>
+        exercise.exerciseId === CARRY
+          ? { ...exercise, role: "accessory", disliked: true }
+          : exercise,
+      ),
+    },
+    cycle: previous,
+    prescriptions: PRESCRIPTIONS,
+    dayCompletions: previous.days
+      .filter((day) => !day.isRest)
+      .map((day) => ({
+        workoutDayId: day.workoutDayId,
+        completedSessions: 2,
+        averageActualMinutes: 40,
+      })),
+    sorenessAverage: 2,
+    noveltyPreference: "fresh",
+    refreshCandidates: new Map([
+      [
+        CARRY,
+        [
+          {
+            exerciseId: SUITCASE,
+            name: "Suitcase Carry",
+            sets: 3,
+            repMin: 10,
+            repMax: 10,
+            source: "catalog",
+          },
+        ],
+      ],
+    ]),
+    newId: minter(1000),
+  });
+}
+
+function refreshedDraft(): {
+  payload: PlanDraftPayload;
+  actions: AllowedActionView[];
+} {
+  const previous = previousCycle();
+  const actions = refreshActions(previous);
+
+  return {
+    payload: buildDeterministicDraft({ previous, actions, startsOn: STARTS_ON }),
+    actions,
+  };
+}

@@ -261,6 +261,35 @@ export type InspirationOfferPrompt = {
 };
 
 /**
+ * One swap the review is offering, as the planner is shown it.
+ *
+ * The whole ranked list travels rather than only the top of it, because this is
+ * the one decision where the planner has something to choose: the review says
+ * this accessory has gone stale and these five could take its place, and which
+ * of them fits the day best is a judgement the model can make. `why` is the
+ * review's own sentence, so a plan that takes the swap can quote it instead of
+ * inventing a reason.
+ *
+ * `exerciseId` is the exercise being replaced, which the plan must then drop:
+ * an offer taken while the old row stays is added volume, not variety, and gate
+ * 13 refuses it.
+ */
+export type RefreshOfferPrompt = {
+  actionId: string;
+  exerciseId: string;
+  why: string;
+  candidates: {
+    exerciseId: string;
+    name: string;
+    sets: number;
+    repMin: number;
+    repMax: number;
+    /** `inspiration` when the user found it themselves, `catalog` when we did. */
+    source: string;
+  }[];
+};
+
+/**
  * What the finished cycle's review says, for a planner adapting it.
  *
  * Deliberately the review's own numbers rather than a narrative: adherence and
@@ -285,6 +314,12 @@ export type ReviewPromptData = {
    * exercise silently unmentioned.
    */
   inspiration: InspirationOfferPrompt[];
+  /**
+   * Accessories the review offered to rotate, or empty when it offered none.
+   * Required for the same reason `inspiration` is: the planner's routes to an
+   * exercise the previous fortnight did not carry are named, never implied.
+   */
+  refresh: RefreshOfferPrompt[];
 };
 
 export type PlanGenerationInput = {

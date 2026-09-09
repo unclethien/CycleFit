@@ -11,11 +11,15 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { buildExerciseSeries } from "@/lib/stats/e1rm-series";
+import { refreshSessionRecords } from "@/server/services/records";
 import {
+  readExerciseRecordHistory,
   readExerciseSets,
   readHeatmap,
   readLoggedExercises,
   readMuscleLoad,
+  readRecordTimeline,
+  readWeeklyVolume,
 } from "@/server/stats/repository";
 import {
   resetCatalog,
@@ -78,18 +82,21 @@ async function logSession(input: {
   exerciseId: string;
   startedAt: Date;
   timezone?: string;
+  /** Finished unless a case is about a workout still under way. */
+  status?: "active" | "completed" | "abandoned";
   sets: SetSpec[];
 }): Promise<string> {
   const sessionId = uuidv7();
   const logId = uuidv7();
+  const status = input.status ?? "completed";
 
   await db.insert(workoutSessions).values({
     id: sessionId,
     userId: input.userId,
     cycleId: plan.cycleId,
-    status: "completed",
+    status,
     startedAt: input.startedAt,
-    completedAt: input.startedAt,
+    completedAt: status === "active" ? null : input.startedAt,
     timezone: input.timezone ?? "UTC",
   });
 
@@ -414,5 +421,242 @@ describe("readExerciseSets", () => {
     });
 
     expect(await readExerciseSets(userId, exerciseId)).toEqual([]);
+  });
+});
+
+/**
+ * Records are written by the same service the finish path calls, inside a
+ * transaction, rather than inserted as literals. The point of these readers is
+ * that a screen shows what the write path decided; a test that hand-wrote the
+ * record rows would prove the joins and nothing about the agreement.
+ */
+async function writeRecords(owner: string, sessionId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    await refreshSessionRecords(tx, owner, sessionId);
+  });
+}
+
+describe("readRecordTimeline", () => {
+  it("names the exercise, the value and the set that got there", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    const sessionId = await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(3),
+      sets: [
+        { loadKg: "60.00", reps: 5 },
+        // A heavier warm-up would be a record if warm-ups counted; they do not.
+        { isWarmup: true, loadKg: "80.00", reps: 1 },
+      ],
+    });
+    await writeRecords(userId, sessionId);
+
+    const timeline = await readRecordTimeline(userId);
+    const heaviest = timeline.find((row) => row.category === "highest_load");
+
+    // A strength session offers three of the six categories: the load, the
+    // estimate from it and the reps at that load.
+    expect(new Set(timeline.map((row) => row.category))).toEqual(
+      new Set(["highest_load", "highest_e1rm", "most_reps_at_load"]),
+    );
+    expect(heaviest?.value).toBe(60);
+    expect(heaviest?.unit).toBe("kg");
+    expect(heaviest?.exerciseId).toBe(exerciseId);
+    expect(heaviest?.exerciseName).toBe(catalog.specByIndex[0]?.name);
+    expect(heaviest?.setSummary).toEqual({
+      loadKg: 60,
+      reps: 5,
+      durationSeconds: null,
+      distanceM: null,
+    });
+  });
+
+  it("reads the newest first and stops at the limit", async () => {
+    const older = await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(9),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    // A second strength lift, not the fixture's isometric one: records are
+    // kept per category, and a hold has no load to be heaviest at.
+    const newer = await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[6] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "40.00", reps: 8 }],
+    });
+    await writeRecords(userId, older);
+    await writeRecords(userId, newer);
+
+    const timeline = await readRecordTimeline(userId);
+
+    // Written oldest-first and read newest-first: the order is the reader's,
+    // not the order the rows happened to be inserted in.
+    expect(timeline[0]?.exerciseName).toBe(catalog.specByIndex[6]?.name);
+    expect(await readRecordTimeline(userId, { limit: 1 })).toHaveLength(1);
+  });
+
+  it("does not read another lifter's records", async () => {
+    const sessionId = await logSession({
+      userId: otherUserId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await writeRecords(otherUserId, sessionId);
+
+    expect(await readRecordTimeline(userId)).toEqual([]);
+  });
+});
+
+describe("readExerciseRecordHistory", () => {
+  it("returns every stored estimate for one lift, oldest first", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    const first = await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(9),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    const second = await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "70.00", reps: 3 }],
+    });
+    await writeRecords(userId, first);
+    await writeRecords(userId, second);
+
+    const history = await readExerciseRecordHistory(userId, exerciseId);
+
+    expect(history).toHaveLength(2);
+    expect(history.map((row) => row.weightKg)).toEqual([60, 70]);
+    expect(history.map((row) => row.reps)).toEqual([5, 3]);
+    // Ascending in time, which is what the marker walk over it depends on.
+    expect(history[0]!.achievedAt < history[1]!.achievedAt).toBe(true);
+    expect(history[0]!.e1rm).toBeCloseTo(70, 0);
+    expect(new Set(history.map((row) => row.formula))).toEqual(new Set(["epley"]));
+  });
+
+  it("reads only this lift and only this lifter", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    // Another lift of this user's, estimated too, so the empty result below is
+    // the exercise filter and not an absence of stored estimates.
+    const other = await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[6] as string,
+      startedAt: daysAgo(2),
+      sets: [{ loadKg: "40.00", reps: 8 }],
+    });
+    const stranger = await logSession({
+      userId: otherUserId,
+      exerciseId,
+      startedAt: daysAgo(2),
+      sets: [{ loadKg: "90.00", reps: 5 }],
+    });
+    await writeRecords(userId, other);
+    await writeRecords(otherUserId, stranger);
+
+    expect(await readExerciseRecordHistory(userId, exerciseId)).toEqual([]);
+  });
+});
+
+describe("readWeeklyVolume", () => {
+  /** The ISO weeks the fixture's instants fall in; `BASE` is a Tuesday. */
+  const THIS_WEEK = "2026-03-09";
+  const LAST_WEEK = "2026-03-02";
+
+  it("sums load × reps into the ISO week and region the work belongs to", async () => {
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(8),
+      sets: [
+        { loadKg: "60.00", reps: 5 },
+        { loadKg: "60.00", reps: 5 },
+        // Neither of these is work that was done, so neither is volume.
+        { isWarmup: true, loadKg: "20.00", reps: 10 },
+        { completed: false, loadKg: "60.00", reps: 5 },
+      ],
+    });
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[5] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "40.00", reps: 10 }],
+    });
+
+    const rows = await readWeeklyVolume(userId, dayAgo(21));
+
+    // The fixture files the first exercise under chest and the sixth under
+    // back, so the two weeks land in two different stacks.
+    expect(rows).toEqual([
+      { weekStart: LAST_WEEK, region: "chest", volumeKg: 600, sets: 2 },
+      { weekStart: THIS_WEEK, region: "upper-back", volumeKg: 400, sets: 1 },
+    ]);
+  });
+
+  it("counts a bodyweight set as a set with no volume", async () => {
+    // A month of pull-ups is training. Zero volume is the honest number; zero
+    // sets would report it as a month off.
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [{ reps: 10 }, { reps: 8 }],
+    });
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: THIS_WEEK, region: "chest", volumeKg: 0, sets: 2 },
+    ]);
+  });
+
+  it("adds up the exercises of a week without counting one twice", async () => {
+    // Both exercises are filed under chest, and each names its broad group and
+    // a specific muscle. One region, one total.
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[0] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId: catalog.idByIndex[1] as string,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "20.00", reps: 10 }],
+    });
+
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([
+      { weekStart: THIS_WEEK, region: "chest", volumeKg: 500, sets: 2 },
+    ]);
+  });
+
+  it("leaves out an unfinished workout, another user's, and weeks before the window", async () => {
+    const exerciseId = catalog.idByIndex[0] as string;
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      status: "active",
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId: otherUserId,
+      exerciseId,
+      startedAt: daysAgo(1),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+    await logSession({
+      userId,
+      exerciseId,
+      startedAt: daysAgo(60),
+      sets: [{ loadKg: "60.00", reps: 5 }],
+    });
+
+    // A bar that grows while it is being read is not a trend, and a window is
+    // measured in whole local days for the reason `readHeatmap` gives.
+    expect(await readWeeklyVolume(userId, dayAgo(21))).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
 import {
   captureCycleRevision,
   advanceCycleRevision,
@@ -71,6 +72,14 @@ export type EditableExercise = {
   repMin: number | null;
   repMax: number | null;
   targetLoadKg: number | null;
+  /**
+   * The reference a training-max scheme works from, and the share of it the
+   * working sets are taken at. The share lives in `progression_config`
+   * alongside the increments the engine reads, so it comes back as a number
+   * rather than as a column.
+   */
+  trainingMaxKg: number | null;
+  percentOfMax: number | null;
   targetAssistedLoadKg: number | null;
   targetRir: number | null;
   targetRpe: number | null;
@@ -260,6 +269,8 @@ export async function findEditableCycle(
               repMin: plannedExercises.repMin,
               repMax: plannedExercises.repMax,
               targetLoadKg: plannedExercises.targetLoadKg,
+              trainingMaxKg: plannedExercises.trainingMaxKg,
+              progressionConfig: plannedExercises.progressionConfig,
               targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
               targetRir: plannedExercises.targetRir,
               targetRpe: plannedExercises.targetRpe,
@@ -291,9 +302,11 @@ export async function findEditableCycle(
         .map(({ workoutDayId: _ignored, ...group }) => group),
       exercises: exerciseRows
         .filter((exercise) => exercise.workoutDayId === day.id)
-        .map(({ workoutDayId: _ignored, ...exercise }) => ({
+        .map(({ workoutDayId: _ignored, progressionConfig, ...exercise }) => ({
           ...exercise,
           targetLoadKg: toNumber(exercise.targetLoadKg),
+          trainingMaxKg: toNumber(exercise.trainingMaxKg),
+          percentOfMax: readPercentOfMax(progressionConfig) ?? null,
           targetAssistedLoadKg: toNumber(exercise.targetAssistedLoadKg),
           targetRpe: toNumber(exercise.targetRpe),
           targetDistanceM: toNumber(exercise.targetDistanceM),
@@ -630,6 +643,16 @@ async function writePlanTree(
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg?.toFixed(2) ?? null,
+        trainingMaxKg: exercise.trainingMaxKg?.toFixed(2) ?? null,
+        /*
+         * The share of that reference, kept where the engine looks for it. The
+         * plan is the only thing that writes this column, so a saved plan
+         * carries the whole of it and nothing else is overwritten.
+         */
+        progressionConfig:
+          exercise.percentOfMax == null
+            ? null
+            : { percentOfMax: exercise.percentOfMax },
         targetAssistedLoadKg: exercise.targetAssistedLoadKg?.toFixed(2) ?? null,
         targetRir: exercise.targetRir,
         targetRpe: exercise.targetRpe?.toFixed(1) ?? null,

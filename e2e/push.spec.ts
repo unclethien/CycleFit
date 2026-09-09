@@ -1,0 +1,265 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { Pool } from "pg";
+
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { withPool } from "./support/cycle-journey";
+import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
+import { addVirtualAuthenticator } from "./support/virtual-authenticator";
+
+/**
+ * Turning notifications on, in a browser (PRODUCT_SPEC.md §27, "Turning
+ * notifications on").
+ *
+ * What this journey proves is everything this side of a push service:
+ * permission is asked for on a tap, the browser's subscription reaches the
+ * database, consent is stored per topic, and both survive a reload. It does
+ * NOT prove that a notification arrives on a phone — that is a real-device
+ * check done by hand, and no browser automation can close it.
+ *
+ * `pushManager.subscribe` is stubbed, and this is the one thing done behind
+ * the app's back. Chromium's real implementation registers with Google's push
+ * service over the network, which a headless run has no business reaching and
+ * CI is not allowed to; the stub returns the same shape the browser would and
+ * leaves every other step real — the permission prompt, the served VAPID key,
+ * the route, the row, the preference write.
+ */
+
+test.describe.configure({ mode: "serial", timeout: 120_000 });
+test.use({
+  timezoneId: "America/Chicago",
+  extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.push),
+  // Granted up front so `Notification.requestPermission()` resolves without a
+  // prompt no automation can answer. The tap is still what triggers it.
+  permissions: ["notifications"],
+});
+
+/** The endpoint the stub hands out, which is what should land in the table. */
+const STUB_ENDPOINT = "https://push.e2e.invalid/subscription/e2e-notifications";
+
+/**
+ * A subscription of the right shape, without a push service behind it.
+ *
+ * Installed on the prototype rather than on one registration object, because
+ * the section reads `pushManager` off whichever registration
+ * `getRegistration()` returns.
+ */
+async function stubPushService(page: Page): Promise<void> {
+  await page.addInitScript((endpoint: string) => {
+    const subscription = {
+      endpoint,
+      expirationTime: null,
+      options: { userVisibleOnly: true, applicationServerKey: null },
+      getKey: () => null,
+      toJSON: () => ({
+        endpoint,
+        expirationTime: null,
+        keys: {
+          p256dh:
+            "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+          auth: "tBHItJI5svbpez7KI4CCXg",
+        },
+      }),
+      unsubscribe: () => Promise.resolve(true),
+    };
+
+    let current: typeof subscription | null = null;
+
+    PushManager.prototype.subscribe = () => {
+      current = subscription;
+      return Promise.resolve(subscription as unknown as PushSubscription);
+    };
+    PushManager.prototype.getSubscription = () =>
+      Promise.resolve(current as unknown as PushSubscription | null);
+  }, STUB_ENDPOINT);
+}
+
+async function register(page: Page, displayName: string): Promise<void> {
+  await page.goto("/register");
+  await page.getByTestId("display-name-input").fill(displayName);
+  await page.getByTestId("register-button").click();
+}
+
+/** The minimum onboarding that leaves a profile behind to open Settings on. */
+async function onboard(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await page.getByTestId("goal-input").fill("Get stronger");
+  await page.getByTestId("experience-select-intermediate").click();
+  await page.getByTestId("pick-unit-system-metric").click();
+  await page.getByTestId("pick-effort-scale-rir").click();
+  await page.getByTestId("pick-day-1").click();
+  await page.getByTestId("pick-day-3").click();
+  await page.getByTestId("max-minutes-input-value").fill("60");
+  await page.getByTestId("equipment-select-all").click();
+  await page.getByTestId("save-onboarding").click();
+  await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+}
+
+async function storedSubscriptions(): Promise<
+  { endpoint: string; keys: { p256dh?: string } }[]
+> {
+  return withPool(async (pool) => {
+    const { rows } = await pool.query<{
+      endpoint: string;
+      keys: { p256dh?: string };
+    }>("select endpoint, keys from push_subscriptions");
+    return rows;
+  });
+}
+
+async function storedTopics(): Promise<
+  { rest_complete: boolean; cycle_ending: boolean }[]
+> {
+  return withPool(async (pool) => {
+    const { rows } = await pool.query<{
+      rest_complete: boolean;
+      cycle_ending: boolean;
+    }>("select rest_complete, cycle_ending from notification_preferences");
+    return rows;
+  });
+}
+
+test.beforeEach(async () => {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await resetIdentity(pool);
+  } finally {
+    await pool.end();
+  }
+});
+
+test.describe("web push", () => {
+  test("a tap subscribes this browser, and the topics it chose survive a reload", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await stubPushService(page);
+      await register(page, "Notifier");
+      await onboard(page);
+
+      // The subscription hangs off a registration, so the worker has to be
+      // running before the switch can do anything.
+      await page.goto("/today");
+      await page.evaluate(() => navigator.serviceWorker.ready);
+
+      await page.goto("/settings");
+      await expect(page.getByTestId("notifications")).toBeVisible({ timeout: 20_000 });
+      // A desktop browser can subscribe, so neither honest refusal is shown.
+      await expect(page.getByTestId("push-unsupported")).toHaveCount(0);
+      await expect(page.getByTestId("push-install-first")).toHaveCount(0);
+
+      // --- nothing is on until somebody taps -----------------------------
+      expect(await storedSubscriptions()).toEqual([]);
+      const master = page.getByTestId("push-enable");
+      await expect(master).toHaveAttribute("aria-checked", "false");
+
+      await master.click();
+
+      // --- the browser's endpoint reaches the database --------------------
+      await expect(page.getByTestId("push-topic-rest_complete")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(master).toHaveAttribute("aria-checked", "true");
+
+      const subscriptions = await storedSubscriptions();
+      expect(subscriptions).toHaveLength(1);
+      expect(subscriptions[0]?.endpoint).toBe(STUB_ENDPOINT);
+      // The encryption keys came with it; a row without them could never be
+      // sent to.
+      expect(typeof subscriptions[0]?.keys.p256dh).toBe("string");
+
+      // One topic on, and one only: consent is per topic.
+      await expect(page.getByTestId("push-topic-rest_complete")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await expect(page.getByTestId("push-topic-cycle_ending")).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
+
+      // --- a second topic, chosen deliberately ---------------------------
+      await page.getByTestId("push-topic-cycle_ending").click();
+      await expect(page.getByTestId("push-topic-cycle_ending")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+
+      await expect
+        .poll(async () => (await storedTopics())[0]?.cycle_ending, { timeout: 10_000 })
+        .toBe(true);
+
+      // --- and it is still what the screen says after a reload ------------
+      await page.reload();
+      await expect(page.getByTestId("push-enable")).toHaveAttribute(
+        "aria-checked",
+        "true",
+        { timeout: 20_000 },
+      );
+      await expect(page.getByTestId("push-topic-cycle_ending")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await expect(page.getByTestId("push-topic-rest_complete")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await expect(page.getByTestId("push-topic-ai_plan_ready")).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
+
+      expect(await storedTopics()).toEqual([
+        { rest_complete: true, cycle_ending: true },
+      ]);
+      // Still one row: the reload re-read the subscription it already had
+      // rather than storing a second one for the same browser.
+      expect(await storedSubscriptions()).toHaveLength(1);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("turning it off forgets this browser and clears every topic", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await stubPushService(page);
+      await register(page, "Silencer");
+      await onboard(page);
+
+      await page.goto("/today");
+      await page.evaluate(() => navigator.serviceWorker.ready);
+
+      await page.goto("/settings");
+      const master = page.getByTestId("push-enable");
+      await expect(master).toBeVisible({ timeout: 20_000 });
+
+      await master.click();
+      await expect(master).toHaveAttribute("aria-checked", "true", { timeout: 20_000 });
+      expect(await storedSubscriptions()).toHaveLength(1);
+
+      await master.click();
+
+      await expect(master).toHaveAttribute("aria-checked", "false", {
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("push-topic-rest_complete")).toHaveCount(0);
+
+      // Off means off everywhere: the endpoint goes, so a topic re-enabled on
+      // another device cannot reach this browser.
+      await expect
+        .poll(async () => (await storedSubscriptions()).length, { timeout: 10_000 })
+        .toBe(0);
+      expect(await storedTopics()).toEqual([
+        { rest_complete: false, cycle_ending: false },
+      ]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});

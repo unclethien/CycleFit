@@ -31,6 +31,8 @@ export const CLIENT_ADDRESS = {
   planControls: "192.0.2.5",
   planning: "192.0.2.6",
   previousPerformance: "192.0.2.9",
+  push: "192.0.2.15",
+  stats: "192.0.2.14",
   workoutRecovery: "192.0.2.7",
 } as const;
 

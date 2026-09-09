@@ -4,11 +4,18 @@
 
 import { describe, expect, it } from "vitest";
 
+import { PLANNED_TARGET_BOUNDS } from "@/lib/cycles/plan-input";
 import {
+  DEFAULT_PERCENT_OF_MAX,
+  DEFAULT_TM_WORK_PERCENT,
   DELOAD_AFTER,
   DELOAD_FACTOR,
   DEFAULT_SEC_INCREMENT,
   MAX_BW_SETS,
+  MAX_SETS,
+  PERCENT_OF_MAX_BOUNDS,
+  WAVE_DELOAD_WEEK,
+  WAVE_SCHEDULE,
   POLICIES,
   POLICIES_FOR,
   POLICY_DESC,
@@ -22,7 +29,17 @@ import {
 
 describe("constants", () => {
   it("lists all available policies", () => {
-    expect(POLICIES).toEqual(["off", "linear", "greyskull", "double", "time"]);
+    expect(POLICIES).toEqual([
+      "off",
+      "linear",
+      "greyskull",
+      "double",
+      "time",
+      "percentage",
+      "tm",
+      "volume",
+      "wave",
+    ]);
   });
 
   it("carries display copy for every policy", () => {
@@ -34,6 +51,11 @@ describe("constants", () => {
   });
 
   it("specifies which policies work with which modes", () => {
+    for (const policy of ["percentage", "tm", "volume", "wave"] as const) {
+      expect(POLICIES_FOR.reps).toContain(policy);
+      expect(POLICIES_FOR.time).not.toContain(policy);
+      expect(POLICIES_FOR.cardio).not.toContain(policy);
+    }
     expect(POLICIES_FOR.reps).toContain("linear");
     expect(POLICIES_FOR.reps).toContain("greyskull");
     expect(POLICIES_FOR.reps).toContain("double");
@@ -48,6 +70,40 @@ describe("constants", () => {
     expect(DELOAD_AFTER.greyskull).toBe(1);
     expect(DELOAD_AFTER.double).toBe(3);
     expect(DELOAD_AFTER.time).toBe(3);
+    expect(DELOAD_AFTER.percentage).toBe(2);
+    expect(DELOAD_AFTER.tm).toBe(2);
+    expect(DELOAD_AFTER.volume).toBe(3);
+    // The wave counts nothing: its light week is scheduled, not earned.
+    expect(DELOAD_AFTER.wave).toBe(0);
+  });
+
+  it("keeps the set ceiling inside what a plan row may store", () => {
+    expect(MAX_SETS).toBeGreaterThanOrEqual(PLANNED_TARGET_BOUNDS.sets.min);
+    expect(MAX_SETS).toBeLessThanOrEqual(PLANNED_TARGET_BOUNDS.sets.max);
+  });
+
+  it("states the shares a percentage policy works at", () => {
+    expect(DEFAULT_PERCENT_OF_MAX).toBe(0.75);
+    expect(DEFAULT_TM_WORK_PERCENT).toBe(0.9);
+    expect(PERCENT_OF_MAX_BOUNDS.min).toBeGreaterThan(0);
+    expect(PERCENT_OF_MAX_BOUNDS.max).toBe(1);
+  });
+
+  it("runs the wave over four weeks, the last of them light", () => {
+    expect(WAVE_SCHEDULE.map((week) => week.reps)).toEqual([5, 3, 1, 5]);
+    expect(WAVE_DELOAD_WEEK).toBe(3);
+    // Every week ramps upwards, and only the light week drops below the first.
+    for (const week of WAVE_SCHEDULE) {
+      expect([...week.ramp]).toEqual([...week.ramp].sort((a, b) => a - b));
+      expect(week.ramp.every((share) => share > 0 && share <= 1)).toBe(true);
+    }
+    const top = (index: number) => {
+      const ramp = WAVE_SCHEDULE[index]?.ramp ?? [];
+      return ramp[ramp.length - 1] ?? 0;
+    };
+    expect(top(0)).toBeLessThan(top(1));
+    expect(top(1)).toBeLessThan(top(2));
+    expect(top(WAVE_DELOAD_WEEK)).toBeLessThan(top(0));
   });
 
   it("defines the deload intensity as 90% retention", () => {

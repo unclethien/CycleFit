@@ -39,6 +39,18 @@ export type ExplanationArgs = {
   exercises?: number | null | undefined;
   /** Approved inspiration exercises the next cycle could add. */
   inspirationCount?: number | null | undefined;
+  /**
+   * The exercise a refresh would put in this one's place.
+   *
+   * Optional like every other argument: the same reason code is read before the
+   * candidates are ranked — when the classifier says a swap is due — and again
+   * once one is chosen, and both sentences have to read.
+   */
+  replacementName?: string | null | undefined;
+  /** Consecutive cycles that have planned this exercise. */
+  tenureCycles?: number | null | undefined;
+  /** Sessions of this cycle that planned it and ticked none of its sets. */
+  skippedSessions?: number | null | undefined;
 };
 
 export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string> = {
@@ -85,6 +97,20 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   inspiration_available: (args) => inspirationAvailable(args),
   keep_structure: () =>
     "The days and their order worked, so the next cycle keeps the same shape.",
+  refresh_due_tenure: (args) =>
+    `${subject(args)} has been in your plan for ${cycleRun(args.tenureCycles)}${forSomethingElse(args)}.`,
+  refresh_due_disliked: (args) =>
+    `You marked ${subjectLower(args)} as one you would rather not do${forSomethingElse(args)}.`,
+  refresh_due_skipped: (args) =>
+    `${subject(args)} was skipped in ${skipRun(args.skippedSessions)} this cycle${forSomethingElse(args)}.`,
+  refresh_not_due: (args) =>
+    `${subject(args)} is still earning its place, so it stays in the plan.`,
+  novelty_consistent: () =>
+    "You asked to keep the same exercises, so nothing is swapped for variety.",
+  compound_preserved: (args) =>
+    `${subject(args)} is a main lift, so it stays put — variety comes from the accessories around it.`,
+  no_refresh_candidates: (args) =>
+    `${subject(args)} could be due a change, but there is nothing in your library that trains the same movement and fits your setup.`,
 };
 
 /** The sentence for one reason code. Never empty, whatever the caller knows. */
@@ -95,6 +121,38 @@ export function explain(reasonCode: ReasonCode, args: ExplanationArgs = {}): str
 function subject(args: ExplanationArgs): string {
   const name = args.exerciseName;
   return name == null || name === "" ? "This exercise" : name;
+}
+
+/** `bench press`, or `this exercise` mid-sentence where a name is missing. */
+function subjectLower(args: ExplanationArgs): string {
+  const name = args.exerciseName;
+  return name == null || name === "" ? "this exercise" : name;
+}
+
+/**
+ * ` , so <name> takes its place`, or the plain "time for a change" ending.
+ *
+ * The same reason code explains the offer and the swap: before the candidates
+ * are ranked there is no replacement to name, and once the plan applies one the
+ * sentence has to say which exercise arrived.
+ */
+function forSomethingElse(args: ExplanationArgs): string {
+  const replacement = args.replacementName;
+  return replacement == null || replacement === ""
+    ? ", so it is worth swapping for something else"
+    : `, so ${replacement} takes its place`;
+}
+
+function cycleRun(tenureCycles: number | null | undefined): string {
+  return tenureCycles == null || tenureCycles <= 0
+    ? "a while"
+    : plural(tenureCycles, "cycle");
+}
+
+function skipRun(skippedSessions: number | null | undefined): string {
+  return skippedSessions == null || skippedSessions <= 0
+    ? "several sessions"
+    : plural(skippedSessions, "session");
 }
 
 function dayName(args: ExplanationArgs): string {
