@@ -14,6 +14,7 @@ import type {
 import {
   ALLOWED_ACTION_KINDS,
   allowedActionViewSchema,
+  inspirationProposalSchema,
   type AllowedActionKind,
   type AllowedActionView,
   type ReviewExerciseMetrics,
@@ -41,6 +42,10 @@ const SQUAT = uuid(4);
 const PLANK = uuid(5);
 const CARRY = uuid(6);
 const ROW = uuid(7);
+/** Approved in the inspiration inbox, so never part of the reviewed cycle. */
+const SLED = uuid(8);
+const ROPE = uuid(9);
+const HOP = uuid(10);
 const dayId = (dayIndex: number) => uuid(100 + dayIndex);
 
 /** Training on days 0, 2 and 4; the rest of the fortnight is rest. */
@@ -574,14 +579,78 @@ describe("assembleAllowedActions", () => {
     expect(recovery.reasonCode).toBe("no_change_needed");
   });
 
-  it("offers the inspiration action blocked, because nothing feeds it yet", () => {
+  it("blocks the inspiration action while the inbox has nothing approved", () => {
     const inspiration = cycleAction(assemble(), "introduce_inspiration_exercise");
 
     expect(inspiration.blocked).toBe(true);
     expect(inspiration.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
-      "inspiration_pipeline_absent",
+      "no_inspiration_approved",
     ]);
     expect(inspiration.proposed).toBeNull();
+  });
+
+  it("offers every approved exercise at two sets and a range the app plans in", () => {
+    const inspiration = cycleAction(
+      assemble({
+        inspiration: [
+          {
+            exerciseId: SLED,
+            name: "Sled Push",
+            suggestedRepMin: 6,
+            suggestedRepMax: 10,
+          },
+          // No suggestion at all, and one nobody could plan from: both land on
+          // a range the app is willing to write.
+          {
+            exerciseId: ROPE,
+            name: "Jump Rope",
+            suggestedRepMin: null,
+            suggestedRepMax: null,
+          },
+          {
+            exerciseId: HOP,
+            name: "Pogo Hop",
+            suggestedRepMin: 1,
+            suggestedRepMax: 60,
+          },
+        ],
+      }),
+      "introduce_inspiration_exercise",
+    );
+
+    expect(inspiration.blocked).toBe(false);
+    expect(inspiration.blockingReasons).toEqual([]);
+    expect(inspiration.reasonCode).toBe("inspiration_available");
+    expect(inspirationProposalSchema.parse(inspiration.proposed)).toEqual({
+      exercises: [
+        { exerciseId: SLED, name: "Sled Push", sets: 2, repMin: 6, repMax: 10 },
+        { exerciseId: ROPE, name: "Jump Rope", sets: 2, repMin: 8, repMax: 12 },
+        { exerciseId: HOP, name: "Pogo Hop", sets: 2, repMin: 5, repMax: 20 },
+      ],
+    });
+    // The count is what makes this action's sentence worth reading.
+    expect(inspiration.explanation).toContain("3 exercises");
+  });
+
+  it("names one approved exercise in the singular", () => {
+    const inspiration = cycleAction(
+      assemble({
+        inspiration: [
+          {
+            exerciseId: SLED,
+            name: "Sled Push",
+            suggestedRepMin: 8,
+            suggestedRepMax: 8,
+          },
+        ],
+      }),
+      "introduce_inspiration_exercise",
+    );
+
+    expect(inspiration.explanation).toContain("1 exercise ");
+    expect(inspirationProposalSchema.parse(inspiration.proposed).exercises).toEqual([
+      { exerciseId: SLED, name: "Sled Push", sets: 2, repMin: 8, repMax: 8 },
+    ]);
   });
 
   it("keeps the cycle's shape as an offered action", () => {

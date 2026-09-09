@@ -7,8 +7,9 @@
  * only, so swapping implementations is a binding change rather than a
  * conditional threaded through every call site.
  *
- * `generateWorkoutPlan` and `coachReply` are implemented for real; the other
- * three roles throw until the slices that need them.
+ * `generateWorkoutPlan`, `coachReply` and `analyzeExerciseMedia` are
+ * implemented for real; the other two roles throw until the slices that need
+ * them.
  *
  * AI never touches Drizzle and never computes progression — it selects among
  * deterministic allowed-actions and writes human explanations.
@@ -81,24 +82,44 @@ export type {
 
 // --- video -----------------------------------------------------------------
 
+/**
+ * The analysis shape lives with the Zod schema that parses model output, for
+ * the same reason the planner's lives in the domain: the type and the parser
+ * must be the same statement, and a hand-written copy here would be a second
+ * one that could drift.
+ */
+import type { ExerciseMediaAnalysis } from "@/server/ai/schemas/media-analysis";
+
+export type {
+  AnalyzedExercise,
+  ExerciseMediaAnalysis,
+} from "@/server/ai/schemas/media-analysis";
+
+/**
+ * One media analysis request: sampled frames, and the little the user typed.
+ *
+ * Frames rather than the file, because `image_url` parts are the only input
+ * shape every OpenAI-compatible vision model accepts, and because the bytes of
+ * a 60 MB clip have no business crossing this boundary. Sampling and probing
+ * happen in `@/server/media/processing` before the call; the gateway only ever
+ * sees what it will send.
+ *
+ * `title` and `notes` are free text the user typed and are fenced as data in
+ * the prompt (docs/AI_SAFETY.md "Prompt-injection defense").
+ */
 export type MediaAnalysisInput = {
-  /** Server-side path under MEDIA_STORAGE_PATH, or an external URL. */
-  mediaRef: string;
-  mimeType: string;
-  userNotes?: string;
-};
-
-export type DetectedExercise = {
-  name: string;
-  confidence: number;
-  startSeconds: number | null;
-  endSeconds: number | null;
-  approximateReps: number | null;
-};
-
-export type ExerciseMediaAnalysis = {
-  detected: DetectedExercise[];
-  notes: string;
+  userId: string;
+  inspirationId: string;
+  media: {
+    kind: "video" | "image";
+    mime: string;
+    /** Null for an image, and for a clip whose duration could not be probed. */
+    durationSeconds: number | null;
+  };
+  /** One to eight sampled frames, in time order; `atSeconds` null for a photo. */
+  frames: { mime: string; base64: string; atSeconds: number | null }[];
+  title: string | null;
+  notes: string | null;
 };
 
 // --- fast ------------------------------------------------------------------

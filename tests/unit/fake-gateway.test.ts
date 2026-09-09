@@ -3,9 +3,14 @@ import { describe, expect, it } from "vitest";
 import type { PreviousCyclePromptData } from "@/domain/planning/contract";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
-import { planDraftSchema } from "@/server/ai/schemas/plan-draft";
+import { exerciseMediaAnalysisSchema } from "@/server/ai/schemas/media-analysis";
+import {
+  planDraftExerciseSchema,
+  planDraftSchema,
+} from "@/server/ai/schemas/plan-draft";
 import type {
   AiResult,
+  MediaAnalysisInput,
   PlanCandidate,
   PlanGenerationInput,
   PlannerProfile,
@@ -336,8 +341,24 @@ const reviewedCycle: PlanGenerationInput = {
     scheduledWorkouts: 6,
     records: 1,
     missingData: [],
+    inspiration: [],
     previousCycle,
   },
+};
+
+/** The same review, with one exercise the inbox has approved. */
+const INSPIRATION_OFFER = {
+  actionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9",
+  exerciseId: "00000000-0000-4000-8000-000000000009",
+  name: "Sissy Squat",
+  sets: 2,
+  repMin: 8,
+  repMax: 12,
+};
+
+const reviewedWithInspiration: PlanGenerationInput = {
+  ...reviewedCycle,
+  review: { ...reviewedCycle.review!, inspiration: [INSPIRATION_OFFER] },
 };
 
 describe("FakeGateway in review mode", () => {
@@ -389,6 +410,57 @@ describe("FakeGateway in review mode", () => {
       sourceType: "established",
       explanation: 'Fake plan: applying "keep".',
     });
+  });
+
+  it("adds the inbox's first approved exercise to the first training day", async () => {
+    const plan = dataOf(
+      await new FakeGateway().generateWorkoutPlan(reviewedWithInspiration),
+    );
+    const added = plan.days[0]?.exercises.at(-1);
+
+    expect(plan.days[0]?.exercises).toHaveLength(3);
+    expect(added).toMatchObject({
+      exerciseId: INSPIRATION_OFFER.exerciseId,
+      allowedActionId: INSPIRATION_OFFER.actionId,
+      sets: 2,
+      repMin: 8,
+      repMax: 12,
+      targetDurationSeconds: null,
+      sourceType: "inspiration",
+      explanation: 'Fake plan: adding "Sissy Squat" from your inbox.',
+    });
+    // The offer is added once, not once per training day.
+    expect(plan.days[2]?.exercises).toHaveLength(1);
+    expect(planDraftExerciseSchema.safeParse(added).success).toBe(true);
+  });
+
+  it("adds nothing when the inbox has nothing approved", async () => {
+    const plan = dataOf(await new FakeGateway().generateWorkoutPlan(reviewedCycle));
+
+    expect(
+      plan.days.flatMap((day) => day.exercises).map((row) => row.sourceType),
+    ).not.toContain("inspiration");
+  });
+
+  it("forges an inspiration row for an exercise nobody offered", async () => {
+    const plan = dataOf(
+      await new FakeGateway({ failWith: "forged_inspiration" }).generateWorkoutPlan(
+        reviewedWithInspiration,
+      ),
+    );
+    const forged = plan.days[0]?.exercises.at(-1);
+
+    // The offer's own action id on a different exercise: the schema accepts it
+    // and only the gate that checks the approved set can refuse it.
+    expect(forged).toMatchObject({
+      allowedActionId: INSPIRATION_OFFER.actionId,
+      sourceType: "inspiration",
+    });
+    expect(forged?.exerciseId).not.toBe(INSPIRATION_OFFER.exerciseId);
+    expect(candidates.map((candidate) => candidate.exerciseId)).toContain(
+      forged?.exerciseId,
+    );
+    expect(planDraftExerciseSchema.safeParse(forged).success).toBe(true);
   });
 
   it("keeps an exercise the engine offered no move for, citing no action", async () => {
@@ -566,19 +638,133 @@ describe("FakeGateway other operations", () => {
     expect(dataOf(result).headline).toBeTruthy();
     expect(result.resolvedModel).toBeNull();
   });
+});
 
-  it("returns a detection for media analysis", async () => {
-    const gateway = new FakeGateway();
-    const result = await gateway.analyzeExerciseMedia({
-      mediaRef: "/app/data/media/clip.mp4",
-      mimeType: "video/mp4",
+/**
+ * The analysis the inbox reads when there is no model.
+ *
+ * It is the AI-on journeys' stand-in for a vision model, so the properties that
+ * matter are the ones those journeys lean on: the user's own title comes back
+ * as the exercise name, so a test decides what the clip shows by typing it; an
+ * image is never given a segment, because it has no timeline to cite; and every
+ * answer parses against the same schema a real answer must.
+ */
+const mediaInput: MediaAnalysisInput = {
+  userId: "user-1",
+  inspirationId: "inspiration-1",
+  media: { kind: "video", mime: "video/mp4", durationSeconds: 18 },
+  frames: [{ mime: "image/jpeg", base64: "ZnJhbWU", atSeconds: 4 }],
+  title: null,
+  notes: null,
+};
+
+const photoInput: MediaAnalysisInput = {
+  ...mediaInput,
+  media: { kind: "image", mime: "image/png", durationSeconds: null },
+  frames: [{ mime: "image/png", base64: "cGhvdG8", atSeconds: null }],
+};
+
+describe("FakeGateway.analyzeExerciseMedia", () => {
+  it("names the exercise the user typed, and answers the real schema", async () => {
+    const result = await new FakeGateway().analyzeExerciseMedia({
+      ...mediaInput,
+      title: "Air Squat Variation 01",
     });
 
     const data = dataOf(result);
-    expect(data.detected.length).toBeGreaterThan(0);
-    const [first] = data.detected;
-    expect(first?.confidence).toBeGreaterThan(0);
-    expect(first?.confidence).toBeLessThanOrEqual(1);
+    expect(exerciseMediaAnalysisSchema.safeParse(data).success).toBe(true);
+    expect(data.exercises).toHaveLength(1);
+    expect(data.exercises[0]).toMatchObject({
+      proposedName: "Air Squat Variation 01",
+      confidence: 0.9,
+      primaryMusclesRaw: ["quadriceps"],
+      equipmentRaw: ["bodyweight"],
+    });
+    expect(data.exercises[0]?.segment).toEqual({ startSeconds: 0, endSeconds: 18 });
+    expect(result.runId).toMatch(/^fake-media-/);
+    expect(result.resolvedModel).toBeNull();
+  });
+
+  it("gives a photo no segment, because it has no timeline", async () => {
+    const data = dataOf(
+      await new FakeGateway().analyzeExerciseMedia({
+        ...photoInput,
+        title: "Sissy Squat",
+      }),
+    );
+
+    expect(data.exercises[0]?.segment).toBeNull();
+  });
+
+  it("falls back to the squat fixture when the user typed no title", async () => {
+    const data = dataOf(await new FakeGateway().analyzeExerciseMedia(mediaInput));
+
+    expect(exerciseMediaAnalysisSchema.safeParse(data).success).toBe(true);
+    expect(data.exercises[0]?.proposedName).toBe("Barbell Back Squat");
+    expect(data.exercises[0]?.confidence).toBeGreaterThan(0);
+    expect(data.exercises[0]?.confidence).toBeLessThanOrEqual(1);
+  });
+
+  it("is deterministic for the same media", async () => {
+    const gateway = new FakeGateway();
+    const first = await gateway.analyzeExerciseMedia(mediaInput);
+
+    expect(await gateway.analyzeExerciseMedia(mediaInput)).toEqual(first);
+  });
+
+  it("records the attempt as a media_analysis run when a writer is bound", async () => {
+    const runs = recorder();
+    const result = await new FakeGateway({ runs }).analyzeExerciseMedia(mediaInput);
+
+    expect(runs.started).toEqual([
+      {
+        userId: "user-1",
+        task: "media_analysis",
+        requestedModel: "video",
+        schemaVersion: 1,
+      },
+    ]);
+    expect(runs.finished[0]).toMatchObject({
+      runId: result.runId,
+      status: "succeeded",
+    });
+  });
+
+  it("reports an empty analysis as a success that saw nothing", async () => {
+    const runs = recorder();
+    const data = dataOf(
+      await new FakeGateway({ runs, failWith: "empty_analysis" }).analyzeExerciseMedia({
+        ...mediaInput,
+        title: "Air Squat Variation 01",
+      }),
+    );
+
+    expect(data.exercises).toEqual([]);
+    expect(exerciseMediaAnalysisSchema.safeParse(data).success).toBe(true);
+    // A valid answer, so the run succeeded; the service decides what an empty
+    // analysis means for the entry.
+    expect(runs.finished[0]?.status).toBe("succeeded");
+  });
+
+  it("fails the way it was told to, and records that too", async () => {
+    const expected = [
+      ["zod", "failed_validation"],
+      ["timeout", "timeout"],
+      ["error", "failed_error"],
+    ] as const;
+
+    for (const [fault, outcome] of expected) {
+      const runs = recorder();
+      const result = await new FakeGateway({
+        runs,
+        failWith: fault,
+      }).analyzeExerciseMedia(mediaInput);
+
+      expect(result.outcome, fault).toBe(outcome);
+      expect(result.data).toBeNull();
+      expect(runs.finished[0]?.status).toBe(outcome);
+      expect(runs.finished[0]?.validationErrorCount).toBe(fault === "zod" ? 1 : 0);
+    }
   });
 });
 

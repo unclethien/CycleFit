@@ -121,6 +121,7 @@ function bindGateway(fetchImpl: FetchLike): void {
         baseUrl: "https://router.invalid.test/v1",
         apiKey: "sk-test-key",
         plannerModel: "planner-role",
+        videoModel: "video-role",
         fastModel: "fast-role",
       },
       runs: aiRunWriter,

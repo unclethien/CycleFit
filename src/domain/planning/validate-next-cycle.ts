@@ -23,6 +23,12 @@ import {
  * itself — one more set, a wider rep range, a new exercise nothing authorised —
  * is refused here rather than argued with in the prompt.
  *
+ * There are exactly two routes to an exercise the previous fortnight did not
+ * carry: a substitution the review offered, and an exercise the user approved
+ * in the inspiration inbox. Both are checked against a decision somebody else
+ * made — the engine's, or the user's own click — never against the draft's word
+ * for it.
+ *
  * Loads are absent from these gates on purpose. The model is never offered the
  * field, and the weight is copied in afterwards from the action the row named
  * (`apply-action-loads.ts`), so there is nothing for a load gate to catch.
@@ -86,9 +92,37 @@ export type PreviousCycleForGates = {
   days: readonly PreviousCycleDay[];
 };
 
+/** The targets an approved inspiration exercise may be added at. */
+export type InspirationOfferTargets = {
+  sets: number;
+  repMin: number;
+  repMax: number;
+};
+
+/**
+ * The review's inspiration offer, as gate 13 reads it.
+ *
+ * One action id for the whole offer, because the review issues one cycle-scope
+ * `introduce_inspiration_exercise`: a draft row citing it is enacting that one
+ * decision, and a row citing anything else is not adding an approved exercise
+ * whatever its source type claims.
+ */
+export type NextCycleInspirationOffer = {
+  actionId: string;
+  exercises: ReadonlyMap<string, InspirationOfferTargets>;
+};
+
 export type NextCycleContext = FirstCycleContext & {
   actions: readonly ReviewAction[];
   previous: PreviousCycleForGates;
+  /**
+   * The approved inspiration exercises, or null when the review approved none.
+   *
+   * Absent reads as null, and null refuses every inspiration row: an offer
+   * nobody assembled cannot be honoured, and a caller that has not read the
+   * inbox must not be able to wave a new exercise through by omission.
+   */
+  inspiration?: NextCycleInspirationOffer | null | undefined;
 };
 
 /** The targets an action may move, and the only ones gate 11 compares. */
@@ -101,7 +135,14 @@ const GATED_TARGETS = [
 
 type GatedTarget = (typeof GATED_TARGETS)[number];
 
+/** The two sources a row carried forward from the previous cycle may claim. */
 const ALLOWED_SOURCE_TYPES = ["established", "progression"] as const;
+
+/** The third: an exercise the user approved in the inspiration inbox. */
+const INSPIRATION_SOURCE = "inspiration";
+
+/** A week is the unit an approved exercise's once-per-week ceiling is counted in. */
+const DAYS_PER_WEEK = 7;
 
 export function validateNextCycle(
   draft: PlanDraftPayload,
@@ -126,6 +167,13 @@ export function validateNextCycle(
   const draftExerciseIds = new Set(
     draft.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),
   );
+  /*
+   * Which approved exercises have already been added, per week of the cycle.
+   * Counted across days rather than within one, because the ceiling the review
+   * offers is one appearance a week and the two days it could land on are two
+   * iterations of the loop below.
+   */
+  const inspirationWeeks = new Map<number, Set<string>>();
 
   for (const [dayIndex, day] of draft.days.entries()) {
     const usedActionIds = new Set<string>();
@@ -136,11 +184,30 @@ export function validateNextCycle(
     for (const [index, row] of day.exercises.entries()) {
       const path = `days[${String(dayIndex)}].exercises[${String(index)}]`;
 
+      /*
+       * An inspiration row is the one row with no baseline that gate 11 does
+       * not read as a substitution: it is a new exercise the user approved, so
+       * it answers to the offer instead of to the previous cycle, and it is
+       * checked here and nowhere else.
+       */
+      if (row.sourceType === INSPIRATION_SOURCE) {
+        checkInspiration({
+          row,
+          path,
+          offer: context.inspiration ?? null,
+          week: Math.floor(day.dayOffset / DAYS_PER_WEEK),
+          weeks: inspirationWeeks,
+          usedActionIds,
+          fail,
+        });
+        continue;
+      }
+
       if (!ALLOWED_SOURCE_TYPES.some((source) => source === row.sourceType)) {
         fail(
           13,
           `${path}.sourceType`,
-          `Exercise ${row.exerciseId} has source type "${row.sourceType}"; a planned cycle may only carry established or progression exercises.`,
+          `Exercise ${row.exerciseId} has source type "${row.sourceType}"; a planned cycle may only carry established, progression or inspiration exercises.`,
         );
       }
 
@@ -283,6 +350,113 @@ function checkTargets(args: {
       action === null
         ? `Exercise ${row.exerciseId} was offered no action and must keep ${label(expected)} for ${field}, not ${label(actual)}.`
         : `Exercise ${row.exerciseId} may only carry ${label(expected)} for ${field} under its ${action.action} action, not ${label(actual)}.`,
+    );
+  }
+}
+
+/**
+ * Gate 13: an exercise from the inspiration inbox, against the offer the review
+ * actually made.
+ *
+ * The whole rule in one place, because every half of it is load-bearing. The
+ * exercise has to be one the user approved, or the model has invented a source
+ * for something it wanted to add anyway. The row has to cite the review's own
+ * inspiration decision, or it is claiming an authority nothing issued. It may
+ * not exceed the offered sets or reach outside the offered range, for the same
+ * reason gate 11 holds a progression to its action's numbers. It carries no
+ * duration, because the inbox has nothing to time a hold against. And it lands
+ * once a week: an approved exercise is being tried, not programmed.
+ */
+function checkInspiration(args: {
+  row: DraftRow;
+  path: string;
+  offer: NextCycleInspirationOffer | null;
+  /** 0 for the first week of the cycle, 1 for the second. */
+  week: number;
+  weeks: Map<number, Set<string>>;
+  usedActionIds: Set<string>;
+  fail: Fail;
+}): void {
+  const { row, path, offer, week, weeks, usedActionIds, fail } = args;
+
+  if (offer === null) {
+    fail(
+      13,
+      `${path}.sourceType`,
+      `Exercise ${row.exerciseId} is planned from the inspiration inbox, but this review approved no exercise to add from it.`,
+    );
+    return;
+  }
+
+  const targets = offer.exercises.get(row.exerciseId);
+
+  if (targets === undefined) {
+    fail(
+      13,
+      `${path}.exerciseId`,
+      `Exercise ${row.exerciseId} is not one of the exercises this review approved from the inspiration inbox.`,
+    );
+    return;
+  }
+
+  if (row.allowedActionId !== offer.actionId) {
+    fail(
+      13,
+      `${path}.allowedActionId`,
+      `Exercise ${row.exerciseId} may only be added from the inspiration inbox under action ${offer.actionId}, not ${row.allowedActionId ?? "no action"}.`,
+    );
+    return;
+  }
+
+  if (usedActionIds.has(offer.actionId)) {
+    fail(
+      12,
+      `${path}.allowedActionId`,
+      `Action ${offer.actionId} is already enacted earlier on this day; one decision authorises one row per day.`,
+    );
+  }
+  usedActionIds.add(offer.actionId);
+
+  const added = weeks.get(week) ?? new Set<string>();
+  if (added.has(row.exerciseId)) {
+    fail(
+      13,
+      `${path}.exerciseId`,
+      `Exercise ${row.exerciseId} is already added from the inspiration inbox in week ${String(week + 1)}; an approved exercise may appear once a week.`,
+    );
+  }
+  added.add(row.exerciseId);
+  weeks.set(week, added);
+
+  if (row.sets > targets.sets) {
+    fail(
+      13,
+      `${path}.sets`,
+      `Exercise ${row.exerciseId} may carry at most ${String(targets.sets)} sets as a new exercise from the inspiration inbox, not ${label(row.sets)}.`,
+    );
+  }
+
+  if (row.repMin === null || row.repMin < targets.repMin) {
+    fail(
+      13,
+      `${path}.repMin`,
+      `Exercise ${row.exerciseId} may not start below ${String(targets.repMin)} repetitions as a new exercise from the inspiration inbox, and asks for ${label(row.repMin)}.`,
+    );
+  }
+
+  if (row.repMax === null || row.repMax > targets.repMax) {
+    fail(
+      13,
+      `${path}.repMax`,
+      `Exercise ${row.exerciseId} may not reach past ${String(targets.repMax)} repetitions as a new exercise from the inspiration inbox, and asks for ${label(row.repMax)}.`,
+    );
+  }
+
+  if (row.targetDurationSeconds !== null) {
+    fail(
+      13,
+      `${path}.targetDurationSeconds`,
+      `Exercise ${row.exerciseId} comes from the inspiration inbox, which times nothing, so it may carry no duration target.`,
     );
   }
 }

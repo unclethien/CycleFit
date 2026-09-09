@@ -57,7 +57,10 @@ export const REASON_CODES = [
   "soreness_high",
   "rep_range_unchanged",
   "no_change_needed",
+  /** Kept for reviews stored before the inbox fed this action; never issued now. */
   "inspiration_pipeline_absent",
+  "no_inspiration_approved",
+  "inspiration_available",
   "keep_structure",
 ] as const;
 
@@ -151,6 +154,33 @@ export const allowedActionBlockingReasonSchema = z.strictObject({
 export type AllowedActionBlockingReason = z.infer<
   typeof allowedActionBlockingReasonSchema
 >;
+
+/**
+ * What an unblocked `introduce_inspiration_exercise` action proposes: the
+ * exercises the user approved in the inspiration inbox, each with the targets
+ * the review authorises for it.
+ *
+ * A schema rather than only a type because it is the one proposal payload that
+ * has to survive a round trip through the stored review — the planner reads it
+ * back out of `allowed_actions.proposed`, which is jsonb the view types as
+ * unknown, and an offer that cannot be read is an offer the gates refuse.
+ *
+ * No load and no duration: an exercise with no history has no weight to carry
+ * over, and a hold the inbox never timed is not a target the review can set.
+ */
+export const inspirationProposalSchema = z.strictObject({
+  exercises: z.array(
+    z.strictObject({
+      exerciseId: z.uuid(),
+      name: z.string().min(1),
+      sets: z.int().positive(),
+      repMin: z.int().positive(),
+      repMax: z.int().positive(),
+    }),
+  ),
+});
+
+export type InspirationProposal = z.infer<typeof inspirationProposalSchema>;
 
 /**
  * `current` and `proposed` stay unknown here: their shape depends on the action

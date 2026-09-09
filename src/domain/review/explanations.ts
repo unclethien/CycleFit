@@ -37,6 +37,8 @@ export type ExplanationArgs = {
   averageMinutes?: number | null | undefined;
   /** How many exercises the day carries. */
   exercises?: number | null | undefined;
+  /** Approved inspiration exercises the next cycle could add. */
+  inspirationCount?: number | null | undefined;
 };
 
 export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string> = {
@@ -78,6 +80,9 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   no_change_needed: () => "Nothing in this cycle calls for that change.",
   inspiration_pipeline_absent: () =>
     "Suggested new exercises are not available yet, so there is nothing to add from them.",
+  no_inspiration_approved: () =>
+    "Nothing in your inspiration inbox is approved yet, so there is no new exercise to add from it.",
+  inspiration_available: (args) => inspirationAvailable(args),
   keep_structure: () =>
     "The days and their order worked, so the next cycle keeps the same shape.",
 };
@@ -134,6 +139,13 @@ function insufficientHistory(args: ExplanationArgs): string {
   if (sessions === 0)
     return `${subject(args)} has no completed session in this cycle, so there is nothing to base a change on.`;
   return `${subject(args)} has only ${plural(sessions, "completed session")} in this cycle, which is too little to base a change on.`;
+}
+
+function inspirationAvailable(args: ExplanationArgs): string {
+  const count = args.inspirationCount;
+  if (count == null || count <= 0)
+    return "An exercise you approved in your inspiration inbox can be added to this cycle.";
+  return `You have ${plural(count, "exercise")} approved in your inspiration inbox for the next cycle to add.`;
 }
 
 function setCount(targets: TargetBundle | null | undefined): string {

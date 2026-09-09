@@ -34,6 +34,23 @@ const request: StructuredRequest = {
   temperature: 0.4,
 };
 
+/** The same request with frames attached, as the media analysis sends it. */
+const multimodalRequest: StructuredRequest = {
+  ...request,
+  messages: [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Frame 1: at 0 seconds." },
+        {
+          type: "image_url",
+          image_url: { url: "data:image/jpeg;base64,ZmFrZQ", detail: "low" },
+        },
+      ],
+    },
+  ],
+};
+
 /** A chat completion carrying `content` verbatim. */
 function completion(content: string, init: ResponseInit = {}): Response {
   return new Response(
@@ -147,6 +164,41 @@ describe("callForJson", () => {
     ]);
     expect(messages[1]?.content).toBe("here is your plan, boss");
     expect(messages[2]?.content).toMatch(/<schema-errors>/);
+  });
+
+  it("serialises a multimodal turn as it was built, parts and all", async () => {
+    const { fetch, calls } = stubFetch([
+      completion(JSON.stringify({ name: "ok", count: 1 })),
+    ]);
+
+    await callForJson(multimodalRequest, schema, deps(fetch));
+
+    const sent = bodyOf(calls[0]?.init as RequestInit);
+    expect(sent["messages"]).toEqual(multimodalRequest.messages);
+  });
+
+  it("re-sends a multimodal first turn intact when it asks for a repair", async () => {
+    const { fetch, calls } = stubFetch([
+      completion("I see a person exercising."),
+      completion(JSON.stringify({ name: "fixed", count: 1 })),
+    ]);
+
+    const result = await callForJson(multimodalRequest, schema, deps(fetch));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.repaired).toBe(true);
+
+    // The images go back with the complaint. A repair that dropped them would
+    // ask a vision model to correct a description of frames it cannot see.
+    const repair = bodyOf(calls[1]?.init as RequestInit);
+    const messages = repair["messages"] as { role: string; content: unknown }[];
+    expect(messages).toHaveLength(3);
+    expect(messages.slice(0, 1)).toEqual(multimodalRequest.messages);
+    expect(messages[1]).toEqual({
+      role: "assistant",
+      content: "I see a person exercising.",
+    });
+    expect(String(messages[2]?.content)).toMatch(/<schema-errors>/);
   });
 
   it("gives up after one repair and counts what was still wrong", async () => {

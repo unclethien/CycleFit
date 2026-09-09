@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Schema, media store and matching ladder"
-status: pending
+status: completed
 ---
 
 # Phase 1: Schema, media store and matching ladder
@@ -101,8 +101,26 @@ renders a screen.
 
 ## Todo
 
-- [ ] A1: schema + migration generated; repository; media store; private media serving; worker exclusion; unit tests; integration file written.
-- [ ] A2: contract; ladder with rung tests; resolvers with injected fetch; frames and ffmpeg helpers with tests.
+- [x] A1: schema + migration generated; repository; media store; private media serving; worker exclusion; unit tests; integration file written.
+- [x] A2: contract; ladder with rung tests; resolvers with injected fetch; frames and ffmpeg helpers with tests.
+
+## Evidence (2026-09-08)
+
+- Reports: `plans/reports/fullstack-260908-inspiration-schema-media.md`,
+  `plans/reports/fullstack-260908-inspiration-contract-ladder.md`.
+- Dev database dumped to `backups/cyclefit-dev-pre-0018-20260908T2258.dump`
+  (listed inside the container: 50 table-data entries) before
+  `0018_inspiration-inbox` was applied to `cyclefit`, `cyclefit_test` and
+  `cyclefit_e2e`; all three report the four tables.
+- Controller gates after both agents landed: `pnpm typecheck`, `pnpm lint`,
+  `pnpm format:check` clean; `pnpm vitest run --project unit --project dom`
+  167 files / 2310 tests; `pnpm vitest run --project integration` 48 files /
+  799 tests including `tests/integration/inspiration-repository.test.ts`.
+- Beyond the plan's list: repository `clearNeedsUpload(tx, id)` (for the
+  upload step), `listApprovedInspirationExercises` also requires
+  `exercises.active`; contract adds `INSPIRATION_MEDIA_KINDS` and
+  `inspirationMediaViewSchema`; `parseFfprobe` throws `MediaProbeError`
+  (service maps it to `media_unreadable`).
 
 ## Success Criteria
 

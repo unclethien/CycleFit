@@ -74,7 +74,12 @@ function messagesFor(profile: PlannerProfile): { system: string; user: string } 
 
   const [system, user] = buildFirstCycleMessages(input);
 
-  return { system: system?.content ?? "", user: user?.content ?? "" };
+  return { system: contentText(system?.content), user: contentText(user?.content) };
+}
+
+/** Text-only: a plan prompt carries no frames, unlike a media analysis. */
+function contentText(content: string | unknown[] | undefined): string {
+  return typeof content === "string" ? content : "";
 }
 
 /** The text between the labeled block markers in the user message. */

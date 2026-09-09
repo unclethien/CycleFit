@@ -222,6 +222,7 @@ describe("diffPlans", () => {
               exerciseId: CURL,
               // No catalog entry was supplied, so the id stands in for a name.
               name: CURL,
+              sourceType: "established",
               after: {
                 sets: 3,
                 repMin: 8,
@@ -242,6 +243,55 @@ describe("diffPlans", () => {
 
   it("produces a diff the stored contract accepts", () => {
     expect(() => planDiffSchema.parse(diffPlans(PREVIOUS, NEXT, NAMES))).not.toThrow();
+  });
+
+  it("says an added exercise came from the inspiration inbox", () => {
+    const next = payload([
+      {
+        dayOffset: 0,
+        name: "Push",
+        isRest: false,
+        exercises: [
+          BENCH_BEFORE,
+          exercise(CURL, {
+            sourceType: "inspiration",
+            explanation: "The curl you approved from your inbox.",
+          }),
+        ],
+      },
+    ]);
+    const previous = payload([
+      { dayOffset: 0, name: "Push", isRest: false, exercises: [BENCH_BEFORE] },
+    ]);
+    const change = diffPlans(previous, next, NAMES).days[0]?.changes[1];
+
+    expect(change?.kind).toBe("added");
+    expect(change?.kind === "added" ? change.sourceType : null).toBe("inspiration");
+    expect(planDiffSchema.safeParse(diffPlans(previous, next, NAMES)).success).toBe(
+      true,
+    );
+  });
+
+  it("leaves the source out where the payload names one the diff cannot hold", () => {
+    // A source the contract does not name would only stop the whole diff
+    // parsing, and a comparison is worth more than a label.
+    const next = payload([
+      {
+        dayOffset: 0,
+        name: "Push",
+        isRest: false,
+        exercises: [exercise(CURL, { sourceType: "smuggled" })],
+      },
+    ]);
+    const previous = payload([
+      { dayOffset: 0, name: "Push", isRest: false, exercises: [] },
+    ]);
+    const change = diffPlans(previous, next, NAMES).days[0]?.changes[0];
+
+    expect(change?.kind === "added" ? "sourceType" in change : true).toBe(false);
+    expect(planDiffSchema.safeParse(diffPlans(previous, next, NAMES)).success).toBe(
+      true,
+    );
   });
 
   it("leaves the action kind null when the actions are not to hand", () => {

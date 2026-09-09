@@ -8,6 +8,7 @@ import {
   REVIEW_METRICS_SCHEMA_VERSION,
   allowedActionViewSchema,
   cycleReviewViewSchema,
+  inspirationProposalSchema,
   reasonCodeSchema,
   reviewEligibilitySchema,
   reviewMetricsSchema,
@@ -219,5 +220,63 @@ describe("the action and reason vocabularies", () => {
       expect(reasonCodeSchema.parse(code)).toBe(code);
     }
     expect(reasonCodeSchema.safeParse("progression_on").success).toBe(false);
+  });
+
+  it("still reads the code stored reviews were written with", () => {
+    // Reviews computed before the inspiration inbox fed this action carry
+    // `inspiration_pipeline_absent`, and they have to keep opening.
+    expect(reasonCodeSchema.parse("inspiration_pipeline_absent")).toBe(
+      "inspiration_pipeline_absent",
+    );
+    expect(
+      cycleReviewViewSchema.safeParse({
+        ...view,
+        actions: view.actions.map((action) =>
+          action.action === "introduce_inspiration_exercise"
+            ? { ...action, reasonCode: "inspiration_pipeline_absent" }
+            : action,
+        ),
+      }).success,
+    ).toBe(true);
+  });
+});
+
+describe("the inspiration offer", () => {
+  const offer = {
+    exercises: [
+      { exerciseId: EXERCISE_ID, name: "Sled Push", sets: 2, repMin: 8, repMax: 12 },
+    ],
+  };
+
+  it("round-trips the payload an unblocked inspiration action proposes", () => {
+    expect(inspirationProposalSchema.parse(offer)).toEqual(offer);
+    // The action itself keeps `proposed` unknown, so the offer has to prove
+    // itself on the way back out of the stored review.
+    expect(
+      allowedActionViewSchema.safeParse({
+        id: uuidv7(),
+        action: "introduce_inspiration_exercise",
+        scope: "cycle",
+        exerciseId: null,
+        workoutDayId: null,
+        current: null,
+        proposed: offer,
+        reasonCode: "inspiration_available",
+        explanation: "You have 1 exercise approved in your inspiration inbox.",
+        blocked: false,
+        blockingReasons: [],
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses an offer with no targets, a stray field or a fractional set", () => {
+    for (const broken of [
+      { exercises: [{ exerciseId: EXERCISE_ID, name: "Sled Push", sets: 2 }] },
+      { exercises: [{ ...offer.exercises[0], note: "from a video" }] },
+      { exercises: [{ ...offer.exercises[0], sets: 1.5 }] },
+      { exercises: [{ ...offer.exercises[0], exerciseId: "sled-push" }] },
+    ]) {
+      expect(inspirationProposalSchema.safeParse(broken).success).toBe(false);
+    }
   });
 });

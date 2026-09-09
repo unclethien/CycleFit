@@ -12,6 +12,7 @@ import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import {
   validateNextCycle,
   type NextCycleContext,
+  type NextCycleInspirationOffer,
   type PreviousCycleForGates,
   type ReviewAction,
 } from "@/domain/planning/validate-next-cycle";
@@ -72,6 +73,28 @@ const SIDE_PLANK: PlanCandidate = {
   laterality: "unilateral",
   difficulty: "beginner",
   patternSlug: "anti-lateral-flexion",
+  equipmentSlug: "bodyweight",
+};
+
+/** Approved in the inspiration inbox, so it is in the pool but not in the cycle. */
+const SLED: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000005",
+  name: "Sled Push",
+  modality: "strength",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "carry",
+  equipmentSlug: "bodyweight",
+};
+
+/** Approved too, and measured in minutes rather than repetitions. */
+const JUMP_ROPE: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000006",
+  name: "Jump Rope",
+  modality: "cardio",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "conditioning",
   equipmentSlug: "bodyweight",
 };
 
@@ -163,6 +186,30 @@ const BENCH_MORE_SETS: ReviewAction = {
     targetLoad: 60,
     targetDurationSeconds: null,
   },
+};
+
+/**
+ * The review's one cycle-scope inspiration decision, and the exercise it
+ * approved at the targets it clamped them to.
+ */
+const INSPIRATION_ACTION_ID = "00000000-0000-4000-a000-000000000006";
+
+const INSPIRATION_OFFER: NextCycleInspirationOffer = {
+  actionId: INSPIRATION_ACTION_ID,
+  exercises: new Map([
+    [SLED.exerciseId, { sets: 2, repMin: 8, repMax: 12 }],
+    [JUMP_ROPE.exerciseId, { sets: 2, repMin: 8, repMax: 12 }],
+  ]),
+};
+
+/** The same decision as the review stores it: cycle scope, so no exercise. */
+const INSPIRATION_ACTION: ReviewAction = {
+  id: INSPIRATION_ACTION_ID,
+  action: "introduce_inspiration_exercise",
+  exerciseId: null,
+  workoutDayId: null,
+  blocked: false,
+  proposed: null,
 };
 
 const ACTIONS: ReviewAction[] = [
@@ -264,6 +311,21 @@ function rowRow(overrides: Partial<PlanDraftExercise> = {}): PlanDraftExercise {
   });
 }
 
+/** The row that adds the approved exercise exactly as the offer states it. */
+function inspirationRow(overrides: Partial<PlanDraftExercise> = {}): PlanDraftExercise {
+  return repRow({
+    exerciseId: SLED.exerciseId,
+    allowedActionId: INSPIRATION_ACTION_ID,
+    sets: 2,
+    repMin: 8,
+    repMax: 12,
+    restSeconds: 90,
+    sourceType: "inspiration",
+    explanation: "The sled push you approved from your inbox, to try twice.",
+    ...overrides,
+  });
+}
+
 /** The draft the engine's own decisions add up to. */
 function compliantDays(): PlanDraftDay[] {
   return Array.from({ length: CYCLE_DAY_COUNT }, (_unused, dayOffset) => {
@@ -313,7 +375,7 @@ function context(overrides: Partial<NextCycleContext> = {}): NextCycleContext {
     startsOn: STARTS_ON,
     profile: PROFILE,
     candidatesById: new Map(
-      [BENCH, ROW, PLANK, SIDE_PLANK].map((candidate) => [
+      [BENCH, ROW, PLANK, SIDE_PLANK, SLED, JUMP_ROPE].map((candidate) => [
         candidate.exerciseId,
         candidate,
       ]),
@@ -576,16 +638,6 @@ describe("validateNextCycle", () => {
     expect(errors[0]?.path).toBe("days[0].exercises[2].sets");
   });
 
-  it("refuses an inspiration exercise outright", () => {
-    const errors = errorsOf(
-      withDay(0, [repRow({ sourceType: "inspiration" }), rowRow(), holdRow()]),
-    );
-
-    expect(errors).toHaveLength(1);
-    expect(errors[0]?.gate).toBe(13);
-    expect(errors[0]?.path).toBe("days[0].exercises[0].sourceType");
-  });
-
   it("reports only the first-cycle gates when the draft is not a plan at all", () => {
     // An exercise from outside the pool, carrying a set count no action
     // authorised: the caller gets the reason it can act on rather than both
@@ -595,6 +647,201 @@ describe("validateNextCycle", () => {
     ]);
 
     expect(gatesOf(outsidePool)).toEqual([3]);
+  });
+});
+
+/**
+ * The one route a draft has to an exercise the previous cycle never carried,
+ * other than a substitution.
+ *
+ * Every case starts from the row the offer authorises and breaks one term of
+ * it, for the same reason the progression cases do: the rule is a conjunction,
+ * and a validator that only ever checked the exercise id would satisfy half
+ * these tests while letting a model write its own targets.
+ */
+describe("validateNextCycle on an exercise from the inspiration inbox", () => {
+  const offered = (): NextCycleContext => context({ inspiration: INSPIRATION_OFFER });
+
+  /** The compliant draft with the approved exercise added to one training day. */
+  function withInspirationOn(
+    dayOffset: number,
+    overrides: Partial<PlanDraftExercise> = {},
+  ): PlanDraftPayload {
+    const days = compliantDays();
+    const day = days[dayOffset];
+    if (!day) throw new Error(`No day at offset ${String(dayOffset)}.`);
+    days[dayOffset] = {
+      ...day,
+      exercises: [...day.exercises, inspirationRow(overrides)],
+    };
+    return draft(days);
+  }
+
+  it("accepts a row that adds it on the offer's own terms", () => {
+    const result = validateNextCycle(withInspirationOn(0), offered());
+
+    expect(result.ok ? [] : result.errors).toEqual([]);
+  });
+
+  it("accepts it once in each week of the fortnight", () => {
+    const days = withInspirationOn(0).days;
+    const second = days[7];
+    if (!second) throw new Error("the fixture lost its second week");
+    days[7] = { ...second, exercises: [...second.exercises, inspirationRow()] };
+
+    expect(errorsOf(draft(days), offered())).toEqual([]);
+  });
+
+  it("refuses it when the review approved nothing from the inbox", () => {
+    const errors = errorsOf(withInspirationOn(0));
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(13);
+    expect(errors[0]?.path).toBe("days[0].exercises[3].sourceType");
+    expect(errors[0]?.message).toContain(SLED.exerciseId);
+  });
+
+  it("refuses an exercise the inbox never approved", () => {
+    // An exercise the cycle already carries, dressed as an addition from the
+    // inbox: extra volume with a source type on it.
+    const errors = errorsOf(
+      withInspirationOn(0, { exerciseId: BENCH.exerciseId }),
+      offered(),
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(13);
+    expect(errors[0]?.path).toBe("days[0].exercises[3].exerciseId");
+    expect(errors[0]?.message).toContain(BENCH.exerciseId);
+  });
+
+  it("refuses a row that names another decision, or none", () => {
+    for (const allowedActionId of [BENCH_UP.id, null]) {
+      const errors = errorsOf(withInspirationOn(0, { allowedActionId }), offered());
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.gate).toBe(13);
+      expect(errors[0]?.path).toBe("days[0].exercises[3].allowedActionId");
+      expect(errors[0]?.message).toContain(INSPIRATION_ACTION_ID);
+    }
+  });
+
+  it("refuses a set the offer did not include", () => {
+    const errors = errorsOf(withInspirationOn(0, { sets: 3 }), offered());
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(13);
+    expect(errors[0]?.path).toBe("days[0].exercises[3].sets");
+    expect(errors[0]?.message).toContain("at most 2 sets");
+  });
+
+  it("refuses a rep range wider than the one the review clamped", () => {
+    expect(errorsOf(withInspirationOn(0, { repMin: 5 }), offered())).toMatchObject([
+      { gate: 13, path: "days[0].exercises[3].repMin" },
+    ]);
+    expect(errorsOf(withInspirationOn(0, { repMax: 20 }), offered())).toMatchObject([
+      { gate: 13, path: "days[0].exercises[3].repMax" },
+    ]);
+    // Reps left out altogether are not "within the range" either.
+    expect(
+      errorsOf(withInspirationOn(0, { repMin: null, repMax: null }), offered()).map(
+        (error) => error.path,
+      ),
+    ).toEqual(["days[0].exercises[3].repMin", "days[0].exercises[3].repMax"]);
+  });
+
+  it("refuses a row that turns an approved exercise into a timed one", () => {
+    // The offer is stated in sets and repetitions; a row that answers in
+    // seconds instead is neither what was approved nor within it.
+    const errors = errorsOf(
+      withInspirationOn(0, {
+        exerciseId: JUMP_ROPE.exerciseId,
+        repMin: null,
+        repMax: null,
+        targetRir: null,
+        targetDurationSeconds: 45,
+        progressionStrategy: "time_progression",
+      }),
+      offered(),
+    );
+
+    expect(errors.map((error) => [error.gate, error.path])).toEqual([
+      [13, "days[0].exercises[3].repMin"],
+      [13, "days[0].exercises[3].repMax"],
+      [13, "days[0].exercises[3].targetDurationSeconds"],
+    ]);
+  });
+
+  it("refuses it twice in one week of the cycle", () => {
+    const days = withInspirationOn(0).days;
+    const sameWeek = days[3];
+    if (!sameWeek) throw new Error("the fixture lost its second training day");
+    days[3] = { ...sameWeek, exercises: [...sameWeek.exercises, inspirationRow()] };
+    const errors = errorsOf(draft(days), offered());
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(13);
+    expect(errors[0]?.path).toBe("days[3].exercises[2].exerciseId");
+    expect(errors[0]?.message).toContain("once a week");
+  });
+
+  it("refuses the same decision enacted twice on one day", () => {
+    const days = compliantDays();
+    const day = days[0];
+    if (!day) throw new Error("the fixture lost its first day");
+    days[0] = {
+      ...day,
+      exercises: [...day.exercises, inspirationRow(), inspirationRow()],
+    };
+    const errors = errorsOf(draft(days), offered());
+
+    // Once per day and once per week are two rules, and a row that breaks both
+    // says so twice rather than hiding one behind the other.
+    expect(errors.map((error) => error.gate)).toEqual([12, 13]);
+    for (const error of errors) {
+      expect(error.path).toContain("days[0].exercises[4]");
+    }
+  });
+
+  it("refuses an established row that claims the inspiration decision", () => {
+    // The cycle-scope decision is on the review like any other, and citing it
+    // on an exercise the previous cycle already carried is not adding anything.
+    const errors = errorsOf(
+      withDay(0, [
+        repRow({ allowedActionId: INSPIRATION_ACTION_ID }),
+        rowRow(),
+        holdRow(),
+      ]),
+      context({
+        actions: [...ACTIONS, INSPIRATION_ACTION],
+        inspiration: INSPIRATION_OFFER,
+      }),
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(12);
+    expect(errors[0]?.path).toBe("days[0].exercises[0].allowedActionId");
+  });
+
+  it("leaves a substitution alone", () => {
+    // The same draft, with the offer present and a swap carried out beside it:
+    // the replacement still answers to gate 11, not to the inbox.
+    const result = validateNextCycle(
+      withDay(0, [
+        repRow(),
+        rowRow(),
+        holdRow({
+          exerciseId: SIDE_PLANK.exerciseId,
+          allowedActionId: null,
+          sets: 3,
+          explanation: "A side hold instead, while the front plank settles.",
+        }),
+        inspirationRow(),
+      ]),
+      offered(),
+    );
+
+    expect(result.ok).toBe(true);
   });
 });
 
@@ -673,6 +920,7 @@ describe("the fake gateway against the review gates", () => {
         scheduledWorkouts: 4,
         records: 0,
         missingData: [],
+        inspiration: [],
         previousCycle: previousCyclePrompt(),
       },
     });
@@ -683,4 +931,79 @@ describe("the fake gateway against the review gates", () => {
     const gated = validateNextCycle(result.data, context());
     expect(gated.ok ? [] : gated.errors).toEqual([]);
   });
+
+  it("adds an approved inspiration exercise on the terms gate 13 accepts", async () => {
+    const result = await new FakeGateway().generateWorkoutPlan(reviewInputWithOffer());
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+
+    const added = result.data.days
+      .flatMap((day) => day.exercises)
+      .filter((row) => row.sourceType === "inspiration");
+    expect(added.map((row) => row.exerciseId)).toEqual([SLED.exerciseId]);
+
+    const gated = validateNextCycle(
+      result.data,
+      context({ inspiration: INSPIRATION_OFFER }),
+    );
+    expect(gated.ok ? [] : gated.errors).toEqual([]);
+  });
+
+  it("is caught by gate 13 when it forges an exercise nobody approved", async () => {
+    const result = await new FakeGateway({
+      failWith: "forged_inspiration",
+    }).generateWorkoutPlan(reviewInputWithOffer());
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+
+    const gated = validateNextCycle(
+      result.data,
+      context({ inspiration: INSPIRATION_OFFER }),
+    );
+    expect(gated.ok).toBe(false);
+    if (gated.ok) return;
+    expect(gated.errors.map((error) => error.gate)).toContain(13);
+  });
 });
+
+/** The reviewed cycle with one exercise approved in the inbox and offered. */
+function reviewInputWithOffer() {
+  return {
+    userId: "00000000-0000-4000-8000-0000000000aa",
+    cycleReviewId: "00000000-0000-4000-8000-0000000000bb",
+    startsOn: STARTS_ON,
+    profile: PROFILE,
+    candidates: [BENCH, ROW, PLANK, SIDE_PLANK, SLED],
+    allowedActions: [
+      ...ACTIONS.filter((action) => !action.blocked),
+      INSPIRATION_ACTION,
+    ].map((action) => ({
+      id: action.id,
+      exerciseId: action.exerciseId ?? "",
+      kind: action.action,
+      description: action.action,
+    })),
+    review: {
+      window: { startsOn: "2026-08-24", endsOn: "2026-09-06" },
+      adherencePct: 100,
+      setCompletionPct: 100,
+      completedWorkouts: 4,
+      scheduledWorkouts: 4,
+      records: 0,
+      missingData: [],
+      inspiration: [
+        {
+          actionId: INSPIRATION_ACTION_ID,
+          exerciseId: SLED.exerciseId,
+          name: SLED.name,
+          sets: 2,
+          repMin: 8,
+          repMax: 12,
+        },
+      ],
+      previousCycle: previousCyclePrompt(),
+    },
+  };
+}

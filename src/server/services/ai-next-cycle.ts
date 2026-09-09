@@ -335,6 +335,7 @@ function reviewPromptData(context: NextCyclePlanContext): ReviewPromptData {
     scheduledWorkouts: metrics.scheduledWorkouts,
     records: metrics.records,
     missingData: [...metrics.missingData],
+    inspiration: [],
     previousCycle: previousCyclePrompt(context),
   };
 }

@@ -7,6 +7,10 @@ import {
   type PreviousCyclePromptData,
 } from "@/domain/planning/contract";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
+import {
+  EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+  type AnalyzedExercise,
+} from "@/server/ai/schemas/media-analysis";
 import type { AiRunWriter } from "@/server/repositories/ai-runs";
 
 import type {
@@ -74,13 +78,30 @@ export type FakeGatewayFault =
    * allows — one extra set. The schema accepts it and only the progression cap
    * gate refuses it, which is the check this fault exists to reach.
    */
-  | "over_cap";
+  | "over_cap"
+  /**
+   * A plan that adds an inspiration exercise nobody approved. The offer names
+   * which exercise the inbox unblocked, so a row citing that offer for a
+   * different exercise is the forgery gate 13 exists to catch.
+   */
+  | "forged_inspiration"
+  /**
+   * An analysis that saw no exercise at all. A valid answer, and the one the
+   * ingestion service turns into a review with no candidates, so it is an
+   * output fault rather than a failure.
+   */
+  | "empty_analysis";
 
 /**
  * The faults that shape the answer rather than failing the call: the JSON
  * parses and the transport succeeded, so only a domain gate can catch them.
  */
-type FakeGatewayOutputFault = "outside_pool" | "forged_action" | "over_cap";
+type FakeGatewayOutputFault =
+  | "outside_pool"
+  | "forged_action"
+  | "over_cap"
+  | "forged_inspiration"
+  | "empty_analysis";
 
 type FakeGatewayTransportFault = Exclude<FakeGatewayFault, FakeGatewayOutputFault>;
 
@@ -88,6 +109,8 @@ const OUTPUT_FAULTS = [
   "outside_pool",
   "forged_action",
   "over_cap",
+  "forged_inspiration",
+  "empty_analysis",
 ] as const satisfies readonly FakeGatewayOutputFault[];
 
 function isTransportFault(fault: FakeGatewayFault): fault is FakeGatewayTransportFault {
@@ -224,7 +247,7 @@ export class FakeGateway implements AiGateway {
     const plan =
       input.cycleReviewId === null
         ? templateFirstCycle(input.profile, input.candidates, input.startsOn)
-        : adaptedCycle(input);
+        : adaptedCycle(input, fault === "forged_inspiration");
 
     await this.finish(runId, "ok", startedAt, false);
 
@@ -290,25 +313,54 @@ export class FakeGateway implements AiGateway {
     });
   }
 
+  /**
+   * An analysis with no model: the user's own title read back as the exercise
+   * they filmed, or a fixed squat when they typed nothing.
+   *
+   * Title-driven on purpose. With AI off the user names the exercise by hand
+   * and the matching ladder takes it from there, so a fake that always said
+   * "Barbell Back Squat" would make every AI-on journey test the one name that
+   * happens to be in the seed catalog. Taking the title means a journey can
+   * decide what the clip shows by typing it, and the ladder is then exercised
+   * against a name the test chose.
+   */
   async analyzeExerciseMedia(
     input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>> {
-    const confidence = 0.5 + seededUnit(input.mediaRef) / 2;
+    const seed = `${input.inspirationId}:${input.title ?? ""}`;
+    const startedAt = Date.now();
+
+    const runId =
+      (await this.options.runs?.startRun({
+        userId: input.userId,
+        task: "media_analysis",
+        requestedModel: "video",
+        schemaVersion: EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+      })) ?? fakeRunId("media", seed);
+
+    const fault = this.options.failWith;
+
+    if (fault !== undefined && isTransportFault(fault)) {
+      const outcome = FAILURE_OUTCOME[fault];
+      await this.finish(runId, outcome, startedAt, outcome === "failed_validation");
+
+      return { outcome, data: null, runId, resolvedModel: null, repaired: false };
+    }
+
+    const exercises = fault === "empty_analysis" ? [] : [fakeAnalyzedExercise(input)];
+
+    await this.finish(runId, "ok", startedAt, false);
 
     return ok(
       {
-        detected: [
-          {
-            name: "Barbell Back Squat",
-            confidence: Number(confidence.toFixed(2)),
-            startSeconds: 0,
-            endSeconds: 12,
-            approximateReps: 5,
-          },
-        ],
-        notes: "FakeGateway analysis — not a real detection.",
+        schemaVersion: EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+        exercises,
+        notes:
+          exercises.length === 0
+            ? "FakeGateway analysis — nothing in these frames looks like an exercise."
+            : "FakeGateway analysis — deterministic, no model was called.",
       },
-      fakeRunId("media", input.mediaRef),
+      runId,
     );
   }
 
@@ -352,9 +404,16 @@ export class FakeGateway implements AiGateway {
  * list — the actions are dealt round-robin across an invented split, which is
  * all a test of the allowed-action contract needs.
  */
-function adaptedCycle(input: PlanGenerationInput): PlanDraftPayload {
+function adaptedCycle(
+  input: PlanGenerationInput,
+  forgeInspiration: boolean,
+): PlanDraftPayload {
   if (input.review !== undefined) {
-    return reproducedCycle(input.profile, input.review.previousCycle);
+    return withInspirationRow(
+      reproducedCycle(input.profile, input.review.previousCycle),
+      input,
+      forgeInspiration,
+    );
   }
 
   const days: PlanDraftDay[] = [];
@@ -509,6 +568,108 @@ function reproducedExercise(
       action === null
         ? "Fake plan: kept as it was."
         : `Fake plan: applying "${action.kind}".`,
+  };
+}
+
+/**
+ * The plan with the inbox's first offer added to the first training day.
+ *
+ * The review carries at most a handful of approved inspiration exercises and
+ * the planner is allowed one per plan week, so the fake takes the first offer
+ * and stops: adding every one of them would test the gate's week limit rather
+ * than the path a user takes. `forgeInspiration` keeps the offer's action id
+ * and puts a different pool exercise on the row, which is the one shape gate 13
+ * has to refuse.
+ */
+function withInspirationRow(
+  plan: PlanDraftPayload,
+  input: PlanGenerationInput,
+  forgeInspiration: boolean,
+): PlanDraftPayload {
+  const offer = input.review?.inspiration[0];
+
+  if (offer === undefined) return plan;
+
+  const exerciseId = forgeInspiration ? unofferedExerciseId(input) : offer.exerciseId;
+  const { effortScale } = input.profile;
+  let added = false;
+
+  return {
+    ...plan,
+    days: plan.days.map((day) => {
+      if (added || day.isRest) return day;
+      added = true;
+
+      const row: PlanDraftExercise = {
+        groupId: null,
+        plannedSets: null,
+        exerciseId,
+        allowedActionId: offer.actionId,
+        sets: offer.sets,
+        repMin: offer.repMin,
+        repMax: offer.repMax,
+        targetDurationSeconds: null,
+        targetRir: effortScale === "rir" ? 2 : null,
+        targetRpe: effortScale === "rpe" ? 8 : null,
+        restSeconds: 120,
+        progressionStrategy: "double_progression",
+        sourceType: "inspiration",
+        explanation: `Fake plan: adding "${offer.name}" from your inbox.`,
+      };
+
+      return { ...day, exercises: [...day.exercises, row] };
+    }),
+  };
+}
+
+/** A pool exercise the inbox did not offer, for the forged row. */
+function unofferedExerciseId(input: PlanGenerationInput): string {
+  const offered = new Set(
+    (input.review?.inspiration ?? []).map((offer) => offer.exerciseId),
+  );
+
+  return (
+    input.candidates.find((candidate) => !offered.has(candidate.exerciseId))
+      ?.exerciseId ?? PHANTOM_EXERCISE_ID
+  );
+}
+
+/** The analysis the fake reports for one entry: the user's title, or a squat. */
+function fakeAnalyzedExercise(input: MediaAnalysisInput): AnalyzedExercise {
+  const title = input.title?.trim() ?? "";
+  const segment =
+    input.media.kind === "image"
+      ? null
+      : { startSeconds: 0, endSeconds: Math.max(0, input.media.durationSeconds ?? 12) };
+
+  if (title !== "") {
+    return {
+      proposedName: title,
+      movementPatternRaw: null,
+      primaryMusclesRaw: ["quadriceps"],
+      secondaryMusclesRaw: [],
+      equipmentRaw: ["bodyweight"],
+      benefits: [],
+      suggestedRepMin: 8,
+      suggestedRepMax: 12,
+      confidence: 0.9,
+      segment,
+    };
+  }
+
+  return {
+    proposedName: "Barbell Back Squat",
+    movementPatternRaw: "squat",
+    primaryMusclesRaw: ["quadriceps", "glutes"],
+    secondaryMusclesRaw: ["hamstrings"],
+    equipmentRaw: ["barbell"],
+    benefits: ["Builds lower-body strength."],
+    suggestedRepMin: 5,
+    suggestedRepMax: 8,
+    // Deterministic per entry, so the same media always reads back the same
+    // confidence and a test can assert on it.
+    confidence: Number((0.5 + seededUnit(input.inspirationId) / 2).toFixed(2)),
+    segment,
   };
 }
 

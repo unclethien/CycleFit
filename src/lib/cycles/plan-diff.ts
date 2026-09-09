@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { CYCLE_DAY_COUNT } from "./plan-input";
+import { CYCLE_DAY_COUNT, PLANNED_EXERCISE_SOURCES } from "./plan-input";
 
 /**
  * What changed between the cycle a user just finished and the one they are
@@ -77,6 +77,13 @@ export const planDiffChangeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("added"),
     ...exerciseChange,
     after: diffTargetsSchema,
+    /**
+     * Where the exercise came from, so a card can say that this one was
+     * approved in the inspiration inbox rather than swapped in. Optional
+     * because a diff stored before the field existed carries no source and is
+     * still a diff worth rendering.
+     */
+    sourceType: z.enum(PLANNED_EXERCISE_SOURCES).optional(),
     explanation: z.string(),
   }),
   z.strictObject({

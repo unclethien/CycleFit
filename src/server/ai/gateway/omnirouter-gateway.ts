@@ -10,6 +10,7 @@ import {
   firstCycleProfileData,
   PROMPT_VERSION,
 } from "@/server/ai/prompts/first-cycle-v1";
+import { buildMediaMessages, MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/media-v1";
 import {
   buildNextCycleMessages,
   NEXT_CYCLE_PROMPT_VERSION,
@@ -19,6 +20,12 @@ import {
   coachResponseJsonSchema,
   coachResponseSchema,
 } from "@/server/ai/schemas/coach-response";
+import {
+  EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+  exerciseMediaAnalysisJsonSchema,
+  exerciseMediaAnalysisSchema,
+  MEDIA_ANALYSIS_SCHEMA_NAME,
+} from "@/server/ai/schemas/media-analysis";
 import { planDraftJsonSchema, planDraftSchema } from "@/server/ai/schemas/plan-draft";
 import type { AiRunWriter, FinishRunInput } from "@/server/repositories/ai-runs";
 
@@ -68,6 +75,8 @@ export type OmniRouterConfig = {
   baseUrl: string;
   apiKey: string;
   plannerModel: string;
+  /** The `video` role: it must be vision-capable, since it is sent frames. */
+  videoModel: string;
   /** The `fast` role: the coach answers inside a 45-second budget. */
   fastModel: string;
 };
@@ -96,6 +105,18 @@ const COACH_RESPONSE_SCHEMA_NAME = "coach_response_v1";
 const COACH_TEMPERATURE = 0.5;
 
 /**
+ * Cool: naming what is in a frame is recognition, not composition, and the same
+ * clip re-analysed should not produce a different exercise.
+ */
+const MEDIA_TEMPERATURE = 0.2;
+
+/**
+ * The analysis's generation cap. Six exercises with their labels and one note
+ * fit several times over; a model that wants more has started narrating.
+ */
+export const MEDIA_OUTPUT_TOKEN_CAP = 4_000;
+
+/**
  * The coach's generation cap. A reply plus a proposal fits comfortably; a
  * model that wants more has wandered, and the truncated answer is rejected.
  */
@@ -118,8 +139,8 @@ export const COACH_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
 /**
  * A method this gateway will implement in a later slice.
  *
- * Named rather than a bare `Error` so the three stubs cannot be mistaken for a
- * runtime fault in the planner path: reaching one means a caller used a
+ * Named rather than a bare `Error` so the remaining stubs cannot be mistaken
+ * for a runtime fault in the planner path: reaching one means a caller used a
  * capability this slice never claimed to ship.
  */
 export class NotImplementedError extends Error {
@@ -234,10 +255,51 @@ export class OmniRouterGateway implements AiGateway {
     return { ...wrapped, data: reply };
   }
 
-  analyzeExerciseMedia(
-    _input: MediaAnalysisInput,
+  /**
+   * One media analysis: the sampled frames as image parts, the caption as
+   * fenced data, and a strict schema of raw labels back.
+   *
+   * The frames are already sampled and sized by the caller
+   * (`@/server/media/processing`), so this method decides nothing about the
+   * media — it names the role, records the run and hands the answer on for the
+   * matching ladder and the user to judge.
+   */
+  async analyzeExerciseMedia(
+    input: MediaAnalysisInput,
   ): Promise<AiResult<ExerciseMediaAnalysis>> {
-    throw new NotImplementedError("analyzeExerciseMedia");
+    const { config, runs } = this.deps;
+
+    const runId = await runs.startRun({
+      userId: input.userId,
+      task: "media_analysis",
+      requestedModel: config.videoModel,
+      promptVersion: MEDIA_PROMPT_VERSION,
+      schemaVersion: EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+      inputHash: hashMediaInput(input),
+    });
+
+    const result = await callForJson(
+      {
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+        model: config.videoModel,
+        messages: buildMediaMessages(input),
+        schemaName: MEDIA_ANALYSIS_SCHEMA_NAME,
+        jsonSchema: exerciseMediaAnalysisJsonSchema,
+        temperature: MEDIA_TEMPERATURE,
+        maxOutputTokens: MEDIA_OUTPUT_TOKEN_CAP,
+      },
+      exerciseMediaAnalysisSchema,
+      {
+        fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
+        ...(this.deps.now ? { now: this.deps.now } : {}),
+        ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+      },
+    );
+
+    await runs.finishRun(runId, finishInput(result));
+
+    return envelope(result, runId);
   }
 
   summarizeWorkout(_input: SummaryInput): Promise<AiResult<WorkoutSummary>> {
@@ -303,6 +365,7 @@ export function resolveOmniRouterConfig(source: {
   AI_GATEWAY_BASE_URL?: string | undefined;
   AI_GATEWAY_API_KEY?: string | undefined;
   AI_PLANNER_MODEL?: string | undefined;
+  AI_VIDEO_MODEL?: string | undefined;
   AI_FAST_MODEL?: string | undefined;
 }): OmniRouterConfig {
   const missing = (
@@ -310,6 +373,7 @@ export function resolveOmniRouterConfig(source: {
       "AI_GATEWAY_BASE_URL",
       "AI_GATEWAY_API_KEY",
       "AI_PLANNER_MODEL",
+      "AI_VIDEO_MODEL",
       "AI_FAST_MODEL",
     ] as const
   ).filter((key) => {
@@ -328,6 +392,7 @@ export function resolveOmniRouterConfig(source: {
     baseUrl: (source.AI_GATEWAY_BASE_URL ?? "").replace(/\/+$/, ""),
     apiKey: source.AI_GATEWAY_API_KEY ?? "",
     plannerModel: source.AI_PLANNER_MODEL ?? "",
+    videoModel: source.AI_VIDEO_MODEL ?? "",
     fastModel: source.AI_FAST_MODEL ?? "",
   };
 }
@@ -400,6 +465,26 @@ function hashCoachInput(input: CoachReplyInput): string {
         JSON.stringify(input.history.map((turn) => [turn.role, turn.text])),
       ),
       message: sha256(input.message),
+    }),
+  );
+}
+
+/**
+ * The identity of one analysis request, without the media.
+ *
+ * The frames are hashed rather than described: `ai_runs` must let two analyses
+ * of the same clip be recognised as the same request and must never become a
+ * second copy of what the user filmed. The caption travels into the digest so
+ * that renaming the entry and re-running it reads as a different request,
+ * which it is — the title is part of what the model was told.
+ */
+function hashMediaInput(input: MediaAnalysisInput): string {
+  return sha256(
+    JSON.stringify({
+      kind: input.media.kind,
+      mime: input.media.mime,
+      title: input.title,
+      frames: input.frames.map((frame) => sha256(frame.base64)),
     }),
   );
 }
