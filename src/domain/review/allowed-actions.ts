@@ -13,6 +13,7 @@ import type {
   AllowedActionBlockingReason,
   AllowedActionKind,
   AllowedActionView,
+  InspirationProposal,
   ReasonCode,
   ReviewExerciseMetrics,
   ReviewMetrics,
@@ -40,12 +41,28 @@ import type {
  * engine chose. A blocked action with a reason is the review's way of saying
  * "this is a thing you could do, here is why it is not on offer yet", and it is
  * what lets the planner choose among a closed set rather than invent one. The
- * same holds for the cycle-scope inspiration action, which has no pipeline
- * behind it yet and says so.
+ * same holds for the cycle-scope inspiration action, which is offered whether
+ * or not the inbox has anything approved and says which of the two it is.
  *
  * Pure: ids come from `newId`, so the same inputs produce the same actions and
  * a test can mint predictable ones.
  */
+
+/**
+ * One exercise the user approved in the inspiration inbox, as the review is
+ * handed it.
+ *
+ * The suggestions are the analysis's, not the engine's, so they are nullable
+ * and they are clamped before anything is offered: an approved exercise has no
+ * history behind it, and a rep range read off a video is a starting point
+ * rather than a prescription.
+ */
+export type InspirationApproval = {
+  exerciseId: string;
+  name: string;
+  suggestedRepMin: number | null;
+  suggestedRepMax: number | null;
+};
 
 export type AssembleAllowedActionsInput = {
   metrics: ReviewMetrics;
@@ -56,6 +73,12 @@ export type AssembleAllowedActionsInput = {
   dayCompletions: readonly ReviewDayCompletion[];
   /** Average check-in soreness over the window, on the five-point scale. */
   sorenessAverage: number | null;
+  /**
+   * Approved inspiration exercises the next cycle may add. Omitted where the
+   * caller has no inbox to read, which reads as none approved — the action is
+   * then offered blocked, exactly as it is for a user who never used the inbox.
+   */
+  inspiration?: readonly InspirationApproval[] | undefined;
   newId: () => string;
 };
 
@@ -124,6 +147,20 @@ const HIGH_SORENESS = 4;
 
 /** Past this much over the estimate, a day is a scheduling problem. */
 const LONG_SESSION_FACTOR = 1.25;
+
+/**
+ * What an approved inspiration exercise is offered at.
+ *
+ * Two sets, because a movement nobody has logged yet earns its volume at the
+ * next review rather than at its introduction, and a range the app plans in
+ * whatever the analysis suggested — a "3 to 60 reps" reading off a video is the
+ * model's guess, and the review is the thing that decides what a target may be.
+ */
+const INSPIRATION_SETS = 2;
+const INSPIRATION_REP_FLOOR = 5;
+const INSPIRATION_REP_CEILING = 20;
+const INSPIRATION_DEFAULT_REP_MIN = 8;
+const INSPIRATION_DEFAULT_REP_MAX = 12;
 
 /** An exercise the engine was never consulted for reads as "off", like an unknown strategy. */
 const NOT_CONSULTED: Prescription = { policy: "off", kind: "off" };
@@ -377,16 +414,33 @@ function cycleActions(
     args,
   });
 
+  /*
+   * The inbox's approvals, at the targets the review is willing to authorise.
+   * Nothing approved is not an error and not a silent omission: the action is
+   * offered blocked, because "why can I not add an exercise I saw?" is a
+   * question the review has to answer too.
+   */
+  const approved = input.inspiration ?? [];
+  const offer: InspirationProposal = {
+    exercises: approved.map((exercise) => ({
+      exerciseId: exercise.exerciseId,
+      name: exercise.name,
+      sets: INSPIRATION_SETS,
+      ...inspirationReps(exercise),
+    })),
+  };
+  const nothingApproved = offer.exercises.length === 0;
+
   const inspiration = view(input.newId, {
     action: "introduce_inspiration_exercise",
     scope: "cycle",
     exerciseId: null,
     workoutDayId: null,
     current: null,
-    proposed: null,
-    reasonCode: "inspiration_pipeline_absent",
-    blockers: ["inspiration_pipeline_absent"],
-    args: {},
+    proposed: nothingApproved ? null : offer,
+    reasonCode: nothingApproved ? "no_inspiration_approved" : "inspiration_available",
+    blockers: nothingApproved ? ["no_inspiration_approved"] : [],
+    args: { inspirationCount: offer.exercises.length },
   });
 
   const shape: CycleShape = { days: days.length, workouts, restDays };
@@ -403,6 +457,32 @@ function cycleActions(
   });
 
   return [recovery, inspiration, keep];
+}
+
+/**
+ * The rep range an approved exercise is offered at.
+ *
+ * The suggestion is honoured where it is sane and clamped where it is not, so a
+ * missing reading and an absurd one land in the same place the app plans in
+ * rather than reaching a plan row. The ceiling is applied to the floor too:
+ * a suggestion that arrives inverted still yields a range a plan can hold.
+ */
+function inspirationReps(approval: InspirationApproval): {
+  repMin: number;
+  repMax: number;
+} {
+  const repMin = clampReps(approval.suggestedRepMin, INSPIRATION_DEFAULT_REP_MIN);
+  const repMax = clampReps(approval.suggestedRepMax, INSPIRATION_DEFAULT_REP_MAX);
+
+  return { repMin, repMax: Math.max(repMin, repMax) };
+}
+
+function clampReps(suggested: number | null, fallback: number): number {
+  if (suggested === null || !Number.isFinite(suggested)) return fallback;
+  return Math.min(
+    INSPIRATION_REP_CEILING,
+    Math.max(INSPIRATION_REP_FLOOR, Math.round(suggested)),
+  );
 }
 
 function view(

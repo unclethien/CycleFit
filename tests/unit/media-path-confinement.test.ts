@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   contentTypeFor,
   realPathWithinRoot,
+  resolveMediaDirectory,
   resolveMediaPath,
 } from "@/server/media/serve";
 
@@ -32,6 +33,16 @@ describe("resolveMediaPath", () => {
       ok: true,
       absolutePath: join(ROOT, "exercises", "abc", "7455efa-0001.gif"),
       contentType: "image/gif",
+    });
+  });
+
+  it("resolves an uploaded clip under the private prefix", () => {
+    expect(
+      resolveMediaPath(ROOT, ["inspirations", "abc", "0123456789abcdef.mov"]),
+    ).toEqual({
+      ok: true,
+      absolutePath: join(ROOT, "inspirations", "abc", "0123456789abcdef.mov"),
+      contentType: "video/quicktime",
     });
   });
 
@@ -87,9 +98,52 @@ describe("contentTypeFor", () => {
     expect(contentTypeFor("a.mp4")).toBe("video/mp4");
   });
 
+  it("names the recording formats an upload arrives in", () => {
+    // A phone camera hands back QuickTime and a browser recorder hands back
+    // WebM. Without these two the file would be written and then refused by
+    // the route that has to serve it back.
+    expect(contentTypeFor("a.mov")).toBe("video/quicktime");
+    expect(contentTypeFor("a.MOV")).toBe("video/quicktime");
+    expect(contentTypeFor("a.webm")).toBe("video/webm");
+  });
+
   it("returns null rather than guessing", () => {
     expect(contentTypeFor("a.svg")).toBeNull();
     expect(contentTypeFor("a")).toBeNull();
+  });
+});
+
+/**
+ * The same rules without the extension check, for the paths a writer builds.
+ *
+ * The store creates and deletes a directory per inspiration entry, so this is
+ * the check standing between an id out of a request and an `rm -r` on it.
+ */
+describe("resolveMediaDirectory", () => {
+  it("resolves a directory inside the root", () => {
+    expect(resolveMediaDirectory(ROOT, ["inspirations", "abc"])).toEqual({
+      ok: true,
+      absolutePath: join(ROOT, "inspirations", "abc"),
+    });
+  });
+
+  it("applies the segment rules a file path gets", () => {
+    for (const segments of [["inspirations", ".."], ["a/b"], ["inspirations", ""]]) {
+      expect(resolveMediaDirectory(ROOT, segments)).toEqual({
+        ok: false,
+        reason: "bad_segment",
+      });
+    }
+
+    expect(resolveMediaDirectory(ROOT, [])).toEqual({ ok: false, reason: "empty" });
+  });
+
+  it("does not demand an extension, unlike the serving path", () => {
+    expect(resolveMediaDirectory(ROOT, ["inspirations"])).toMatchObject({ ok: true });
+    expect(resolveMediaPath(ROOT, ["inspirations"])).toEqual({
+      ok: false,
+      reason: "unsupported_type",
+    });
   });
 });
 

@@ -54,9 +54,31 @@ export const TRANSPORT_RETRY_DELAYS_MS = [500, 1_500] as const;
 /** How many schema complaints are worth sending back in a repair request. */
 const MAX_REPORTED_ISSUES = 25;
 
+/**
+ * One piece of a multimodal turn, in the shape the OpenAI-compatible chat API
+ * defines: a text part, or an image given as a URL.
+ *
+ * Sampled frames travel as `data:` URLs in an `image_url` part, which is the
+ * only input shape every vision-capable model behind the router accepts. The
+ * transport does not care which it is — parts are serialised into the request
+ * body exactly as the prompt built them.
+ */
+export type ContentPart =
+  | { type: "text"; text: string }
+  | {
+      type: "image_url";
+      image_url: {
+        /** An `https:` URL or a `data:<mime>;base64,<bytes>` URL. */
+        url: string;
+        /** How much of the provider's token budget the image may spend. */
+        detail?: "low" | "high" | "auto";
+      };
+    };
+
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
-  content: string;
+  /** A plain string for a text-only turn; parts for a multimodal one. */
+  content: string | ContentPart[];
 };
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
@@ -291,6 +313,10 @@ export async function callForJson<T>(
   // One repair, never two. A model that cannot produce the shape when handed its
   // own output and the exact complaints will not find it on a third pass, and
   // the user is waiting for a deterministic plan that already exists.
+  //
+  // The original turns go back untouched, parts and all: a repair that dropped
+  // the frames would ask a vision model to correct a description of images it
+  // can no longer see.
   repairAttempted = true;
 
   const second = await post(

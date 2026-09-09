@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Media analysis gateway and planner gates"
-status: pending
+status: completed
 ---
 
 # Phase 2: Media analysis gateway and planner gates
@@ -91,8 +91,30 @@ The model boundary and the planner's rules, two agents in parallel with phase
 
 ## Todo
 
-- [ ] B1: media schema and prompt; content parts; real `analyzeExerciseMedia`; fake analysis and faults; fake review-mode inspiration row; stub scenarios; tests.
-- [ ] B2: reason codes and proposal schema; inspiration offer on the review; `ReviewPromptData.inspiration`; gates 11–13; prompt block; diff `sourceType`; tests.
+- [x] B1: media schema and prompt; content parts; real `analyzeExerciseMedia`; fake analysis and faults; fake review-mode inspiration row; stub scenarios; tests.
+- [x] B2: reason codes and proposal schema; inspiration offer on the review; `ReviewPromptData.inspiration`; gates 11–13; prompt block; diff `sourceType`; tests.
+
+## Evidence (2026-09-08)
+
+- Reports: `plans/reports/fullstack-260908-media-analysis-gateway.md`,
+  `plans/reports/fullstack-260908-inspiration-planner-gates.md`.
+- Same controller gate run as phase 1 (typecheck, lint, format, unit + dom
+  2310, integration 799).
+- Cross-check added by the controller in
+  `tests/unit/planning/validate-next-cycle.test.ts`: the fake's review-mode
+  draft with one offered exercise passes every gate, and `forged_inspiration`
+  fails gate 13.
+- Deviations to carry into phase 3: `NextCycleContext.inspiration` and the
+  assembler's `inspiration` input are optional (fail closed when absent) so
+  the service files could stay untouched; `InspirationApproval` is exported
+  from `src/domain/review/allowed-actions.ts`, not the domain index; three
+  one-line fixture edits in `tests/integration/omnirouter-ai-runs.test.ts`,
+  `tests/unit/coach-prompt.test.ts`, `tests/unit/first-cycle-prompt.test.ts`
+  for the `videoModel` config field and `ChatMessage.content` union.
+- Known limitation: the offer is stated in sets and reps, so an approved
+  exercise with a timed, isometric, distance or cardio modality cannot pass
+  gate 7 in a plan. Phase 3 filters those out of the offer; the library
+  approval path still works for them.
 
 ## Success Criteria
 

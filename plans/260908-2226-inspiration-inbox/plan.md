@@ -1,7 +1,7 @@
 ---
 title: "Inspiration inbox"
 description: "Save an exercise from a video, photo or link, let the model or the user name it, match it against the knowledge base, approve it into the library with provenance, and let the next AI plan add it."
-status: pending
+status: in-progress
 priority: P1
 effort: "5d"
 tags: [inspiration, media, ai, matching, m5]
@@ -519,12 +519,12 @@ tables first.
 
 ## Phases
 
-| #   | Phase                                                                                                       | Status  |
-| --- | ----------------------------------------------------------------------------------------------------------- | ------- |
-| 1   | [Phase 1: Schema, media store and matching ladder](./phase-01-schema-media-store-and-matching-ladder.md)    | Pending |
-| 2   | [Phase 2: Media analysis gateway and planner gates](./phase-02-media-analysis-gateway-and-planner-gates.md) | Pending |
-| 3   | [Phase 3: Ingestion service, routes and matching](./phase-03-ingestion-service-routes-and-matching.md)      | Pending |
-| 4   | [Phase 4: Inbox interface, journeys and docs](./phase-04-inbox-interface-journeys-and-docs.md)              | Pending |
+| #   | Phase                                                                                                       | Status               |
+| --- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
+| 1   | [Phase 1: Schema, media store and matching ladder](./phase-01-schema-media-store-and-matching-ladder.md)    | Completed 2026-09-08 |
+| 2   | [Phase 2: Media analysis gateway and planner gates](./phase-02-media-analysis-gateway-and-planner-gates.md) | Completed 2026-09-08 |
+| 3   | [Phase 3: Ingestion service, routes and matching](./phase-03-ingestion-service-routes-and-matching.md)      | Pending              |
+| 4   | [Phase 4: Inbox interface, journeys and docs](./phase-04-inbox-interface-journeys-and-docs.md)              | Pending              |
 
 Phases 1 and 2 run in parallel (four agents, disjoint files) against the
 contracts above; the controller then applies the migration (dev dump first,

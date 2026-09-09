@@ -1,3 +1,4 @@
+import { PLANNED_EXERCISE_SOURCES } from "@/lib/cycles/plan-input";
 import {
   DIFF_TARGET_FIELDS,
   PLAN_DIFF_SCHEMA_VERSION,
@@ -192,6 +193,7 @@ function dayChanges(
         ? {
             kind: "added",
             ...named(exercise, input.names),
+            ...sourceOf(exercise),
             after: targetsOf(exercise),
             explanation: exercise.explanation,
           }
@@ -271,6 +273,23 @@ function targetsOf(exercise: PlanDraftExercise): DiffTargets {
     targetRpe: exercise.targetRpe,
     progressionStrategy: exercise.progressionStrategy,
   };
+}
+
+/**
+ * The source of a newly added row, where the payload states one the stored
+ * diff can hold.
+ *
+ * Omitted rather than guessed for anything else: the field exists so a card can
+ * say an exercise was approved in the inspiration inbox, and a source the
+ * contract does not name would only stop the diff parsing.
+ */
+function sourceOf(exercise: PlanDraftExercise): {
+  sourceType?: (typeof PLANNED_EXERCISE_SOURCES)[number];
+} {
+  const source = PLANNED_EXERCISE_SOURCES.find(
+    (candidate) => candidate === exercise.sourceType,
+  );
+  return source === undefined ? {} : { sourceType: source };
 }
 
 function named(

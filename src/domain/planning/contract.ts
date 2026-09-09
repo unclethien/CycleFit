@@ -241,6 +241,25 @@ export type PreviousCyclePromptData = {
 };
 
 /**
+ * One approved inspiration exercise the planner may add, as it is shown the
+ * offer.
+ *
+ * The action id travels with each exercise rather than beside the list, because
+ * a draft row cites the decision it enacted and this is the only decision that
+ * authorises an exercise the previous cycle never carried. The targets are the
+ * review's, already clamped: the model copies them, exactly as it copies a
+ * progression action's proposal, and gate 13 holds it to them.
+ */
+export type InspirationOfferPrompt = {
+  actionId: string;
+  exerciseId: string;
+  name: string;
+  sets: number;
+  repMin: number;
+  repMax: number;
+};
+
+/**
  * What the finished cycle's review says, for a planner adapting it.
  *
  * Deliberately the review's own numbers rather than a narrative: adherence and
@@ -258,6 +277,13 @@ export type ReviewPromptData = {
   records: number;
   missingData: string[];
   previousCycle: PreviousCyclePromptData;
+  /**
+   * Exercises the user approved in the inspiration inbox, or empty when there
+   * are none. Required rather than optional so a caller that assembles a review
+   * has to say which it is, instead of leaving the model's one route to a new
+   * exercise silently unmentioned.
+   */
+  inspiration: InspirationOfferPrompt[];
 };
 
 export type PlanGenerationInput = {

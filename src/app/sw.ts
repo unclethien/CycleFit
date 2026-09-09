@@ -19,6 +19,16 @@ declare global {
 
 declare const self: ServiceWorkerGlobalScope;
 
+/**
+ * Inspiration uploads: one person's own media, served with an ownership check.
+ *
+ * PWA.md §2 allows cache-first for `/media/` because dataset animations are the
+ * same bytes for everyone. These are not, and a cache hit answers without a
+ * request — so the route's ownership check would stop running for any file this
+ * browser had already seen, including after a sign-out.
+ */
+const PRIVATE_MEDIA_PREFIX = "/media/inspirations/";
+
 const serwist = new Serwist({
   // `__SW_MANIFEST` is injected at build time and is undefined in a dev build
   // where the SW is disabled; an empty list is the correct "nothing precached".
@@ -82,6 +92,21 @@ const serwist = new Serwist({
     },
 
     /**
+     * Private media, ahead of every caching rule that would otherwise claim it:
+     * the bounded media cache below, and `defaultCache`'s own opinion about
+     * images and video. See `PRIVATE_MEDIA_PREFIX`.
+     */
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin &&
+          url.pathname.startsWith(PRIVATE_MEDIA_PREFIX)
+        );
+      },
+      handler: new NetworkOnly(),
+    },
+
+    /**
      * Media: cache-first, because these bytes never change.
      *
      * Exercise animation file names carry the dataset commit
@@ -100,7 +125,11 @@ const serwist = new Serwist({
     {
       matcher({ url }) {
         return (
-          url.origin === self.location.origin && url.pathname.startsWith("/media/")
+          url.origin === self.location.origin &&
+          url.pathname.startsWith("/media/") &&
+          // Stated again rather than left to route order: a reordering of this
+          // list must not quietly start caching someone's private uploads.
+          !url.pathname.startsWith(PRIVATE_MEDIA_PREFIX)
         );
       },
       handler: new CacheFirst({

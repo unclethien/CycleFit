@@ -4,6 +4,7 @@ import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contr
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
   COACH_OUTPUT_TOKEN_CAP,
+  MEDIA_OUTPUT_TOKEN_CAP,
   NotImplementedError,
   OmniRouterGateway,
   resolveOmniRouterConfig,
@@ -12,8 +13,14 @@ import type { FetchLike } from "@/server/ai/gateway/structured-output";
 import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
 import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
+import { MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/media-v1";
 import { NEXT_CYCLE_PROMPT_VERSION } from "@/server/ai/prompts/next-cycle-v1";
 import { COACH_RESPONSE_SCHEMA_VERSION } from "@/server/ai/schemas/coach-response";
+import {
+  EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+  MEDIA_ANALYSIS_SCHEMA_NAME,
+} from "@/server/ai/schemas/media-analysis";
+import type { MediaAnalysisInput } from "@/server/ai/gateway/types";
 import type {
   AiRunWriter,
   FinishRunInput,
@@ -37,6 +44,7 @@ const CONFIG = {
   baseUrl: "https://router.example.test/v1",
   apiKey: API_KEY,
   plannerModel: "planner-role",
+  videoModel: "video-role",
   fastModel: "fast-role",
 };
 
@@ -90,6 +98,8 @@ const REVIEW_INPUT: PlanGenerationInput = {
     scheduledWorkouts: 5,
     records: 1,
     missingData: [],
+    /** Nothing approved in the inbox: the planner path is the same as before. */
+    inspiration: [],
     previousCycle: {
       days: [
         {
@@ -212,7 +222,19 @@ function promptOf(body: Record<string, unknown> | undefined): string {
   if (!Array.isArray(messages)) throw new Error("the request carried no messages");
 
   return messages
-    .map((message) => String((message as { content?: unknown }).content ?? ""))
+    .map((message) => {
+      const content = (message as { content?: unknown }).content;
+      if (!Array.isArray(content)) return String(content ?? "");
+
+      // A multimodal turn: only the text parts are prompt text, and an image
+      // part is base64 nobody wants in an assertion message.
+      return content
+        .map((part) => {
+          const typed = part as { type?: unknown; text?: unknown };
+          return typed.type === "text" ? String(typed.text ?? "") : "";
+        })
+        .join("\n");
+    })
     .join("\n");
 }
 
@@ -446,9 +468,6 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     expect(() =>
       gateway.summarizeWorkout({ workoutSessionId: "x", metrics: {} }),
     ).toThrow(NotImplementedError);
-    expect(() =>
-      gateway.analyzeExerciseMedia({ mediaRef: "x", mimeType: "video/mp4" }),
-    ).toThrow(/analyzeExerciseMedia/);
     expect(() => gateway.createEmbeddings({ texts: [] })).toThrow(/createEmbeddings/);
   });
 });
@@ -640,6 +659,152 @@ describe("OmniRouterGateway.coachReply", () => {
   });
 });
 
+const MEDIA_INPUT: MediaAnalysisInput = {
+  userId: "user-1",
+  inspirationId: "inspiration-1",
+  media: { kind: "video", mime: "video/mp4", durationSeconds: 18 },
+  frames: [
+    { mime: "image/jpeg", base64: "ZnJhbWUtb25l", atSeconds: 2 },
+    { mime: "image/jpeg", base64: "ZnJhbWUtdHdv", atSeconds: 16 },
+  ],
+  title: "Air Squat Variation 01",
+  notes: null,
+};
+
+/** A schema-valid analysis: one exercise, every field present. */
+function validAnalysis(name = "Air Squat Variation 01"): string {
+  return JSON.stringify({
+    schemaVersion: EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+    exercises: [
+      {
+        proposedName: name,
+        movementPatternRaw: "squat",
+        primaryMusclesRaw: ["quadriceps"],
+        secondaryMusclesRaw: [],
+        equipmentRaw: ["bodyweight"],
+        benefits: ["Leg strength"],
+        suggestedRepMin: 8,
+        suggestedRepMax: 12,
+        confidence: 0.88,
+        segment: { startSeconds: 2, endSeconds: 16 },
+      },
+    ],
+    notes: "One person squatting, filmed from the front.",
+  });
+}
+
+describe("OmniRouterGateway.analyzeExerciseMedia", () => {
+  it("asks the video role with the frames attached and records the run", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validAnalysis())]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.outcome === "ok" && result.data.exercises[0]?.proposedName).toBe(
+      "Air Squat Variation 01",
+    );
+    expect(result.resolvedModel).toBe("anthropic/claude-fable-5");
+
+    expect(bodies[0]).toMatchObject({
+      model: "video-role",
+      temperature: 0.2,
+      max_tokens: MEDIA_OUTPUT_TOKEN_CAP,
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: MEDIA_ANALYSIS_SCHEMA_NAME, strict: true },
+      },
+    });
+
+    // Every frame reaches the model as its own image part, and the timestamps
+    // it may cite in a segment are in the text beside them.
+    const messages = bodies[0]?.["messages"] as { role: string; content: unknown }[];
+    const parts = messages[1]?.content as { type: string }[];
+    expect(parts.filter((part) => part.type === "image_url")).toHaveLength(2);
+    expect(promptOf(bodies[0])).toContain("Frame 2: at 16 seconds.");
+
+    expect(recorded.started[0]).toMatchObject({
+      userId: "user-1",
+      task: "media_analysis",
+      requestedModel: "video-role",
+      promptVersion: MEDIA_PROMPT_VERSION,
+      schemaVersion: EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION,
+    });
+    expect(recorded.finished[0]?.input.status).toBe("succeeded");
+    expect(recorded.finished[0]?.input.latencyMs).toBe(1873);
+  });
+
+  it("hashes the frames rather than recording them, and the hash follows them", async () => {
+    const a = recorder();
+    const b = recorder();
+
+    await new OmniRouterGateway({
+      config: CONFIG,
+      runs: a.runs,
+      fetch: stubFetch([completion(validAnalysis())]),
+    }).analyzeExerciseMedia(MEDIA_INPUT);
+    await new OmniRouterGateway({
+      config: CONFIG,
+      runs: b.runs,
+      fetch: stubFetch([completion(validAnalysis())]),
+    }).analyzeExerciseMedia({
+      ...MEDIA_INPUT,
+      frames: [{ mime: "image/jpeg", base64: "c29tZXRoaW5nLWVsc2U", atSeconds: 2 }],
+    });
+
+    expect(a.started[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.started[0]?.inputHash).not.toBe(b.started[0]?.inputHash);
+    expect(JSON.stringify(a.started)).not.toContain("ZnJhbWUtb25l");
+  });
+
+  it("reports a provider outage as a failure the caller can fall back from", async () => {
+    const { gateway, finished } = gatewayWith([
+      new Response("upstream unavailable", { status: 503 }),
+      new Response("upstream unavailable", { status: 503 }),
+      new Response("upstream unavailable", { status: 503 }),
+    ]);
+
+    const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
+
+    expect(result.outcome).toBe("failed_error");
+    expect(result.data).toBeNull();
+    expect(finished[0]?.input.status).toBe("failed_error");
+  });
+
+  it("repairs one answer that is not an analysis, and keeps the corrected one", async () => {
+    const { gateway, finished } = gatewayWith([
+      completion("I can see someone exercising in these frames."),
+      completion(validAnalysis("Goblet Squat")),
+    ]);
+
+    const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
+
+    expect(result.outcome).toBe("ok");
+    expect(result.repaired).toBe(true);
+    expect(finished[0]?.input.repairAttempted).toBe(true);
+    expect(finished[0]?.input.status).toBe("succeeded");
+  });
+
+  it("reports an answer that stays invalid as a validation failure", async () => {
+    const { gateway, finished } = gatewayWith([
+      completion(JSON.stringify({ schemaVersion: 1, exercises: [{}], notes: "" })),
+      completion(JSON.stringify({ schemaVersion: 1, exercises: [{}], notes: "" })),
+    ]);
+
+    const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(finished[0]?.input.status).toBe("failed_validation");
+    expect(finished[0]?.input.validationErrorCount).toBeGreaterThan(0);
+  });
+});
+
 describe("resolveOmniRouterConfig", () => {
   it("drops a trailing slash so the path never doubles up", () => {
     expect(
@@ -647,9 +812,33 @@ describe("resolveOmniRouterConfig", () => {
         AI_GATEWAY_BASE_URL: "https://router.example.test/v1/",
         AI_GATEWAY_API_KEY: API_KEY,
         AI_PLANNER_MODEL: "planner-role",
+        AI_VIDEO_MODEL: "video-role",
         AI_FAST_MODEL: "fast-role",
       }).baseUrl,
     ).toBe("https://router.example.test/v1");
+  });
+
+  it("carries the video role, which the media analysis is sent to", () => {
+    expect(
+      resolveOmniRouterConfig({
+        AI_GATEWAY_BASE_URL: "https://router.example.test/v1",
+        AI_GATEWAY_API_KEY: API_KEY,
+        AI_PLANNER_MODEL: "planner-role",
+        AI_VIDEO_MODEL: "video-role",
+        AI_FAST_MODEL: "fast-role",
+      }).videoModel,
+    ).toBe("video-role");
+  });
+
+  it("refuses to build a gateway with no video role", () => {
+    expect(() =>
+      resolveOmniRouterConfig({
+        AI_GATEWAY_BASE_URL: "https://router.example.test/v1",
+        AI_GATEWAY_API_KEY: API_KEY,
+        AI_PLANNER_MODEL: "planner-role",
+        AI_FAST_MODEL: "fast-role",
+      }),
+    ).toThrow(/AI_VIDEO_MODEL/);
   });
 
   it("names what is missing without printing what is set", () => {

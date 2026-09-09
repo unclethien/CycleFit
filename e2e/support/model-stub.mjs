@@ -28,6 +28,23 @@
  * such block gets the `not_json` body: a first-cycle request that reached this
  * scenario is a routing bug and must fail rather than quietly succeed.
  *
+ * When that prompt also carries an `inspiration` block — the exercises the
+ * inbox has approved and the review unblocked — the same scenario appends the
+ * first offer to the first training day with the offered targets, that offer's
+ * `allowedActionId` and `sourceType: "inspiration"`, so the journey sees an
+ * approved inspiration exercise travel from the inbox into a live cycle through
+ * the real gates.
+ *
+ * `media_analysis` answers the vision role instead of the planner, and is
+ * routed by the schema the request asked for rather than by guessing from the
+ * prompt: a request whose `response_format.json_schema.name` is
+ * `exercise_media_analysis_v1` is a media analysis, whatever scenario is set,
+ * and any scenario other than this one answers it with prose so a misrouted
+ * call fails loudly. It names one exercise, taking the name from the `caption`
+ * block's title when the user typed one — so the journey decides what the clip
+ * shows by typing it — or from the scenario's own `exercises` when a test wants
+ * an exact analysis.
+ *
  * Not a mock of the app's own code: the app sees HTTP, exactly as it will in
  * production. What this cannot prove is that the real provider's responses have
  * this shape — that is what an authorized live smoke is for.
@@ -51,6 +68,18 @@ const SCHEMA_VERSION = 1;
  * a plan the gateway's schema refuses, which is the AI journey failing loudly.
  */
 const PLAN_SCHEMA_VERSION = 2;
+
+/**
+ * `MEDIA_ANALYSIS_SCHEMA_NAME` and `EXERCISE_MEDIA_ANALYSIS_SCHEMA_VERSION`,
+ * repeated for the same reason: this file may not import from `src/`. The name
+ * is how a media request is recognised, so a rename shows up as the AI
+ * inspiration journey failing rather than as a subtly wrong answer.
+ */
+const MEDIA_SCHEMA_NAME = "exercise_media_analysis_v1";
+const MEDIA_SCHEMA_VERSION = 1;
+
+/** The name the stub falls back to when the user gave the media no title. */
+const DEFAULT_ANALYZED_NAME = "Barbell Back Squat";
 
 function readBody(request) {
   return new Promise((resolve, reject) => {
@@ -85,13 +114,36 @@ const ROUTER_HEADERS = {
   "x-omniroute-response-cost": "0.000100",
 };
 
-/** The whole prompt as one string, for reading offers back out of it. */
+/**
+ * The whole prompt as one string, for reading offers back out of it.
+ *
+ * A multimodal turn carries an array of parts rather than a string, so the text
+ * parts are joined and an image is reduced to a marker: the frames are megabytes
+ * of base64 and the recorded request has to stay something a test can read.
+ */
 function promptText(body) {
   try {
     const parsed = JSON.parse(body);
-    return (parsed.messages ?? []).map((message) => message.content).join("\n");
+    return (parsed.messages ?? []).map(messageText).join("\n");
   } catch {
     return "";
+  }
+}
+
+function messageText(message) {
+  if (typeof message.content === "string") return message.content;
+
+  return (message.content ?? [])
+    .map((part) => (part.type === "text" ? part.text : `[${String(part.type)}]`))
+    .join("\n");
+}
+
+/** Which schema the request asked for, which is what it is asking for. */
+function schemaNameOf(body) {
+  try {
+    return JSON.parse(body).response_format?.json_schema?.name ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -133,8 +185,10 @@ function untrustedJson(prompt, label) {
  * copy the targets that action proposes and repeat the previous ones it is
  * silent about; call the row a progression only if a target actually moved.
  */
-function nextCyclePlan(previous, effortScale) {
+function nextCyclePlan(previous, effortScale, inspiration) {
   let applied = 0;
+  const offer = inspiration?.[0] ?? null;
+  let addedInspiration = false;
 
   const days = [...previous.days]
     .sort((a, b) => a.dayOffset - b.dayOffset)
@@ -145,6 +199,14 @@ function nextCyclePlan(previous, effortScale) {
       applied += exercises.filter(
         (exercise) => exercise.allowedActionId !== null,
       ).length;
+
+      // The inbox's first offer joins the first training day. One offer, not
+      // all of them: the gates allow one inspiration exercise per plan week,
+      // and one is what the journey follows into the diff.
+      if (offer !== null && !addedInspiration && !day.isRest) {
+        addedInspiration = true;
+        exercises.push(inspirationExercise(offer, effortScale));
+      }
 
       return {
         dayOffset: day.dayOffset,
@@ -203,6 +265,67 @@ function adaptedExercise(exercise, effortScale) {
   };
 }
 
+/** An exercise the inbox approved, taking the offer's own targets. */
+function inspirationExercise(offer, effortScale) {
+  return {
+    groupId: null,
+    plannedSets: null,
+    exerciseId: offer.exerciseId,
+    allowedActionId: offer.actionId,
+    sets: offer.sets,
+    repMin: offer.repMin,
+    repMax: offer.repMax,
+    targetDurationSeconds: null,
+    targetRir: effortScale === "rpe" ? null : 2,
+    targetRpe: effortScale === "rpe" ? 8 : null,
+    restSeconds: 120,
+    progressionStrategy: "double_progression",
+    sourceType: "inspiration",
+    explanation: `Adding ${String(offer.name)} from your inspiration inbox.`,
+  };
+}
+
+/**
+ * One analysis of the frames the app sent.
+ *
+ * The scenario may state the exercises verbatim; otherwise the stub names one,
+ * taking the caption's title when the user typed one so the journey chooses
+ * what the clip shows.
+ */
+function mediaAnalysis(prompt) {
+  const caption = untrustedJson(prompt, "caption");
+  const title =
+    typeof caption?.title === "string" && caption.title.trim() !== ""
+      ? caption.title.trim()
+      : null;
+
+  const wanted = Array.isArray(scenario.exercises)
+    ? scenario.exercises
+    : [{ proposedName: title ?? DEFAULT_ANALYZED_NAME }];
+
+  return {
+    schemaVersion: MEDIA_SCHEMA_VERSION,
+    exercises: wanted.map(analyzedExercise),
+    notes: "Stub analysis of the frames the app sent.",
+  };
+}
+
+/** One analysis entry, with every field the strict schema requires present. */
+function analyzedExercise(exercise) {
+  return {
+    proposedName: exercise.proposedName ?? DEFAULT_ANALYZED_NAME,
+    movementPatternRaw: exercise.movementPatternRaw ?? null,
+    primaryMusclesRaw: exercise.primaryMusclesRaw ?? ["quadriceps"],
+    secondaryMusclesRaw: exercise.secondaryMusclesRaw ?? [],
+    equipmentRaw: exercise.equipmentRaw ?? ["bodyweight"],
+    benefits: exercise.benefits ?? [],
+    suggestedRepMin: exercise.suggestedRepMin ?? 8,
+    suggestedRepMax: exercise.suggestedRepMax ?? 12,
+    confidence: exercise.confidence ?? 0.9,
+    segment: exercise.segment ?? null,
+  };
+}
+
 function completion(content) {
   return {
     choices: [{ message: { content } }],
@@ -226,7 +349,15 @@ function notJson() {
   return { status: 200, body: completion("I am afraid I cannot do that.") };
 }
 
-function answerFor(prompt) {
+function answerFor(prompt, schemaName) {
+  // A media analysis is recognised by the schema it asked for, not by the
+  // scenario: the journey sets one scenario and the app may make either call,
+  // so the request itself has to say which it is.
+  if (schemaName === MEDIA_SCHEMA_NAME) {
+    if (scenario.kind !== "media_analysis") return notJson();
+    return { status: 200, body: completion(JSON.stringify(mediaAnalysis(prompt))) };
+  }
+
   switch (scenario.kind) {
     case "answer":
       return { status: 200, body: completion(reply({ reply: scenario.reply })) };
@@ -286,12 +417,27 @@ function answerFor(prompt) {
 
       const profile = untrustedJson(prompt, "profile");
       const effortScale = profile?.effortScale === "rpe" ? "rpe" : "rir";
+      // Present only when the inbox has something approved to offer.
+      const inspiration = untrustedJson(prompt, "inspiration");
 
       return {
         status: 200,
-        body: completion(JSON.stringify(nextCyclePlan(previous, effortScale))),
+        body: completion(
+          JSON.stringify(
+            nextCyclePlan(
+              previous,
+              effortScale,
+              Array.isArray(inspiration) ? inspiration : null,
+            ),
+          ),
+        ),
       };
     }
+    case "media_analysis":
+      // The media scenario answers media requests only; a planner or coach
+      // request that reached it is a routing bug, not something to invent an
+      // analysis for.
+      return notJson();
     case "not_json":
       return notJson();
     case "down":
@@ -322,8 +468,9 @@ const server = createServer((request, response) => {
   if (request.method === "POST" && url.pathname === "/chat/completions") {
     void readBody(request).then((body) => {
       const prompt = promptText(body);
-      requests.push({ at: new Date().toISOString(), prompt });
-      const answer = answerFor(prompt);
+      const schemaName = schemaNameOf(body);
+      requests.push({ at: new Date().toISOString(), prompt, schemaName });
+      const answer = answerFor(prompt, schemaName);
       json(response, answer.status, answer.body, {
         ...ROUTER_HEADERS,
         "x-omniroute-request-id": `stub_${String(requests.length)}`,

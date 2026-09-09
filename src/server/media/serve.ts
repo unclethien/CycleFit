@@ -25,6 +25,10 @@ const CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".mp4": "video/mp4",
+  // Phone cameras hand back QuickTime and browsers record WebM, so the
+  // inspiration inbox writes both alongside the dataset's mp4 animations.
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
 };
 
 /**
@@ -46,6 +50,17 @@ export type MediaResolution =
       reason: "empty" | "bad_segment" | "escapes_root" | "unsupported_type";
     };
 
+/**
+ * The same question about a directory, which has no extension to serve.
+ *
+ * Writers need it: the inspiration store creates and deletes a per-entry
+ * directory, and `rm -r` on a path assembled from an id is exactly the call
+ * that must not be trusted to `join` alone.
+ */
+export type MediaDirectoryResolution =
+  | { ok: true; absolutePath: string }
+  | { ok: false; reason: "empty" | "bad_segment" | "escapes_root" };
+
 /** Anything that is not plainly a file or directory name inside the volume. */
 function segmentIsSafe(segment: string): boolean {
   if (segment.length === 0) return false;
@@ -59,14 +74,32 @@ function segmentIsSafe(segment: string): boolean {
 }
 
 /**
- * Resolve `/media/<...segments>` to a real path inside `root`.
+ * Resolve `/media/<...segments>` to a real path inside `root`, refusing any
+ * extension the app does not serve.
+ */
+export function resolveMediaPath(root: string, segments: string[]): MediaResolution {
+  const directory = resolveMediaDirectory(root, segments);
+  if (!directory.ok) return directory;
+
+  const contentType = contentTypeFor(directory.absolutePath);
+  if (contentType === null) return { ok: false, reason: "unsupported_type" };
+
+  return { ok: true, absolutePath: directory.absolutePath, contentType };
+}
+
+/**
+ * The segment and containment half of the rules, without the extension check —
+ * the part that applies to any name under the volume, file or not.
  *
  * The root containment check is kept even though every segment is already
  * validated: the two together mean a future relaxation of the segment rules
  * cannot silently become a path traversal, and a symlinked or oddly-cased root
  * still has to agree.
  */
-export function resolveMediaPath(root: string, segments: string[]): MediaResolution {
+export function resolveMediaDirectory(
+  root: string,
+  segments: string[],
+): MediaDirectoryResolution {
   if (segments.length === 0) return { ok: false, reason: "empty" };
   if (!segments.every(segmentIsSafe)) return { ok: false, reason: "bad_segment" };
 
@@ -77,10 +110,7 @@ export function resolveMediaPath(root: string, segments: string[]): MediaResolut
     return { ok: false, reason: "escapes_root" };
   }
 
-  const contentType = contentTypeFor(absolutePath);
-  if (contentType === null) return { ok: false, reason: "unsupported_type" };
-
-  return { ok: true, absolutePath, contentType };
+  return { ok: true, absolutePath };
 }
 
 /**

@@ -24,6 +24,10 @@ function fenced(name: string): string {
 function userMessage(input: Parameters<typeof buildCoachMessages>[0]): string {
   const message = buildCoachMessages(input).find((entry) => entry.role === "user");
   if (!message) throw new Error("the prompt has no user message");
+  // Text-only: a coach turn carries no frames, unlike a media analysis.
+  if (typeof message.content !== "string") {
+    throw new Error("the coach prompt's user message is not text");
+  }
   return message.content;
 }
 
