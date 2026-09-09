@@ -119,11 +119,11 @@ domain validation gate before approval.
 - [ ] FakeGateway CI covers all 10 failure/repair paths; CI has zero OmniRouter dependency
 - [ ] Every §18 validation gate has a failing-input test and blocks activation
 - [ ] Input allowlist test proves no unrelated private data reaches prompts
-- [ ] Approval is atomic (integration-tested); previous cycles/logs immutable
-- [ ] ENABLE_AI=false: full loop still works via deterministic drafts
-- [ ] ai_runs rows record model/latency/validation counts/approval
+- [x] Approval is atomic (integration-tested); previous cycles/logs immutable
+- [x] ENABLE_AI=false: full loop still works via deterministic drafts
+- [x] ai_runs rows record model/latency/validation counts/approval
 - [ ] Real AI draft generated, reviewed, approved on real data (MVP gate)
-- [ ] `pnpm verify` + e2e green
+- [x] `pnpm verify` + e2e green
 
 ## Risk Assessment
 
@@ -137,6 +137,20 @@ domain validation gate before approval.
   exercise target adjustments + swap from allowed substitutions only.
 
 ## Revision Log
+
+### 2026-09-08 — review-driven next cycle shipped, MVP gate still open
+
+The child plan landed (`e09da67`, `e0bd8bb`, `cd85fb3`): gates 11–13 with
+failing-input tests and an activation re-check, the next-cycle prompt, loads
+copied from the engine's action, `plan_drafts.diff`, the `ai-plan` route, the
+drafted-plan actions and two stub-backed browser journeys. Ticked above only
+what those runs prove: approval atomic (integration), the AI-off loop (chromium
+project), `ai_runs` accounting (gateway tests and the real gateway in the AI
+project), and the verify components run from a worktree build. Left open: the
+ten-path count of the fake gateway was not audited against this list; gate 10
+(volume limits) is deferred because the allowed-action cap bounds what the
+engine offers; the allowlist claim rests on the prompt tests rather than a
+dedicated proof; and the real-data approval has not happened.
 
 ### 2026-09-08 — child plan for the review-driven next cycle
 

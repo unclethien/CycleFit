@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Draft review interface, journeys and docs"
-status: pending
+status: completed
 ---
 
 # Phase 3: Draft review interface, journeys and docs
@@ -32,13 +32,27 @@ the contracts in `plan.md` (`EditableCycle.previousCycleId`/`diff`, `postAiPlan`
 
 ## Todo
 
-- [ ] Review screen AI entry point with enabled/disabled/existing states.
-- [ ] Diff panel with every change kind, kept toggle, warnings, fallback line.
-- [ ] Editor wiring: panel, reject label, use-deterministic-instead, regenerate routing.
-- [ ] Journeys written; DOM tests green.
-- [ ] PRODUCT_SPEC, AI_ARCHITECTURE, AI_SAFETY, DATA_MODEL updated.
+- [x] Review screen AI entry point with enabled/disabled/existing states.
+- [x] Diff panel with every change kind, kept toggle, warnings, fallback line.
+- [x] Editor wiring: panel, reject label, use-deterministic-instead, regenerate routing.
+- [x] Journeys written; DOM tests green.
+- [x] PRODUCT_SPEC, AI_ARCHITECTURE, AI_SAFETY, DATA_MODEL updated.
 
 ## Success Criteria
 
 - DOM tests, typecheck and lint green; the three journeys pass on the controller's worktree run after phase 2 lands.
 - Every number and sentence in the panel traces to a field in `PlanDiff` or the draft digest; nothing is computed in the component beyond unit formatting.
+
+## Checkpoint 2026-09-08
+
+Shipped in `e0bd8bb`. The diff panel renders only on a draft that follows a
+reviewed cycle (an activated cycle shows the editor alone, as written here);
+the plan page passes the profile's unit system so loads read in the user's
+unit. Shared journey helpers moved to `e2e/support/cycle-journey.ts` and
+`cycle-review.spec.ts` gained the AI-off assertion. Evidence: Playwright from a
+worktree build of `cd85fb3`, 57 journeys passed (55 existing plus the two new
+ones: the model's fortnight read as a diff with the moved load and the engine's
+explanation, approved, old cycle Completed and new Active on the plan list and
+on Today; a model that is down leaves the engine's plan with its reason line and
+no "use deterministic instead" action). DOM suite green; no phone check.
+Report: `plans/reports/fullstack-260908-ai-next-cycle-c1-interface-journeys.md`.
