@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Inspiration Inbox (M5 — post-MVP)"
-status: in-progress
+status: completed
 priority: P2
 effort: "2.5w"
 dependencies: [2, 5]
@@ -101,12 +101,12 @@ lands in both gateways (Fake returns fixture analyses for tests/e2e).
 
 ## Success Criteria
 
-- [ ] Upload video → candidate → approve → exercise in KB with provenance (kind inspiration)
-- [ ] URL failure degrades to upload prompt (no hard dependency on scraping)
-- [ ] Matching surfaces correct existing exercise for a known duplicate (fixture)
-- [ ] Approved inspiration exercise appears in next AI plan draft as sourceType "inspiration" with explanation
-- [ ] Fake-gateway e2e covers the full journey; CI has no OmniRouter/FFmpeg-network dependency
-- [ ] `pnpm verify` green
+- [x] Upload video → candidate → approve → exercise in KB with provenance (kind inspiration) — integration (`tests/integration/inspirations.test.ts`, injected ffmpeg runner) and the browser journey with an image; one real ffmpeg extraction in the unit suite when ffmpeg is installed.
+- [x] URL failure degrades to upload prompt (no hard dependency on scraping) — resolver unit tests, integration, `e2e/inspiration.spec.ts`.
+- [x] Matching surfaces correct existing exercise for a known duplicate (fixture) — `tests/unit/exercise-matching.test.ts`, and the link outcome in the browser.
+- [x] Approved inspiration exercise appears in next AI plan draft as sourceType "inspiration" with explanation — `tests/integration/ai-next-cycle.test.ts`, gate 13 cross-check, `e2e/inspiration-ai.spec.ts` ("From your inbox").
+- [x] Fake-gateway e2e covers the full journey; CI has no OmniRouter/FFmpeg-network dependency — stub-backed `chromium-ai` project; tests inject fetch, DNS and the ffmpeg runner.
+- [x] `pnpm verify` green — its components run individually on `10be360`: format:check, lint, typecheck, unit + dom, integration, and the Next build in a throwaway worktree (the repository itself hosts the user's `next dev`).
 
 ## Risk Assessment
 
@@ -155,5 +155,13 @@ result recorded in the child plan
   refuses it; the child plan turns the refusal into a real check against the
   approved offer.
 
-Success criteria stay unticked until the child plan's evidence is recorded
-here.
+### 2026-09-09 — child plan shipped
+
+Commits `c0561c4` (schema, migration 0018, gateway, gates) and `10be360`
+(service, routes, screens, journeys, docs), plus the e2e reset fix that
+followed. Every criterion above is ticked from the child plan's evidence.
+Deliberately not done: transcript extraction, direct video input to the model,
+Instagram/TikTok media fetching (upload prompt instead), a Docker image build,
+and any live model call — the vision role has never been probed from this
+machine. Created exercises need a movement pattern chosen at approval so the
+planner can place them; the review offer lists rep-based modalities only.

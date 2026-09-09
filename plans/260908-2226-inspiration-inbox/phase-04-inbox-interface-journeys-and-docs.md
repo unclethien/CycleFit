@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Inbox interface, journeys and docs"
-status: pending
+status: completed
 ---
 
 # Phase 4: Inbox interface, journeys and docs
@@ -91,10 +91,28 @@ controller reconciles).
 
 ## Todo
 
-- [ ] Inbox and review screens with every outcome, the name form and polling.
-- [ ] Library link, nav ownership, diff chip; DOM tests green.
-- [ ] Two journeys written; config and reset updated.
-- [ ] Dockerfile ffmpeg; docs rewritten to what ships.
+- [x] Inbox and review screens with every outcome, the name form and polling.
+- [x] Library link, nav ownership, diff chip; DOM tests green.
+- [x] Two journeys written; config and reset updated.
+- [x] Dockerfile ffmpeg; docs rewritten to what ships.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260908-inspiration-interface-docs.md`.
+- Follow-up during the wave: both create forms require a movement pattern
+  (`candidate-pattern`), prefilled from the ladder's normalized slug; both
+  journeys choose a seeded slug before creating.
+- Controller fix in `e2e/support/reset-database.ts`: the per-file reset also
+  removes exercises whose source kind is `user` or `inspiration`, because the
+  AI-off journey's created exercise otherwise survived into `library.spec.ts`
+  and put the seeded count off by one (first run: 52 passed, 1 failed, 7 did
+  not run).
+- Worktree build of `10be360` (Next build + service worker), then the full
+  Playwright suite: 60 passed in both projects, including
+  `inspiration.spec.ts` (chromium) and `inspiration-ai.spec.ts` (chromium-ai).
+  Worktree removed afterwards; no `public/sw.js` in the repository.
+- DOM project: 65 files / 659 tests. Docker image not built here; the ffmpeg
+  line is reviewed, not exercised.
 
 ## Success Criteria
 

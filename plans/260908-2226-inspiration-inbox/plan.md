@@ -1,7 +1,7 @@
 ---
 title: "Inspiration inbox"
 description: "Save an exercise from a video, photo or link, let the model or the user name it, match it against the knowledge base, approve it into the library with provenance, and let the next AI plan add it."
-status: in-progress
+status: completed
 priority: P1
 effort: "5d"
 tags: [inspiration, media, ai, matching, m5]
@@ -523,8 +523,8 @@ tables first.
 | --- | ----------------------------------------------------------------------------------------------------------- | -------------------- |
 | 1   | [Phase 1: Schema, media store and matching ladder](./phase-01-schema-media-store-and-matching-ladder.md)    | Completed 2026-09-08 |
 | 2   | [Phase 2: Media analysis gateway and planner gates](./phase-02-media-analysis-gateway-and-planner-gates.md) | Completed 2026-09-08 |
-| 3   | [Phase 3: Ingestion service, routes and matching](./phase-03-ingestion-service-routes-and-matching.md)      | Pending              |
-| 4   | [Phase 4: Inbox interface, journeys and docs](./phase-04-inbox-interface-journeys-and-docs.md)              | Pending              |
+| 3   | [Phase 3: Ingestion service, routes and matching](./phase-03-ingestion-service-routes-and-matching.md)      | Completed 2026-09-09 |
+| 4   | [Phase 4: Inbox interface, journeys and docs](./phase-04-inbox-interface-journeys-and-docs.md)              | Completed 2026-09-09 |
 
 Phases 1 and 2 run in parallel (four agents, disjoint files) against the
 contracts above; the controller then applies the migration (dev dump first,
@@ -545,13 +545,18 @@ project once, the worktree build and the browser suite.
 
 ## Success Criteria
 
-- [ ] Upload video → candidate → approve → exercise in the library with inspiration provenance (integration, and the browser journey with an image).
-- [ ] A link that cannot be resolved degrades to an upload prompt; a private-host URL is refused; no test opens a socket.
-- [ ] The ladder surfaces the existing exercise for a known duplicate at the exact and alias rungs, and a near-duplicate at the fuzzy rung (fixtures).
-- [ ] An approved inspiration exercise appears in the next AI draft as `sourceType: "inspiration"` with an explanation, passes gate 13, and a forged one fails it (integration with the fake; browser with the stub).
-- [ ] Fake-gateway and stub cover the full journey; CI has no OmniRouter, FFmpeg-network or platform dependency.
-- [ ] `ENABLE_AI=false`: the inbox stores media, the user names the exercise, matching and all four outcomes work.
-- [ ] Typecheck, lint, prettier, unit + dom, integration once, worktree build and the browser suite green.
+Evidence recorded 2026-09-09 in the phase files; the browser journey uploads an
+image, the video path is proven by the integration suite with an injected
+ffmpeg runner and by one real extraction in the unit suite when ffmpeg is on
+PATH. The Docker image was not built here.
+
+- [x] Upload video → candidate → approve → exercise in the library with inspiration provenance (integration, and the browser journey with an image).
+- [x] A link that cannot be resolved degrades to an upload prompt; a private-host URL is refused; no test opens a socket.
+- [x] The ladder surfaces the existing exercise for a known duplicate at the exact and alias rungs, and a near-duplicate at the fuzzy rung (fixtures).
+- [x] An approved inspiration exercise appears in the next AI draft as `sourceType: "inspiration"` with an explanation, passes gate 13, and a forged one fails it (integration with the fake; browser with the stub).
+- [x] Fake-gateway and stub cover the full journey; CI has no OmniRouter, FFmpeg-network or platform dependency.
+- [x] `ENABLE_AI=false`: the inbox stores media, the user names the exercise, matching and all four outcomes work.
+- [x] Typecheck, lint, prettier, unit + dom, integration once, worktree build and the browser suite green.
 
 ## Risks
 
