@@ -24,6 +24,7 @@ import {
   type CycleRevisionSnapshot,
 } from "@/server/db/schema/cycle-revisions";
 import { refreshSessionRecords } from "@/server/services/records";
+import { upsertPerformed } from "@/server/repositories/user-exercise-preferences";
 import {
   expectedPlannedSetRows,
   validatePlannedTargets,
@@ -1116,7 +1117,44 @@ export async function finishSession(
   // together. Replaying the finish re-runs this and changes nothing.
   await refreshSessionRecords(tx, userId, operation.entityId);
 
+  /*
+   * What the user actually trained, counted once per session.
+   *
+   * Only exercises with a completed working set: opening the logger and
+   * skipping an exercise is not having performed it, and that distinction is
+   * what the review's own skip counting reads. The performed exercise rather
+   * than the planned one — a substitution means they did the substitute.
+   *
+   * Counted exactly once because a replayed finish never reaches here: the
+   * lock above refuses a session that is no longer active.
+   */
+  await upsertPerformed(tx, {
+    userId,
+    exerciseIds: await performedExerciseIds(tx, operation.entityId),
+    performedAt: new Date(payload.completedAt),
+  });
+
   return { ok: true, detail: { sessionId: operation.entityId, status: "completed" } };
+}
+
+/** The exercises of one session that finished with a completed working set. */
+async function performedExerciseIds(
+  tx: TransactionRunner,
+  sessionId: string,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ exerciseId: exerciseLogs.exerciseId })
+    .from(setLogs)
+    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .where(
+      and(
+        eq(exerciseLogs.sessionId, sessionId),
+        eq(setLogs.completed, true),
+        eq(setLogs.isWarmup, false),
+      ),
+    );
+
+  return [...new Set(rows.map((row) => row.exerciseId))];
 }
 
 /** Abandons a session. The logs stay — an abandoned workout still happened. */

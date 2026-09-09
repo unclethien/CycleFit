@@ -23,7 +23,7 @@ import { PRESCRIPTION_KINDS } from "@/domain/progression/policies";
  */
 
 /** Bumped whenever `ReviewMetrics` changes shape. */
-export const REVIEW_METRICS_SCHEMA_VERSION = 1;
+export const REVIEW_METRICS_SCHEMA_VERSION = 2;
 
 export { ALLOWED_ACTION_KINDS };
 export type { AllowedActionKind };
@@ -62,6 +62,16 @@ export const REASON_CODES = [
   "no_inspiration_approved",
   "inspiration_available",
   "keep_structure",
+  /** An accessory that has been planned for long enough to be worth rotating. */
+  "refresh_due_tenure",
+  "refresh_due_disliked",
+  "refresh_due_skipped",
+  "refresh_not_due",
+  /** The user asked for the same lifts cycle after cycle. */
+  "novelty_consistent",
+  /** A compound is the plan's spine; variety is spent on accessories. */
+  "compound_preserved",
+  "no_refresh_candidates",
 ] as const;
 
 export const reasonCodeSchema = z.enum(REASON_CODES);
@@ -93,7 +103,61 @@ const reviewWhySchema = z
   .rest(z.union([z.string(), z.number()]))
   .nullable();
 
+/**
+ * What a planned exercise is to the plan: its spine, or its variety.
+ *
+ * Two values because only one question is being asked — may the review offer to
+ * swap this exercise for something else. A compound is what the fortnight is
+ * built around and is never rotated for novelty's sake; everything else is an
+ * accessory.
+ */
+export const EXERCISE_ROLES = ["compound", "accessory"] as const;
+export type ExerciseRole = (typeof EXERCISE_ROLES)[number];
+
+/** Consecutive earlier cycles are counted up to here and no further. */
+export const MAX_TENURE_CYCLES = 9;
+
+/**
+ * What the review knows about this exercise's staleness, beyond its numbers.
+ *
+ * Split out of the row it belongs to so the one place that fills these in — the
+ * service, which reads the cycles table and the user's preferences — and the
+ * pure computation that cannot (`@/domain/metrics/review`) both name the same
+ * group of fields rather than each listing six.
+ */
+export const reviewRefreshSignalsSchema = z.strictObject({
+  role: z.enum(EXERCISE_ROLES),
+  /** Consecutive earlier cycles of this user that planned it, capped. */
+  tenureCycles: z.int().nonnegative().max(MAX_TENURE_CYCLES),
+  /** Completed sessions whose day planned it and which logged no completed set. */
+  skippedSessions: z.int().nonnegative(),
+  disliked: z.boolean(),
+  favorite: z.boolean(),
+  /** From `user_exercise_preferences`; null when the user has no row for it. */
+  interestScore: z.number().nullable(),
+});
+
+export type ReviewRefreshSignals = z.infer<typeof reviewRefreshSignalsSchema>;
+
+/**
+ * The signals of a row nobody has read them for.
+ *
+ * `compound` rather than `accessory` on purpose: a compound is never refreshed,
+ * so an envelope that was computed without the reads behind these fields offers
+ * to swap nothing at all. The opposite default would turn a missing read into
+ * an offer to replace somebody's squat.
+ */
+export const UNREAD_REFRESH_SIGNALS: ReviewRefreshSignals = {
+  role: "compound",
+  tenureCycles: 0,
+  skippedSessions: 0,
+  disliked: false,
+  favorite: false,
+  interestScore: null,
+};
+
 export const reviewExerciseMetricsSchema = z.strictObject({
+  ...reviewRefreshSignalsSchema.shape,
   exerciseId: z.uuid(),
   name: z.string().min(1),
   /** `exercises.modality`, as a string: the review reports it, never branches on it. */
@@ -181,6 +245,49 @@ export const inspirationProposalSchema = z.strictObject({
 });
 
 export type InspirationProposal = z.infer<typeof inspirationProposalSchema>;
+
+/** Where a refresh candidate was found. */
+export const REFRESH_CANDIDATE_SOURCES = ["inspiration", "catalog"] as const;
+export type RefreshCandidateSource = (typeof REFRESH_CANDIDATE_SOURCES)[number];
+
+/** Five is what a person will read; a ranked list nobody reads is a list of one. */
+export const MAX_REFRESH_CANDIDATES = 5;
+
+/**
+ * What an unblocked `refresh_exercise` action proposes: the exercises that
+ * could take this accessory's place, best first.
+ *
+ * A schema, like the inspiration offer and for the same reason: it is stored in
+ * `allowed_actions.proposed` as jsonb and read back by the planner, the gates
+ * and the activation re-check. An offer that cannot be read back is an offer
+ * the gates refuse, so the shape is pinned here rather than cast at each
+ * reader.
+ *
+ * Every candidate carries the reason the swap is due (`why`) so the sentence on
+ * screen and the sentence in the plan come from the same code, and its source
+ * so a card can say whether the app found it in the library or the user found
+ * it themselves. No load and no duration: the replacement has no history to
+ * carry a weight over from, and the review states an accessory's targets in
+ * sets and repetitions.
+ */
+export const refreshProposalSchema = z.strictObject({
+  candidates: z
+    .array(
+      z.strictObject({
+        exerciseId: z.uuid(),
+        name: z.string().min(1),
+        sets: z.int().positive(),
+        repMin: z.int().positive(),
+        repMax: z.int().positive(),
+        source: z.enum(REFRESH_CANDIDATE_SOURCES),
+        why: reasonCodeSchema,
+      }),
+    )
+    .max(MAX_REFRESH_CANDIDATES),
+});
+
+export type RefreshProposal = z.infer<typeof refreshProposalSchema>;
+export type RefreshCandidate = RefreshProposal["candidates"][number];
 
 /**
  * `current` and `proposed` stay unknown here: their shape depends on the action

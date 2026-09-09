@@ -3,7 +3,10 @@ import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { planDiffSchema } from "@/lib/cycles/plan-diff";
-import { inspirationProposalSchema } from "@/lib/reviews/contract";
+import {
+  inspirationProposalSchema,
+  refreshProposalSchema,
+} from "@/lib/reviews/contract";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import {
@@ -35,6 +38,7 @@ import {
   rollUpInspirationStatus,
 } from "@/server/repositories/inspirations";
 import { readDraftDigest } from "@/server/repositories/plan-drafts";
+import { setFlags } from "@/server/repositories/user-exercise-preferences";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateNextCycle } from "@/server/services/ai-next-cycle";
@@ -391,7 +395,14 @@ async function trainAndReview(): Promise<string> {
 }
 
 function bindGateway(
-  failWith?: "zod" | "timeout" | "error" | "over_cap" | "forged_inspiration",
+  failWith?:
+    | "zod"
+    | "timeout"
+    | "error"
+    | "over_cap"
+    | "forged_inspiration"
+    | "forged_refresh"
+    | "refresh_declined",
 ): void {
   setAiGatewayForTests(
     new FakeGateway({ runs: aiRunWriter, ...(failWith ? { failWith } : {}) }),
@@ -939,5 +950,164 @@ describe("adding an exercise from the inbox", () => {
     expect(action?.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
       "no_inspiration_approved",
     ]);
+  });
+});
+
+/**
+ * The exercise every rotation case is about, and the review that offers it.
+ *
+ * Every planned exercise is disliked rather than one: which of the generated
+ * cycle's rows are accessories depends on the template's own bucket map, and a
+ * test that guessed one would pass or fail with a change to the map rather than
+ * to the refresh rule. Disliking all of them makes every accessory due, leaves
+ * every compound alone — the classifier keeps those whatever the user says —
+ * and cannot affect the candidates, which come from outside the plan.
+ */
+async function reviewWithRotations(): Promise<{
+  reviewId: string;
+  offers: { actionId: string; exerciseId: string; candidateIds: string[] }[];
+}> {
+  for (const exerciseId of new Set(
+    (await planOf(previousCycleId)).map((row) => row.exerciseId),
+  )) {
+    await setFlags(db, { userId, exerciseId, favorite: false, disliked: true });
+  }
+
+  const reviewId = await trainAndReview();
+  const rows = await db
+    .select()
+    .from(allowedActions)
+    .where(
+      and(
+        eq(allowedActions.cycleReviewId, reviewId),
+        eq(allowedActions.action, "refresh_exercise"),
+      ),
+    )
+    .orderBy(asc(allowedActions.position));
+
+  const offers = rows
+    .filter((row) => !row.blocked)
+    .map((row) => ({
+      actionId: row.id,
+      exerciseId: row.exerciseId ?? "",
+      candidateIds: refreshProposalSchema
+        .parse(row.proposed)
+        .candidates.map((candidate) => candidate.exerciseId),
+    }));
+
+  if (offers.length === 0) {
+    throw new Error("the review offered no rotation to plan from");
+  }
+
+  return { reviewId, offers };
+}
+
+describe("rotating a stale accessory into the next cycle", () => {
+  it("keeps the model's swap and records where the row came from", async () => {
+    const { offers } = await reviewWithRotations();
+    const offer = offers[0];
+    if (!offer) throw new Error("the review offered no rotation");
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const rotated = (await planOf(outcome.cycleId)).filter(
+      (row) => row.sourceType === "refresh",
+    );
+    expect(rotated.length).toBeGreaterThan(0);
+    for (const row of rotated) {
+      expect(offer.candidateIds).toContain(row.exerciseId);
+    }
+    // A rotation replaces rather than adds: the old exercise is gone.
+    expect(
+      (await planOf(outcome.cycleId)).some(
+        (row) => row.exerciseId === offer.exerciseId,
+      ),
+    ).toBe(false);
+
+    // Approval asks the review the same questions again, so the provenance has
+    // to survive the second pass as well as the first.
+    const activated = await activateCycle(userId, outcome.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+    expect(
+      (await planOf(outcome.cycleId))
+        .filter((row) => row.sourceType === "refresh")
+        .map((row) => row.exerciseId),
+    ).toEqual(rotated.map((row) => row.exerciseId));
+  });
+
+  it("plans the engine's fortnight when the swap names an exercise nobody ranked", async () => {
+    await reviewWithRotations();
+    bindGateway("forged_refresh");
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // The offer names the exercises this review ranked for that accessory; a
+    // row citing the offer for another one is a forgery, and it goes no
+    // further than a recorded invalid draft.
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.fallbackReason).toBe("failed_gates");
+    expect((await draftsOf()).map((draft) => draft.status)).toEqual([
+      "invalid",
+      "draft",
+    ]);
+    expect((await cycleRow(outcome.cycleId)).source).toBe("deterministic");
+  });
+
+  it("keeps the exercise when the model declines the offer", async () => {
+    const { offers } = await reviewWithRotations();
+    const offer = offers[0];
+    if (!offer) throw new Error("the review offered no rotation");
+    bindGateway("refresh_declined");
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // Declining is a legal answer: an offer is not an instruction, and a plan
+    // that took none of them still has to pass.
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+    const plan = await planOf(outcome.cycleId);
+    expect(plan.every((row) => row.sourceType !== "refresh")).toBe(true);
+    expect(plan.some((row) => row.exerciseId === offer.exerciseId)).toBe(true);
+  });
+
+  it("applies the top candidate when the engine plans the fortnight itself", async () => {
+    const { reviewId, offers } = await reviewWithRotations();
+    const offer = offers[0];
+    if (!offer) throw new Error("the review offered no rotation");
+
+    const drafted = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!drafted.ok) throw new Error(`draft refused: ${drafted.reason}`);
+
+    const rotated = (await planOf(drafted.cycleId)).filter(
+      (row) => row.sourceType === "refresh",
+    );
+    expect(rotated.length).toBeGreaterThan(0);
+    // The first candidate, deterministically: the review ranked them, and the
+    // engine does not get a second opinion about the order.
+    expect(rotated.map((row) => row.exerciseId)).toContain(offer.candidateIds[0]);
+    expect(
+      (await planOf(drafted.cycleId)).some(
+        (row) => row.exerciseId === offer.exerciseId,
+      ),
+    ).toBe(false);
+
+    const activated = await activateCycle(userId, drafted.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    const live = (await planOf(drafted.cycleId)).filter(
+      (row) => row.sourceType === "refresh",
+    );
+    expect(live.map((row) => row.exerciseId)).toEqual(
+      rotated.map((row) => row.exerciseId),
+    );
+    expect((await cycleRow(drafted.cycleId)).status).toBe("active");
+    expect(reviewId).not.toBe("");
   });
 });

@@ -57,6 +57,7 @@ import {
 } from "@/server/media/resolvers";
 import { resolveMediaDirectory } from "@/server/media/serve";
 import { removeInspirationMedia, writeInspirationMedia } from "@/server/media/store";
+import { notifyLater } from "@/server/push/notify";
 import {
   deriveExerciseSlug,
   findExerciseNamesByIds,
@@ -85,6 +86,7 @@ import {
   type InspirationWithCandidates,
 } from "@/server/repositories/inspirations";
 import { listExerciseTaxonomy } from "@/server/repositories/taxonomy";
+import { upsertInterest } from "@/server/repositories/user-exercise-preferences";
 import { semanticSearchExercises } from "@/server/services/exercise-search";
 
 /**
@@ -105,6 +107,21 @@ const INSPIRATION_ATTRIBUTION = "Approved from the inspiration inbox";
 
 /** The modalities the review's offer can be stated in: sets and repetitions. */
 const REP_BASED_MODALITIES: ReadonlySet<string> = new Set(["strength", "bodyweight"]);
+
+/**
+ * What deciding a candidate says about the user's interest in the exercise.
+ *
+ * An exercise they had to create is one the library did not have and they
+ * wanted anyway, which is a stronger statement than linking a clip to
+ * something already on the shelf. A rejection scores nothing and never reaches
+ * the write: it resolves to no exercise.
+ */
+const INTEREST_SCORES: Record<CandidateDecision["outcome"], number> = {
+  reject: 0,
+  link: 0.75,
+  create_variant: 1,
+  create_new: 1,
+};
 
 const MODALITIES = [
   "strength",
@@ -407,6 +424,17 @@ export async function processInspiration(
 
   try {
     await analyseClaimed(userId, claimed, resolved, snapshot);
+    notifyLater(
+      userId,
+      "inspiration_analyzed",
+      {
+        title: "Your clip is ready to review",
+        body: "Candidate exercises are waiting in your inbox.",
+        url: `/inspiration/${claimed.id}`,
+        tag: `inspiration:${claimed.id}`,
+      },
+      `inspiration:${claimed.id}`,
+    );
   } catch (error) {
     if (error instanceof FfmpegUnavailableError) {
       await setInspirationStatus(db, claimed.id, "failed", {
@@ -883,6 +911,24 @@ export async function decideCandidate(
   });
 
   if (!written.ok) return written;
+
+  /*
+   * The decision, recorded as what this user thinks of the exercise.
+   *
+   * This is the only place the app learns that somebody went looking for a
+   * movement rather than being offered it, and the review's refresh ranking
+   * puts exactly that ahead of anything it found in the library itself. A
+   * rejection scores nothing because it resolved to no exercise — there is
+   * nothing to hold an opinion about.
+   */
+  if (written.exerciseId !== null) {
+    await upsertInterest(db, {
+      userId,
+      exerciseId: written.exerciseId,
+      interestScore: INTEREST_SCORES[decision.outcome],
+      decidedAt,
+    });
+  }
 
   await rollUpInspirationStatus(db, inspirationId);
 

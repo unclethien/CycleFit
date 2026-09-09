@@ -35,6 +35,8 @@ type SentExercise = {
   repMax: number | null;
   targetDurationSeconds: number | null;
   targetLoadKg: number | null;
+  trainingMaxKg: number | null;
+  percentOfMax: number | null;
   restSeconds: number | null;
   targetRir: number | null;
   targetRpe: number | null;
@@ -237,6 +239,70 @@ describe("exercise settings sheet", () => {
 
     const exercise = await savedExercise(user);
     expect(exercise.progressionStrategy).toBe("double_progression");
+  });
+
+  it("takes a training max for the rules that read one, and no share", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-training_max"));
+
+    // A training max is the reference the percentages are taken of; the share
+    // itself is fixed for this rule, so no share picker appears.
+    expect(screen.queryByTestId("percent-of-max-0-0")).toBeNull();
+    await user.type(screen.getByTestId("training-max-0-0-value"), "100");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.progressionStrategy).toBe("training_max");
+    expect(exercise.trainingMaxKg).toBe(100);
+    expect(exercise.percentOfMax).toBeNull();
+  });
+
+  it("picks a share of the max for a percentage rule, and no training max", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-percentage_based"));
+
+    expect(screen.queryByTestId("training-max-0-0")).toBeNull();
+    await user.click(screen.getByTestId("percent-of-max-0-0"));
+    await user.click(screen.getByTestId("pick-percent-of-max-0-0-80"));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.progressionStrategy).toBe("percentage_based");
+    expect(exercise.percentOfMax).toBe(0.8);
+    expect(exercise.trainingMaxKg).toBeNull();
+  });
+
+  it("keeps the percentage rules away from a hold measured in seconds", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSquatSettings(user);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-wave_531"));
+    await user.type(screen.getByTestId("training-max-0-0-value"), "100");
+
+    // The same row as a timed hold: a share of a maximum for a number of reps
+    // says nothing about a plank, so the rule and its reference both go.
+    await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
+    expect(screen.queryByTestId("training-max-0-0")).toBeNull();
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    expect(screen.queryByTestId("pick-progression-0-0-wave_531")).toBeNull();
+    expect(screen.queryByTestId("pick-progression-0-0-percentage_based")).toBeNull();
+    await user.click(screen.getByTestId("pick-progression-0-0-time_progression"));
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.progressionStrategy).toBe("time_progression");
+    expect(exercise.trainingMaxKg).toBeNull();
   });
 
   it("says when a search matches nothing rather than showing an empty list", async () => {

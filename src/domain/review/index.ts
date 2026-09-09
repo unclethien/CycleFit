@@ -26,6 +26,35 @@ export {
   type RotatedPreviousCycle,
   type RotatedPreviousDay,
 } from "./next-cycle";
+export { exerciseRoleOf, type ExerciseRoleInput } from "./exercise-role";
+export {
+  classifyRefresh,
+  MIN_SKIPS_FOR_REFRESH,
+  TENURE_THRESHOLDS,
+  type RefreshEligibilityInput,
+  type RefreshVerdict,
+} from "./refresh-eligibility";
+export {
+  REFRESH_ACTION_KIND,
+  refreshCandidateIds,
+  refreshGateOffers,
+  refreshOffersOf,
+  type RefreshActionRow,
+  type RefreshOffer,
+} from "./refresh-offer";
+export {
+  rankRefreshCandidates,
+  type RankedRefreshCandidate,
+  type RefreshCatalogCandidate,
+  type RefreshInspirationCandidate,
+  type RefreshRankingInput,
+} from "./refresh-ranking";
+export {
+  refreshSignalsOf,
+  skippedSessionsByExercise,
+  withRefreshSignals,
+  type RefreshSignalSources,
+} from "./refresh-signals";
 export type {
   ReviewCycleDay,
   ReviewCycleGroup,

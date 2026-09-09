@@ -22,9 +22,11 @@ import {
   type RegionContributor,
   type RegionLoad,
 } from "@/domain/muscles/body-regions";
+import { VolumeTrend } from "@/features/stats/volume-trend";
 import { openSheet } from "@/features/ui/sheet-store";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
+import type { EntryUnit } from "@/lib/workouts/load-units";
 
 type MusclesResponse = {
   days: number;
@@ -50,8 +52,13 @@ const TOP_ROWS = 5;
  * window, so the map reads as a balance rather than as a score. That is also
  * why the "not trained" chips are the point of the card: a dark shoulder is
  * only interesting next to a region that has no colour at all.
+ *
+ * The volume trend under it answers the question the map cannot: the map is one
+ * window's distribution, and whether there is more work in it than there was a
+ * month ago is a comparison between windows. They are two cards and two
+ * windows on purpose — a balance is read over days and a trend over weeks.
  */
-export function BodySegment() {
+export function BodySegment({ unit }: { unit: EntryUnit }) {
   const [days, setDays] = useState("14");
 
   const muscles = useQuery({
@@ -78,79 +85,83 @@ export function BodySegment() {
   };
 
   return (
-    <div className="card" data-testid="body-segment">
-      <h2>
-        Muscle balance{" "}
-        <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-          · by sets worked
-        </span>
-      </h2>
+    <>
+      <div className="card" data-testid="body-segment">
+        <h2>
+          Muscle balance{" "}
+          <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
+            · by sets worked
+          </span>
+        </h2>
 
-      <Segmented
-        className="seg-range"
-        options={RANGES}
-        value={days}
-        onChange={setDays}
-        aria-label="Body map range"
-        testId="body-range"
-      />
+        <Segmented
+          className="seg-range"
+          options={RANGES}
+          value={days}
+          onChange={setDays}
+          aria-label="Body map range"
+          testId="body-range"
+        />
 
-      {muscles.isPending ? <p className="muted small">Loading…</p> : null}
+        {muscles.isPending ? <p className="muted small">Loading…</p> : null}
 
-      {muscles.isError ? (
-        <p className="muted small" data-testid="body-error">
-          Could not load your training. This reading needs a connection.
-        </p>
-      ) : null}
+        {muscles.isError ? (
+          <p className="muted small" data-testid="body-error">
+            Could not load your training. This reading needs a connection.
+          </p>
+        ) : null}
 
-      {muscles.isSuccess ? (
-        <>
-          <BodyMap levels={levels} onRegion={openRegion} />
-          <BodyMapLegend />
+        {muscles.isSuccess ? (
+          <>
+            <BodyMap levels={levels} onRegion={openRegion} />
+            <BodyMapLegend />
 
-          {worked.length === 0 ? (
-            <p className="muted small" data-testid="body-empty">
-              No completed sets in this period yet.
-            </p>
-          ) : (
-            worked.slice(0, TOP_ROWS).map((region) => (
-              <div className="mrow" key={region} data-testid={`body-row-${region}`}>
-                <span className="nm">{REGION_NAMES[region]}</span>
-                <span className="bar">
-                  <i
-                    style={{
-                      width: `${String(Math.round(((load[region] ?? 0) / hardest) * 100))}%`,
-                    }}
-                  />
-                </span>
-                <span className="v">{setsLabel(load[region] ?? 0)}</span>
-              </div>
-            ))
-          )}
-
-          {worked.length > 0 && missed.length > 0 ? (
-            <>
-              <h4 className="sec" style={{ marginTop: 12 }}>
-                Not trained in this period
-              </h4>
-              <div className="mchips" data-testid="body-missed">
-                {missed.map((region) => (
-                  <span className="mchip miss" key={region}>
-                    {REGION_NAMES[region]}
+            {worked.length === 0 ? (
+              <p className="muted small" data-testid="body-empty">
+                No completed sets in this period yet.
+              </p>
+            ) : (
+              worked.slice(0, TOP_ROWS).map((region) => (
+                <div className="mrow" key={region} data-testid={`body-row-${region}`}>
+                  <span className="nm">{REGION_NAMES[region]}</span>
+                  <span className="bar">
+                    <i
+                      style={{
+                        width: `${String(Math.round(((load[region] ?? 0) / hardest) * 100))}%`,
+                      }}
+                    />
                   </span>
-                ))}
-              </div>
-            </>
-          ) : null}
+                  <span className="v">{setsLabel(load[region] ?? 0)}</span>
+                </div>
+              ))
+            )}
 
-          {worked.length > 0 && missed.length === 0 ? (
-            <p className="muted small" style={{ marginTop: 10 }}>
-              Every region got some work in this period.
-            </p>
-          ) : null}
-        </>
-      ) : null}
-    </div>
+            {worked.length > 0 && missed.length > 0 ? (
+              <>
+                <h4 className="sec" style={{ marginTop: 12 }}>
+                  Not trained in this period
+                </h4>
+                <div className="mchips" data-testid="body-missed">
+                  {missed.map((region) => (
+                    <span className="mchip miss" key={region}>
+                      {REGION_NAMES[region]}
+                    </span>
+                  ))}
+                </div>
+              </>
+            ) : null}
+
+            {worked.length > 0 && missed.length === 0 ? (
+              <p className="muted small" style={{ marginTop: 10 }}>
+                Every region got some work in this period.
+              </p>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+
+      <VolumeTrend unit={unit} />
+    </>
   );
 }
 

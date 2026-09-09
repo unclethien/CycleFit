@@ -175,17 +175,28 @@ and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 `generateWorkoutPlan` has two modes, chosen by whether the input names a cycle
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle and uses
-[`next-cycle-v1.ts`](../src/server/ai/prompts/next-cycle-v1.ts)
-(`prompt_version` `next-cycle-v1`), which shares its numbered rules with the
+[`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
+(`prompt_version` `next-cycle-v2`), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked
 `allowed_actions` it was offered and copies that action's proposed targets. The
 transport, the repair pass and the `ai_runs` accounting are the same code in
 both modes; only the messages and the prompt version differ. The review, the
-previous fortnight and the exercise candidates travel as three labelled
-untrusted-data blocks, the previous fortnight as JSON on one line so a test
-double can read it back.
+previous fortnight and the exercise candidates travel as labelled untrusted-data
+blocks, the previous fortnight as JSON on one line so a test double can read it
+back.
+
+Version two adds the `refresh` block: the review may offer to rotate an
+accessory that has gone stale, and each offer carries the exercise being
+replaced, the reason in the review's own words, and the ranked exercises that
+may take its place. Taking an offer means dropping that exercise from every day
+of the fortnight, putting one of that offer's candidates in its place with the
+offer's `actionId` and `sourceType: "refresh"`, and copying the candidate's sets
+and rep range. Declining is legal; mixing candidates between offers, or keeping
+the old exercise alongside a new one, is refused by gate 13. Both the `refresh`
+and `inspiration` blocks are absent rather than empty when there is nothing to
+offer, so the model is never invited to reason about a route that is closed.
 
 The output schema still has no load field in either mode. For a next cycle the
 weight is copied in afterwards from the action each row named
@@ -348,9 +359,13 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
 - In review mode `generateWorkoutPlan` is computed too: it reproduces the
   previous fortnight the input carries, names each exercise's first offered
   action and applies that action's proposed targets, so its answer passes the
-  review gates by construction. Its `failWith` faults are the three ways a
-  plan is refused — `forged_action`, `over_cap`, `outside_pool` — so the
-  fallback path can be tested without a broken fixture.
+  review gates by construction. It also enacts the review's own offers: an
+  approved inspiration exercise, and a refresh offer's top candidate in place of
+  the exercise it replaces. Its `failWith` faults are the ways a plan is
+  refused — `forged_action`, `over_cap`, `outside_pool`, `forged_inspiration`,
+  `forged_refresh` — plus `refresh_declined`, which is not a fault at all but
+  the legal answer of leaving an offer alone, so both sides of an offer can be
+  tested without a broken fixture.
 
 The browser journeys use a different double: the model stub
 (`e2e/support/model-stub.mjs`) answers over HTTP, so the real gateway and its

@@ -165,6 +165,60 @@ describe("<ExercisesSegment />", () => {
     );
   });
 
+  it("marks the records the stored estimates name, not the plotted maximum", async () => {
+    stubEndpoints({
+      "/api/stats/exercises": { exercises: [logged()] },
+      [`/api/stats/exercise/${logged().id}/e1rm`]: {
+        exerciseId: logged().id,
+        metric: "e1rm",
+        points: [
+          // The oldest plotted session, flagged by the series because nothing
+          // EARLIER IN THE SERIES beat it — but the curve is capped, and the
+          // stored history knows this lift was already stronger before it.
+          point({ performedAt: "2026-08-01T17:00:00.000Z", value: 100, record: true }),
+          point({ performedAt: "2026-09-01T17:00:00.000Z", value: 130 }),
+        ],
+        records: [
+          { achievedAt: "2026-01-05T17:00:00.000Z", e1rm: 125, weightKg: 110, reps: 3 },
+          { achievedAt: "2026-08-01T17:00:00.000Z", e1rm: 100, weightKg: 90, reps: 5 },
+          { achievedAt: "2026-09-01T17:00:00.000Z", e1rm: 130, weightKg: 115, reps: 3 },
+        ],
+        best: point({ value: 130 }),
+      },
+    });
+
+    renderExercises();
+
+    await screen.findByTestId("e1rm-chart");
+    // One ring, on the September session: a running maximum over the plotted
+    // points would have ringed August as well and claimed a record that the
+    // lifter had already beaten in January.
+    expect(screen.getAllByTestId("chart-record")).toHaveLength(1);
+  });
+
+  it("keeps the series' own marks for a metric records are not kept for", async () => {
+    stubEndpoints({
+      "/api/stats/exercises": { exercises: [logged()] },
+      [`/api/stats/exercise/${logged().id}/e1rm`]: {
+        exerciseId: logged().id,
+        metric: "reps",
+        points: [
+          point({ value: 10, record: true }),
+          point({ value: 12, record: true }),
+        ],
+        // `estimated_1rms` holds nothing for an exercise that is only ever
+        // counted in reps, so the curve's own comparison is all there is.
+        records: [],
+        best: point({ value: 12 }),
+      },
+    });
+
+    renderExercises();
+
+    await screen.findByTestId("e1rm-chart");
+    expect(screen.getAllByTestId("chart-record")).toHaveLength(2);
+  });
+
   it("sends nobody to a picker of three thousand lifts they have never done", async () => {
     stubEndpoints({ "/api/stats/exercises": { exercises: [] } });
 

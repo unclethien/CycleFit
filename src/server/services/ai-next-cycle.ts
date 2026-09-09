@@ -17,7 +17,12 @@ import {
   type PreviousCycleForGates,
   type ReviewAction,
 } from "@/domain/planning/validate-next-cycle";
-import type { RotatedPreviousDay } from "@/domain/review";
+import {
+  refreshGateOffers,
+  refreshOffersOf,
+  type RefreshOffer,
+  type RotatedPreviousDay,
+} from "@/domain/review";
 import type { CyclePlan } from "@/lib/cycles/plan-input";
 import type {
   AllowedActionView,
@@ -26,6 +31,7 @@ import type {
 import { getAiGateway, type AiGateway } from "@/server/ai/gateway";
 import { db } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
+import { notifyLater } from "@/server/push/notify";
 import { insertDraft, readDraftDigest } from "@/server/repositories/plan-drafts";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import {
@@ -114,6 +120,11 @@ export async function generateNextCycle(
   const actions = gateActionsOf(context.review.actions);
   const previous = previousCycleForGates(context.previous);
   const offer = inspirationOfferOf(context.review.actions);
+  /*
+   * The swaps the review is offering. The candidates are already in the pool
+   * the gate handed back, because the deterministic plan applies them too.
+   */
+  const refresh = refreshOffersOf(context.review.actions);
 
   /*
    * The offered exercises join the pool for the model's attempt only. They are
@@ -124,7 +135,15 @@ export async function generateNextCycle(
    */
   const offered = await withOfferedCandidates(userId, context, offer);
 
-  const attempt = await askTheModel(gateway, userId, offered, actions, previous, offer);
+  const attempt = await askTheModel(
+    gateway,
+    userId,
+    offered,
+    actions,
+    previous,
+    offer,
+    refresh,
+  );
 
   if (attempt.ok) {
     const stored = await storeNextCycle({
@@ -138,6 +157,18 @@ export async function generateNextCycle(
       diff: nextCycleDiff(offered, attempt.payload),
       replacing,
     });
+
+    notifyLater(
+      userId,
+      "ai_plan_ready",
+      {
+        title: "Your next cycle is ready",
+        body: "The plan is drafted and waiting for your approval.",
+        url: `/plan/${stored}`,
+        tag: `draft:${stored}`,
+      },
+      `draft:${stored}`,
+    );
 
     return {
       ok: true,
@@ -209,6 +240,7 @@ async function askTheModel(
   actions: readonly ReviewAction[],
   previous: PreviousCycleForGates,
   offer: InspirationOffer | null,
+  refresh: readonly RefreshOffer[],
 ): Promise<ModelAttempt> {
   const result = await gateway.generateWorkoutPlan({
     userId,
@@ -217,7 +249,7 @@ async function askTheModel(
     profile: context.planning.profile,
     candidates: context.planning.pool.candidates,
     allowedActions: offeredActions(context.review.actions),
-    review: reviewPromptData(context, offer),
+    review: reviewPromptData(context, offer, refresh),
   });
 
   if (result.outcome !== "ok") {
@@ -233,6 +265,7 @@ async function askTheModel(
     actions,
     previous,
     inspiration: inspirationGateOffer(offer),
+    refresh: refreshGateOffers(refresh),
   };
   const judged = validateNextCycle(result.data, gates);
 
@@ -348,6 +381,7 @@ function offeredActions(actions: readonly AllowedActionView[]): AllowedAction[] 
 function reviewPromptData(
   context: NextCyclePlanContext,
   offer: InspirationOffer | null,
+  refresh: readonly RefreshOffer[],
 ): ReviewPromptData {
   const { review } = context;
   const { metrics } = review;
@@ -361,6 +395,26 @@ function reviewPromptData(
     records: metrics.records,
     missingData: [...metrics.missingData],
     inspiration: offer?.exercises ?? [],
+    /*
+     * The swaps the review is offering, each with its whole ranked list. The
+     * model may take any candidate of an offer or none of them, which is why
+     * the list travels rather than only the top of it — but it may not take an
+     * exercise from another offer's list, and gate 13 checks that against the
+     * same offers this block was built from.
+     */
+    refresh: refresh.map((swap) => ({
+      actionId: swap.actionId,
+      exerciseId: swap.exerciseId,
+      why: swap.why,
+      candidates: swap.candidates.map((candidate) => ({
+        exerciseId: candidate.exerciseId,
+        name: candidate.name,
+        sets: candidate.sets,
+        repMin: candidate.repMin,
+        repMax: candidate.repMax,
+        source: candidate.source,
+      })),
+    })),
     previousCycle: previousCyclePrompt(context),
   };
 }

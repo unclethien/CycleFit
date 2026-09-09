@@ -1,15 +1,22 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
-import { reviewMetricsSchema } from "@/lib/reviews/contract";
+import {
+  refreshProposalSchema,
+  reviewMetricsSchema,
+  REVIEW_METRICS_SCHEMA_VERSION,
+} from "@/lib/reviews/contract";
 import { db, pool } from "@/server/db/client";
 import {
   allowedActions,
   cycleReviews,
+  equipment,
   exercises,
   personalRecords,
   trainingCycles,
+  userEquipment,
+  userExercisePreferences,
   userProfiles,
   users,
 } from "@/server/db/schema";
@@ -17,10 +24,14 @@ import { resetRateLimits } from "@/server/http/rate-limit";
 import {
   computeCycleReview,
   readCycleReview,
+  readCycleReviewState,
   reviewEligibility,
 } from "@/server/services/cycle-review";
+import { setFlags } from "@/server/repositories/user-exercise-preferences";
+import { loadPlanningContext } from "@/server/services/planning-context";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import {
+  EQUIPMENT_ITEMS,
   resetCatalog,
   seedCatalog,
   type SeededCatalog,
@@ -577,5 +588,322 @@ describe("the review endpoint", () => {
     );
     expect(refused.status).toBe(409);
     expect(await storedReview()).toBeUndefined();
+  });
+});
+
+/**
+ * The staleness half of a review, against the rows a real cycle has.
+ *
+ * The classifier and the ranking are pinned in the unit suites; what only
+ * Postgres can answer is where their inputs come from. Three of them cross the
+ * boundary: how long an exercise has been in the plan (earlier cycles), what
+ * the user has said about it (their preference row), and what could replace it
+ * (the same equipment- and restriction-filtered pool the planner reads). A
+ * candidate from outside that pool would be an exercise the gates refuse, so
+ * the pool claim is asserted from the pool itself rather than by name.
+ */
+describe("the review's refresh offers", () => {
+  /** The profile a plan can be generated from, plus every fixture kit. */
+  async function onboard(
+    noveltyPreference: "consistent" | "balanced" | "fresh" | "experimental",
+  ): Promise<void> {
+    await db
+      .update(userProfiles)
+      .set({
+        primaryGoal: "Get stronger",
+        trainingExperience: "advanced",
+        availableDays: [1, 3, 5],
+        maxWorkoutMinutes: 90,
+        noveltyPreference,
+        onboardedAt: new Date(),
+      })
+      .where(eq(userProfiles.userId, userId));
+
+    const kits = await db
+      .select({ id: equipment.id, slug: equipment.slug })
+      .from(equipment);
+    for (const item of EQUIPMENT_ITEMS) {
+      const kit = kits.find((row) => row.slug === item.slug);
+      if (!kit) throw new Error(`fixture has no equipment ${item.slug}`);
+      await db.insert(userEquipment).values({ userId, equipmentId: kit.id });
+    }
+  }
+
+  /** The signals the stored envelope carries for one exercise. */
+  async function signalsOf(exerciseId: string) {
+    const stored = await storedReview();
+    const metrics = reviewMetricsSchema.parse(stored?.metrics);
+    const exercise = metrics.exercises.find((row) => row.exerciseId === exerciseId);
+    if (!exercise) throw new Error("the envelope carries no such exercise");
+    return exercise;
+  }
+
+  async function refreshActionsOf(reviewId: string) {
+    return (await storedActions(reviewId)).filter(
+      (action) => action.action === "refresh_exercise",
+    );
+  }
+
+  /** Day 0's rows: a loaded compound first, then two accessories. */
+  function dayZero() {
+    const [compound, accessory] = plannedForDay(plan, 0);
+    if (!compound || !accessory) throw new Error("the fixture lost day 0");
+    return { compound, accessory };
+  }
+
+  it("carries the signals the classifier reads on the envelope itself", async () => {
+    await onboard("balanced");
+    await logTwoWorkouts();
+    const { compound, accessory } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: accessory.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    expect(computed.review.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
+    // A loaded bilateral pattern is the plan's spine; the day's other rows are
+    // not, and the difference is what decides who may be rotated at all.
+    expect(await signalsOf(compound.exerciseId)).toMatchObject({
+      role: "compound",
+      tenureCycles: 1,
+      disliked: false,
+      favorite: false,
+      interestScore: null,
+    });
+    expect(await signalsOf(accessory.exerciseId)).toMatchObject({
+      role: "accessory",
+      disliked: true,
+      // One completed session of day 0 planned it and ticked none of its sets.
+      skippedSessions: 1,
+    });
+  });
+
+  it("counts the fortnights an exercise has been in the plan", async () => {
+    await onboard("balanced");
+    // The same catalog walk, so the earlier cycle plans the same exercises.
+    await seedPlan({
+      userId,
+      catalog,
+      status: "completed",
+      startsOn: addDays(STARTS_ON, -14),
+    });
+    await logTwoWorkouts();
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const { compound } = dayZero();
+    expect(await signalsOf(compound.exerciseId)).toMatchObject({ tenureCycles: 2 });
+  });
+
+  it("offers to rotate a disliked accessory, and says what would replace it", async () => {
+    await onboard("fresh");
+    await logTwoWorkouts();
+    const { accessory } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: accessory.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const offered = computed.review.actions.find(
+      (action) =>
+        action.action === "refresh_exercise" &&
+        action.exerciseId === accessory.exerciseId,
+    );
+    expect(offered).toMatchObject({
+      blocked: false,
+      reasonCode: "refresh_due_disliked",
+      scope: "exercise",
+    });
+
+    const proposal = refreshProposalSchema.parse(offered?.proposed);
+    expect(proposal.candidates.length).toBeGreaterThan(0);
+    for (const candidate of proposal.candidates) {
+      expect(candidate.why).toBe("refresh_due_disliked");
+      expect(candidate.sets).toBeGreaterThan(0);
+    }
+    // The sentence on the card names both exercises, so the reader knows what
+    // is leaving as well as what is arriving.
+    const [top] = proposal.candidates;
+    expect(offered?.explanation).toContain(top?.name);
+
+    // And the offer survives the round trip through jsonb.
+    const stored = await refreshActionsOf(computed.review.id);
+    const storedOffer = stored.find(
+      (action) => action.exerciseId === accessory.exerciseId,
+    );
+    expect(refreshProposalSchema.parse(storedOffer?.proposed).candidates).toEqual(
+      proposal.candidates,
+    );
+  });
+
+  it("offers only exercises this user could have been planned", async () => {
+    await onboard("experimental");
+    await logTwoWorkouts();
+    const { accessory } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: accessory.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const planning = await loadPlanningContext(userId);
+    const poolIds = new Set(
+      (planning?.pool.candidates ?? []).map((candidate) => candidate.exerciseId),
+    );
+    const plannedIds = new Set(plan.planned.map((row) => row.exerciseId));
+    expect(poolIds.size).toBeGreaterThan(0);
+
+    const offered = computed.review.actions.filter(
+      (action) => action.action === "refresh_exercise" && !action.blocked,
+    );
+    expect(offered.length).toBeGreaterThan(0);
+    for (const action of offered) {
+      for (const candidate of refreshProposalSchema.parse(action.proposed).candidates) {
+        expect(poolIds.has(candidate.exerciseId)).toBe(true);
+        // A swap has to change something, and it may not offer the veto back.
+        expect(plannedIds.has(candidate.exerciseId)).toBe(false);
+        expect(candidate.exerciseId).not.toBe(accessory.exerciseId);
+      }
+    }
+  });
+
+  it("stamps what it offered, and nothing it merely ranked", async () => {
+    await onboard("fresh");
+    await logTwoWorkouts();
+    const { accessory } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: accessory.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const offeredIds = new Set(
+      computed.review.actions
+        .filter((action) => action.action === "refresh_exercise" && !action.blocked)
+        .flatMap((action) =>
+          refreshProposalSchema
+            .parse(action.proposed)
+            .candidates.map((candidate) => candidate.exerciseId),
+        ),
+    );
+    expect(offeredIds.size).toBeGreaterThan(0);
+
+    const stamped = await db
+      .select({ exerciseId: userExercisePreferences.exerciseId })
+      .from(userExercisePreferences)
+      .where(
+        and(
+          eq(userExercisePreferences.userId, userId),
+          isNotNull(userExercisePreferences.lastSuggestedAt),
+        ),
+      );
+    expect(new Set(stamped.map((row) => row.exerciseId))).toEqual(offeredIds);
+  });
+
+  it("withholds every rotation from a user who asked for the same lifts", async () => {
+    await onboard("consistent");
+    await logTwoWorkouts();
+    const { accessory } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: accessory.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const refresh = computed.review.actions.filter(
+      (action) => action.action === "refresh_exercise",
+    );
+    expect(refresh.length).toBeGreaterThan(0);
+    for (const action of refresh) {
+      // Listed rather than hidden: "why is my plan the same as last time?" is
+      // a question the review answers.
+      expect(action.blocked).toBe(true);
+      expect(action.reasonCode).toBe("novelty_consistent");
+      expect(action.proposed).toBeNull();
+    }
+  });
+
+  it("never offers to rotate a compound, at any novelty level", async () => {
+    await onboard("balanced");
+    await logTwoWorkouts();
+    const { compound } = dayZero();
+    await setFlags(db, {
+      userId,
+      exerciseId: compound.exerciseId,
+      favorite: false,
+      disliked: true,
+    });
+
+    for (const noveltyPreference of ["balanced", "fresh", "experimental"] as const) {
+      await db
+        .update(userProfiles)
+        .set({ noveltyPreference })
+        .where(eq(userProfiles.userId, userId));
+
+      const computed = await computeCycleReview(userId, plan.cycleId);
+      if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+      // Not even a blocked row: the palette is what a planner may choose from,
+      // and "you could swap your bench, but not yet" is not a decision this
+      // app wants to be one blocker away from making.
+      expect(
+        computed.review.actions.filter(
+          (action) =>
+            action.action === "refresh_exercise" &&
+            action.exerciseId === compound.exerciseId,
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  it("offers a recompute rather than half a review it cannot read", async () => {
+    await logTwoWorkouts();
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    // A review stored by an older build: the envelope is versioned, and a
+    // version this one does not understand is not numbers to put on screen.
+    // In SQL rather than through the typed column, which only accepts the
+    // version this build writes — the row being forged is one an older build
+    // left behind, and no current writer could produce it.
+    await db.execute(
+      sql`update cycle_reviews
+             set schema_version = 1,
+                 metrics = jsonb_set(metrics, '{schemaVersion}', '1')
+           where id = ${computed.review.id}`,
+    );
+
+    expect(await readCycleReview(userId, plan.cycleId)).toBeNull();
+    const state = await readCycleReviewState(userId, plan.cycleId);
+    expect(state).toMatchObject({ eligibility: { status: "ended" }, review: null });
+
+    // And recomputing replaces it with one this build wrote.
+    const again = await computeCycleReview(userId, plan.cycleId);
+    if (!again.ok) throw new Error(`review refused: ${again.reason}`);
+    expect(again.review.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
+    expect(await readCycleReview(userId, plan.cycleId)).not.toBeNull();
   });
 });

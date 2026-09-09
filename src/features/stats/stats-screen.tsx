@@ -105,7 +105,7 @@ export function StatsScreen({
       {tab === "overview" ? (
         <OverviewSegment weeks={OVERVIEW_WEEKS} unit={unit} />
       ) : null}
-      {tab === "body" ? <BodySegment /> : null}
+      {tab === "body" ? <BodySegment unit={unit} /> : null}
       {tab === "exercises" ? <ExercisesSegment unit={unit} /> : null}
       {tab === "history" ? <HistorySegment sessions={sessions} /> : null}
     </main>

@@ -14,7 +14,7 @@ import { buildMediaMessages, MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/me
 import {
   buildNextCycleMessages,
   NEXT_CYCLE_PROMPT_VERSION,
-} from "@/server/ai/prompts/next-cycle-v1";
+} from "@/server/ai/prompts/next-cycle-v2";
 import {
   COACH_RESPONSE_SCHEMA_VERSION,
   coachResponseJsonSchema,

@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Strong CSV workout importer"
-status: pending
+status: completed
 ---
 
 # Phase 3: Strong CSV workout importer
@@ -74,7 +74,7 @@ Importer". One agent in wave B; schema from phase 1.
   rule, mapping ladder thresholds, counts identity, what is not imported:
   body measurements, Strong's per-exercise notes beyond the set note);
   `docs/PRODUCT_SPEC.md` §26 rewritten to what ships (Strong shipped, others
-  future) and journey 35; `docs/DATA_MODEL.md` "Domain: imports" behaviour
+  future) and journey 36; `docs/DATA_MODEL.md` "Domain: imports" behaviour
   paragraph.
 
 ## Implementation Steps
@@ -92,9 +92,9 @@ Importer". One agent in wave B; schema from phase 1.
 
 ## Todo
 
-- [ ] CSV parser and Strong importer over two fixtures, every problem row reported.
-- [ ] Runs, records, mapping resolution, duplicate refusal, deletion; counts identity tested.
-- [ ] Routes, screen, history chip, journey, docs.
+- [x] CSV parser and Strong importer over two fixtures, every problem row reported.
+- [x] Runs, records, mapping resolution, duplicate refusal, deletion; counts identity tested.
+- [x] Routes, screen, history chip, journey, docs.
 
 ## Success Criteria
 

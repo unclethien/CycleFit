@@ -47,6 +47,20 @@ export const exerciseKeys = {
 };
 
 /**
+ * What the user thinks of an exercise: favourite, disliked, or neither.
+ *
+ * Keyed on the exercise rather than held as a slice of its detail: the detail
+ * is a Server Component read and the verdict is a mutation the client owns, so
+ * pressing "Not for me" invalidates this and the review — which reads the
+ * dislike as a refresh signal — and leaves the catalog read alone.
+ */
+export const preferenceKeys = {
+  all: ["exercise-preferences"] as const,
+  details: () => [...preferenceKeys.all, "detail"] as const,
+  detail: (exerciseId: string) => [...preferenceKeys.details(), exerciseId] as const,
+};
+
+/**
  * The offline snapshot (OFFLINE_SYNC.md §2).
  *
  * `cached` and `live` are separate keys for the same data on purpose: the
@@ -93,6 +107,13 @@ export const onboardingKeys = {
 export const settingsKeys = {
   all: ["settings"] as const,
   preferences: () => [...settingsKeys.all, "preferences"] as const,
+  /**
+   * Notification consent. Its own key rather than a slice of `preferences`:
+   * the two are separate reads behind separate flags — the notifications
+   * endpoint answers 404 when `ENABLE_PUSH` is off — and merging them would
+   * make the whole settings screen fail on a deployment without push.
+   */
+  notifications: () => [...settingsKeys.all, "notifications"] as const,
 };
 
 /**
@@ -145,6 +166,25 @@ export const statsKeys = {
   muscles: (days: number) => [...statsKeys.all, "muscles", days] as const,
   exercises: () => [...statsKeys.all, "exercises"] as const,
   series: (exerciseId: string) => [...statsKeys.all, "series", exerciseId] as const,
+  /**
+   * The records this user holds. Keyed on the limit for the same reason the
+   * others carry their window: a list of ten and a list of fifty are different
+   * answers, and a tile counting the cached ten would under-report.
+   */
+  records: (limit: number) => [...statsKeys.all, "records", limit] as const,
+  volume: (weeks: number) => [...statsKeys.all, "volume", weeks] as const,
+};
+
+/**
+ * Workout-history imports. Keyed on the RUN, because a run is what the screen
+ * is looking at: an upload answers with one, and every later read — the counts,
+ * the names still waiting, the sessions it produced — is a fresh read of that
+ * same run. There is no list key, because there is no screen that lists runs.
+ */
+export const importKeys = {
+  all: ["imports"] as const,
+  runs: () => [...importKeys.all, "run"] as const,
+  run: (runId: string) => [...importKeys.runs(), runId] as const,
 };
 
 /**

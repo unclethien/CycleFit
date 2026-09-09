@@ -36,7 +36,7 @@ import { allowedActionKind, allowedActionScope } from "@/server/db/schema/review
 const EXERCISE_ID = uuidv7();
 
 const metrics: ReviewMetrics = {
-  schemaVersion: 1,
+  schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
   window: { startsOn: "2026-08-24", endsOn: "2026-09-06", timeZone: "America/Chicago" },
   scheduledWorkouts: 6,
   completedWorkouts: 5,
@@ -48,6 +48,14 @@ const metrics: ReviewMetrics = {
       exerciseId: EXERCISE_ID,
       name: "Back Squat",
       modality: "weight_reps",
+      // A loaded bilateral pattern, so the refresh classifier will never offer
+      // to rotate it however long it has been in the plan.
+      role: "compound",
+      tenureCycles: 4,
+      skippedSessions: 0,
+      disliked: false,
+      favorite: true,
+      interestScore: null,
       sessions: 5,
       plannedSets: 15,
       completedSets: 14,
@@ -62,6 +70,12 @@ const metrics: ReviewMetrics = {
       exerciseId: uuidv7(),
       name: "Plank",
       modality: "time",
+      role: "accessory",
+      tenureCycles: 2,
+      skippedSessions: 1,
+      disliked: true,
+      favorite: false,
+      interestScore: 0.75,
       sessions: 2,
       plannedSets: 6,
       completedSets: 4,
@@ -129,8 +143,11 @@ describe("the review metrics envelope", () => {
   });
 
   it("refuses an envelope written by another version", () => {
+    // One is the version stored before the refresh signals existed, and
+    // refusing it is the point: a review missing six fields is recomputed
+    // rather than read with the gaps filled in by whatever the reader assumes.
     expect(
-      reviewMetricsSchema.safeParse({ ...metrics, schemaVersion: 2 }).success,
+      reviewMetricsSchema.safeParse({ ...metrics, schemaVersion: 1 }).success,
     ).toBe(false);
     expect(
       reviewMetricsSchema.safeParse({ ...metrics, schemaVersion: 0 }).success,

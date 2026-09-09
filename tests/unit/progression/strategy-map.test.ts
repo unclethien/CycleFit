@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { PROGRESSION_STRATEGIES } from "@/lib/cycles/plan-input";
 import { POLICIES } from "@/domain/progression/policies";
-import { STRATEGY_POLICIES, mapStrategy } from "@/domain/progression/strategy-map";
+import {
+  LOADED_REPS_STRATEGIES,
+  STRATEGY_POLICIES,
+  mapStrategy,
+  needsLoadedReps,
+  strategyAllowsModality,
+} from "@/domain/progression/strategy-map";
 
 describe("strategy → policy mapping", () => {
   it("maps every planned-exercise strategy to a real policy", () => {
@@ -42,6 +48,19 @@ describe("strategy → policy mapping", () => {
     expect(mapStrategy("amrap_based").policy).toBe("greyskull");
   });
 
+  it("gives each percentage and wave strategy its own policy", () => {
+    expect(mapStrategy("percentage_based")).toEqual({
+      policy: "percentage",
+      repsOnly: false,
+    });
+    expect(mapStrategy("training_max")).toEqual({ policy: "tm", repsOnly: false });
+    expect(mapStrategy("volume_progression")).toEqual({
+      policy: "volume",
+      repsOnly: false,
+    });
+    expect(mapStrategy("wave_531")).toEqual({ policy: "wave", repsOnly: false });
+  });
+
   it("reads a strategy this build does not know as no progression", () => {
     expect(mapStrategy("moon_phase_progression")).toEqual(STRATEGY_POLICIES.manual);
     // Inherited object members are strings too, and not policies.
@@ -49,5 +68,45 @@ describe("strategy → policy mapping", () => {
     expect(mapStrategy("__proto__")).toEqual(STRATEGY_POLICIES.manual);
     expect(mapStrategy(null)).toEqual(STRATEGY_POLICIES.manual);
     expect(mapStrategy(undefined)).toEqual(STRATEGY_POLICIES.manual);
+  });
+});
+
+describe("which exercises may carry a percentage strategy", () => {
+  it("names the four that need a loaded reps exercise", () => {
+    expect([...LOADED_REPS_STRATEGIES]).toEqual([
+      "percentage_based",
+      "training_max",
+      "volume_progression",
+      "wave_531",
+    ]);
+    for (const strategy of LOADED_REPS_STRATEGIES) {
+      expect(needsLoadedReps(strategy)).toBe(true);
+    }
+  });
+
+  it("allows them only where a set carries both a load and reps", () => {
+    for (const strategy of LOADED_REPS_STRATEGIES) {
+      expect(strategyAllowsModality(strategy, "strength")).toBe(true);
+      for (const modality of [
+        "bodyweight",
+        "timed",
+        "isometric",
+        "distance",
+        "cardio",
+      ]) {
+        expect(strategyAllowsModality(strategy, modality)).toBe(false);
+      }
+    }
+  });
+
+  it("leaves every other strategy free of the restriction", () => {
+    for (const strategy of PROGRESSION_STRATEGIES) {
+      if (needsLoadedReps(strategy)) continue;
+      expect(strategyAllowsModality(strategy, "cardio")).toBe(true);
+      expect(strategyAllowsModality(strategy, "timed")).toBe(true);
+    }
+    // Including a value this build has never heard of, which already reads as
+    // no progression at all.
+    expect(strategyAllowsModality("moon_phase_progression", "cardio")).toBe(true);
   });
 });

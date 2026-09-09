@@ -80,7 +80,19 @@ export async function register(page: Page, displayName: string): Promise<void> {
   await page.getByTestId("register-button").click();
 }
 
-export async function onboard(page: Page): Promise<void> {
+/**
+ * How much variety the user asked for, when a journey cares.
+ *
+ * Left at the form's own default otherwise: most journeys are not about
+ * novelty, and choosing a level they never asserted would hide the default from
+ * every one of them.
+ */
+export type NoveltyChoice = "consistent" | "balanced" | "fresh" | "experimental";
+
+export async function onboard(
+  page: Page,
+  options: { novelty?: NoveltyChoice } = {},
+): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await page.getByTestId("goal-input").fill("Get stronger");
   await page.getByTestId("experience-select-intermediate").click();
@@ -91,6 +103,9 @@ export async function onboard(page: Page): Promise<void> {
   }
   await page.getByTestId("max-minutes-input-value").fill("60");
   await page.getByTestId("equipment-select-all").click();
+  if (options.novelty !== undefined) {
+    await page.getByTestId(`novelty-select-${options.novelty}`).click();
+  }
   await page.getByTestId("save-onboarding").click();
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
@@ -101,6 +116,14 @@ export type ExerciseTargets = {
   progression?: "linear" | "double_progression";
   reps?: number;
   targetLoadKg?: number;
+  /**
+   * Which library entry the day is built on, by name.
+   *
+   * The default is the seeded catalog's first push variation, which the review
+   * reads as one of the plan's compounds. A journey about rotation has to name
+   * an accessory instead, since a compound is never offered for one.
+   */
+  exerciseName?: string;
 };
 
 /**
@@ -132,13 +155,20 @@ export async function buildAndActivate(
 
   await page.getByTestId("day-name-0").fill("Full body");
   await page.getByTestId("add-exercise-0").click();
-  await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+  await page
+    .getByTestId("exercise-search-input")
+    .fill(targets.exerciseName ?? "Bench Variation 00");
   const offered = page.getByTestId(/^pick-exercise-/).first();
   await expect(offered).toBeVisible({ timeout: 10_000 });
   await offered.click();
   await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
 
-  if (Object.keys(targets).length > 0) {
+  const prescribed =
+    targets.reps !== undefined ||
+    targets.targetLoadKg !== undefined ||
+    targets.progression !== undefined;
+
+  if (prescribed) {
     await page.getByTestId("exercise-row-0-0").click();
     await expect(page.getByTestId("exercise-settings")).toBeVisible();
     if (targets.reps !== undefined) {

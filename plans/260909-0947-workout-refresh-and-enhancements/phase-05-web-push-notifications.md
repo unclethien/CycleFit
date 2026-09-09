@@ -72,7 +72,7 @@ Push". Schema and env from phase 1. One agent in wave B.
   iOS installed-only, no scheduler, the reminder's foreground condition, the
   rest notification's best-effort nature); `docs/DATA_MODEL.md` "Domain:
   notifications" behaviour; `docs/TRUENAS_DEPLOYMENT.md` env table rows;
-  `docs/PRODUCT_SPEC.md` §21 and journey 37; `.env.example` comments are
+  `docs/PRODUCT_SPEC.md` §21 and journey 35; `.env.example` comments are
   phase 1's — leave them.
 
 ## Implementation Steps
@@ -91,9 +91,9 @@ Push". Schema and env from phase 1. One agent in wave B.
 
 ## Todo
 
-- [ ] Sender, subscriptions, preferences and deliveries with dedupe under test.
-- [ ] Worker listeners and rest scheduling; settings section and enable flow.
-- [ ] Five triggers added without restructuring; config, script, journey, docs.
+- [x] Sender, subscriptions, preferences and deliveries with dedupe under test.
+- [x] Worker listeners and rest scheduling; settings section and enable flow.
+- [x] Five triggers added without restructuring; config, script, journey, docs.
 
 ## Success Criteria
 

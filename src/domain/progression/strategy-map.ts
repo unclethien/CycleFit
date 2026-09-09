@@ -1,3 +1,4 @@
+import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 import type { PROGRESSION_STRATEGIES } from "@/lib/cycles/plan-input";
 
 import type { Policy } from "./policies";
@@ -30,9 +31,10 @@ const plain = (policy: Policy): StrategyMapping => ({ policy, repsOnly: false })
  * is the one that has to say so — the load is real, the plan just refuses to
  * move it.
  *
- * The four percentage- and wave-based strategies are selectable but have no
- * policy of their own yet, so they map to `off`: the plan keeps the targets a
- * person set rather than moving numbers under a rule the engine cannot apply.
+ * The four percentage- and wave-based strategies each have a policy of their
+ * own, because each answers "what is the next number?" from something other
+ * than the last session's load: a share of a maximum, a share of a training
+ * max, one more set, or the week of a wave.
  */
 export const STRATEGY_POLICIES: Record<ProgressionStrategy, StrategyMapping> = {
   manual: plain("off"),
@@ -43,11 +45,63 @@ export const STRATEGY_POLICIES: Record<ProgressionStrategy, StrategyMapping> = {
   time_progression: plain("time"),
   bodyweight_progression: plain("double"),
   repetition_progression: REPS_ONLY,
-  percentage_based: plain("off"),
-  training_max: plain("off"),
-  volume_progression: plain("off"),
-  wave_531: plain("off"),
+  percentage_based: plain("percentage"),
+  training_max: plain("tm"),
+  volume_progression: plain("volume"),
+  wave_531: plain("wave"),
 };
+
+/**
+ * The strategies only a loaded reps exercise may carry.
+ *
+ * Each of them needs something a bodyweight, timed, distance or cardio
+ * movement cannot supply: a maximum in kilograms to take a share of, or a
+ * plate to add once the sets stop growing. Offering "70 % of your plank" is
+ * not a target, so the planning gates, the plan schemas and the editor all
+ * read this list rather than each deciding for themselves.
+ */
+export const LOADED_REPS_STRATEGIES = [
+  "percentage_based",
+  "training_max",
+  "volume_progression",
+  "wave_531",
+] as const satisfies readonly ProgressionStrategy[];
+
+/** The strategies that read a maximum — a stored e1RM or a training max. */
+export const REFERENCE_MAX_STRATEGIES = [
+  "percentage_based",
+  "training_max",
+  "wave_531",
+] as const satisfies readonly ProgressionStrategy[];
+
+/** The strategies whose reference is a training max the plan may state. */
+export const TRAINING_MAX_STRATEGIES = [
+  "training_max",
+  "wave_531",
+] as const satisfies readonly ProgressionStrategy[];
+
+/** Whether a strategy is one only a loaded reps exercise may carry. */
+export function needsLoadedReps(strategy: string): boolean {
+  return LOADED_REPS_STRATEGIES.some((value) => value === strategy);
+}
+
+/**
+ * Whether this exercise's modality may carry this strategy.
+ *
+ * Reads the same variant table the set row and gate 7 read, so "loaded reps"
+ * means exactly what the logger means by it: a modality that shows both a LOAD
+ * box and a REPS box. Bodyweight work shows reps and an ADDED load, which is
+ * not a load the plan can take a percentage of; a plank and a treadmill
+ * interval show neither.
+ *
+ * An unknown strategy is allowed: the enum is extensible by migration, and a
+ * value this build does not know is already read as no progression at all.
+ */
+export function strategyAllowsModality(strategy: string, modality: string): boolean {
+  if (!needsLoadedReps(strategy)) return true;
+  const variant = setVariantFor({ modality });
+  return variantHasField(variant, "load") && variantHasField(variant, "reps");
+}
 
 /**
  * The mapping for a stored strategy. Takes the raw column value because the

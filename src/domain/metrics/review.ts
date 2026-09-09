@@ -13,6 +13,7 @@ import {
 import { DELOAD_AFTER, modeOf, type Unit } from "@/domain/progression/policies";
 import {
   REVIEW_METRICS_SCHEMA_VERSION,
+  UNREAD_REFRESH_SIGNALS,
   type ReviewExerciseMetrics,
   type ReviewExerciseStatus,
   type ReviewMetrics,
@@ -101,6 +102,14 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
     const scored = completion.byExercise.get(exerciseId);
 
     exercises.push({
+      /*
+       * The staleness signals start unread: two of them are database reads
+       * (how many earlier cycles planned this exercise, and what the user has
+       * said about it) that pure computation has no access to. The service
+       * overwrites them before the actions are assembled, and the default is
+       * the one that offers no swap at all.
+       */
+      ...UNREAD_REFRESH_SIGNALS,
       exerciseId,
       name: planned.name,
       modality: planned.modality,

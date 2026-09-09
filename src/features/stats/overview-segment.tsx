@@ -11,7 +11,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { summarizeRecords, type RecordEntry } from "@/domain/stats/records";
 import { Heatmap } from "@/features/stats/heatmap";
+import { RecordsTimeline } from "@/features/stats/records-timeline";
 import { SummaryTiles } from "@/features/stats/summary-tiles";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
@@ -20,6 +22,16 @@ import type { EntryUnit } from "@/lib/workouts/load-units";
 import type { HeatmapDay } from "@/server/stats/repository";
 
 type HeatmapResponse = { weeks: number; since: string; days: HeatmapDay[] };
+type RecordsResponse = { limit: number; records: RecordEntry[] };
+
+/**
+ * How many records the timeline reads.
+ *
+ * A standing best per category per exercise trained, so fifty covers a long
+ * history and the tile counts what the list was given rather than a second
+ * number from somewhere else.
+ */
+const RECORD_LIMIT = 50;
 
 /**
  * Overview — how much training there has been, and when.
@@ -34,6 +46,19 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
     queryKey: statsKeys.heatmap(weeks),
     queryFn: () =>
       fetchJson<HeatmapResponse>(`/api/stats/heatmap?weeks=${String(weeks)}`),
+    retry: false,
+  });
+
+  /*
+   * A second read, and deliberately not folded into the heatmap payload: the
+   * grid is an aggregate over days and this is a list of rows, so one endpoint
+   * would make the cheap question wait on the long one. A failure here costs
+   * the tile and the list, not the grid.
+   */
+  const records = useQuery({
+    queryKey: statsKeys.records(RECORD_LIMIT),
+    queryFn: () =>
+      fetchJson<RecordsResponse>(`/api/stats/records?limit=${String(RECORD_LIMIT)}`),
     retry: false,
   });
 
@@ -66,9 +91,22 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
     );
   }
 
+  // Counted over the window the grid draws, taken from the payload the grid was
+  // built from, so the tile and the squares cannot disagree about the period.
+  const timeline = records.data?.records ?? [];
+  const inWindow =
+    records.isSuccess && heatmap.data
+      ? summarizeRecords(timeline, heatmap.data.since).inWindow
+      : null;
+
   return (
     <>
-      <SummaryTiles summary={grid.summary} weeks={weeks} unit={unit} />
+      <SummaryTiles
+        summary={grid.summary}
+        weeks={weeks}
+        unit={unit}
+        records={inWindow}
+      />
 
       <div className="card">
         <h2>
@@ -78,6 +116,25 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
           </span>
         </h2>
         <Heatmap columns={grid.columns} />
+      </div>
+
+      <div className="card" data-testid="records-card">
+        <h2>
+          Records{" "}
+          <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
+            · your standing bests
+          </span>
+        </h2>
+
+        {records.isPending ? <p className="muted small">Loading…</p> : null}
+
+        {records.isError ? (
+          <p className="muted small" data-testid="records-error">
+            Could not load your records. This reading needs a connection.
+          </p>
+        ) : null}
+
+        {records.isSuccess ? <RecordsTimeline records={timeline} unit={unit} /> : null}
       </div>
     </>
   );

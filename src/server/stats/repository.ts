@@ -3,12 +3,26 @@ import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 
 import type { MuscleRole } from "@/domain/muscles/body-regions";
 import type { HistorySetRow } from "@/domain/progression/from-cyclefit";
+import type { StoredFormula } from "@/domain/records/e1rm";
+import type { RecordCategory } from "@/domain/records/prs";
+import {
+  RECORD_UNITS,
+  type RecordEntry,
+  type RecordHistoryPoint,
+} from "@/domain/stats/records";
+import {
+  bucketWeeklyVolume,
+  type ExerciseWeekRow,
+  type WeeklyVolumeRow,
+} from "@/domain/stats/weekly-volume";
 import { db } from "@/server/db/client";
 import {
+  estimated1rms,
   exerciseLogs,
   exercises,
   muscles,
   exerciseMuscles,
+  personalRecords,
   setLogs,
   workoutSessions,
 } from "@/server/db/schema";
@@ -306,4 +320,236 @@ export async function readExerciseSets(
     ...row,
     startedAt: new Date(row.startedAt).toISOString(),
   }));
+}
+
+/** A `numeric` column as a number, or null when the column is unset. */
+function numeric(value: string | null): number | null {
+  if (value === null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * The external load on one set: what was on the bar, what a belt added, less
+ * what a machine took off. Null when the set carried no load column at all,
+ * which is how a bodyweight set is told from one loaded to zero.
+ */
+function externalLoad(row: {
+  loadKg: string | null;
+  addedLoadKg: string | null;
+  assistedLoadKg: string | null;
+}): number | null {
+  if (row.loadKg === null && row.addedLoadKg === null && row.assistedLoadKg === null) {
+    return null;
+  }
+  return (
+    (numeric(row.loadKg) ?? 0) +
+    (numeric(row.addedLoadKg) ?? 0) -
+    (numeric(row.assistedLoadKg) ?? 0)
+  );
+}
+
+/** How many records the timeline reads when the caller names no limit. */
+const DEFAULT_RECORD_LIMIT = 50;
+
+/**
+ * This user's personal records, newest first, with the set that got there.
+ *
+ * `personal_records` holds the CURRENT best per exercise per category, so this
+ * is a list of standing records ordered by when each was set — not an event
+ * log. A record that was beaten is not here, because the row that held it was
+ * replaced (DATA_MODEL.md "progression & records"); the timeline says "this is
+ * where you are", which is the reading a lifter asks a records screen for.
+ *
+ * Nothing is recomputed. The value, its qualifier and the instant all come off
+ * the stored row, and the achieving set is joined for its own numbers rather
+ * than re-derived from the session around it.
+ */
+export async function readRecordTimeline(
+  userId: string,
+  options: { limit?: number } = {},
+): Promise<RecordEntry[]> {
+  const rows = await db
+    .select({
+      id: personalRecords.id,
+      category: sql<RecordCategory>`${personalRecords.category}`,
+      value: personalRecords.value,
+      secondaryValue: personalRecords.secondaryValue,
+      achievedAt: personalRecords.achievedAt,
+      exerciseId: personalRecords.exerciseId,
+      exerciseName: exercises.name,
+      loadKg: setLogs.loadKg,
+      addedLoadKg: setLogs.addedLoadKg,
+      assistedLoadKg: setLogs.assistedLoadKg,
+      reps: setLogs.reps,
+      durationSeconds: setLogs.durationSeconds,
+      distanceM: setLogs.distanceM,
+    })
+    .from(personalRecords)
+    .innerJoin(exercises, eq(exercises.id, personalRecords.exerciseId))
+    .innerJoin(setLogs, eq(setLogs.id, personalRecords.setLogId))
+    .where(eq(personalRecords.userId, userId))
+    .orderBy(desc(personalRecords.achievedAt))
+    .limit(options.limit ?? DEFAULT_RECORD_LIMIT);
+
+  return rows.map((row) => ({
+    id: row.id,
+    category: row.category,
+    value: numeric(row.value) ?? 0,
+    secondaryValue: numeric(row.secondaryValue),
+    unit: RECORD_UNITS[row.category],
+    achievedAt: new Date(row.achievedAt).toISOString(),
+    exerciseId: row.exerciseId,
+    exerciseName: row.exerciseName,
+    setSummary: {
+      loadKg: externalLoad(row),
+      reps: row.reps,
+      durationSeconds: row.durationSeconds,
+      distanceM: numeric(row.distanceM),
+    },
+  }));
+}
+
+/**
+ * Every stored estimate for one exercise, oldest first.
+ *
+ * The progress curve marks its records from THIS, not from a running maximum
+ * over the points it happens to be plotting: the curve is capped at
+ * `MAX_CHART_SESSIONS`, so a record set before the cap exists in the data and
+ * not in the series, and a maximum over a truncated series would mark its first
+ * point as a record. `estimated_1rms` carries one row per qualifying set since
+ * the day it was logged, which is the longer memory the markers need.
+ *
+ * Scoped twice on purpose — the estimate's own `user_id` and the session's.
+ * They cannot disagree today, and the second predicate is what keeps that true
+ * if a set is ever moved between sessions.
+ */
+export async function readExerciseRecordHistory(
+  userId: string,
+  exerciseId: string,
+): Promise<RecordHistoryPoint[]> {
+  const rows = await db
+    .select({
+      // The set's own instant, falling back to the session's: `completed_at` is
+      // null on a row a backfill wrote from an older build.
+      achievedAt: sql<Date>`coalesce(
+        ${setLogs.completedAt}, ${workoutSessions.completedAt}, ${workoutSessions.startedAt}
+      )`,
+      e1rm: estimated1rms.valueKg,
+      formula: sql<StoredFormula>`${estimated1rms.formula}`,
+      loadKg: setLogs.loadKg,
+      addedLoadKg: setLogs.addedLoadKg,
+      assistedLoadKg: setLogs.assistedLoadKg,
+      reps: setLogs.reps,
+    })
+    .from(estimated1rms)
+    .innerJoin(setLogs, eq(setLogs.id, estimated1rms.setLogId))
+    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .where(
+      and(
+        eq(estimated1rms.userId, userId),
+        eq(workoutSessions.userId, userId),
+        eq(estimated1rms.exerciseId, exerciseId),
+      ),
+    )
+    .orderBy(
+      asc(
+        sql`coalesce(${setLogs.completedAt}, ${workoutSessions.completedAt}, ${workoutSessions.startedAt})`,
+      ),
+    );
+
+  return rows.map((row) => ({
+    achievedAt: new Date(row.achievedAt).toISOString(),
+    e1rm: numeric(row.e1rm) ?? 0,
+    weightKg: externalLoad(row) ?? 0,
+    reps: row.reps,
+    formula: row.formula,
+  }));
+}
+
+/**
+ * The Monday of the ISO week a session belongs to, in the zone it was recorded
+ * in — the same reading `localDay` takes, one bucket wider. Postgres opens its
+ * weeks on Monday, which is the ISO week the chart's columns are.
+ */
+const localWeek = sql<string>`to_char(
+  date_trunc(
+    'week',
+    (${workoutSessions.startedAt} at time zone coalesce(${workoutSessions.timezone}, 'UTC'))::date
+  ),
+  'YYYY-MM-DD'
+)`;
+
+/**
+ * Weekly training volume per body region, over completed sessions.
+ *
+ * Volume is load × reps in kilograms and the external load only — bodyweight is
+ * NOT folded in, unlike the activity grid's tile. The two answer different
+ * questions: the tile reports how much work a day held, while these bars are
+ * compared week against week, and weighing a pull-up at the lifter's own mass
+ * would put a hundred kilograms of "volume" into a week that added no load. So
+ * a bodyweight set counts as a SET with no volume, and a hold or a run counts
+ * as a set too — their reps are null, so their volume is zero without a special
+ * case.
+ *
+ * `sinceDay` is a local calendar date, for the reason `readHeatmap` gives: a
+ * window over local weeks measured as an instant slices the oldest week.
+ *
+ * Assisted work is floored at zero rather than subtracted from the week: a
+ * machine taking 30 kg off a lifter is not negative training, and a stack of
+ * bars is read as a total.
+ */
+export async function readWeeklyVolume(
+  userId: string,
+  sinceDay: string,
+): Promise<WeeklyVolumeRow[]> {
+  const perExercise = db
+    .select({
+      weekStart: localWeek.as("week_start"),
+      exerciseId: exerciseLogs.exerciseId,
+      volumeKg: sql<number>`coalesce(sum(
+        greatest(
+          coalesce(${setLogs.loadKg}, 0)
+            + coalesce(${setLogs.addedLoadKg}, 0)
+            - coalesce(${setLogs.assistedLoadKg}, 0),
+          0
+        ) * coalesce(${setLogs.reps}, 0)
+      ), 0)::float8`.as("volume_kg"),
+      sets: sql<number>`count(*)::int`.as("sets"),
+    })
+    .from(setLogs)
+    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .where(
+      and(
+        workingSetOf(userId),
+        // Finished workouts only: an open session's sets are still being
+        // logged, and a bar that grows while it is being read is not a trend.
+        eq(workoutSessions.status, "completed"),
+        // The instant is an index-friendly prefilter, a day wide of the real
+        // local-day comparison — see `readHeatmap`.
+        sql`${workoutSessions.startedAt} >= (${sinceDay}::date - interval '1 day')`,
+        gte(localDay, sinceDay),
+      ),
+    )
+    .groupBy(localWeek, exerciseLogs.exerciseId)
+    .as("per_exercise");
+
+  const rows: ExerciseWeekRow[] = await db
+    .select({
+      weekStart: perExercise.weekStart,
+      exerciseId: perExercise.exerciseId,
+      volumeKg: perExercise.volumeKg,
+      sets: perExercise.sets,
+      muscleSlug: muscles.slug,
+      role: sql<MuscleRole>`${exerciseMuscles.role}`,
+    })
+    .from(perExercise)
+    // Inner, with the same consequence `readMuscleLoad` documents: an exercise
+    // with no muscle rows contributes nothing and vanishes without a trace.
+    .innerJoin(exerciseMuscles, eq(exerciseMuscles.exerciseId, perExercise.exerciseId))
+    .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId));
+
+  return bucketWeeklyVolume(rows);
 }

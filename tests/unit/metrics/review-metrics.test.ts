@@ -16,7 +16,11 @@ import {
 } from "@/domain/metrics/inputs";
 import { computeReview, computeReviewMetrics } from "@/domain/metrics/review";
 import { previewRestDayRotation } from "@/domain/planning/rotate-rest-day";
-import { reviewMetricsSchema, type ReviewMetrics } from "@/lib/reviews/contract";
+import {
+  REVIEW_METRICS_SCHEMA_VERSION,
+  reviewMetricsSchema,
+  type ReviewMetrics,
+} from "@/lib/reviews/contract";
 
 /**
  * The review's arithmetic, against fixtures small enough to compute by hand.
@@ -948,7 +952,7 @@ describe("the envelope", () => {
       timeZone: TIME_ZONE,
     });
     expect(metrics.records).toBe(3);
-    expect(metrics.schemaVersion).toBe(1);
+    expect(metrics.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
   });
 
   it("carries the percentages the review's own columns store", () => {

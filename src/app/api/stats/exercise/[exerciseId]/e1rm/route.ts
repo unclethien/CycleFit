@@ -4,7 +4,7 @@ import { z } from "zod";
 import { buildExerciseSeries } from "@/lib/stats/e1rm-series";
 import { requireApiUser } from "@/server/auth/middleware";
 import { apiError } from "@/server/http/request";
-import { readExerciseSets } from "@/server/stats/repository";
+import { readExerciseRecordHistory, readExerciseSets } from "@/server/stats/repository";
 
 /**
  * `GET /api/stats/exercise/:exerciseId/e1rm` — one exercise's progress curve.
@@ -18,6 +18,12 @@ import { readExerciseSets } from "@/server/stats/repository";
  * An exercise logged without weights still has a curve — best hold, or best rep
  * count — because "no estimate" and "no progress worth plotting" are not the
  * same thing.
+ *
+ * `records` is the stored estimate history for the same lift, and it travels
+ * with the sets rather than behind a second request because the chart cannot be
+ * drawn correctly without it: the curve is capped at the most recent sessions,
+ * so which of its points were records is a question only the longer history can
+ * answer.
  */
 
 export const dynamic = "force-dynamic";
@@ -38,10 +44,14 @@ export async function GET(
     return apiError("bad_request", "Invalid exercise id.");
   }
 
-  const rows = await readExerciseSets(auth.user.id, parsed.data.exerciseId);
+  const [rows, records] = await Promise.all([
+    readExerciseSets(auth.user.id, parsed.data.exerciseId),
+    readExerciseRecordHistory(auth.user.id, parsed.data.exerciseId),
+  ]);
 
   return NextResponse.json({
     exerciseId: parsed.data.exerciseId,
     ...buildExerciseSeries(rows, parsed.data.exerciseId),
+    records,
   });
 }

@@ -383,6 +383,11 @@ describe("toExerciseConfig", () => {
       increment: undefined,
       isUpper: true,
       repsOnly: false,
+      // A plan that states no reference carries none; the percentage rules
+      // then have nothing to work from and say so.
+      trainingMaxKg: null,
+      referenceMaxKg: null,
+      percentOfMax: null,
     });
   });
 

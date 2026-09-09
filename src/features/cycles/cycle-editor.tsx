@@ -82,6 +82,8 @@ function toFormValues(cycle: EditableCycle): CyclePlanInput {
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg,
+        trainingMaxKg: exercise.trainingMaxKg,
+        percentOfMax: exercise.percentOfMax,
         targetAssistedLoadKg: exercise.targetAssistedLoadKg,
         targetRir: exercise.targetRir,
         targetRpe: exercise.targetRpe,

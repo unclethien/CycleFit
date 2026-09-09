@@ -235,6 +235,14 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
    * and gets no chip rather than an "unknown" one.
    */
   const fromInbox = change.kind === "added" && change.sourceType === "inspiration";
+  /**
+   * An accessory rotated because the fortnight had gone stale, said out loud.
+   *
+   * Same rule as the inbox chip: only an addition can carry it, and the row's
+   * own explanation names the exercise it replaced, so the chip says why the
+   * plan changed rather than repeating what changed.
+   */
+  const refreshed = change.kind === "added" && change.sourceType === "refresh";
 
   return (
     <li className="pcdiff" data-testid={`plan-diff-change-${change.exerciseId}`}>
@@ -243,6 +251,11 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
         <span className={CHANGE_TONE[change.kind]}>{CHANGE_CHIP[change.kind]}</span>
         {actionLabel === null ? null : <span className="tag">{actionLabel}</span>}
         {fromInbox ? <span className="tag acc">From your inbox</span> : null}
+        {refreshed ? (
+          <span className="tag acc" data-testid="plan-diff-refreshed">
+            Refreshed for variety
+          </span>
+        ) : null}
       </div>
       <ChangeTargets change={change} unit={unit} />
       {explanation === null || explanation === "" ? null : (

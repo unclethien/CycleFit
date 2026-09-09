@@ -231,6 +231,28 @@ describe("plan diff panel", () => {
     ).not.toContain("From your inbox");
   });
 
+  it("says an added exercise is a rotation only when the diff says so", () => {
+    renderPanel();
+
+    // Reading "Refreshed for variety" on a row the review never rotated would
+    // explain the fortnight by a decision nobody made.
+    expect(screen.queryByTestId("plan-diff-refreshed")).toBeNull();
+
+    cleanup();
+    const rotated = diff();
+    const added = rotated.days[0]?.changes[1];
+    if (added?.kind !== "added") throw new Error("fixture lost its addition");
+    added.sourceType = "refresh";
+    renderPanel({ diff: rotated });
+
+    const row = within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+      `plan-diff-change-${SQUAT}`,
+    );
+    expect(row.textContent).toContain("Added");
+    expect(within(row).getByTestId("plan-diff-refreshed")).toBeDefined();
+    expect(row.textContent).not.toContain("From your inbox");
+  });
+
   it("names the progression rule in words rather than its enum value", () => {
     renderPanel();
 

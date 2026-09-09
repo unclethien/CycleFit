@@ -5,6 +5,8 @@ import { z } from "zod";
 
 import {
   buildDeterministicDraft,
+  refreshCandidateIds,
+  refreshOffersOf,
   rotatePreviousCycle,
   type RotatedPreviousCycle,
 } from "@/domain/review";
@@ -36,6 +38,7 @@ import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
 import { createCycle } from "@/server/repositories/cycle-editor";
 import { insertDraft, supersede } from "@/server/repositories/plan-drafts";
+import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import { findReviewEvidence, type ReviewEvidence } from "@/server/repositories/reviews";
 import { readCycleReview } from "@/server/services/cycle-review";
 import {
@@ -383,11 +386,51 @@ export async function gateNextCycle(
     context: {
       evidence,
       review,
-      planning,
+      /*
+       * The pool with the review's refresh candidates in it. Both planners
+       * need them: gate 3 refuses an exercise that was never a candidate, and
+       * a candidate the review ranked may have come from the user's inbox
+       * rather than from the pool read. Nothing else is widened — the ids come
+       * from the stored offers, and the read behind them applies the same
+       * equipment and restriction joins the pool read does, so an exercise the
+       * user could not be planned still does not arrive.
+       */
+      planning: await withRefreshCandidates(
+        userId,
+        planning,
+        refreshCandidateIds(refreshOffersOf(review.actions)),
+      ),
       previous: rotatePreviousCycle(evidence.structure, startsOn),
       startsOn,
     },
     replacing: waiting === null ? null : draftCycleOf(waiting),
+  };
+}
+
+/** The planning context with the named exercises added to its pool. */
+async function withRefreshCandidates(
+  userId: string,
+  planning: PlanningContext,
+  exerciseIds: readonly string[],
+): Promise<PlanningContext> {
+  const missing = exerciseIds.filter(
+    (exerciseId) => !planning.gates.candidatesById.has(exerciseId),
+  );
+  if (missing.length === 0) return planning;
+
+  const extra = await findPlanningCandidatesByIds(userId, missing);
+  if (extra.length === 0) return planning;
+
+  const candidatesById = new Map(planning.gates.candidatesById);
+  for (const candidate of extra) candidatesById.set(candidate.exerciseId, candidate);
+
+  return {
+    ...planning,
+    pool: {
+      ...planning.pool,
+      candidates: [...planning.pool.candidates, ...extra],
+    },
+    gates: { ...planning.gates, candidatesById },
   };
 }
 

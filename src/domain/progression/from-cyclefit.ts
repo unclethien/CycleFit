@@ -68,6 +68,17 @@ export type PlannedTargets = {
   progressionStrategy: string;
   /** `planned_exercises.progression_config`, unvalidated jsonb. */
   progressionConfig?: unknown;
+  /**
+   * `planned_exercises.training_max_kg`: the reference a percentage scheme
+   * works from when the person set one. Kilograms, as the column stores it.
+   */
+  trainingMaxKg?: number | null | undefined;
+  /**
+   * The user's best stored estimated 1RM for this exercise, in kilograms, read
+   * from `estimated_1rms` by the caller. The engine keeps no history of its
+   * own, so a percentage policy has no way to find this for itself.
+   */
+  referenceMaxKg?: number | null | undefined;
 };
 
 /** What the exercise itself contributes: how it is logged and what it works. */
@@ -235,6 +246,18 @@ function positive(value: unknown): number | undefined {
 }
 
 /**
+ * The share of a maximum the plan asks for, from `progression_config`.
+ *
+ * Lives in the same jsonb as the increments because it is the same kind of
+ * thing — a per-exercise knob on how a policy behaves — and because a column
+ * per knob is a migration per knob. Anything outside the sane band is ignored
+ * here and clamped by the engine, so a hand-edited 12 cannot become 1200 %.
+ */
+export function readPercentOfMax(config: unknown): number | undefined {
+  return positive(asRecord(config).percentOfMax);
+}
+
+/**
  * The plan as the engine reads it.
  *
  * `reps` is the count every set must reach for the session to count as a hit.
@@ -265,6 +288,14 @@ export function toExerciseConfig(
     increment: readIncrement(planned.progressionConfig, unit, mode),
     isUpper: isUpperBody(facts.targetMuscleSlugs),
     repsOnly,
+    /*
+     * Kilograms both, and left in kilograms: the engine converts on read
+     * because it is the one place that knows which unit it is prescribing in,
+     * and converting here would mean two modules rounding the same number.
+     */
+    trainingMaxKg: planned.trainingMaxKg ?? null,
+    referenceMaxKg: planned.referenceMaxKg ?? null,
+    percentOfMax: readPercentOfMax(planned.progressionConfig) ?? null,
   };
 }
 
@@ -277,8 +308,22 @@ export function toPrescriptionInput(input: {
   unit: Unit;
   cyclePolicy?: Policy | null | undefined;
 }): PrescriptionInput {
+  /*
+   * How many sessions of this exercise the wave has to count, taken from the
+   * sessions being handed in: a session with nothing ticked off never happened
+   * as far as a policy is concerned, which is the same test `sessionsFor`
+   * applies. Stated here rather than left to the engine's default so the pain
+   * rule below, which hands in one session fewer, counts one week fewer too.
+   */
+  const performed = input.sessions.filter((session) =>
+    session.sets.some((row) => !row.isWarmup && row.completed),
+  ).length;
+
   return {
-    config: toExerciseConfig(input.planned, input.facts, input.unit),
+    config: {
+      ...toExerciseConfig(input.planned, input.facts, input.unit),
+      sessionIndex: performed,
+    },
     entries: input.sessions.map((session) => toLoggedEntry(session, input.unit)),
     unit: input.unit,
     cyclePolicy: input.cyclePolicy,

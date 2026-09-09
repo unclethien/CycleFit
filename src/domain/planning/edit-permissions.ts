@@ -70,6 +70,18 @@ export type EditPlannedExercise = {
   progressionStrategy: string;
   progressionConfig: unknown;
   plannedSets: unknown;
+  /**
+   * The two references a percentage rule reads, in KILOGRAMS — the plan's own
+   * `training_max_kg` and the best estimate stored for the exercise. A
+   * training max is editable exactly like a load: it moves the whole bundle
+   * the engine derives from it, and nothing else about the row.
+   *
+   * Optional so a caller that has not read them keeps compiling; the engine
+   * then answers "no reference recorded", which is the honest refusal rather
+   * than an invented percentage.
+   */
+  trainingMaxKg?: number | null | undefined;
+  referenceMaxKg?: number | null | undefined;
 };
 
 export type EditPermissionInput = {
@@ -201,6 +213,8 @@ function prescribedBundle(
       targetDurationSeconds: uniform?.durationSeconds ?? planned.targetDurationSeconds,
       progressionStrategy: planned.progressionStrategy,
       progressionConfig: planned.progressionConfig,
+      trainingMaxKg: planned.trainingMaxKg ?? null,
+      referenceMaxKg: planned.referenceMaxKg ?? null,
     },
     facts: input.facts as ExerciseFacts,
     sessions: input.sessions,
@@ -214,7 +228,14 @@ function prescribedBundle(
         "Progression is off for this exercise, so the app computes no next target.",
     };
   }
-  if (prescription.kind === "first") {
+  /*
+   * A first session normally has no load to offer — the opening weight is the
+   * user's to choose. A percentage rule is the exception: its number comes
+   * from a recorded maximum rather than from the session that has not happened
+   * yet, so when one carries a weight it is evidence like any other. Without a
+   * reference it carries none, and the refusal below is the right answer.
+   */
+  if (prescription.kind === "first" && prescription.weight === undefined) {
     return {
       ok: false,
       explanation:

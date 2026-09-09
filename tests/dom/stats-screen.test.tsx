@@ -57,6 +57,7 @@ function summary(overrides: Partial<SessionSummary> = {}): SessionSummary {
     exerciseCount: 3,
     completedSetCount: 7,
     painFlagCount: 0,
+    imported: false,
     ...overrides,
   };
 }
@@ -179,5 +180,31 @@ describe("<StatsScreen />", () => {
     renderStats("history", []);
 
     expect(screen.getByTestId("history-empty")).toBeDefined();
+    // The one action that fills an empty history is offered on it: a person
+    // arriving from another app has a file and nothing else.
+    expect(screen.getByTestId("history-import-link").getAttribute("href")).toBe(
+      "/history/import",
+    );
+  });
+
+  it("offers the importer above the workouts there already are", () => {
+    renderStats("history");
+
+    expect(screen.getByTestId("history-import-link")).toBeDefined();
+  });
+
+  it("says which workouts came out of a file", () => {
+    const own = summary();
+    const fromFile = summary({ imported: true, dayName: "Strong export" });
+
+    renderStats("history", [own, fromFile]);
+
+    // Only the imported one, and the chip's accessible name is the sentence:
+    // an imported workout carries only what the exporting app recorded, so a
+    // reader comparing two weeks needs to know which the app watched happen.
+    expect(screen.queryByTestId(`history-imported-${own.id}`)).toBeNull();
+    expect(
+      screen.getByTestId(`history-imported-${fromFile.id}`).getAttribute("aria-label"),
+    ).toBe("Imported from a history file");
   });
 });

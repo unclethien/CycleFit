@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { PERCENT_OF_MAX_BOUNDS } from "@/domain/progression/policies";
+import {
+  needsLoadedReps,
+  TRAINING_MAX_STRATEGIES,
+} from "@/domain/progression/strategy-map";
 import {
   plannedSetsSchema,
   plannedSetsIssue,
@@ -106,6 +111,47 @@ const bounded = <T extends z.ZodNumber>(
   range: { min: number; max: number },
 ) => schema.min(range.min).max(range.max);
 
+/**
+ * What a row must look like to carry a percentage, volume or wave strategy,
+ * and which of the two reference fields it may state.
+ *
+ * The modality itself is checked where a modality is known — the planning
+ * gates read the exercise's own row (`strategyAllowsModality`) and refuse a
+ * plank or a treadmill interval there. This schema sees only the plan tree, so
+ * it asks the question the tree can answer: those strategies progress reps at
+ * a load, so a row measured in seconds cannot have one, and a rep target is
+ * the thing the percentage is taken for.
+ */
+export function progressionReferenceIssue(exercise: {
+  progressionStrategy?: string | null | undefined;
+  repMin?: number | null | undefined;
+  repMax?: number | null | undefined;
+  targetDurationSeconds?: number | null | undefined;
+  trainingMaxKg?: number | null | undefined;
+  percentOfMax?: number | null | undefined;
+}): string | null {
+  const strategy = exercise.progressionStrategy ?? "manual";
+
+  if (needsLoadedReps(strategy)) {
+    if (exercise.targetDurationSeconds != null) {
+      return "A percentage or wave rule needs a rep target, not a duration.";
+    }
+    if (exercise.repMin == null && exercise.repMax == null) {
+      return "A percentage or wave rule needs a rep target to work at.";
+    }
+  }
+
+  const usesTrainingMax = TRAINING_MAX_STRATEGIES.some((value) => value === strategy);
+  if (exercise.trainingMaxKg != null && !usesTrainingMax) {
+    return "Only a training-max or wave rule uses a training max.";
+  }
+  if (exercise.percentOfMax != null && !needsLoadedReps(strategy)) {
+    return "Only a percentage rule uses a share of a maximum.";
+  }
+
+  return null;
+}
+
 const plannedExercise = z
   .object({
     /** Client-minted so the tree can be edited before it is ever saved. */
@@ -133,12 +179,37 @@ const plannedExercise = z
      * time because that is when the person deciding is looking at the exercise.
      */
     progressionStrategy: z.enum(PROGRESSION_STRATEGIES).default("manual"),
+    /**
+     * The reference a training-max scheme works from, in kilograms
+     * (`planned_exercises.training_max_kg`). Deliberately not a load: it is
+     * never lifted as written, it is the number the percentages are taken of.
+     */
+    trainingMaxKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
+    /**
+     * The share of that reference the working sets are taken at, 0.3 to 1.
+     * Stored in `planned_exercises.progression_config` rather than in a column
+     * of its own, alongside the per-exercise increments the engine reads.
+     */
+    percentOfMax: z
+      .number()
+      .min(PERCENT_OF_MAX_BOUNDS.min)
+      .max(PERCENT_OF_MAX_BOUNDS.max)
+      .nullable()
+      .default(null),
     sourceType: z.enum(PLANNED_EXERCISE_SOURCES).default("established"),
     note: optionalNote,
   })
   .superRefine((exercise, ctx) => {
     const message = plannedSetsIssue(exercise);
     if (message) ctx.addIssue({ code: "custom", path: ["plannedSets"], message });
+
+    const issue = progressionReferenceIssue(exercise);
+    if (issue)
+      ctx.addIssue({
+        code: "custom",
+        path: ["progressionStrategy"],
+        message: issue,
+      });
   })
   .refine(
     (exercise) =>

@@ -18,6 +18,10 @@ import {
   type PlannedExerciseRow,
 } from "@/server/repositories/cycles";
 import { findExerciseProgressionFacts } from "@/server/repositories/exercises";
+import {
+  findBestEstimated1RMs,
+  findPlannedTrainingMaxes,
+} from "@/server/repositories/progression-references";
 import { findExerciseHistory } from "@/server/repositories/sessions";
 
 /**
@@ -83,6 +87,16 @@ export async function getPrescriptions(
     planned.map((row) => row.id),
     tx,
   );
+  /*
+   * A percentage rule takes its number from a recorded maximum rather than
+   * from the last session, so the references travel with the plan row. Two
+   * more queries for the whole day, on the same footing as the configs above.
+   */
+  const trainingMaxes = await findPlannedTrainingMaxes(
+    planned.map((row) => row.id),
+    tx,
+  );
+  const referenceMaxes = await findBestEstimated1RMs(userId, exerciseIds, tx);
   const sessions = groupHistory(history);
 
   const out = new Map<string, SnapshotPrescription>();
@@ -116,6 +130,8 @@ export async function getPrescriptions(
         targetDurationSeconds: uniform?.durationSeconds ?? row.targetDurationSeconds,
         progressionStrategy: row.progressionStrategy,
         progressionConfig: configs.get(row.id),
+        trainingMaxKg: trainingMaxes.get(row.id) ?? null,
+        referenceMaxKg: referenceMaxes.get(row.exerciseId) ?? null,
       },
       facts: { modality: fact.modality, targetMuscleSlugs: fact.targetMuscleSlugs },
       sessions: sessions.get(row.exerciseId) ?? [],

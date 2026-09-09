@@ -12,22 +12,26 @@ strategy is reflected on the next snapshot with no counter to drift.
 
 | File                   | Role                                                                                                                                                                                          |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `policies.ts`          | The five policies, which logging modes each may drive, deload thresholds, default increments, `policyFor`.                                                                                    |
+| `policies.ts`          | The nine policies, which logging modes each may drive, deload thresholds, default increments, the wave schedule and the share bounds, `policyFor`.                                            |
 | `next-prescription.ts` | `readSession` → `sessionsFor` → `stallCount` → `nextPrescription`; `applyPrescription` lays a prescription over logged sets.                                                                  |
-| `one-rm.ts`            | Epley / Brzycki estimates and the rep cutoff.                                                                                                                                                 |
+| `one-rm.ts`            | Epley / Brzycki estimates, the rep cutoff, and `trainingMaxOf` — a maximum discounted to the number percentages are taken of.                                                                 |
 | `effort.ts`            | RIR ↔ RPE and effort labels.                                                                                                                                                                  |
-| `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below).                                                                                                                           |
+| `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below), and which strategies need an exercise logged with a load and reps.                                                        |
 | `from-cyclefit.ts`     | The adapter: history rows → engine entries, planned targets → engine config, muscle groups → increment size, and `prescribe`, which adds the one rule the engine does not know (pain, below). |
 
 ## Policies
 
-| Policy      | Up when…                                                                    | Deload after | Deload to          |
-| ----------- | --------------------------------------------------------------------------- | ------------ | ------------------ |
-| `off`       | never                                                                       | —            | —                  |
-| `linear`    | every set hit the target reps                                               | 3 misses     | 90 %, snapped      |
-| `greyskull` | the final AMRAP set beat the target; twice the target takes a double jump   | 1 miss       | 90 %, snapped      |
-| `double`    | every set reached the top of the rep range; reps go back to the bottom      | 3 misses     | 90 %, at the floor |
-| `time`      | every set was held for the full duration; the target grows by the increment | 3 misses     | 90 %, snapped      |
+| Policy       | Up when…                                                                    | Deload after | Deload to                             |
+| ------------ | --------------------------------------------------------------------------- | ------------ | ------------------------------------- |
+| `off`        | never                                                                       | —            | —                                     |
+| `linear`     | every set hit the target reps                                               | 3 misses     | 90 %, snapped                         |
+| `greyskull`  | the final AMRAP set beat the target; twice the target takes a double jump   | 1 miss       | 90 %, snapped                         |
+| `double`     | every set reached the top of the rep range; reps go back to the bottom      | 3 misses     | 90 %, at the floor                    |
+| `time`       | every set was held for the full duration; the target grows by the increment | 3 misses     | 90 %, snapped                         |
+| `percentage` | every set hit the target at its share of the estimated max                  | 2 misses     | 90 % of the reference, then the share |
+| `tm`         | every set hit the target at its share of the training max                   | 2 misses     | 90 % of the reference, then the share |
+| `volume`     | every set clean; a set is added, and only at the ceiling does load move     | 3 misses     | 90 %, back to the plan's sets         |
+| `wave`       | the week advances on the schedule, not on success                           | by schedule  | the light week                        |
 
 A **miss** is a completed session that did not meet its policy's criterion: a set
 below target, an unticked set, or fewer sets than prescribed. Missed workouts
@@ -57,15 +61,59 @@ steps its rep target by two, so each side gets a whole rep.
 | `time_progression`       | `time`                |                                                                         |
 | `bodyweight_progression` | `double`              | Takes the rep-climb branch by logging no load.                          |
 | `repetition_progression` | `double` + `repsOnly` | Rep-climb branch regardless of load; copy never suggests adding weight. |
+| `percentage_based`       | `percentage`          | A share of the best stored estimate; default 75 %, bounds 30–100 %.     |
+| `training_max`           | `tm`                  | A share of a training max the plan states; default 90 %.                |
+| `volume_progression`     | `volume`              | Sets climb to six, then load moves and the sets reset.                  |
+| `wave_531`               | `wave`                | Fives, threes, a single, then a light week, off a training max.         |
 
 A policy that makes no sense for the exercise's mode (a time policy on a reps
 exercise, anything but `off` on cardio) resolves to `off`.
+
+The last four need an exercise logged with BOTH a load and reps, and a row
+measured in reps rather than seconds. `strategyAllowsModality` answers the first
+half from the exercise's modality (planning gate 7 refuses a plank or a treadmill
+interval), and `progressionReferenceIssue` the second half from the plan row
+alone (`plan-input.ts`, so the editor, the route and the model's draft are all
+held to it). The editor offers them only on a rep target and clears the
+reference when the rule changes.
 
 **Rep target.** Weighted double progression is judged against the top of the
 range — that is where the weight goes up. Every other policy is judged against
 the bottom: a linear 8–12 means "hit 8", so a clean 3 × 10 is not scored as a
 miss. Sessions carry no target of their own, so every past session is judged
 against the current plan.
+
+## Reference maxes
+
+`percentage`, `tm` and `wave` do not read a weight off the last session; they
+take a share of a maximum. Two numbers can supply it, both in kilograms and both
+passed in — the engine reads no database:
+
+- `planned_exercises.training_max_kg`, the number the person chose. It wins
+  wherever it is stated, so an estimate that crept up after one good set cannot
+  quietly raise a scheme somebody set deliberately.
+- the best `estimated_1rms` row for that exercise and user, by the formula the
+  records path writes (`findBestEstimated1RMs`). `percentage` works at a share of
+  it directly; `tm` and `wave` discount it first with `trainingMaxOf` (90 %),
+  because that discount is what a training max is.
+
+With neither, the prescription is `kind: "first"` with no weight and a why that
+asks for a hard set or a training max — never an invented number. The share
+itself is `progression_config.percentOfMax`, clamped to 30–100 %, defaulting to
+75 % for `percentage` and 90 % for `tm`.
+
+A clean session prescribes one loadable step above the share, which is what
+raising the reference by the increment comes to once the numbers are snapped;
+two missed sessions cut the reference by 10 % and take the share of that. The
+wave ignores both: its week is `sessionIndex` (completed sessions of that
+exercise, counted by the caller) modulo four, a missed week is repeated rather
+than advanced, and the prescription names the week's top set with the ramp in
+its why.
+
+`workout-prescriptions.ts` reads both references for the day's rows; the review
+attaches them to every planned row once (`withReferenceMaxes` in
+`cycle-review.ts`) so the metrics envelope and the review's actions cannot
+disagree about what the maximum was.
 
 ## Pain
 
@@ -79,10 +127,11 @@ seeds from what was lifted.
 ## Where it runs
 
 `src/server/services/workout-prescriptions.ts` computes one prescription per
-planned exercise of the day — three queries: the last eight finished sessions per
+planned exercise of the day — five queries: the last eight finished sessions per
 exercise (`findExerciseHistory`, keeping unticked sets), modality and target
-muscles (`findExerciseProgressionFacts`), and `progression_config`
-(`findPlannedExerciseProgressionConfigs`) — and the workout snapshot ships the
+muscles (`findExerciseProgressionFacts`), `progression_config`
+(`findPlannedExerciseProgressionConfigs`), and the two references above
+(`findPlannedTrainingMaxes`, `findBestEstimated1RMs`) — and the workout snapshot ships the
 result as `prescription` on each planned exercise (`docs/OFFLINE_SYNC.md` §2).
 Computed on the server because the engine needs several sessions and the
 snapshot deliberately carries one; shipped as a few numbers per exercise, in the
@@ -143,12 +192,29 @@ session rather than reimplementing the rules.
   time; a historically captured target or computed prescription would let the goal
   advance.
 - A policy/mode mismatch resolves to `off` silently; the plan editor does not
-  yet prevent picking one.
+  yet prevent picking one — except for the percentage rules, which the editor
+  offers only on a rep target and the planning gates refuse outright.
+- A prescription carries one weight, so the wave prescribes the week's top set
+  and names its ramp in the why rather than prescribing the ramp sets.
+- The wave's week comes from the sessions the caller can see. The review sees
+  the whole cycle; the workout snapshot sees the last eight sessions, so an
+  exercise trained more often than that restarts the wave at week one.
+- A next cycle keeps the strategy but not the training max: no draft field
+  carries one, so the rule falls back to 90 % of the best stored estimate until
+  the number is entered again.
+- `DELOAD_AFTER.wave` is zero because the wave deloads on schedule, which reads
+  as "stalled" to `allowed-actions.ts` — it offers a rep-range change on a wave
+  exercise that has not stalled at all.
 
 ## Tests
 
 `tests/unit/progression/`: every translated openGym case with the same expected
 numbers, plus edge cases, the strategy map over the whole enum, the adapter and
-the pain rule. `tests/integration/workout-prescriptions.test.ts` drives fixture
+the pain rule. `tests/unit/progression-{percentage,training-max,volume,wave}.test.ts`
+take each percentage rule through first, up, hold, deload, both units, the
+plan-target bounds and a missing reference.
+`tests/integration/progression-strategies.test.ts` puts a training-max exercise
+through two logged sessions and a review, with and without a stated max.
+`tests/integration/workout-prescriptions.test.ts` drives fixture
 exercises to up / hold / deload / pain-hold through real logged sessions and
 checks the snapshot carries the result in the profile's unit.

@@ -8,10 +8,11 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/controls";
 
+import { scheduleRestNotification, topicRemembered } from "@/lib/push/client";
 import {
   formatRest,
   restAnchorFor,
@@ -115,6 +116,32 @@ export function useRestTimer({
         });
 
   const showing = state !== null && !state.isStale && applied?.skipped !== true;
+
+  /**
+   * The instant this rest is due, or null when none is being taken.
+   *
+   * Derived rather than held: the same timestamps the bar renders from, so the
+   * notification and the clock can never disagree about when the rest ends.
+   */
+  const deadlineMs =
+    anchor === null || state === null || !showing
+      ? null
+      : (applied?.startedAtMs ?? anchor.completedAtMs) + state.totalSeconds * 1000;
+
+  /**
+   * Hands the deadline to the service worker so a locked screen can still say
+   * the rest is over (docs/PWA.md "Web Push").
+   *
+   * The preference is read from this device's mirror rather than fetched: the
+   * workout screen must answer with no network, and a browser with rest
+   * notifications on has necessarily saved them from the settings screen. The
+   * worker suppresses the notification if a window is visible at the deadline,
+   * so nothing fires over the top of the bar that is already showing it.
+   */
+  useEffect(() => {
+    if (deadlineMs === null || !topicRemembered("rest_complete")) return;
+    scheduleRestNotification(deadlineMs, "Rest is over");
+  }, [deadlineMs]);
 
   const change = (patch: Partial<Omit<RestOverride, "key">>): void => {
     if (anchor === null) return;

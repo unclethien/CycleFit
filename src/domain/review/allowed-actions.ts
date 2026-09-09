@@ -8,18 +8,24 @@ import {
   type Unit,
 } from "@/domain/progression/policies";
 import { mapStrategy } from "@/domain/progression/strategy-map";
+import type { NOVELTY_PREFERENCES } from "@/lib/onboarding/profile";
 import { fromKilograms } from "@/lib/workouts/load-units";
-import type {
-  AllowedActionBlockingReason,
-  AllowedActionKind,
-  AllowedActionView,
-  InspirationProposal,
-  ReasonCode,
-  ReviewExerciseMetrics,
-  ReviewMetrics,
+import {
+  UNREAD_REFRESH_SIGNALS,
+  type AllowedActionBlockingReason,
+  type AllowedActionKind,
+  type AllowedActionView,
+  type InspirationProposal,
+  type ReasonCode,
+  type RefreshCandidate,
+  type RefreshProposal,
+  type ReviewExerciseMetrics,
+  type ReviewMetrics,
 } from "@/lib/reviews/contract";
 
 import { explain, type ExplanationArgs } from "./explanations";
+import { classifyRefresh } from "./refresh-eligibility";
+import type { RankedRefreshCandidate } from "./refresh-ranking";
 import type {
   ReviewCycleDay,
   ReviewCycleStructure,
@@ -43,6 +49,11 @@ import type {
  * what lets the planner choose among a closed set rather than invent one. The
  * same holds for the cycle-scope inspiration action, which is offered whether
  * or not the inbox has anything approved and says which of the two it is.
+ *
+ * The one action that is not offered for every exercise is `refresh_exercise`:
+ * it exists only for accessories, because a compound is never rotated for
+ * variety and an offer nothing may accept is noise on the screen and a
+ * temptation in the prompt.
  *
  * Pure: ids come from `newId`, so the same inputs produce the same actions and
  * a test can mint predictable ones.
@@ -79,6 +90,27 @@ export type AssembleAllowedActionsInput = {
    * then offered blocked, exactly as it is for a user who never used the inbox.
    */
   inspiration?: readonly InspirationApproval[] | undefined;
+  /**
+   * How much variety the user asked for (`user_profiles.novelty_preference`).
+   *
+   * Omitted reads as `consistent`, which offers no swap at all: a caller that
+   * has not read the user's answer must not get one chosen for them, and the
+   * answer that changes nothing is the safe one to assume.
+   */
+  noveltyPreference?: (typeof NOVELTY_PREFERENCES)[number] | undefined;
+  /**
+   * What could replace each stale accessory, already ranked, by exercise id.
+   *
+   * Supplied rather than computed here because ranking needs the user's
+   * planning pool and their inspiration inbox, which are reads. This function
+   * still decides WHETHER a swap is due — the classifier is pure and the same
+   * envelope answers it the same way for every caller — and uses the candidates
+   * it is handed for the exercises it says yes to. An exercise with no entry, or
+   * an empty one, gets the action blocked rather than a swap with nothing on the
+   * other side.
+   */
+  refreshCandidates?:
+    ReadonlyMap<string, readonly RankedRefreshCandidate[]> | undefined;
   newId: () => string;
 };
 
@@ -228,7 +260,7 @@ function exerciseActions(
   );
   const thinHistory = sessions < MIN_SESSIONS_FOR_VOLUME;
 
-  return EXERCISE_ACTIONS.map((action) => {
+  const palette = EXERCISE_ACTIONS.map((action) => {
     const engineChose = action === decision.action;
     const blockers: ReasonCode[] = [];
 
@@ -266,6 +298,80 @@ function exerciseActions(
       blockers,
       args,
     });
+  });
+
+  const refresh = refreshAction(input, planned, metrics, { pain, sessions });
+
+  return refresh === null ? palette : [...palette, refresh];
+}
+
+/**
+ * The offer to rotate one accessory, or nothing for an exercise that is not a
+ * candidate for rotation at all.
+ *
+ * A compound gets no row rather than a blocked one: the palette exists so the
+ * planner can choose among a closed set, and "you could swap your squat, but
+ * not yet" is not a decision this app ever wants to be one blocker away from
+ * making. Every accessory does get a row, blocked or not, because "why is my
+ * plan the same as last time?" is a question the review has to answer.
+ */
+function refreshAction(
+  input: AssembleAllowedActionsInput,
+  planned: ReviewPlannedExercise,
+  metrics: ReviewExerciseMetrics | undefined,
+  context: { pain: boolean; sessions: number },
+): AllowedActionView | null {
+  const signals = metrics ?? UNREAD_REFRESH_SIGNALS;
+  if (signals.role !== "accessory") return null;
+
+  const verdict = classifyRefresh({
+    role: signals.role,
+    noveltyPreference: input.noveltyPreference ?? "consistent",
+    pain: context.pain,
+    disliked: signals.disliked,
+    favorite: signals.favorite,
+    tenureCycles: signals.tenureCycles,
+    skippedSessions: signals.skippedSessions,
+    plannedSessions: context.sessions + signals.skippedSessions,
+  });
+
+  /*
+   * The ranking's candidates, each stamped with the verdict's own reason. The
+   * card and the plan row both quote it, so the sentence a user reads next to
+   * a swap is the sentence the classifier produced rather than a second guess
+   * at why it happened.
+   */
+  const candidates: RefreshCandidate[] = (
+    input.refreshCandidates?.get(planned.exerciseId) ?? []
+  ).map((candidate) => ({ ...candidate, why: verdict.reasonCode }));
+  const due = verdict.verdict === "refresh";
+  const offer: RefreshProposal | null =
+    due && candidates.length > 0 ? { candidates } : null;
+
+  /*
+   * Due with nothing to offer is its own answer. The classifier says the
+   * exercise has gone stale and the library has nothing that trains the same
+   * pattern within this user's equipment and restrictions, and the review says
+   * exactly that rather than proposing an empty swap the gates would refuse.
+   */
+  const reasonCode: ReasonCode =
+    due && offer === null ? "no_refresh_candidates" : verdict.reasonCode;
+
+  return view(input.newId, {
+    action: "refresh_exercise",
+    scope: "exercise",
+    exerciseId: planned.exerciseId,
+    workoutDayId: null,
+    current: null,
+    proposed: offer,
+    reasonCode,
+    blockers: offer === null ? [reasonCode] : [],
+    args: {
+      exerciseName: metrics?.name ?? planned.name,
+      tenureCycles: signals.tenureCycles,
+      skippedSessions: signals.skippedSessions,
+      replacementName: offer?.candidates[0]?.name ?? null,
+    },
   });
 }
 
@@ -579,6 +685,22 @@ function decide(
 ): Decision {
   const { policy, repsOnly } = mapStrategy(strategy);
 
+  /*
+   * A rule whose next step arrives on the calendar makes no decision the review
+   * can offer. A wave's second week is heavier than its first, and its fourth
+   * lighter than all of them, because of which week it is — not because
+   * anything was hit or missed — so "you hit every set, so the weight goes up"
+   * and "you have stalled long enough that backing off beats pushing on" would
+   * both credit or blame a user for the calendar. The review keeps the plan's
+   * targets, and the week itself is derived from the sessions logged when the
+   * workout is prescribed, which is where the wave writes its own sentence.
+   * `no_change_needed` is the honest code for that: the reason vocabulary is a
+   * closed enum, and the review genuinely has no change to make.
+   */
+  const scheduledStep = prescription.kind === "up" || prescription.kind === "deload";
+  if (scheduledStep && scheduledSteps(prescription.policy))
+    return { action: "keep", reasonCode: "no_change_needed" };
+
   switch (prescription.kind) {
     case "off":
       return { action: "keep", reasonCode: "progression_off" };
@@ -645,6 +767,14 @@ function upReason(policy: Policy): ReasonCode {
  * The metrics envelope already answers this for the exercises it covers; the
  * threshold is applied here too so an exercise the envelope has no row for is
  * not silently treated as fresh.
+ *
+ * A rule that backs off on schedule is asked first and answered no, whatever
+ * the envelope says. Its threshold is zero — "misses are not counted" rather
+ * than "deload immediately" — which every stall count in existence clears, and
+ * a wave's top set is taken for as many reps as possible, so a week that fell
+ * short is repeated by the rule itself rather than being a verdict the review
+ * can act on. Without this, every wave exercise would be offered a rep-range
+ * change it has not earned, on a rule whose reps the schedule dictates anyway.
  */
 function isStalled(
   metrics: ReviewMetrics,
@@ -652,9 +782,22 @@ function isStalled(
   prescription: Prescription,
   stallCount: number,
 ): boolean {
+  if (scheduledSteps(prescription.policy)) return false;
   if (metrics.stalls.includes(exerciseId)) return true;
   if (prescription.policy === "off") return false;
   return stallCount >= DELOAD_AFTER[prescription.policy];
+}
+
+/**
+ * Whether this rule's steps arrive on the calendar rather than being earned.
+ *
+ * Read off `DELOAD_AFTER` rather than kept as a second list of policy names
+ * here: a zero there is the engine's own way of saying the rule does not count
+ * misses, and a list would drift from it the first time a scheduled rule was
+ * added.
+ */
+function scheduledSteps(policy: Policy): boolean {
+  return policy !== "off" && DELOAD_AFTER[policy] <= 0;
 }
 
 /** The nearest rest day in the same week of the cycle, or null when there is none. */

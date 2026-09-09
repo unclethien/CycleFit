@@ -1,0 +1,162 @@
+"use client";
+
+import { Icon } from "@/components/icon";
+import {
+  RECORD_LABELS,
+  type RecordEntry,
+  type RecordSetSummary,
+} from "@/domain/stats/records";
+import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
+
+/**
+ * The records this lifter currently holds, newest first.
+ *
+ * A list of standing bests rather than an event log, because that is what
+ * `personal_records` holds: beating a record replaces the row. So each line is
+ * "this is where you are, and this is when you got there" — the reading a
+ * records screen is opened for.
+ *
+ * Every load arrives in kilograms and is put into the reader's unit here, where
+ * the preference already is. Rep counts, holds and distances are not loads and
+ * are left alone.
+ */
+export function RecordsTimeline({
+  records,
+  unit,
+}: {
+  records: readonly RecordEntry[];
+  unit: EntryUnit;
+}) {
+  if (records.length === 0) {
+    return (
+      <div className="empty" data-testid="records-empty">
+        <div className="ico">
+          <Icon name="trophy" />
+        </div>
+        No records yet.
+        <br />
+        Finish a workout and your first bests land here.
+      </div>
+    );
+  }
+
+  return (
+    <div className="list" data-testid="records-timeline">
+      {records.map((record) => {
+        const set = describeSet(record.setSummary, unit);
+
+        return (
+          <div className="item" key={record.id} data-testid={`record-${record.id}`}>
+            <span className="lrow-i">
+              <Icon name="medal" />
+            </span>
+            <div className="grow">
+              <div className="tt">{record.exerciseName}</div>
+              <div className="ss">
+                {RECORD_LABELS[record.category]} · {relativeDay(record.achievedAt)}
+                {set === null ? null : ` · ${set}`}
+              </div>
+            </div>
+            <span className="t-head accent" data-testid={`record-value-${record.id}`}>
+              {formatRecordValue(record, unit)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** At most one decimal, and no trailing `.0`. */
+function fmtNum(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+/** Seconds as a clock when they run past a minute, so 95 does not read as 95. */
+function fmtSeconds(seconds: number): string {
+  if (seconds < 60) return `${fmtNum(seconds)} s`;
+  const whole = Math.round(seconds);
+  const minutes = Math.floor(whole / 60);
+  return `${String(minutes)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** Metres up to a kilometre, then kilometres — the way a run is talked about. */
+function fmtDistance(metres: number): string {
+  return metres < 1000
+    ? `${fmtNum(metres)} m`
+    : `${fmtNum(Math.round(metres / 10) / 100)} km`;
+}
+
+/**
+ * The number a record row is read for, in the reader's unit.
+ *
+ * A pace is seconds per kilometre and lower is better, so it is spelled as a
+ * clock per kilometre rather than as a bare figure that would look like a loss.
+ */
+export function formatRecordValue(record: RecordEntry, unit: EntryUnit): string {
+  switch (record.unit) {
+    case "kg":
+      return `${fmtNum(fromKilograms(record.value, unit))} ${unit}`;
+    case "reps":
+      return record.secondaryValue === null
+        ? `${fmtNum(record.value)} reps`
+        : `${fmtNum(record.value)} × ${fmtNum(fromKilograms(record.secondaryValue, unit))} ${unit}`;
+    case "s":
+      return fmtSeconds(record.value);
+    case "m":
+      return fmtDistance(record.value);
+    case "s/km":
+      return `${fmtSeconds(record.value)} / km`;
+  }
+}
+
+/**
+ * What the set that set the record actually was, or null when its columns say
+ * nothing the headline number does not already.
+ */
+function describeSet(summary: RecordSetSummary, unit: EntryUnit): string | null {
+  const parts: string[] = [];
+  if (summary.loadKg !== null && summary.reps !== null) {
+    parts.push(
+      `${fmtNum(fromKilograms(summary.loadKg, unit))} ${unit} × ${String(summary.reps)}`,
+    );
+  } else if (summary.reps !== null) {
+    parts.push(`${String(summary.reps)} reps`);
+  }
+  if (summary.distanceM !== null) parts.push(fmtDistance(summary.distanceM));
+  if (summary.durationSeconds !== null) parts.push(fmtSeconds(summary.durationSeconds));
+
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+/**
+ * How long ago, in the units a person would use.
+ *
+ * Relative rather than dated, because the question a records list answers is
+ * "how current is this" — "three weeks ago" says that and "12 Aug" makes the
+ * reader do the arithmetic. Past a season the date is the more useful of the
+ * two, so that is where it switches.
+ */
+export function relativeDay(achievedAt: string, now = new Date()): string {
+  const then = Date.parse(achievedAt);
+  if (Number.isNaN(then)) return "";
+
+  const days = Math.floor((now.getTime() - then) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${String(days)} days ago`;
+  if (days < 28) {
+    const weeks = Math.floor(days / 7);
+    return weeks === 1 ? "1 week ago" : `${String(weeks)} weeks ago`;
+  }
+  if (days < 90) {
+    const months = Math.max(1, Math.round(days / 30));
+    return months === 1 ? "1 month ago" : `${String(months)} months ago`;
+  }
+
+  return new Date(then).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}

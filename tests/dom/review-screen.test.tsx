@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReviewScreen } from "@/features/reviews/review-screen";
 import {
   REVIEW_METRICS_SCHEMA_VERSION,
+  UNREAD_REFRESH_SIGNALS,
   type AllowedActionView,
   type CycleReviewView,
   type ReviewEligibility,
@@ -54,6 +55,7 @@ function exercise(
   overrides: Partial<ReviewExerciseMetrics> = {},
 ): ReviewExerciseMetrics {
   return {
+    ...UNREAD_REFRESH_SIGNALS,
     exerciseId: BENCH_ID,
     name: "Bench press",
     modality: "weight_reps",
@@ -142,6 +144,8 @@ function renderScreen(
     aiEnabled?: boolean;
     /** The `ai-plan` route's refusal message, when it refuses. */
     aiConflict?: string;
+    /** The preference route's refusal message, when it refuses. */
+    preferenceError?: string;
     aiResult?: Partial<{
       cycleId: string;
       existing: boolean;
@@ -176,6 +180,32 @@ function renderScreen(
           warnings: [],
           fallbackReason: null,
           ...options.aiResult,
+        }),
+      );
+    }
+
+    if (url.includes("/preference")) {
+      if (options.preferenceError !== undefined) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: options.preferenceError },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      const patch = JSON.parse(String(init?.body ?? "{}")) as {
+        favorite?: boolean;
+        disliked?: boolean;
+      };
+      return Promise.resolve(
+        json({
+          preference: {
+            exerciseId: BENCH_ID,
+            favorite: patch.favorite ?? false,
+            disliked: patch.disliked ?? false,
+          },
         }),
       );
     }
@@ -531,5 +561,143 @@ describe("review screen", () => {
       "You already have another cycle waiting to start.",
     );
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("lists what a refresh offer would put in an exercise's place", async () => {
+    const secondId = "01936b3c-0000-7000-8000-0000000000b2";
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        actions: [
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a004",
+            action: "refresh_exercise",
+            reasonCode: "refresh_due_tenure",
+            explanation: "Bench press has been in your plan for 3 cycles.",
+            proposed: {
+              candidates: [
+                {
+                  exerciseId: secondId,
+                  name: "Incline Dumbbell Press",
+                  sets: 3,
+                  repMin: 8,
+                  repMax: 12,
+                  source: "inspiration",
+                  why: "refresh_due_tenure",
+                },
+                {
+                  exerciseId: "01936b3c-0000-7000-8000-0000000000b3",
+                  name: "Machine Chest Press",
+                  sets: 3,
+                  repMin: 10,
+                  repMax: 15,
+                  source: "catalog",
+                  why: "refresh_due_tenure",
+                },
+              ],
+            },
+          }),
+        ],
+      }),
+    });
+
+    const card = await screen.findByTestId(
+      `review-action-refresh_exercise-${BENCH_ID}`,
+    );
+    expect(card.textContent).toContain("Refresh this exercise");
+    expect(card.textContent).toContain("3 cycles");
+
+    const list = within(card).getByTestId(
+      `review-action-refresh_exercise-${BENCH_ID}-candidates`,
+    );
+    const first = within(list).getByTestId(`refresh-candidate-${secondId}`);
+    expect(first.textContent).toContain("Incline Dumbbell Press");
+    expect(first.textContent).toContain("3 × 8–12");
+    // Where a suggestion came from, because the two are not the same promise:
+    // one the user asked for, one the app found.
+    expect(first.textContent).toContain("From your inbox");
+    expect(
+      within(list).getByTestId("refresh-candidate-01936b3c-0000-7000-8000-0000000000b3")
+        .textContent,
+    ).toContain("From the library");
+  });
+
+  it("offers nothing to choose from when the refresh is blocked", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        actions: [
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a005",
+            action: "refresh_exercise",
+            reasonCode: "pain_reported",
+            explanation: "You reported pain here, so nothing is being swapped.",
+            blocked: true,
+            blockingReasons: [
+              {
+                reasonCode: "pain_reported",
+                explanation: "You reported pain here, so nothing is being swapped.",
+              },
+            ],
+            proposed: null,
+          }),
+        ],
+      }),
+    });
+
+    const card = await screen.findByTestId(
+      `review-action-refresh_exercise-${BENCH_ID}`,
+    );
+    expect(card.className).toContain("blocked");
+    expect(card.textContent).toContain("nothing is being swapped");
+    expect(
+      within(card).queryByTestId(
+        `review-action-refresh_exercise-${BENCH_ID}-candidates`,
+      ),
+    ).toBeNull();
+  });
+
+  it("records that an exercise is not for the reader, and says so afterwards", async () => {
+    const { fetch } = renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review(),
+    });
+
+    const button = await screen.findByTestId(`review-dislike-${BENCH_ID}`);
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+
+    button.click();
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(`review-dislike-${BENCH_ID}`).getAttribute("aria-pressed"),
+      ).toBe("true");
+    });
+
+    const call = fetch.mock.calls.find(([url]) => String(url).includes("/preference"));
+    expect(call?.[0]).toBe(`/api/exercises/${BENCH_ID}/preference`);
+    expect(call?.[1]?.method).toBe("PUT");
+    // Only the flag the button owns, so releasing it later cannot overwrite a
+    // favourite this screen never showed.
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ disliked: true });
+  });
+
+  it("says a dislike did not save rather than showing it as saved", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { preferenceError: "That exercise is no longer in your library." },
+    );
+
+    (await screen.findByTestId(`review-dislike-${BENCH_ID}`)).click();
+
+    expect(
+      (await screen.findByTestId(`review-dislike-error-${BENCH_ID}`)).textContent,
+    ).toContain("That exercise is no longer in your library.");
+    expect(
+      screen.getByTestId(`review-dislike-${BENCH_ID}`).getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 });

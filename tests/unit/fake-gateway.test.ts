@@ -342,6 +342,7 @@ const reviewedCycle: PlanGenerationInput = {
     records: 1,
     missingData: [],
     inspiration: [],
+    refresh: [],
     previousCycle,
   },
 };

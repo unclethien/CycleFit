@@ -13,6 +13,7 @@ import {
   validateNextCycle,
   type NextCycleContext,
   type NextCycleInspirationOffer,
+  type NextCycleRefreshOffer,
   type PreviousCycleForGates,
   type ReviewAction,
 } from "@/domain/planning/validate-next-cycle";
@@ -96,6 +97,17 @@ const JUMP_ROPE: PlanCandidate = {
   difficulty: "beginner",
   patternSlug: "conditioning",
   equipmentSlug: "bodyweight",
+};
+
+/** Listed by a refresh offer, so it is in the pool but not in the cycle. */
+const CHEST_SUPPORTED_ROW: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000007",
+  name: "Chest-Supported Row",
+  modality: "strength",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "horizontal-pull",
+  equipmentSlug: "barbell",
 };
 
 const PROFILE: PlannerProfile = {
@@ -375,10 +387,9 @@ function context(overrides: Partial<NextCycleContext> = {}): NextCycleContext {
     startsOn: STARTS_ON,
     profile: PROFILE,
     candidatesById: new Map(
-      [BENCH, ROW, PLANK, SIDE_PLANK, SLED, JUMP_ROPE].map((candidate) => [
-        candidate.exerciseId,
-        candidate,
-      ]),
+      [BENCH, ROW, PLANK, SIDE_PLANK, SLED, JUMP_ROPE, CHEST_SUPPORTED_ROW].map(
+        (candidate) => [candidate.exerciseId, candidate],
+      ),
     ),
     userEquipmentSlugs: new Set(["barbell", "bodyweight"]),
     restrictedPatternSlugs: new Set(),
@@ -845,6 +856,213 @@ describe("validateNextCycle on an exercise from the inspiration inbox", () => {
   });
 });
 
+/** The review's one unblocked refresh: the barbell row, and what may replace it. */
+const REFRESH_ACTION_ID = "00000000-0000-4000-a000-000000000007";
+
+/** The same decision as the review stores it, against the exercise it rotates. */
+const REFRESH_ACTION: ReviewAction = {
+  id: REFRESH_ACTION_ID,
+  action: "refresh_exercise",
+  exerciseId: ROW.exerciseId,
+  workoutDayId: null,
+  blocked: false,
+  proposed: null,
+};
+
+const REFRESH_OFFER: NextCycleRefreshOffer = {
+  actionId: REFRESH_ACTION_ID,
+  exerciseId: ROW.exerciseId,
+  candidates: new Map([
+    [CHEST_SUPPORTED_ROW.exerciseId, { sets: 3, repMin: 10, repMax: 15 }],
+    // Stored review data, which the gate does not trust to be measured in
+    // repetitions just because the ranking that wrote it only offers such
+    // exercises. A row may still only answer the offer as it is stated.
+    [JUMP_ROPE.exerciseId, { sets: 3, repMin: 10, repMax: 15 }],
+  ]),
+};
+
+/** A second offer, so a row can cite one action with the other's candidate. */
+const OTHER_REFRESH_ACTION_ID = "00000000-0000-4000-a000-000000000008";
+
+const OTHER_REFRESH_OFFER: NextCycleRefreshOffer = {
+  actionId: OTHER_REFRESH_ACTION_ID,
+  exerciseId: PLANK.exerciseId,
+  candidates: new Map([[SLED.exerciseId, { sets: 3, repMin: 10, repMax: 15 }]]),
+};
+
+describe("validateNextCycle on an accessory refreshed for variety", () => {
+  const offered = (): NextCycleContext =>
+    context({ refresh: [REFRESH_OFFER, OTHER_REFRESH_OFFER] });
+
+  /** The row the replacement is planned as: the offer's own targets, no more. */
+  function refreshRow(overrides: Partial<PlanDraftExercise> = {}): PlanDraftExercise {
+    return repRow({
+      exerciseId: CHEST_SUPPORTED_ROW.exerciseId,
+      allowedActionId: REFRESH_ACTION_ID,
+      sets: 3,
+      repMin: 10,
+      repMax: 15,
+      sourceType: "refresh",
+      explanation: "The barbell row has been in your plan a while — this instead.",
+      ...overrides,
+    });
+  }
+
+  /**
+   * The compliant draft with the row rotated out everywhere it appeared.
+   *
+   * Every day, because a swap that left the old exercise on one of them would
+   * add volume rather than exchange it — which the gate refuses, and which the
+   * accepted fixture therefore must not do. The replacement takes the offer's
+   * own set count rather than the day's, since the offer is what authorises it.
+   */
+  function refreshed(overrides: Partial<PlanDraftExercise> = {}): PlanDraftPayload {
+    return draft(
+      compliantDays().map((day) => ({
+        ...day,
+        exercises: day.exercises.map((exercise) =>
+          exercise.exerciseId === ROW.exerciseId ? refreshRow(overrides) : exercise,
+        ),
+      })),
+    );
+  }
+
+  /** The distinct gates a draft failed, since each day fails the same way. */
+  function gates(payload: PlanDraftPayload, ctx = offered()): number[] {
+    return [...new Set(errorsOf(payload, ctx).map((error) => error.gate))].sort();
+  }
+
+  it("accepts the replacement on the offer's own terms", () => {
+    const result = validateNextCycle(refreshed(), offered());
+
+    expect(result.ok ? [] : result.errors).toEqual([]);
+  });
+
+  it("accepts a draft that declined the offer and kept the exercise", () => {
+    // Declining is a legal answer, and the gates must not read "the offer was
+    // made" as "the offer must be taken".
+    expect(errorsOf(draft(), offered())).toEqual([]);
+  });
+
+  it("refuses a refresh row when the review offered none", () => {
+    const errors = errorsOf(refreshed());
+
+    expect(gates(refreshed(), context())).toEqual([13]);
+    expect(errors[0]?.path).toBe("days[0].exercises[1].allowedActionId");
+    expect(errors[0]?.message).toContain("not a refresh this review offers");
+  });
+
+  it("refuses a row that names another decision, or none", () => {
+    for (const allowedActionId of [BENCH_UP.id, null]) {
+      const errors = errorsOf(refreshed({ allowedActionId }), offered());
+
+      expect(errors[0]?.gate).toBe(13);
+      expect(errors[0]?.path).toBe("days[0].exercises[1].allowedActionId");
+    }
+  });
+
+  it("refuses another offer's candidate under this offer's action", () => {
+    // The candidates were ranked for the exercise being replaced, so a list
+    // borrowed from another action trains another pattern entirely.
+    const errors = errorsOf(refreshed({ exerciseId: SLED.exerciseId }), offered());
+
+    expect(gates(refreshed({ exerciseId: SLED.exerciseId }))).toEqual([13]);
+    expect(errors[0]?.path).toBe("days[0].exercises[1].exerciseId");
+    expect(errors[0]?.message).toContain("offered in place of");
+  });
+
+  it("refuses a swap that keeps the exercise it replaces", () => {
+    const days = compliantDays();
+    const first = days[0];
+    if (!first) throw new Error("the fixture lost its first day");
+    days[0] = { ...first, exercises: [...first.exercises, refreshRow()] };
+    const errors = errorsOf(draft(days), offered());
+
+    expect(errors).toMatchObject([
+      { gate: 13, path: "days[0].exercises[3].exerciseId" },
+    ]);
+    expect(errors[0]?.message).toContain("replaces an exercise rather than adding");
+  });
+
+  it("refuses more sets or a wider range than the candidate inherited", () => {
+    expect(errorsOf(refreshed({ sets: 5 }), offered())[0]).toMatchObject({
+      gate: 13,
+      path: "days[0].exercises[1].sets",
+    });
+    expect(errorsOf(refreshed({ repMin: 6 }), offered())[0]).toMatchObject({
+      gate: 13,
+      path: "days[0].exercises[1].repMin",
+    });
+    expect(errorsOf(refreshed({ repMax: 20 }), offered())[0]).toMatchObject({
+      gate: 13,
+      path: "days[0].exercises[1].repMax",
+    });
+    // Reps left out altogether are not "within the range" either.
+    expect(
+      errorsOf(refreshed({ repMin: null, repMax: null }), offered())
+        .filter((error) => error.path.startsWith("days[0]"))
+        .map((error) => error.path),
+    ).toEqual(["days[0].exercises[1].repMin", "days[0].exercises[1].repMax"]);
+  });
+
+  it("refuses a replacement planned in seconds rather than repetitions", () => {
+    // The offer inherits the outgoing row's sets and repetitions, so a row that
+    // answers in seconds is neither what was offered nor within it.
+    const errors = errorsOf(
+      refreshed({
+        exerciseId: JUMP_ROPE.exerciseId,
+        repMin: null,
+        repMax: null,
+        targetRir: null,
+        targetDurationSeconds: 45,
+        progressionStrategy: "time_progression",
+      }),
+      offered(),
+    );
+
+    expect(
+      errors
+        .filter((error) => error.path.startsWith("days[0]"))
+        .map((error) => [error.gate, error.path]),
+    ).toEqual([
+      [13, "days[0].exercises[1].repMin"],
+      [13, "days[0].exercises[1].repMax"],
+      [13, "days[0].exercises[1].targetDurationSeconds"],
+    ]);
+  });
+
+  it("refuses the same offer enacted twice on one day", () => {
+    const days = refreshed().days;
+    const first = days[0];
+    if (!first) throw new Error("the fixture lost its first day");
+    days[0] = { ...first, exercises: [...first.exercises, refreshRow()] };
+    const errors = errorsOf(draft(days), offered());
+
+    // Twice on one day is two rows for one decision (gate 12) and a second
+    // exercise the day now carries twice, which is gate 13's business too.
+    expect(errors[0]).toMatchObject({
+      gate: 12,
+      path: "days[0].exercises[3].allowedActionId",
+    });
+  });
+
+  it("refuses a replacement that is not in the planning pool at all", () => {
+    // Gates 3 to 5 still apply: a refresh offer widens the pool the caller
+    // reads, it does not exempt a row from being in one.
+    const narrow = context({
+      refresh: [REFRESH_OFFER, OTHER_REFRESH_OFFER],
+      candidatesById: new Map(
+        [BENCH, ROW, PLANK, SIDE_PLANK].map((candidate) => [
+          candidate.exerciseId,
+          candidate,
+        ]),
+      ),
+    });
+
+    expect(gates(refreshed(), narrow)).toContain(3);
+  });
+});
+
 /**
  * The reviewed cycle as the prompt carries it, built from the same rows the
  * gates judge so that the two doubles and the gates cannot drift apart
@@ -921,6 +1139,7 @@ describe("the fake gateway against the review gates", () => {
         records: 0,
         missingData: [],
         inspiration: [],
+        refresh: [],
         previousCycle: previousCyclePrompt(),
       },
     });
@@ -948,6 +1167,60 @@ describe("the fake gateway against the review gates", () => {
       context({ inspiration: INSPIRATION_OFFER }),
     );
     expect(gated.ok ? [] : gated.errors).toEqual([]);
+  });
+
+  it("rotates a stale accessory on the terms gate 13 accepts", async () => {
+    const result = await new FakeGateway().generateWorkoutPlan(
+      reviewInputWithRefresh(),
+    );
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+
+    const rows = result.data.days
+      .flatMap((day) => day.exercises)
+      .filter((row) => row.sourceType === "refresh");
+    expect(new Set(rows.map((row) => row.exerciseId))).toEqual(
+      new Set([CHEST_SUPPORTED_ROW.exerciseId]),
+    );
+    // The exercise it replaced is gone from the fortnight, not doubled up.
+    expect(
+      result.data.days
+        .flatMap((day) => day.exercises)
+        .some((row) => row.exerciseId === ROW.exerciseId),
+    ).toBe(false);
+
+    const gated = validateNextCycle(result.data, refreshContext());
+    expect(gated.ok ? [] : gated.errors).toEqual([]);
+  });
+
+  it("passes the gates when it declines the offer and keeps the exercise", async () => {
+    const result = await new FakeGateway({
+      failWith: "refresh_declined",
+    }).generateWorkoutPlan(reviewInputWithRefresh());
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+    expect(
+      result.data.days.flatMap((day) => day.exercises).map((row) => row.sourceType),
+    ).not.toContain("refresh");
+
+    const gated = validateNextCycle(result.data, refreshContext());
+    expect(gated.ok ? [] : gated.errors).toEqual([]);
+  });
+
+  it("is caught by gate 13 when it rotates in an exercise nobody ranked", async () => {
+    const result = await new FakeGateway({
+      failWith: "forged_refresh",
+    }).generateWorkoutPlan(reviewInputWithRefresh());
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+
+    const gated = validateNextCycle(result.data, refreshContext());
+    expect(gated.ok).toBe(false);
+    if (gated.ok) return;
+    expect(gated.errors.map((error) => error.gate)).toContain(13);
   });
 
   it("is caught by gate 13 when it forges an exercise nobody approved", async () => {
@@ -1001,6 +1274,71 @@ function reviewInputWithOffer() {
           sets: 2,
           repMin: 8,
           repMax: 12,
+        },
+      ],
+      refresh: [],
+      previousCycle: previousCyclePrompt(),
+    },
+  };
+}
+
+/** The gates as the review that offered the rotation states them. */
+function refreshContext(): NextCycleContext {
+  return context({
+    refresh: [REFRESH_OFFER],
+    actions: [...ACTIONS, REFRESH_ACTION],
+    candidatesById: new Map(
+      [BENCH, ROW, PLANK, SIDE_PLANK, SLED, CHEST_SUPPORTED_ROW].map((candidate) => [
+        candidate.exerciseId,
+        candidate,
+      ]),
+    ),
+  });
+}
+
+/** The reviewed cycle with one accessory offered for rotation. */
+function reviewInputWithRefresh() {
+  return {
+    userId: "00000000-0000-4000-8000-0000000000aa",
+    cycleReviewId: "00000000-0000-4000-8000-0000000000bb",
+    startsOn: STARTS_ON,
+    profile: PROFILE,
+    // The sled is in the pool and in nobody's candidate list, which is what the
+    // forged rotation reaches for: a real exercise the review never offered.
+    candidates: [BENCH, ROW, PLANK, SIDE_PLANK, CHEST_SUPPORTED_ROW, SLED],
+    allowedActions: [
+      ...ACTIONS.filter((action) => !action.blocked),
+      REFRESH_ACTION,
+    ].map((action) => ({
+      id: action.id,
+      exerciseId: action.exerciseId ?? "",
+      kind: action.action,
+      description: action.action,
+    })),
+    review: {
+      window: { startsOn: "2026-08-24", endsOn: "2026-09-06" },
+      adherencePct: 100,
+      setCompletionPct: 100,
+      completedWorkouts: 4,
+      scheduledWorkouts: 4,
+      records: 0,
+      missingData: [],
+      inspiration: [],
+      refresh: [
+        {
+          actionId: REFRESH_ACTION_ID,
+          exerciseId: ROW.exerciseId,
+          why: "The barbell row has been in your plan a while.",
+          candidates: [
+            {
+              exerciseId: CHEST_SUPPORTED_ROW.exerciseId,
+              name: CHEST_SUPPORTED_ROW.name,
+              sets: 3,
+              repMin: 10,
+              repMax: 15,
+              source: "catalog",
+            },
+          ],
         },
       ],
       previousCycle: previousCyclePrompt(),

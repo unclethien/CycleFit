@@ -12,6 +12,8 @@
 import Link from "next/link";
 
 import { Icon } from "@/components/icon";
+import { HistoryImportLink } from "@/features/history/import-link";
+import { ImportedChip } from "@/features/history/imported-chip";
 import { UnsyncedSessions } from "@/features/history/unsynced-sessions";
 import { formatSessionDate, statusLabel } from "@/lib/workouts/session-display";
 import type { SessionSummary } from "@/server/repositories/session-history";
@@ -36,17 +38,29 @@ export function HistorySegment({ sessions }: { sessions: readonly SessionSummary
       {/* Reads this device's queue through the `(app)` layout's provider. */}
       <UnsyncedSessions />
 
+      {/*
+        The way in to the importer sits above the list in both states, and in
+        the empty one it is the only thing to do: somebody arriving from another
+        app has a file and no history, and telling them to finish a workout
+        first would bury the one action that fills this screen.
+      */}
       {sessions.length === 0 ? (
-        <div className="empty" data-testid="history-empty">
-          <div className="ico">
-            <Icon name="history" />
+        <>
+          <div className="list">
+            <HistoryImportLink />
           </div>
-          No workouts on the server yet.
-          <br />
-          Finish one and it shows up here.
-        </div>
+          <div className="empty" data-testid="history-empty">
+            <div className="ico">
+              <Icon name="history" />
+            </div>
+            No workouts on the server yet.
+            <br />
+            Finish one and it shows up here.
+          </div>
+        </>
       ) : (
         <div className="list" data-testid="history-list">
+          <HistoryImportLink />
           {sessions.map((session) => (
             <Link
               key={session.id}
@@ -90,6 +104,13 @@ export function HistorySegment({ sessions }: { sessions: readonly SessionSummary
                     : `Pain ${String(session.painFlagCount)}`}
                 </span>
               )}
+              {/*
+                After the pain chip, because it qualifies the whole row rather
+                than reporting on it: an imported workout carries only what the
+                exporting app recorded, so no pain chip here means the file said
+                nothing about pain, not that the workout went well.
+              */}
+              {session.imported ? <ImportedChip sessionId={session.id} /> : null}
               <Icon name="chevronRight" className="chev" />
             </Link>
           ))}

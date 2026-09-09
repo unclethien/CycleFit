@@ -64,6 +64,7 @@ function summary(overrides: Partial<SessionSummary> = {}): SessionSummary {
     exerciseCount: 3,
     completedSetCount: 7,
     painFlagCount: 0,
+    imported: false,
     ...overrides,
   };
 }

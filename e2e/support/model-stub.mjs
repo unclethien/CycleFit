@@ -35,6 +35,13 @@
  * approved inspiration exercise travel from the inbox into a live cycle through
  * the real gates.
  *
+ * A `refresh` block — the review offering to rotate a stale accessory — is
+ * answered the same way, and its `refresh` field says how: `"apply"` (the
+ * default) puts the first offer's first candidate on every day the old exercise
+ * appeared, `"decline"` keeps the exercise, which is a legal answer the gates
+ * must accept, and `"forge"` cites the offer's action id while naming an
+ * exercise the offer never ranked, which the gates must refuse.
+ *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
  * prompt: a request whose `response_format.json_schema.name` is
@@ -80,6 +87,15 @@ const MEDIA_SCHEMA_VERSION = 1;
 
 /** The name the stub falls back to when the user gave the media no title. */
 const DEFAULT_ANALYZED_NAME = "Barbell Back Squat";
+
+/**
+ * A well-formed id no catalogue row carries, for the forged refresh row.
+ *
+ * Shaped like a uuid so the draft parses and the refusal comes from the gate
+ * that checks which exercises an offer actually ranked, rather than from the
+ * schema — a malformed id would prove nothing about the gate.
+ */
+const FORGED_EXERCISE_ID = "00000000-0000-4000-8000-0000feed0000";
 
 function readBody(request) {
   return new Promise((resolve, reject) => {
@@ -185,17 +201,22 @@ function untrustedJson(prompt, label) {
  * copy the targets that action proposes and repeat the previous ones it is
  * silent about; call the row a progression only if a target actually moved.
  */
-function nextCyclePlan(previous, effortScale, inspiration) {
+function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode) {
   let applied = 0;
   const offer = inspiration?.[0] ?? null;
   let addedInspiration = false;
+  const swap = refreshSwap(refresh, refreshMode);
 
   const days = [...previous.days]
     .sort((a, b) => a.dayOffset - b.dayOffset)
     .map((day) => {
       const exercises = day.isRest
         ? []
-        : day.exercises.map((exercise) => adaptedExercise(exercise, effortScale));
+        : day.exercises.map((exercise) =>
+            swap !== null && exercise.exerciseId === swap.outgoingExerciseId
+              ? refreshedExercise(exercise, swap, effortScale)
+              : adaptedExercise(exercise, effortScale),
+          );
       applied += exercises.filter(
         (exercise) => exercise.allowedActionId !== null,
       ).length;
@@ -282,6 +303,61 @@ function inspirationExercise(offer, effortScale) {
     progressionStrategy: "double_progression",
     sourceType: "inspiration",
     explanation: `Adding ${String(offer.name)} from your inspiration inbox.`,
+  };
+}
+
+/**
+ * The rotation this answer takes, or null for the fortnight left as it is.
+ *
+ * One offer, the first, with its first candidate: the review may offer several
+ * and the block carries every ranked candidate of each, but a journey follows
+ * one swap from the review card into the diff. `"forge"` keeps the action id and
+ * swaps in an id the offer never ranked; `"decline"` returns null, which is the
+ * planner keeping the exercise.
+ */
+function refreshSwap(refresh, refreshMode) {
+  if (refreshMode === "decline") return null;
+
+  const offer = refresh?.[0] ?? null;
+  const candidate = offer?.candidates?.[0] ?? null;
+  if (offer === null || candidate === null) return null;
+
+  return {
+    outgoingExerciseId: offer.exerciseId,
+    actionId: offer.actionId,
+    exerciseId: refreshMode === "forge" ? FORGED_EXERCISE_ID : candidate.exerciseId,
+    name: candidate.name,
+    sets: candidate.sets,
+    repMin: candidate.repMin,
+    repMax: candidate.repMax,
+  };
+}
+
+/**
+ * The replacement standing where the stale accessory stood.
+ *
+ * Its group and rest come from the row it replaces, so the day keeps its shape;
+ * its sets and reps come from the offer, because those are the only numbers the
+ * gates will accept for a row the previous fortnight did not carry. No duration
+ * and no load: a rotation is not a progression, and the app decides both from
+ * the first session of the new cycle.
+ */
+function refreshedExercise(exercise, swap, effortScale) {
+  return {
+    groupId: exercise.groupId ?? null,
+    plannedSets: null,
+    exerciseId: swap.exerciseId,
+    allowedActionId: swap.actionId,
+    sets: swap.sets,
+    repMin: swap.repMin,
+    repMax: swap.repMax,
+    targetDurationSeconds: null,
+    targetRir: effortScale === "rpe" ? null : 2,
+    targetRpe: effortScale === "rpe" ? 8 : null,
+    restSeconds: exercise.restSeconds ?? 120,
+    progressionStrategy: "double_progression",
+    sourceType: "refresh",
+    explanation: `Rotating in ${String(swap.name)} for variety.`,
   };
 }
 
@@ -419,6 +495,8 @@ function answerFor(prompt, schemaName) {
       const effortScale = profile?.effortScale === "rpe" ? "rpe" : "rir";
       // Present only when the inbox has something approved to offer.
       const inspiration = untrustedJson(prompt, "inspiration");
+      // Present only when the review is offering to rotate something.
+      const refresh = untrustedJson(prompt, "refresh");
 
       return {
         status: 200,
@@ -428,6 +506,8 @@ function answerFor(prompt, schemaName) {
               previous,
               effortScale,
               Array.isArray(inspiration) ? inspiration : null,
+              Array.isArray(refresh) ? refresh : null,
+              scenario.refresh ?? "apply",
             ),
           ),
         ),

@@ -15,10 +15,19 @@ import { Button, Segmented, SelectRow, Stepper } from "@/components/controls";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { groupTitle, isTimedTarget } from "@/lib/cycles/describe";
 import {
+  LOADED_REPS_STRATEGY_NOTE,
   PROGRESSION_STRATEGY_HINTS,
   PROGRESSION_STRATEGY_LABELS,
 } from "@/lib/cycles/labels";
 import { PROGRESSION_STRATEGIES, type CyclePlanInput } from "@/lib/cycles/plan-input";
+import {
+  DEFAULT_PERCENT_OF_MAX,
+  PERCENT_OF_MAX_BOUNDS,
+} from "@/domain/progression/policies";
+import {
+  needsLoadedReps,
+  TRAINING_MAX_STRATEGIES,
+} from "@/domain/progression/strategy-map";
 import {
   needsManualSetProgression,
   MANUAL_SET_SEQUENCE_REASON,
@@ -58,6 +67,44 @@ const PROGRESSION_OPTIONS = PROGRESSION_STRATEGIES.map((strategy) => ({
   subtitle: PROGRESSION_STRATEGY_HINTS[strategy],
 }));
 
+/**
+ * The percentage, training-max, volume and wave rules take a share of a
+ * maximum for a set of reps, so a hold measured in seconds cannot use one and
+ * they are not offered on a timed row at all.
+ */
+const TIMED_PROGRESSION_OPTIONS = PROGRESSION_OPTIONS.filter(
+  (option) => !needsLoadedReps(option.value),
+);
+
+/** What the percentage fields say for themselves, one line each. */
+const TRAINING_MAX_NOTE =
+  "The number the percentages are taken of — around 90 % of a max you could hit today, not your best ever.";
+const PERCENT_OF_MAX_NOTE =
+  "Every working set is taken at this share of the reference.";
+
+/**
+ * The share is picked, not typed. It is bounded (30 % to 100 %), and a stepper
+ * that silently corrected a half-typed 8 into 30 would fight the person using
+ * it; a bounded list cannot hold a value the plan would refuse to save.
+ */
+const SHARE_STEP_PERCENT = 5;
+const SHARE_OPTIONS = Array.from(
+  {
+    length:
+      Math.round((PERCENT_OF_MAX_BOUNDS.max - PERCENT_OF_MAX_BOUNDS.min) * 100) /
+        SHARE_STEP_PERCENT +
+      1,
+  },
+  (_, index) => {
+    const percent =
+      Math.round(PERCENT_OF_MAX_BOUNDS.min * 100) + index * SHARE_STEP_PERCENT;
+    return { value: String(percent), label: `${String(percent)} %` };
+  },
+);
+
+/** What the engine works at when the plan states no share of its own. */
+const DEFAULT_SHARE_PERCENT = Math.round(DEFAULT_PERCENT_OF_MAX * 100);
+
 export type ExerciseSettingsSheetProps = {
   form: EditorForm;
   dayIndex: number;
@@ -87,6 +134,9 @@ export function ExerciseSettingsSheet({
   const scale =
     exercise.targetRir != null ? "rir" : exercise.targetRpe != null ? "rpe" : "off";
   const strategy = exercise.progressionStrategy ?? "manual";
+  const usesTrainingMax = TRAINING_MAX_STRATEGIES.some((value) => value === strategy);
+  const usesShare = strategy === "percentage_based";
+  const share = exercise.percentOfMax ?? null;
 
   /**
    * Reps and time are two shapes of the same target, never both: a timed hold
@@ -97,11 +147,25 @@ export function ExerciseSettingsSheet({
       form.setValue(`${base}.repMin`, null, write);
       form.setValue(`${base}.repMax`, null, write);
       form.setValue(`${base}.targetDurationSeconds`, DEFAULT_HOLD_SECONDS, write);
+      /* A percentage of a maximum means nothing for a hold, so it goes with the reps. */
+      if (needsLoadedReps(strategy)) setStrategy("manual");
     } else if (mode === "reps" && timed) {
       form.setValue(`${base}.targetDurationSeconds`, null, write);
       form.setValue(`${base}.repMin`, DEFAULT_REP_MIN, write);
       form.setValue(`${base}.repMax`, DEFAULT_REP_MAX, write);
     }
+  }
+
+  /**
+   * A reference belongs to the rule that reads it. Leaving a training max
+   * behind on a rule that ignores it would show a number the app never uses,
+   * so switching rules clears whichever reference the new rule does not read.
+   */
+  function setStrategy(next: (typeof PROGRESSION_STRATEGIES)[number]): void {
+    form.setValue(`${base}.progressionStrategy`, next, write);
+    if (!TRAINING_MAX_STRATEGIES.some((value) => value === next))
+      form.setValue(`${base}.trainingMaxKg`, null, write);
+    if (!needsLoadedReps(next)) form.setValue(`${base}.percentOfMax`, null, write);
   }
 
   /** RIR and RPE run in opposite directions, so only one may be set at a time. */
@@ -260,11 +324,11 @@ export function ExerciseSettingsSheet({
           options={
             needsManualSetProgression(exercise.plannedSets)
               ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
-              : PROGRESSION_OPTIONS
+              : timed
+                ? TIMED_PROGRESSION_OPTIONS
+                : PROGRESSION_OPTIONS
           }
-          onChange={(value) =>
-            form.setValue(`${base}.progressionStrategy`, value, write)
-          }
+          onChange={setStrategy}
         />
         {groupOptions.length > 1 ? (
           <SelectRow
@@ -281,6 +345,44 @@ export function ExerciseSettingsSheet({
         ) : null}
       </div>
       <p className="small dim sect-note">{PROGRESSION_STRATEGY_HINTS[strategy]}</p>
+      {timed ? <p className="small dim">{LOADED_REPS_STRATEGY_NOTE}</p> : null}
+
+      {usesTrainingMax ? (
+        <>
+          <div className="row cfgrow">
+            <Stepper
+              label="Training max (kg)"
+              testId={`training-max-${id}`}
+              value={exercise.trainingMaxKg ?? null}
+              step={2.5}
+              nullable
+              onChange={(value) => form.setValue(`${base}.trainingMaxKg`, value, write)}
+            />
+          </div>
+          <p className="small dim">{TRAINING_MAX_NOTE}</p>
+        </>
+      ) : null}
+
+      {usesShare ? (
+        <>
+          <div className="sect-b">
+            <SelectRow
+              icon="chartLine"
+              title="Share of max"
+              sheetTitle="Share of max"
+              testId={`percent-of-max-${id}`}
+              value={String(
+                share === null ? DEFAULT_SHARE_PERCENT : Math.round(share * 100),
+              )}
+              options={SHARE_OPTIONS}
+              onChange={(value) =>
+                form.setValue(`${base}.percentOfMax`, Number(value) / 100, write)
+              }
+            />
+          </div>
+          <p className="small dim sect-note">{PERCENT_OF_MAX_NOTE}</p>
+        </>
+      ) : null}
 
       <Button
         variant="primary"

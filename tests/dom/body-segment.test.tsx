@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -28,7 +28,13 @@ const jsonBody = (load: RegionLoad, contributors = {}) => ({
   contributors,
 });
 
-/** Answers `/api/stats/muscles` and records the days each call asked for. */
+/**
+ * Answers `/api/stats/muscles` and records the days each call asked for.
+ *
+ * The volume trend under the map reads its own endpoint, so the URLs are
+ * filtered rather than counted: the two queries start together and the order
+ * they resolve in is not this card's business.
+ */
 function stubMuscles(body: unknown) {
   const asked: string[] = [];
   vi.stubGlobal(
@@ -38,12 +44,21 @@ function stubMuscles(body: unknown) {
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve(body),
+        json: () =>
+          Promise.resolve(
+            input.startsWith("/api/stats/volume")
+              ? { weeks: 8, since: "2026-07-13", weekStarts: [], rows: [] }
+              : body,
+          ),
       });
     }),
   );
   return asked;
 }
+
+/** Only the muscle-balance calls, oldest first. */
+const muscleCalls = (asked: readonly string[]): string[] =>
+  asked.filter((url) => url.startsWith("/api/stats/muscles"));
 
 function renderBodySegment() {
   const client = new QueryClient({
@@ -52,7 +67,7 @@ function renderBodySegment() {
 
   render(
     <QueryClientProvider client={client}>
-      <BodySegment />
+      <BodySegment unit="kg" />
     </QueryClientProvider>,
   );
 }
@@ -87,7 +102,11 @@ describe("<BodySegment />", () => {
 
     renderBodySegment();
 
-    expect(screen.getByText("Loading…")).toBeDefined();
+    // Scoped to the map's own card: the volume trend beside it is loading too,
+    // and each says so for itself.
+    expect(
+      within(screen.getByTestId("body-segment")).getByText("Loading…"),
+    ).toBeDefined();
   });
 
   it("ranks the worked regions and names the ones that got nothing", async () => {
@@ -128,7 +147,7 @@ describe("<BodySegment />", () => {
     await waitFor(() => {
       expect(asked).toContain("/api/stats/muscles?days=7");
     });
-    expect(asked[0]).toBe("/api/stats/muscles?days=14");
+    expect(muscleCalls(asked)[0]).toBe("/api/stats/muscles?days=14");
   });
 
   it("opens the exercises behind a region when the figure is tapped", async () => {

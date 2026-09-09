@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { Row, Section } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { Media, Thumb } from "@/components/media";
+import { ExercisePreferenceToggle } from "./exercise-preference-toggle";
 import type { ExerciseDetail } from "@/server/repositories/exercises";
 
 /**
@@ -63,7 +64,14 @@ function localMedia(exercise: ExerciseDetail) {
   };
 }
 
-export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
+export function ExerciseDetailView({
+  exercise,
+  preference,
+}: {
+  exercise: ExerciseDetail;
+  /** The viewer's own verdict, for the two buttons the page can write. */
+  preference: { favorite: boolean; disliked: boolean };
+}) {
   const media = localMedia(exercise);
 
   const facts: { label: string; value: string | null }[] = [
@@ -111,6 +119,17 @@ export function ExerciseDetailView({ exercise }: { exercise: ExerciseDetail }) {
           ) : null}
         </div>
       ) : null}
+
+      {/*
+        Above the facts, because it is the one thing on this page the visitor
+        can change: what they think of the movement decides whether the next
+        review offers to rotate it away.
+      */}
+      <ExercisePreferenceToggle
+        exerciseId={exercise.id}
+        favorite={preference.favorite}
+        disliked={preference.disliked}
+      />
 
       {exercise.description ? (
         <p className="sect-note">{exercise.description}</p>

@@ -4,7 +4,13 @@ import {
   ALLOWED_ACTION_LABELS,
   ALLOWED_ACTION_SCOPE_LABELS,
 } from "@/features/reviews/action-copy";
-import { ALLOWED_ACTION_SCOPES, type AllowedActionView } from "@/lib/reviews/contract";
+import {
+  ALLOWED_ACTION_SCOPES,
+  refreshProposalSchema,
+  type AllowedActionView,
+  type RefreshCandidate,
+  type RefreshCandidateSource,
+} from "@/lib/reviews/contract";
 
 /**
  * What the engine says may be done next, and what may not be done yet.
@@ -33,6 +39,28 @@ export function actionTestId(action: AllowedActionView): string {
     : `review-action-${action.action}-${target}`;
 }
 
+/** Where a suggestion came from, said plainly. */
+const CANDIDATE_SOURCE_LABELS: Record<RefreshCandidateSource, string> = {
+  inspiration: "From your inbox",
+  catalog: "From the library",
+};
+
+/**
+ * The exercises a refresh offer would put in this one's place, best first.
+ *
+ * Read out of the action's own `proposed` payload with the shared schema rather
+ * than cast: the review is stored as jsonb and the client may be newer than the
+ * server that wrote it, so an offer this screen cannot parse is one it does not
+ * list. Absent for every other kind, and for a refresh action that is blocked —
+ * there is nothing to choose from when the engine is saying "not yet".
+ */
+function refreshCandidates(action: AllowedActionView): RefreshCandidate[] {
+  if (action.action !== "refresh_exercise") return [];
+
+  const parsed = refreshProposalSchema.safeParse(action.proposed);
+  return parsed.success ? parsed.data.candidates : [];
+}
+
 function ActionRow({
   action,
   exerciseName,
@@ -40,6 +68,8 @@ function ActionRow({
   action: AllowedActionView;
   exerciseName: string | undefined;
 }) {
+  const candidates = refreshCandidates(action);
+
   return (
     <div
       className={action.blocked ? "item blocked" : "item"}
@@ -59,6 +89,25 @@ function ActionRow({
               {reason.explanation}
             </div>
           ))}
+        {candidates.length === 0 ? null : (
+          <div className="list" data-testid={`${actionTestId(action)}-candidates`}>
+            {candidates.map((candidate) => (
+              <div
+                className="item"
+                key={candidate.exerciseId}
+                data-testid={`refresh-candidate-${candidate.exerciseId}`}
+              >
+                <div className="grow">
+                  <div className="tt">{candidate.name}</div>
+                  <div className="ss">
+                    {candidate.sets} × {candidate.repMin}–{candidate.repMax}
+                  </div>
+                </div>
+                <span className="tag">{CANDIDATE_SOURCE_LABELS[candidate.source]}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       <span className={action.blocked ? "tag" : "tag acc"}>
         {action.blocked ? "Blocked" : "Ready"}
