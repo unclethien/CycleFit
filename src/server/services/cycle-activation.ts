@@ -23,11 +23,16 @@ import {
   captureCycleRevision,
   advanceCycleRevision,
 } from "@/server/repositories/cycle-revisions";
+import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import { findReviewById, findReviewEvidence } from "@/server/repositories/reviews";
 import {
   gateActionsOf,
   previousCycleForGates,
 } from "@/server/services/deterministic-plan";
+import {
+  inspirationGateOffer,
+  inspirationOfferOf,
+} from "@/server/services/inspirations";
 import {
   loadPlanningContext,
   type PlanningContext,
@@ -285,7 +290,23 @@ export async function activateDraftCycle(
     // and an unanswerable safety check is a failed one.
     if (planning === null) return { ok: false, reason: "invalid" } as const;
 
-    const stale = revalidateStoredCycle(persistedPlan.data, planning.gates);
+    /*
+     * An exercise approved from the inspiration inbox is not in the pool the
+     * planner picks from — it was authorised one cycle at a time by the review
+     * — so the candidate gate would refuse the row that enacts that approval.
+     * It is added back by id, which leaves every other question the gates ask
+     * about it (equipment, restrictions, targets) exactly as it was.
+     */
+    const gates = await withPlannedInspirationCandidates(
+      userId,
+      planning,
+      planned.flatMap((row) =>
+        row.sourceType === "inspiration" ? [row.exerciseId] : [],
+      ),
+      tx,
+    );
+
+    const stale = revalidateStoredCycle(persistedPlan.data, gates);
     if (stale.length > 0) return { ok: false, reason: "invalid" } as const;
 
     const enacted = await stillEnactsItsReview(
@@ -293,7 +314,7 @@ export async function activateDraftCycle(
       userId,
       cycle.planDraftId,
       cycle.startsOn,
-      planning,
+      gates,
     );
     if (!enacted) return { ok: false, reason: "invalid" } as const;
   }
@@ -370,7 +391,7 @@ async function stillEnactsItsReview(
   userId: string,
   planDraftId: string,
   startsOn: string,
-  planning: PlanningContext,
+  gates: PlanningContext["gates"],
 ): Promise<boolean> {
   const [draft] = await tx
     .select({
@@ -397,14 +418,50 @@ async function stillEnactsItsReview(
   if (!evidence) return false;
 
   const gated = validateNextCycle(payload.data, {
-    ...planning.gates,
+    ...gates,
     startsOn,
     newId: uuidv7,
     actions: gateActionsOf(review.actions),
     previous: previousCycleForGates(rotatePreviousCycle(evidence.structure, startsOn)),
+    /*
+     * The offer comes out of the stored review rather than out of the inbox: by
+     * now the draft's own row makes the exercise "already planned", so reading
+     * the inbox again would return nothing and refuse every activation. The
+     * review is also the thing gate 13 is checking the plan against.
+     */
+    inspiration: inspirationGateOffer(inspirationOfferOf(review.actions)),
   });
 
   return gated.ok;
+}
+
+/**
+ * The gate context with the plan's approved exercises added back by id.
+ *
+ * Only the ids the plan actually claims came from the inbox, and only the ones
+ * the pool does not already carry: this is the narrowest thing that lets the
+ * candidate gate see an authorised exercise, and it deliberately does not
+ * loosen what the pool means for every other row.
+ */
+async function withPlannedInspirationCandidates(
+  userId: string,
+  planning: PlanningContext,
+  exerciseIds: readonly string[],
+  tx: TransactionRunner,
+): Promise<PlanningContext["gates"]> {
+  const missing = [...new Set(exerciseIds)].filter(
+    (exerciseId) => !planning.gates.candidatesById.has(exerciseId),
+  );
+
+  if (missing.length === 0) return planning.gates;
+
+  const extra = await findPlanningCandidatesByIds(userId, missing, tx);
+  if (extra.length === 0) return planning.gates;
+
+  const candidatesById = new Map(planning.gates.candidatesById);
+  for (const candidate of extra) candidatesById.set(candidate.exerciseId, candidate);
+
+  return { ...planning.gates, candidatesById };
 }
 
 /**

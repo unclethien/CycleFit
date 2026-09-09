@@ -94,7 +94,7 @@ distinct license domain from the workbook's own metadata:
 - Never download, re-encode, or rehost the video files. `exercise_media`
   stores `external_url` only — no `storage_path` for these rows.
   `MEDIA_STORAGE_PATH` (docs/ARCHITECTURE.md "Media") is for CycleFit-owned
-  media (e.g. future user uploads, Inspiration Inbox captures), not this
+  media (the exercise photos and clips a user uploads, including inspiration entries), not this
   source's videos.
 - Linking/embedding a public YouTube URL is within normal platform use;
   CycleFit makes no ownership claim over the linked video and attributes it
@@ -183,18 +183,28 @@ starts an importer.
 When adding any future exercise data source (wger, a second dataset, etc.),
 record here — not just in code — before the first import:
 
-| Field                           | Fill in                                                                                                                                                                                                                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Source name                     | Human-readable name for `exercise_sources.name`                                                                                                                                                                                                                                                        |
-| `exercise_sources.kind`         | `dataset` (bulk external dataset, e.g. wger, this workbook) / `inspiration` (Inspiration Inbox approvals, M5) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
-| License                         | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive                                                                                                                                                                                                    |
-| Attribution requirement         | What must be shown/stored per row                                                                                                                                                                                                                                                                      |
-| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; otherwise document the fallback, e.g. this workbook's normalized-name fallback in docs/EXERCISE_IMPORT.md)                                                                                                                   |
-| Redistribution constraint       | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data                                                                                                                                                                                                   |
+| Field                           | Fill in                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source name                     | Human-readable name for `exercise_sources.name`                                                                                                                                                                                                                                                                                |
+| `exercise_sources.kind`         | `dataset` (bulk external dataset, e.g. wger, this workbook) / `inspiration` (Inspiration Inbox approvals, one row per approved entry) / `user` (user-created exercises, no external origin) / `importer` (created incidentally by a non-KB importer, e.g. an unrecognized exercise met during a `WorkoutImporter` run per §26) |
+| License                         | Exact terms, quoted if available; mark `UNKNOWN` explicitly if unverified — never assume permissive                                                                                                                                                                                                                            |
+| Attribution requirement         | What must be shown/stored per row                                                                                                                                                                                                                                                                                              |
+| `external_source_id` convention | How a source row's stable ID is derived (native ID if the source has one; otherwise document the fallback, e.g. this workbook's normalized-name fallback in docs/EXERCISE_IMPORT.md)                                                                                                                                           |
+| Redistribution constraint       | Personal-use-only / open / unknown — state the practical limit on what CycleFit can do with the data                                                                                                                                                                                                                           |
 
 User-created exercises (`kind='user'`) and Inspiration-approved exercises
-(`kind='inspiration'`, post-MVP per docs/PRODUCT_SPEC.md §19) don't need a
-license entry here — they're first-party, licensed under whatever terms the
-CycleFit instance owner already has over their own data. All hand-created
-exercises share one global `kind='user'` source row; the creating account is
-recorded separately by `exercises.created_by`.
+(`kind='inspiration'`, docs/PRODUCT_SPEC.md §19) don't need a license entry
+here — they're first-party, licensed under whatever terms the CycleFit instance
+owner already has over their own data. All hand-created exercises share one
+global `kind='user'` source row; the creating account is recorded separately by
+`exercises.created_by`.
+
+An approved inspiration gets a `kind='inspiration'` row of its own instead: one
+per entry, not per exercise, because the clip is the source and two exercises
+spotted in the same clip came from the same place. `name` is the title the user
+typed, or the link's host, `url` is the link where there was one, and
+`attribution` reads "Approved from the inspiration inbox" — which is what the
+exercise detail screen shows. The row is matched on the URL, or on the name for
+an upload, so a second candidate from the same entry reuses it. Nothing is
+downloaded from the platform: only the file the user themselves supplied is
+stored (docs/INSPIRATION_PIPELINE.md).

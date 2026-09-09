@@ -25,6 +25,22 @@ import { seedCatalog } from "./seed-catalog";
  * journeys (PRODUCT_SPEC.md §27 journeys 4 and 5) need something to browse, and
  * counts they can predict.
  */
+/**
+ * The inspiration inbox, cleared before identity.
+ *
+ * `inspirations.user_id` cascades, so deleting users would take these with it —
+ * but the media files under `MEDIA_STORAGE_PATH` would stay, and a candidate
+ * row left over from an earlier run makes "the inbox is empty" false on the
+ * first screen a journey looks at. Child tables first, like every other list
+ * here, so a future foreign key fails loudly instead of leaving rows.
+ */
+const INSPIRATION_TABLES = [
+  "exercise_candidates",
+  "inspiration_segments",
+  "inspiration_media",
+  "inspirations",
+] as const;
+
 const IDENTITY_TABLES = [
   "sessions",
   "auth_challenges",
@@ -40,7 +56,8 @@ export const E2E_DATABASE_URL =
   "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e";
 
 /**
- * Clears every identity table, restoring first-user bootstrap.
+ * Clears the inspiration inbox and every identity table, restoring first-user
+ * bootstrap.
  *
  * Exported so a spec needing its own signed-in user can reclaim the bootstrap
  * rather than depending on another spec file having run first. Playwright gives
@@ -51,7 +68,7 @@ export const E2E_DATABASE_URL =
 export async function resetIdentity(pool: Pool): Promise<void> {
   // Child tables first: explicit ordering rather than relying on cascade, so
   // a future foreign-key change surfaces here instead of silently leaving rows.
-  for (const table of IDENTITY_TABLES) {
+  for (const table of [...INSPIRATION_TABLES, ...IDENTITY_TABLES]) {
     await pool.query(`delete from ${table}`);
   }
 }

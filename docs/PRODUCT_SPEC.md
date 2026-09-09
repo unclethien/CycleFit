@@ -44,8 +44,8 @@ App remains fully useful when AI is unavailable.
   recovery/energy/soreness, pain flags, schedule/equipment changes, preferences,
   skipped exercises, boredom, novelty preference.
 - **Inspiration Inbox**: save exercises from Instagram/TikTok/YouTube/uploads →
-  media resolver → processing → AI analysis → candidate → matching → user approval
-  → Knowledge Base → future planning. (Post-MVP.)
+  media resolver → sampled frames → AI analysis → candidate → matching → user
+  approval → Knowledge Base → future planning (§19).
 - **Exercise Knowledge Base**: normalized DB — exercises, aliases, variants,
   relationships, muscle/equipment mappings, movement patterns, modalities, media,
   sources, provenance, embeddings. Excel workbook is import source only, never the
@@ -298,8 +298,14 @@ not do this?" is a question the review has to answer; a blocked action carries
 its reasons. A pain-flagged exercise offers only substitute_exercise,
 add_recovery and no_change unblocked (§17). A timed exercise's deload surfaces
 as `decrease_weight` — the engine shortens the hold, and there is no separate
-kind for it. `introduce_inspiration_exercise` is always blocked until the
-inspiration pipeline exists (§19).
+kind for it. `introduce_inspiration_exercise` is unblocked exactly when the
+inbox (§19) holds an approved exercise that is not already planned in a cycle
+starting on or after its approval; it then proposes those exercises at two sets
+and the analysis's rep suggestion clamped to 5–20 (8–12 where there is none).
+With nothing approved it is offered blocked, so the review still answers "why
+can I not add an exercise I saw?". Because the offer speaks in sets and reps,
+an approved exercise whose modality is timed, isometric, distance or cardio is
+left out of it and is added to a cycle by hand instead.
 
 **Use deterministic plan.** From the review, one button drafts the next cycle:
 it keeps the previous cycle's structure and applies only the unblocked
@@ -363,8 +369,11 @@ every generated plan passes:
 - A new exercise is allowed only where a swap was offered, the exercise it
   replaces is actually gone from the plan, and it asks for no more sets and no
   more reps than the one it replaced.
-- Nothing from the inspiration pipeline: only established exercises and
-  progressions of them, until that pipeline exists (§19).
+- An exercise from the inbox (§19) is allowed only where the review offered
+  one: it has to be in that offer, name the offer's own move, stay inside the
+  sets and reps the offer proposed, ask for no duration, and appear at most
+  once in the fortnight. Everything else must be an established exercise or a
+  progression of one.
 
 Weights come from the engine either way. The app copies last cycle's weight
 onto each row, or the weight the named add-weight/deload move prescribed, and
@@ -389,17 +398,45 @@ draft with its reasons, for the record and for comparing models later. With
 `ENABLE_AI=false` the review offers only the deterministic plan and nothing
 else about the flow changes.
 
-## 19. Inspiration Inbox (post-MVP)
+## 19. Inspiration Inbox
 
-Route `/inspiration`: paste URL / upload video/image, view status, review
-detected exercise + suggested matches, approve/reject/create-variant/create-new/
-link-existing. MediaResolver interface (Instagram/TikTok/YouTube/generic/upload);
-scraping never a critical dependency — on URL failure request upload. Processing:
-resolver → persistent media → metadata → direct video AI or FFmpeg frames +
-transcript fallback → structured ExerciseMediaAnalysis (untrusted). Matching:
-taxonomy normalization → exact → alias → fuzzy → structured similarity →
-pgvector → user review. Never auto-insert canonical exercises from AI alone.
-Statuses: pending/processing/needs_review/approved/rejected/failed.
+Route `/inspiration`, reached from the library header: paste a URL or attach a
+video/image, watch each entry's status, then review what was detected against
+the exercises already in the library. Full pipeline in
+docs/INSPIRATION_PIPELINE.md.
+
+Saving: a URL is refused outright when it is not public http(s), and Instagram,
+TikTok and YouTube links are recorded and ask for the file instead — downloading
+platform video is a non-goal, and scraping is never a critical dependency. A
+direct media URL is fetched. An attached file is capped at 60 MB of video or
+12 MB of image and has to be in the mime allowlist. Media is stored on disk and
+served privately: a signed-in owner only, and never cached by the service
+worker.
+
+Processing has no daemon behind it. The inbox screen posts a drain while
+anything is waiting; the drain claims an entry, samples frames (FFmpeg for
+video), and asks the vision model for a structured, untrusted analysis. Frames
+are the model input — audio transcripts and direct video upload are deferred
+until a live probe justifies either. Each proposed exercise becomes a candidate,
+scored against the library by taxonomy normalization → exact → alias → fuzzy →
+structured similarity → pgvector, and every rung is recorded so the review can
+say how a match was found. A candidate is never inserted into the catalog on the
+model's word alone.
+
+Reviewing: per candidate, link it to an existing exercise, create a variant of
+one, create a new exercise, or reject it. A create names its modality, movement
+pattern, muscles and equipment from the taxonomy — the pattern is required,
+because the planner places an exercise in a cycle by its pattern and one created
+without it could never be planned — and the new exercise is an ordinary custom
+row with the inbox recorded as its source. Deleting an entry takes its media and
+candidates with it and leaves anything already approved in the library.
+
+Statuses: pending/processing/needs_review/approved/rejected/failed. A link
+waiting on its upload stays pending and says so. `failed` means the media could
+not be read at all; an analysis that failed, was malformed or found nothing
+still lands in `needs_review`, and with `ENABLE_AI=false` every entry does —
+the reader names the exercise and gets the same matches and the same four
+outcomes.
 
 ## 20. Auth
 
@@ -445,7 +482,8 @@ MVP = M0 foundation → M1 Excel import + KB → M2 logger WITH offline sync AND
 onboarding-only inputs, validated + approved like any draft; deterministic
 template as ENABLE_AI=false fallback) → M3 deterministic engine + cycle
 review → M4 AI review-driven adaptation (diff, full review UI, transactional
-approval). Post-MVP: M5 Inspiration Inbox, M6 workout refresh + enhancements
+approval). Post-MVP: M5 Inspiration Inbox (§19, shipped), M6 workout refresh +
+enhancements
 (notifications, importers, analytics, more progressions). PWA, not native —
 dogfood one full 14-day cycle on iPhone; Capacitor wrapper only on concrete
 failure (lost set / broken timer / janky logging). Contingency: first dogfoodable
@@ -487,9 +525,16 @@ compact inline list gets renumbered by the formatter.
 18. Plan approval: a drafted next cycle is edited, rejected, regenerated or
     swapped for the deterministic one, and approving it completes the measured
     cycle and starts the new one in one transaction
-19. Inspiration submission
-20. Candidate review
-21. Exercise matching
+19. Inspiration submission: a link the app will not download asks for the file
+    instead, an attached clip is queued, and the inbox screen drains it without
+    a worker behind it
+20. Candidate review: on a deployment with no model the reader names the
+    exercise; a candidate is linked to a match, created as a variant, created
+    new or rejected, and an approved one is in the library with the inbox named
+    as its source
+21. Exercise matching: matches are shown with how each was found and how close
+    it is, and an exercise approved from the inbox reaches the next cycle's plan
+    marked as coming from there
 22. Offline workout recovery (incl. cold-start: force-quit → airplane mode →
     open → log)
 23. Ask the coach a question from Today or a plan screen, under the name the

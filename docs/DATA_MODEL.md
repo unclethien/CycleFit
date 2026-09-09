@@ -517,28 +517,68 @@ cycle-owned audit. Conversation is not shared knowledge and must not be copied
 into analytics, training corpora or operational logs. No scheduled private-message
 expiry or analytics/training use is introduced by this storage foundation.
 
-## Domain: inspiration (M5 — shape fixed now)
+## Domain: inspiration
 
-**inspirations** — id, user_id FK, source_url text nullable, status
-enum(`pending`,`processing`,`needs_review`,`approved`,`rejected`,`failed`),
-title text, notes text, failure_reason text, created_at, updated_at.
+Shipped as
+[`schema/inspirations.ts`](../src/server/db/schema/inspirations.ts). The status
+and kind enums are generated from the wire contract's tuples
+(`src/lib/inspiration/contract.ts`) so the values Postgres enforces and the
+values the client parses cannot drift.
 
-**inspiration_media** — id, inspiration_id FK, kind enum(`video`,`image`),
-storage_path text, mime text, duration_seconds int nullable, width int,
-height int, source enum(`url_resolved`,`upload`), created_at.
+**inspirations** — id, user_id FK cascade, status
+enum(`pending`,`processing`,`needs_review`,`approved`,`rejected`,`failed`)
+default `pending`, source_url text nullable (null for a plain upload), title
+text, notes text, failure_reason text, resolver text nullable, needs_upload
+boolean default false, created_at, updated_at. Index on (user_id, created_at
+desc) for the inbox list. `failure_reason` is text rather than an enum because
+the reasons are copy the review screen renders and a new one must not need a
+migration. `needs_upload` is a flag, not a status: a platform link the app will
+not download stays `pending` and asks for the file.
 
-**inspiration_segments** — id, inspiration_media_id FK, start_seconds
-numeric(7,2), end_seconds numeric(7,2), ai_run_id FK nullable.
+The status is written in exactly four places: `pending` on submission,
+`processing` by the claim, `needs_review`/`failed` by the drain, and
+`approved`/`rejected`/`needs_review` recomputed from the entry's candidates
+after every review decision — never set directly by a decision, so a
+half-decided entry still describes all of them.
 
-**exercise_candidates** — id, inspiration_id FK, segment_id FK nullable,
-ai_run_id FK, proposed_name text, movement_pattern_raw text,
+**inspiration_media** — id, inspiration_id FK cascade **unique** (re-uploading
+replaces the row rather than leaving two paths), kind enum(`video`,`image`),
+storage_path text (`inspirations/<id>/<hash>.<ext>`, relative to
+`MEDIA_STORAGE_PATH` — bytes never live in Postgres), mime text, size_bytes int,
+duration_seconds int nullable, width int nullable, height int nullable, source
+enum(`url_resolved`,`upload`), created_at.
+
+**inspiration_segments** — id, inspiration_media_id FK cascade, start_seconds
+numeric(7,2), end_seconds numeric(7,2), ai_run_id FK nullable (the call that
+proposed the boundaries; null when a person did). Index on the media id.
+
+**exercise_candidates** — id, inspiration_id FK cascade, segment_id FK nullable
+(set null: losing the timestamps must not delete a decided candidate),
+ai_run_id FK **nullable**, proposed_name text, movement_pattern_raw text,
 primary_muscles_raw jsonb, secondary_muscles_raw jsonb, equipment_raw jsonb,
 benefits jsonb, suggested_rep_min int, suggested_rep_max int,
-confidence numeric(3,2), normalized jsonb (post-taxonomy-normalization),
-match_results jsonb (ranked: exact/alias/fuzzy/structured/vector scores),
-status enum(`pending_review`,`linked`,`created_new`,`created_variant`,
-`rejected`), resolved_exercise_id FK nullable, decided_at, created_at.
-AI candidates NEVER auto-insert into exercises; resolution requires user action.
+confidence numeric(3,2), normalized jsonb (post-taxonomy-normalization, with an
+`unresolved` list for raw words that mapped onto nothing),
+match_results jsonb (per-rung scores and a merged `ranked` list: exact/alias/
+fuzzy/structured/vector), status enum(`pending_review`,`linked`,`created_new`,
+`created_variant`,`rejected`) default `pending_review`, resolved_exercise_id FK
+nullable set null (removing an exercise leaves the decision on the record),
+position int (display order as the analysis listed them), decided_at nullable,
+created_at. Indexes on (inspiration_id, position), resolved_exercise_id and
+ai_run_id.
+
+`ai_run_id` is nullable because a candidate can be entirely hand-authored: with
+`ENABLE_AI=false`, or after an analysis that came back unusable, the person
+names the exercise and no model call stands behind the row (confidence 1.00).
+Raw strings never create taxonomy rows (§10). AI candidates NEVER auto-insert
+into exercises; resolution requires user action, and the approved exercise is an
+ordinary custom `exercises` row whose `source_id` points at an
+`exercise_sources` row of kind `inspiration`.
+
+A next-cycle draft records the same provenance: `planned_exercises.source_type`
+is `inspiration` for a row added from the inbox, and the `plan_drafts.diff`
+envelope carries that `sourceType` on an `added` change so the plan screen can
+say where the exercise came from.
 
 ## Domain: notifications (M6 — shape fixed now)
 

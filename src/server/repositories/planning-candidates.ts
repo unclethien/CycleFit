@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import {
   restrictedPatternSlugsOf,
@@ -149,4 +149,70 @@ export async function findPlanningCandidates(
   });
 
   return { candidates, equipmentSlugs, restrictions, restrictedExerciseIds };
+}
+
+/**
+ * The same catalog read, narrowed to named exercises and with no selection
+ * applied.
+ *
+ * The pool read above caps a pattern and ceilings the difficulty, which is the
+ * right shape for "pick something for this user" but the wrong one for "this
+ * exercise was explicitly approved": an approved exercise that lost the cap
+ * would be rejected by gate 3 as if it had never been offered. The joins stay
+ * identical, so an exercise still needs a rank-1 pattern and a primary piece
+ * of equipment the user owns to be plannable at all.
+ */
+export async function findPlanningCandidatesByIds(
+  userId: string,
+  exerciseIds: readonly string[],
+  tx: TransactionRunner = db,
+): Promise<PlanCandidate[]> {
+  if (exerciseIds.length === 0) return [];
+
+  const rows = await tx
+    .select({
+      exerciseId: exercises.id,
+      name: exercises.name,
+      modality: exercises.modality,
+      laterality: exercises.laterality,
+      difficulty: exercises.difficulty,
+      patternSlug: movementPatterns.slug,
+      equipmentSlug: equipment.slug,
+    })
+    .from(exercises)
+    .innerJoin(
+      exerciseMovementPatterns,
+      and(
+        eq(exerciseMovementPatterns.exerciseId, exercises.id),
+        eq(exerciseMovementPatterns.rank, 1),
+      ),
+    )
+    .innerJoin(
+      movementPatterns,
+      eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
+    )
+    .innerJoin(
+      exerciseEquipment,
+      and(
+        eq(exerciseEquipment.exerciseId, exercises.id),
+        eq(exerciseEquipment.role, "primary"),
+      ),
+    )
+    .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
+    .innerJoin(
+      userEquipment,
+      and(
+        eq(userEquipment.equipmentId, equipment.id),
+        eq(userEquipment.userId, userId),
+      ),
+    )
+    .where(and(eq(exercises.active, true), inArray(exercises.id, [...exerciseIds])));
+
+  // One candidate per exercise: a row joined twice through two owned pieces of
+  // equipment is the same exercise, and the gates read the first match.
+  const byId = new Map<string, PlanCandidate>();
+  for (const row of rows) {
+    if (!byId.has(row.exerciseId)) byId.set(row.exerciseId, row);
+  }
+  return [...byId.values()];
 }

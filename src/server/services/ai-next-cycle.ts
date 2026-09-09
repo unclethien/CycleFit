@@ -27,6 +27,12 @@ import { getAiGateway, type AiGateway } from "@/server/ai/gateway";
 import { db } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
 import { insertDraft, readDraftDigest } from "@/server/repositories/plan-drafts";
+import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
+import {
+  inspirationGateOffer,
+  inspirationOfferOf,
+  type InspirationOffer,
+} from "@/server/services/inspirations";
 import {
   buildNextCyclePayload,
   gateActionsOf,
@@ -107,8 +113,18 @@ export async function generateNextCycle(
   const { context, replacing } = gated;
   const actions = gateActionsOf(context.review.actions);
   const previous = previousCycleForGates(context.previous);
+  const offer = inspirationOfferOf(context.review.actions);
 
-  const attempt = await askTheModel(gateway, userId, context, actions, previous);
+  /*
+   * The offered exercises join the pool for the model's attempt only. They are
+   * not candidates the engine picked for this user — they are exercises the
+   * user approved from the inbox — so widening the pool the deterministic
+   * planner chooses from would let an approval quietly rewrite a plan nobody
+   * asked the model for.
+   */
+  const offered = await withOfferedCandidates(userId, context, offer);
+
+  const attempt = await askTheModel(gateway, userId, offered, actions, previous, offer);
 
   if (attempt.ok) {
     const stored = await storeNextCycle({
@@ -119,7 +135,7 @@ export async function generateNextCycle(
       source: "ai",
       payload: attempt.payload,
       plan: attempt.plan,
-      diff: nextCycleDiff(context, attempt.payload),
+      diff: nextCycleDiff(offered, attempt.payload),
       replacing,
     });
 
@@ -192,6 +208,7 @@ async function askTheModel(
   context: NextCyclePlanContext,
   actions: readonly ReviewAction[],
   previous: PreviousCycleForGates,
+  offer: InspirationOffer | null,
 ): Promise<ModelAttempt> {
   const result = await gateway.generateWorkoutPlan({
     userId,
@@ -200,7 +217,7 @@ async function askTheModel(
     profile: context.planning.profile,
     candidates: context.planning.pool.candidates,
     allowedActions: offeredActions(context.review.actions),
-    review: reviewPromptData(context),
+    review: reviewPromptData(context, offer),
   });
 
   if (result.outcome !== "ok") {
@@ -211,7 +228,12 @@ async function askTheModel(
     };
   }
 
-  const gates: NextCycleContext = { ...gateContextOf(context), actions, previous };
+  const gates: NextCycleContext = {
+    ...gateContextOf(context),
+    actions,
+    previous,
+    inspiration: inspirationGateOffer(offer),
+  };
   const judged = validateNextCycle(result.data, gates);
 
   if (!judged.ok) {
@@ -323,7 +345,10 @@ function offeredActions(actions: readonly AllowedActionView[]): AllowedAction[] 
  * spread from the envelope, so a metric added later has to be named here before
  * it is sent to a third-party model.
  */
-function reviewPromptData(context: NextCyclePlanContext): ReviewPromptData {
+function reviewPromptData(
+  context: NextCyclePlanContext,
+  offer: InspirationOffer | null,
+): ReviewPromptData {
   const { review } = context;
   const { metrics } = review;
 
@@ -335,7 +360,7 @@ function reviewPromptData(context: NextCyclePlanContext): ReviewPromptData {
     scheduledWorkouts: metrics.scheduledWorkouts,
     records: metrics.records,
     missingData: [...metrics.missingData],
-    inspiration: [],
+    inspiration: offer?.exercises ?? [],
     previousCycle: previousCyclePrompt(context),
   };
 }
@@ -463,4 +488,51 @@ const ENGINE_DECISIONS: readonly string[] = [
 
 function isEngineDecision(kind: string): boolean {
   return ENGINE_DECISIONS.includes(kind);
+}
+
+/**
+ * The same planning context with the review's approved exercises in the pool.
+ *
+ * Gate 3 refuses any exercise that was not offered as a candidate, and the
+ * pool read exists to answer "what should this user be given" — it caps a
+ * movement pattern and ceilings the difficulty, so an approved exercise can
+ * lose its place to an ordinary one. Adding the offered ids back by hand keeps
+ * the filter honest and still lets the one thing the review explicitly
+ * authorised be planned.
+ *
+ * An offered exercise with no rank-1 movement pattern, or whose primary
+ * equipment the user does not own, still does not arrive: gate 4 would refuse
+ * it at approval, and offering the model a row it cannot plan is worse than
+ * offering nothing.
+ */
+async function withOfferedCandidates(
+  userId: string,
+  context: NextCyclePlanContext,
+  offer: InspirationOffer | null,
+): Promise<NextCyclePlanContext> {
+  if (offer === null) return context;
+
+  const missing = offer.exercises
+    .map((exercise) => exercise.exerciseId)
+    .filter((exerciseId) => !context.planning.gates.candidatesById.has(exerciseId));
+
+  if (missing.length === 0) return context;
+
+  const extra = await findPlanningCandidatesByIds(userId, missing);
+  if (extra.length === 0) return context;
+
+  const candidatesById = new Map(context.planning.gates.candidatesById);
+  for (const candidate of extra) candidatesById.set(candidate.exerciseId, candidate);
+
+  return {
+    ...context,
+    planning: {
+      ...context.planning,
+      pool: {
+        ...context.planning.pool,
+        candidates: [...context.planning.pool.candidates, ...extra],
+      },
+      gates: { ...context.planning.gates, candidatesById },
+    },
+  };
 }

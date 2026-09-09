@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -192,6 +192,43 @@ describe("plan diff panel", () => {
     );
     expect(moved.textContent).toContain("Moved");
     expect(moved.textContent).toContain("Day 3 → Day 4");
+  });
+
+  it("says an added exercise came from the inbox only when the diff says so", () => {
+    renderPanel();
+
+    const day = within(screen.getByTestId("plan-diff-day-0"));
+    // The stored addition carries no source, so nothing claims one.
+    expect(day.getByTestId(`plan-diff-change-${SQUAT}`).textContent).not.toContain(
+      "From your inbox",
+    );
+
+    cleanup();
+    const withSource = diff();
+    const added = withSource.days[0]?.changes[1];
+    if (added?.kind !== "added") throw new Error("fixture lost its addition");
+    added.sourceType = "inspiration";
+    renderPanel({ diff: withSource });
+
+    const row = within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+      `plan-diff-change-${SQUAT}`,
+    );
+    expect(row.textContent).toContain("Added");
+    expect(row.textContent).toContain("From your inbox");
+
+    // A swap is an established pick, not an inbox one.
+    cleanup();
+    const established = diff();
+    const swap = established.days[0]?.changes[1];
+    if (swap?.kind !== "added") throw new Error("fixture lost its addition");
+    swap.sourceType = "established";
+    renderPanel({ diff: established });
+
+    expect(
+      within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+        `plan-diff-change-${SQUAT}`,
+      ).textContent,
+    ).not.toContain("From your inbox");
   });
 
   it("names the progression rule in words rather than its enum value", () => {

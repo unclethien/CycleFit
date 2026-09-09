@@ -74,14 +74,14 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: /(coach-conversation|ai-next-cycle)\.spec\.ts/,
+      testIgnore: /(coach-conversation|ai-next-cycle|inspiration-ai)\.spec\.ts/,
     },
     {
       // The journeys that need a model to exist at all, and only those:
       // everything else must keep running against a deployment with none.
       name: "chromium-ai",
       use: { ...devices["Desktop Chrome"], baseURL: aiBaseURL },
-      testMatch: /(coach-conversation|ai-next-cycle)\.spec\.ts/,
+      testMatch: /(coach-conversation|ai-next-cycle|inspiration-ai)\.spec\.ts/,
     },
   ],
 
@@ -126,10 +126,13 @@ export default defineConfig({
         AI_GATEWAY_API_KEY: "e2e-stub-key-not-a-credential",
         AI_PLANNER_MODEL: "stub/planner-model",
         AI_FAST_MODEL: "stub/coach-model",
-        // Named because boot validation demands the whole set with AI on, not
-        // because the journeys use them: embeddings stay off and no journey
-        // asks for a video.
+        // The inspiration journey analyses an uploaded image through this
+        // role, so the stub answers a media request under this name. Sampled
+        // frames go out as image parts either way, which is why an image needs
+        // no ffmpeg on the machine running the suite.
         AI_VIDEO_MODEL: "stub/video-model",
+        // Named because boot validation demands the whole set with AI on:
+        // embeddings stay off, so nothing asks this role for anything.
         AI_EMBEDDING_MODEL: "stub/embedding-model",
         PORT: String(AI_PORT),
       },

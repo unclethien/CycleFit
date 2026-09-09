@@ -288,6 +288,28 @@ export async function setInspirationStatus(
     .where(eq(inspirations.id, id));
 }
 
+/**
+ * Rename an entry, or give it notes.
+ *
+ * Only the fields the caller names: attaching a file to an entry a resolver
+ * created carries the title the person typed on the upload form, and a blank
+ * field there must not erase the one the resolver already found.
+ */
+export async function updateInspirationDetails(
+  tx: TransactionRunner,
+  id: string,
+  input: { title?: string | null; notes?: string | null },
+): Promise<void> {
+  const changes = {
+    ...(input.title == null ? {} : { title: input.title }),
+    ...(input.notes == null ? {} : { notes: input.notes }),
+  };
+
+  if (Object.keys(changes).length === 0) return;
+
+  await tx.update(inspirations).set(changes).where(eq(inspirations.id, id));
+}
+
 /** Clear the upload prompt once the bytes have arrived. */
 export async function clearNeedsUpload(
   tx: TransactionRunner,

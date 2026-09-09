@@ -179,14 +179,26 @@ export function LibraryScreen({
               : `${totalCount.toLocaleString()} exercise${totalCount === 1 ? "" : "s"}`}
           </div>
         </div>
-        <Link
-          href="/library/new"
-          className="iconbtn"
-          aria-label="New exercise"
-          data-testid="new-exercise-link"
-        >
-          <Icon name="plus" />
-        </Link>
+        {/* Two ways to add an exercise, side by side: type one in, or review
+            what came out of a video you saved. */}
+        <div className="row" style={{ gap: 8 }}>
+          <Link
+            href="/inspiration"
+            className="iconbtn"
+            aria-label="Inspiration inbox"
+            data-testid="inspiration-link"
+          >
+            <Icon name="sparkles" />
+          </Link>
+          <Link
+            href="/library/new"
+            className="iconbtn"
+            aria-label="New exercise"
+            data-testid="new-exercise-link"
+          >
+            <Icon name="plus" />
+          </Link>
+        </div>
       </div>
 
       {/* The "Meaning" mode retires itself once the deployment says it has no

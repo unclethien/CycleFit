@@ -54,7 +54,15 @@ const RIGHT_TABS: readonly Tab[] = [
     // from it.
     owns: ["/history"],
   },
-  { href: "/library", label: "Library", icon: "list", testId: "library-link" },
+  {
+    href: "/library",
+    label: "Library",
+    icon: "list",
+    testId: "library-link",
+    // The inbox is reached from the library header and approves into the
+    // catalog, so it belongs to this tab rather than leaving the bar dark.
+    owns: ["/inspiration"],
+  },
 ];
 
 /** `/plan/abc` lights Plan; `/planning` would not. */

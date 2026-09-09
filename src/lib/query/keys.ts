@@ -8,8 +8,7 @@ import type { ExerciseListParams } from "@/lib/exercises/list-params";
  * result — keying on a subset and re-filtering client-side reintroduces a
  * second, divergent notion of "what matches".
  *
- * Later phases add `sessionKeys`, `planDraftKeys` and `inspirationKeys` here in
- * the same shape.
+ * Later phases add `sessionKeys` and `planDraftKeys` here in the same shape.
  */
 
 export const authKeys = {
@@ -146,4 +145,17 @@ export const statsKeys = {
   muscles: (days: number) => [...statsKeys.all, "muscles", days] as const,
   exercises: () => [...statsKeys.all, "exercises"] as const,
   series: (exerciseId: string) => [...statsKeys.all, "series", exerciseId] as const,
+};
+
+/**
+ * The inspiration inbox. `list` takes no argument: the inbox is one user's
+ * whole queue in one order, and there is nothing to filter it by — a status
+ * filter would be a slice of a list the screen already holds.
+ */
+export const inspirationKeys = {
+  all: ["inspirations"] as const,
+  lists: () => [...inspirationKeys.all, "list"] as const,
+  list: () => [...inspirationKeys.lists()] as const,
+  details: () => [...inspirationKeys.all, "detail"] as const,
+  detail: (id: string) => [...inspirationKeys.details(), id] as const,
 };

@@ -380,6 +380,24 @@ describe("computing a review", () => {
     }
   });
 
+  it("offers the inbox action blocked while nothing has been approved", async () => {
+    await logTwoWorkouts();
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    const inbox = computed.review.actions.find(
+      (action) => action.action === "introduce_inspiration_exercise",
+    );
+
+    // Offered even with an empty inbox: "why can I not add an exercise I saw?"
+    // is a question the review answers rather than one it omits.
+    expect(inbox?.blocked).toBe(true);
+    expect(inbox?.proposed).toBeNull();
+    expect(inbox?.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
+      "no_inspiration_approved",
+    ]);
+  });
+
   it("goes stale when a workout is finished late, and recompute takes it in", async () => {
     await logTwoWorkouts();
 

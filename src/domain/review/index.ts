@@ -17,6 +17,7 @@ export {
   type DayExerciseCount,
   type DayLength,
   type DayPlacement,
+  type InspirationApproval,
 } from "./allowed-actions";
 export {
   buildDeterministicDraft,
