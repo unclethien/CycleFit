@@ -11,6 +11,10 @@ import {
   PROMPT_VERSION,
 } from "@/server/ai/prompts/first-cycle-v1";
 import {
+  buildNextCycleMessages,
+  NEXT_CYCLE_PROMPT_VERSION,
+} from "@/server/ai/prompts/next-cycle-v1";
+import {
   COACH_RESPONSE_SCHEMA_VERSION,
   coachResponseJsonSchema,
   coachResponseSchema,
@@ -133,11 +137,32 @@ export class OmniRouterGateway implements AiGateway {
   ): Promise<AiResult<PlanDraftPayload>> {
     const { config, runs } = this.deps;
 
+    /*
+     * Which prompt this is, decided before the run row is opened.
+     *
+     * A review to adapt from and no `review` block is a caller that assembled
+     * half an input: the model would be asked to progress a cycle it was never
+     * shown, and every draft it returned would fail the action gates. Thrown
+     * rather than returned as a failure outcome — a fallback is the answer to a
+     * model that misbehaved, not to a bug on this side of the call.
+     */
+    const reviewMode = input.cycleReviewId !== null;
+
+    if (reviewMode && input.review === undefined) {
+      throw new Error(
+        "generateWorkoutPlan was given a cycleReviewId with no `review` block; the next-cycle prompt cannot be built without it.",
+      );
+    }
+
+    const messages = reviewMode
+      ? buildNextCycleMessages(input)
+      : buildFirstCycleMessages(input);
+
     const runId = await runs.startRun({
       userId: input.userId,
       task: "plan_generation",
       requestedModel: config.plannerModel,
-      promptVersion: PROMPT_VERSION,
+      promptVersion: reviewMode ? NEXT_CYCLE_PROMPT_VERSION : PROMPT_VERSION,
       schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
       inputHash: hashInput(input),
     });
@@ -147,7 +172,7 @@ export class OmniRouterGateway implements AiGateway {
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
         model: config.plannerModel,
-        messages: buildFirstCycleMessages(input),
+        messages,
         schemaName: PLAN_DRAFT_SCHEMA_NAME,
         jsonSchema: planDraftJsonSchema,
         temperature: PLANNER_TEMPERATURE,

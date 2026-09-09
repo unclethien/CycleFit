@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
+import {
+  PLAN_DRAFT_SCHEMA_VERSION,
+  type PlannerProfile,
+  type PreviousCycleExercisePrompt,
+  type PreviousCyclePromptData,
+} from "@/domain/planning/contract";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import type { AiRunWriter } from "@/server/repositories/ai-runs";
 
@@ -63,7 +68,31 @@ export type FakeGatewayFault =
    * an action nobody offered. The conversation service, not the schema, has to
    * refuse it, and this is how a test reaches that check without a network.
    */
-  | "forged_action";
+  | "forged_action"
+  /**
+   * A plan that cites a real action and then asks for more than the action
+   * allows — one extra set. The schema accepts it and only the progression cap
+   * gate refuses it, which is the check this fault exists to reach.
+   */
+  | "over_cap";
+
+/**
+ * The faults that shape the answer rather than failing the call: the JSON
+ * parses and the transport succeeded, so only a domain gate can catch them.
+ */
+type FakeGatewayOutputFault = "outside_pool" | "forged_action" | "over_cap";
+
+type FakeGatewayTransportFault = Exclude<FakeGatewayFault, FakeGatewayOutputFault>;
+
+const OUTPUT_FAULTS = [
+  "outside_pool",
+  "forged_action",
+  "over_cap",
+] as const satisfies readonly FakeGatewayOutputFault[];
+
+function isTransportFault(fault: FakeGatewayFault): fault is FakeGatewayTransportFault {
+  return !OUTPUT_FAULTS.some((output) => output === fault);
+}
 
 export type FakeGatewayOptions = {
   /**
@@ -79,10 +108,7 @@ const FAILURE_OUTCOME = {
   zod: "failed_validation",
   timeout: "timeout",
   error: "failed_error",
-} as const satisfies Record<
-  Exclude<FakeGatewayFault, "outside_pool" | "forged_action">,
-  AiFailureOutcome
->;
+} as const satisfies Record<FakeGatewayTransportFault, AiFailureOutcome>;
 
 /**
  * A well-formed uuid belonging to no exercise. Parses, then fails the gate that
@@ -106,6 +132,16 @@ function ok<T>(data: T, runId: string): AiResult<T> {
   return { outcome: "ok", data, runId, resolvedModel: null, repaired: false };
 }
 
+/** The plan as the requested fault leaves it; untouched when there is none. */
+function misbehaved(
+  plan: PlanDraftPayload,
+  fault: FakeGatewayFault | undefined,
+): PlanDraftPayload {
+  if (fault === "outside_pool") return withPhantomExercise(plan);
+  if (fault === "over_cap") return withExtraSet(plan);
+  return plan;
+}
+
 /** The same plan, with one exercise swapped for one nobody was offered. */
 function withPhantomExercise(plan: PlanDraftPayload): PlanDraftPayload {
   let swapped = false;
@@ -120,6 +156,37 @@ function withPhantomExercise(plan: PlanDraftPayload): PlanDraftPayload {
         ...day,
         exercises: day.exercises.map((exercise, index) =>
           index === 0 ? { ...exercise, exerciseId: PHANTOM_EXERCISE_ID } : exercise,
+        ),
+      };
+    }),
+  };
+}
+
+/**
+ * The same plan, asking for one more set than its action allows.
+ *
+ * The first row that cites an action, because that is the row a gate can
+ * compare with something: a set added to a row with no action would only fail
+ * the substitution rule, which is a different check.
+ */
+function withExtraSet(plan: PlanDraftPayload): PlanDraftPayload {
+  let bumped = false;
+
+  return {
+    ...plan,
+    days: plan.days.map((day) => {
+      if (bumped) return day;
+
+      const target = day.exercises.findIndex(
+        (exercise) => exercise.allowedActionId !== null,
+      );
+      if (target === -1) return day;
+      bumped = true;
+
+      return {
+        ...day,
+        exercises: day.exercises.map((exercise, index) =>
+          index === target ? { ...exercise, sets: exercise.sets + 1 } : exercise,
         ),
       };
     }),
@@ -147,7 +214,7 @@ export class FakeGateway implements AiGateway {
 
     const fault = this.options.failWith;
 
-    if (fault !== undefined && fault !== "outside_pool" && fault !== "forged_action") {
+    if (fault !== undefined && isTransportFault(fault)) {
       const outcome = FAILURE_OUTCOME[fault];
       await this.finish(runId, outcome, startedAt, outcome === "failed_validation");
 
@@ -161,7 +228,7 @@ export class FakeGateway implements AiGateway {
 
     await this.finish(runId, "ok", startedAt, false);
 
-    return ok(fault === "outside_pool" ? withPhantomExercise(plan) : plan, runId);
+    return ok(misbehaved(plan, fault), runId);
   }
 
   /**
@@ -186,7 +253,7 @@ export class FakeGateway implements AiGateway {
 
     const fault = this.options.failWith;
 
-    if (fault !== undefined && fault !== "outside_pool" && fault !== "forged_action") {
+    if (fault !== undefined && isTransportFault(fault)) {
       const outcome = FAILURE_OUTCOME[fault];
       await this.finish(runId, outcome, startedAt, outcome === "failed_validation");
 
@@ -278,8 +345,18 @@ export class FakeGateway implements AiGateway {
 /**
  * A later cycle: there is history behind it, so every exercise cites one of the
  * engine's allowed actions and nothing is invented.
+ *
+ * With the previous cycle in hand the fake plans the way the real planner is
+ * asked to: the same days carrying the same exercises, each taking the first
+ * action it was offered. Without it — a caller that assembled only the action
+ * list — the actions are dealt round-robin across an invented split, which is
+ * all a test of the allowed-action contract needs.
  */
 function adaptedCycle(input: PlanGenerationInput): PlanDraftPayload {
+  if (input.review !== undefined) {
+    return reproducedCycle(input.profile, input.review.previousCycle);
+  }
+
   const days: PlanDraftDay[] = [];
 
   for (let dayOffset = 0; dayOffset < CYCLE_DAYS; dayOffset += 1) {
@@ -336,6 +413,102 @@ function adaptedCycle(input: PlanGenerationInput): PlanDraftPayload {
       "Generated by FakeGateway. Deterministic placeholder — no model was called.",
     warnings: [],
     days,
+  };
+}
+
+/**
+ * The reviewed cycle again, one offered action at a time.
+ *
+ * Day for day, group for group, exercise for exercise in the order they were
+ * given: the fake is standing in for a planner whose instructions are to keep
+ * the plan and move a target only where the engine says it may. Each exercise
+ * takes the first action it was offered — the engine puts its progression move
+ * first — and copies whatever that action proposes over the previous targets,
+ * leaving alone every target the action is silent about.
+ */
+function reproducedCycle(
+  profile: PlanGenerationInput["profile"],
+  previous: PreviousCyclePromptData,
+): PlanDraftPayload {
+  let applied = 0;
+
+  const days = [...previous.days]
+    .sort((a, b) => a.dayOffset - b.dayOffset)
+    .map((day) => {
+      const exercises = day.isRest
+        ? []
+        : day.exercises.map((exercise) =>
+            reproducedExercise(exercise, profile.effortScale),
+          );
+      applied += exercises.filter(
+        (exercise) => exercise.allowedActionId !== null,
+      ).length;
+
+      return {
+        dayOffset: day.dayOffset,
+        name: day.name,
+        isRest: day.isRest,
+        groups: day.groups,
+        exercises,
+      } satisfies PlanDraftDay;
+    });
+
+  return {
+    schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+    cycleTitle: "Fake adapted cycle",
+    summary: `Generated by FakeGateway. The same ${String(days.length)} days as last cycle, applying ${String(applied)} of the engine's actions.`,
+    warnings: [],
+    days,
+  };
+}
+
+/**
+ * One previous row, with the first action it was offered applied to it.
+ *
+ * A target the action does not propose is repeated exactly, which is what makes
+ * the result something the progression cap gate can accept: every number in the
+ * row came either from the action or from the cycle before it. `sourceType`
+ * follows from whether anything actually moved rather than from the action's
+ * name — an action that proposes the targets a row already had has changed
+ * nothing, whatever it is called.
+ */
+function reproducedExercise(
+  exercise: PreviousCycleExercisePrompt,
+  effortScale: PlannerProfile["effortScale"],
+): PlanDraftExercise {
+  const action = exercise.offeredActions[0] ?? null;
+  const proposed = action?.proposed ?? null;
+
+  const sets = Math.max(1, proposed?.sets ?? exercise.sets ?? 1);
+  const repMin = proposed?.repMin ?? exercise.repMin;
+  const repMax = proposed?.repMax ?? exercise.repMax;
+  const targetDurationSeconds =
+    proposed?.targetDurationSeconds ?? exercise.targetDurationSeconds;
+
+  const moved =
+    sets !== exercise.sets ||
+    repMin !== exercise.repMin ||
+    repMax !== exercise.repMax ||
+    targetDurationSeconds !== exercise.targetDurationSeconds;
+
+  return {
+    groupId: exercise.groupId,
+    plannedSets: null,
+    exerciseId: exercise.exerciseId,
+    allowedActionId: action?.id ?? null,
+    sets,
+    repMin,
+    repMax,
+    targetDurationSeconds,
+    targetRir: effortScale === "rir" ? exercise.targetRir : null,
+    targetRpe: effortScale === "rpe" ? exercise.targetRpe : null,
+    restSeconds: exercise.restSeconds ?? 0,
+    progressionStrategy: exercise.progressionStrategy,
+    sourceType: moved ? "progression" : "established",
+    explanation:
+      action === null
+        ? "Fake plan: kept as it was."
+        : `Fake plan: applying "${action.kind}".`,
   };
 }
 

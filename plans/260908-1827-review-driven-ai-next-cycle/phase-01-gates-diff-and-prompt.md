@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Gates, diff and prompt"
-status: pending
+status: completed
 ---
 
 # Phase 1: Gates, diff and prompt
@@ -41,10 +41,28 @@ touches the database or a route.
 
 ## Todo
 
-- [ ] A1: `GateId` widened; `validateNextCycle` with gates 11–13; `applyActionLoads`; `diffPlans`; `plan-diff.ts` contract; unit tests.
-- [ ] A2: `review` block on `PlanGenerationInput`; `next-cycle-v1.ts`; gateway prompt switch; fake gateway review mode and `over_cap`; stub `next_cycle_plan`; unit tests.
+- [x] A1: `GateId` widened; `validateNextCycle` with gates 11–13; `applyActionLoads`; `diffPlans`; `plan-diff.ts` contract; unit tests.
+- [x] A2: `review` block on `PlanGenerationInput`; `next-cycle-v1.ts`; gateway prompt switch; fake gateway review mode and `over_cap`; stub `next_cycle_plan`; unit tests.
 
 ## Success Criteria
 
 - Typecheck, lint, prettier and the unit project green for both agents; no file touched by both.
 - The fake gateway's review-mode draft passes `validateNextCycle` against the same actions and previous cycle (A1 adds this cross-check test once A2's fake lands, or the controller does).
+
+## Checkpoint 2026-09-08
+
+Two agents, disjoint files, no conflicts; both runs were cut once by an API
+limit and resumed from their transcripts. Two decisions beyond the requirements:
+`ReviewAction` carries `blocked` and `PreviousCycleForGates` carries `unit`,
+because gates 11/12 reason about unblocked actions and a proposed load is in the
+user's unit while plan rows store kilograms. Gate 11 treats a row that names no
+action but existed last cycle as held (targets must equal the previous row):
+the assembler can leave an exercise with nothing unblocked, and both doubles
+emit `allowedActionId: null` for it; only a row with no baseline is a
+substitution or nothing. The cross-check landed in
+`tests/unit/planning/validate-next-cycle.test.ts`: the fake gateway's
+review-mode answer passes the gates against the same actions. The next-cycle
+prompt shares its rule text with the first-cycle prompt through
+`src/server/ai/prompts/plan-rules.ts`; the first-cycle output is unchanged.
+Gates: typecheck, lint, prettier, unit + dom 159 files / 2101 tests. Reports:
+`plans/reports/fullstack-260908-ai-next-cycle-a{1-gates-diff,2-prompt-gateway}.md`.

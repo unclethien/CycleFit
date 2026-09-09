@@ -185,6 +185,81 @@ export function toPlannerProfile(
   };
 }
 
+/**
+ * One move the review offers for one exercise, as the planner is shown it.
+ *
+ * `proposed` is the target bundle the action would apply, with null on every
+ * target it leaves alone, and null altogether for a move that changes no
+ * target (`keep`, `no_change`, `substitute_exercise`). Never a load: the app
+ * copies the weight from the action itself after the plan comes back, so a
+ * number here would only give a model something to round.
+ */
+export type OfferedActionPrompt = {
+  id: string;
+  kind: string;
+  proposed: {
+    sets: number | null;
+    repMin: number | null;
+    repMax: number | null;
+    targetDurationSeconds: number | null;
+  } | null;
+};
+
+/** One row of the reviewed cycle, with the moves the engine allows on it. */
+export type PreviousCycleExercisePrompt = {
+  exerciseId: string;
+  name: string;
+  sets: number | null;
+  repMin: number | null;
+  repMax: number | null;
+  targetDurationSeconds: number | null;
+  targetRir: number | null;
+  targetRpe: number | null;
+  restSeconds: number | null;
+  progressionStrategy: string;
+  groupId: string | null;
+  /** The review's verdict on this exercise: first, up, hold, deload, off, pain. */
+  status: string;
+  /** Unblocked actions only, the engine's progression move first. */
+  offeredActions: OfferedActionPrompt[];
+};
+
+/**
+ * The reviewed fortnight as the planner sees it, already rotated onto the new
+ * start so `dayOffset` means the same thing in the prompt, in the gates and in
+ * the stored diff. Blocked actions are absent: a move the engine refuses is
+ * not a move the planner may weigh.
+ */
+export type PreviousCyclePromptData = {
+  days: {
+    dayOffset: number;
+    name: string;
+    isRest: boolean;
+    exercises: PreviousCycleExercisePrompt[];
+    groups: PlanDraftGroup[];
+  }[];
+};
+
+/**
+ * What the finished cycle's review says, for a planner adapting it.
+ *
+ * Deliberately the review's own numbers rather than a narrative: adherence and
+ * set completion are computed from the log, and a planner that had to infer
+ * them from raw sessions would be inferring the one thing the app already
+ * knows. `missingData` names what the review could not measure, so the plan can
+ * say so instead of planning around a gap it cannot see.
+ */
+export type ReviewPromptData = {
+  window: { startsOn: string; endsOn: string };
+  adherencePct: number;
+  setCompletionPct: number;
+  completedWorkouts: number;
+  scheduledWorkouts: number;
+  records: number;
+  missingData: string[];
+  previousCycle: PreviousCyclePromptData;
+};
+
 export type PlanGenerationInput = {
   userId: string;
   /** Null for the first cycle, which is generated from onboarding answers. */
@@ -196,6 +271,12 @@ export type PlanGenerationInput = {
   candidates: PlanCandidate[];
   /** Empty for the first cycle; the engine's legal moves for later ones. */
   allowedActions: AllowedAction[];
+  /**
+   * Present exactly when `cycleReviewId` is set: the review the next fortnight
+   * is adapted from, and the cycle it reviewed. Absent for a first cycle, which
+   * has nothing to adapt.
+   */
+  review?: ReviewPromptData | undefined;
 };
 
 export type PlanDraftExercise = {
