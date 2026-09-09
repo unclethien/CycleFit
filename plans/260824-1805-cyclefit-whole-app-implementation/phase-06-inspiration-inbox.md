@@ -162,6 +162,8 @@ Commits `c0561c4` (schema, migration 0018, gateway, gates) and `10be360`
 followed. Every criterion above is ticked from the child plan's evidence.
 Deliberately not done: transcript extraction, direct video input to the model,
 Instagram/TikTok media fetching (upload prompt instead), a Docker image build,
-and any live model call — the vision role has never been probed from this
-machine. Created exercises need a movement pattern chosen at approval so the
+and a Docker image run. The vision role was probed later the same day through
+the real `analyzeExerciseMedia` path against OmniRouter: `agy/gemini-3.8-flash-medium`
+and `-low` both returned a strict-schema Barbell Bench Press analysis (30 s and
+65 s); `.env.local` now names the medium variant as `AI_VIDEO_MODEL`. Created exercises need a movement pattern chosen at approval so the
 planner can place them; the review offer lists rep-based modalities only.

@@ -1,7 +1,7 @@
 ---
 phase: 7
 title: "Workout Refresh and Enhancements (M6 — post-MVP)"
-status: pending
+status: in-progress
 priority: P3
 effort: "2w+"
 dependencies: [6]
@@ -53,6 +53,26 @@ passes rewrote >50% of Phase 6/7 tasks, this phase drops to outline depth.)**
   5. wger importer (lowest priority; PRODUCT_SPEC.md §4 boundaries: study/
      import-source only, never fork/copy/backend).
 
+## Related Code Files
+
+Child plan: [`260909-0947-workout-refresh-and-enhancements`](../260909-0947-workout-refresh-and-enhancements/plan.md)
+(six phases; ownership table there).
+
+- Refresh: `src/lib/reviews/contract.ts`, `src/domain/review/{allowed-actions,explanations}.ts`
+  (+ new `exercise-role`, `refresh-eligibility`, `refresh-ranking`),
+  `src/server/services/{cycle-review,ai-next-cycle,cycle-activation}.ts`,
+  `src/domain/planning/validate-next-cycle.ts`, `src/server/ai/prompts/next-cycle-v1.ts`,
+  `src/server/db/schema/exercises.ts` (`user_exercise_preferences`, gaining writers).
+- Importer: `src/server/imports/{csv,workouts/*}.ts`, `src/server/services/workout-import.ts`,
+  `src/server/db/schema/imports.ts`, `src/app/api/imports/**`, `src/features/history/**`.
+- Analytics: `src/server/stats/repository.ts`, `src/app/api/stats/**`, `src/features/stats/**`.
+- Push: `src/server/db/schema/notifications.ts`, `src/server/push/**`, `src/lib/push/**`,
+  `src/app/api/push/**`, `src/app/sw.ts`, `src/features/settings/notifications-section.tsx`,
+  `src/server/env.ts` (`ENABLE_PUSH`).
+- Progression: `src/domain/progression/{policies,strategy-map,one-rm,next-prescription}.ts`,
+  `src/lib/cycles/plan-input.ts`, `src/features/cycles/exercise-settings-sheet.tsx`,
+  `src/server/db/schema/workouts.ts` (`progression_strategy`, `training_max_kg`).
+
 ## Implementation Steps (outline depth)
 
 1. Revision pass (mandated) — reconcile with everything shipped.
@@ -88,3 +108,36 @@ Moving a workout to another date does not itself indicate dislike, nonadherence 
 boredom. Consume actual completion and explicit preference signals; do not count a
 successful rest-day swap as a skipped workout in future refresh eligibility.
 This remains post-MVP; no implementation or acceptance status changed.
+
+### 2026-09-09 — revision pass and child plan
+
+Scope chosen by the user: the refresh system plus all four enhancements
+(Strong CSV importer, analytics gap, push, progression strategies); the wger
+importer stays out. Findings that changed the design:
+
+- `novelty_preference` is stored and reaches `PlannerProfile`, but only the
+  first-cycle prompt reads it; review, actions and gates ignore it.
+- `user_exercise_preferences` has every column the refresh needs and no writer
+  anywhere; the assumption that Phases 3–6 populated it was false. The child
+  plan adds the writers (session finish, inspiration approval, review
+  suggestion stamp, explicit favorite / "Not for me").
+- Skips derive from completed sessions whose day planned the exercise and
+  logged no completed set; rest rotations move dates, not day membership, so
+  the 2026-09-07 rule holds without special handling.
+- `cycle_reviews.metrics` is a strict versioned envelope; the refresh signals
+  bump it to version 2. `allowed_action_kind` and `planned_exercise_source`
+  are pgEnums, so `refresh_exercise` and `refresh` need a migration.
+- Records and per-set e1RMs are stored since `0017` with no screen; Stats
+  already draws heatmap, tiles, muscle balance and a per-exercise line.
+- Push has a documented table shape and nothing else; there is no scheduler,
+  so every trigger in the child plan is in-process and reminders depend on a
+  device opening the app.
+- Imports have `import_runs.kind = workout_history` and nothing else; sessions
+  are already nullable on cycle and day for ad-hoc work.
+- Progression has five engine policies behind seven strategies; a training max
+  does not exist yet.
+
+Delivery: child plan
+[`260909-0947-workout-refresh-and-enhancements`](../260909-0947-workout-refresh-and-enhancements/plan.md),
+one foundations wave then five parallel phases. The real-device push criterion
+and "dogfood a fresh cycle" stay unverifiable here and remain unchecked.
