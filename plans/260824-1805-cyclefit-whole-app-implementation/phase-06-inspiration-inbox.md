@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Inspiration Inbox (M5 — post-MVP)"
-status: pending
+status: in-progress
 priority: P2
 effort: "2.5w"
 dependencies: [2, 5]
@@ -57,17 +57,30 @@ Per docs/INSPIRATION_PIPELINE.md. Processing runs server-side triggered on
 submission + a drain endpoint; status polled by TanStack Query. analyzeExerciseMedia
 lands in both gateways (Fake returns fixture analyses for tests/e2e).
 
-## Related Code Files (indicative — confirm at revision pass)
+## Related Code Files (revised 2026-09-08 — see the child plan for ownership)
 
-- Create: migration for inspiration tables (shapes from DATA_MODEL.md)
-- Create: `src/server/media/resolvers/*` (interface + 5 resolvers),
-  `src/server/media/processing/{ffmpeg.ts,frames.ts,transcript.ts,store.ts}`
+- Create: `src/server/db/schema/inspirations.ts`, `drizzle/0018_inspiration-inbox.sql`
+- Create: `src/lib/inspiration/contract.ts` (statuses, caps, match results,
+  wire schemas), `src/lib/inspiration/client.ts`
+- Create: `src/server/media/store.ts`,
+  `src/server/media/resolvers/{types,public-url,generic,youtube,tiktok,instagram,index}.ts`,
+  `src/server/media/processing/{frames,ffmpeg}.ts` (no transcript module —
+  deferred, see Revision Log)
 - Create: `src/server/ai/schemas/media-analysis.ts`, prompts `media-v1.ts`
-- Create: `src/server/services/{inspirations.ts,candidate-matching.ts}`
+- Create: `src/server/repositories/inspirations.ts`,
+  `src/server/services/inspirations.ts` (matching lives in the service; no
+  separate `candidate-matching.ts`)
 - Create: `src/domain/exercises/matching.ts` (ladder scoring, pure) + tests
 - Create: `src/app/(app)/inspiration/*`, `src/features/inspiration/*`
 - Create: `src/app/api/inspirations/*` routes
-- Modify: OmniRouterGateway + FakeGateway — implement analyzeExerciseMedia
+- Modify: OmniRouterGateway + FakeGateway — implement `analyzeExerciseMedia`;
+  `structured-output.ts` content parts; `e2e/support/model-stub.mjs`
+- Modify: `allowed-actions.ts`, `validate-next-cycle.ts` (gate 13),
+  `next-cycle-v1.ts`, `diff-plan.ts`, `cycle-review.ts`, `ai-next-cycle.ts`,
+  `cycle-activation.ts`, `repositories/exercises.ts`
+- Modify: `src/app/media/[...path]/route.ts`, `src/server/media/serve.ts`,
+  `src/app/sw.ts`, `Dockerfile`, `playwright.config.ts`,
+  `e2e/support/reset-database.ts`
 
 ## Implementation Steps
 
@@ -108,4 +121,39 @@ lands in both gateways (Fake returns fixture analyses for tests/e2e).
 
 ## Revision Log
 
-(empty)
+### 2026-09-08 — revision pass; child plan opened
+
+Every assumption above was re-checked against the shipped Phases 1–5 and the
+result recorded in the child plan
+[`260908-2226-inspiration-inbox`](../260908-2226-inspiration-inbox/plan.md)
+(four phases, two parallel waves). What changed:
+
+- **Model input is frames, not video.** No live probe of `AI_VIDEO_MODEL` was
+  run in Phase 5 (the live smoke test is the user's to run), so the pipeline
+  sends up to six ffmpeg-extracted frames as image content parts through the
+  existing `callForJson` path. Direct video input can be added behind the same
+  `analyzeExerciseMedia` signature later.
+- **Transcript extraction is deferred.** It needs a speech model the gateway
+  does not expose; the plan records it as a follow-up instead of a stub.
+- **ffmpeg ships in the web image** (`apt-get` in the runner stage); the
+  sidecar profile stays the documented fallback for image-size complaints.
+- **Resolvers are narrowed to what can be honest without scraping:**
+  generic public URL (fetch with size and type caps, private hosts refused),
+  YouTube (oEmbed title, then upload prompt), TikTok and Instagram (upload
+  prompt). Failure always degrades to `needs_upload`.
+- **Tables match DATA_MODEL with additive columns** (`resolver`,
+  `needs_upload`, `size_bytes`, `position`, nullable `ai_run_id`); enums added
+  for the statuses. Migration `0018`, applied only after a dev dump.
+- **Processing is claim-and-drain from a signed-in route**, matching the
+  existing workout-ops pattern; no worker process.
+- **AI off** yields a `needs_review` row with no candidates; the user names the
+  exercise and the ladder matches it — this is the pre-approved cheap-70%
+  fallback, so it is the baseline path rather than a contingency.
+- **Private media serving:** inspiration uploads are served with an ownership
+  check and `private` caching, excluded from the service worker's media cache.
+- `plannedExerciseSource` already includes `inspiration` and gate 13 already
+  refuses it; the child plan turns the refusal into a real check against the
+  approved offer.
+
+Success criteria stay unticked until the child plan's evidence is recorded
+here.
