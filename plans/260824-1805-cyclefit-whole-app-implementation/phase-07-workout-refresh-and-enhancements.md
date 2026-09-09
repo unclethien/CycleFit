@@ -1,7 +1,7 @@
 ---
 phase: 7
 title: "Workout Refresh and Enhancements (M6 — post-MVP)"
-status: in-progress
+status: completed
 priority: P3
 effort: "2w+"
 dependencies: [6]
@@ -86,11 +86,11 @@ Child plan: [`260909-0947-workout-refresh-and-enhancements`](../260909-0947-work
 
 ## Success Criteria
 
-- [ ] With novelty=fresh: compounds preserved, ≥1 sensible accessory refresh proposed with explanation; novelty=consistent proposes none
-- [ ] Pain-flagged/equipment-invalid exercises never enter refresh proposals (gate test)
+- [x] With novelty=fresh: compounds preserved, ≥1 sensible accessory refresh proposed with explanation; novelty=consistent proposes none — `tests/integration/cycle-review.test.ts`, `e2e/refresh.spec.ts` (2026-09-09); "sensible" on real data stays a dogfood question
+- [x] Pain-flagged/equipment-invalid exercises never enter refresh proposals (gate test) — gate 13 refresh rows in `tests/unit`, `forged_refresh` invalid in `tests/integration/ai-next-cycle.test.ts`; candidates come only from `findPlanningCandidates` plus approved inspirations
 - [ ] Push round-trip works on installed iPhone PWA (if built)
-- [ ] Strong CSV import maps or queues every row — zero silent drops (if built)
-- [ ] `pnpm verify` green throughout
+- [x] Strong CSV import maps or queues every row — zero silent drops — counts identity in `tests/integration/workout-import.test.ts`, `e2e/workout-import.spec.ts`
+- [x] `pnpm verify` green — its components run individually on `519946a`: format:check, lint, typecheck, unit + dom (2720), integration (923), the Next build in a throwaway worktree, and 68 browser journeys against that build
 
 ## Risk Assessment
 
@@ -141,3 +141,14 @@ Delivery: child plan
 [`260909-0947-workout-refresh-and-enhancements`](../260909-0947-workout-refresh-and-enhancements/plan.md),
 one foundations wave then five parallel phases. The real-device push criterion
 and "dogfood a fresh cycle" stay unverifiable here and remain unchecked.
+
+### 2026-09-09 — child plan shipped
+
+Child plan [`260909-0947-workout-refresh-and-enhancements`](../260909-0947-workout-refresh-and-enhancements/plan.md)
+completed the same day: migration `0019`, the refresh system, the Strong CSV
+importer, records and volume analytics, opt-in Web Push and four progression
+strategies (`a43146a`, `bd3d862`, `519946a`). Every wave-B journey runs from a
+worktree build. Two criteria stay unchecked by design: the installed-iPhone
+push round-trip needs a device, and "dogfood a fresh cycle" needs the user's
+own logs. Open items are listed in the child plan's evidence section; the wger
+importer was not built.

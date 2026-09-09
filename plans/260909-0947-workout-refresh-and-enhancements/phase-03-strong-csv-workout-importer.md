@@ -96,6 +96,15 @@ Importer". One agent in wave B; schema from phase 1.
 - [x] Runs, records, mapping resolution, duplicate refusal, deletion; counts identity tested.
 - [x] Routes, screen, history chip, journey, docs.
 
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-strong-csv-importer.md`; commits `bd3d862`, `519946a`.
+- Integration (`tests/integration/workout-import.test.ts`): both fixtures end to end, counts identity `13 = 5 + 5 + 0 + 3`, the pending name holds its session back and lands it once mapped, re-upload refused, delete removes sessions and records.
+- Browser (`e2e/workout-import.spec.ts`, 2 journeys): the comma export imports row for row with the mapping step and the history chip; discarding the run removes its workouts.
+- Follow-up fix in `519946a`: the session list container shared its rows' test-id prefix; renamed and the count pinned in the DOM test.
+- Open: an exercise created from the mapping picker carries no movement pattern.
+- Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
+
 ## Success Criteria
 
 - Integration: for both fixtures `rows_seen` equals imported + skipped + failed + pending; the unknown name never produces a session until mapped and produces one immediately after.

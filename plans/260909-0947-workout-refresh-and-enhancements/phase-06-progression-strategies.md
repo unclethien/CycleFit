@@ -1,6 +1,6 @@
 ---
 title: "Phase 6: Progression strategies"
-status: complete
+status: completed
 ---
 
 # Phase 6: Progression strategies
@@ -82,6 +82,15 @@ gate acceptance. Enum values from phase 1. One agent in wave B.
 - [x] Four policies with table-driven tests and bounds.
 - [x] Callers pass reference and training maxes; actions derive sensibly.
 - [x] Editor fields, validators, prompts, journey, docs.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-progression-strategies.md`; commits `bd3d862`, `519946a`.
+- Unit: table-driven first/up/hold/deload rows per policy inside `PLANNED_TARGET_BOUNDS`; gate 7 refuses `training_max` on a bodyweight row; scheduled policies never read as stalled and a light week reads as `keep`.
+- Browser (`e2e/planning.spec.ts`): the settings sheet withholds loaded-reps rules on a bodyweight exercise, and a training max entered on a barbell exercise becomes today's opening weight.
+- Follow-up fix in `519946a`: the first run offered `training_max` on the starter template's bodyweight row and activation refused the plan; modality now reaches the sheet and the rules are withheld there.
+- Open: `PUT /api/cycles/:id` still accepts a loaded rule on a bodyweight row of a manual cycle, which activation does not re-gate.
+- Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
 
 ## Success Criteria
 

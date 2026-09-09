@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Analytics: records timeline and trends"
-status: pending
+status: completed
 ---
 
 # Phase 4: Analytics: records timeline and trends
@@ -69,6 +69,13 @@ sessions, sets, records and e1RM rows; no schema change. One agent in wave B.
 - [x] Three readers with pure aggregation helpers under test.
 - [x] Records tile and timeline, weekly volume trend, record markers.
 - [x] Journey and docs.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-stats-records-and-trends.md`; commit `bd3d862`.
+- Integration (`tests/integration/stats-repository.test.ts`): each reader over two seeded sessions across two ISO weeks with a record.
+- Browser (`e2e/stats.spec.ts`): one logged session shows as a record, a week of volume and a mark on the e1RM curve; passed on the first run.
+- Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
 
 ## Success Criteria
 

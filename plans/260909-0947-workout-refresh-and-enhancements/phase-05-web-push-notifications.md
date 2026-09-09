@@ -1,6 +1,6 @@
 ---
 title: "Phase 5: Web Push notifications"
-status: pending
+status: completed
 ---
 
 # Phase 5: Web Push notifications
@@ -94,6 +94,15 @@ Push". Schema and env from phase 1. One agent in wave B.
 - [x] Sender, subscriptions, preferences and deliveries with dedupe under test.
 - [x] Worker listeners and rest scheduling; settings section and enable flow.
 - [x] Five triggers added without restructuring; config, script, journey, docs.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-web-push.md`; commits `bd3d862`, `519946a`.
+- Unit and integration: sender skips a topic that is off and a repeated dedupe key, removes a subscription on 410, records failed deliveries; subscription upsert by endpoint and preference round-trip on `cyclefit_test_p5`.
+- Browser (`e2e/push.spec.ts`, 2 journeys, `ENABLE_PUSH=true` with a key pair generated at config load, `pushManager` stubbed): a tap stores a subscription row and a topic survives a reload; turning it off forgets the browser and clears every topic.
+- Follow-up fix in `519946a`: the stub lost its subscription across reload because an init script re-runs per navigation; it now persists in `sessionStorage`. No app change.
+- Not verified here: a real device or push service round-trip.
+- Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
 
 ## Success Criteria
 
