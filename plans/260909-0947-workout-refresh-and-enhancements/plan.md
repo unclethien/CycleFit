@@ -1,7 +1,7 @@
 ---
 title: "Workout refresh and enhancements"
 description: "Novelty-driven accessory refresh at cycle review, a Strong CSV history importer, records and trend analytics, opt-in Web Push, and four more progression strategies"
-status: in-progress
+status: completed
 priority: P1
 effort: "2w"
 tags: [review, planner, imports, stats, push, progression]
@@ -276,14 +276,14 @@ another.
 
 ## Phases
 
-| #   | Phase                                                                                                           | Status  | Wave |
-| --- | --------------------------------------------------------------------------------------------------------------- | ------- | ---- |
-| 1   | [Foundations: schema, contracts and flags](./phase-01-foundations-schema-contracts-and-flags.md)                | Pending | A    |
-| 2   | [Refresh signals, eligibility and review actions](./phase-02-refresh-signals-eligibility-and-review-actions.md) | Pending | B    |
-| 3   | [Strong CSV workout importer](./phase-03-strong-csv-workout-importer.md)                                        | Pending | B    |
-| 4   | [Analytics: records timeline and trends](./phase-04-analytics-records-timeline-and-trends.md)                   | Pending | B    |
-| 5   | [Web Push notifications](./phase-05-web-push-notifications.md)                                                  | Pending | B    |
-| 6   | [Progression strategies](./phase-06-progression-strategies.md)                                                  | Pending | B    |
+| #   | Phase                                                                                                           | Status    | Wave |
+| --- | --------------------------------------------------------------------------------------------------------------- | --------- | ---- |
+| 1   | [Foundations: schema, contracts and flags](./phase-01-foundations-schema-contracts-and-flags.md)                | Completed | A    |
+| 2   | [Refresh signals, eligibility and review actions](./phase-02-refresh-signals-eligibility-and-review-actions.md) | Completed | B    |
+| 3   | [Strong CSV workout importer](./phase-03-strong-csv-workout-importer.md)                                        | Completed | B    |
+| 4   | [Analytics: records timeline and trends](./phase-04-analytics-records-timeline-and-trends.md)                   | Completed | B    |
+| 5   | [Web Push notifications](./phase-05-web-push-notifications.md)                                                  | Completed | B    |
+| 6   | [Progression strategies](./phase-06-progression-strategies.md)                                                  | Completed | B    |
 
 Wave B starts once phase 1 is committed. Phases 2–6 run in parallel with the
 ownership below; the controller runs the shared gates after the wave.
@@ -324,14 +324,22 @@ needs a schema change stops and reports instead.
 
 ## Success Criteria
 
-- [ ] Fake-gateway and journey evidence: `fresh` + a disliked accessory → one `refresh_exercise` action with candidates and an explanation on the diff; `consistent` → the action is blocked `novelty_consistent`; a compound is never listed
-- [ ] Gate tests: a `refresh` row naming an unlisted exercise, a pain-flagged exercise or a disliked exercise is `invalid`; the deterministic fallback lands
-- [ ] Both Strong fixtures import with `rows_seen` equal to the sum of outcomes; an unknown name waits in the mapping list and its session lands once mapped; a re-upload of the same file is refused
-- [ ] Records timeline, record-marked e1RM line and weekly volume render from seeded and imported sessions in the journey
-- [ ] With `ENABLE_PUSH=true` in the journey, enabling notifications stores a subscription and a topic toggle round-trips; with the flag off, the section is absent and every screen works
-- [ ] Each new strategy has table-driven prescriptions, appears in the editor for loaded reps exercises only and survives the first-cycle and next-cycle gates
-- [ ] Typecheck, lint, `format:check`, unit + dom, the integration project (once, controller) and the full Playwright suite from a worktree build are green; a Docker image is not built here
-- [ ] Docs describe only what shipped; the parent phase 7 file records the evidence and leaves the real-device push criterion unchecked
+- [x] Fake-gateway and journey evidence: `fresh` + a disliked accessory → one `refresh_exercise` action with candidates and an explanation on the diff; `consistent` → the action is blocked `novelty_consistent`; a compound is never listed
+- [x] Gate tests: a `refresh` row naming an unlisted exercise, a pain-flagged exercise or a disliked exercise is `invalid`; the deterministic fallback lands
+- [x] Both Strong fixtures import with `rows_seen` equal to the sum of outcomes; an unknown name waits in the mapping list and its session lands once mapped; a re-upload of the same file is refused
+- [x] Records timeline, record-marked e1RM line and weekly volume render from seeded and imported sessions in the journey
+- [x] With `ENABLE_PUSH=true` in the journey, enabling notifications stores a subscription and a topic toggle round-trips; with the flag off, the section is absent and every screen works
+- [x] Each new strategy has table-driven prescriptions, appears in the editor for loaded reps exercises only and survives the first-cycle and next-cycle gates
+- [x] Typecheck, lint, `format:check`, unit + dom, the integration project (once, controller) and the full Playwright suite from a worktree build are green; a Docker image is not built here
+- [x] Docs describe only what shipped; the parent phase 7 file records the evidence and leaves the real-device push criterion unchecked
+
+## Evidence (2026-09-09)
+
+Commits `966ab97` (plan), `a43146a` (wave A), `bd3d862` (wave B), `519946a` (journey fixes). Per-phase evidence sits in each phase file; reports under `plans/reports/fullstack-260909-*.md`.
+
+Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
+
+The first Playwright run of `bd3d862` failed four of the five new journeys (refresh candidates, import test-id prefix, push stub across reload, training max on a bodyweight row); `519946a` fixes them, two in app code and two in the test doubles. Left open: the e2e seed's muscle role literal, the mapping picker's pattern-less new exercise, the manual-cycle API path for loaded rules, and any real-device push check.
 
 ## Risks
 

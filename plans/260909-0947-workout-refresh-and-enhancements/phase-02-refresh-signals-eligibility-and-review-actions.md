@@ -102,6 +102,14 @@ the preference writers and the screens that show it. One agent in wave B.
 - [x] `refresh_exercise` action, deterministic application, gate 13, prompt block, fake and stub scenarios.
 - [x] Preference writers and route; review and library toggles; diff chip; journey; docs.
 
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-refresh-system.md`; commits `bd3d862`, `519946a`.
+- Integration (`cycle-review`, `ai-next-cycle`, `exercise-preferences`): version-2 envelope, tenure over two cycles, rest rotation not counted as a skip, `fresh` + disliked accessory → unblocked action applied by the deterministic draft with `source_type = 'refresh'`, `consistent` blocked, `forged_refresh` invalid with the deterministic fallback.
+- Browser (`e2e/refresh.spec.ts`, 2 journeys): the disliked accessory is swapped and the diff names the swap; a `consistent` user is told why nothing is swapped.
+- Follow-up fix in `519946a`: ranking gained a same-pattern third tier after the first run blocked with `no_refresh_candidates` — the e2e seed writes the broad muscle group as `primary` where production writes `target`, so the group-sharing tier never fires there. Flipping the seed literal is left open because the library facet journeys read it.
+- Controller gates on `519946a`: format:check, lint, typecheck clean; unit + dom 190 files / 2720 tests; integration 53 files / 923 tests on `cyclefit_test`; Next build in a throwaway worktree; full Playwright suite 68 passed (`chromium` + `chromium-ai`) against that build.
+
 ## Success Criteria
 
 - Integration proves: a disliked accessory under `fresh` yields an unblocked action whose top candidate lands in the deterministic draft with an explanation; `consistent` blocks it; a compound never carries the action; forged and pain-flagged refresh rows are invalid.
