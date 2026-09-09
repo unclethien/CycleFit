@@ -133,6 +133,21 @@ const envSchema = z
       .max(300_000, "AI_EMBEDDING_TIMEOUT_MS cannot exceed 300000")
       .default(30_000),
 
+    /**
+     * Web Push (docs/PWA.md). Off by default and the app is whole without it:
+     * with the flag false the notification settings are hidden and nothing
+     * reads the VAPID pair, so a deploy that never wants push needs no keys.
+     *
+     * The public key is deliberately not a `NEXT_PUBLIC_` variable — it is
+     * served by an endpoint instead, so rotating the pair is a restart rather
+     * than a rebuild of the client bundle.
+     */
+    ENABLE_PUSH: booleanish.default(false),
+    VAPID_PUBLIC_KEY: z.string().trim().min(1).optional(),
+    VAPID_PRIVATE_KEY: z.string().trim().min(1).optional(),
+    /** `mailto:` or an https URL the push service can reach a human at. */
+    VAPID_SUBJECT: z.string().trim().min(1).optional(),
+
     DEFAULT_TIMEZONE: nonEmpty("DEFAULT_TIMEZONE").default("America/Chicago"),
 
     /** In-container path media is written to — an app path, not a host path. */
@@ -201,6 +216,26 @@ const envSchema = z
             code: "custom",
             path: [key],
             message: `${key} is required when ENABLE_EMBEDDINGS=true`,
+          });
+        }
+      }
+    }
+
+    if (env.ENABLE_PUSH) {
+      // A push send is signed with the VAPID pair and identified by the
+      // subject; without all three the browser's push service rejects every
+      // message, which would surface as notifications that silently never
+      // arrive rather than as a boot failure.
+      for (const key of [
+        "VAPID_PUBLIC_KEY",
+        "VAPID_PRIVATE_KEY",
+        "VAPID_SUBJECT",
+      ] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `${key} is required when ENABLE_PUSH=true`,
           });
         }
       }

@@ -41,6 +41,32 @@ const INSPIRATION_TABLES = [
   "inspirations",
 ] as const;
 
+/**
+ * Notification state, cleared before identity for the same reason as the inbox:
+ * a subscription or a delivery row left over from an earlier run makes "you
+ * have not enabled notifications" false on the first settings screen a journey
+ * opens, and a stored `dedupe_key` would silently suppress the very send a
+ * journey is asserting.
+ */
+const NOTIFICATION_TABLES = [
+  "push_deliveries",
+  "notification_preferences",
+  "push_subscriptions",
+] as const;
+
+/**
+ * A person's own uploaded training history.
+ *
+ * `import_runs` is shared with the catalog importer, whose runs have no user
+ * and describe the seeded library — deleting those would throw away the
+ * provenance of the exercises the journeys browse. Only per-user runs go, and
+ * their child rows go first.
+ */
+const WORKOUT_IMPORT_TABLES = [
+  "workout_import_records",
+  "exercise_name_mappings",
+] as const;
+
 const IDENTITY_TABLES = [
   "sessions",
   "auth_challenges",
@@ -56,8 +82,8 @@ export const E2E_DATABASE_URL =
   "postgres://cyclefit:cyclefit@localhost:5433/cyclefit_e2e";
 
 /**
- * Clears the inspiration inbox and every identity table, restoring first-user
- * bootstrap.
+ * Clears notifications, uploaded histories, the inspiration inbox and every
+ * identity table, restoring first-user bootstrap.
  *
  * Exported so a spec needing its own signed-in user can reclaim the bootstrap
  * rather than depending on another spec file having run first. Playwright gives
@@ -68,7 +94,19 @@ export const E2E_DATABASE_URL =
 export async function resetIdentity(pool: Pool): Promise<void> {
   // Child tables first: explicit ordering rather than relying on cascade, so
   // a future foreign-key change surfaces here instead of silently leaving rows.
-  for (const table of [...INSPIRATION_TABLES, ...IDENTITY_TABLES]) {
+  for (const table of [
+    ...NOTIFICATION_TABLES,
+    ...WORKOUT_IMPORT_TABLES,
+    ...INSPIRATION_TABLES,
+  ]) {
+    await pool.query(`delete from ${table}`);
+  }
+
+  // After the record rows that reference them, and only the runs a person
+  // uploaded: a run with no user belongs to the catalog import.
+  await pool.query(`delete from import_runs where user_id is not null`);
+
+  for (const table of IDENTITY_TABLES) {
     await pool.query(`delete from ${table}`);
   }
 

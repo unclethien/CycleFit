@@ -60,6 +60,10 @@ export const PROGRESSION_STRATEGY_LABELS: Record<
   time_progression: "Time progression",
   bodyweight_progression: "Bodyweight progression",
   repetition_progression: "Repetition progression",
+  percentage_based: "Percentage of max",
+  training_max: "Training max",
+  volume_progression: "Volume progression",
+  wave_531: "5/3/1 waves",
 };
 
 export const PROGRESSION_STRATEGY_HINTS: Record<
@@ -73,6 +77,10 @@ export const PROGRESSION_STRATEGY_HINTS: Record<
   time_progression: "Hold a little longer each time.",
   bodyweight_progression: "More reps, then more sets, then added load.",
   repetition_progression: "Fixed load; the reps climb.",
+  percentage_based: "Work at a share of your best estimate.",
+  training_max: "Percentages of a training max you set.",
+  volume_progression: "Add a set first, then add load.",
+  wave_531: "Heavy, medium and light waves, then a deload.",
 };
 
 /** One line under each group kind in the builder's picker. */

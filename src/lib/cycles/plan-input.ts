@@ -32,12 +32,17 @@ export const PROGRESSION_STRATEGIES = [
   "time_progression",
   "bodyweight_progression",
   "repetition_progression",
+  "percentage_based",
+  "training_max",
+  "volume_progression",
+  "wave_531",
 ] as const;
 
 export const PLANNED_EXERCISE_SOURCES = [
   "established",
   "progression",
   "inspiration",
+  "refresh",
 ] as const;
 
 export const TRAINING_CYCLE_STATUSES = [

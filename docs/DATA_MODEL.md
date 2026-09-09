@@ -162,16 +162,35 @@ eats the saving, and the scan is already fast enough.
 
 ## Domain: imports (M1)
 
-**import_runs** — id, source_name, source_version, file_hash text (sha256;
-repeat detection), kind enum(`exercise_excel`,`workout_history`,`wger`),
-dry_run bool, status enum(`running`,`completed`,`failed`), started_at,
-completed_at, rows_seen int, rows_created int, rows_updated int,
-rows_skipped int, rows_failed int, report jsonb.
+**import_runs** — id, user_id FK nullable (cascade), source_name,
+source_version, file_hash text (sha256; repeat detection),
+kind enum(`exercise_excel`,`workout_history`,`wger`), dry_run bool,
+status enum(`running`,`completed`,`failed`), started_at, completed_at,
+rows_seen int, rows_created int, rows_updated int, rows_skipped int,
+rows_failed int, report jsonb. Index (user_id). `user_id` null means the run
+belongs to the installation — the reference workbook an operator imports — and
+a set `user_id` means a file a person uploaded for themselves.
 
 **exercise_import_records** — id, import_run_id FK, exercise_id FK nullable
 (null = skipped/failed), source_row_number int, raw_data jsonb (verbatim row),
 status enum(`created`,`updated`,`skipped_duplicate`,`failed`), warnings jsonb.
 Raw JSON is debugging/reprocessing only — app reads normalized tables.
+
+**workout_import_records** — id, import_run_id FK (cascade), row_number int,
+raw_data jsonb (verbatim row), status enum(`imported`,`pending_mapping`,
+`skipped_duplicate`,`failed`), exercise_name_raw text, exercise_id FK nullable
+(set null), session_id FK workout_sessions nullable (set null), set_log_id FK
+nullable (set null), error text, created_at. Indexes (import_run_id),
+(import_run_id, status), (session_id). The counterpart of
+`exercise_import_records` for a person's own training: a source row becomes a
+logged set here rather than a catalog exercise. `pending_mapping` is what keeps
+a row naming an unrecognised exercise waiting for an answer instead of being
+counted as failed.
+
+**exercise_name_mappings** — user_id FK (cascade), source_name text (stored
+normalized by `normalizeAlias`), exercise_id FK (cascade), created_at, PK
+(user_id, source_name). Index (exercise_id). Per user, not global: one lifter's
+"Row" is not another's.
 
 **external_references** — id, entity_type text, entity_id uuid, source_id FK,
 external_id text, unique(source_id, entity_type, external_id).
@@ -248,10 +267,15 @@ rep_min int, rep_max int, target_load_kg numeric, target_rir int, target_rpe
 numeric(3,1), target_duration_seconds int, target_distance_m numeric,
 rest_seconds int, progression_strategy enum(`manual`,`linear`,
 `double_progression`,`amrap_based`,`time_progression`,
-`bodyweight_progression`,`repetition_progression`) default `manual`,
+`bodyweight_progression`,`repetition_progression`,`percentage_based`,
+`training_max`,`volume_progression`,`wave_531`) default `manual`,
 progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
 `incrementSeconds`; see PROGRESSION_ENGINE.md — never hardcode +5),
-source_type enum(`established`,`progression`,`inspiration`), note text.
+training_max_kg numeric(6,2) nullable (the reference a percentage-based
+strategy prescribes from; null means the engine reads the exercise's stored
+best estimate instead),
+source_type enum(`established`,`progression`,`inspiration`,`refresh`), note
+text.
 Nullable targets by modality; domain validation enforces modality-appropriate
 fields (DB stays wide-nullable).
 
@@ -303,8 +327,10 @@ workout_day_id FK nullable (null = ad-hoc workout), status enum(`active`,
 energy int (1-5) nullable, soreness int (1-5) nullable, notes text,
 day_name_snapshot text nullable (null for ad-hoc workouts; completed history
 does not follow later plan-label edits), day_name_snapshot_captured bool (so a
-captured null is distinct from a legacy row that needs read fallback).
-Index (user_id, started_at desc). Partial unique: one `active` session per user.
+captured null is distinct from a legacy row that needs read fallback),
+import_run_id FK import_runs nullable (set null; the run that read this session
+out of an exported history file). Index (user_id, started_at desc),
+(import_run_id). Partial unique: one `active` session per user.
 
 Nullable `original_plan_revision` and `original_planned_for` preserve the cached
 plan used to start a workout. Null means unknown legacy provenance, not revision
@@ -426,7 +452,8 @@ Deterministic only; AI never computes these.
 **allowed_actions** — id, cycle_review_id FK (cascade), action enum(`keep`,
 `increase_repetitions`,`increase_weight`,`decrease_weight`,`increase_sets`,
 `decrease_sets`,`change_rep_range`,`substitute_exercise`,`move_workout`,
-`shorten_workout`,`add_recovery`,`introduce_inspiration_exercise`,`no_change`),
+`shorten_workout`,`add_recovery`,`introduce_inspiration_exercise`,
+`refresh_exercise`,`no_change`),
 scope enum(`exercise`,`workout_day`,`cycle`), exercise_id FK nullable,
 workout_day_id FK nullable, current jsonb, proposed jsonb, reason_code text,
 explanation text, blocked bool, blocking_reasons jsonb, position int,
@@ -436,7 +463,7 @@ every time it is opened. `reason_code` is text rather than an enum: a new code
 is copy, not a migration, and every code is held to having an explanation
 template by an exhaustiveness test. The action enum is generated from
 `ALLOWED_ACTION_KINDS` in the planning contract, so the Postgres enum, the
-client's parser and the planner cannot disagree about the thirteen kinds.
+client's parser and the planner cannot disagree about which kinds exist.
 These rows ARE the progression decision — see `progression_decisions` above.
 
 ## Domain: AI (ai_runs + plan_drafts ship in M2 with the AI first cycle; used through M5)
@@ -580,10 +607,29 @@ is `inspiration` for a row added from the inbox, and the `plan_drafts.diff`
 envelope carries that `sourceType` on an `added` change so the plan screen can
 say where the exercise came from.
 
-## Domain: notifications (M6 — shape fixed now)
+## Domain: notifications
 
-**push_subscriptions** — id, user_id FK, endpoint text unique, keys jsonb,
-user_agent text, created_at, last_used_at.
+**push_subscriptions** — id, user_id FK (cascade), endpoint text unique, keys
+jsonb (the `p256dh` and `auth` keys a payload is encrypted with), user_agent
+text, expiration_time timestamptz nullable (what the browser reported, when it
+reported anything), created_at, last_used_at. Index (user_id). A subscription
+is a browser endpoint, not a device and not a user: the unique endpoint is what
+makes a re-subscribe update the existing row instead of accumulating dead ones.
+
+**notification_preferences** — user_id PK FK (cascade), rest_complete,
+workout_reminder, cycle_ending, ai_plan_ready, inspiration_analyzed bool
+default false, reminder_local_time time nullable, updated_at. One column per
+topic rather than a jsonb bag: the topic set is closed and small, every send
+reads exactly one of them, and a mistyped key would otherwise read as "not
+subscribed" without anything failing. Every default is false, so a row created
+by any other write can never amount to consent nobody gave.
+
+**push_deliveries** — id, user_id FK (cascade), topic text, dedupe_key text
+unique, status enum(`sent`,`failed`,`expired`), error text, sent_at. Index
+(user_id). Deduplication first, audit second: a trigger fires from whichever
+request happens to read the relevant screen, so the unique `dedupe_key` is what
+makes "notify once" a database guarantee rather than a race. `topic` is text
+rather than an enum so a new topic is code, not a migration.
 
 ## Cross-cutting queries & indexes
 

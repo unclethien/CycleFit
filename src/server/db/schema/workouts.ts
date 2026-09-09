@@ -26,6 +26,7 @@ import {
   movementPatterns,
 } from "./exercises.ts";
 import { createdAt, primaryKeyId, timestampTz, updatedAt } from "./columns.ts";
+import { importRuns } from "./imports.ts";
 import { effortScale } from "./profile.ts";
 import { planDrafts } from "./ai.ts";
 import { users } from "./auth.ts";
@@ -86,12 +87,18 @@ export const progressionStrategy = pgEnum("progression_strategy", [
   "time_progression",
   "bodyweight_progression",
   "repetition_progression",
+  "percentage_based",
+  "training_max",
+  "volume_progression",
+  "wave_531",
 ]);
 
 export const plannedExerciseSource = pgEnum("planned_exercise_source", [
   "established",
   "progression",
   "inspiration",
+  /** Swapped in for variety at the cycle review, not because a target moved. */
+  "refresh",
 ]);
 
 export const workoutSessionStatus = pgEnum("workout_session_status", [
@@ -270,6 +277,12 @@ export const plannedExercises = pgTable(
       .default("manual"),
     /** Increments and thresholds — so no strategy ever hardcodes "+5". */
     progressionConfig: jsonb("progression_config"),
+    /**
+     * The reference a percentage-based strategy prescribes from, when the user
+     * fixes one. Null means the engine reads the exercise's stored best
+     * estimate instead — a training max is an override, not a requirement.
+     */
+    trainingMaxKg: numeric("training_max_kg", { precision: 6, scale: 2 }),
     sourceType: plannedExerciseSource("source_type").notNull().default("established"),
     note: text("note"),
   },
@@ -293,6 +306,15 @@ export const workoutSessions = pgTable(
     }),
     /** Null marks an ad-hoc workout that no planned day describes. */
     workoutDayId: uuid("workout_day_id").references(() => workoutDays.id, {
+      onDelete: "set null",
+    }),
+    /**
+     * The run that created this session, for a workout read out of an exported
+     * history file rather than logged here. Set null on delete, so discarding
+     * an import's bookkeeping is a decision separate from discarding the
+     * sessions it produced.
+     */
+    importRunId: uuid("import_run_id").references(() => importRuns.id, {
       onDelete: "set null",
     }),
     status: workoutSessionStatus("status").notNull().default("active"),
@@ -325,6 +347,7 @@ export const workoutSessions = pgTable(
     ),
     index("workout_sessions_cycle_id_idx").on(table.cycleId),
     index("workout_sessions_workout_day_id_idx").on(table.workoutDayId),
+    index("workout_sessions_import_run_id_idx").on(table.importRunId),
     /** One active session per user; see the note on the cycle equivalent. */
     uniqueIndex("workout_sessions_one_active_per_user_idx")
       .on(table.userId)
@@ -502,6 +525,10 @@ export const workoutSessionsRelations = relations(workoutSessions, ({ one, many 
   workoutDay: one(workoutDays, {
     fields: [workoutSessions.workoutDayId],
     references: [workoutDays.id],
+  }),
+  importRun: one(importRuns, {
+    fields: [workoutSessions.importRunId],
+    references: [importRuns.id],
   }),
   exerciseLogs: many(exerciseLogs),
 }));

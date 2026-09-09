@@ -1,6 +1,6 @@
 ---
 title: "Phase 1: Foundations: schema, contracts and flags"
-status: pending
+status: completed
 ---
 
 # Phase 1: Foundations: schema, contracts and flags
@@ -79,9 +79,24 @@ One agent, alone in wave A, so wave B never touches the migration sequence.
 
 ## Todo
 
-- [ ] Migration 0019 generated, read, applied to dev, test and e2e databases after a verified backup.
-- [ ] Contract lists extended so the enums compile; exhaustive maps satisfied.
-- [ ] Env flag and VAPID variables, compose and example, dependency, e2e reset, DATA_MODEL shapes.
+- [x] Migration 0019 generated, read, applied to dev, test and e2e databases after a verified backup.
+- [x] Contract lists extended so the enums compile; exhaustive maps satisfied.
+- [x] Env flag and VAPID variables, compose and example, dependency, e2e reset, DATA_MODEL shapes.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260909-foundations-migration-0019.md`.
+- `drizzle/0019_refresh-imports-push-progression.sql`: five tables, two
+  columns, six `ALTER TYPE … ADD VALUE` statements (`refresh_exercise` is
+  positioned before `no_change` so the pgEnum keeps the contract tuple's
+  order); applied to `cyclefit`, `cyclefit_test` and `cyclefit_e2e` after the
+  verified dump `backups/cyclefit-dev-pre-0019-20260909-100033.dump`.
+- Placeholders wave B replaces: `STRATEGY_POLICIES` maps the four new
+  strategies to `off` and the editor already lists them (phase 6);
+  `ALLOWED_ACTION_LABELS` names `refresh_exercise` (phase 2 writes the copy).
+- Controller gates: typecheck, lint, `format:check` clean; unit + dom 170
+  files / 2363 tests; the agent ran the integration project once (49 files /
+  827 tests).
 
 ## Success Criteria
 
