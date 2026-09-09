@@ -188,7 +188,10 @@ function Summary({ run }: { run: WorkoutImportRun }) {
           No workouts have been written yet.
         </p>
       ) : (
-        <div className="list" data-testid="import-session-list">
+        // The container's id must not begin with the rows' own prefix: a test
+        // counting written workouts by that prefix would count the box holding
+        // them as one of them.
+        <div className="list" data-testid="import-written">
           {run.sessions.map((session) => (
             <Link
               key={session.id}

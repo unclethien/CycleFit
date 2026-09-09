@@ -219,10 +219,70 @@ describe("the refresh ranking", () => {
     expect(ranked).toEqual([]);
   });
 
-  it("requires a shared target muscle of a catalog candidate", () => {
+  it("puts a catalog candidate that shares a target muscle group first", () => {
+    // "Cable Curl" sorts before "Hammer Curl", so the order here can only come
+    // from the tier and not from the alphabetical tiebreaker inside one.
     const ranked = rankRefreshCandidates(
       ranking({
-        catalog: [catalog({ targetMuscleSlugs: ["latissimus-dorsi"] })],
+        catalog: [
+          catalog({
+            exerciseId: CABLE_CURL,
+            name: "Cable Curl",
+            targetMuscleSlugs: ["latissimus-dorsi"],
+          }),
+          catalog(),
+        ],
+      }),
+    );
+
+    expect(ranked.map((candidate) => candidate.name)).toEqual([
+      "Hammer Curl",
+      "Cable Curl",
+    ]);
+  });
+
+  it("offers the same pattern rather than nothing when no group matches", () => {
+    // The catalog may not state a group at all, and one pattern spans more
+    // than one of them. Either way the slot still has an answer.
+    const ranked = rankRefreshCandidates(
+      ranking({
+        catalog: [
+          catalog({ targetMuscleSlugs: ["latissimus-dorsi"] }),
+          catalog({
+            exerciseId: PREACHER_CURL,
+            name: "Preacher Curl",
+            targetMuscleSlugs: [],
+          }),
+        ],
+      }),
+    );
+
+    expect(ranked.map((candidate) => [candidate.name, candidate.source])).toEqual([
+      ["Hammer Curl", "catalog"],
+      ["Preacher Curl", "catalog"],
+    ]);
+  });
+
+  it("keeps an approved exercise ahead of a same-pattern catalog fallback", () => {
+    const ranked = rankRefreshCandidates(
+      ranking({
+        inspirations: [inspiration({ exerciseId: CABLE_CURL, name: "Cable Curl" })],
+        catalog: [catalog({ targetMuscleSlugs: [] })],
+      }),
+    );
+
+    expect(ranked.map((candidate) => [candidate.name, candidate.source])).toEqual([
+      ["Cable Curl", "inspiration"],
+      ["Hammer Curl", "catalog"],
+    ]);
+  });
+
+  it("still refuses a same-group exercise patterned for another slot", () => {
+    // The third tier widens the group, never the pattern: a lat pulldown is
+    // not a curl however many muscles the two share.
+    const ranked = rankRefreshCandidates(
+      ranking({
+        catalog: [catalog({ patternSlug: "vertical-pull", targetMuscleSlugs: [] })],
       }),
     );
 

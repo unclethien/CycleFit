@@ -38,6 +38,19 @@ test.use({
 const STUB_ENDPOINT = "https://push.e2e.invalid/subscription/e2e-notifications";
 
 /**
+ * Where the stub remembers that this browser is subscribed.
+ *
+ * A real subscription belongs to the origin and outlives the document, and the
+ * settings screen reads it back on every load to decide whether the master
+ * switch is on. An init script, by contrast, is re-evaluated on every
+ * navigation — so holding the flag in a closure would make the stubbed browser
+ * forget its subscription on reload, which no real browser does.
+ * `sessionStorage` survives a reload in the same tab and starts empty in the
+ * fresh context each test gets.
+ */
+const SUBSCRIBED_FLAG = "cyclefit.e2e.push-subscribed";
+
+/**
  * A subscription of the right shape, without a push service behind it.
  *
  * Installed on the prototype rather than on one registration object, because
@@ -45,33 +58,41 @@ const STUB_ENDPOINT = "https://push.e2e.invalid/subscription/e2e-notifications";
  * `getRegistration()` returns.
  */
 async function stubPushService(page: Page): Promise<void> {
-  await page.addInitScript((endpoint: string) => {
-    const subscription = {
-      endpoint,
-      expirationTime: null,
-      options: { userVisibleOnly: true, applicationServerKey: null },
-      getKey: () => null,
-      toJSON: () => ({
+  await page.addInitScript(
+    ([endpoint, flag]: [string, string]) => {
+      const subscription = {
         endpoint,
         expirationTime: null,
-        keys: {
-          p256dh:
-            "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
-          auth: "tBHItJI5svbpez7KI4CCXg",
+        options: { userVisibleOnly: true, applicationServerKey: null },
+        getKey: () => null,
+        toJSON: () => ({
+          endpoint,
+          expirationTime: null,
+          keys: {
+            p256dh:
+              "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+            auth: "tBHItJI5svbpez7KI4CCXg",
+          },
+        }),
+        unsubscribe: () => {
+          sessionStorage.removeItem(flag);
+          return Promise.resolve(true);
         },
-      }),
-      unsubscribe: () => Promise.resolve(true),
-    };
+      };
 
-    let current: typeof subscription | null = null;
-
-    PushManager.prototype.subscribe = () => {
-      current = subscription;
-      return Promise.resolve(subscription as unknown as PushSubscription);
-    };
-    PushManager.prototype.getSubscription = () =>
-      Promise.resolve(current as unknown as PushSubscription | null);
-  }, STUB_ENDPOINT);
+      PushManager.prototype.subscribe = () => {
+        sessionStorage.setItem(flag, "1");
+        return Promise.resolve(subscription as unknown as PushSubscription);
+      };
+      PushManager.prototype.getSubscription = () =>
+        Promise.resolve(
+          sessionStorage.getItem(flag) === null
+            ? null
+            : (subscription as unknown as PushSubscription),
+        );
+    },
+    [STUB_ENDPOINT, SUBSCRIBED_FLAG] as [string, string],
+  );
 }
 
 async function register(page: Page, displayName: string): Promise<void> {

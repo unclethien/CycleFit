@@ -64,6 +64,12 @@ export type CycleSummary = {
 export type EditableExercise = {
   plannedSets?: PlannedSets | null | undefined;
   laterality?: string | null | undefined;
+  /**
+   * The catalog's modality, carried so the builder can offer only the rules
+   * this exercise can actually carry — a percentage of a maximum needs a set
+   * row with both a weight and reps on it.
+   */
+  modality?: string | null | undefined;
   id: string;
   exerciseId: string;
   exerciseName: string;
@@ -263,6 +269,7 @@ export async function findEditableCycle(
               exerciseId: plannedExercises.exerciseId,
               exerciseName: exercises.name,
               laterality: exercises.laterality,
+              modality: exercises.modality,
               plannedSets: plannedExercises.plannedSets,
               groupId: plannedExercises.groupId,
               sets: plannedExercises.sets,

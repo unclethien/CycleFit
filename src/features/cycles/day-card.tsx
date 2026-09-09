@@ -73,17 +73,25 @@ export function DayCard({
   startsOn,
   exerciseNames,
   lateralities,
+  modalities,
   onNameExercise,
 }: {
   dayIndex: number;
   startsOn: string;
   exerciseNames: Map<string, string>;
   lateralities?: Map<string, string | null>;
-  onNameExercise: (
-    exerciseId: string,
-    name: string,
-    laterality?: string | null,
-  ) => void;
+  /**
+   * What each exercise on this day is logged as, so the settings sheet can
+   * withhold the rules a modality cannot carry. Absent for a row the catalog
+   * has not been read for yet, which the sheet reads as "no restriction".
+   */
+  modalities?: Map<string, string | null>;
+  onNameExercise: (exercise: {
+    id: string;
+    name: string;
+    laterality?: string | null;
+    modality?: string | null;
+  }) => void;
 }) {
   const form = useFormContext<CyclePlanInput>();
 
@@ -146,19 +154,24 @@ export function DayCard({
     openGroup(groupIndex);
   }
 
-  function openExercise(exerciseIndex: number, name: string): void {
+  function openExercise(
+    exerciseIndex: number,
+    name: string,
+    modality: string | null | undefined,
+  ): void {
     openExerciseSettings({
       form,
       dayIndex,
       exerciseIndex,
       name,
+      modality,
       onRemove: () => exercises.remove(exerciseIndex),
     });
   }
 
   function addExercise(): void {
     openExercisePicker((exercise) => {
-      onNameExercise(exercise.id, exercise.name, exercise.laterality);
+      onNameExercise(exercise);
       exercises.append({
         id: uuidv7(),
         exerciseId: exercise.id,
@@ -230,6 +243,10 @@ export function DayCard({
                   (exercise === undefined
                     ? undefined
                     : exerciseNames.get(exercise.exerciseId)) ?? "Exercise";
+                const modality =
+                  exercise === undefined
+                    ? undefined
+                    : modalities?.get(exercise.exerciseId);
                 const groupId = exercise?.groupId ?? null;
                 const groupIndex =
                   groupId === null ? undefined : groupIndexById.get(groupId);
@@ -257,7 +274,7 @@ export function DayCard({
                       type="button"
                       className={`item${group === undefined ? "" : " in-ss"}`}
                       data-testid={`exercise-row-${dayIndex}-${exerciseIndex}`}
-                      onClick={() => openExercise(exerciseIndex, name)}
+                      onClick={() => openExercise(exerciseIndex, name, modality)}
                     >
                       <span className="lrow-i">
                         <Icon name="dumbbell" />

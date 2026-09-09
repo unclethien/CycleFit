@@ -113,9 +113,14 @@ export async function onboard(
 /** What the one exercise on the plan is prescribed, when a journey cares. */
 export type ExerciseTargets = {
   /** Left off the plan entirely by default, as the picker leaves it. */
-  progression?: "linear" | "double_progression";
+  progression?: "linear" | "double_progression" | "training_max";
   reps?: number;
   targetLoadKg?: number;
+  /**
+   * The reference a training-max rule takes its percentages of, in kilograms.
+   * Only the rules that read one show the field, so it goes with `progression`.
+   */
+  trainingMaxKg?: number;
   /**
    * Which library entry the day is built on, by name.
    *
@@ -166,7 +171,8 @@ export async function buildAndActivate(
   const prescribed =
     targets.reps !== undefined ||
     targets.targetLoadKg !== undefined ||
-    targets.progression !== undefined;
+    targets.progression !== undefined ||
+    targets.trainingMaxKg !== undefined;
 
   if (prescribed) {
     await page.getByTestId("exercise-row-0-0").click();
@@ -183,6 +189,11 @@ export async function buildAndActivate(
     if (targets.progression !== undefined) {
       await page.getByTestId("progression-0-0").click();
       await page.getByTestId(`pick-progression-0-0-${targets.progression}`).click();
+    }
+    if (targets.trainingMaxKg !== undefined) {
+      await page
+        .getByTestId("training-max-0-0-value")
+        .fill(String(targets.trainingMaxKg));
     }
     await page.getByTestId("exercise-settings-done-0-0").click();
   }

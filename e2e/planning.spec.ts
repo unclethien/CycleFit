@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { buildAndActivate } from "./support/cycle-journey";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -198,26 +199,30 @@ test.describe("onboarding and planning", () => {
       await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
       await expect(page.getByTestId("cycle-form")).toBeVisible();
 
-      // --- the first exercise of today goes onto a training-max rule -------
+      // --- a rule is offered only where the exercise can carry it ----------
+      // The starter plan opens on bodyweight work, which logs reps and an
+      // added load, so there is no weight for a percentage to be taken of.
       await page.getByTestId("exercise-row-0-0").click();
-      // Reps rather than a hold: a share of a maximum for a number of reps is
-      // the only shape this rule has, and the picker offers it on no other.
-      await page.getByTestId("pick-target-mode-0-0-reps").click();
-      await page.getByTestId("rep-min-0-0-value").fill("5");
-      await page.getByTestId("rep-max-0-0-value").fill("5");
-
       await page.getByTestId("progression-0-0").click();
-      await page.getByTestId("pick-progression-0-0-training_max").click();
+      await expect(page.getByTestId("pick-progression-0-0-training_max")).toHaveCount(
+        0,
+      );
+      await expect(
+        page.getByTestId("pick-progression-0-0-double_progression"),
+      ).toBeVisible();
+      // Escape closes the top sheet, so twice returns to the plan itself.
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
 
-      // --- with the reference the percentages are taken of -----------------
-      await page.getByTestId("training-max-0-0-value").fill("100");
-      await page.getByTestId("exercise-settings-done-0-0").click();
-
-      await page.getByTestId("save-cycle").click();
-      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
-
-      await page.getByTestId("activate-cycle").click();
-      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+      // --- so the journey builds its own day around a barbell lift ---------
+      // Which is where the rule belongs: a bench press logs a weight, so a
+      // share of a maximum has something to be a share of.
+      await buildAndActivate(page, {
+        reps: 5,
+        progression: "training_max",
+        trainingMaxKg: 100,
+      });
 
       // --- and the first session opens on 90 % of it, not on nothing -------
       await expect(page.getByTestId("start-workout")).toBeVisible({ timeout: 20_000 });

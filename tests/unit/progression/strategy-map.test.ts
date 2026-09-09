@@ -6,6 +6,7 @@ import {
   LOADED_REPS_STRATEGIES,
   STRATEGY_POLICIES,
   mapStrategy,
+  modalityCarriesLoadedReps,
   needsLoadedReps,
   strategyAllowsModality,
 } from "@/domain/progression/strategy-map";
@@ -96,6 +97,15 @@ describe("which exercises may carry a percentage strategy", () => {
       ]) {
         expect(strategyAllowsModality(strategy, modality)).toBe(false);
       }
+    }
+  });
+
+  it("answers for a modality on its own, which is what the builder asks", () => {
+    // The builder offers or withholds the four as a group, before any of them
+    // is picked, so it needs the question asked of the exercise alone.
+    expect(modalityCarriesLoadedReps("strength")).toBe(true);
+    for (const modality of ["bodyweight", "isometric", "timed", "distance", "cardio"]) {
+      expect(modalityCarriesLoadedReps(modality)).toBe(false);
     }
   });
 

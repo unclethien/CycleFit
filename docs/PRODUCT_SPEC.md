@@ -365,10 +365,13 @@ five replacements, best first, each at the outgoing exercise's sets and rep
 range with no weight and no duration, because a replacement has no history to
 carry a load over from. They are drawn from the user's approved inbox first —
 something they went looking for beats something the app found — and then from
-the same planning pool a cycle is built out of, so a refresh can never widen
-what the user's equipment, restrictions and experience already allow, and never
-offers something disliked, pain-flagged, already in the plan or suggested and
-passed over last cycle. Being due with an empty library is its own answer
+the same planning pool a cycle is built out of — the pool exercises that train
+the same muscle group as the outgoing one first, then the rest of the pool on
+that movement pattern, since one pattern spans more than one group and a catalog
+row may not name a group at all. A refresh can never widen the pattern, nor
+widen what the user's equipment, restrictions and experience already allow, and
+never offers something disliked, pain-flagged, already in the plan or suggested
+and passed over last cycle. Being due with an empty library is its own answer
 (`no_refresh_candidates`) rather than an empty swap. Each candidate carries the
 verdict's reason code, so the sentence on the review card, the sentence the
 planner is given and the sentence in the next plan's diff are one sentence.
@@ -719,8 +722,8 @@ compact inline list gets renumbered by the formatter.
 37. A percentage rule from the builder to the bar: the training-max rule picked
     in an exercise's settings, a training max entered beside it, the cycle
     activated, and today's first set opening on 90 % of that number rather than
-    on an empty box — while the same rule is not offered at all once the target
-    is a hold measured in seconds
+    on an empty box — while the same rule is offered on neither a hold measured
+    in seconds nor an exercise the logger shows no weight box for
 38. Rotating an accessory nobody enjoys: the exercise marked disliked on its
     library entry, the fortnight trained and reviewed, the review offering to
     refresh it with named replacements and the reason it is due, the

@@ -25,6 +25,7 @@ import {
   PERCENT_OF_MAX_BOUNDS,
 } from "@/domain/progression/policies";
 import {
+  modalityCarriesLoadedReps,
   needsLoadedReps,
   TRAINING_MAX_STRATEGIES,
 } from "@/domain/progression/strategy-map";
@@ -69,10 +70,12 @@ const PROGRESSION_OPTIONS = PROGRESSION_STRATEGIES.map((strategy) => ({
 
 /**
  * The percentage, training-max, volume and wave rules take a share of a
- * maximum for a set of reps, so a hold measured in seconds cannot use one and
- * they are not offered on a timed row at all.
+ * maximum for a set of reps, so neither a hold measured in seconds nor an
+ * exercise the logger shows no weight box for can use one, and they are not
+ * offered on such a row at all. Offering them anyway is what let a plan reach
+ * activation carrying a rule the cycle gates then refused.
  */
-const TIMED_PROGRESSION_OPTIONS = PROGRESSION_OPTIONS.filter(
+const PLAIN_PROGRESSION_OPTIONS = PROGRESSION_OPTIONS.filter(
   (option) => !needsLoadedReps(option.value),
 );
 
@@ -110,6 +113,12 @@ export type ExerciseSettingsSheetProps = {
   dayIndex: number;
   exerciseIndex: number;
   name: string;
+  /**
+   * What the catalog logs this exercise as. Undefined when the caller has not
+   * resolved it, which leaves every rule on offer — the same behaviour as
+   * before the modality was threaded through.
+   */
+  modality?: string | null | undefined;
   onRemove: () => void;
   close: () => void;
 };
@@ -119,6 +128,7 @@ export function ExerciseSettingsSheet({
   dayIndex,
   exerciseIndex,
   name,
+  modality,
   onRemove,
   close,
 }: ExerciseSettingsSheetProps) {
@@ -137,6 +147,13 @@ export function ExerciseSettingsSheet({
   const usesTrainingMax = TRAINING_MAX_STRATEGIES.some((value) => value === strategy);
   const usesShare = strategy === "percentage_based";
   const share = exercise.percentOfMax ?? null;
+  /** A weight and reps on the same set row: what the four loaded rules need. */
+  const carriesLoadedReps = modality == null || modalityCarriesLoadedReps(modality);
+  const ruleOptions = needsManualSetProgression(exercise.plannedSets)
+    ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
+    : timed || !carriesLoadedReps
+      ? PLAIN_PROGRESSION_OPTIONS
+      : PROGRESSION_OPTIONS;
 
   /**
    * Reps and time are two shapes of the same target, never both: a timed hold
@@ -321,13 +338,7 @@ export function ExerciseSettingsSheet({
           sheetTitle="Progression"
           testId={`progression-${id}`}
           value={strategy}
-          options={
-            needsManualSetProgression(exercise.plannedSets)
-              ? PROGRESSION_OPTIONS.filter((option) => option.value === "manual")
-              : timed
-                ? TIMED_PROGRESSION_OPTIONS
-                : PROGRESSION_OPTIONS
-          }
+          options={ruleOptions}
           onChange={setStrategy}
         />
         {groupOptions.length > 1 ? (
@@ -345,7 +356,9 @@ export function ExerciseSettingsSheet({
         ) : null}
       </div>
       <p className="small dim sect-note">{PROGRESSION_STRATEGY_HINTS[strategy]}</p>
-      {timed ? <p className="small dim">{LOADED_REPS_STRATEGY_NOTE}</p> : null}
+      {timed || !carriesLoadedReps ? (
+        <p className="small dim">{LOADED_REPS_STRATEGY_NOTE}</p>
+      ) : null}
 
       {usesTrainingMax ? (
         <>

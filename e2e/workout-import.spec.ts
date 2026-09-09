@@ -103,7 +103,9 @@ test.describe("importing a workout history", () => {
       // The two workouts whose every name the catalog answered, each labelled:
       // a workout the app never watched happen carries only what the exporting
       // app recorded.
-      const written = page.getByTestId(/^import-session-/);
+      const written = page
+        .getByTestId("import-written")
+        .getByTestId(/^import-session-/);
       await expect(written).toHaveCount(2);
       await expect(written.first()).toContainText("Leg Day");
       await expect(page.getByTestId(/^history-imported-/).first()).toBeVisible();
@@ -134,7 +136,8 @@ test.describe("importing a workout history", () => {
         timeout: 30_000,
       });
       await expect(page.getByTestId("import-counts")).toContainText("10 imported");
-      await expect(page.getByTestId(/^import-session-/)).toHaveCount(3);
+      // The workout that was waiting is now written, so three are listed.
+      await expect(written).toHaveCount(3);
 
       // --- and they are ordinary history -----------------------------------
       await page.goto("/stats?tab=history");

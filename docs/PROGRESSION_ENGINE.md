@@ -74,8 +74,12 @@ measured in reps rather than seconds. `strategyAllowsModality` answers the first
 half from the exercise's modality (planning gate 7 refuses a plank or a treadmill
 interval), and `progressionReferenceIssue` the second half from the plan row
 alone (`plan-input.ts`, so the editor, the route and the model's draft are all
-held to it). The editor offers them only on a rep target and clears the
-reference when the rule changes.
+held to it). The editor is held to the same two answers before a plan is saved:
+the exercise's modality reaches the settings sheet through the builder's
+`modalities` map, and the four rules are offered only on a rep target of an
+exercise that logs a weight — otherwise the sheet says so and withholds them,
+rather than letting a plan reach activation for the gates to refuse. Changing
+the rule clears whichever reference the new rule does not read.
 
 **Rep target.** Weighted double progression is judged against the top of the
 range — that is where the weight goes up. Every other policy is judged against

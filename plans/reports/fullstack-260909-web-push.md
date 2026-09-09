@@ -156,6 +156,31 @@ notifyLater(
 - Real-device delivery is **not** verified and is not claimed anywhere; both
   `docs/PWA.md` and the spec say the by-hand check stays open.
 
+## Follow-up: the e2e failure on the controller's run (bd3d862)
+
+The failing assertion was `e2e/push.spec.ts:196`, **after `page.reload()`** —
+not the tap. (`Location: …:132:3` in the snapshot is the test's declaration
+line; the caret marks 196.) Everything through line 192 passed, which is
+positive evidence from the real production build that permission,
+`/api/push/vapid-key`, the base64url decode, the `PushManager.prototype`
+patch, `POST /api/push/subscriptions` and the preferences PUT all work: the
+subscription row was asserted present with its keys, one topic on, and
+`cycle_ending` toggled and read back out of Postgres.
+
+Cause: `page.addInitScript` is re-evaluated on every navigation, so the stub's
+`let current` reset on reload and `getSubscription()` answered `null`. The
+section then rendered the honest "not subscribed" — the app was right and the
+double was wrong. A real `PushManager` keeps the subscription for the origin.
+
+Fix, spec-side only: the stub records the flag in `sessionStorage`
+(`cyclefit.e2e.push-subscribed`), which survives a same-tab reload and starts
+empty in the fresh context each test gets; `unsubscribe()` clears it.
+
+This is the whole cause. `enable()` calls `setSubscribed(true)` itself and
+never re-reads `getSubscription()`, so the closure reset could not have
+affected the first tap; after a reload that effect is the _only_ thing that
+sets the flag, so persisting it is a complete fix.
+
 ## Docs
 
 - `docs/PWA.md` — "Web Push" rewritten from "post-MVP" to what shipped: the
