@@ -200,9 +200,9 @@ describe("the review view", () => {
 });
 
 describe("the action and reason vocabularies", () => {
-  it("names exactly the thirteen actions the database enum accepts", () => {
+  it("names exactly the fourteen actions the database enum accepts", () => {
     expect([...ALLOWED_ACTION_KINDS]).toEqual([...allowedActionKind.enumValues]);
-    expect(ALLOWED_ACTION_KINDS).toHaveLength(13);
+    expect(ALLOWED_ACTION_KINDS).toHaveLength(14);
   });
 
   it("names exactly the scopes the database enum accepts", () => {

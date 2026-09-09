@@ -17,3 +17,4 @@ export * from "./operations.ts";
 export * from "./reviews.ts";
 export * from "./training-knowledge.ts";
 export * from "./inspirations.ts";
+export * from "./notifications.ts";

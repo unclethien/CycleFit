@@ -120,6 +120,52 @@ describe("env validation", () => {
     expect(env.ENABLE_AI).toBe(true);
   });
 
+  it("leaves push off, and asks for nothing, by default", async () => {
+    setEnv({ ...VALID_ENV });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ENABLE_PUSH).toBe(false);
+    expect(env.VAPID_PUBLIC_KEY).toBeUndefined();
+  });
+
+  it("treats an empty VAPID pair as unset, the way compose passes it", async () => {
+    setEnv({
+      ...VALID_ENV,
+      VAPID_PUBLIC_KEY: "",
+      VAPID_PRIVATE_KEY: "",
+      VAPID_SUBJECT: "",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ENABLE_PUSH).toBe(false);
+    expect(env.VAPID_PRIVATE_KEY).toBeUndefined();
+  });
+
+  it("requires the VAPID settings when ENABLE_PUSH is true", async () => {
+    setEnv({ ...VALID_ENV, ENABLE_PUSH: "true" });
+
+    await expect(import("@/server/env")).rejects.toThrow(
+      /VAPID_PUBLIC_KEY is required when ENABLE_PUSH=true/,
+    );
+  });
+
+  it("accepts ENABLE_PUSH=true once the VAPID settings are present", async () => {
+    setEnv({
+      ...VALID_ENV,
+      ENABLE_PUSH: "true",
+      VAPID_PUBLIC_KEY: "public",
+      VAPID_PRIVATE_KEY: "private",
+      VAPID_SUBJECT: "mailto:ops@cyclefit.example.com",
+    });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.ENABLE_PUSH).toBe(true);
+    expect(env.VAPID_SUBJECT).toBe("mailto:ops@cyclefit.example.com");
+  });
+
   it("rejects a short AUTH_SECRET", async () => {
     setEnv({ ...VALID_ENV, AUTH_SECRET: "too-short" });
 

@@ -42,6 +42,7 @@ export const ALLOWED_ACTION_KINDS = [
   "shorten_workout",
   "add_recovery",
   "introduce_inspiration_exercise",
+  "refresh_exercise",
   "no_change",
 ] as const;
 

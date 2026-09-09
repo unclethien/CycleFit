@@ -58,9 +58,9 @@ export const estimated1rmFormula = pgEnum("estimated_1rm_formula", [
 ]);
 
 /**
- * The thirteen moves of PRODUCT_SPEC §16, taken from the planning contract's
- * tuple rather than restated, so the enum the database enforces and the list
- * the client parses cannot disagree.
+ * The moves a review may offer, taken from the planning contract's tuple
+ * rather than restated, so the enum the database enforces and the list the
+ * client parses cannot disagree.
  */
 export const allowedActionKind = pgEnum("allowed_action_kind", ALLOWED_ACTION_KINDS);
 

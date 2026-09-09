@@ -35,6 +35,7 @@ export const ALLOWED_ACTION_LABELS: Record<AllowedActionKind, string> = {
   shorten_workout: "Shorten the workout",
   add_recovery: "Add a recovery day",
   introduce_inspiration_exercise: "Try something new",
+  refresh_exercise: "Refresh this exercise",
   no_change: "Leave it as it is",
 };
 

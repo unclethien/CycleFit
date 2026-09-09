@@ -43,7 +43,7 @@ describe("strategy → policy mapping", () => {
   });
 
   it("reads a strategy this build does not know as no progression", () => {
-    expect(mapStrategy("percentage_based")).toEqual(STRATEGY_POLICIES.manual);
+    expect(mapStrategy("moon_phase_progression")).toEqual(STRATEGY_POLICIES.manual);
     // Inherited object members are strings too, and not policies.
     expect(mapStrategy("constructor")).toEqual(STRATEGY_POLICIES.manual);
     expect(mapStrategy("__proto__")).toEqual(STRATEGY_POLICIES.manual);

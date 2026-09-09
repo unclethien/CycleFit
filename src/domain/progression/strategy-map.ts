@@ -29,6 +29,10 @@ const plain = (policy: Policy): StrategyMapping => ({ policy, repsOnly: false })
  * belt on progress by load the moment one is logged. `repetition_progression`
  * is the one that has to say so — the load is real, the plan just refuses to
  * move it.
+ *
+ * The four percentage- and wave-based strategies are selectable but have no
+ * policy of their own yet, so they map to `off`: the plan keeps the targets a
+ * person set rather than moving numbers under a rule the engine cannot apply.
  */
 export const STRATEGY_POLICIES: Record<ProgressionStrategy, StrategyMapping> = {
   manual: plain("off"),
@@ -39,6 +43,10 @@ export const STRATEGY_POLICIES: Record<ProgressionStrategy, StrategyMapping> = {
   time_progression: plain("time"),
   bodyweight_progression: plain("double"),
   repetition_progression: REPS_ONLY,
+  percentage_based: plain("off"),
+  training_max: plain("off"),
+  volume_progression: plain("off"),
+  wave_531: plain("off"),
 };
 
 /**

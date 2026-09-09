@@ -355,12 +355,25 @@ function cycleAction(
   return found;
 }
 
+/**
+ * `refresh_exercise` is the one kind this function does not decide.
+ *
+ * It needs the candidate pool — the user's approved inspirations and the
+ * planning catalog — which this pure assembler is never given, so it is
+ * produced alongside these rows rather than among them. Named here rather than
+ * dropped from the comparison, so a kind added and then never emitted anywhere
+ * still fails.
+ */
+const ASSEMBLED_KINDS = ALLOWED_ACTION_KINDS.filter(
+  (kind) => kind !== "refresh_exercise",
+);
+
 describe("assembleAllowedActions", () => {
-  it("emits every action kind, and every row parses as the contract", () => {
+  it("emits every action kind it decides, and every row parses as the contract", () => {
     const actions = assemble();
 
     expect(new Set(actions.map((action) => action.action))).toEqual(
-      new Set(ALLOWED_ACTION_KINDS),
+      new Set(ASSEMBLED_KINDS),
     );
 
     for (const action of actions) {
