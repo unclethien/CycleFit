@@ -351,4 +351,11 @@ export type PlanDraftPayload = {
    */
   warnings: string[];
   days: PlanDraftDay[];
+  /**
+   * Why the engine wrote this draft instead of the model, when it stands in for
+   * one: the model was unreachable, answered something that was not a plan, or
+   * failed the gates. Written by the app alone; the model-output schema refuses
+   * the field, so a model cannot claim to be a fallback for itself.
+   */
+  fallbackReason?: string | null;
 };

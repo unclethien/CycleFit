@@ -135,7 +135,13 @@ export const planDraftSchema = draftSchemaOf(planDraftDaySchema);
 /** The payload as `plan_drafts.payload` holds it, load included. */
 export const storedPlanDraftSchema = draftSchemaOf(
   draftDaySchemaOf(storedPlanDraftExerciseSchema),
-);
+).extend({
+  /**
+   * The app's note that this draft stands in for a model's. Absent on every
+   * draft written before the field existed and on every model-written one.
+   */
+  fallbackReason: z.string().max(40).nullable().default(null),
+});
 
 export type PlanDraft = z.infer<typeof planDraftSchema>;
 

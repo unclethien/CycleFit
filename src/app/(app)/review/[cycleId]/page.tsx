@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ReviewScreen } from "@/features/reviews/review-screen";
 import { requirePageUser } from "@/server/auth/middleware";
+import { env } from "@/server/env";
 import { listCycles } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 
@@ -21,9 +22,10 @@ export const dynamic = "force-dynamic";
  * `/review/[cycleId]` — a Server Component shell around the client screen.
  *
  * The shell answers only what the client cannot: whether this cycle belongs to
- * the person asking, and which unit their loads should be read in. Someone
- * else's cycle is not found rather than forbidden, matching the Route
- * Handlers — answering differently would confirm the id exists.
+ * the person asking, which unit their loads should be read in, and whether
+ * there is a model to ask for the next fortnight. Someone else's cycle is not
+ * found rather than forbidden, matching the Route Handlers — answering
+ * differently would confirm the id exists.
  */
 export default async function CycleReviewPage({
   params,
@@ -47,6 +49,9 @@ export default async function CycleReviewPage({
       // user whose profile has not been written yet reads the units the
       // database would have given them.
       unitSystem={status?.unitSystem ?? "imperial"}
+      // Whether the next cycle can be asked of a model is a server fact; with
+      // no model behind the deployment the review offers only the engine.
+      aiEnabled={env.ENABLE_AI}
     />
   );
 }

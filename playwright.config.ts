@@ -74,14 +74,14 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: /coach-conversation\.spec\.ts/,
+      testIgnore: /(coach-conversation|ai-next-cycle)\.spec\.ts/,
     },
     {
-      // The coach journeys, and only those: everything else must keep running
-      // against a deployment with no model.
+      // The journeys that need a model to exist at all, and only those:
+      // everything else must keep running against a deployment with none.
       name: "chromium-ai",
       use: { ...devices["Desktop Chrome"], baseURL: aiBaseURL },
-      testMatch: /coach-conversation\.spec\.ts/,
+      testMatch: /(coach-conversation|ai-next-cycle)\.spec\.ts/,
     },
   ],
 

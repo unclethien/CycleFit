@@ -19,6 +19,7 @@
  * routable. Keep them distinct — a duplicate silently re-shares a bucket.
  */
 export const CLIENT_ADDRESS = {
+  aiNextCycle: "192.0.2.11",
   auth: "192.0.2.1",
   coachConversation: "192.0.2.8",
   coachPreferences: "192.0.2.2",

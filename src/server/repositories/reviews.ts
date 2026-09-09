@@ -123,7 +123,25 @@ export async function findReview(
 
   if (!review) return null;
 
-  const actions = await tx
+  return {
+    ...review,
+    metrics: review.metrics as unknown,
+    actions: await findReviewActions(review.id, tx),
+  };
+}
+
+/**
+ * The moves one review offers, in the order the engine put them in.
+ *
+ * Read on its own as well as with the review because approval needs exactly
+ * this and nothing else: it re-asks whether the draft still enacts decisions
+ * this review made, and the metrics envelope has no bearing on that question.
+ */
+export async function findReviewActions(
+  reviewId: string,
+  tx: TransactionRunner = db,
+): Promise<StoredAllowedAction[]> {
+  return tx
     .select({
       id: allowedActions.id,
       action: allowedActions.action,
@@ -138,10 +156,32 @@ export async function findReview(
       blockingReasons: allowedActions.blockingReasons,
     })
     .from(allowedActions)
-    .where(eq(allowedActions.cycleReviewId, review.id))
+    .where(eq(allowedActions.cycleReviewId, reviewId))
     .orderBy(asc(allowedActions.position), asc(allowedActions.id));
+}
 
-  return { ...review, metrics: review.metrics as unknown, actions };
+/**
+ * The review a draft was planned from, addressed by its own id.
+ *
+ * A draft records the review it descends from, not the cycle: recomputing a
+ * review keeps the row's id, so the pointer survives, and the cycle it measured
+ * is read back from here rather than assumed from whatever the draft's cycle
+ * says it follows.
+ */
+export async function findReviewById(
+  userId: string,
+  reviewId: string,
+  tx: TransactionRunner = db,
+): Promise<{ id: string; cycleId: string; actions: StoredAllowedAction[] } | null> {
+  const [review] = await tx
+    .select({ id: cycleReviews.id, cycleId: cycleReviews.cycleId })
+    .from(cycleReviews)
+    .where(and(eq(cycleReviews.id, reviewId), eq(cycleReviews.userId, userId)))
+    .limit(1);
+
+  if (!review) return null;
+
+  return { ...review, actions: await findReviewActions(review.id, tx) };
 }
 
 export type ReviewUpsert = {

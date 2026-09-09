@@ -109,17 +109,9 @@ export function buildDeterministicDraft(
   const counts = { up: 0, held: 0, deloaded: 0, pain: 0 };
   const counted = new Set<string>();
 
-  /*
-   * A day is defined by its weekday as much as by its contents: Monday's push
-   * day is Monday's. A start that is not a whole number of weeks after the
-   * previous one would drag every day onto a new weekday — and onto days the
-   * user never offered — so the fortnight is rotated by the phase difference
-   * instead. The first days of the new cycle are then the days that would have
-   * fallen this week, and nothing waits for a matching calendar date.
-   */
-  const shift = phaseShift(input.previous.startsOn, input.startsOn);
-
-  const days = [...input.previous.days]
+  const days = [...rotatePreviousCycle(input.previous, input.startsOn).days]
+    // Built in the fortnight's own order, so the warnings and the counts read
+    // in the order the cycle was trained rather than in the rotated one.
     .sort((a, b) => a.dayIndex - b.dayIndex)
     .map((day) => {
       const planned = day.isRest ? [] : day.exercises;
@@ -148,7 +140,7 @@ export function buildDeterministicDraft(
       const groupIds = new Set(groups.map((group) => group.id));
 
       return {
-        dayOffset: (day.dayIndex - shift + CYCLE_DAYS) % CYCLE_DAYS,
+        dayOffset: day.dayOffset,
         name: dayName(day),
         isRest: day.isRest,
         groups,
@@ -174,6 +166,54 @@ export function buildDeterministicDraft(
 }
 
 const CYCLE_DAYS = 14;
+
+/** One reviewed day, on the offset it occupies in the cycle that follows. */
+export type RotatedPreviousDay = ReviewCycleDay & {
+  /** 0-13 within the new fortnight; `dayIndex` stays the old cycle's own. */
+  dayOffset: number;
+};
+
+export type RotatedPreviousCycle = {
+  /** ISO local date of the new cycle's day 0. */
+  startsOn: string;
+  /** The unit every load in `days` is expressed in, carried from the review. */
+  unit: Unit;
+  /** All fourteen days, in `dayOffset` order. */
+  days: readonly RotatedPreviousDay[];
+};
+
+/**
+ * The reviewed fortnight on the new cycle's day offsets.
+ *
+ * A day is defined by its weekday as much as by its contents: Monday's push day
+ * is Monday's. A start that is not a whole number of weeks after the previous
+ * one would drag every day onto a new weekday — and onto days the user never
+ * offered — so the fortnight is rotated by the phase difference instead. The
+ * first days of the new cycle are then the days that would have fallen this
+ * week, and nothing waits for a matching calendar date.
+ *
+ * Exported because four things have to agree about where a day landed: the
+ * deterministic draft, the prompt the model is given, the gates that judge what
+ * it answered, and the diff the user reads. A second copy of this arithmetic is
+ * how they would come to disagree.
+ */
+export function rotatePreviousCycle(
+  previous: ReviewCycleStructure,
+  startsOn: string,
+): RotatedPreviousCycle {
+  const shift = phaseShift(previous.startsOn, startsOn);
+
+  return {
+    startsOn,
+    unit: previous.unit,
+    days: previous.days
+      .map((day) => ({
+        ...day,
+        dayOffset: (day.dayIndex - shift + CYCLE_DAYS) % CYCLE_DAYS,
+      }))
+      .sort((a, b) => a.dayOffset - b.dayOffset),
+  };
+}
 
 /** Days the new start sits ahead of the previous start's weekday, 0 to 6. */
 function phaseShift(previousStartsOn: string, startsOn: string): number {

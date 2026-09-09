@@ -343,6 +343,52 @@ AI runs tracked in `ai_runs` (task, requested/resolved model, provider, prompt/
 schema versions, timing, status, validation errors, repair, hashes, approval)
 for future model comparison; never hardcode one model as best.
 
+**The next cycle, planned from a review.** Once a cycle is reviewed, a user on
+a deployment with a model can ask for the next fortnight instead of taking the
+deterministic one (§16). What the model is shown is the review's own numbers,
+the fortnight just finished — already rotated onto the new start date, so "day
+one" means the same thing to the prompt, the gates and the diff — and, per
+exercise, only the moves the review left unblocked, each with the targets it
+proposes. A blocked move is never sent. There is no weight in the schema and
+none in the prompt.
+
+Three rules decide whether the answer may be shown at all, on top of the ones
+every generated plan passes:
+
+- Every exercise it keeps names one of the moves that exercise was offered, and
+  carries that move's numbers exactly — or last cycle's numbers where the move
+  proposes none. An exercise the review offered nothing for is carried forward
+  unchanged. A move used twice on one day, a move belonging to another
+  exercise, and an id nothing offered are all refused.
+- A new exercise is allowed only where a swap was offered, the exercise it
+  replaces is actually gone from the plan, and it asks for no more sets and no
+  more reps than the one it replaced.
+- Nothing from the inspiration pipeline: only established exercises and
+  progressions of them, until that pipeline exists (§19).
+
+Weights come from the engine either way. The app copies last cycle's weight
+onto each row, or the weight the named add-weight/deload move prescribed, and
+only onto rows that carried one last cycle — a row with no history, and a
+movement with nowhere to hang a weight, get nothing.
+
+What changed is computed once, when the draft is written, and stored with it,
+so the plan screen shows the same comparison every time it is opened: the
+counts, one card per day that differs, before → after targets in the user's own
+unit, the move each change enacted and the plan's own sentence about why, with
+unchanged exercises collapsed behind their count and the plan's warnings
+underneath. From there: approve (activation, which completes the measured cycle
+and starts this one in one transaction), edit it in place, reject it,
+regenerate it, or replace it with the deterministic plan built from the same
+moves.
+
+If the model cannot be reached, answers with something that is not a plan, or
+answers with one the rules above refuse, the user still gets the deterministic
+fortnight — with a line saying which of the three happened, so the engine's
+plan is never presented as the model's. A refused answer is kept as an invalid
+draft with its reasons, for the record and for comparing models later. With
+`ENABLE_AI=false` the review offers only the deterministic plan and nothing
+else about the flow changes.
+
 ## 19. Inspiration Inbox (post-MVP)
 
 Route `/inspiration`: paste URL / upload video/image, view status, review
@@ -435,8 +481,12 @@ compact inline list gets renumbered by the formatter.
 16. Cycle review: a finished cycle measured on request, its six metrics,
     per-exercise verdicts, and the allowed actions with the reasons the blocked
     ones carry
-17. Fake-AI plan generation
-18. Plan approval
+17. AI next cycle generation: from a computed review, "Ask AI to plan the next
+    cycle" drafts the next fortnight from the engine's unblocked moves, and the
+    plan screen names its source, its changes and its reasons
+18. Plan approval: a drafted next cycle is edited, rejected, regenerated or
+    swapped for the deterministic one, and approving it completes the measured
+    cycle and starts the new one in one transaction
 19. Inspiration submission
 20. Candidate review
 21. Exercise matching
@@ -461,7 +511,12 @@ compact inline list gets renumbered by the formatter.
 32. Deterministic next cycle approved with no model: from the review, "Use
     deterministic plan" drafts the next fortnight, the plan screen activates
     it, the old cycle reads Completed and the new one Active
+33. AI next cycle approved against the model stub: a finished cycle reviewed,
+    "Ask AI" planned from its moves, the change panel read on the plan screen,
+    activation completing the old cycle and starting the new one — and a second
+    run with the model down landing on the deterministic plan with its reason
+    line
 
 Journeys 1-15, 22 and 30 land by Phase 4; 16 and 32 with the cycle-review
-slice of the same phase; 17-18 by Phase 5; 19-21 in Phase 6. 23-29 and 31
-belong to the coach and plan-controls slice of Phase 3.
+slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29 and
+31 belong to the coach and plan-controls slice of Phase 3.

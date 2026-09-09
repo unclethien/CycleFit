@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
-import { apiError, enforceRateLimit } from "@/server/http/request";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { createDeterministicNextCycle } from "@/server/services/deterministic-plan";
 
 /**
@@ -14,6 +15,16 @@ import { createDeterministicNextCycle } from "@/server/services/deterministic-pl
  * a person decides what goes live (docs/AI_SAFETY.md).
  */
 export const dynamic = "force-dynamic";
+
+const requestSchema = z.strictObject({
+  /**
+   * Throw away the draft planned from this review and plan the engine's
+   * fortnight in its place — the "use the deterministic plan instead" action,
+   * taken from a plan the model wrote. Without it a waiting draft is handed
+   * back untouched.
+   */
+  replaceDraft: z.boolean().default(false),
+});
 
 const FAILURES = {
   not_found: ["not_found", "That cycle does not exist."],
@@ -42,8 +53,16 @@ export async function POST(
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
+  const body = await parseJsonBody(request, requestSchema);
+  if (!body.ok) return body.response;
+
   const { cycleId } = await context.params;
-  const outcome = await createDeterministicNextCycle(auth.user.id, cycleId);
+  const outcome = await createDeterministicNextCycle(
+    auth.user.id,
+    cycleId,
+    new Date(),
+    { replaceDraft: body.data.replaceDraft },
+  );
 
   if (!outcome.ok) {
     const [code, message] = FAILURES[outcome.reason];

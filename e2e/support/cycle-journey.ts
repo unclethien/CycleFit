@@ -1,0 +1,201 @@
+import { expect } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { Pool } from "pg";
+
+import { E2E_DATABASE_URL } from "./reset-database";
+
+/**
+ * The steps every review journey needs before there is anything to review:
+ * a registered user, a profile, a fortnight of plan with one workout logged
+ * against it, and a way to move that fortnight into the past.
+ *
+ * Shared between the deterministic review journey and the model-planned one
+ * because they are the same setup — a second copy would drift on the fixture
+ * exercise or the ageing rule, and then the two journeys would be measuring
+ * two different cycles while claiming to compare deployments.
+ *
+ * Each helper drives the browser the way a person would; the only thing done
+ * behind the app's back is ageing the cycle, which is a fortnight of calendar
+ * no form can enter.
+ */
+
+export const CYCLE_DAYS = 14;
+export const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+/** One day past the cycle's last, so its window is closed and not merely over. */
+export const AGE_DAYS = 15;
+
+export async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    return await work(pool);
+  } finally {
+    await pool.end();
+  }
+}
+
+/**
+ * Moves a cycle and everything logged against it `AGE_DAYS` back.
+ *
+ * The whole history moves together. Shifting only the window would leave
+ * today's session outside it, and the review reads sessions by the local date
+ * they started on — the cycle would come back measured as fourteen empty days,
+ * which is a different journey from the ones these helpers serve.
+ */
+export async function ageCycle(cycleId: string): Promise<void> {
+  await withPool(async (pool) => {
+    await pool.query(
+      `update training_cycles
+          set starts_on = starts_on - $2::int, ends_on = ends_on - $2::int
+        where id = $1`,
+      [cycleId, AGE_DAYS],
+    );
+    await pool.query(
+      `update workout_sessions
+          set started_at = started_at - make_interval(days => $2::int),
+              completed_at = completed_at - make_interval(days => $2::int)
+        where cycle_id = $1`,
+      [cycleId, AGE_DAYS],
+    );
+    // Records are counted inside the window too, so they follow their sets.
+    await pool.query(
+      `update personal_records
+          set achieved_at = achieved_at - make_interval(days => $1::int)`,
+      [AGE_DAYS],
+    );
+  });
+}
+
+export async function cycleStatuses(): Promise<Record<string, string>> {
+  return withPool(async (pool) => {
+    const { rows } = await pool.query<{ id: string; status: string }>(
+      "select id, status from training_cycles",
+    );
+    return Object.fromEntries(rows.map((row) => [row.id, row.status]));
+  });
+}
+
+export async function register(page: Page, displayName: string): Promise<void> {
+  await page.goto("/register");
+  await page.getByTestId("display-name-input").fill(displayName);
+  await page.getByTestId("register-button").click();
+}
+
+export async function onboard(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  await page.getByTestId("goal-input").fill("Get stronger");
+  await page.getByTestId("experience-select-intermediate").click();
+  await page.getByTestId("pick-unit-system-metric").click();
+  await page.getByTestId("pick-effort-scale-rir").click();
+  for (const weekday of ALL_WEEKDAYS) {
+    await page.getByTestId(`pick-day-${String(weekday)}`).click();
+  }
+  await page.getByTestId("max-minutes-input-value").fill("60");
+  await page.getByTestId("equipment-select-all").click();
+  await page.getByTestId("save-onboarding").click();
+  await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+}
+
+/** What the one exercise on the plan is prescribed, when a journey cares. */
+export type ExerciseTargets = {
+  /** Left off the plan entirely by default, as the picker leaves it. */
+  progression?: "linear" | "double_progression";
+  reps?: number;
+  targetLoadKg?: number;
+};
+
+/**
+ * A manual cycle with one workout on day 0 and rest for the rest of it,
+ * activated so that day 0 is today.
+ *
+ * Onboarding's own generated proposal is discarded first. That is not
+ * tidiness: a leftover draft is what a planner would find instead of planning
+ * a new one, and these journeys are about the plan built from the review.
+ *
+ * `targets` opens the exercise's settings and states its rule, its reps and
+ * its weight. A journey that needs the review to *move* something has to: the
+ * picker leaves a new exercise on manual progression with no weight, and the
+ * engine is never consulted about a manual row, so the fortnight it plans next
+ * is the same fortnight again.
+ */
+export async function buildAndActivate(
+  page: Page,
+  targets: ExerciseTargets = {},
+): Promise<string> {
+  await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  await page.getByTestId("delete-cycle").click();
+  await page.getByTestId("delete-cycle-confirmed").click();
+  await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  await page.goto("/plan/new");
+  await expect(page.getByTestId("cycle-form")).toBeVisible();
+  await page.getByTestId("cycle-goal-input").fill("Base building");
+
+  await page.getByTestId("day-name-0").fill("Full body");
+  await page.getByTestId("add-exercise-0").click();
+  await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+  const offered = page.getByTestId(/^pick-exercise-/).first();
+  await expect(offered).toBeVisible({ timeout: 10_000 });
+  await offered.click();
+  await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
+
+  if (Object.keys(targets).length > 0) {
+    await page.getByTestId("exercise-row-0-0").click();
+    await expect(page.getByTestId("exercise-settings")).toBeVisible();
+    if (targets.reps !== undefined) {
+      // A single rep figure rather than a range: "every set hit its reps" is
+      // then the same question whichever rule reads it.
+      await page.getByTestId("rep-min-0-0-value").fill(String(targets.reps));
+      await page.getByTestId("rep-max-0-0-value").fill(String(targets.reps));
+    }
+    if (targets.targetLoadKg !== undefined) {
+      await page.getByTestId("load-0-0-value").fill(String(targets.targetLoadKg));
+    }
+    if (targets.progression !== undefined) {
+      await page.getByTestId("progression-0-0").click();
+      await page.getByTestId(`pick-progression-0-0-${targets.progression}`).click();
+    }
+    await page.getByTestId("exercise-settings-done-0-0").click();
+  }
+
+  for (let dayIndex = 1; dayIndex < CYCLE_DAYS; dayIndex += 1) {
+    await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
+  }
+
+  await page.getByTestId("save-cycle").click();
+  await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  const cycleId = page.url().split("/plan/")[1]!;
+
+  await page.getByTestId("activate-cycle").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  return cycleId;
+}
+
+function field(row: Locator, name: "load" | "reps"): Locator {
+  return row.getByTestId(new RegExp(`^set-${name}-[0-9a-f-]{36}$`));
+}
+
+/** Today's workout, logged at its target and finished, so the engine has evidence. */
+export async function logAndFinishToday(page: Page): Promise<void> {
+  await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("start-workout").click();
+  await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+  const rows = page.getByTestId(/^set-row-/);
+  await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+  const count = await rows.count();
+
+  for (let index = 0; index < count; index += 1) {
+    const row = rows.nth(index);
+    await expect(row.getByRole("textbox", { name: "Load (kg)" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await field(row, "load").fill("60");
+    await field(row, "reps").fill("8");
+    await row.getByTestId(/^complete-set-/).click();
+    await expect(row.getByTestId(/^set-sync-/)).toHaveCount(0, { timeout: 20_000 });
+  }
+
+  await page.getByTestId("finish-workout").click();
+  await page.getByTestId("finish-session").click();
+  await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+}

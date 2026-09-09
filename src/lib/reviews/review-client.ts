@@ -3,8 +3,10 @@ import { z } from "zod";
 import { fetchJson } from "@/lib/query/fetch-json";
 import {
   cycleReviewViewSchema,
+  nextCycleResultSchema,
   reviewEligibilitySchema,
   type CycleReviewView,
+  type NextCycleResult,
   type ReviewEligibility,
 } from "@/lib/reviews/contract";
 
@@ -81,9 +83,54 @@ export async function createDeterministicPlan(
   cycleId: string,
   signal?: AbortSignal,
 ): Promise<DeterministicPlanResult> {
+  return postDeterministicPlan(cycleId, {}, signal);
+}
+
+/**
+ * Plans the next cycle deterministically, optionally in place of the draft
+ * that is already waiting.
+ *
+ * `replaceDraft` is the "use the deterministic plan instead" action taken from
+ * a drafted plan: the draft the user is looking at is thrown away and the
+ * engine's own fortnight is planned in its place, in one transaction, so they
+ * are never left with two plans or none.
+ */
+export async function postDeterministicPlan(
+  cycleId: string,
+  options: { replaceDraft?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<DeterministicPlanResult> {
   return deterministicPlanResponseSchema.parse(
     await fetchJson<unknown>(reviewUrl(cycleId, "/deterministic-plan"), {
       method: "POST",
+      body: JSON.stringify({ replaceDraft: options.replaceDraft ?? false }),
+      ...(signal ? { signal } : {}),
+    }),
+  );
+}
+
+/**
+ * Asks the model for the next cycle, and reports what actually got planned.
+ *
+ * The answer may say `deterministic`: the model can be unreachable, answer with
+ * something that is not a plan, or answer with one the gates refuse, and in all
+ * three cases the user still gets a fortnight — with `fallbackReason` saying
+ * which happened, so the screen can tell them rather than quietly presenting
+ * the engine's plan as the model's.
+ *
+ * A refusal (no review, a stale one, no model bound) arrives as an `HttpError`
+ * carrying the server's own sentence; the response body also names the reason
+ * for a caller that wants to branch on it (`nextCycleRefusalSchema`).
+ */
+export async function postAiPlan(
+  cycleId: string,
+  options: { regenerate?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<NextCycleResult> {
+  return nextCycleResultSchema.parse(
+    await fetchJson<unknown>(reviewUrl(cycleId, "/ai-plan"), {
+      method: "POST",
+      body: JSON.stringify({ regenerate: options.regenerate ?? false }),
       ...(signal ? { signal } : {}),
     }),
   );

@@ -1,0 +1,112 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { nextCycleResultSchema } from "@/lib/reviews/contract";
+import { requireApiUser } from "@/server/auth/middleware";
+import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
+import {
+  apiError,
+  enforceRateLimit,
+  parseJsonBody,
+  type ApiErrorCode,
+} from "@/server/http/request";
+import {
+  generateNextCycle,
+  type NextCycleGenerationRefusal,
+} from "@/server/services/ai-next-cycle";
+
+/**
+ * The next fortnight as the model would write it, adapted from this cycle's
+ * review.
+ *
+ * Beside the deterministic endpoint rather than instead of it: the two answer
+ * the same question and the user picks which one to ask, so both live under the
+ * review the plan is built from. This one produces a draft and never activates
+ * it — a person decides what goes live (docs/AI_SAFETY.md) — and it answers
+ * honestly when the engine's plan stood in for the model's.
+ */
+export const dynamic = "force-dynamic";
+
+const requestSchema = z.strictObject({
+  /** Throw the waiting draft away and plan again. */
+  regenerate: z.boolean().default(false),
+});
+
+/**
+ * Each refusal's status and sentence.
+ *
+ * The reason travels in the body as well as the message: the screen has a
+ * different next step for each of them — recompute a stale review, finish
+ * onboarding, decide about the plan already waiting — and parsing prose to work
+ * out which would be worse than saying it.
+ */
+const FAILURES = {
+  not_found: ["not_found", "That cycle does not exist."],
+  not_onboarded: ["conflict", "Finish onboarding before planning another cycle."],
+  no_review: ["conflict", "Review this cycle before planning the next one."],
+  stale_review: [
+    "conflict",
+    "A workout was logged after this review; refresh it before planning.",
+  ],
+  already_active: ["conflict", "You already have an active cycle."],
+  draft_exists: ["conflict", "Decide about the plan already waiting for you first."],
+  ai_disabled: ["conflict", "This app is running without an AI planner."],
+  invalid: ["bad_request", "The planned cycle no longer fits your profile."],
+} as const satisfies Record<
+  NextCycleGenerationRefusal,
+  readonly [ApiErrorCode, string]
+>;
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ cycleId: string }> },
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(request, "cycle-ai-plan", MUTATION_RATE_LIMIT);
+  if (limited) return limited;
+
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+
+  const body = await parseJsonBody(request, requestSchema);
+  if (!body.ok) {
+    return refusal("invalid", "That is not a request this endpoint accepts.");
+  }
+
+  const { cycleId } = await context.params;
+  const outcome = await generateNextCycle(auth.user.id, cycleId, {
+    regenerate: body.data.regenerate,
+  });
+
+  if (!outcome.ok) return refusal(outcome.reason, FAILURES[outcome.reason][1]);
+
+  // 200 rather than 201 even for a new draft: the caller is being pointed at a
+  // cycle to open, and `existing` is what says whether it was just written.
+  //
+  // Field by field rather than by spread: the outcome carries the discriminant
+  // the service answers with, and the body is the contract the client parses.
+  return NextResponse.json(
+    nextCycleResultSchema.parse({
+      cycleId: outcome.cycleId,
+      existing: outcome.existing,
+      source: outcome.source,
+      summary: outcome.summary,
+      warnings: outcome.warnings,
+      fallbackReason: outcome.fallbackReason,
+    }),
+  );
+}
+
+/**
+ * A refusal carrying both the reason and the usual error envelope, so a client
+ * that only reads the message still shows something useful.
+ *
+ * The status comes from `apiError` rather than from a second table here: this
+ * endpoint's refusals are ordinary conflicts and not-founds, and a private copy
+ * of the code-to-status mapping is how the two would drift.
+ */
+function refusal(reason: NextCycleGenerationRefusal, message: string): NextResponse {
+  const [code] = FAILURES[reason];
+  const { status } = apiError(code, message);
+
+  return NextResponse.json({ reason, error: { code, message } }, { status });
+}

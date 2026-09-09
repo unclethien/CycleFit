@@ -1,0 +1,370 @@
+"use client";
+
+import { useState } from "react";
+
+import { Button } from "@/components/controls";
+import { ALLOWED_ACTION_LABELS } from "@/features/reviews/action-copy";
+import {
+  DIFF_TARGET_FIELDS,
+  type DiffTargetField,
+  type DiffTargets,
+  type PlanDiff,
+  type PlanDiffChange,
+  type PlanDiffDay,
+} from "@/lib/cycles/plan-diff";
+import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
+import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
+
+/**
+ * What the fortnight being offered does differently from the one just
+ * finished.
+ *
+ * Pure presentation over the diff stored on the draft. Nothing here compares
+ * two plans, counts a change or decides what a change means: that was settled
+ * when the draft was created, and a panel that recomputed it could disagree
+ * with the plan the user is about to approve. The only work done here is
+ * turning stored kilograms into the reader's unit and enum values into words.
+ *
+ * Unchanged exercises are collapsed rather than dropped. A plan that says
+ * "three changed" and lists three rows leaves the other nine unaccounted for,
+ * and "what did it leave alone" is half of what a person is agreeing to.
+ */
+
+/** Where the explanations came from, so a sentence has an author. */
+const SOURCE_NOTE: Record<"ai" | "deterministic" | "manual", string> = {
+  ai: "Each line carries the model's own reason for the change.",
+  deterministic: "Each line carries the engine's reason for the change.",
+  manual: "Each line carries the reason recorded with the change.",
+};
+
+/**
+ * Why a plan came from the engine after a model was asked.
+ *
+ * Said in the panel rather than only logged: a user who pressed "Ask AI" and
+ * got the engine's plan is owed the reason, and all three of these are the
+ * app's doing rather than theirs.
+ */
+const FALLBACK_COPY: Record<string, string | undefined> = {
+  model_unavailable: "The model was unavailable, so this is the engine's plan.",
+  invalid_output: "The model's answer did not parse, so this is the engine's plan.",
+  failed_gates:
+    "The model's plan failed the safety checks, so this is the engine's plan.",
+};
+
+/** A reason this build does not have copy for still gets a line. */
+const FALLBACK_FALLBACK =
+  "The model's plan could not be used, so this is the engine's plan.";
+
+const CHANGE_CHIP: Record<PlanDiffChange["kind"], string> = {
+  added: "Added",
+  removed: "Removed",
+  targets: "Changed",
+  kept: "Kept",
+  moved: "Moved",
+};
+
+/** The chip's tone: an addition is the accent, a removal a caution. */
+const CHANGE_TONE: Record<PlanDiffChange["kind"], string> = {
+  added: "tag acc",
+  removed: "tag warn",
+  targets: "tag acc",
+  kept: "tag",
+  moved: "tag",
+};
+
+const DAY_KIND_LABELS: Record<PlanDiffDay["kind"], string> = {
+  kept: "Unchanged",
+  changed: "Changed",
+  added: "New day",
+  removed: "Day removed",
+  rest_to_workout: "Now a workout",
+  workout_to_rest: "Now a rest day",
+};
+
+const TARGET_LABELS: Record<DiffTargetField, string> = {
+  sets: "Sets",
+  repMin: "Min reps",
+  repMax: "Max reps",
+  targetDurationSeconds: "Time",
+  targetLoadKg: "Load",
+  targetRir: "RIR",
+  targetRpe: "RPE",
+  progressionStrategy: "Progression",
+};
+
+/**
+ * The action labels, read by the diff's own `string`.
+ *
+ * The stored diff names the action kind as text, not as the contract's union —
+ * a draft written by an older build could name a kind this one has renamed —
+ * so the lookup is total over strings and an unrecognised kind simply gets no
+ * chip instead of putting a wire value on screen.
+ */
+const ACTION_LABELS: Record<string, string | undefined> = ALLOWED_ACTION_LABELS;
+
+const STRATEGY_LABELS: Record<string, string | undefined> = PROGRESSION_STRATEGY_LABELS;
+
+const NONE = "—";
+
+function formatTarget(
+  field: DiffTargetField,
+  targets: DiffTargets,
+  unit: EntryUnit,
+): string {
+  if (field === "progressionStrategy") {
+    return STRATEGY_LABELS[targets.progressionStrategy] ?? targets.progressionStrategy;
+  }
+  if (field === "targetLoadKg") {
+    return targets.targetLoadKg === null
+      ? NONE
+      : `${formatLoad(fromKilograms(targets.targetLoadKg, unit))} ${unit}`;
+  }
+  if (field === "targetDurationSeconds") {
+    return targets.targetDurationSeconds === null
+      ? NONE
+      : `${String(targets.targetDurationSeconds)} s`;
+  }
+  const value = targets[field];
+  return value === null ? NONE : String(value);
+}
+
+/** Which fields a card states for a whole bundle: the ones that carry a value. */
+function statedFields(targets: DiffTargets): DiffTargetField[] {
+  return DIFF_TARGET_FIELDS.filter((field) =>
+    field === "progressionStrategy" ? true : targets[field] !== null,
+  );
+}
+
+function TargetRow({
+  label,
+  before,
+  after,
+}: {
+  label: string;
+  before: string | null;
+  after: string;
+}) {
+  return (
+    <div className="pcdiff-row">
+      <dt className="small dim">{label}</dt>
+      <dd className="small">
+        {before === null ? null : (
+          <>
+            {before}
+            {" → "}
+          </>
+        )}
+        <span className="pcdiff-after">{after}</span>
+      </dd>
+    </div>
+  );
+}
+
+function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }) {
+  if (change.kind === "kept") return null;
+
+  if (change.kind === "moved") {
+    return (
+      <dl className="pcdiff-f">
+        <TargetRow
+          label="Day"
+          before={`Day ${String(change.fromDayOffset + 1)}`}
+          after={`Day ${String(change.toDayOffset + 1)}`}
+        />
+      </dl>
+    );
+  }
+
+  if (change.kind === "added") {
+    return (
+      <dl className="pcdiff-f">
+        {statedFields(change.after).map((field) => (
+          <TargetRow
+            key={field}
+            label={TARGET_LABELS[field]}
+            before={null}
+            after={formatTarget(field, change.after, unit)}
+          />
+        ))}
+      </dl>
+    );
+  }
+
+  if (change.kind === "removed") {
+    return (
+      <dl className="pcdiff-f">
+        {statedFields(change.before).map((field) => (
+          <TargetRow
+            key={field}
+            label={TARGET_LABELS[field]}
+            before={null}
+            after={formatTarget(field, change.before, unit)}
+          />
+        ))}
+      </dl>
+    );
+  }
+
+  return (
+    <dl className="pcdiff-f">
+      {change.fields.map((field) => (
+        <TargetRow
+          key={field}
+          label={TARGET_LABELS[field]}
+          before={formatTarget(field, change.before, unit)}
+          after={formatTarget(field, change.after, unit)}
+        />
+      ))}
+    </dl>
+  );
+}
+
+function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }) {
+  const actionLabel =
+    change.kind === "targets" || change.kind === "kept"
+      ? change.allowedActionKind === null
+        ? null
+        : (ACTION_LABELS[change.allowedActionKind] ?? null)
+      : null;
+  const explanation = change.kind === "removed" ? null : change.explanation;
+
+  return (
+    <li className="pcdiff" data-testid={`plan-diff-change-${change.exerciseId}`}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span className="tt">{change.name}</span>
+        <span className={CHANGE_TONE[change.kind]}>{CHANGE_CHIP[change.kind]}</span>
+        {actionLabel === null ? null : <span className="tag">{actionLabel}</span>}
+      </div>
+      <ChangeTargets change={change} unit={unit} />
+      {explanation === null || explanation === "" ? null : (
+        <p className="muted small">{explanation}</p>
+      )}
+    </li>
+  );
+}
+
+function DayCard({
+  day,
+  changes,
+  unit,
+}: {
+  day: PlanDiffDay;
+  changes: PlanDiffChange[];
+  unit: EntryUnit;
+}) {
+  return (
+    <section
+      className="card"
+      aria-label={`Day ${String(day.dayOffset + 1)}`}
+      data-testid={`plan-diff-day-${String(day.dayOffset)}`}
+    >
+      <div className="row between" style={{ marginBottom: 8 }}>
+        <span className="t-head">Day {day.dayOffset + 1}</span>
+        <span className="tag">{DAY_KIND_LABELS[day.kind]}</span>
+      </div>
+      <ul className="pcdiff-list">
+        {changes.map((change) => (
+          <ChangeRow
+            key={`${change.kind}-${change.exerciseId}`}
+            change={change}
+            unit={unit}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The counts, in the order a person asks about them. */
+function summaryChips(summary: PlanDiff["summary"]): string[] {
+  const chips: string[] = [];
+  if (summary.changed > 0) chips.push(`${String(summary.changed)} changed`);
+  if (summary.added > 0) chips.push(`${String(summary.added)} added`);
+  if (summary.removed > 0) chips.push(`${String(summary.removed)} removed`);
+  if (summary.moved > 0) chips.push(`${String(summary.moved)} moved`);
+  if (summary.kept > 0) chips.push(`${String(summary.kept)} unchanged`);
+  return chips.length === 0 ? ["Nothing changed"] : chips;
+}
+
+export function PlanDiffPanel({
+  diff,
+  unit,
+  warnings,
+  source,
+  fallbackReason = null,
+}: {
+  diff: PlanDiff;
+  unit: EntryUnit;
+  /** The draft's own warnings — what it could not honour. */
+  warnings: string[];
+  source: "ai" | "deterministic" | "manual";
+  /** Set when a model was asked and the engine answered instead. */
+  fallbackReason?: string | null;
+}) {
+  const [showKept, setShowKept] = useState(false);
+
+  const days = diff.days
+    .map((day) => ({
+      day,
+      changes: day.changes.filter((change) => showKept || change.kind !== "kept"),
+    }))
+    .filter((entry) => entry.changes.length > 0);
+
+  return (
+    <section
+      className="card"
+      aria-label="Changes from your last cycle"
+      data-testid="plan-diff"
+    >
+      <h2>Changes from your last cycle</h2>
+
+      {/* Wrapping, not scrolling: a count that scrolled out of sight is a
+          change the user was never told about. */}
+      <div className="chips wrap" data-testid="plan-diff-summary">
+        {summaryChips(diff.summary).map((chip) => (
+          <span className="chip" key={chip}>
+            {chip}
+          </span>
+        ))}
+      </div>
+
+      {fallbackReason === null ? null : (
+        <p className="small" data-testid="plan-diff-fallback">
+          {FALLBACK_COPY[fallbackReason] ?? FALLBACK_FALLBACK}
+        </p>
+      )}
+
+      <p className="small dim">{SOURCE_NOTE[source]}</p>
+
+      {days.map((entry) => (
+        <DayCard
+          key={entry.day.dayOffset}
+          day={entry.day}
+          changes={entry.changes}
+          unit={unit}
+        />
+      ))}
+
+      {diff.summary.kept === 0 ? null : (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowKept((shown) => !shown)}
+          data-testid="plan-diff-kept-toggle"
+        >
+          {showKept
+            ? `Hide ${String(diff.summary.kept)} unchanged`
+            : `${String(diff.summary.kept)} unchanged`}
+        </Button>
+      )}
+
+      {warnings.length === 0 ? null : (
+        <ul className="small dim" data-testid="plan-diff-warnings">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

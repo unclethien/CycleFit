@@ -23,6 +23,7 @@ export function GeneratedDraftBanner({
   onRegenerate,
   regenerating = false,
   error = null,
+  showWarnings = true,
 }: {
   source: "manual" | "deterministic" | "ai";
   /** Null when the draft's payload is from an older shape than this build. */
@@ -31,6 +32,11 @@ export function GeneratedDraftBanner({
   onRegenerate: () => void;
   regenerating?: boolean;
   error?: string | null;
+  /**
+   * False where the change panel below already lists them: the same sentence
+   * printed twice reads as two problems rather than one.
+   */
+  showWarnings?: boolean;
 }) {
   const label = TRAINING_CYCLE_SOURCE_LABELS[source];
 
@@ -53,7 +59,7 @@ export function GeneratedDraftBanner({
             {draft.summary}
           </p>
 
-          {draft.warnings.length === 0 ? null : (
+          {draft.warnings.length === 0 || !showWarnings ? null : (
             <ul className="small dim" data-testid="draft-warnings">
               {draft.warnings.map((warning) => (
                 <li key={warning}>{warning}</li>

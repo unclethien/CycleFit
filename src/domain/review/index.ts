@@ -18,7 +18,13 @@ export {
   type DayLength,
   type DayPlacement,
 } from "./allowed-actions";
-export { buildDeterministicDraft, type DeterministicDraftInput } from "./next-cycle";
+export {
+  buildDeterministicDraft,
+  rotatePreviousCycle,
+  type DeterministicDraftInput,
+  type RotatedPreviousCycle,
+  type RotatedPreviousDay,
+} from "./next-cycle";
 export type {
   ReviewCycleDay,
   ReviewCycleGroup,
