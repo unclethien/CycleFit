@@ -65,6 +65,25 @@ Tests: `tests/fixtures/strong-{comma,semicolon}.csv` (the same three workouts, t
    — per-set notes are joined onto `exercise_logs.notes` as `Set N: …` lines,
    with the verbatim text kept in `raw_data`.
 
+## Follow-up: the browser journey's session count
+
+The controller's Playwright run failed expecting 2 written sessions and finding 3. The service was right — the page snapshot lists exactly two workouts and the
+counts read `5 imported · 5 waiting for a name`, so the workout containing the
+unanswered name was correctly held back. The third match was the list's own
+container, `data-testid="import-session-list"`, which the row prefix
+`/^import-session-/` also matches.
+
+- The container is now `import-written`, with a comment saying why its id must
+  not share the rows' prefix. Nothing else referenced the old id.
+- `e2e/workout-import.spec.ts` scopes the row locator inside that container and
+  reuses it for the post-answer count of 3.
+- `tests/dom/import-screen.test.tsx` now asserts the prefix matches exactly one
+  element for a run with one written session, which is the regression guard.
+
+No service or repository change; no new integration case, because the
+whole-workout invariant it would cover is already asserted (Push Day held back
+with pending rows `[2,3,4,6,7]` and only two sessions written).
+
 ## Tests
 
 | Gate                                                                    | Result                                                                                                                                                  |

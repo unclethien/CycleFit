@@ -10,6 +10,8 @@ import {
   userProfiles,
   users,
 } from "@/server/db/schema";
+import { modalityCarriesLoadedReps } from "@/domain/progression/strategy-map";
+import { findEditableCycle } from "@/server/repositories/cycle-editor";
 import { computeCycleReview } from "@/server/services/cycle-review";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import {
@@ -248,6 +250,24 @@ describe("a training-max rule through a review", () => {
 
     expect(heavier?.blocked).toBe(false);
     expect(proposed?.targetLoad).toBeGreaterThan(PLANNED_LOAD_KG);
+  });
+
+  it("hands the builder each row's modality beside its training max", async () => {
+    const cycle = await findEditableCycle(userId, plan.cycleId);
+    const rows = (cycle?.days ?? []).flatMap((day) => day.exercises);
+
+    const loaded = rows.find((exercise) => exercise.id === target.id);
+    expect(loaded?.modality).toBe("strength");
+    expect(loaded?.trainingMaxKg).toBe(TRAINING_MAX_KG);
+
+    // And a row the logger shows no weight box for arrives as itself, which is
+    // what lets the builder withhold the rules it could never carry — a plan
+    // that reaches activation with one is refused there instead.
+    const unloaded = rows.find(
+      (exercise) => exercise.modality != null && exercise.modality !== "strength",
+    );
+    expect(unloaded).toBeDefined();
+    expect(modalityCarriesLoadedReps(unloaded?.modality ?? "strength")).toBe(false);
   });
 
   it("offers no percentage of a maximum nobody has recorded", async () => {

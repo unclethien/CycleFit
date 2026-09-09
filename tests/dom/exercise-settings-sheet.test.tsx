@@ -26,7 +26,18 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-const SQUAT = { id: "01936b3c-0000-7000-8000-0000000000a1", name: "Back Squat" };
+const SQUAT = {
+  id: "01936b3c-0000-7000-8000-0000000000a1",
+  name: "Back Squat",
+  modality: "strength",
+};
+
+/** Reps and an added load: no weight for a percentage to be taken of. */
+const PUSH_UP = {
+  id: "01936b3c-0000-7000-8000-0000000000a2",
+  name: "Push-Up",
+  modality: "bodyweight",
+};
 
 type SentExercise = {
   plannedSets?: PlannedSets | null;
@@ -57,12 +68,13 @@ function renderEditor(): void {
   );
 }
 
-async function openSquatSettings(
+async function openSettings(
   user: ReturnType<typeof userEvent.setup>,
+  exercise: typeof SQUAT = SQUAT,
 ): Promise<void> {
   await user.click(screen.getByTestId("add-exercise-0"));
-  await user.type(screen.getByTestId("exercise-search-input"), SQUAT.name);
-  await user.click(await screen.findByTestId(`pick-exercise-${SQUAT.id}`));
+  await user.type(screen.getByTestId("exercise-search-input"), exercise.name);
+  await user.click(await screen.findByTestId(`pick-exercise-${exercise.id}`));
   await user.click(screen.getByTestId("exercise-row-0-0"));
   expect(screen.getByTestId("exercise-settings")).toBeDefined();
 }
@@ -91,7 +103,7 @@ beforeEach(() => {
       });
       if (url.startsWith("/api/exercises")) {
         return Promise.resolve(
-          new Response(JSON.stringify({ rows: [{ ...SQUAT, modality: "strength" }] }), {
+          new Response(JSON.stringify({ rows: [SQUAT, PUSH_UP] }), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -116,7 +128,7 @@ describe("exercise settings sheet", () => {
   it("saves an explicit sequence without inventing targets from its rep range", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
     await user.click(screen.getByRole("button", { name: "Set individual targets" }));
     expect(screen.getByLabelText("Set 1 reps")).toHaveProperty("value", "");
     for (const [index, reps] of [12, 10, 8].entries())
@@ -139,7 +151,7 @@ describe("exercise settings sheet", () => {
   it("clears individual targets only on an explicit action", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
     await user.click(screen.getByRole("button", { name: "Set individual targets" }));
     await user.click(screen.getByRole("button", { name: "Clear individual targets" }));
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
@@ -148,7 +160,7 @@ describe("exercise settings sheet", () => {
   it("steps sets, load and rest into the plan and shows them on the row", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     // Sets → 4; load → 2.5 (one step up from nothing); rest → 15.
     for (const stepper of ["sets-0-0", "load-0-0", "rest-0-0"]) {
@@ -171,7 +183,7 @@ describe("exercise settings sheet", () => {
   it("swaps the rep range for a hold when the target becomes time, and back", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
     expect(screen.getByTestId("duration-0-0-value")).toHaveProperty("value", "45");
@@ -195,7 +207,7 @@ describe("exercise settings sheet", () => {
   it("keeps a timed target free of reps when saved", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("pick-target-mode-0-0-time"));
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
@@ -209,7 +221,7 @@ describe("exercise settings sheet", () => {
   it("holds one effort scale at a time", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("pick-effort-scale-0-0-rir"));
     expect(screen.getByTestId("effort-0-0-value")).toHaveProperty("value", "2");
@@ -227,7 +239,7 @@ describe("exercise settings sheet", () => {
   it("picks a progression rule and shows it as a chip on the row", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("progression-0-0"));
     await user.click(screen.getByTestId("pick-progression-0-0-double_progression"));
@@ -244,7 +256,7 @@ describe("exercise settings sheet", () => {
   it("takes a training max for the rules that read one, and no share", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("progression-0-0"));
     await user.click(screen.getByTestId("pick-progression-0-0-training_max"));
@@ -264,7 +276,7 @@ describe("exercise settings sheet", () => {
   it("picks a share of the max for a percentage rule, and no training max", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("progression-0-0"));
     await user.click(screen.getByTestId("pick-progression-0-0-percentage_based"));
@@ -283,7 +295,7 @@ describe("exercise settings sheet", () => {
   it("keeps the percentage rules away from a hold measured in seconds", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("progression-0-0"));
     await user.click(screen.getByTestId("pick-progression-0-0-wave_531"));
@@ -302,6 +314,32 @@ describe("exercise settings sheet", () => {
 
     const exercise = await savedExercise(user);
     expect(exercise.progressionStrategy).toBe("time_progression");
+    expect(exercise.trainingMaxKg).toBeNull();
+  });
+
+  it("withholds the percentage rules from an exercise that logs no weight", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+    await openSettings(user, PUSH_UP);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    // The builder offering a rule the cycle gates then refuse is how a plan
+    // reached activation only to be turned away there.
+    for (const rule of [
+      "percentage_based",
+      "training_max",
+      "volume_progression",
+      "wave_531",
+    ]) {
+      expect(screen.queryByTestId(`pick-progression-0-0-${rule}`)).toBeNull();
+    }
+
+    await user.click(screen.getByTestId("pick-progression-0-0-bodyweight_progression"));
+    expect(screen.queryByTestId("training-max-0-0")).toBeNull();
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.progressionStrategy).toBe("bodyweight_progression");
     expect(exercise.trainingMaxKg).toBeNull();
   });
 
@@ -350,7 +388,7 @@ describe("exercise settings sheet", () => {
   it("removes the exercise from its day", async () => {
     const user = userEvent.setup();
     renderEditor();
-    await openSquatSettings(user);
+    await openSettings(user);
 
     await user.click(screen.getByTestId("remove-exercise-0-0"));
 

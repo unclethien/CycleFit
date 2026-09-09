@@ -50,6 +50,24 @@ const PLANK: PlanCandidate = {
   equipmentSlug: "bodyweight",
 };
 
+/** Reps, but no weight on the row: an added load is not a load to take 90 % of. */
+const PUSH_UP: PlanCandidate = {
+  exerciseId: "00000000-0000-4000-8000-000000000003",
+  name: "Push-Up",
+  modality: "bodyweight",
+  laterality: "bilateral",
+  difficulty: "beginner",
+  patternSlug: "horizontal-push",
+  equipmentSlug: "bodyweight",
+};
+
+/** The candidate pool a case needs when it reaches past the two defaults. */
+const CATALOG = new Map<string, PlanCandidate>([
+  [BENCH.exerciseId, BENCH],
+  [PLANK.exerciseId, PLANK],
+  [PUSH_UP.exerciseId, PUSH_UP],
+]);
+
 const PROFILE: PlannerProfile = {
   goal: "Build strength",
   experience: "beginner",
@@ -448,6 +466,44 @@ describe("validateFirstCycle", () => {
     const result = validateFirstCycle(draft(days), context());
 
     expect(gatesOf(result)).toEqual([7]);
+  });
+
+  it("gate 7 rejects a percentage rule the exercise logs no weight for", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [
+        repExercise({
+          exerciseId: PUSH_UP.exerciseId,
+          progressionStrategy: "training_max",
+        }),
+      ],
+    };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ candidatesById: CATALOG }),
+    );
+
+    expect(gatesOf(result)).toEqual([7]);
+    expect(result.ok ? [] : result.errors.map((error) => error.path)).toContain(
+      "days[0].exercises[0].progressionStrategy",
+    );
+  });
+
+  it("gate 7 leaves the same exercise on a rule it can carry", () => {
+    const days = defaultDays();
+    days[0] = {
+      ...(days[0] as PlanDraftDay),
+      exercises: [repExercise({ exerciseId: PUSH_UP.exerciseId })],
+    };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ candidatesById: CATALOG }),
+    );
+
+    expect(gatesOf(result)).toEqual([]);
   });
 
   it("gate 7 rejects both effort scales at once", () => {

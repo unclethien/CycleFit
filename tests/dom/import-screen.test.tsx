@@ -245,6 +245,11 @@ describe("the summary", () => {
     expect(session.textContent).toContain("Leg Day");
     expect(session.textContent).toContain("3 sets");
     expect(within(session).getByTestId(`history-imported-${SESSION_ID}`)).toBeDefined();
+
+    // One row per written workout and nothing else under that prefix: the
+    // workouts still waiting for a name are not in this list, and counting by
+    // the prefix is how the browser journey tells the two apart.
+    expect(screen.getAllByTestId(/^import-session-/)).toHaveLength(1);
   });
 
   it("says what each reported row was, by row number", async () => {

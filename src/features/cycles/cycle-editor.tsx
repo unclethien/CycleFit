@@ -238,6 +238,22 @@ export function CycleEditor({
       ),
   );
 
+  /**
+   * What each exercise is logged as, kept beside the names for the same
+   * reason: the plan stores ids, and the settings sheet needs the catalog's
+   * modality to decide which progression rules the exercise can carry.
+   */
+  const [modalities, setModalities] = useState(
+    () =>
+      new Map(
+        (cycle?.days ?? []).flatMap((day) =>
+          day.exercises.map(
+            (exercise) => [exercise.exerciseId, exercise.modality ?? null] as const,
+          ),
+        ),
+      ),
+  );
+
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
   const isDraft = cycle === undefined || cycle.status === "draft";
@@ -439,10 +455,16 @@ export function CycleEditor({
                 startsOn={startsOn ?? ""}
                 exerciseNames={exerciseNames}
                 lateralities={lateralities}
-                onNameExercise={(exerciseId, name, laterality) => {
-                  setExerciseNames((current) => new Map(current).set(exerciseId, name));
+                modalities={modalities}
+                onNameExercise={(exercise) => {
+                  setExerciseNames((current) =>
+                    new Map(current).set(exercise.id, exercise.name),
+                  );
                   setLateralities((current) =>
-                    new Map(current).set(exerciseId, laterality ?? null),
+                    new Map(current).set(exercise.id, exercise.laterality ?? null),
+                  );
+                  setModalities((current) =>
+                    new Map(current).set(exercise.id, exercise.modality ?? null),
                   );
                 }}
               />

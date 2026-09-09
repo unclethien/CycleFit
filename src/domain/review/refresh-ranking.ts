@@ -5,11 +5,23 @@ import { MAX_REFRESH_CANDIDATES, type RefreshCandidate } from "@/lib/reviews/con
 /**
  * What could take a stale accessory's place, best first (PRODUCT_SPEC §16).
  *
- * Two sources, in this order: exercises the user approved in their inspiration
- * inbox that train the same pattern — something they went looking for beats
- * something the app found — and then the planning pool, which has already had
- * the user's equipment, restrictions and experience applied to it
- * (docs/AI_SAFETY.md gates 3, 4 and 5).
+ * Three tiers, in this order. First, exercises the user approved in their
+ * inspiration inbox that train the same pattern — something they went looking
+ * for beats something the app found. Then the planning pool, which has already
+ * had the user's equipment, restrictions and experience applied to it
+ * (docs/AI_SAFETY.md gates 3, 4 and 5), narrowed to the exercises that also
+ * share a target muscle group with the outgoing one. Then the rest of the pool
+ * on that same pattern, whatever it targets.
+ *
+ * The third tier is what keeps the offer useful on a real library rather than
+ * on a tidy one. The movement pattern is the structural constraint — the day
+ * was built around a slot, and a replacement has to fill it — while the shared
+ * group is a refinement the catalog may simply not state: a row whose broad
+ * group was never imported reports no groups at all, and a swap inside one
+ * pattern across two groups is still a better answer than telling a user there
+ * is nothing in their library. It is last, and never reorders the tiers above
+ * it, so a like-for-like replacement always wins when the catalog knows enough
+ * to offer one.
  *
  * That the pool arrives pre-filtered is the whole safety argument. Nothing here
  * can widen it: this function ranks and truncates a list it is given, so an
@@ -115,13 +127,19 @@ export function rankRefreshCandidates(
     take(approved, "inspiration");
   }
 
-  for (const candidate of samePattern(input.catalog, input.outgoing.patternSlug)
-    .filter(
-      (candidate) =>
-        admitted(candidate) &&
-        sharesMuscle(candidate.targetMuscleSlugs, input.outgoing.targetMuscleSlugs),
-    )
-    .sort(byName)) {
+  const pool = samePattern(input.catalog, input.outgoing.patternSlug)
+    .filter(admitted)
+    .sort(byName);
+
+  for (const candidate of pool.filter((candidate) =>
+    sharesMuscle(candidate.targetMuscleSlugs, input.outgoing.targetMuscleSlugs),
+  )) {
+    take(candidate, "catalog");
+  }
+
+  // The rest of the same pattern. `take` skips what the tier above already
+  // took, so this appends rather than reordering.
+  for (const candidate of pool) {
     take(candidate, "catalog");
   }
 

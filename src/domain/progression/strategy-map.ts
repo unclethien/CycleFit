@@ -98,7 +98,15 @@ export function needsLoadedReps(strategy: string): boolean {
  * value this build does not know is already read as no progression at all.
  */
 export function strategyAllowsModality(strategy: string, modality: string): boolean {
-  if (!needsLoadedReps(strategy)) return true;
+  return !needsLoadedReps(strategy) || modalityCarriesLoadedReps(modality);
+}
+
+/**
+ * Whether this modality logs both a weight and reps, and so can carry any of
+ * the four loaded-reps rules. Asked directly by the builder, which offers or
+ * withholds the whole group rather than one rule at a time.
+ */
+export function modalityCarriesLoadedReps(modality: string): boolean {
   const variant = setVariantFor({ modality });
   return variantHasField(variant, "load") && variantHasField(variant, "reps");
 }
