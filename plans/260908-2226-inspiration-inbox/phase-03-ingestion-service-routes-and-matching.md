@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Ingestion service, routes and matching"
-status: pending
+status: completed
 ---
 
 # Phase 3: Ingestion service, routes and matching
@@ -89,9 +89,27 @@ and the routes and client the screens call. One agent, in parallel with phase
 
 ## Todo
 
-- [ ] Submit, upload, drain/process, matching, name, decide, delete.
-- [ ] Planner wiring: review offer from approvals, prompt block filled, pool and gates, activation re-gate.
-- [ ] Routes and client; integration and route tests green.
+- [x] Submit, upload, drain/process, matching, name, decide, delete.
+- [x] Planner wiring: review offer from approvals, prompt block filled, pool and gates, activation re-gate.
+- [x] Routes and client; integration and route tests green.
+
+## Evidence (2026-09-09)
+
+- Report: `plans/reports/fullstack-260908-inspiration-service-routes.md`.
+- Follow-up during the wave: `create_new` and `create_variant` decisions gained
+  a required, taxonomy-checked `movementPatternSlug`, written as the rank-1
+  `exercise_movement_patterns` row by `insertExerciseRow`, because an exercise
+  without a pattern is invisible to the planner pool. `createCustomExercise`
+  passes nothing and is unchanged.
+- Deviations kept: the `zod` fault records `analysis_invalid` (a non-analysis
+  answer) and `analysis_failed` is reserved for an unreachable model; the
+  vector rung reuses the semantic search; the review offer lists rep-based
+  modalities only; activation re-gates against the offer stored on the review,
+  not the live inbox; refusals map `too_large` → 413, `slug_taken` /
+  `already_decided` / `too_many_candidates` → 409.
+- Controller gates after both wave-B agents landed: typecheck, lint,
+  `format:check` clean; unit + dom 170 files / 2359 tests; integration project
+  run once, 49 files / 827 tests.
 
 ## Success Criteria
 

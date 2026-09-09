@@ -71,6 +71,19 @@ export async function resetIdentity(pool: Pool): Promise<void> {
   for (const table of [...INSPIRATION_TABLES, ...IDENTITY_TABLES]) {
     await pool.query(`delete from ${table}`);
   }
+
+  // Exercises a user made — by hand in the library or by approving an inbox
+  // candidate — are not part of the seeded catalog, and deleting the user only
+  // nulls `created_by`. Left in place they put every count the library
+  // journeys predict off by one. Their provenance rows name them, so remove
+  // both and let the app recreate the `user` source on the next creation.
+  await pool.query(
+    `delete from exercises where source_id in
+       (select id from exercise_sources where kind in ('user', 'inspiration'))`,
+  );
+  await pool.query(
+    `delete from exercise_sources where kind in ('user', 'inspiration')`,
+  );
 }
 
 export default async function resetDatabase(): Promise<void> {
