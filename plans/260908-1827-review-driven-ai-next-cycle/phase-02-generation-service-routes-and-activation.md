@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Generation service, routes and activation"
-status: pending
+status: completed
 ---
 
 # Phase 2: Generation service, routes and activation
@@ -41,13 +41,31 @@ fixed in `plan.md`.
 
 ## Todo
 
-- [ ] `generateNextCycle` with eligibility, regenerate, gateway call, gates, fallback, loads, diff, provenance.
-- [ ] `replaceDraft` on the deterministic service and its diff.
-- [ ] `EditableCycle.previousCycleId` and `diff`; `insertDraft.diff`.
-- [ ] Activation re-runs the review gates for review drafts.
-- [ ] Routes and client; integration and route tests green.
+- [x] `generateNextCycle` with eligibility, regenerate, gateway call, gates, fallback, loads, diff, provenance.
+- [x] `replaceDraft` on the deterministic service and its diff.
+- [x] `EditableCycle.previousCycleId` and `diff`; `insertDraft.diff`.
+- [x] Activation re-runs the review gates for review drafts.
+- [x] Routes and client; integration and route tests green.
 
 ## Success Criteria
 
 - The integration file proves every row of the ladder above, and the existing `deterministic-next-cycle`, `cycle-review`, `first-cycle-generation` and `plan-replacement` suites still pass.
 - No provider call is possible from a test: the gateway in tests is always the fake.
+
+## Checkpoint 2026-09-08
+
+Shipped in `e0bd8bb` with `cd85fb3`. Decisions the requirements left open:
+`fallbackReason` lives in the stored draft payload (the app-written
+`storedPlanDraftSchema` gained the field, the model-output schema still refuses
+it) and is read back through `readDraftDigest`, so the plan screen can still say
+why the engine's plan stands in after a reload; no migration. Activation re-gates
+the stored draft payload rather than the plan tree, because `allowedActionId` is
+not a column on planned exercises and the gates judge what a generator proposed,
+not the user's later edits. The refusal enum carries `draft_exists`, `not_found`
+and `invalid` beside the five named here, since the deterministic route already
+spoke them. One fix after the browser run: the prompt listed each exercise's
+offers with the last proposal-carrying one first, which put `no_change` (it
+carries the current targets) ahead of the engine's decision, so the model held
+everything; the six engine kinds now lead and the integration suite pins that
+every enacted action is one of them. Integration once: 47 files / 778 tests.
+Report: `plans/reports/fullstack-260908-ai-next-cycle-b1-service-routes.md`.

@@ -1,7 +1,7 @@
 ---
 title: "Review-driven AI next cycle"
 description: "The model plans the next fortnight from the cycle review and the engine's allowed actions; the user sees the diff and approves, edits, rejects, regenerates or takes the deterministic plan instead."
-status: pending
+status: completed
 priority: P1
 effort: "3d"
 tags: [ai, planning, review, m4]
@@ -274,11 +274,11 @@ so the browser journey exercises the real gateway, gates, diff and activation.
 
 ## Phases
 
-| #   | Phase                                                                                                        | Status  | Owner / wave                       |
-| --- | ------------------------------------------------------------------------------------------------------------ | ------- | ---------------------------------- |
-| 1   | [Phase 1: Gates, diff and prompt](./phase-01-gates-diff-and-prompt.md)                                       | Pending | Wave A — two agents, disjoint dirs |
-| 2   | [Phase 2: Generation service, routes and activation](./phase-02-generation-service-routes-and-activation.md) | Pending | Wave B — one agent                 |
-| 3   | [Phase 3: Draft review interface, journeys and docs](./phase-03-draft-review-interface-journeys-and-docs.md) | Pending | Wave B — one agent, parallel to 2  |
+| #   | Phase                                                                                                        | Status    | Owner / wave                       |
+| --- | ------------------------------------------------------------------------------------------------------------ | --------- | ---------------------------------- |
+| 1   | [Phase 1: Gates, diff and prompt](./phase-01-gates-diff-and-prompt.md)                                       | Completed | Wave A — two agents, disjoint dirs |
+| 2   | [Phase 2: Generation service, routes and activation](./phase-02-generation-service-routes-and-activation.md) | Completed | Wave B — one agent                 |
+| 3   | [Phase 3: Draft review interface, journeys and docs](./phase-03-draft-review-interface-journeys-and-docs.md) | Completed | Wave B — one agent, parallel to 2  |
 
 Phase 1 is serial and lands first. Phases 2 and 3 run in parallel against the
 contracts fixed in this file (`EditableCycle.previousCycleId`/`diff`, the
@@ -296,12 +296,12 @@ The controller runs the browser suite only after both land.
 
 ## Success Criteria
 
-- [ ] Unit: gates 11–13 accept the FakeGateway's honest draft and refuse a forged id, an over-cap target, a reused id, an inspiration row; `diffPlans` output pinned on a hand-built pair; `applyActionLoads` never writes a load the action or previous cycle did not carry.
-- [ ] Unit: the next-cycle prompt carries every unblocked action and no blocked one, labels the review and previous cycle as untrusted data, and the gateway selects it by `cycleReviewId`; the ten failure/repair paths are covered with `FakeGateway` and the OmniRouter transport tests.
-- [ ] Integration (`ENABLE_AI` on with `FakeGateway`): review → `ai-plan` → draft with `aiRunId`, `cycleReviewId`, populated `diff`; activation completes the old cycle and starts the new one in one transaction; a forged-action fake falls back to the deterministic draft and records an `invalid` draft; `regenerate` replaces the draft; `replaceDraft` swaps it for the deterministic one; `ENABLE_AI=false` → 409 `ai_disabled` and the deterministic path unchanged.
-- [ ] Browser (`chromium-ai`, stub): finished cycle → review → "Ask AI" → plan screen shows the diff panel, source "Suggested by AI", explanations → Activate → plan list shows old Completed, new Active; Today shows the new cycle. A second journey with the stub `down` lands on the deterministic fallback with its reason line. The `chromium` project (AI off) still passes unchanged.
-- [ ] `pnpm typecheck`, `pnpm lint`, prettier, unit + dom, integration once, worktree build all green; no new migration; no provider call in any test.
-- [ ] Docs: PRODUCT_SPEC §18 and §27 (journeys 17/18 wording, new journey), AI_ARCHITECTURE (review mode, prompt version, load rule), AI_SAFETY (gates 11–13 as shipped, gate 10 deferred and why), DATA_MODEL (`plan_drafts.diff` populated).
+- [x] Unit: gates 11–13 accept the FakeGateway's honest draft and refuse a forged id, an over-cap target, a reused id, an inspiration row; `diffPlans` output pinned on a hand-built pair; `applyActionLoads` never writes a load the action or previous cycle did not carry.
+- [x] Unit: the next-cycle prompt carries every unblocked action and no blocked one, labels the review and previous cycle as untrusted data, and the gateway selects it by `cycleReviewId`; the ten failure/repair paths are covered with `FakeGateway` and the OmniRouter transport tests.
+- [x] Integration (`ENABLE_AI` on with `FakeGateway`): review → `ai-plan` → draft with `aiRunId`, `cycleReviewId`, populated `diff`; activation completes the old cycle and starts the new one in one transaction; a forged-action fake falls back to the deterministic draft and records an `invalid` draft; `regenerate` replaces the draft; `replaceDraft` swaps it for the deterministic one; `ENABLE_AI=false` → 409 `ai_disabled` and the deterministic path unchanged.
+- [x] Browser (`chromium-ai`, stub): finished cycle → review → "Ask AI" → plan screen shows the diff panel, source "Suggested by AI", explanations → Activate → plan list shows old Completed, new Active; Today shows the new cycle. A second journey with the stub `down` lands on the deterministic fallback with its reason line. The `chromium` project (AI off) still passes unchanged.
+- [x] `pnpm typecheck`, `pnpm lint`, prettier, unit + dom, integration once, worktree build all green; no new migration; no provider call in any test.
+- [x] Docs: PRODUCT_SPEC §18 and §27 (journeys 17/18 wording, new journey), AI_ARCHITECTURE (review mode, prompt version, load rule), AI_SAFETY (gates 11–13 as shipped, gate 10 deferred and why), DATA_MODEL (`plan_drafts.diff` populated).
 - [ ] Not claimed here: the parent phase's 14-day real-data criterion, phone verification, live model verification.
 
 ## Risks
@@ -310,5 +310,16 @@ The controller runs the browser suite only after both land.
 - **Rotation mismatch**: prompt, gate and diff must all see the same rotated previous cycle. One helper (`rotatePreviousCycle` in `src/domain/review/next-cycle.ts`, exported) feeds all three.
 - **Stub parsing the prompt**: the `previous-cycle` block is JSON inside the untrusted-data markers; the stub reads between the markers. A prompt reformat that breaks it fails the AI journey loudly, which is the intended coupling.
 - **Two agents in wave B touch the banner's regenerate**: C1 owns the component and the client hook; B1 owns only the route. The hook posts to `ai-plan` when `previousCycleId` is set and to `/api/cycles/generate` otherwise.
+
+## Checkpoint 2026-09-08
+
+Commits `e09da67` (gates, diff, prompt, doubles), `e0bd8bb` (service, routes,
+activation re-gate, interface, journeys, docs), `cd85fb3` (engine's decision
+offered first). Gates at `cd85fb3`: prettier, lint, typecheck; unit + dom 2129
+tests; integration once 778; worktree build; 57 browser journeys. Not pushed.
+Open: the parent phase's 14-day real-data review, phone check of the diff panel,
+gate 10 (volume limits) deferred, `fallbackReason` is a payload field rather
+than a column, the review's `no_change` offer carries the current targets and
+so looks like a decision to any reader that sorts by "has a proposal".
 
 <!-- slug: review-driven-ai-next-cycle -->
