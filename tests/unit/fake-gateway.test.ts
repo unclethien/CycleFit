@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { PreviousCyclePromptData } from "@/domain/planning/contract";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import { planDraftSchema } from "@/server/ai/schemas/plan-draft";
@@ -239,6 +240,201 @@ describe("FakeGateway.generateWorkoutPlan", () => {
   });
 });
 
+/**
+ * A reviewed fortnight to adapt: one grouped training day whose two exercises
+ * are offered a move and a hold, one rest day, and one exercise the engine
+ * offered nothing for.
+ */
+const previousCycle: PreviousCyclePromptData = {
+  days: [
+    {
+      dayOffset: 0,
+      name: "Lower",
+      isRest: false,
+      groups: [
+        {
+          id: "group-a",
+          kind: "superset",
+          label: "A",
+          rounds: 3,
+          restSecondsAfter: 90,
+        },
+      ],
+      exercises: [
+        {
+          exerciseId: candidates[0]!.exerciseId,
+          name: "Barbell Bench Press",
+          sets: 3,
+          repMin: 5,
+          repMax: 8,
+          targetDurationSeconds: null,
+          targetRir: 2,
+          targetRpe: null,
+          restSeconds: 150,
+          progressionStrategy: "double_progression",
+          groupId: "group-a",
+          status: "up",
+          offeredActions: [
+            {
+              id: "action-up",
+              kind: "increase_repetitions",
+              proposed: { sets: 3, repMin: 6, repMax: 9, targetDurationSeconds: null },
+            },
+          ],
+        },
+        {
+          exerciseId: candidates[1]!.exerciseId,
+          name: "Barbell Row",
+          sets: 3,
+          repMin: 8,
+          repMax: 12,
+          targetDurationSeconds: null,
+          targetRir: 2,
+          targetRpe: null,
+          restSeconds: 120,
+          progressionStrategy: "double_progression",
+          groupId: "group-a",
+          status: "hold",
+          offeredActions: [{ id: "action-hold", kind: "keep", proposed: null }],
+        },
+      ],
+    },
+    { dayOffset: 1, name: "Rest", isRest: true, groups: [], exercises: [] },
+    {
+      dayOffset: 2,
+      name: "Upper",
+      isRest: false,
+      groups: [],
+      exercises: [
+        {
+          exerciseId: candidates[2]!.exerciseId,
+          name: "Back Squat",
+          sets: 4,
+          repMin: null,
+          repMax: null,
+          targetDurationSeconds: 45,
+          targetRir: 1,
+          targetRpe: null,
+          restSeconds: 60,
+          progressionStrategy: "manual",
+          groupId: null,
+          status: "off",
+          offeredActions: [],
+        },
+      ],
+    },
+  ],
+};
+
+const reviewedCycle: PlanGenerationInput = {
+  ...laterCycle,
+  review: {
+    window: { startsOn: "2026-08-24", endsOn: "2026-09-06" },
+    adherencePct: 83,
+    setCompletionPct: 91,
+    completedWorkouts: 5,
+    scheduledWorkouts: 6,
+    records: 1,
+    missingData: [],
+    previousCycle,
+  },
+};
+
+describe("FakeGateway in review mode", () => {
+  it("reproduces the reviewed cycle day for day", async () => {
+    const plan = dataOf(await new FakeGateway().generateWorkoutPlan(reviewedCycle));
+
+    expect(
+      plan.days.map((day) => [day.dayOffset, day.name, day.isRest, day.groups]),
+    ).toEqual([
+      [0, "Lower", false, previousCycle.days[0]!.groups],
+      [1, "Rest", true, []],
+      [2, "Upper", false, []],
+    ]);
+    expect(plan.days.map((day) => day.exercises.map((row) => row.exerciseId))).toEqual([
+      [candidates[0]!.exerciseId, candidates[1]!.exerciseId],
+      [],
+      [candidates[2]!.exerciseId],
+    ]);
+  });
+
+  it("applies the first action each exercise was offered and nothing else", async () => {
+    const plan = dataOf(await new FakeGateway().generateWorkoutPlan(reviewedCycle));
+    const [moved, held] = plan.days[0]?.exercises ?? [];
+
+    // The action proposes a rep range, so the rep range moves and the rest of
+    // the row is repeated exactly.
+    expect(moved).toMatchObject({
+      allowedActionId: "action-up",
+      sets: 3,
+      repMin: 6,
+      repMax: 9,
+      targetDurationSeconds: null,
+      targetRir: 2,
+      targetRpe: null,
+      restSeconds: 150,
+      progressionStrategy: "double_progression",
+      groupId: "group-a",
+      sourceType: "progression",
+      explanation: 'Fake plan: applying "increase_repetitions".',
+    });
+
+    // A hold proposes nothing, so nothing moves and the row is not a
+    // progression however it is labelled.
+    expect(held).toMatchObject({
+      allowedActionId: "action-hold",
+      sets: 3,
+      repMin: 8,
+      repMax: 12,
+      sourceType: "established",
+      explanation: 'Fake plan: applying "keep".',
+    });
+  });
+
+  it("keeps an exercise the engine offered no move for, citing no action", async () => {
+    const plan = dataOf(await new FakeGateway().generateWorkoutPlan(reviewedCycle));
+
+    expect(plan.days[2]?.exercises[0]).toMatchObject({
+      allowedActionId: null,
+      sets: 4,
+      targetDurationSeconds: 45,
+      sourceType: "established",
+      explanation: "Fake plan: kept as it was.",
+    });
+  });
+
+  it("carries only the effort field the user's scale uses", async () => {
+    const plan = dataOf(
+      await new FakeGateway().generateWorkoutPlan({
+        ...reviewedCycle,
+        profile: { ...profile, effortScale: "rpe" },
+      }),
+    );
+
+    expect(plan.days[0]?.exercises[0]).toMatchObject({
+      targetRir: null,
+      targetRpe: null,
+    });
+  });
+
+  it("still deals the actions round-robin when no previous cycle came with them", async () => {
+    // `laterCycle` has actions and no review block: the older callers that
+    // only assemble an action list keep the plan they always got.
+    const plan = dataOf(await new FakeGateway().generateWorkoutPlan(laterCycle));
+
+    expect(plan.days).toHaveLength(14);
+    expect(plan.days.filter((day) => !day.isRest).length).toBeGreaterThan(0);
+  });
+
+  it("is deterministic for the same review", async () => {
+    const gateway = new FakeGateway();
+
+    expect(await gateway.generateWorkoutPlan(reviewedCycle)).toEqual(
+      await gateway.generateWorkoutPlan(reviewedCycle),
+    );
+  });
+});
+
 describe("FakeGateway failure seams", () => {
   it("reports an unparseable response as a validation failure", async () => {
     const gateway = new FakeGateway({ failWith: "zod" });
@@ -277,6 +473,17 @@ describe("FakeGateway failure seams", () => {
     );
 
     expect(named.some((id) => !offered.has(id))).toBe(true);
+  });
+
+  it("can ask for one more set than the action it cites allows", async () => {
+    // Well-formed and honest about which action it took, and still over the
+    // cap: only the progression gate can refuse this one.
+    const gateway = new FakeGateway({ failWith: "over_cap" });
+    const plan = dataOf(await gateway.generateWorkoutPlan(reviewedCycle));
+
+    const [bumped, untouched] = plan.days[0]?.exercises ?? [];
+    expect(bumped).toMatchObject({ allowedActionId: "action-up", sets: 4 });
+    expect(untouched).toMatchObject({ allowedActionId: "action-hold", sets: 3 });
   });
 });
 

@@ -30,8 +30,14 @@ import { estimateDayMinutes, type TimedExercise } from "./estimate-duration";
  * both are worse with one reason at a time.
  */
 
-/** The gates this function actually enforces, in the numbering AI_SAFETY.md uses. */
-export type GateId = 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9;
+/**
+ * Every gate a draft can fail, in the numbering AI_SAFETY.md uses.
+ *
+ * Wider than what this module checks: 11 to 13 are the review gates in
+ * `validate-next-cycle.ts`, and they report through the same `GateError` so one
+ * `validation_errors` column and one piece of UI copy cover both walls.
+ */
+export type GateId = 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 11 | 12 | 13;
 
 export type GateError = {
   gate: GateId;

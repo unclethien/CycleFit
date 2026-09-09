@@ -12,6 +12,7 @@ import type { FetchLike } from "@/server/ai/gateway/structured-output";
 import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
 import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
+import { NEXT_CYCLE_PROMPT_VERSION } from "@/server/ai/prompts/next-cycle-v1";
 import { COACH_RESPONSE_SCHEMA_VERSION } from "@/server/ai/schemas/coach-response";
 import type {
   AiRunWriter,
@@ -65,6 +66,69 @@ const INPUT: PlanGenerationInput = {
   },
   candidates: [CANDIDATE],
   allowedActions: [],
+};
+
+/** The same user, one review later: one day, one exercise, one offered move. */
+const REVIEW_ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+
+const REVIEW_INPUT: PlanGenerationInput = {
+  ...INPUT,
+  cycleReviewId: "review-1",
+  allowedActions: [
+    {
+      id: REVIEW_ACTION_ID,
+      exerciseId: CANDIDATE.exerciseId,
+      kind: "increase_repetitions",
+      description: "Add a rep",
+    },
+  ],
+  review: {
+    window: { startsOn: "2026-08-22", endsOn: "2026-09-04" },
+    adherencePct: 80,
+    setCompletionPct: 90,
+    completedWorkouts: 4,
+    scheduledWorkouts: 5,
+    records: 1,
+    missingData: [],
+    previousCycle: {
+      days: [
+        {
+          dayOffset: 0,
+          name: "Lower",
+          isRest: false,
+          groups: [],
+          exercises: [
+            {
+              exerciseId: CANDIDATE.exerciseId,
+              name: CANDIDATE.name,
+              sets: 3,
+              repMin: 5,
+              repMax: 8,
+              targetDurationSeconds: null,
+              targetRir: 2,
+              targetRpe: null,
+              restSeconds: 150,
+              progressionStrategy: "double_progression",
+              groupId: null,
+              status: "up",
+              offeredActions: [
+                {
+                  id: REVIEW_ACTION_ID,
+                  kind: "increase_repetitions",
+                  proposed: {
+                    sets: 3,
+                    repMin: 6,
+                    repMax: 9,
+                    targetDurationSeconds: null,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
 };
 
 /** A schema-valid draft: fourteen rest days is the cheapest plan that parses. */
@@ -140,6 +204,16 @@ function stubFetch(responses: (Response | (() => never))[]): FetchLike {
 
     return Promise.resolve(next as Response);
   };
+}
+
+/** The whole prompt of one recorded request, as the endpoint received it. */
+function promptOf(body: Record<string, unknown> | undefined): string {
+  const messages = body?.messages;
+  if (!Array.isArray(messages)) throw new Error("the request carried no messages");
+
+  return messages
+    .map((message) => String((message as { content?: unknown }).content ?? ""))
+    .join("\n");
 }
 
 function gatewayWith(responses: (Response | (() => never))[]) {
@@ -315,6 +389,55 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
 
     const recorded = JSON.stringify({ started, finished, result });
     expect(recorded).not.toContain(API_KEY);
+  });
+
+  it("sends the first-cycle prompt when there is no review behind the plan", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validDraft())]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    expect(result.outcome).toBe("ok");
+    expect(recorded.started[0]?.promptVersion).toBe(PROMPT_VERSION);
+    expect(promptOf(bodies[0])).toContain("first two-week training cycle");
+  });
+
+  it("sends the next-cycle prompt, and records it, when a review is being adapted", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validDraft())]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.generateWorkoutPlan(REVIEW_INPUT);
+    const prompt = promptOf(bodies[0]);
+
+    expect(result.outcome).toBe("ok");
+    expect(recorded.started[0]?.promptVersion).toBe(NEXT_CYCLE_PROMPT_VERSION);
+    // The prompt the review mode picked, carrying the cycle it adapts.
+    expect(prompt).toContain('<user-data label="previous-cycle">');
+    expect(prompt).toContain(REVIEW_ACTION_ID);
+    expect(prompt).not.toContain("first two-week training cycle");
+  });
+
+  it("refuses a review it was given no review block for", async () => {
+    const { gateway, started } = gatewayWith([]);
+    const { review: _review, ...withoutReview } = REVIEW_INPUT;
+
+    await expect(gateway.generateWorkoutPlan(withoutReview)).rejects.toThrow(
+      /`review` block/,
+    );
+    // And it refuses before opening a run, so there is no row left running.
+    expect(started).toEqual([]);
   });
 
   it("refuses the roles this slice does not implement", async () => {
