@@ -47,6 +47,8 @@ const CYCLE_ID = "01936b3c-0000-7000-8000-00000000c001";
 const REVIEW_ID = "01936b3c-0000-7000-8000-00000000e001";
 const BENCH_ID = "01936b3c-0000-7000-8000-0000000000b1";
 const DAY_ID = "01936b3c-0000-7000-8000-0000000000d1";
+/** The draft cycle the model's plan lands in. */
+const AI_CYCLE_ID = "01936b3c-0000-7000-8000-00000000c003";
 
 function exercise(
   overrides: Partial<ReviewExerciseMetrics> = {},
@@ -137,11 +139,47 @@ function renderScreen(
     computed?: CycleReviewView;
     unitSystem?: UnitSystem;
     conflict?: string;
+    aiEnabled?: boolean;
+    /** The `ai-plan` route's refusal message, when it refuses. */
+    aiConflict?: string;
+    aiResult?: Partial<{
+      cycleId: string;
+      existing: boolean;
+      source: "ai" | "deterministic";
+      summary: string;
+      warnings: string[];
+      fallbackReason: string | null;
+    }>;
   } = {},
 ): { fetch: ReturnType<typeof vi.fn> } {
   let current = payload;
 
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/ai-plan")) {
+      if (options.aiConflict !== undefined) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: options.aiConflict },
+              reason: "ai_disabled",
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        json({
+          cycleId: AI_CYCLE_ID,
+          existing: false,
+          source: "ai",
+          summary: "Bench goes up, the rest holds.",
+          warnings: [],
+          fallbackReason: null,
+          ...options.aiResult,
+        }),
+      );
+    }
+
     if (url.endsWith("/deterministic-plan")) {
       if (options.conflict !== undefined) {
         return Promise.resolve(
@@ -184,7 +222,11 @@ function renderScreen(
         })
       }
     >
-      <ReviewScreen cycleId={CYCLE_ID} unitSystem={options.unitSystem ?? "metric"} />
+      <ReviewScreen
+        cycleId={CYCLE_ID}
+        unitSystem={options.unitSystem ?? "metric"}
+        aiEnabled={options.aiEnabled ?? false}
+      />
     </QueryClientProvider>,
   );
 
@@ -193,6 +235,7 @@ function renderScreen(
 
 afterEach(() => {
   router.push.mockClear();
+  router.refresh.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -393,6 +436,84 @@ describe("review screen", () => {
         "/plan/01936b3c-0000-7000-8000-00000000c002",
       );
     });
+  });
+
+  it("offers the model nothing to do on an instance with no model", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review(),
+    });
+
+    await screen.findByTestId("use-deterministic-plan");
+    expect(screen.queryByTestId("use-ai-plan")).toBeNull();
+  });
+
+  it("asks the model for the next cycle and opens what it planned", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { aiEnabled: true },
+    );
+
+    const ask = await screen.findByTestId("use-ai-plan");
+    expect(ask.textContent).toContain("Ask AI to plan the next cycle");
+    // The engine's plan stays on offer beside it.
+    expect(screen.getByTestId("use-deterministic-plan")).toBeDefined();
+
+    ask.click();
+
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith(`/plan/${AI_CYCLE_ID}`);
+    });
+    expect(router.refresh).toHaveBeenCalled();
+    // Asking again would plan a second cycle, so the two offers become one way in.
+    expect((await screen.findByTestId("open-drafted-plan")).getAttribute("href")).toBe(
+      `/plan/${AI_CYCLE_ID}`,
+    );
+    expect(screen.queryByTestId("use-ai-plan")).toBeNull();
+    expect(screen.queryByTestId("use-deterministic-plan")).toBeNull();
+  });
+
+  it("withholds both ways to plan while the numbers are behind", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: true },
+        review: review({ stale: true }),
+      },
+      { aiEnabled: true },
+    );
+
+    const ask = await screen.findByTestId("use-ai-plan");
+    expect((ask as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByTestId("use-deterministic-plan") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    // One reason for both, beside them, rather than two inert buttons.
+    expect(screen.getByTestId("use-deterministic-plan-blocked").textContent).toContain(
+      "Refresh it before planning",
+    );
+  });
+
+  it("states the model route's refusal in its own words", async () => {
+    renderScreen(
+      {
+        eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+        review: review(),
+      },
+      { aiEnabled: true, aiConflict: "This instance has no model to ask." },
+    );
+
+    (await screen.findByTestId("use-ai-plan")).click();
+
+    expect((await screen.findByTestId("ai-plan-error")).textContent).toBe(
+      "This instance has no model to ask.",
+    );
+    expect(screen.queryByTestId("deterministic-plan-error")).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
+    // A refusal leaves both ways to plan on the screen.
+    expect(screen.getByTestId("use-deterministic-plan")).toBeDefined();
   });
 
   it("shows the server's refusal when the next cycle cannot be drafted", async () => {

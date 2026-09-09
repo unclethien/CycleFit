@@ -31,6 +31,9 @@ vi.mock("next/link", () => ({
 
 const SQUAT = { id: "01936b3c-0000-7000-8000-0000000000a1", name: "Back Squat" };
 const ROW = { id: "01936b3c-0000-7000-8000-0000000000a2", name: "Barbell Row" };
+/** The cycle a review-driven draft follows, and the one it lands in. */
+const PREVIOUS_CYCLE = "01936b3c-0000-7000-8000-0000000000c1";
+const REPLACEMENT_CYCLE = "01936b3c-0000-7000-8000-0000000000c2";
 
 let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 
@@ -44,6 +47,8 @@ function activeCycle(): EditableCycle {
     goal: "Peak",
     source: "manual",
     draft: null,
+    previousCycleId: null,
+    diff: null,
     days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
       dayOffset,
       name: null,
@@ -53,6 +58,61 @@ function activeCycle(): EditableCycle {
       groups: [],
       exercises: [],
     })),
+  };
+}
+
+/**
+ * A drafted next cycle: written by the model, following a measured cycle, with
+ * the comparison the plan screen is meant to show above the editor.
+ */
+function reviewDraft(overrides: Partial<EditableCycle> = {}): EditableCycle {
+  return {
+    ...activeCycle(),
+    status: "draft",
+    source: "ai",
+    draft: { summary: "Bench goes up, the rest holds.", warnings: ["No hinge fits."] },
+    previousCycleId: PREVIOUS_CYCLE,
+    diff: {
+      schemaVersion: 1,
+      summary: { added: 0, removed: 0, changed: 1, kept: 0, moved: 0 },
+      days: [
+        {
+          dayOffset: 0,
+          kind: "changed",
+          changes: [
+            {
+              kind: "targets",
+              exerciseId: SQUAT.id,
+              name: SQUAT.name,
+              before: {
+                sets: 3,
+                repMin: 8,
+                repMax: 8,
+                targetDurationSeconds: null,
+                targetLoadKg: 60,
+                targetRir: 2,
+                targetRpe: null,
+                progressionStrategy: "linear",
+              },
+              after: {
+                sets: 3,
+                repMin: 8,
+                repMax: 8,
+                targetDurationSeconds: null,
+                targetLoadKg: 62.5,
+                targetRir: 2,
+                targetRpe: null,
+                progressionStrategy: "linear",
+              },
+              fields: ["targetLoadKg"],
+              allowedActionKind: "increase_weight",
+              explanation: "Every set hit its target, so the load goes up.",
+            },
+          ],
+        },
+      ],
+    },
+    ...overrides,
   };
 }
 
@@ -66,7 +126,7 @@ function renderEditor(cycle?: EditableCycle, aiEnabled = false): void {
       {cycle === undefined ? (
         <CycleEditor />
       ) : (
-        <CycleEditor cycle={cycle} aiEnabled={aiEnabled} />
+        <CycleEditor cycle={cycle} aiEnabled={aiEnabled} unitSystem="metric" />
       )}
       <Sheets />
     </QueryClientProvider>,
@@ -106,6 +166,33 @@ beforeEach(() => {
                 { ...SQUAT, modality: "strength" },
                 { ...ROW, modality: "strength" },
               ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+
+      // The review's own routes answer the shapes their clients parse; a
+      // literal id would fail the uuid the contract insists on.
+      if (url.endsWith("/review/deterministic-plan")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ cycleId: REPLACEMENT_CYCLE, existing: false }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.endsWith("/review/ai-plan")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              cycleId: REPLACEMENT_CYCLE,
+              existing: false,
+              source: "ai",
+              summary: "A second answer.",
+              warnings: [],
+              fallbackReason: null,
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           ),
@@ -507,6 +594,109 @@ describe("cycle editor", () => {
       expect(router.push).toHaveBeenCalledWith("/plan/new-cycle-id");
     });
     const call = sent.find((request) => request.url === "/api/cycles/generate");
+    expect(call?.body).toEqual({ regenerate: true });
+  });
+
+  it("shows what a review-driven draft changes, above the editor", () => {
+    renderEditor(reviewDraft(), true);
+
+    const panel = screen.getByTestId("plan-diff");
+    expect(panel.textContent).toContain("Changes from your last cycle");
+    expect(
+      within(panel).getByTestId(`plan-diff-change-${SQUAT.id}`).textContent,
+    ).toContain("60 kg → 62.5 kg");
+    // The panel carries the draft's warnings, so the banner above does not
+    // print the same sentence a second time.
+    expect(screen.getByTestId("plan-diff-warnings").textContent).toContain(
+      "No hinge fits.",
+    );
+    expect(screen.queryByTestId("draft-warnings")).toBeNull();
+    // The editor is still an editor: the plan can be changed before it starts.
+    expect(screen.getByTestId("cycle-form")).toBeDefined();
+  });
+
+  it("keeps the panel off a draft that follows nothing", () => {
+    renderEditor(
+      {
+        ...activeCycle(),
+        status: "draft",
+        source: "ai",
+        draft: { summary: "Upper/lower split.", warnings: [] },
+      },
+      true,
+    );
+
+    expect(screen.queryByTestId("plan-diff")).toBeNull();
+    expect(screen.getByTestId("delete-cycle").textContent).toContain(
+      "Discard this draft",
+    );
+  });
+
+  it("calls throwing away a proposed plan a rejection", async () => {
+    const user = userEvent.setup();
+    renderEditor(reviewDraft(), true);
+
+    expect(screen.getByTestId("delete-cycle").textContent).toContain(
+      "Reject this plan",
+    );
+
+    await user.click(screen.getByTestId("delete-cycle"));
+    expect(screen.getByTestId("delete-cycle-confirm").textContent).toContain(
+      "Reject this plan?",
+    );
+
+    // Same handler as a discard: the draft cycle is deleted.
+    await user.click(screen.getByTestId("delete-cycle-confirmed"));
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith("/plan");
+    });
+    expect(
+      sent.some(
+        (request) =>
+          request.method === "DELETE" &&
+          request.url === `/api/cycles/${reviewDraft().id}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("swaps a model's plan for the engine's, planned from the same review", async () => {
+    const user = userEvent.setup();
+    renderEditor(reviewDraft(), true);
+
+    await user.click(screen.getByTestId("use-deterministic-instead"));
+
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith(`/plan/${REPLACEMENT_CYCLE}`);
+    });
+    // Planned from the cycle that was measured, not from the draft being replaced.
+    const call = sent.find((request) =>
+      request.url.endsWith("/review/deterministic-plan"),
+    );
+    expect(call?.url).toBe(`/api/cycles/${PREVIOUS_CYCLE}/review/deterministic-plan`);
+    expect(call?.body).toEqual({ replaceDraft: true });
+    expect(router.refresh).toHaveBeenCalled();
+  });
+
+  it("offers no deterministic swap on a draft the engine already wrote", () => {
+    renderEditor(reviewDraft({ source: "deterministic" }), true);
+
+    expect(screen.queryByTestId("use-deterministic-instead")).toBeNull();
+    // It is still a proposal following a measured cycle, so the panel stays.
+    expect(screen.getByTestId("plan-diff")).toBeDefined();
+  });
+
+  it("regenerates a review-driven draft from that review rather than from scratch", async () => {
+    const user = userEvent.setup();
+    renderEditor(reviewDraft(), true);
+
+    await user.click(screen.getByTestId("regenerate-cycle"));
+
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith(`/plan/${REPLACEMENT_CYCLE}`);
+    });
+    expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(false);
+    const call = sent.find((request) => request.url.endsWith("/review/ai-plan"));
+    expect(call?.url).toBe(`/api/cycles/${PREVIOUS_CYCLE}/review/ai-plan`);
     expect(call?.body).toEqual({ regenerate: true });
   });
 

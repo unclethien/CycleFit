@@ -3,19 +3,45 @@ import { and, asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 
-import { buildDeterministicDraft } from "@/domain/review";
+import {
+  buildDeterministicDraft,
+  rotatePreviousCycle,
+  type RotatedPreviousCycle,
+} from "@/domain/review";
+import {
+  ALLOWED_ACTION_KINDS,
+  PLAN_DRAFT_SCHEMA_VERSION,
+  type PlanCandidate,
+  type PlanDraftPayload,
+} from "@/domain/planning/contract";
+import { diffPlans } from "@/domain/planning/diff-plan";
 import {
   validateFirstCycle,
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
+import type {
+  PreviousCycleForGates,
+  ReviewAction,
+} from "@/domain/planning/validate-next-cycle";
+import type { CyclePlan } from "@/lib/cycles/plan-input";
+import type { PlanDiff } from "@/lib/cycles/plan-diff";
+import type {
+  AllowedActionView,
+  CycleReviewView,
+  NextCycleFallbackReason,
+} from "@/lib/reviews/contract";
+import { toKilograms } from "@/lib/workouts/load-units";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
-import { db } from "@/server/db/client";
+import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
 import { createCycle } from "@/server/repositories/cycle-editor";
-import { insertDraft } from "@/server/repositories/plan-drafts";
-import { findReviewEvidence } from "@/server/repositories/reviews";
+import { insertDraft, supersede } from "@/server/repositories/plan-drafts";
+import { findReviewEvidence, type ReviewEvidence } from "@/server/repositories/reviews";
 import { readCycleReview } from "@/server/services/cycle-review";
-import { loadPlanningContext } from "@/server/services/planning-context";
+import {
+  loadPlanningContext,
+  type PlanningContext,
+} from "@/server/services/planning-context";
 import { localDate } from "@/server/time/zone";
 
 /**
@@ -29,6 +55,12 @@ import { localDate } from "@/server/time/zone";
  *
  * A draft, never a live cycle (docs/AI_SAFETY.md, the human-approval step):
  * activation is a separate act, and it is what closes the cycle just reviewed.
+ *
+ * The eligibility ladder and the projections of the reviewed fortnight live
+ * here too, because the model-written path asks exactly the same questions of
+ * exactly the same fortnight. Two copies of "may this user plan another cycle
+ * yet" would be two answers, and the one the user got would depend on which
+ * button they pressed.
  */
 
 export type DeterministicPlanRefusal =
@@ -51,7 +83,242 @@ export async function createDeterministicNextCycle(
   userId: string,
   cycleId: string,
   now = new Date(),
+  options: { replaceDraft?: boolean } = {},
 ): Promise<DeterministicPlanOutcome> {
+  const gated = await gateNextCycle(userId, cycleId, now, {
+    replaceWaiting: options.replaceDraft === true,
+  });
+
+  if (!gated.ok) return { ok: false, reason: gated.reason };
+
+  /*
+   * Handing back the draft that already exists rather than producing a second
+   * one: the review is deterministic, so a second draft would be the same
+   * fortnight twice and the user would have to choose between two identical
+   * plans. `replaceDraft` is the one thing that changes that answer — it says
+   * the user has looked at a draft and wants the engine's plan in its place.
+   */
+  if (gated.kind === "waiting") {
+    return { ok: true, cycleId: gated.waiting.cycleId, existing: true };
+  }
+
+  const planned = buildNextCyclePayload(gated.context);
+  if (!planned.ok) {
+    return { ok: false, reason: "invalid", message: planned.message };
+  }
+
+  const nextCycleId = await storeNextCycle({
+    userId,
+    previousCycleId: cycleId,
+    reviewId: gated.context.review.id,
+    aiRunId: null,
+    source: "deterministic",
+    payload: planned.payload,
+    plan: planned.plan,
+    /*
+     * The engine's plan carries the same stored comparison a model's does. The
+     * plan screen renders one panel for both, and a diff written for only one
+     * of them would make "what changed" a property of who wrote the plan
+     * rather than of the plan.
+     */
+    diff: nextCycleDiff(gated.context, planned.payload),
+    replacing: gated.replacing,
+  });
+
+  return { ok: true, cycleId: nextCycleId, existing: false };
+}
+
+export type PlannedNextCycle =
+  | { ok: true; payload: PlanDraftPayload; plan: CyclePlan }
+  | { ok: false; message: string };
+
+/**
+ * The engine's own fortnight, checked before it can become a draft.
+ *
+ * Shared with the model-written path, which falls back to exactly this when the
+ * model is unreachable, incoherent or wrong: the fallback has to be the plan the
+ * deterministic endpoint would have produced, or "use the deterministic plan
+ * instead" would offer a third thing neither path wrote.
+ */
+export function buildNextCyclePayload(context: NextCyclePlanContext): PlannedNextCycle {
+  const payload = buildDeterministicDraft({
+    previous: context.evidence.structure,
+    actions: context.review.actions,
+    startsOn: context.startsOn,
+    reviewId: context.review.id,
+  });
+
+  /*
+   * The payload is checked against the schema that reads a stored draft before
+   * it becomes one, so a draft this app wrote is held to the same shape as a
+   * draft it reads back. The gates then ask the harder questions — is this
+   * still the user's schedule, their equipment, within their session length —
+   * exactly as they do for a generated first cycle.
+   */
+  const shaped = storedPlanDraftSchema.safeParse(payload);
+  if (!shaped.success) {
+    return {
+      ok: false,
+      message: shaped.error.issues
+        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; "),
+    };
+  }
+
+  const validated = validateFirstCycle(payload, gateContextOf(context));
+  if (!validated.ok) {
+    return {
+      ok: false,
+      message: validated.errors
+        .map((error) => `${error.path}: ${error.message}`)
+        .join("; "),
+    };
+  }
+
+  return { ok: true, payload, plan: validated.plan };
+}
+
+/**
+ * The gates as both next-cycle planners run them.
+ *
+ * The profile is read exactly as approval will read it again, with the saved
+ * weekly frequency and not a derived one. A first cycle is held to the
+ * frequency the user requested because a generator chose its days; a next cycle
+ * repeats the days the user has just trained on, so the only schedule questions
+ * left are the ones approval asks of every draft — offered weekdays, and an
+ * explicit frequency when the profile states one.
+ */
+export function gateContextOf(context: NextCyclePlanContext): FirstCycleContext {
+  return { ...context.planning.gates, startsOn: context.startsOn, newId: uuidv7 };
+}
+
+/**
+ * Writes the draft and the draft cycle that carries it, in one commit.
+ *
+ * One transaction because the three writes are one act: a draft with no cycle
+ * cannot be decided on, a cycle whose draft rolled back cannot be read, and the
+ * draft this plan replaces must not survive alongside it — the user asked for
+ * one plan, not two.
+ */
+export async function storeNextCycle(args: {
+  userId: string;
+  /** The reviewed cycle this plan follows. */
+  previousCycleId: string;
+  reviewId: string;
+  /** The run that wrote it, when a model did. */
+  aiRunId: string | null;
+  source: "deterministic" | "ai";
+  payload: PlanDraftPayload;
+  plan: CyclePlan;
+  diff: PlanDiff;
+  replacing: WaitingDraftCycle | null;
+  /**
+   * Why the engine is writing this plan in the model's place, when it is.
+   * Kept in the payload so the plan screen can still say so after a reload.
+   */
+  fallbackReason?: NextCycleFallbackReason | null;
+}): Promise<string> {
+  return db.transaction(async (tx) => {
+    if (args.replacing) await discardDraftCycle(tx, args.userId, args.replacing);
+
+    const planDraftId = await insertDraft(
+      {
+        userId: args.userId,
+        aiRunId: args.aiRunId,
+        cycleReviewId: args.reviewId,
+        payload: args.fallbackReason
+          ? { ...args.payload, fallbackReason: args.fallbackReason }
+          : args.payload,
+        status: "draft",
+        diff: args.diff,
+      },
+      tx,
+    );
+
+    return createCycle(
+      args.userId,
+      args.plan,
+      {
+        source: args.source,
+        planDraftId,
+        previousCycleId: args.previousCycleId,
+      },
+      tx,
+    );
+  });
+}
+
+/**
+ * What this plan changes about the cycle it follows.
+ *
+ * Built here for both planners so the panel the user reads is assembled the
+ * same way whoever wrote the plan: the same rotated previous cycle, the same
+ * names, the same action kinds on the cards.
+ */
+export function nextCycleDiff(
+  context: NextCyclePlanContext,
+  payload: PlanDraftPayload,
+): PlanDiff {
+  return diffPlans(
+    previousCyclePayload(context.previous),
+    payload,
+    exerciseNames(context.previous, context.planning.pool.candidates),
+    actionKindsOf(context.review.actions),
+  );
+}
+
+/** A draft cycle already planned from the review under consideration. */
+export type WaitingDraftCycle = {
+  cycleId: string;
+  /** Null only for a draft cycle somebody wrote by hand. */
+  planDraftId: string | null;
+};
+
+/**
+ * Everything either planner needs about the fortnight being followed, read
+ * once.
+ *
+ * `previous` is the rotated reviewed cycle, and it is here rather than
+ * recomputed by each caller because the prompt, the gates and the diff have to
+ * agree about which offset a day landed on.
+ */
+export type NextCyclePlanContext = {
+  evidence: ReviewEvidence;
+  review: CycleReviewView;
+  planning: PlanningContext;
+  previous: RotatedPreviousCycle;
+  /** ISO local date the new fortnight's day 0 falls on. */
+  startsOn: string;
+};
+
+export type NextCycleGate =
+  /** A draft planned from this review is waiting; nothing else was read. */
+  | { ok: true; kind: "waiting"; waiting: WaitingDraftCycle }
+  | {
+      ok: true;
+      kind: "ready";
+      context: NextCyclePlanContext;
+      /** The draft this plan is to replace, when the caller asked to replace one. */
+      replacing: WaitingDraftCycle | null;
+    }
+  | { ok: false; reason: DeterministicPlanRefusal };
+
+/**
+ * May this user plan the cycle after `cycleId`, and from what?
+ *
+ * The order of the questions is the order the answers matter in: whose cycle
+ * this is, whether it has been reviewed, whether a plan is already waiting,
+ * whether another cycle is live, and only then whether there is a profile to
+ * plan against. A waiting draft short-circuits the rest unless the caller means
+ * to replace it — the honest answer to "plan the next cycle" is then "you
+ * already have one", whatever else may also be true.
+ */
+export async function gateNextCycle(
+  userId: string,
+  cycleId: string,
+  now: Date,
+  options: { replaceWaiting?: boolean } = {},
+): Promise<NextCycleGate> {
   if (!z.uuid().safeParse(cycleId).success) return { ok: false, reason: "not_found" };
 
   // The cycle first, so an id that is not this user's reads as missing rather
@@ -64,21 +331,28 @@ export async function createDeterministicNextCycle(
   if (review.stale) return { ok: false, reason: "stale_review" };
 
   /*
-   * Handing back the draft that already exists rather than producing a second
-   * one: the review is deterministic, so a second draft would be the same
-   * fortnight twice and the user would have to choose between two identical
-   * plans. Only the draft descended from this cycle counts — a draft planned
-   * from something else is a different decision and blocks instead.
+   * Only the draft descended from this cycle counts as "already planned" — a
+   * draft planned from something else is a different decision and blocks
+   * instead.
    */
   const drafts = await db
-    .select({ id: trainingCycles.id, previousCycleId: trainingCycles.previousCycleId })
+    .select({
+      cycleId: trainingCycles.id,
+      previousCycleId: trainingCycles.previousCycleId,
+      planDraftId: trainingCycles.planDraftId,
+    })
     .from(trainingCycles)
     .where(and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "draft")))
     .orderBy(asc(trainingCycles.createdAt), asc(trainingCycles.id));
 
-  const waiting = drafts.find((draft) => draft.previousCycleId === cycleId);
-  if (waiting) return { ok: true, cycleId: waiting.id, existing: true };
-  if (drafts.length > 0) return { ok: false, reason: "draft_exists" };
+  const waiting = drafts.find((draft) => draft.previousCycleId === cycleId) ?? null;
+
+  if (waiting && options.replaceWaiting !== true) {
+    return { ok: true, kind: "waiting", waiting: draftCycleOf(waiting) };
+  }
+  if (drafts.some((draft) => draft.cycleId !== waiting?.cycleId)) {
+    return { ok: false, reason: "draft_exists" };
+  }
 
   /*
    * A live cycle other than the one under review means the user is mid-plan
@@ -103,70 +377,210 @@ export async function createDeterministicNextCycle(
     localDate(now, evidence.timeZone),
   );
 
-  const payload = buildDeterministicDraft({
-    previous: evidence.structure,
-    actions: review.actions,
-    startsOn,
-    reviewId: review.id,
-  });
-
-  /*
-   * The payload is checked against the schema that reads a stored draft before
-   * it becomes one, so a draft this app wrote is held to the same shape as a
-   * draft it reads back. The gates then ask the harder questions — is this
-   * still the user's schedule, their equipment, within their session length —
-   * exactly as they do for a generated first cycle.
-   */
-  const shaped = storedPlanDraftSchema.safeParse(payload);
-  if (!shaped.success) {
-    return {
-      ok: false,
-      reason: "invalid",
-      message: shaped.error.issues
-        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-        .join("; "),
-    };
-  }
-
-  /*
-   * The gates read the profile exactly as approval will read it again, with
-   * the saved weekly frequency and not a derived one. A first cycle is held to
-   * the frequency the user requested because a generator chose its days; this
-   * draft repeats the days the user has just trained on, so the only schedule
-   * questions left are the ones approval asks of every draft — offered
-   * weekdays, and an explicit frequency when the profile states one.
-   */
-  const context: FirstCycleContext = {
-    ...planning.gates,
-    startsOn,
-    newId: uuidv7,
+  return {
+    ok: true,
+    kind: "ready",
+    context: {
+      evidence,
+      review,
+      planning,
+      previous: rotatePreviousCycle(evidence.structure, startsOn),
+      startsOn,
+    },
+    replacing: waiting === null ? null : draftCycleOf(waiting),
   };
-  const gated = validateFirstCycle(payload, context);
-  if (!gated.ok) {
-    return {
-      ok: false,
-      reason: "invalid",
-      message: gated.errors
-        .map((error) => `${error.path}: ${error.message}`)
-        .join("; "),
-    };
+}
+
+function draftCycleOf(row: {
+  cycleId: string;
+  planDraftId: string | null;
+}): WaitingDraftCycle {
+  return { cycleId: row.cycleId, planDraftId: row.planDraftId };
+}
+
+/**
+ * Throws away the draft cycle a new plan stands in for.
+ *
+ * `superseded` rather than `rejected`, like a regeneration: the user did not
+ * turn the plan down on its merits, they asked for a different one, and the two
+ * answers are read back differently. The draft row itself outlives the cycle —
+ * what was proposed is exactly what the run history is for.
+ */
+async function discardDraftCycle(
+  tx: TransactionRunner,
+  userId: string,
+  draft: WaitingDraftCycle,
+): Promise<void> {
+  if (draft.planDraftId !== null) await supersede(tx, userId, draft.planDraftId);
+
+  await tx
+    .delete(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.id, draft.cycleId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+      ),
+    );
+}
+
+/**
+ * `AllowedActionView.proposed` is unknown by contract, and the gates need a
+ * bundle. Parsed at this boundary rather than cast: the column is jsonb written
+ * by whichever build computed the review.
+ */
+const targetBundleSchema = z.strictObject({
+  sets: z.int().nullable(),
+  repMin: z.int().nullable(),
+  repMax: z.int().nullable(),
+  targetLoad: z.number().nullable(),
+  targetDurationSeconds: z.int().nullable(),
+});
+
+/**
+ * One action as little of it as the gates need, so a computed review and a
+ * stored `allowed_actions` row both fit.
+ */
+export type GateActionRow = {
+  id: string;
+  action: string;
+  exerciseId: string | null;
+  workoutDayId: string | null;
+  blocked: boolean;
+  proposed: unknown;
+};
+
+/**
+ * The review's actions as the next-cycle gates read them.
+ *
+ * Every action travels, blocked ones included: "allowed" means unblocked, and
+ * the gates decide that themselves rather than trusting the caller to have
+ * filtered correctly. An action whose stored bundle will not parse proposes
+ * nothing, which holds the row to what it carried last cycle — the safe reading
+ * of a payload nobody can make sense of. An action whose *kind* will not parse
+ * is dropped: this build cannot say what it authorises, so it authorises
+ * nothing, and a draft citing it is refused rather than waved through.
+ */
+export function gateActionsOf(actions: readonly GateActionRow[]): ReviewAction[] {
+  return actions.flatMap((action) => {
+    const kind = actionKindSchema.safeParse(action.action);
+    if (!kind.success) return [];
+
+    const bundle = targetBundleSchema.safeParse(action.proposed);
+
+    return [
+      {
+        id: action.id,
+        action: kind.data,
+        exerciseId: action.exerciseId,
+        workoutDayId: action.workoutDayId,
+        blocked: action.blocked,
+        proposed: bundle.success ? bundle.data : null,
+      },
+    ];
+  });
+}
+
+const actionKindSchema = z.enum(ALLOWED_ACTION_KINDS);
+
+/** Which move each action id names, so a diff card can say what authorised it. */
+function actionKindsOf(actions: readonly AllowedActionView[]): Map<string, string> {
+  return new Map(actions.map((action) => [action.id, action.action]));
+}
+
+/**
+ * The reviewed fortnight as the gates compare against it.
+ *
+ * Loads cross into kilograms here, once: the review frames every load in the
+ * user's own unit and a plan row stores kilograms, and the same conversion
+ * feeds the load rule and the stored comparison so neither can report a change
+ * the other does not see.
+ */
+export function previousCycleForGates(
+  previous: RotatedPreviousCycle,
+): PreviousCycleForGates {
+  return {
+    unit: previous.unit,
+    days: previous.days.map((day) => ({
+      dayOffset: day.dayOffset,
+      isRest: day.isRest,
+      exercises: (day.isRest ? [] : day.exercises).map((exercise) => ({
+        exerciseId: exercise.exerciseId,
+        sets: exercise.sets,
+        repMin: exercise.repMin,
+        repMax: exercise.repMax,
+        targetDurationSeconds: exercise.targetDurationSeconds,
+        targetLoadKg: loadKilogramsOf(exercise.targetLoad, previous.unit),
+      })),
+    })),
+  };
+}
+
+/**
+ * The reviewed fortnight as a draft payload, so one comparison function serves
+ * both plans.
+ *
+ * Only the fields a comparison reads are meaningful: the title, the summary and
+ * the groups have no counterpart in a diff and are left empty rather than
+ * invented. This payload is never stored and never becomes a cycle.
+ */
+function previousCyclePayload(previous: RotatedPreviousCycle): PlanDraftPayload {
+  return {
+    schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
+    cycleTitle: "Previous cycle",
+    summary: "The fortnight this plan follows.",
+    warnings: [],
+    days: previous.days.map((day) => ({
+      dayOffset: day.dayOffset,
+      name: day.name ?? `Day ${String(day.dayIndex + 1)}`,
+      isRest: day.isRest,
+      groups: [],
+      exercises: (day.isRest ? [] : day.exercises).map((exercise) => ({
+        groupId: exercise.groupId,
+        exerciseId: exercise.exerciseId,
+        allowedActionId: null,
+        sets: exercise.sets ?? 1,
+        repMin: exercise.repMin,
+        repMax: exercise.repMax,
+        targetLoadKg: loadKilogramsOf(exercise.targetLoad, previous.unit),
+        targetDurationSeconds: exercise.targetDurationSeconds,
+        targetRir: exercise.targetRir,
+        targetRpe: exercise.targetRpe,
+        restSeconds: exercise.restSeconds ?? 0,
+        progressionStrategy: exercise.progressionStrategy,
+        sourceType: "established",
+        explanation: "",
+      })),
+    })),
+  };
+}
+
+/**
+ * Exercise ids to names for the comparison, which carries ids only.
+ *
+ * The reviewed cycle first because it names what it actually planned, then the
+ * candidate pool for anything new to the plan. An id in neither is left to the
+ * comparison's own fallback rather than guessed at here.
+ */
+function exerciseNames(
+  previous: RotatedPreviousCycle,
+  candidates: readonly PlanCandidate[],
+): Map<string, string> {
+  const names = new Map<string, string>(
+    candidates.map((candidate) => [candidate.exerciseId, candidate.name]),
+  );
+
+  for (const day of previous.days) {
+    for (const exercise of day.exercises) {
+      names.set(exercise.exerciseId, exercise.name);
+    }
   }
 
-  const planDraftId = await insertDraft({
-    userId,
-    aiRunId: null,
-    cycleReviewId: review.id,
-    payload,
-    status: "draft",
-  });
+  return names;
+}
 
-  const nextCycleId = await createCycle(userId, gated.plan, {
-    source: "deterministic",
-    planDraftId,
-    previousCycleId: cycleId,
-  });
-
-  return { ok: true, cycleId: nextCycleId, existing: false };
+function loadKilogramsOf(load: number | null, unit: RotatedPreviousCycle["unit"]) {
+  return load === null ? null : toKilograms(load, unit);
 }
 
 /**

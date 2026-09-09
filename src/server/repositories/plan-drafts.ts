@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { PlanDraftPayload } from "@/domain/planning/contract";
 import type { GateError } from "@/domain/planning/validate-first-cycle";
+import type { PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
 import { markUserDecision } from "./ai-runs";
@@ -40,12 +41,32 @@ export type InsertDraftInput = {
   cycleReviewId?: string | null;
   /** The gates that refused it. Only ever set alongside `invalid`. */
   validationErrors?: GateError[];
+  /**
+   * What this plan changes about the cycle it follows, computed once here.
+   *
+   * Stored rather than derived on demand because the previous cycle keeps
+   * moving — it gets completed, its logs stay editable — and a comparison
+   * recomputed at render time would answer a slightly different question every
+   * time the plan screen was opened. Null for a first cycle, which follows
+   * nothing.
+   */
+  diff?: PlanDiff | null;
 };
 
-export async function insertDraft(input: InsertDraftInput): Promise<string> {
+/**
+ * Writes the draft row.
+ *
+ * Takes a runner so the draft and the cycle it belongs to can land in one
+ * commit: a draft with no cycle cannot be decided on, and a cycle pointing at a
+ * draft that was rolled back cannot be read.
+ */
+export async function insertDraft(
+  input: InsertDraftInput,
+  tx: TransactionRunner = db,
+): Promise<string> {
   const id = uuidv7();
 
-  await db.insert(planDrafts).values({
+  await tx.insert(planDrafts).values({
     id,
     userId: input.userId,
     cycleReviewId: input.cycleReviewId ?? null,
@@ -53,6 +74,7 @@ export async function insertDraft(input: InsertDraftInput): Promise<string> {
     payload: input.payload,
     status: input.status,
     validationErrors: input.validationErrors ?? null,
+    diff: input.diff ?? null,
   });
 
   return id;
@@ -152,11 +174,17 @@ export async function supersede(
  * shape has moved on should render without its summary rather than break the
  * editor that was only ever going to show two strings from it.
  */
-export type PlanDraftDigest = { summary: string; warnings: string[] };
+export type PlanDraftDigest = {
+  summary: string;
+  warnings: string[];
+  /** Set when the engine's plan stands in for a model's; see the payload type. */
+  fallbackReason?: string | null | undefined;
+};
 
 const digestSchema = z.object({
   summary: z.string(),
   warnings: z.array(z.string()),
+  fallbackReason: z.string().nullish(),
 });
 
 export function readDraftDigest(payload: unknown): PlanDraftDigest | null {

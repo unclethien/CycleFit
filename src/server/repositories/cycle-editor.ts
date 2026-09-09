@@ -10,7 +10,8 @@ import {
   type ExerciseGroupKind,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
-import { db } from "@/server/db/client";
+import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
+import { db, type TransactionRunner } from "@/server/db/client";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
@@ -109,8 +110,30 @@ export type EditableCycle = {
   goal: string | null;
   source: "manual" | "deterministic" | "ai";
   draft: PlanDraftDigest | null;
+  /** The cycle this one follows, when it was planned from that cycle's review. */
+  previousCycleId: string | null;
+  /**
+   * What this plan changes about that cycle, as it was computed when the draft
+   * was written. Null for a plan that follows nothing, and null for a stored
+   * comparison this build cannot read — the panel is hidden rather than half
+   * rendered, and nothing about the plan itself is derived from it.
+   */
+  diff: PlanDiff | null;
   days: EditableDay[];
 };
+
+/**
+ * The stored comparison, read back leniently.
+ *
+ * `plan_drafts.diff` is jsonb written by whichever build created the draft, so
+ * a shape this one does not recognise reads as "no comparison to show" rather
+ * than throwing on a page whose real job is the editor below the panel.
+ */
+function readPlanDiff(value: unknown): PlanDiff | null {
+  if (value === null || value === undefined) return null;
+  const parsed = planDiffSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
 
 /**
  * `numeric` arrives from node-postgres as a string so no precision is lost on
@@ -180,7 +203,9 @@ export async function findEditableCycle(
       endsOn: trainingCycles.endsOn,
       goal: trainingCycles.goal,
       source: trainingCycles.source,
+      previousCycleId: trainingCycles.previousCycleId,
       draftPayload: planDrafts.payload,
+      draftDiff: planDrafts.diff,
     })
     .from(trainingCycles)
     .leftJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
@@ -189,7 +214,7 @@ export async function findEditableCycle(
 
   if (!cycle) return undefined;
 
-  const { draftPayload, ...cycleRow } = cycle;
+  const { draftPayload, draftDiff, ...cycleRow } = cycle;
 
   const days = await db
     .select({
@@ -254,6 +279,7 @@ export async function findEditableCycle(
   return {
     ...cycleRow,
     draft: readDraftDigest(draftPayload),
+    diff: readPlanDiff(draftDiff),
     days: days.map((day) => ({
       dayOffset: day.dayOffset,
       name: day.name,
@@ -324,15 +350,21 @@ const MANUAL: CycleOrigin = { source: "manual", planDraftId: null };
  * value written and the value read back are the same string. node-postgres
  * would serialize the number acceptably on its own — this is about the stored
  * form being unambiguous, not about avoiding a lost digit.
+ *
+ * A caller's runner may be passed so the cycle lands in a commit that also
+ * writes its draft, or that throws away the draft cycle this one replaces.
+ * Without one it opens its own transaction, which is what every hand-written
+ * plan needs.
  */
 export async function createCycle(
   userId: string,
   plan: CyclePlan,
   origin: CycleOrigin = MANUAL,
+  runner?: TransactionRunner,
 ): Promise<string> {
   const cycleId = uuidv7();
 
-  await db.transaction(async (tx) => {
+  const write = async (tx: TransactionRunner): Promise<void> => {
     await assertExercisesExist(tx, plan);
 
     await tx.insert(trainingCycles).values({
@@ -349,7 +381,10 @@ export async function createCycle(
 
     await writePlanTree(tx, cycleId, plan);
     await captureCycleRevision(tx, userId, cycleId);
-  });
+  };
+
+  if (runner) await write(runner);
+  else await db.transaction(write);
 
   return cycleId;
 }
@@ -469,8 +504,6 @@ export async function deleteDraftCycle(
   });
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 /**
  * Every exercise the plan names must exist and still be active.
  *
@@ -478,7 +511,10 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * cannot see `active` — a retired exercise would insert cleanly and then be
  * unplannable, and the user would find out when the day would not open.
  */
-async function assertExercisesExist(tx: Tx, plan: CyclePlan): Promise<void> {
+async function assertExercisesExist(
+  tx: TransactionRunner,
+  plan: CyclePlan,
+): Promise<void> {
   const ids = [
     ...new Set(plan.days.flatMap((day) => day.exercises.map((e) => e.exerciseId))),
   ];
@@ -503,7 +539,11 @@ async function assertExercisesExist(tx: Tx, plan: CyclePlan): Promise<void> {
  * wire: it is a property of where a thing sits in the tree, and a client-sent
  * position could disagree with the order the client itself displayed.
  */
-async function writePlanTree(tx: Tx, cycleId: string, plan: CyclePlan): Promise<void> {
+async function writePlanTree(
+  tx: TransactionRunner,
+  cycleId: string,
+  plan: CyclePlan,
+): Promise<void> {
   const canonicalIds = [
     ...new Set(
       plan.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),

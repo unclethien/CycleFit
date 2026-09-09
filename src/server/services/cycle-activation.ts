@@ -1,13 +1,18 @@
 import "server-only";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
 
+import { rotatePreviousCycle } from "@/domain/review";
 import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
+import { validateNextCycle } from "@/domain/planning/validate-next-cycle";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
+import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
 import {
   exerciseGroups,
   exercises,
+  planDrafts,
   plannedExercises,
   trainingCycles,
   userProfiles,
@@ -18,7 +23,15 @@ import {
   captureCycleRevision,
   advanceCycleRevision,
 } from "@/server/repositories/cycle-revisions";
-import { loadPlanningContext } from "@/server/services/planning-context";
+import { findReviewById, findReviewEvidence } from "@/server/repositories/reviews";
+import {
+  gateActionsOf,
+  previousCycleForGates,
+} from "@/server/services/deterministic-plan";
+import {
+  loadPlanningContext,
+  type PlanningContext,
+} from "@/server/services/planning-context";
 import { validatePlannedTargets } from "@/server/services/workout-domain-validation";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
@@ -274,6 +287,15 @@ export async function activateDraftCycle(
 
     const stale = revalidateStoredCycle(persistedPlan.data, planning.gates);
     if (stale.length > 0) return { ok: false, reason: "invalid" } as const;
+
+    const enacted = await stillEnactsItsReview(
+      tx,
+      userId,
+      cycle.planDraftId,
+      cycle.startsOn,
+      planning,
+    );
+    if (!enacted) return { ok: false, reason: "invalid" } as const;
   }
 
   /**
@@ -322,6 +344,67 @@ export async function activateDraftCycle(
   }
 
   return { ok: true, activatedAt } as const;
+}
+
+/**
+ * Whether a plan drafted from a review still enacts that review's decisions.
+ *
+ * The gates every draft passes ask about the user; these ask about the engine's
+ * own choices, and those can stop being true while a draft waits: recomputing
+ * the review after another session is logged rewrites the moves it offers, and
+ * a set increase that was authorised on Sunday may be blocked by Wednesday. A
+ * plan that would enact a withdrawn decision is not approved, it is refused
+ * (docs/AI_SAFETY.md, gates 11 to 13, re-run at approval).
+ *
+ * The stored draft payload is what gets re-gated, not the plan tree: an action
+ * id is provenance, recorded in the payload and not on `planned_exercises`, so
+ * the rows alone could not say which decision they came from. That also keeps
+ * a user's own edits to a draft cycle out of these gates, which judge what the
+ * generator proposed.
+ *
+ * A manual cycle never reaches here — it has no draft — and a first cycle
+ * returns true, having no review behind it to disagree with.
+ */
+async function stillEnactsItsReview(
+  tx: TransactionRunner,
+  userId: string,
+  planDraftId: string,
+  startsOn: string,
+  planning: PlanningContext,
+): Promise<boolean> {
+  const [draft] = await tx
+    .select({
+      cycleReviewId: planDrafts.cycleReviewId,
+      payload: planDrafts.payload,
+    })
+    .from(planDrafts)
+    .where(and(eq(planDrafts.id, planDraftId), eq(planDrafts.userId, userId)))
+    .limit(1);
+
+  if (!draft) return false;
+  if (draft.cycleReviewId === null) return true;
+
+  const payload = storedPlanDraftSchema.safeParse(draft.payload);
+
+  // A payload this app can no longer read cannot be checked against anything,
+  // and an unanswerable safety question is a failed one.
+  if (!payload.success) return false;
+
+  const review = await findReviewById(userId, draft.cycleReviewId, tx);
+  if (!review) return false;
+
+  const evidence = await findReviewEvidence(userId, review.cycleId, tx);
+  if (!evidence) return false;
+
+  const gated = validateNextCycle(payload.data, {
+    ...planning.gates,
+    startsOn,
+    newId: uuidv7,
+    actions: gateActionsOf(review.actions),
+    previous: previousCycleForGates(rotatePreviousCycle(evidence.structure, startsOn)),
+  });
+
+  return gated.ok;
 }
 
 /**

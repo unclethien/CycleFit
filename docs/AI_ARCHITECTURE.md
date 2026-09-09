@@ -165,6 +165,30 @@ owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not 
 historical filename. Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
+`generateWorkoutPlan` has two modes, chosen by whether the input names a cycle
+review. Without one it is a first cycle and uses the prompt above. With one it
+is a review-driven next cycle and uses
+[`next-cycle-v1.ts`](../src/server/ai/prompts/next-cycle-v1.ts)
+(`prompt_version` `next-cycle-v1`), which shares its numbered rules with the
+first-cycle prompt through
+[`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
+about progression: every kept exercise names one of the unblocked
+`allowed_actions` it was offered and copies that action's proposed targets. The
+transport, the repair pass and the `ai_runs` accounting are the same code in
+both modes; only the messages and the prompt version differ. The review, the
+previous fortnight and the exercise candidates travel as three labelled
+untrusted-data blocks, the previous fortnight as JSON on one line so a test
+double can read it back.
+
+The output schema still has no load field in either mode. For a next cycle the
+weight is copied in afterwards from the action each row named
+([`apply-action-loads.ts`](../src/domain/planning/apply-action-loads.ts)), and
+what the plan changes about the fortnight it follows is computed once
+([`diff-plan.ts`](../src/domain/planning/diff-plan.ts)) and stored on
+`plan_drafts.diff` under the shared contract in
+[`plan-diff.ts`](../src/lib/cycles/plan-diff.ts) — for the deterministic draft
+as well as the model's, so the plan screen renders both the same way.
+
 All four operations request strict JSON matching a schema, then validate
 before any caller sees the result:
 
@@ -304,6 +328,21 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   offered option id). It says out loud that it is a placeholder and no model was
   called. The `forged_action` fault makes it name an option nobody offered, so
   the conversation service's check has something real to refuse.
+- In review mode `generateWorkoutPlan` is computed too: it reproduces the
+  previous fortnight the input carries, names each exercise's first offered
+  action and applies that action's proposed targets, so its answer passes the
+  review gates by construction. Its `failWith` faults are the three ways a
+  plan is refused — `forged_action`, `over_cap`, `outside_pool` — so the
+  fallback path can be tested without a broken fixture.
+
+The browser journeys use a different double: the model stub
+(`e2e/support/model-stub.mjs`) answers over HTTP, so the real gateway and its
+accounting run. Its `next_cycle_plan` scenario reads the `previous-cycle` block
+back out of the prompt it was sent and answers the same way the fake does,
+which makes the prompt's contents load-bearing — a prompt that stops carrying
+the offered actions fails the AI journey rather than passing quietly. A
+first-cycle prompt reaching that scenario is answered with prose on purpose,
+because a next-cycle request that was routed as a first cycle is a bug.
 
 ## Test list
 

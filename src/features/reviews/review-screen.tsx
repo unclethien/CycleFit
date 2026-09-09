@@ -14,8 +14,9 @@ import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import { cycleKeys, reviewKeys } from "@/lib/query/keys";
 import {
   computeCycleReview,
-  createDeterministicPlan,
   fetchCycleReview,
+  postAiPlan,
+  postDeterministicPlan,
 } from "@/lib/reviews/review-client";
 import type { CycleReviewView } from "@/lib/reviews/contract";
 import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
@@ -87,9 +88,12 @@ function ReviewBody({
 export function ReviewScreen({
   cycleId,
   unitSystem,
+  aiEnabled = false,
 }: {
   cycleId: string;
   unitSystem: UnitSystem;
+  /** Whether there is a model to ask for the next fortnight; a server fact. */
+  aiEnabled?: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -111,7 +115,7 @@ export function ReviewScreen({
   });
 
   const plan = useMutation({
-    mutationFn: () => createDeterministicPlan(cycleId),
+    mutationFn: () => postDeterministicPlan(cycleId, {}),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
       // The draft is approved on the plan screen, which already edits drafts
@@ -120,6 +124,34 @@ export function ReviewScreen({
       router.push(`/plan/${result.cycleId}`);
     },
   });
+
+  /**
+   * The same next fortnight, planned by the model from the same review.
+   *
+   * A separate mutation rather than a flag on the one above, because the two
+   * fail differently — the model's route refuses with its own reasons, one of
+   * which is that the deployment has no model — and a shared error line would
+   * put the wrong sentence under the wrong button.
+   */
+  const aiPlan = useMutation({
+    mutationFn: () => postAiPlan(cycleId, {}),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      router.push(`/plan/${result.cycleId}`);
+      // The plan screen is server-rendered, so the draft it must show is the
+      // one this request just wrote rather than whatever the router cached.
+      router.refresh();
+    },
+  });
+
+  /**
+   * The draft either request landed in, once one has.
+   *
+   * The screen learns a draft exists by having asked for one; the review
+   * payload does not carry it. That is enough for what it changes here —
+   * offering the way into a draft instead of two ways to plan another.
+   */
+  const draftedCycleId = aiPlan.data?.cycleId ?? plan.data?.cycleId ?? null;
 
   const eligibility = review.data?.eligibility ?? null;
   const view = review.data?.review ?? null;
@@ -228,6 +260,12 @@ export function ReviewScreen({
               Keeps this cycle&rsquo;s structure and applies only the moves above that
               are ready. Nothing is live until you start it on the plan screen.
             </p>
+            {aiEnabled ? (
+              <p className="small" style={{ marginBottom: 12 }}>
+                A model can plan it instead, choosing among those same moves and nothing
+                else. You read what it changed and approve it yourself.
+              </p>
+            ) : null}
             {stale ? (
               <p className="small dim" data-testid="use-deterministic-plan-blocked">
                 {STALE_REASON}
@@ -242,15 +280,50 @@ export function ReviewScreen({
                 {plan.error.message}
               </p>
             ) : null}
-            <Button
-              variant="primary"
-              icon="clipboard"
-              disabled={stale || plan.isPending}
-              onClick={() => void plan.mutateAsync().catch(() => undefined)}
-              data-testid="use-deterministic-plan"
-            >
-              {plan.isPending ? "Planning…" : "Use deterministic plan"}
-            </Button>
+            {aiPlan.isError ? (
+              <p className="small err" role="alert" data-testid="ai-plan-error">
+                {aiPlan.error.message}
+              </p>
+            ) : null}
+
+            {/* Asking twice must not plan a second cycle, so once a draft is
+                waiting the two offers become the one way into it. */}
+            {draftedCycleId === null ? (
+              <>
+                {aiEnabled ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      icon="sparkles"
+                      disabled={stale || aiPlan.isPending || plan.isPending}
+                      onClick={() => void aiPlan.mutateAsync().catch(() => undefined)}
+                      data-testid="use-ai-plan"
+                    >
+                      {aiPlan.isPending ? "Planning…" : "Ask AI to plan the next cycle"}
+                    </Button>
+                    <div style={{ height: 8 }} />
+                  </>
+                ) : null}
+                <Button
+                  variant={aiEnabled ? "tinted" : "primary"}
+                  icon="clipboard"
+                  disabled={stale || plan.isPending || aiPlan.isPending}
+                  onClick={() => void plan.mutateAsync().catch(() => undefined)}
+                  data-testid="use-deterministic-plan"
+                >
+                  {plan.isPending ? "Planning…" : "Use deterministic plan"}
+                </Button>
+              </>
+            ) : (
+              <Link
+                href={`/plan/${draftedCycleId}`}
+                className="btn primary"
+                data-testid="open-drafted-plan"
+              >
+                <Icon name="clipboard" />
+                <span>Open the drafted plan</span>
+              </Link>
+            )}
           </section>
         </>
       )}

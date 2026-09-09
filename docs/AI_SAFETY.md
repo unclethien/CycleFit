@@ -28,6 +28,16 @@ review happens in the cycle editor, on real rows the user can change. Approval
 is therefore activation: one transaction marks the draft decided and flips the
 cycle to `active`, and it re-runs the gates first (see below).
 
+A next cycle planned from a review takes the same shape, with two additions.
+The editor shows the stored comparison against the fortnight just finished
+above the plan, so "approve" is a decision about named changes rather than
+about fourteen days of numbers; and the same transaction that activates it
+completes the measured cycle, so nobody is left owning two active cycles or
+none. A model that cannot be reached, does not answer with a plan, or answers
+with one these gates refuse costs the user nothing: the deterministic plan
+built from the same actions is drafted instead, and the screen says which of
+the three happened rather than passing the engine's work off as the model's.
+
 Each arrow is a one-way trust boundary. AI output is untrusted at every stage
 until domain validation passes AND a human approves. **AI never writes to
 Drizzle / the database directly** — no code path exists where an AI response
@@ -68,26 +78,49 @@ approval):
    RIR/RPE, rest seconds, sets — sane domain ranges, never AI-suggested
    values outside what the deterministic engine would ever configure.
 9. Per-day estimated duration within the user's `max_workout_minutes`.
-10. Volume limits respected (no exercise/day volume jump the deterministic
-    engine wouldn't allow — see progression caps next).
-11. Progression caps: proposed load/rep/set changes cannot exceed what
-    `allowed_actions` for that exercise permits (e.g. AI cannot request
-    `increase_weight` beyond the deterministic engine's proposed increment).
-12. Every action referenced (`sourceType: "progression"`) maps to a real
-    `allowed_actions.id` from this cycle's review — AI cannot invent an action
-    outside the deterministic set.
-13. `sourceType: "inspiration"` exercises are eligible only if there is an
-    `exercise_candidates` row with `status = "approved"`/linked-exercise for
-    this user — AI cannot pull in an unapproved or hallucinated inspiration
-    exercise.
+10. Volume limits — **deferred, deliberately not a separate gate.** What bounds
+    volume is gate 11: a row may carry only the numbers its named action
+    proposed, or last cycle's where the action proposes none, and a replacement
+    may not exceed the exercise it replaced. A draft therefore cannot jump
+    volume without naming an action that authorised the jump, and the engine
+    issues no such action. Revisit only with evidence — refused drafts showing
+    volume the actions did add up to.
+11. Progression caps: for a row naming an action, every gated target (`sets`,
+    `repMin`, `repMax`, `targetDurationSeconds`) equals that action's proposed
+    value where it proposes one, and last cycle's value where it proposes none
+    (a swap, a hold, a rep range the review left alone). A row naming **no**
+    action is treated as held: the review offered that exercise nothing it
+    could enact, so last cycle's targets are the only ones allowed. Only a row
+    with no baseline at all is new, and then it must be a substitution the
+    review offered whose replaced exercise is genuinely absent from the draft,
+    carrying no more sets and reaching no further than that exercise's rep
+    range. Loads are absent from these comparisons on purpose: the model is
+    never offered the field and the weight is copied in afterwards from the
+    action itself.
+12. Every `allowedActionId` is an **unblocked** action from this review, names
+    the same exercise the row does, and is used at most once per day. A blocked
+    action is the engine saying "not yet"; a forged id, a borrowed one and a
+    reused one are the three ways a model would enact a decision nobody made.
+13. `sourceType` must be `established` or `progression`. `inspiration` is
+    refused outright rather than checked against `exercise_candidates`: the
+    inspiration pipeline does not exist (PRODUCT_SPEC §19),
+    `introduce_inspiration_exercise` is always blocked, and a gate that looked
+    for approved candidates would imply a route into the plan that is not
+    built. This becomes the candidate check described in §19 when it is.
 14. No historical mutation: validation runs against a plan targeting future
     `training_cycles`/`workout_days` only; nothing in the pipeline can write
     to a completed session, log, or past cycle.
 
-Gates 10-13 do not apply to a first cycle: there is no previous cycle to cap a
-volume or progression jump against, no `allowed_actions` set to map an action
-to, and no inspiration candidates yet. They begin to apply from the second
-cycle on, when a `cycle_reviews` row exists.
+Gates 11-13 apply only to a plan drafted from a cycle review. A first cycle has
+no previous fortnight to hold a target to and no `allowed_actions` to name, so
+[`validate-first-cycle.ts`](../src/domain/planning/validate-first-cycle.ts)
+stops at gate 9; from the second cycle on,
+[`validate-next-cycle.ts`](../src/domain/planning/validate-next-cycle.ts) runs
+those gates and then these three, against the review's own stored actions and
+the previous cycle rotated onto the new start date — the same rotation the
+prompt and the stored diff use, so all three are talking about the same day.
+Failures carry a gate number, a path into the draft and one sentence naming the
+exercise and what was expected.
 
 **Invalid plans cannot activate** — this is enforced by validation running
 before `plan_drafts` is marked eligible for approval, and again inside the

@@ -35,6 +35,9 @@ export default async function CyclePage({
     <CycleEditor
       cycle={cycle}
       aiEnabled={env.ENABLE_AI}
+      // Loads on the change panel are stored in kilograms and read in the
+      // unit the profile chose; imperial with no profile row, as the column.
+      unitSystem={status?.unitSystem ?? "imperial"}
       coachEntry={
         env.ENABLE_AI ? (
           <CoachEntry

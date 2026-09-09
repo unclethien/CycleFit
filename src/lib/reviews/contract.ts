@@ -217,3 +217,69 @@ export const reviewEligibilitySchema = z.discriminatedUnion("status", [
 ]);
 
 export type ReviewEligibility = z.infer<typeof reviewEligibilitySchema>;
+
+/**
+ * Why the next cycle could not be planned.
+ *
+ * Named rather than left to a status code because the answers need different
+ * sentences on screen, and a bare 409 tells the user only that something is in
+ * the way. The body carries the reason beside the usual error envelope, so a
+ * client that reads only the message still shows something useful.
+ */
+export const NEXT_CYCLE_REFUSALS = [
+  /** Nothing to plan from: the finished cycle has no review this build reads. */
+  "no_review",
+  /** A session landed after the review was computed; recompute it first. */
+  "stale_review",
+  "already_active",
+  "not_onboarded",
+  /** A draft planned from something else is waiting; that one is decided first. */
+  "draft_exists",
+  /** This deployment has no model bound, so only the deterministic plan exists. */
+  "ai_disabled",
+] as const;
+
+/**
+ * Loose rather than strict: the refusal travels next to the standard error
+ * envelope, and a client parsing the reason must not choke on the message
+ * beside it.
+ */
+export const nextCycleRefusalSchema = z.object({
+  reason: z.enum(NEXT_CYCLE_REFUSALS),
+});
+
+export type NextCycleRefusal = z.infer<typeof nextCycleRefusalSchema>;
+
+/**
+ * Why the deterministic plan stood in for the model's.
+ *
+ * Three causes rather than one "it failed", because they call for different
+ * words: the model could not be reached, it answered with something that was
+ * not a plan, or it answered with a plan the gates refused. Null when nothing
+ * fell back.
+ */
+export const NEXT_CYCLE_FALLBACK_REASONS = [
+  "model_unavailable",
+  "invalid_output",
+  "failed_gates",
+] as const;
+
+export type NextCycleFallbackReason = (typeof NEXT_CYCLE_FALLBACK_REASONS)[number];
+
+/**
+ * The draft cycle a next-cycle request landed in.
+ *
+ * One shape whether the draft was just planned or was already waiting, so a
+ * screen never has to branch to find the cycle id it is about to open:
+ * `existing` says which happened and `source` says what wrote it.
+ */
+export const nextCycleResultSchema = z.strictObject({
+  cycleId: z.uuid(),
+  existing: z.boolean(),
+  source: z.enum(["ai", "deterministic"]),
+  summary: z.string(),
+  warnings: z.array(z.string()),
+  fallbackReason: z.enum(NEXT_CYCLE_FALLBACK_REASONS).nullable(),
+});
+
+export type NextCycleResult = z.infer<typeof nextCycleResultSchema>;

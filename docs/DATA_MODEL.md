@@ -461,13 +461,32 @@ start and approval is activation: the same transaction re-runs the gates, sets
 the draft to `approved` with decided_at, and flips training_cycles.status to
 `active`. Discarding the draft cycle marks the draft `rejected`.
 
-`cycle_review_id` is populated for a deterministic next-cycle draft: the review
-whose allowed actions the plan was built from, with `ai_run_id` null because no
-model was asked. That pair of columns is how a draft answers "where did this
-come from" — a review id and no run means the engine decided it, a run id means
-a model proposed it, and the two are never both set. Approving such a draft
+`cycle_review_id` is populated for every next-cycle draft: the review whose
+allowed actions the plan was built from. With `ai_run_id` null the engine
+decided it; with a run id a model was asked. A run id and no review id is a
+first cycle, and a draft with a review id and a run id whose stored plan came
+from the engine is a fallback — the model was asked and its answer was
+unreachable, unreadable or refused, and `diff` plus the draft's own digest
+carry the reason the plan screen states. Approving any next-cycle draft
 completes the measured cycle and activates the new one in the same transaction,
 so a person is never left owning two active cycles or none.
+
+`diff` is written whenever a draft follows a cycle — the engine's and the
+model's alike, so the plan screen renders both the same way — and stays null
+for a first cycle. It holds a `schemaVersion: 1` envelope
+([`plan-diff.ts`](../src/lib/cycles/plan-diff.ts)) of exact counts (`added`,
+`removed`, `changed`, `kept`, `moved`) and one entry per day of the new
+fortnight, each naming how the day changed and listing its per-exercise
+changes: an exercise added, removed, moved between days, kept, or its targets
+changed with the fields that differ, the action kind that authorised it and the
+plan's own sentence about why. Loads inside it are kilograms, like the plan
+columns. It is computed once, at insert, against the previous cycle rotated
+onto the new start date; a comparison recomputed later would answer a different
+question every time the screen was opened, because the cycle it compares
+against keeps changing — it gets completed, and its logs stay editable. A
+stored diff whose shape the running build cannot parse hides the panel rather
+than rendering half a comparison, and nothing about the plan is ever derived
+from it.
 
 ## Domain: private coach persistence
 

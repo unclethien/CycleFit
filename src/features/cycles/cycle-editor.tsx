@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/controls";
@@ -34,10 +35,14 @@ import { todayLocalDate } from "@/lib/dates/local-date";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
+import { postDeterministicPlan } from "@/lib/reviews/review-client";
+import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
+import type { PlanDraftDigest } from "@/server/repositories/plan-drafts";
 
 import { DayCard } from "./day-card";
 import { GeneratedDraftBanner } from "./generated-draft-banner";
+import { PlanDiffPanel } from "./plan-diff-panel";
 
 /**
  * The manual cycle builder (PRODUCT_SPEC §13).
@@ -96,25 +101,47 @@ function toFormValues(cycle: EditableCycle): CyclePlanInput {
 }
 
 /**
+ * Why the engine's plan is on screen after a model was asked, if it was.
+ *
+ * Read off the draft digest rather than taken as a prop: the reason is decided
+ * when the draft is written, and by the time the plan screen renders it the
+ * request that planned it is long over. Parsed rather than dereferenced
+ * because the digest comes from a jsonb payload some other build may have
+ * written, where the field is simply absent.
+ */
+const fallbackReasonSchema = z.object({ fallbackReason: z.string().nullish() });
+
+function fallbackReasonOf(draft: PlanDraftDigest | null): string | null {
+  const parsed = fallbackReasonSchema.safeParse(draft);
+  return parsed.success ? (parsed.data.fallbackReason ?? null) : null;
+}
+
+/**
  * The discard confirm keeps its own error line: the sheet renders outside the
  * editor's tree, so the mutation's `isError` cannot reach it as a prop.
  */
 function DiscardConfirm({
   onConfirm,
   close,
+  reviewDraft = false,
 }: {
   onConfirm: () => Promise<unknown>;
   close: () => void;
+  /** A draft proposed from a cycle review: rejecting it is a decision. */
+  reviewDraft?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   return (
     <div data-testid="delete-cycle-confirm">
-      <h3>Discard this draft?</h3>
+      <h3>{reviewDraft ? "Reject this plan?" : "Discard this draft?"}</h3>
       <p className="small dim sheet-sub">
         The cycle and every day on it are removed. Nothing has been logged against a
         draft, so there is nothing else to lose.
+        {reviewDraft
+          ? " The cycle you finished stays measured, and you can plan the next one again from its review."
+          : ""}
       </p>
       {error === null ? null : (
         <p className="small err" role="alert" data-testid="delete-error">
@@ -150,12 +177,18 @@ function DiscardConfirm({
 export function CycleEditor({
   cycle,
   aiEnabled = false,
+  unitSystem = "imperial",
   resetControl = null,
   coachEntry = null,
 }: {
   cycle?: EditableCycle;
   /** Whether asking a model again is on the table; see the banner. */
   aiEnabled?: boolean;
+  /**
+   * The unit the change panel reads stored kilograms in. Imperial by default,
+   * which is the profile column's own default.
+   */
+  unitSystem?: UnitSystem;
   /**
    * The reset control for an active cycle, mounted by the page because it needs
    * the offline queue's provider and the editor itself does not.
@@ -250,6 +283,25 @@ export function CycleEditor({
    */
   const regenerate = useGenerateFirstCycle();
 
+  /**
+   * Taking the engine's plan instead of the model's.
+   *
+   * Offered only on a model-written draft that followed a review: the request
+   * replaces that draft with the deterministic one built from the same allowed
+   * actions, which is the same thing the review's own button would have made.
+   * The reply names the cycle to open, because replacing a draft creates a new
+   * one rather than editing this one.
+   */
+  const useDeterministic = useMutation({
+    mutationFn: (previous: string) =>
+      postDeterministicPlan(previous, { replaceDraft: true }),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      router.push(`/plan/${result.cycleId}`);
+      router.refresh();
+    },
+  });
+
   const discard = useMutation({
     mutationFn: () =>
       fetchJson<{ cycleId: string }>(`/api/cycles/${cycle?.id}`, { method: "DELETE" }),
@@ -261,6 +313,18 @@ export function CycleEditor({
   });
 
   const endsOn = startsOn ? cycleEndDate(startsOn) : null;
+
+  /**
+   * The cycle this draft was planned to follow, and how it differs from it.
+   *
+   * Both are read defensively: a draft written by an older build carries
+   * neither, and a plan screen that threw on one would take the editor down
+   * with it.
+   */
+  const previousCycleId = cycle?.previousCycleId ?? null;
+  const diff = cycle?.diff ?? null;
+  /** A draft the user is being asked to accept in place of the last fortnight. */
+  const reviewDraft = isDraft && previousCycleId !== null;
 
   return (
     <main className="page">
@@ -283,15 +347,28 @@ export function CycleEditor({
           aiEnabled={aiEnabled}
           regenerating={regenerate.isPending}
           error={regenerate.isError ? regenerate.error.message : null}
+          showWarnings={previousCycleId === null || diff === null}
           onRegenerate={() => {
             regenerate
-              .mutateAsync({ regenerate: true })
+              // A draft that follows a cycle is planned again from that
+              // cycle's review, which is where its allowed actions live.
+              .mutateAsync({ regenerate: true, previousCycleId })
               .then((generated) => {
                 router.push(`/plan/${generated.cycleId}`);
                 router.refresh();
               })
               .catch(() => undefined);
           }}
+        />
+      )}
+
+      {!reviewDraft || diff === null ? null : (
+        <PlanDiffPanel
+          diff={diff}
+          unit={entryUnitFor(unitSystem)}
+          warnings={cycle?.draft?.warnings ?? []}
+          source={cycle?.source ?? "manual"}
+          fallbackReason={fallbackReasonOf(cycle?.draft ?? null)}
         />
       )}
 
@@ -413,6 +490,37 @@ export function CycleEditor({
             {activate.isPending ? "Starting…" : "Start this cycle"}
           </Button>
 
+          {/* Only a model's plan has a deterministic alternative to fall back
+              to: the engine's own draft already is one. */}
+          {reviewDraft && cycle.source === "ai" && previousCycleId !== null ? (
+            <>
+              {useDeterministic.isError ? (
+                <p
+                  className="small err"
+                  role="alert"
+                  data-testid="use-deterministic-instead-error"
+                >
+                  {useDeterministic.error.message}
+                </p>
+              ) : null}
+              <Button
+                variant="tinted"
+                icon="clipboard"
+                disabled={useDeterministic.isPending}
+                onClick={() =>
+                  void useDeterministic
+                    .mutateAsync(previousCycleId)
+                    .catch(() => undefined)
+                }
+                data-testid="use-deterministic-instead"
+              >
+                {useDeterministic.isPending
+                  ? "Planning…"
+                  : "Use the deterministic plan instead"}
+              </Button>
+            </>
+          ) : null}
+
           <Button
             variant="ghost"
             icon="trash"
@@ -423,13 +531,14 @@ export function CycleEditor({
                   <DiscardConfirm
                     onConfirm={() => discard.mutateAsync()}
                     close={close}
+                    reviewDraft={reviewDraft}
                   />
                 ),
                 { kind: "center" },
               )
             }
           >
-            Discard this draft
+            {reviewDraft ? "Reject this plan" : "Discard this draft"}
           </Button>
         </section>
       ) : null}
