@@ -27,12 +27,14 @@ import {
   advanceCycleRevision,
   captureCycleRevision,
 } from "@/server/repositories/cycle-revisions";
+import { listApprovedInspirationExercises } from "@/server/repositories/inspirations";
 import {
   findReview,
   findReviewEvidence,
   latestSessionCompletionAfter,
   upsertReview,
 } from "@/server/repositories/reviews";
+import { listOfferableApprovals } from "@/server/services/inspirations";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
@@ -160,12 +162,22 @@ export async function computeCycleReview(
     }
 
     const computation = computeReview(evidence.metrics);
+
+    // Only the approvals a plan could actually carry: the offer is stated in
+    // sets and repetitions, which a timed, isometric, distance or cardio
+    // exercise cannot be given.
+    const inspiration = await listOfferableApprovals(
+      await listApprovedInspirationExercises(userId, tx),
+      tx,
+    );
+
     const actions = assembleAllowedActions({
       metrics: computation.metrics,
       cycle: evidence.structure,
       prescriptions: prescriptionsOf(evidence.metrics, evidence.unit),
       dayCompletions: evidence.dayCompletions,
       sorenessAverage: evidence.sorenessAverage,
+      inspiration,
       newId: uuidv7,
     });
 

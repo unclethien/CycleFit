@@ -227,6 +227,14 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
         : (ACTION_LABELS[change.allowedActionKind] ?? null)
       : null;
   const explanation = change.kind === "removed" ? null : change.explanation;
+  /**
+   * An exercise the user approved in their inbox, said out loud.
+   *
+   * Only an addition can carry it: nothing else in a fortnight introduces an
+   * exercise, and a diff written before the field existed simply has no source
+   * and gets no chip rather than an "unknown" one.
+   */
+  const fromInbox = change.kind === "added" && change.sourceType === "inspiration";
 
   return (
     <li className="pcdiff" data-testid={`plan-diff-change-${change.exerciseId}`}>
@@ -234,6 +242,7 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
         <span className="tt">{change.name}</span>
         <span className={CHANGE_TONE[change.kind]}>{CHANGE_CHIP[change.kind]}</span>
         {actionLabel === null ? null : <span className="tag">{actionLabel}</span>}
+        {fromInbox ? <span className="tag acc">From your inbox</span> : null}
       </div>
       <ChangeTargets change={change} unit={unit} />
       {explanation === null || explanation === "" ? null : (

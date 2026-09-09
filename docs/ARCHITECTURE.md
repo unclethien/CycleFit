@@ -140,8 +140,14 @@ behind HTTPS reverse proxy (APP_URL/PASSKEY_ORIGIN). First-user bootstrap flow.
 
 ## Media
 
-Files under MEDIA_STORAGE_PATH volume; DB stores paths/metadata only. FFmpeg in
-web image for M5 frame extraction (fallback pipeline).
+Files under MEDIA_STORAGE_PATH volume; DB stores paths/metadata only. FFmpeg and
+ffprobe are installed in the web image's runner stage, invoked through
+`execFile` by `src/server/media/processing/` to read a clip's duration and
+sample frames for the inspiration pipeline (docs/INSPIRATION_PIPELINE.md). In
+the image rather than a sidecar: a second service needs a documented requirement
+(PRODUCT_SPEC §6), and one image the app can shell into is the smaller answer.
+Without the binaries, video entries record `ffmpeg_unavailable` and only images
+can be analysed.
 
 Served by `src/app/media/[...path]/route.ts` — signed-in only, path-confined to
 the volume by `src/server/media/serve.ts` (which refuses dot segments,
@@ -150,6 +156,14 @@ streamed, and answered `immutable` because media file names carry the hash of
 whatever produced them. Outside `/api/` so docs/PWA.md's "API responses are
 never cached" stays true with no exceptions; the service worker caches `/media/`
 cache-first instead.
+
+Everything under `inspirations/` is one person's own upload, so the route
+narrows twice there: the entry's owner has to be the person asking (a session
+alone is not enough, and anyone else gets a 404), and the answer is
+`private, max-age=86400` rather than public and immutable. The service worker
+excludes that prefix entirely — a cache hit answers without a request, which
+would stop the ownership check from running for any file this browser had
+already seen, including after a sign-out.
 
 Exercise animations arrive through `pnpm media:fetch`
 (docs/EXERCISE_IMPORT.md "Media"), an operator command rather than a build

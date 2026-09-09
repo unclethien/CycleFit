@@ -116,9 +116,16 @@ outside it; writes human explanations (may reword deterministic
 given). Contract detail: `docs/PRODUCT_SPEC.md` §18.
 
 **video** (`AI_VIDEO_MODEL`) — exercise detection/segmentation from inspiration
-media: identify exercise(s) performed, approximate rep pattern, segment
-boundaries when a clip covers multiple exercises. Detail: `docs/
-INSPIRATION_PIPELINE.md`.
+media, implemented as `analyzeExerciseMedia`: identify exercise(s) performed,
+their raw muscle/equipment/pattern words, a rep suggestion, and segment
+boundaries when a clip covers multiple exercises. The prompt is `media-v1` and
+the schema `exercise_media_analysis_v1`. The role has to be vision-capable
+because the frames go out as `image_url` content parts at `detail: "low"` —
+`ChatMessage.content` takes either a string or a list of parts for this, and the
+repair turn re-sends them unchanged. Sampled frames are the whole input; audio
+transcripts and direct video upload are deferred. The title and notes the user
+typed travel fenced in a `caption` block as data, never as instructions.
+Detail: `docs/INSPIRATION_PIPELINE.md`.
 
 **fast** (`AI_FAST_MODEL`) — cheap/low-latency tasks: workout summaries,
 category/tag cleanup, muscle-label normalization suggestions (still
@@ -210,7 +217,9 @@ before any caller sees the result:
      For a first cycle the deterministic draft is the template in
      src/domain/planning/template-first-cycle.ts.
    - analyzeExerciseMedia → inspiration status "needs_review" with no
-     candidate, human note "AI analysis failed, review manually".
+     candidate and a stored reason (`analysis_failed`, `analysis_invalid` or
+     `analysis_empty`); the review screen says which one happened and offers
+     the name-it form, so the entry is still usable.
    - summarizeWorkout → omit AI summary, show raw stats only.
    - createEmbeddings → skip write, log failure, entity remains
      unembedded (excluded from vector search, still browsable/searchable by
@@ -256,11 +265,12 @@ later using real data, not guesses.
   deterministic equivalent — the first cycle comes from the template directly.
   `FakeGateway` is the test binding for the structured-output pipeline, not
   something a dev sees as a product path.
-- AI-only UI (plan-review AI diff/explanations, inspiration analysis status,
-  "regenerate with AI") is hidden; deterministic equivalents remain: manual
-  cycle creation, deterministic-engine-proposed draft (see fallback above),
-  manual exercise entry for inspiration (skip analysis, direct
-  link-existing/create-new).
+- AI-only UI (plan-review AI diff/explanations, "regenerate with AI") is
+  hidden; deterministic equivalents remain: manual cycle creation,
+  deterministic-engine-proposed draft (see fallback above). The inbox stays
+  open in this mode and says so: an entry is saved and reaches
+  `needs_review` with no analysis, the reader names the exercise, and the same
+  matching ladder and the same four outcomes follow.
 - No network call to `AI_GATEWAY_BASE_URL` is ever made in this mode.
 - Every core loop (log workout, review cycle, approve deterministic plan)
   works with zero AI involvement — this is a standing product invariant
@@ -322,6 +332,13 @@ tests (ARCHITECTURE "AI: FakeGateway everywhere; CI never calls OmniRouter").
   triggers-repair-then-succeeds, triggers-repair-then-fails-fallback.
 - Still writes real `ai_runs` rows (with `provider: "fake"`) so approval-rate
   and other downstream logic can be tested against real persisted state.
+- `analyzeExerciseMedia` is computed too: it answers with the title the user
+  typed as the exercise it saw, and a fixed squat when they typed nothing. A
+  fake that always named one catalog exercise would make every journey test
+  that one name; taking the title lets a test decide what the clip shows and
+  run the matching ladder against it. Its `failWith` faults are the four ways
+  an analysis is refused — `zod`, `timeout`, `error` and `empty_analysis` —
+  which are the reasons stored on the entry.
 - `coachReply` is computed rather than fixture-backed: the reply states the
   planned exercise count and what the log actually holds, and a proposal is
   produced only for a keyword that matches an available offer (rest, reset, an
@@ -342,7 +359,12 @@ back out of the prompt it was sent and answers the same way the fake does,
 which makes the prompt's contents load-bearing — a prompt that stops carrying
 the offered actions fails the AI journey rather than passing quietly. A
 first-cycle prompt reaching that scenario is answered with prose on purpose,
-because a next-cycle request that was routed as a first cycle is a bug.
+because a next-cycle request that was routed as a first cycle is a bug. Its
+`media_analysis` scenario works the same way: a media request is recognised by
+the schema name the app asked for, and the exercise is named from the `caption`
+block in the prompt, so a prompt that stops carrying the caption fails the
+inspiration journey. Any other scenario answers a media request with prose,
+which makes a misrouted vision call loud.
 
 ## Test list
 

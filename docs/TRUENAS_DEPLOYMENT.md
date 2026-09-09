@@ -90,6 +90,13 @@ whole dataset, if a future catalog import matched all of it, is on the order of
 140 MB. Either way it is small beside Postgres — plan the media dataset around
 your own workout photos and videos, not around this.
 
+The same dataset holds the inspiration inbox's uploads, under
+`inspirations/<entry id>/`, at up to 60 MB per video and 12 MB per image
+(docs/INSPIRATION_PIPELINE.md). Deleting an entry deletes its file; nothing
+prunes an entry you keep, so that directory grows with how much you save. Those
+files are private per account and, unlike the animations, are worth having in
+the snapshot and backup schedule.
+
 Skipping it entirely is a supported state: every exercise shows the placeholder
 glyph, which is already what 3,195 of the 3,240 do.
 
@@ -182,6 +189,12 @@ Traefik, or a Cloudflare Tunnel:
 - Set `TRUSTED_PROXY_HOPS` to the number of proxies that **append** to
   `X-Forwarded-For` between the internet and the app. See below — the default
   of `1` is correct for a single proxy.
+- Raise the proxy's request body limit to at least **60 MB**. The inspiration
+  inbox accepts a 60 MB video or a 12 MB image, and a proxy default below that
+  refuses the upload before it reaches the app: nginx and Nginx Proxy Manager
+  default to 1 MB (`client_max_body_size 60m;`), Traefik and Caddy do not cap
+  it. Without this, an uploaded clip fails with the proxy's own 413 and the
+  screen can only report what it was told.
 
 ### `X-Forwarded-For` and the rate limiter
 

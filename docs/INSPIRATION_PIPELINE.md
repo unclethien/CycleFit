@@ -1,219 +1,298 @@
 # Inspiration Pipeline
 
-Post-MVP (M5, PRODUCT_SPEC §25) — feature ships after M0-M4. Architecture is
-fixed now (this doc + DATA_MODEL "Domain: inspiration" tables, shape frozen
-per DATA_MODEL migration policy) so M5 doesn't force a breaking migration on
-tables other phases already depend on (`exercise_embeddings`, `exercises`).
-Route: `/inspiration` (PRODUCT_SPEC §19). Code lives under
-`src/server/media/(resolvers/ processing/)` and `src/features/inspiration/`
-(ARCHITECTURE repository layout).
+How an exercise you saw somewhere becomes an exercise in your library. Route:
+`/inspiration` (PRODUCT_SPEC §19). Code lives in `src/server/media/`
+(`resolvers/`, `processing/`, `store.ts`), `src/server/services/inspirations.ts`,
+`src/domain/exercises/matching.ts`, `src/lib/inspiration/` and
+`src/features/inspiration/`; the tables are DATA_MODEL "Domain: inspiration".
 
-## Why a resolver abstraction
+Two invariants hold everywhere below. **Nothing reaches the `exercises` table
+without a click** — the model and the matching ladder only ever write
+`exercise_candidates` rows. And **scraping is never a critical dependency**: a
+link that cannot be downloaded asks for an upload instead of failing.
 
-Source platforms (Instagram/TikTok/YouTube) change markup/APIs and rate-limit
-scraping without notice. Scraping must never be a hard dependency of the
-feature — a resolver failing degrades to "ask the user to upload the video
-directly," never a stuck/broken inspiration entry.
+## What the model is asked, and what it is not
+
+The vision role (`AI_VIDEO_MODEL`) is sent **sampled frames as image parts**
+over the same OpenAI-compatible request the planner uses. That is the input
+shape, not a fallback: it is the only one every vision-capable model accepts,
+and no live probe has been run against a provider to establish anything else.
+`.env.example` says the role must be vision-capable for this reason.
+
+Two things are deliberately **not** in the pipeline:
+
+- **Audio transcripts.** The gateway has no transcription role, and adding one
+  is a model change. Deferred; nothing in the code refers to a transcript.
+- **Direct video upload to the model.** Unproven without a live probe. A
+  capability flag could add it later without changing anything downstream,
+  because the analysis contract is about frames-in, candidates-out.
+
+## Resolvers
+
+`resolveInspirationUrl(url, { fetch, lookup })` in
+`src/server/media/resolvers/index.ts` returns one of three things:
+
+| Kind            | Meaning                                                     |
+| --------------- | ----------------------------------------------------------- |
+| `media`         | Bytes in hand, with the mime and a title guess.             |
+| `upload_needed` | The link is understood; the file has to come from the user. |
+| `refused`       | A URL the app will not touch at all, with a reason.         |
+
+`parsePublicHttpUrl` runs **before** any resolver is chosen, so a refusal costs
+no request and not even a DNS lookup: http/https only, no credentials in the
+URL, no IP literal, no `localhost`/`.local`/`.internal`. Then
+`assertPublicAddress` resolves every address behind the name and refuses
+loopback, 10/8, 172.16/12, 192.168/16, 169.254/16, ULA `fc00::/7`, `::1` and
+IPv4-mapped forms — a split-horizon answer cannot slip past because `lookup`
+is called with `{ all: true }`.
+
+Resolvers are tried in order, and `generic` claims everything, so it is last:
+
+| Resolver    | Behaviour                                                                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `instagram` | `upload_needed` with no network call at all.                                                                                            |
+| `tiktok`    | Fetches the public oEmbed JSON for a title (5 s timeout), then `upload_needed`.                                                         |
+| `youtube`   | The same, against `https://www.youtube.com/oembed`.                                                                                     |
+| `generic`   | HEAD then GET, up to 3 redirects with every hop re-checked; `Content-Type` must be in the mime allowlist; body capped and 20 s timeout. |
+| `upload`    | Not URL-based. What a file attached by hand is recorded as, including after one of the above asked for one.                             |
+
+Downloading platform video from Instagram, TikTok or YouTube is a non-goal: it
+needs a scraper binary or an app token. Refusal reasons (`not_http`,
+`private_host`, `unsupported_type`, `too_large`, `unreachable`) are answered to
+the client with the reason and never stored — the entry is not created.
+
+Unit tests inject `fetch` and `lookup`, so no test in the suite opens a socket.
+
+## Storage
+
+Bytes live under `MEDIA_STORAGE_PATH`, never in Postgres.
+`writeInspirationMedia` writes `inspirations/<inspirationId>/<first 16 hex of
+sha256>.<ext>` — extension from the mime allowlist, so a type that is not on
+the list has nowhere to be written and nothing to be served as — to a `.tmp`
+name and then renames it. Caps: 60 MB video, 12 MB image on upload, 40 MB for
+a URL fetch (`src/lib/inspiration/contract.ts`).
+
+Inspiration media is **private**. `GET /media/inspirations/<id>/<file>` requires
+a session, looks the entry's owner up and 404s unless it is the person asking,
+and answers `Cache-Control: private, max-age=86400` rather than the
+`public, immutable` dataset animations get. The service worker is told not to
+cache that prefix at all (`src/app/sw.ts`), because a cache hit would answer
+without a request and the ownership check would stop running — PWA.md
+"Exercise media" says so directly.
+
+## Frames
+
+`src/server/media/processing/`. `ffprobe` reads duration, width and height;
+`frameTimestamps` spreads six timestamps across the middle 90 % of the clip
+(unknown or zero duration yields `[0]`); `ffmpeg` writes one 640 px-wide JPEG
+per timestamp, at most eight. An image is sent as-is when it is 6 MB or less
+and downscaled through the same ffmpeg path otherwise.
+
+`run(binary, args)` wraps `execFile` and is injected, so the unit tests cover
+every branch without a binary; the one test that really runs ffmpeg
+synthesises its own clip and skips itself when ffmpeg is not on PATH. A missing
+binary raises `FfmpegUnavailableError`, an unreadable file `MediaProbeError`,
+and the service turns those into the two `failed` reasons below.
+
+FFmpeg is installed in the web image's runner stage (`Dockerfile`,
+ARCHITECTURE "Media") — not a sidecar, which PRODUCT_SPEC §6 forbids without a
+documented need.
+
+## Processing: claim and drain
+
+There is no daemon, no queue service and no cron. `POST /api/inspirations/drain`
+claims work with one statement —
+`FOR UPDATE SKIP LOCKED` over this user's entries that are `pending` with media
+attached and not awaiting an upload, plus any `processing` row older than ten
+minutes — and processes at most two. The inbox screen posts one drain per set
+of waiting entries while it is open and re-reads the list every three seconds;
+that is the whole worker. A second tab cannot claim the same row, and a drain
+that changes nothing is not retried.
+
+Per claimed entry:
+
+```
+frames (ffmpeg for video, the image itself for a photo)
+  → AiGateway.analyzeExerciseMedia(frames, title, notes)   [when ENABLE_AI]
+      ok            → up to 6 exercise_candidates rows in the model's order,
+                      ai_run_id set, segments stored where the analysis gave one
+                      → matching ladder per candidate → needs_review
+      not ok        → needs_review, no candidates,
+                      failure_reason analysis_failed | analysis_invalid
+      zero exercises→ needs_review, no candidates, failure_reason analysis_empty
+  → without a gateway (ENABLE_AI=false)
+      → needs_review, no candidates, no failure reason
+```
+
+`FfmpegUnavailableError` on a video lands the entry in `failed` with
+`ffmpeg_unavailable`; a probe that cannot read the file lands in `failed` with
+`media_unreadable`. Those two are the only reasons that mean "there is nothing
+to review". Every `analysis_*` reason leaves the entry in `needs_review` so the
+user can still name the exercise — the AI_ARCHITECTURE fallback.
+
+A video analysis can take a couple of minutes inside the drain request. That is
+accepted for a single-user instance and is the same budget the planner already
+has.
+
+## The analysis contract (untrusted)
+
+`src/server/ai/schemas/media-analysis.ts`. Strict, every field required and
+nullable in the plan-draft style, schema name `exercise_media_analysis_v1`:
 
 ```ts
-interface MediaResolver {
-  readonly name: "instagram" | "tiktok" | "youtube" | "generic" | "upload";
-  canHandle(url: string): boolean;
-  resolve(url: string): Promise<ResolvedMedia>;
+exerciseMediaAnalysisSchema = {
+  schemaVersion: 1,
+  exercises: [                       // at most 6
+    {
+      proposedName,                  // 1..120
+      movementPatternRaw: string | null,
+      primaryMusclesRaw: string[],   // ≤ 6
+      secondaryMusclesRaw: string[], // ≤ 6
+      equipmentRaw: string[],        // ≤ 4
+      benefits: string[],            // ≤ 4, ≤ 160 chars each
+      suggestedRepMin: int | null,   // 1..100
+      suggestedRepMax: int | null,
+      confidence: number,            // 0..1
+      segment: { startSeconds, endSeconds } | null,
+    },
+  ],
+  notes: string | null,              // ≤ 500
 }
-
-type ResolvedMedia = {
-  kind: "video" | "image";
-  sourceBuffer: Buffer | NodeJS.ReadableStream;
-  mime: string;
-  durationSeconds?: number;
-  width?: number;
-  height?: number;
-  title?: string;
-};
 ```
 
-Resolver list, checked in order via `canHandle`: Instagram, TikTok, YouTube,
-Generic (any direct media URL / oEmbed-style page), Upload (not URL-based —
-invoked directly when the user attaches a file, or as the fallback path
-below).
+The prompt is `media-v1` (`src/server/ai/prompts/media-v1.ts`): system rules,
+one text part naming each frame's timestamp so a segment can be expressed in
+seconds, the title and notes fenced inside a `caption` block as data, then one
+`image_url` part per frame at `detail: "low"`. Untrusted text is never
+instruction — AI_SAFETY lists the caption block with the other fenced inputs.
+`*_raw` fields are stored verbatim beside the `normalized` column, and raw
+strings never create taxonomy rows (PRODUCT_SPEC §10).
 
-**Scraping is never a critical dependency.** If every URL resolver's
-`resolve()` throws or `canHandle()` matches nothing, the inspiration entry is
-NOT marked `failed` outright — the UI prompts the user to upload the media
-directly instead (`inspiration_media.source = "upload"`), reusing the same
-downstream pipeline from that point on. `failed` status is for a genuine
-processing failure after media is in hand (e.g. corrupt file, AI failure with
-no usable fallback), not for a resolver being blocked by a platform.
-
-## Processing pipeline
-
-```
-resolver.resolve(url)  OR  direct upload
-  → persist to disk under MEDIA_STORAGE_PATH (never Postgres — DATA_MODEL
-    exercise_media convention applies here too), row in inspiration_media
-  → extract metadata (duration, dimensions, mime) → inspiration_media columns
-  → AI analysis:
-      IF AI_VIDEO_MODEL role supports direct video input (checked via
-        AiGateway capability, not hardcoded per-provider logic)
-        → AiGateway.analyzeExerciseMedia(video) directly
-      ELSE
-        → FFmpeg extracts representative frames (sampled across the clip,
-          not just frame 0) + audio track
-        → audio → transcript (fast/video-model-adjacent step, still through
-          AiGateway, never a bespoke inline call)
-        → AiGateway.analyzeExerciseMedia(frames + transcript) — frames
-          carry the primary signal, transcript is a fallback/supplement when
-          visual signal is ambiguous (e.g. exercise named aloud but hard to
-          see)
-  → ExerciseMediaAnalysis (Zod-validated, untrusted — AI_ARCHITECTURE
-    structured-output strategy applies identically here) → exercise_candidates
-    row(s), one per detected exercise / segment
-  → status → needs_review
-```
-
-FFmpeg runs in the `web` image (ARCHITECTURE "Media" section) — no separate
-media-processing service (PRODUCT_SPEC §6 forbids a second service without a
-documented requirement).
-
-## ExerciseMediaAnalysis schema (untrusted)
-
-```ts
-const ExerciseMediaAnalysisSchema = z.object({
-  schemaVersion: z.number(),
-  exercises: z.array(
-    z.object({
-      proposedName: z.string(),
-      movementPatternRaw: z.string().nullable(),
-      primaryMusclesRaw: z.array(z.string()),
-      secondaryMusclesRaw: z.array(z.string()),
-      equipmentRaw: z.array(z.string()),
-      benefits: z.array(z.string()),
-      suggestedRepMin: z.number().int().nullable(),
-      suggestedRepMax: z.number().int().nullable(),
-      confidence: z.number().min(0).max(1),
-      segment: z
-        .object({ startSeconds: z.number(), endSeconds: z.number() })
-        .nullable(),
-    }),
-  ),
-});
-```
-
-Maps directly to `exercise_candidates` columns (DATA_MODEL) — `*_raw` fields
-are stored verbatim (pre-normalization) alongside the `normalized` jsonb
-column filled in by the matching step below. Raw AI muscle/movement strings
-never create new taxonomy rows themselves (PRODUCT_SPEC §10) — normalization
-maps them onto existing `muscles`/`movement_patterns` or leaves them
-unresolved for human review.
+The transport is unchanged from the planner's: `ChatMessage.content` gained a
+content-part union, the repair turn re-sends the messages intact, and the run
+is accounted in `ai_runs` with `task = "media_analysis"` and
+`prompt_version = "media-v1"`.
 
 ## Candidate matching ladder
 
-Run once per `exercise_candidates` row, in order, stopping at first
-confident hit; every step's result recorded in `match_results` (ranked list)
-for review-UI transparency:
+`src/domain/exercises/matching.ts`, pure — it returns scores and never writes.
+Run per candidate, stopping at the first confident rung; the remaining rungs are
+recorded as `skipped`, and everything is stored in `match_results` so the review
+screen can say _why_ an exercise is being offered.
 
-1. **Taxonomy normalization** — map `*_raw` strings onto controlled
-   `muscles`/`equipment`/`movement_patterns` vocab (fuzzy string match against
-   canonical names + `exercise_aliases`); populates `normalized`.
-2. **Exact match** — normalized proposed name equals an existing
-   `exercises.name` or `slug`.
-3. **Alias match** — normalized name matches an `exercise_aliases
-.normalized_alias`.
-4. **Fuzzy match** — trigram/edit-distance over exercise names/aliases above
-   a confidence floor.
-5. **Structured similarity** — score over movement pattern + primary muscles
-   - equipment overlap against KB exercises (non-vector, deterministic
-     scoring).
-6. **pgvector similarity** — `createEmbeddings` on the candidate's
-   normalized description → cosine search against `exercise_embeddings`
-   filtered to `embedding_model = AI_EMBEDDING_MODEL` (never cross-model,
-   AI_ARCHITECTURE).
-7. **User review** — ranked results from 2-6 presented; ladder never
-   auto-resolves past this point.
+1. **Normalization** (`normalizeCandidate`) — lowercase, strip punctuation,
+   collapse whitespace using the importer's own `normalizeAlias`, then map raw
+   muscle, equipment and pattern strings onto taxonomy slugs by exact
+   normalized name and then by a small synonym table (quads → quadriceps, lats
+   → latissimus dorsi, body weight → bodyweight, and so on). Anything left over
+   goes in `unresolved` and is shown to the user; nothing is invented.
+2. **Exact** — the normalized name equals a catalog name or slug.
+3. **Alias** — it equals a normalized `exercise_aliases` row.
+4. **Fuzzy** — Dice coefficient over character bigrams of names and aliases;
+   confident ≥ 0.85, listed ≥ 0.6, top 5.
+5. **Structured** — 0.4 × movement-pattern match + 0.4 × Jaccard of primary
+   muscles + 0.2 × Jaccard of equipment; confident ≥ 0.75, listed ≥ 0.4, top 5.
+6. **Vector** — cosine search over `exercise_embeddings` for the current
+   embedding model, injected into the ladder rather than fetched by it;
+   confident ≥ 0.85, top 5. Recorded as `skipped` when `ENABLE_EMBEDDINGS` is
+   off, and the ladder never depends on it.
+7. **The user** — `ranked` merges every listed match, best score per exercise,
+   and the review screen renders it with the rung and the score. The ladder
+   never resolves past this point.
 
-**AI/matching never auto-inserts a canonical `exercises` row.** Every
-candidate reaches `exercise_candidates.status = pending_review` (or better)
-and requires an explicit user decision before anything is written to the
-canonical exercise table.
+## Review outcomes
 
-## Review UX outcomes
+Four outcomes, each a direct user-triggered write in one transaction, each
+ending with `rollUpInspirationStatus`:
 
-User acts on a candidate in `/inspiration` review UI, each mapping to a
-`exercise_candidates.status` + effect:
+| Outcome        | `exercise_candidates.status` | Effect                                                                                                                                                         |
+| -------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Link existing  | `linked`                     | `resolved_exercise_id` set; an `exercise_aliases` row (`source: "inspiration"`) added when the proposed name is not already that exercise's name or alias.     |
+| Create variant | `created_variant`            | A new `exercises` row plus an `exercise_variants` relationship to the base the user chose.                                                                     |
+| Create new     | `created_new`                | A new `exercises` row whose `source_id` is an `exercise_sources` row of kind `inspiration` for this entry (attribution "Approved from the inspiration inbox"). |
+| Reject         | `rejected`                   | No exercise row. The candidate is kept as the record of the decision.                                                                                          |
 
-| Outcome        | status            | Effect                                                                                                                                                                            |
-| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Link existing  | `linked`          | `resolved_exercise_id` set to chosen existing exercise; no new row                                                                                                                |
-| Create variant | `created_variant` | New `exercises` row + `exercise_variants` relationship to the base exercise the user selected                                                                                     |
-| Create new     | `created_new`     | New standalone `exercises` row, `source_id` referencing an `exercise_sources` row of kind `inspiration`, provenance fields filled (name/URL/attribution per DATA_SOURCES pattern) |
-| Reject         | `rejected`        | No exercise row; candidate kept for audit, never resurfaced                                                                                                                       |
+Both creates require a `movement_patterns` slug alongside the modality, muscles
+and equipment: `findPlanningCandidates` joins an exercise's rank-1 pattern, so
+one created without that row is invisible to planning and could never be added
+to a cycle — which is the reason for approving it. The review screen prefills
+the pattern the ladder resolved and refuses to submit until one is chosen.
 
-All four are direct user-triggered writes through normal repository code —
-never something AI or the matching ladder performs on its own.
+Both creates reuse the insert behind `createCustomExercise`, so an approved
+exercise is the same kind of row as a hand-authored one — `created_by` is the
+user, and the library shows it as custom with the inbox named as its source. A
+slug collision is refused with `slug_taken` rather than resolved by guessing.
+
+Deleting an entry removes its rows and its media file. Exercises already
+approved from it stay in the library; `resolved_exercise_id` is
+`ON DELETE SET NULL` in the other direction.
 
 ## Status lifecycle
 
 ```
 pending → processing → needs_review → approved | rejected
-                     ↘ failed (processing error, no usable candidate)
+                     ↘ failed (media_unreadable | ffmpeg_unavailable)
 ```
 
-`inspirations.status` (entry-level) tracks the overall item; each
-`exercise_candidates.status` tracks per-detected-exercise resolution
-independently — one inspiration video can yield multiple candidates in
-different states. `inspirations.status = approved` requires at least one
-candidate resolved to `linked`/`created_new`/`created_variant`; an
-inspiration with all candidates `rejected` settles at `rejected`.
-`failure_reason` captures why `failed` was reached (resolver exhaustion is
-NOT a failure reason per the scraping rule above — that path re-routes to
-upload, not to `failed`).
+`inspirations.status` is the entry; each `exercise_candidates.status` resolves
+independently, so one clip can hold candidates in different states. `approved`
+requires at least one candidate `linked`/`created_new`/`created_variant`; all
+candidates rejected settles at `rejected`; anything else stays
+`needs_review`. `needs_upload` is a separate boolean rather than a status: the
+entry is `pending`, and the inbox card says "Needs upload" and offers a file
+input. A resolver that could not download is never a failure.
+
+## With no model
+
+`ENABLE_AI=false` is a supported configuration of this feature, not a degraded
+one. The link or the upload is stored, the drain leaves the entry in
+`needs_review` with no candidates and no failure reason, and the review screen
+offers the name form. Naming the exercise creates one candidate with
+`ai_run_id: null` and `confidence: 1`, runs the same matching ladder, and
+offers the same four outcomes. The browser journey `e2e/inspiration.spec.ts`
+covers exactly that path end to end.
 
 ## Entering future planning
 
-Once an inspiration candidate resolves to a real `exercises` row (any of the
-three approve outcomes), that exercise is usable by the deterministic engine
-and planner exactly like any KB exercise, with one traceability difference:
-the planner allowed-action `introduce_inspiration_exercise` (PRODUCT_SPEC
-§16, DATA_MODEL `allowed_actions.action` enum) is what the deterministic
-review step emits to make a _recently-approved_ inspiration exercise eligible
-for the next cycle — plain KB presence isn't enough for AI to pull it in as
-"inspiration flavored" variety.
+An approved exercise is an ordinary `exercises` row and the deterministic
+engine treats it as one. The traceable difference is the offer:
 
-When the AI planner uses it, the resulting `planned_exercises.source_type` is
-set to `"inspiration"` (DATA_MODEL enum: `established | progression |
-inspiration`) — this is how the plan-review diff UI and future analytics
-distinguish "AI picked something novel from your inbox" from ordinary
-established/progression picks. AI_SAFETY gate 13 governs eligibility: a
-`sourceType: "inspiration"` exercise in a plan draft is valid only if a
-corresponding approved `exercise_candidates` row exists for this user.
+- `listApprovedInspirationExercises` returns the exercises approved from the
+  inbox that are not already planned in a cycle starting on or after their
+  approval date, newest approval per exercise.
+- The cycle review's `introduce_inspiration_exercise` action is unblocked with
+  `reasonCode: "inspiration_available"` and proposes those exercises at **two
+  sets** and the analysis's rep suggestion clamped to 5..20 (8..12 with no
+  suggestion). With nothing approved it is offered **blocked** with
+  `no_inspiration_approved`, because "why can I not add an exercise I saw?" is a
+  question the review has to answer too.
+- Because the offer is stated in sets and reps, an approved exercise whose
+  modality is timed, isometric, distance or cardio is filtered out of it: such a
+  row could not pass the planner's own modality gate. Those exercises are still
+  approved into the library and can be added to a cycle by hand.
+- The AI planner may add an offered exercise as
+  `planned_exercises.source_type = "inspiration"`. AI_SAFETY gate 13 checks
+  every such row against the offer: an offer must exist, the exercise must be
+  in it, `allowedActionId` must be the offer's action, sets and reps must be
+  within it, no duration target, and the exercise at most once per plan week.
+  The deterministic engine never adds one — it applies progression decisions
+  only.
+- The plan diff carries `sourceType` on an `added` change, and the panel shows
+  "From your inbox" for it, so a reader can tell an exercise they approved from
+  a substitution the engine chose. `e2e/inspiration-ai.spec.ts` walks that from
+  the upload to an activated cycle against the model stub.
 
-## Test list
+## Test doubles
 
-- MediaResolver: `canHandle` routing picks the right resolver per URL shape;
-  unmatched/failing URL → upload-prompt path, never `failed` directly.
-- Processing: metadata extraction populates `inspiration_media` correctly for
-  both video and image kinds.
-- Direct-video vs FFmpeg-fallback branch selection based on `AI_VIDEO_MODEL`
-  capability flag (FakeGateway scenario for each branch).
-- FFmpeg frame sampling: representative frames span the clip, not just the
-  first frame (fixture clip, assert frame timestamps spread).
-- ExerciseMediaAnalysis: valid fixture passes Zod; malformed fixture triggers
-  the AI_ARCHITECTURE repair path; still-invalid fixture routes to
-  `needs_review` with no candidate per the documented fallback.
-- Matching ladder: one test per step producing a confident hit at that step
-  and not earlier (exact vs alias vs fuzzy vs structured vs vector);
-  no-match case falls through to step 7 with a non-empty but low-confidence
-  `match_results`.
-- No-auto-insert invariant: full pipeline run on a fixture never writes an
-  `exercises` row without a simulated user decision.
-- Review UX: each of the four outcomes writes exactly the DB rows described
-  in the table above, verified against a fresh `exercise_candidates` fixture
-  row.
-- Status lifecycle: multi-candidate inspiration reaches `approved` only when
-  at least one candidate is linked/created; all-rejected → `rejected`.
-- Planning integration: approved inspiration exercise appears as an eligible
-  `introduce_inspiration_exercise` allowed-action in the next cycle review,
-  and a plan draft using it sets `planned_exercises.source_type =
-"inspiration"`; a plan draft referencing an inspiration exercise WITHOUT an
-  approved candidate fails AI_SAFETY gate 13.
+- `FakeGateway.analyzeExerciseMedia` names the exercise from the title when one
+  was typed and otherwise returns a "Barbell Back Squat" fixture; faults `zod`,
+  `timeout`, `error` and `empty_analysis` drive the four failure paths.
+- `e2e/support/model-stub.mjs` recognises a media request by
+  `response_format.json_schema.name === "exercise_media_analysis_v1"` — never
+  by guessing from the prompt — and answers the `media_analysis` scenario. Any
+  other scenario answers a media request with prose, so a misrouted call fails
+  loudly.
+- CI makes no provider call, opens no socket from a resolver, and needs no
+  ffmpeg on PATH: the tests that would need any of the three inject a gateway, a
+  `fetch`/`lookup` pair or a command runner instead, and the one real-ffmpeg
+  test skips itself when the binary is missing.

@@ -13,6 +13,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 
+import type { CatalogExercise } from "@/domain/exercises/matching";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation, uniqueViolationConstraint } from "@/server/db/errors";
 import {
@@ -438,6 +439,166 @@ export async function findExercisesByIds(ids: string[]): Promise<ExerciseListRow
   return ordered;
 }
 
+/** Just enough of an exercise to name it on a screen. */
+export type ExerciseNameRow = {
+  id: string;
+  name: string;
+  slug: string;
+  /** `exercises.modality` — which targets the exercise can even be given. */
+  modality: string;
+  active: boolean;
+};
+
+/**
+ * Names for a set of ids, and nothing else.
+ *
+ * Separate from `findExercisesByIds` on purpose: the inspiration review screen
+ * needs a name per ranked match, a decision needs to know the exercise it is
+ * about still exists, and the review's offer needs to know how it is measured —
+ * none of them wants the four relation aggregates that hydrating a library row
+ * costs.
+ */
+export async function findExerciseNamesByIds(
+  ids: readonly string[],
+  tx: TransactionRunner = db,
+): Promise<ExerciseNameRow[]> {
+  if (ids.length === 0) return [];
+
+  return tx
+    .select({
+      id: exercises.id,
+      name: exercises.name,
+      slug: exercises.slug,
+      modality: exercises.modality,
+      active: exercises.active,
+    })
+    .from(exercises)
+    .where(inArray(exercises.id, [...ids]));
+}
+
+/**
+ * The whole active catalog as the candidate matching ladder reads it
+ * (docs/INSPIRATION_PIPELINE.md "Candidate matching ladder").
+ *
+ * Four set-based reads issued together rather than one read per exercise: the
+ * ladder scores a candidate against every row, so the snapshot is built once
+ * per drain and the fan-out has to be flat. Aliases arrive already normalized —
+ * `exercise_aliases.normalized_alias` is written by the importer with the same
+ * `normalizeAlias` the ladder applies to a proposed name, which is what makes
+ * the alias rung an equality test rather than a second normalization.
+ *
+ * Retired exercises are absent. Matching exists to offer the user something to
+ * link a candidate to, and an exercise no plan may carry is not an offer.
+ */
+export async function findMatchingCatalog(): Promise<CatalogExercise[]> {
+  const [rows, aliasRows, muscleRows, equipmentRows] = await Promise.all([
+    db
+      .select({
+        id: exercises.id,
+        name: exercises.name,
+        slug: exercises.slug,
+        patternSlug: movementPatterns.slug,
+      })
+      .from(exercises)
+      // Rank 1 is the exercise's own movement; the lower-ranked rows describe
+      // what it also involves, which the structured rung would read as the
+      // exercise being every pattern at once.
+      .leftJoin(
+        exerciseMovementPatterns,
+        and(
+          eq(exerciseMovementPatterns.exerciseId, exercises.id),
+          eq(exerciseMovementPatterns.rank, 1),
+        ),
+      )
+      .leftJoin(
+        movementPatterns,
+        eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
+      )
+      .where(eq(exercises.active, true)),
+
+    db
+      .select({
+        exerciseId: exerciseAliases.exerciseId,
+        normalizedAlias: exerciseAliases.normalizedAlias,
+      })
+      .from(exerciseAliases)
+      .innerJoin(
+        exercises,
+        and(eq(exercises.id, exerciseAliases.exerciseId), eq(exercises.active, true)),
+      ),
+
+    db
+      .select({ exerciseId: exerciseMuscles.exerciseId, slug: muscles.slug })
+      .from(exerciseMuscles)
+      .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId))
+      .innerJoin(
+        exercises,
+        and(eq(exercises.id, exerciseMuscles.exerciseId), eq(exercises.active, true)),
+      )
+      .where(eq(exerciseMuscles.role, "primary")),
+
+    db
+      .select({ exerciseId: exerciseEquipment.exerciseId, slug: equipment.slug })
+      .from(exerciseEquipment)
+      .innerJoin(equipment, eq(equipment.id, exerciseEquipment.equipmentId))
+      .innerJoin(
+        exercises,
+        and(eq(exercises.id, exerciseEquipment.exerciseId), eq(exercises.active, true)),
+      )
+      .where(eq(exerciseEquipment.role, "primary")),
+  ]);
+
+  const aliases = groupSlugs(
+    aliasRows.map((row) => ({ ...row, slug: row.normalizedAlias })),
+  );
+  const muscleSlugs = groupSlugs(muscleRows);
+  const equipmentSlugs = groupSlugs(equipmentRows);
+  const patterns = new Map<string, string[]>();
+
+  for (const row of rows) {
+    if (row.patternSlug === null) continue;
+
+    const listed = patterns.get(row.id) ?? [];
+    if (!listed.includes(row.patternSlug)) listed.push(row.patternSlug);
+    patterns.set(row.id, listed);
+  }
+
+  const byId = new Map<string, CatalogExercise>();
+
+  for (const row of rows) {
+    // A second rank-1 pattern row would otherwise list the exercise twice and
+    // let it fill two slots of the ranked list.
+    if (byId.has(row.id)) continue;
+
+    byId.set(row.id, {
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      aliases: aliases.get(row.id) ?? [],
+      movementPatternSlugs: patterns.get(row.id) ?? [],
+      primaryMuscleSlugs: muscleSlugs.get(row.id) ?? [],
+      equipmentSlugs: equipmentSlugs.get(row.id) ?? [],
+    });
+  }
+
+  return [...byId.values()];
+}
+
+/** Distinct slugs per exercise id, in the order the rows arrived. */
+function groupSlugs(
+  rows: readonly { exerciseId: string; slug: string }[],
+): Map<string, string[]> {
+  const grouped = new Map<string, string[]>();
+
+  for (const row of rows) {
+    const listed = grouped.get(row.exerciseId) ?? [];
+    if (!listed.includes(row.slug)) listed.push(row.slug);
+    grouped.set(row.exerciseId, listed);
+  }
+
+  return grouped;
+}
+
 export type ExerciseMuscleDetail = {
   name: string;
   slug: string;
@@ -744,13 +905,143 @@ async function findVariants(exerciseId: string): Promise<ExerciseVariantDetail[]
 export const USER_SOURCE_NAME = "User created";
 export const USER_SOURCE_UNIQUE_INDEX = "exercise_sources_one_user_idx";
 
-function customExerciseSlug(name: string): string {
+/**
+ * The slug an exercise created by a person gets.
+ *
+ * The hash fallback exists because a name can slugify to nothing — "!!!" and a
+ * name written in a non-Latin script both do — and an empty slug is a URL
+ * nothing can be found under. It is derived from the name so the same name
+ * always lands on the same slug, which is what lets a duplicate be reported
+ * rather than silently suffixed.
+ */
+export function deriveExerciseSlug(name: string): string {
   const derived = slugify(name);
   if (derived !== "") return derived;
 
   const identity = name.trim().normalize("NFKC").toLocaleLowerCase("en-US");
   const suffix = createHash("sha256").update(identity).digest("hex").slice(0, 16);
   return `exercise-${suffix}`;
+}
+
+export type InsertExerciseRowInput = {
+  name: string;
+  slug: string;
+  modality: (typeof exercises.$inferInsert)["modality"];
+  /** The person who created it; a null here is what the importer reads as its own. */
+  createdBy: string;
+  /** The provenance row: the singleton `user` source, or an inspiration's own. */
+  sourceId: string | null;
+  attribution: string | null;
+  muscleSlugs: string[];
+  equipmentSlugs: string[];
+  /**
+   * The pattern the planner buckets it by. Optional because the custom-exercise
+   * form does not collect one; without it the row is library-only, since the
+   * planner's candidate pool joins on the rank-1 pattern.
+   */
+  movementPatternSlug?: string | null;
+};
+
+export type InsertExerciseRowResult =
+  { ok: true; id: string } | { ok: false; reason: "slug_taken" };
+
+/**
+ * The write behind every hand-authored exercise: the row, its muscles and its
+ * equipment, inside the caller's transaction.
+ *
+ * Shared by the custom-exercise form and by the inspiration inbox's two create
+ * outcomes, which differ only in the provenance row they point at. One insert
+ * for both, because "an exercise a person created" is one shape and two copies
+ * of it would drift on the next column.
+ *
+ * A muscle slug the taxonomy does not contain aborts the caller's transaction
+ * rather than being skipped, and that is deliberate: an exercise with no muscle
+ * attached is invisible to every muscle filter in the library, so it is better
+ * for the create to fail loudly than to succeed unfindably. Callers validate
+ * the slugs before they get here.
+ */
+export async function insertExerciseRow(
+  tx: TransactionRunner,
+  input: InsertExerciseRowInput,
+): Promise<InsertExerciseRowResult> {
+  const [existing] = await tx
+    .select({ id: exercises.id })
+    .from(exercises)
+    .where(eq(exercises.slug, input.slug))
+    .limit(1);
+
+  // Reported rather than silently suffixed to `-2`. The user typed a name that
+  // already exists; renaming it behind their back creates a row they did not
+  // ask for and will not find again under the name they chose.
+  if (existing) return { ok: false, reason: "slug_taken" };
+
+  const id = uuidv7();
+
+  await tx.insert(exercises).values({
+    id,
+    name: input.name,
+    slug: input.slug,
+    modality: input.modality,
+    createdBy: input.createdBy,
+    sourceId: input.sourceId,
+    attribution: input.attribution,
+  });
+
+  const muscleRows = await tx
+    .select({ id: muscles.id })
+    .from(muscles)
+    .where(inArray(muscles.slug, input.muscleSlugs));
+
+  await tx.insert(exerciseMuscles).values(
+    muscleRows.map((muscle) => ({
+      exerciseId: id,
+      muscleId: muscle.id,
+      // `primary` rather than `target`: the form collects "what this works",
+      // and the two-level group/specific split the importer produces is a
+      // property of the workbook, not something a person types in.
+      role: "primary" as const,
+    })),
+  );
+
+  if (input.equipmentSlugs.length > 0) {
+    const equipmentRows = await tx
+      .select({ id: equipment.id })
+      .from(equipment)
+      .where(inArray(equipment.slug, input.equipmentSlugs));
+
+    await tx.insert(exerciseEquipment).values(
+      equipmentRows.map((item) => ({
+        exerciseId: id,
+        equipmentId: item.id,
+        role: "primary" as const,
+        quantity: 1,
+      })),
+    );
+  }
+
+  if (input.movementPatternSlug != null) {
+    const [pattern] = await tx
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, input.movementPatternSlug))
+      .limit(1);
+
+    // Missing rather than skipped, for the same reason an unknown muscle slug
+    // aborts: an exercise the caller said to bucket and that ended up in no
+    // bucket is one the planner will never offer, silently.
+    if (pattern === undefined) {
+      throw new Error(`Unknown movement pattern slug: ${input.movementPatternSlug}`);
+    }
+
+    await tx.insert(exerciseMovementPatterns).values({
+      exerciseId: id,
+      movementPatternId: pattern.id,
+      // The primary pattern: the planner's pool reads rank 1 and nothing else.
+      rank: 1,
+    });
+  }
+
+  return { ok: true, id };
 }
 
 export type CreateCustomExerciseResult =
@@ -784,7 +1075,7 @@ export async function createCustomExercise(input: {
   equipmentSlugs: string[];
   createdBy: string;
 }): Promise<CreateCustomExerciseResult> {
-  const slug = customExerciseSlug(input.name);
+  const slug = deriveExerciseSlug(input.name);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -824,63 +1115,21 @@ async function insertCustomExercise(
   slug: string,
 ): Promise<CreateCustomExerciseResult> {
   return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: exercises.id })
-      .from(exercises)
-      .where(eq(exercises.slug, slug))
-      .limit(1);
-
-    // Reported rather than silently suffixed to `-2`. The user typed a name
-    // that already exists; renaming it behind their back creates a row they did
-    // not ask for and will not find again under the name they chose.
-    if (existing) return { ok: false, reason: "slug_taken", slug } as const;
-
     const sourceId = await ensureUserSource(tx);
-    const id = uuidv7();
 
-    await tx.insert(exercises).values({
-      id,
+    const inserted = await insertExerciseRow(tx, {
       name: input.name,
       slug,
       modality: input.modality,
       createdBy: input.createdBy,
       sourceId,
       attribution: USER_SOURCE_NAME,
+      muscleSlugs: input.muscleSlugs,
+      equipmentSlugs: input.equipmentSlugs,
     });
 
-    const muscleRows = await tx
-      .select({ id: muscles.id })
-      .from(muscles)
-      .where(inArray(muscles.slug, input.muscleSlugs));
-
-    await tx.insert(exerciseMuscles).values(
-      muscleRows.map((muscle) => ({
-        exerciseId: id,
-        muscleId: muscle.id,
-        // `primary` rather than `target`: the form collects "what this works",
-        // and the two-level group/specific split the importer produces is a
-        // property of the workbook, not something a person types in.
-        role: "primary" as const,
-      })),
-    );
-
-    if (input.equipmentSlugs.length > 0) {
-      const equipmentRows = await tx
-        .select({ id: equipment.id })
-        .from(equipment)
-        .where(inArray(equipment.slug, input.equipmentSlugs));
-
-      await tx.insert(exerciseEquipment).values(
-        equipmentRows.map((item) => ({
-          exerciseId: id,
-          equipmentId: item.id,
-          role: "primary" as const,
-          quantity: 1,
-        })),
-      );
-    }
-
-    return { ok: true, slug, id } as const;
+    if (!inserted.ok) return { ok: false, reason: "slug_taken", slug } as const;
+    return { ok: true, slug, id: inserted.id } as const;
   });
 }
 

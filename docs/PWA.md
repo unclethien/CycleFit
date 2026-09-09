@@ -125,6 +125,15 @@ from this route, and that feature has to bring its own strategy: a distinct
 path prefix matched ahead of this entry, `NetworkOnly` or at most
 `NetworkFirst`, and no `immutable`.
 
+That feature arrived. `/media/inspirations/` is one person's own upload, served
+with an ownership check and `Cache-Control: private`
+(docs/INSPIRATION_PIPELINE.md), so the worker matches that prefix ahead of both
+the media entry above and `defaultCache`'s own opinion about images and video,
+and answers it `NetworkOnly`. Nothing under it is ever stored in a cache: the
+check has to run on every view, and it cannot run against a cache hit. The cost
+is that inspiration media does not display offline, which is right — reviewing
+a clip is an online action anyway.
+
 ### What is NOT cached
 
 - API/Route Handler responses beyond the explicit Dexie snapshot in

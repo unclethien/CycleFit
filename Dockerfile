@@ -85,6 +85,16 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# ffmpeg and ffprobe, invoked through execFile to read an uploaded clip's
+# duration and sample frames for the vision model (docs/INSPIRATION_PIPELINE.md).
+# In this image rather than a sidecar: a second service needs a documented
+# requirement (PRODUCT_SPEC §6) and one image the app can shell into is the
+# smaller answer. Without it, video inspirations fail with `ffmpeg_unavailable`
+# and only images can be analysed.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # pnpm 11 checks that node_modules matches the lockfile before running a script
 # and will try to `pnpm install` if it disagrees. This image intentionally ships
 # Next's traced output instead of a full node_modules, so that check would fail

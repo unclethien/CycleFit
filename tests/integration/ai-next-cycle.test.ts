@@ -3,6 +3,7 @@ import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { planDiffSchema } from "@/lib/cycles/plan-diff";
+import { inspirationProposalSchema } from "@/lib/reviews/contract";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import {
@@ -27,6 +28,12 @@ import {
   workoutDays,
 } from "@/server/db/schema";
 import { resetRateLimits } from "@/server/http/rate-limit";
+import {
+  createInspiration,
+  decideCandidate,
+  insertCandidates,
+  rollUpInspirationStatus,
+} from "@/server/repositories/inspirations";
 import { readDraftDigest } from "@/server/repositories/plan-drafts";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { activateCycle } from "@/server/services/cycle-activation";
@@ -37,9 +44,11 @@ import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
 import {
+  CATALOG,
   EQUIPMENT_ITEMS,
   resetCatalog,
   seedCatalog,
+  type SeededCatalog,
 } from "../fixtures/exercise-catalog";
 import { addDays, resetWorkouts } from "../fixtures/workout-plan";
 
@@ -80,6 +89,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 /** Moved back two whole weeks: the window closed yesterday, weekdays unchanged. */
 const SHIFT_DAYS = 14;
 
+let catalog: SeededCatalog;
 let userId: string;
 let previousCycleId: string;
 let previousStartsOn: string;
@@ -97,6 +107,7 @@ type PlannedRow = {
   targetDurationSeconds: number | null;
   laterality: string | null;
   modality: string;
+  sourceType: string;
 };
 
 /**
@@ -156,6 +167,7 @@ async function planOf(cycleId: string): Promise<PlannedRow[]> {
       targetDurationSeconds: plannedExercises.targetDurationSeconds,
       laterality: exercises.laterality,
       modality: exercises.modality,
+      sourceType: plannedExercises.sourceType,
     })
     .from(plannedExercises)
     .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
@@ -269,7 +281,7 @@ beforeEach(async () => {
   await resetWorkouts();
   await resetCatalog();
   await db.delete(users);
-  await seedCatalog();
+  catalog = await seedCatalog();
 
   userId = uuidv7();
   signedInUser.id = userId;
@@ -378,7 +390,9 @@ async function trainAndReview(): Promise<string> {
   return computed.review.id;
 }
 
-function bindGateway(failWith?: "zod" | "timeout" | "error" | "over_cap"): void {
+function bindGateway(
+  failWith?: "zod" | "timeout" | "error" | "over_cap" | "forged_inspiration",
+): void {
   setAiGatewayForTests(
     new FakeGateway({ runs: aiRunWriter, ...(failWith ? { failWith } : {}) }),
   );
@@ -757,5 +771,173 @@ describe("the model-written plan endpoint", () => {
     expect(replacement.existing).toBe(false);
     expect(replacement.cycleId).not.toBe(cycleId);
     expect(await draftCycles()).toEqual([{ id: replacement.cycleId }]);
+  });
+});
+
+/**
+ * An exercise the person approved in their inbox, ready for the next review.
+ *
+ * Written through the repository rather than through the ingestion service on
+ * purpose: what these tests are about is the planner, and a clip, an analysis
+ * and a matching ladder in front of it would only add ways for them to fail
+ * for reasons that have nothing to do with planning.
+ */
+async function approveFromInbox(exerciseId: string, name: string): Promise<void> {
+  const inspirationId = await createInspiration(db, {
+    userId,
+    title: name,
+    sourceUrl: "https://example.test/clip.mp4",
+    resolver: "generic",
+  });
+
+  const [candidateId] = await insertCandidates(db, [
+    {
+      inspirationId,
+      proposedName: name,
+      suggestedRepMin: 8,
+      suggestedRepMax: 12,
+      confidence: 0.95,
+      position: 0,
+    },
+  ]);
+  if (candidateId === undefined) throw new Error("the inbox wrote no candidate");
+
+  await decideCandidate(db, candidateId, {
+    status: "linked",
+    resolvedExerciseId: exerciseId,
+    decidedAt: new Date(),
+  });
+  await rollUpInspirationStatus(db, inspirationId);
+}
+
+/**
+ * An exercise the plan does not already carry, stated in repetitions, whose
+ * equipment this user owns — the three conditions that let the offer travel all
+ * the way to a plan row instead of being dropped by a gate.
+ */
+async function unplannedRepBasedExercise(): Promise<{ id: string; name: string }> {
+  const planned = new Set((await planOf(previousCycleId)).map((row) => row.exerciseId));
+
+  for (const spec of CATALOG) {
+    if (!spec.active || spec.modality === "isometric") continue;
+    const id = catalog.idByIndex[spec.index];
+    if (id === undefined || planned.has(id)) continue;
+
+    return { id, name: spec.name };
+  }
+
+  throw new Error("the fixture catalog holds nothing outside the plan");
+}
+
+async function inboxActionOf(reviewId: string) {
+  const [row] = await db
+    .select()
+    .from(allowedActions)
+    .where(
+      and(
+        eq(allowedActions.cycleReviewId, reviewId),
+        eq(allowedActions.action, "introduce_inspiration_exercise"),
+      ),
+    );
+
+  return row;
+}
+
+describe("adding an exercise from the inbox", () => {
+  it("offers what was approved, at the targets the review will authorise", async () => {
+    const offered = await unplannedRepBasedExercise();
+    await approveFromInbox(offered.id, offered.name);
+
+    const action = await inboxActionOf(await trainAndReview());
+
+    expect(action?.blocked).toBe(false);
+    expect(action?.blockingReasons).toEqual([]);
+
+    const proposal = inspirationProposalSchema.parse(action?.proposed);
+    expect(proposal.exercises).toHaveLength(1);
+    expect(proposal.exercises[0]).toMatchObject({
+      exerciseId: offered.id,
+      name: offered.name,
+      repMin: 8,
+      repMax: 12,
+    });
+    // A plan row needs a set count, so the offer states one rather than
+    // leaving the model to pick.
+    expect(proposal.exercises[0]?.sets).toBeGreaterThan(0);
+  });
+
+  it("keeps the row the model added and says the inbox is where it came from", async () => {
+    const offered = await unplannedRepBasedExercise();
+    await approveFromInbox(offered.id, offered.name);
+    await trainAndReview();
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const added = (await planOf(outcome.cycleId)).filter(
+      (row) => row.exerciseId === offered.id,
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0]?.sourceType).toBe("inspiration");
+
+    // Approval asks the gates again with the same offer, so the provenance has
+    // to survive the second pass as well as the first.
+    const activated = await activateCycle(userId, outcome.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    const live = await planOf(outcome.cycleId);
+    expect(
+      live
+        .filter((row) => row.sourceType === "inspiration")
+        .map((row) => row.exerciseId),
+    ).toEqual([offered.id]);
+  });
+
+  it("records a plan that credits the inbox for an exercise nobody approved", async () => {
+    const offered = await unplannedRepBasedExercise();
+    await approveFromInbox(offered.id, offered.name);
+    await trainAndReview();
+    bindGateway("forged_inspiration");
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // The offer names which exercise the inbox unblocked; a row citing that
+    // offer for a different one is a forgery, and the plan goes no further.
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.fallbackReason).toBe("failed_gates");
+    expect((await draftsOf()).map((draft) => draft.status)).toEqual([
+      "invalid",
+      "draft",
+    ]);
+    expect((await cycleRow(outcome.cycleId)).source).toBe("deterministic");
+  });
+
+  it("stops offering an exercise once a plan carries it", async () => {
+    const offered = await unplannedRepBasedExercise();
+    await approveFromInbox(offered.id, offered.name);
+    await trainAndReview();
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+    const activated = await activateCycle(userId, outcome.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    // Reviewed again: the exercise is now in a fortnight that starts after it
+    // was approved, so it has stopped being news and is ordinary library work.
+    const again = await computeCycleReview(userId, previousCycleId);
+    if (!again.ok) throw new Error(`review refused: ${again.reason}`);
+
+    const action = await inboxActionOf(again.review.id);
+    expect(action?.blocked).toBe(true);
+    expect(action?.proposed).toBeNull();
+    expect(action?.blockingReasons.map((reason) => reason.reasonCode)).toEqual([
+      "no_inspiration_approved",
+    ]);
   });
 });
