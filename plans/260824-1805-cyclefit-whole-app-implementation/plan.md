@@ -151,6 +151,20 @@ summaries in inference requests, not persistent file/knowledge uploads. No impor
 by the assistant is recorded. Exercise catalog import was into CycleFit's database,
 not WebUI. Manual uploads by the user have not been checked remotely.
 
+Deployment progress (2026-09-10): goal 5 is in progress on a dedicated Ubuntu
+26.04.1 LTS Server VM (`cyclefit`, 4 vCPU, 8 GiB, 40 GiB VirtIO system disk on the
+`Nas` pool, bridged to `br0`) that the user created on TrueNAS SCALE instead of
+the host's own Docker. The VM is reachable over ssh, its root volume is extended
+to the full disk, and Docker Engine 29.8 with Compose v2 is installed from
+Docker's apt repo. Nothing from the repo runs there yet: the private repository
+cannot be cloned until the user picks an access method (read-only deploy key,
+public repo, or rsync from the Mac), the data zvol disk is not attached, and the
+public HTTPS origin, TLS termination and the AI/embeddings/push flags for this
+deploy are undecided. The persistence criterion below stays open; the runbook
+[`docs/TRUENAS_DEPLOYMENT.md`](../../docs/TRUENAS_DEPLOYMENT.md) still needs a
+VM variant of its dataset section. Continuation contract:
+[handoff](../handoffs/truenas-vm-deployment-20260910-1040.md).
+
 ## Revision-pass protocol (user decision 2026-08-24)
 
 1. When a phase completes: re-read the **Assumptions** section of every
@@ -180,7 +194,7 @@ Never let Phase 4 wait on raw material.
 - [ ] First deterministic cycle review from ≥14 days of real data, acted on
 - [ ] AI plan draft validated, reviewed, transactionally approved; invalid drafts cannot activate; FakeGateway covers all CI paths
 - [ ] `pnpm verify` green; e2e suite covers the PRODUCT_SPEC.md §27 journey list (incl. offline cold-start)
-- [ ] TrueNAS compose deploy: persistence survives `down` (no `-v`) + `up`
+- [ ] TrueNAS compose deploy: persistence survives `down` (no `-v`) + `up` — in progress 2026-09-10 on a TrueNAS VM (Docker installed, repo not yet cloned; see Deployment progress above)
 - [ ] Zero breaking migrations to Phase 2-3 tables during Phases 4-5
 
 ## Red Team Review
