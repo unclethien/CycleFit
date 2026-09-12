@@ -2,11 +2,7 @@ import "server-only";
 import { uuidv7 } from "uuidv7";
 
 import { COACH_REQUEST_DEADLINE_MS, type CoachSend } from "@/lib/coach/contracts";
-import {
-  COACH_INPUT_BYTE_BUDGET,
-  fitHistoryToBudget,
-  serializedBytes,
-} from "@/lib/coach/input-budget";
+import { fitHistoryToBudget } from "@/lib/coach/input-budget";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import { getAiGateway } from "@/server/ai/gateway";
@@ -19,9 +15,7 @@ import type {
   CoachReplyInput,
   CoachTurn,
 } from "@/server/ai/gateway/types";
-import { COACH_OUTPUT_TOKEN_CAP } from "@/server/ai/gateway/omnirouter-gateway";
-import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
-import { coachResponseJsonSchema } from "@/server/ai/schemas/coach-response";
+import { coachInputBytes } from "@/server/ai/prompts/coach-v1";
 import {
   beginCoachTurn,
   cancelCoachMessage as cancelCoachMessageRow,
@@ -192,7 +186,11 @@ export async function sendCoachMessage(
       message: send.text,
     };
     const fitted = fitHistoryToBudget(turns, (history) =>
-      inputBytes({ ...base, history, historyTrimmed: history.length < turns.length }),
+      coachInputBytes({
+        ...base,
+        history,
+        historyTrimmed: history.length < turns.length,
+      }),
     );
     if (!fitted.ok) {
       await failCoachTurn(userId, threadId, requestId, "failed");
@@ -558,7 +556,7 @@ async function recordedProposalView(
   };
 }
 
-// --- text and budget --------------------------------------------------------
+// --- text -------------------------------------------------------------------
 
 function assistantText(reply: CoachReply, proposalRecorded: boolean): string {
   const parts = [reply.reply];
@@ -566,22 +564,6 @@ function assistantText(reply: CoachReply, proposalRecorded: boolean): string {
   if (reply.unsupportedRequest) parts.push(reply.unsupportedRequest);
   return parts.join("\n\n");
 }
-
-/**
- * The bytes the budget counts: the prompt as it will be sent, the response
- * schema the request carries, and room for the one repair — which echoes the
- * model's first answer back, so the output cap bounds it.
- */
-function inputBytes(input: CoachReplyInput): number {
-  return (
-    serializedBytes(buildCoachMessages(input)) +
-    SCHEMA_BYTES +
-    COACH_OUTPUT_TOKEN_CAP * BYTES_PER_TOKEN_FOR_REPAIR
-  );
-}
-
-const SCHEMA_BYTES = serializedBytes(coachResponseJsonSchema);
-const BYTES_PER_TOKEN_FOR_REPAIR = COACH_INPUT_BYTE_BUDGET / 8_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value: string): boolean => UUID.test(value);
