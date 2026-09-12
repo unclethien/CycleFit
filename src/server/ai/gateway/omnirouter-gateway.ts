@@ -34,6 +34,7 @@ import type { AiRunWriter, FinishRunInput } from "@/server/repositories/ai-runs"
 
 import {
   callForJson,
+  redactKey,
   type FetchLike,
   type ResponseMetadata,
   type StructuredResult,
@@ -205,7 +206,7 @@ export class OmniRouterGateway implements AiGateway {
 
     await runs.finishRun(runId, finishInput(result));
 
-    return envelope(result, runId);
+    return envelope(result, runId, "plan_generation", config.apiKey);
   }
 
   async coachReply(
@@ -245,7 +246,7 @@ export class OmniRouterGateway implements AiGateway {
 
     await runs.finishRun(runId, finishInput(result));
 
-    const wrapped = envelope(result, runId);
+    const wrapped = envelope(result, runId, "coach_conversation", config.apiKey);
     if (wrapped.outcome !== "ok") return wrapped;
 
     const { schemaVersion: _version, ...reply } = wrapped.data;
@@ -296,7 +297,7 @@ export class OmniRouterGateway implements AiGateway {
 
     await runs.finishRun(runId, finishInput(result));
 
-    return envelope(result, runId);
+    return envelope(result, runId, "media_analysis", config.apiKey);
   }
 
   summarizeWorkout(_input: SummaryInput): Promise<AiResult<WorkoutSummary>> {
@@ -326,8 +327,30 @@ function finishInput(result: StructuredResult<unknown>): FinishRunInput {
   };
 }
 
-function envelope<T>(result: StructuredResult<T>, runId: string): AiResult<T> {
+/**
+ * The caller's envelope, and the one place a failure is said out loud.
+ *
+ * `ai_runs` records that a run failed and the envelope records that the caller
+ * got nothing, but neither carries why — so a provider that objected to the
+ * request would otherwise be invisible short of reproducing the call by hand.
+ * One line: the role, the run and the gateway's own explanation, with no prompt
+ * and nothing the user wrote. The message is redacted where it is built; it is
+ * redacted again here because this one goes to a log.
+ */
+function envelope<T>(
+  result: StructuredResult<T>,
+  runId: string,
+  task: string,
+  apiKey: string,
+): AiResult<T> {
   const resolvedModel = result.attempts.at(-1)?.resolvedModel ?? null;
+
+  if (result.outcome !== "ok") {
+    console.warn(
+      `AI ${task} run ${runId} ended as ${result.outcome}: ` +
+        redactKey(result.message ?? "no reason reported", apiKey),
+    );
+  }
 
   if (result.outcome === "ok" && result.data !== null) {
     return {
