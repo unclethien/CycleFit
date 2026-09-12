@@ -3,14 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contract";
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
-  COACH_OUTPUT_TOKEN_CAP,
   MEDIA_OUTPUT_TOKEN_CAP,
   NotImplementedError,
   OmniRouterGateway,
   resolveOmniRouterConfig,
 } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
-import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
+import {
+  COACH_OUTPUT_TOKEN_CAP,
+  COACH_REQUEST_DEADLINE_MS,
+} from "@/lib/coach/contracts";
 import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
 import { MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/media-v1";

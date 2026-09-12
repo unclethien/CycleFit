@@ -3,7 +3,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
-import { COACH_REQUEST_DEADLINE_MS } from "@/lib/coach/contracts";
+import {
+  COACH_OUTPUT_TOKEN_CAP,
+  COACH_REQUEST_DEADLINE_MS,
+} from "@/lib/coach/contracts";
 import { buildCoachMessages, COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import {
   buildFirstCycleMessages,
@@ -115,12 +118,6 @@ const MEDIA_TEMPERATURE = 0.2;
  * fit several times over; a model that wants more has started narrating.
  */
 export const MEDIA_OUTPUT_TOKEN_CAP = 4_000;
-
-/**
- * The coach's generation cap. A reply plus a proposal fits comfortably; a
- * model that wants more has wandered, and the truncated answer is rejected.
- */
-export const COACH_OUTPUT_TOKEN_CAP = 2_000;
 
 /**
  * One request, no transport retry, one repair only if the 45 seconds allow it.

@@ -4,6 +4,12 @@ export const COACH_USER_MESSAGE_LIMIT = 4000;
 export const COACH_RESPONSE_CHARACTER_LIMIT = 16000;
 export const COACH_REQUEST_DEADLINE_MS = 45000;
 
+/**
+ * The coach's generation cap. A reply plus a proposal fits comfortably; a
+ * model that wants more has wandered, and the truncated answer is rejected.
+ */
+export const COACH_OUTPUT_TOKEN_CAP = 2_000;
+
 export const coachSendSchema = z.strictObject({
   requestId: z.uuid(),
   threadId: z.uuid(),

@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
+import { COACH_INPUT_BYTE_BUDGET } from "@/lib/coach/input-budget";
+import type {
+  CoachActionOffer,
+  CoachContextDay,
+  CoachHistoryEntry,
+  CoachTurn,
+} from "@/server/ai/gateway/types";
+import { buildCoachMessages, coachInputBytes } from "@/server/ai/prompts/coach-v1";
 import { BLOCK } from "@/server/ai/prompts/user-data-block";
-import { coachReplyInput } from "../fixtures/coach-reply-input";
+import { coachContext, coachReplyInput } from "../fixtures/coach-reply-input";
 
 /**
  * What the coach prompt says about what it may not do.
@@ -139,5 +146,148 @@ describe("names the offer and limit lines carry", () => {
     expect(prompt.split(BLOCK.close)).toHaveLength(
       prompt.split(`${BLOCK.open} label=`).length,
     );
+  });
+});
+
+/** The text one labelled data block holds, without its fences. */
+function dataBlock(prompt: string, label: string): string {
+  const open = `${BLOCK.open} label="${label}">`;
+  const start = prompt.indexOf(open);
+  if (start < 0) throw new Error(`the prompt has no ${label} block`);
+  const from = start + open.length;
+  const end = prompt.indexOf(BLOCK.close, from);
+  if (end < 0) throw new Error(`the ${label} block is never closed`);
+  return prompt.slice(from, end).trim();
+}
+
+const id = (index: number): string =>
+  `0192f2c2-9f3a-7000-8000-${String(index).padStart(12, "0")}`;
+
+const EXERCISE_NAMES = [
+  "Barbell Back Squat",
+  "Romanian Deadlift",
+  "Flat Barbell Bench Press",
+  "Chest-Supported Row",
+  "Standing Overhead Press",
+];
+
+/** A fortnight of real work: ten training days, five exercises on each. */
+function fullCycleDays(): CoachContextDay[] {
+  return Array.from({ length: 14 }, (_unused, offset): CoachContextDay => {
+    const isRest = offset % 7 === 3 || offset % 7 === 6;
+    const date = `2026-09-${String(7 + offset).padStart(2, "0")}`;
+    if (isRest) {
+      return {
+        dayOffset: offset,
+        date,
+        name: "Rest",
+        isRest: true,
+        started: false,
+        exercises: [],
+      };
+    }
+    return {
+      dayOffset: offset,
+      date,
+      name: `Full body ${String.fromCharCode(65 + (offset % 3))}`,
+      isRest: false,
+      started: offset === 0,
+      exercises: EXERCISE_NAMES.map((name, slot) => ({
+        plannedExerciseId: id(offset * 100 + slot),
+        exerciseId: id(9000 + slot),
+        name,
+        sets: 3,
+        repMin: 5,
+        repMax: 8,
+        targetLoad: 60 + slot * 5,
+        targetDurationSeconds: null,
+        restSeconds: 150,
+        progressionStrategy: "double_progression",
+        note: slot % 2 === 0 ? "Stop two reps short of failure." : null,
+      })),
+    };
+  });
+}
+
+function fullHistory(): CoachHistoryEntry[] {
+  return Array.from({ length: 20 }, (_unused, index): CoachHistoryEntry => ({
+    exerciseId: id(9000 + index),
+    name: `${EXERCISE_NAMES[index % EXERCISE_NAMES.length]!} ${String(index)}`,
+    completedSessions: 3,
+    lastPerformedOn: "2026-09-05",
+    lastWorkingSets: Array.from({ length: 4 }, (_set, setIndex) => ({
+      weight: 60 + setIndex * 2.5,
+      reps: 8 - setIndex,
+      seconds: null,
+    })),
+    painFlagged: false,
+  }));
+}
+
+function fullOffers(): CoachActionOffer[] {
+  return [
+    { kind: "rest_today", available: true, reason: null },
+    { kind: "reset_plan", available: true, reason: null },
+    ...Array.from({ length: 10 }, (_unused, index): CoachActionOffer => ({
+      kind: "target_option",
+      optionId: `opt-${id(index)}`,
+      plannedExerciseId: id(index),
+      exerciseName: EXERCISE_NAMES[index % EXERCISE_NAMES.length]!,
+      dayOffset: index % 14,
+      mode: index % 2 === 0 ? "keep" : "prescribed",
+      summary: "3 × 5–8 at 62.5 kg",
+    })),
+    ...Array.from({ length: 5 }, (_unused, index): CoachActionOffer => ({
+      kind: "substitute",
+      plannedExerciseId: id(index),
+      exerciseName: EXERCISE_NAMES[index % EXERCISE_NAMES.length]!,
+      dayOffset: index % 14,
+      candidates: Array.from({ length: 3 }, (_candidate, slot) => ({
+        exerciseId: id(8000 + index * 10 + slot),
+        name: `Dumbbell Variation ${String(slot)}`,
+      })),
+    })),
+  ];
+}
+
+function fullConversation(): CoachTurn[] {
+  return Array.from({ length: 12 }, (_unused, index): CoachTurn => ({
+    role: index % 2 === 0 ? "user" : "assistant",
+    text: `Turn ${String(index)}: ${"talking about the week ahead. ".repeat(10)}`,
+  }));
+}
+
+/**
+ * The plan is most of the prompt, so how the plan is written decides whether a
+ * real user's turn is sent at all.
+ */
+describe("what the prompt costs", () => {
+  it("leaves indentation and unset fields out of the data blocks", () => {
+    const prompt = userMessage(coachReplyInput());
+    const plan = dataBlock(prompt, "plan");
+
+    expect(plan).toContain('"targetLoad":60');
+    // Unset is absent, not spelled out: the header tells the model how to read
+    // a missing key, and nothing in a block is indented for a reader.
+    expect(plan).not.toContain("targetDurationSeconds");
+    expect(plan).not.toContain("note");
+    expect(plan).not.toContain(": null");
+    expect(prompt).toContain("Fields with no value are left out.");
+    // Still the same object, only smaller.
+    expect(() => JSON.parse(plan) as unknown).not.toThrow();
+  });
+
+  it("fits a full fourteen-day plan with a log behind every exercise, with headroom", () => {
+    const input = coachReplyInput({
+      context: {
+        ...coachContext,
+        cycle: { ...coachContext.cycle!, days: fullCycleDays() },
+        history: fullHistory(),
+      },
+      offers: fullOffers(),
+      history: fullConversation(),
+    });
+
+    expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET * 0.8);
   });
 });
