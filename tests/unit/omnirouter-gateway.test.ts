@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contract";
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
@@ -773,12 +773,23 @@ describe("OmniRouterGateway.analyzeExerciseMedia", () => {
       new Response("upstream unavailable", { status: 503 }),
       new Response("upstream unavailable", { status: 503 }),
     ]);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const result = await gateway.analyzeExerciseMedia(MEDIA_INPUT);
 
     expect(result.outcome).toBe("failed_error");
     expect(result.data).toBeNull();
     expect(finished[0]?.input.status).toBe("failed_error");
+
+    // The run row records that it failed and the envelope records that the
+    // caller got nothing; what the provider objected to is only ever said here.
+    expect(warned).toHaveBeenCalledTimes(1);
+    const [line] = warned.mock.calls[0] as [string];
+    expect(line).toContain("503");
+    expect(line).toContain("media_analysis");
+    expect(line).not.toContain(API_KEY);
+
+    warned.mockRestore();
   });
 
   it("repairs one answer that is not an analysis, and keeps the corrected one", async () => {
