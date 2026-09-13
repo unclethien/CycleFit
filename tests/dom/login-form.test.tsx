@@ -120,4 +120,62 @@ describe("login form", () => {
     await waitFor(() => expect(ceremony.authenticate).toHaveBeenCalled());
     expect(router.push).not.toHaveBeenCalled();
   });
+
+  it("signs in once when Enter is pressed in the password field", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillCredentials(user);
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs in from the username field too", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillCredentials(user);
+    await user.type(screen.getByTestId("username-input"), "{Enter}");
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not sign in when the reveal toggle or the passkey button is pressed", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillCredentials(user);
+    await user.click(screen.getByTestId("password-input-toggle"));
+    expect(request).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("passkey-signin-button"));
+    await waitFor(() => expect(ceremony.authenticate).toHaveBeenCalled());
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second submission while the first is in flight", async () => {
+    const user = userEvent.setup();
+    let release = (): void => {};
+    request.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true });
+        }),
+    );
+    renderForm();
+
+    await fillCredentials(user);
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+    await user.click(screen.getByTestId("signin-button"));
+    expect(request).toHaveBeenCalledTimes(1);
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+  });
 });

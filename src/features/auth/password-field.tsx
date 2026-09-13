@@ -23,6 +23,7 @@ export function PasswordField({
   autoComplete,
   testId,
   invalid,
+  describedBy,
 }: {
   id: string;
   value: string;
@@ -32,6 +33,11 @@ export function PasswordField({
   // Explicit `| undefined` for exactOptionalPropertyTypes: callers pass a flag
   // that may be absent rather than omitting the prop.
   invalid?: boolean | undefined;
+  /**
+   * The id of the message explaining a refusal, so a screen reader announces it
+   * on the field rather than leaving it to be found further down the page.
+   */
+  describedBy?: string | undefined;
 }) {
   const [visible, setVisible] = useState(false);
 
@@ -49,6 +55,7 @@ export function PasswordField({
         spellCheck={false}
         maxLength={256}
         aria-invalid={invalid ? "true" : "false"}
+        aria-describedby={describedBy}
         data-testid={testId}
       />
       <button
