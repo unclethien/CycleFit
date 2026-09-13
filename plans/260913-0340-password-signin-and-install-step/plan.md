@@ -119,15 +119,21 @@ implemented in parallel by two subagents, with the register-form redirect to
 ## Success Criteria
 
 - [ ] Bootstrap registration at the deployed origin with username, display name and password creates the admin user and a session; a second registration requires an invite exactly as today.
-- [ ] Sign-in with the right password succeeds; a wrong password or unknown username returns one generic error with the same timing profile.
-- [ ] Ten failed attempts against one username inside the window are rejected even from different client addresses; the per-IP limit still applies.
-- [ ] A password account can add a passkey from Settings and sign in with it; a password account may remove its last passkey; a passkey-only account still cannot.
-- [ ] A passkey-only account can set a password from Settings; a password account can change it with the current password; other sessions are revoked either way.
-- [ ] After registration the user sees `/install` with platform-specific steps; standalone contexts skip it; Continue reaches onboarding; the iOS copy states the Home Screen app opens signed out.
+- [x] Sign-in with the right password succeeds; a wrong password or unknown username returns one generic error with the same timing profile.
+- [x] Ten failed attempts against one username inside the window are rejected even from different client addresses; the per-IP limit still applies.
+- [x] A password account can add a passkey from Settings and sign in with it; a password account may remove its last passkey; a passkey-only account still cannot.
+- [x] A passkey-only account can set a password from Settings; a password account can change it with the current password; other sessions are revoked either way.
+- [x] After registration the user sees `/install` with platform-specific steps; standalone contexts skip it; Continue reaches onboarding; the iOS copy states the Home Screen app opens signed out.
 - [ ] `scripts/set-password.ts` works from `docker compose run --rm -T web` in the runtime image and is documented in the TrueNAS runbook with placeholders.
-- [ ] Unit, dom, integration and e2e coverage for the above; `pnpm verify` green in a throwaway worktree; `pnpm test:integration` green.
-- [ ] Docs updated: ARCHITECTURE auth, DATA_MODEL identity domain, PRODUCT_SPEC auth and onboarding journey, TRUENAS break-glass, PWA §4, ADR 0008; parent plan Phase 1 row links this child.
+- [x] Unit, dom, integration and e2e coverage for the above; `pnpm verify` green in a throwaway worktree; `pnpm test:integration` green.
+- [x] Docs updated: ARCHITECTURE auth, DATA_MODEL identity domain, PRODUCT_SPEC auth and onboarding journey, TRUENAS break-glass, PWA §4, ADR 0008; parent plan Phase 1 row links this child.
 - [ ] Deployed to the VM (backup, image rebuild, migrate, restart) and a real registration plus sign-in verified at the public origin.
+
+The three open boxes all wait on the same thing: the deployed instance holds
+one pre-password account and registration is invite-only, so nothing there can
+be registered or signed in with a password without the account holder choosing
+a password and signing that account out everywhere. The Validation Log below
+records what was proven instead and the command that closes them.
 
 ## Risks
 

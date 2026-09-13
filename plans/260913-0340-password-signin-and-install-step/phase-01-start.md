@@ -107,12 +107,12 @@ changes yet; the app keeps working unchanged after this phase.
 
 ## Success Criteria
 
-- [ ] Migration applies on the dev database with existing users and on an empty database; `pnpm db:migrate` is idempotent afterwards.
-- [ ] `usersRelations`/schema typecheck; `drizzle-kit` reports no drift (`pnpm db:generate` produces no new file).
-- [ ] Unit tests for schemas and hashing pass in the hermetic `unit` project.
-- [ ] Integration test proves set/verify/normalise/rehash against Postgres.
-- [ ] Neither `password-hash.ts` nor `password.ts` imports `server-only` or `@/server/env`.
-- [ ] `docs/DATA_MODEL.md` describes the new column and table.
+- [x] Migration applies on the dev database with existing users and on an empty database; `pnpm db:migrate` is idempotent afterwards.
+- [x] `usersRelations`/schema typecheck; `drizzle-kit` reports no drift (`pnpm db:generate` produces no new file).
+- [x] Unit tests for schemas and hashing pass in the hermetic `unit` project.
+- [x] Integration test proves set/verify/normalise/rehash against Postgres.
+- [x] Neither `password-hash.ts` nor `password.ts` imports `server-only` or `@/server/env`.
+- [x] `docs/DATA_MODEL.md` describes the new column and table.
 
 ## Risk Assessment
 

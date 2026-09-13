@@ -148,13 +148,13 @@ last-sign-in-method guard.
 
 ## Success Criteria
 
-- [ ] First registration without invite creates an admin with a password and a session; second registration without invite → 403; with a used invite → 403; with a fresh invite → 201/200 and the invite is marked used.
-- [ ] Login: correct → 200 + cookies; wrong password and unknown username → identical 401 body; the 11th attempt for one username after ten failures inside 15 minutes → 429 from a different `X-Forwarded-For` address; ten successful logins never lock the name.
-- [ ] No response or log line contains a submitted password (grep the route and `parseJsonBody` error path).
-- [ ] WebAuthn `registration` kind without a session → 401; with a session → adds a passkey as before.
-- [ ] `removePasskey` on a passkey-only account with one passkey → `last_method`; on a password account with one passkey → deleted, other sessions revoked.
-- [ ] `PUT /api/settings/password` requires the current password only when one exists; revokes other sessions.
-- [ ] `SessionUser.username` populated; typecheck clean; all three vitest projects green.
+- [x] First registration without invite creates an admin with a password and a session; second registration without invite → 403; with a used invite → 403; with a fresh invite → 201/200 and the invite is marked used.
+- [x] Login: correct → 200 + cookies; wrong password and unknown username → identical 401 body; the 11th attempt for one username after ten failures inside 15 minutes → 429 from a different `X-Forwarded-For` address; ten successful logins never lock the name.
+- [x] No response or log line contains a submitted password (grep the route and `parseJsonBody` error path).
+- [x] WebAuthn `registration` kind without a session → 401; with a session → adds a passkey as before.
+- [x] `removePasskey` on a passkey-only account with one passkey → `last_method`; on a password account with one passkey → deleted, other sessions revoked.
+- [x] `PUT /api/settings/password` requires the current password only when one exists; revokes other sessions.
+- [x] `SessionUser.username` populated; typecheck clean; all three vitest projects green.
 
 ## Risk Assessment
 

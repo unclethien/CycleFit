@@ -119,11 +119,11 @@ public origin.
 ## Success Criteria
 
 - [ ] `docker compose run --rm -T web node scripts/set-password.ts <username>` succeeds inside the runtime image on the VM; the new password signs in; all other sessions for that user are gone.
-- [ ] `tests/unit/runtime-image-tracing.test.ts` walks the script and passes.
-- [ ] `pnpm verify`, `pnpm test:integration` and `pnpm test:e2e` green in the throwaway worktree.
-- [ ] ARCHITECTURE, PRODUCT_SPEC, TRUENAS_DEPLOYMENT, PWA, DATA_MODEL, ADR 0008 and its README row updated; no real hostname, address or secret in any doc.
+- [x] `tests/unit/runtime-image-tracing.test.ts` walks the script and passes.
+- [x] `pnpm verify`, `pnpm test:integration` and `pnpm test:e2e` green in the throwaway worktree.
+- [x] ARCHITECTURE, PRODUCT_SPEC, TRUENAS_DEPLOYMENT, PWA, DATA_MODEL, ADR 0008 and its README row updated; no real hostname, address or secret in any doc.
 - [ ] VM: image rebuilt, backup taken, migration applied, containers healthy, registration and password sign-in verified at the public HTTPS origin, `/install` shown after registration.
-- [ ] Parent plan Phase 1 row links this child with the shipping commits; this plan's criteria ticked from evidence only.
+- [x] Parent plan Phase 1 row links this child with the shipping commits; this plan's criteria ticked from evidence only.
 
 ## Risk Assessment
 

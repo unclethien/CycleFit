@@ -110,11 +110,11 @@ journey around password registration.
 
 ## Success Criteria
 
-- [ ] On the dev server, a fresh registration lands on `/install`; visiting `/install` signed out redirects to `/login`.
-- [ ] Desktop Chrome shows the phone note; a device-emulated iPhone UA shows iOS steps with the signed-out note; an Android UA shows the Android steps and the Install button after `beforeinstallprompt`.
-- [ ] Standalone display mode never renders the page (dom test).
-- [ ] Continue lands on onboarding for a fresh account and the Today card stays dismissed afterwards.
-- [ ] `e2e/auth.spec.ts` covers password registration, password login, passkey add and sign-in, and last-passkey removal on a password account; no spec references the retired passkey registration form.
+- [x] On the dev server, a fresh registration lands on `/install`; visiting `/install` signed out redirects to `/login`.
+- [x] Desktop Chrome shows the phone note; a device-emulated iPhone UA shows iOS steps with the signed-out note; an Android UA shows the Android steps and the Install button after `beforeinstallprompt`.
+- [x] Standalone display mode never renders the page (dom test).
+- [x] Continue lands on onboarding for a fresh account and the Today card stays dismissed afterwards.
+- [x] `e2e/auth.spec.ts` covers password registration, password login, passkey add and sign-in, and last-passkey removal on a password account; no spec references the retired passkey registration form.
 
 ## Risk Assessment
 
