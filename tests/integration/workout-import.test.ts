@@ -74,7 +74,9 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Lifter" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "workout-import-1", displayName: "Lifter" });
 
   const created = await createCustomExercise({
     name: EXACT_NAME,
@@ -626,7 +628,11 @@ describe("answering a waiting name", () => {
     const runId = await importComma();
 
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "workout-import-2",
+      displayName: "Someone else",
+    });
 
     const outcome = await resolveMapping(otherId, runId, {
       sourceName: UNKNOWN_NAME,
@@ -696,7 +702,11 @@ describe("uploading the same history twice", () => {
     await importComma();
 
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "workout-import-3",
+      displayName: "Someone else",
+    });
 
     const outcome = await startWorkoutImport(otherId, {
       fileName: "strong.csv",
@@ -749,7 +759,11 @@ describe("reading a run", () => {
     const runId = await importComma();
 
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "workout-import-4",
+      displayName: "Someone else",
+    });
 
     expect(await readWorkoutImport(otherId, runId)).toBeNull();
   });
@@ -805,7 +819,11 @@ describe("discarding a run", () => {
     const runId = await importComma();
 
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "workout-import-5",
+      displayName: "Someone else",
+    });
 
     expect(await deleteWorkoutImport(otherId, runId)).toEqual({
       ok: false,

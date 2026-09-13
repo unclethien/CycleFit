@@ -205,7 +205,11 @@ beforeEach(async () => {
   await seedCatalog();
   userId = uuidv7();
   signedInUser.id = userId;
-  await db.insert(users).values({ id: userId, displayName: "Replacement owner" });
+  await db.insert(users).values({
+    id: userId,
+    username: "plan-replacement-1",
+    displayName: "Replacement owner",
+  });
   await db.insert(userProfiles).values({
     userId,
     timezone: "UTC",

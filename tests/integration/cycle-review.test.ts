@@ -86,7 +86,9 @@ beforeEach(async () => {
 
   userId = uuidv7();
   signedInUser.id = userId;
-  await db.insert(users).values({ id: userId, displayName: "Reviewer" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "cycle-review-1", displayName: "Reviewer" });
   await db.insert(userProfiles).values({
     userId,
     timezone: "UTC",
@@ -277,7 +279,9 @@ describe("review eligibility", () => {
     });
 
     const stranger = uuidv7();
-    await db.insert(users).values({ id: stranger, displayName: "Stranger" });
+    await db
+      .insert(users)
+      .values({ id: stranger, username: "cycle-review-2", displayName: "Stranger" });
     expect(await reviewEligibility(stranger, plan.cycleId)).toBeNull();
     expect(await reviewEligibility(userId, uuidv7())).toBeNull();
   });

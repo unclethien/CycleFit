@@ -44,7 +44,11 @@ beforeEach(async () => {
   await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Custom Author" });
+  await db.insert(users).values({
+    id: userId,
+    username: "exercise-create-1",
+    displayName: "Custom Author",
+  });
 });
 
 afterAll(async () => {
@@ -156,6 +160,7 @@ describe("createCustomExercise", () => {
     const otherUserId = uuidv7();
     await db.insert(users).values({
       id: otherUserId,
+      username: "exercise-create-2",
       displayName: "Other Custom Author",
     });
 

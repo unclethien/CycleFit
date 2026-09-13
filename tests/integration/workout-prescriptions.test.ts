@@ -54,7 +54,9 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Lifter" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "workout-prescriptions-1", displayName: "Lifter" });
   await db.insert(userProfiles).values({
     userId,
     timezone: "America/Chicago",

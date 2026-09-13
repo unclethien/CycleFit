@@ -61,7 +61,10 @@ async function countPasskeys(userId: string): Promise<number> {
 async function createUser(displayName: string): Promise<string> {
   const [row] = await db
     .insert(users)
-    .values({ displayName })
+    .values({
+      username: displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      displayName,
+    })
     .returning({ id: users.id });
 
   if (!row) throw new Error(`failed to create user ${displayName}`);

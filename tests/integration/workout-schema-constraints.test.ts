@@ -77,8 +77,12 @@ beforeEach(async () => {
   userId = uuidv7();
   otherUserId = uuidv7();
   await db.insert(users).values([
-    { id: userId, displayName: "Lifter" },
-    { id: otherUserId, displayName: "Other Lifter" },
+    { id: userId, username: "workout-schema-constrain-1", displayName: "Lifter" },
+    {
+      id: otherUserId,
+      username: "workout-schema-constrain-2",
+      displayName: "Other Lifter",
+    },
   ]);
 });
 

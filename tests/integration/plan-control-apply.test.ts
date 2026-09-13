@@ -179,8 +179,8 @@ beforeEach(async () => {
   signedInUser.id = ownerId;
   resetRateLimits();
   await db.insert(users).values([
-    { id: ownerId, displayName: "Plan apply owner" },
-    { id: otherId, displayName: "Plan apply other" },
+    { id: ownerId, username: "plan-control-apply-1", displayName: "Plan apply owner" },
+    { id: otherId, username: "plan-control-apply-2", displayName: "Plan apply other" },
   ]);
   await db.insert(userProfiles).values(
     [ownerId, otherId].map((userId) => ({

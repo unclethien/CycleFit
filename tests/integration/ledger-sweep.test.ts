@@ -57,7 +57,9 @@ beforeEach(async () => {
   await db.delete(users);
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Lifter" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "ledger-sweep-1", displayName: "Lifter" });
 });
 
 afterAll(async () => {

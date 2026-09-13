@@ -221,8 +221,16 @@ beforeEach(async () => {
   resetAiGateway();
   bindFake();
   await db.insert(users).values([
-    { id: ownerId, displayName: "Coach conversation owner" },
-    { id: otherId, displayName: "Coach conversation other" },
+    {
+      id: ownerId,
+      username: "coach-conversation-1",
+      displayName: "Coach conversation owner",
+    },
+    {
+      id: otherId,
+      username: "coach-conversation-2",
+      displayName: "Coach conversation other",
+    },
   ]);
   await db.insert(userProfiles).values(
     [ownerId, otherId].map((userId) => ({

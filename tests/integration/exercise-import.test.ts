@@ -770,7 +770,7 @@ describe("collision with a hand-authored exercise", () => {
   async function authorBenchPress(): Promise<{ id: string; userId: string }> {
     const [user] = await db
       .insert(users)
-      .values({ displayName: "Author" })
+      .values({ username: "exercise-import-1", displayName: "Author" })
       .returning({ id: users.id });
 
     if (!user) throw new Error("failed to create the authoring user");

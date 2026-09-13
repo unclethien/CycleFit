@@ -143,6 +143,7 @@ beforeEach(async () => {
 
   await db.insert(users).values({
     id: signedInUser.id,
+    username: "preferences-route-1",
     displayName: "Lifter",
     isAdmin: false,
   });

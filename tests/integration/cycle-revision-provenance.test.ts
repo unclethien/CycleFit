@@ -39,7 +39,11 @@ beforeEach(async () => {
   await resetCatalog();
   await db.delete(users);
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Revision owner" });
+  await db.insert(users).values({
+    id: userId,
+    username: "cycle-revision-provenanc-1",
+    displayName: "Revision owner",
+  });
   catalog = await seedCatalog();
 });
 afterAll(async () => {
@@ -277,7 +281,11 @@ describe("cycle revisions and original start provenance", () => {
       });
       expect(await db.select().from(workoutSessions)).toHaveLength(0);
       const otherUserId = uuidv7();
-      await db.insert(users).values({ id: otherUserId, displayName: "Other owner" });
+      await db.insert(users).values({
+        id: otherUserId,
+        username: "cycle-revision-provenanc-2",
+        displayName: "Other owner",
+      });
       expect(
         await applyWorkoutOperation({ userId: otherUserId, operation }),
       ).toMatchObject({ status: "rejected", reason: "not_found" });

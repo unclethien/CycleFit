@@ -70,7 +70,11 @@ beforeEach(async () => {
 
   userId = uuidv7();
   signedInUser.id = userId;
-  await db.insert(users).values({ id: userId, displayName: "Percentages" });
+  await db.insert(users).values({
+    id: userId,
+    username: "progression-strategies-1",
+    displayName: "Percentages",
+  });
   await db
     .insert(userProfiles)
     .values({ userId, timezone: "UTC", unitSystem: "metric" });

@@ -68,8 +68,12 @@ beforeEach(async () => {
   exerciseIds = [uuidv7(), uuidv7()];
   plannedIds = [uuidv7(), uuidv7()];
   await db.insert(users).values([
-    { id: userId, displayName: "Recovery fixture" },
-    { id: otherId, displayName: "Other recovery fixture" },
+    { id: userId, username: "workout-recovery-1", displayName: "Recovery fixture" },
+    {
+      id: otherId,
+      username: "workout-recovery-2",
+      displayName: "Other recovery fixture",
+    },
   ]);
   await db.insert(trainingCycles).values({
     id: cycleId,

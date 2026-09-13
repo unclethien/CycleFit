@@ -47,7 +47,9 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Lifter" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "records-1", displayName: "Lifter" });
 
   plan = await seedPlan({ userId, catalog });
 });
@@ -386,7 +388,9 @@ describe("finishing a workout", () => {
     });
 
     const stranger = uuidv7();
-    await db.insert(users).values({ id: stranger, displayName: "Other Lifter" });
+    await db
+      .insert(users)
+      .values({ id: stranger, username: "records-2", displayName: "Other Lifter" });
 
     const counts = await db.transaction((tx) =>
       refreshSessionRecords(tx, stranger, session.sessionId),

@@ -1,8 +1,10 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -23,11 +25,49 @@ export const authChallengeKind = pgEnum("auth_challenge_kind", [
   "authentication",
 ]);
 
-export const users = pgTable("users", {
-  id: primaryKeyId(),
-  displayName: text("display_name").notNull(),
-  isAdmin: boolean("is_admin").notNull().default(false),
+export const users = pgTable(
+  "users",
+  {
+    id: primaryKeyId(),
+    /**
+     * Sign-in name: stable, lower-case and never rewritten after creation,
+     * unlike `display_name` which Settings edits freely. Login and the
+     * per-name rate-limit key both need an identifier that cannot move.
+     *
+     * Normalisation belongs to `src/lib/auth/username.ts`; the CHECK below is
+     * the last line of defence so a stray writer cannot store `Thien` beside
+     * `thien` and make two rows collide only in the application's eyes.
+     */
+    username: text("username").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check(
+      "users_username_lowercase",
+      sql`${table.username} = lower(${table.username})`,
+    ),
+  ],
+);
+
+/**
+ * One password per user, or none — passkey-only accounts have no row here.
+ *
+ * The hash, its salt and the cost parameters that produced it live together so
+ * the cost can be raised later: a login that verifies against outdated
+ * parameters rewrites the row with the current ones.
+ */
+export const userPasswords = pgTable("user_passwords", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  hash: bytea("hash").notNull(),
+  salt: bytea("salt").notNull(),
+  /** scrypt cost parameters. Shape is validated on read, not by the column. */
+  params: jsonb("params").notNull(),
   createdAt: createdAt(),
+  updatedAt: timestampTz("updated_at").notNull().defaultNow(),
 });
 
 export const userCredentials = pgTable(
@@ -120,9 +160,14 @@ export const userInvites = pgTable(
   (table) => [index("user_invites_created_by_idx").on(table.createdBy)],
 );
 
-export const usersRelations = relations(users, ({ many }) => ({
+export const usersRelations = relations(users, ({ many, one }) => ({
   credentials: many(userCredentials),
   sessions: many(sessions),
+  password: one(userPasswords),
+}));
+
+export const userPasswordsRelations = relations(userPasswords, ({ one }) => ({
+  user: one(users, { fields: [userPasswords.userId], references: [users.id] }),
 }));
 
 export const userCredentialsRelations = relations(userCredentials, ({ one }) => ({

@@ -60,7 +60,7 @@ beforeEach(async () => {
 
   const [row] = await db
     .insert(users)
-    .values({ displayName: "Lifter", isAdmin: false })
+    .values({ username: "account-route-1", displayName: "Lifter", isAdmin: false })
     .returning({ id: users.id });
   if (!row) throw new Error("failed to create the test user");
   userId = row.id;

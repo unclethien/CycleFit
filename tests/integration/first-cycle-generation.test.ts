@@ -110,7 +110,11 @@ beforeEach(async () => {
   await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db.insert(users).values({
+    id: userId,
+    username: "first-cycle-generation-1",
+    displayName: "Planner",
+  });
   await db.insert(userProfiles).values({
     userId,
     timezone: "UTC",
@@ -499,7 +503,11 @@ describe("the run and draft records", () => {
     const [mine] = await draftsOf();
 
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "first-cycle-generation-2",
+      displayName: "Someone else",
+    });
     await db.transaction(async (tx) => {
       await supersede(tx, otherId, mine?.id as string);
     });
