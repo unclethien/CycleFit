@@ -1,0 +1,166 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import nextConfig from "../../next.config";
+
+/**
+ * The runtime image must contain everything the one-off scripts import.
+ *
+ * `scripts/db-migrate.ts` and `scripts/import-exercises.ts` run inside the
+ * deployed container as plain TypeScript on Node's type stripping, so every
+ * module they reach ships as raw source — nothing bundles them. Dependency
+ * tracing never sees them either, because no request path imports them, which
+ * leaves `outputFileTracingIncludes["/api/health"]` in next.config.ts as the
+ * only thing that copies their closure into the image.
+ *
+ * A hand-kept list of those files drifts the moment the schema imports one more
+ * shared module, and drifts silently: the repo builds, the tests pass, and the
+ * gap appears only on the deploy box. It did — `pnpm import:exercises` failed
+ * there with ERR_MODULE_NOT_FOUND for src/lib/settings/appearance.ts, reached
+ * through src/server/db/schema/profile.ts, and the package zod was missing for
+ * the same reason: the compiled routes bundle zod, so tracing never copied it
+ * for raw-source use.
+ *
+ * This walks the closure the way Node will and asserts the config still covers
+ * it. It reads the include list from next.config.ts directly, by importing the
+ * config module, so the test can never disagree with what the build uses.
+ */
+
+/**
+ * Both scripts themselves are copied by the Dockerfile (`COPY … /app/scripts`),
+ * not by tracing, so they are walked but not required to match an include.
+ */
+const ENTRY_SCRIPTS = ["scripts/db-migrate.ts", "scripts/import-exercises.ts"];
+
+const HEALTH_INCLUDES = nextConfig.outputFileTracingIncludes?.["/api/health"] ?? [];
+
+/** `import … from "x"`, including multi-line and type-only forms. */
+const IMPORT_FROM = /^import\s+(?:type\s+)?[^;'"]*?\sfrom\s*["']([^"']+)["']/gm;
+/** `import "x"` — side-effect only. */
+const SIDE_EFFECT_IMPORT = /^import\s*["']([^"']+)["']/gm;
+/** `export * from "x"` / `export { … } from "x"`, type-only or not. */
+const REEXPORT_FROM =
+  /^export\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*["']([^"']+)["']/gm;
+/** `import("x")`. */
+const DYNAMIC_IMPORT = /\bimport\(\s*["']([^"']+)["']\s*\)/g;
+
+type Closure = {
+  /** Repo-relative paths of every source file the scripts reach. */
+  files: Set<string>;
+  /** Bare package names reached, without subpaths. */
+  packages: Set<string>;
+  /** Specifiers that looked local but resolved to no file. */
+  unresolved: string[];
+};
+
+function specifiers(source: string): Set<string> {
+  const found = new Set<string>();
+
+  for (const pattern of [
+    IMPORT_FROM,
+    SIDE_EFFECT_IMPORT,
+    REEXPORT_FROM,
+    DYNAMIC_IMPORT,
+  ]) {
+    for (const match of source.matchAll(pattern)) {
+      found.add(match[1] as string);
+    }
+  }
+
+  return found;
+}
+
+function isFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile();
+}
+
+/** `@/` maps to `src/` (tsconfig paths); everything else is relative. */
+function resolveLocal(fromFile: string, specifier: string): string | null {
+  const base = specifier.startsWith("@/")
+    ? join("src", specifier.slice(2))
+    : join(dirname(fromFile), specifier);
+
+  return (
+    [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")].find(isFile) ?? null
+  );
+}
+
+/** `drizzle-orm/node-postgres` is installed as `drizzle-orm`. */
+function packageName(specifier: string): string {
+  const segments = specifier.split("/");
+
+  return specifier.startsWith("@")
+    ? segments.slice(0, 2).join("/")
+    : (segments[0] ?? specifier);
+}
+
+function walkClosure(entries: string[]): Closure {
+  const closure: Closure = { files: new Set(), packages: new Set(), unresolved: [] };
+  const queue = [...entries];
+
+  while (queue.length > 0) {
+    const file = queue.pop() as string;
+
+    if (closure.files.has(file)) continue;
+    closure.files.add(file);
+
+    for (const specifier of specifiers(readFileSync(file, "utf8"))) {
+      if (specifier.startsWith("node:")) continue;
+
+      if (!specifier.startsWith(".") && !specifier.startsWith("@/")) {
+        closure.packages.add(packageName(specifier));
+        continue;
+      }
+
+      const target = resolveLocal(file, specifier);
+
+      if (target === null) closure.unresolved.push(`${file} -> ${specifier}`);
+      else queue.push(target);
+    }
+  }
+
+  return closure;
+}
+
+/**
+ * The include globs are all directory copies, so a prefix test is enough:
+ * an entry written as "./<dir>" followed by a recursive wildcard covers every
+ * file under `<dir>/`. Anything else (a plain file such as "./NOTICE.md") is
+ * matched literally.
+ */
+function coversPath(include: string, path: string): boolean {
+  const directory = /^\.\/(.+)\/\*\*\/\*$/.exec(include)?.[1];
+
+  return directory === undefined
+    ? include === `./${path}`
+    : path.startsWith(`${directory}/`);
+}
+
+describe("runtime image tracing", () => {
+  const closure = walkClosure(ENTRY_SCRIPTS);
+
+  it("walks a closure that actually reaches past the two scripts", () => {
+    // Guards the rest of the file against passing because the walk found
+    // nothing: appearance.ts is the module whose absence broke the deploy.
+    expect(closure.unresolved).toEqual([]);
+    expect([...closure.files]).toContain("src/lib/settings/appearance.ts");
+  });
+
+  it("includes every source file the scripts import in the runtime image", () => {
+    const missing = [...closure.files]
+      .filter((file) => !ENTRY_SCRIPTS.includes(file))
+      .filter((file) => !HEALTH_INCLUDES.some((include) => coversPath(include, file)))
+      .sort();
+
+    expect(missing).toEqual([]);
+  });
+
+  it("includes every package those files import, which bundling hides", () => {
+    const missing = [...closure.packages]
+      .filter((name) => !HEALTH_INCLUDES.includes(`./node_modules/${name}/**/*`))
+      .sort();
+
+    expect(missing).toEqual([]);
+  });
+});
