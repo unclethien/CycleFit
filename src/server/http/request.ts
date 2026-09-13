@@ -7,6 +7,7 @@ import { env } from "@/server/env";
 import {
   checkRateLimit,
   clientKey,
+  peekRateLimit,
   type RateLimitRule,
 } from "@/server/http/rate-limit";
 
@@ -80,10 +81,30 @@ export function enforceRateLimit(
     clientKey(request, scope, env.TRUSTED_PROXY_HOPS),
     rule,
   );
-  if (result.ok) return null;
 
+  return result.ok ? null : rateLimited(result.retryAfterSeconds);
+}
+
+/**
+ * The same 429 for a key the route computed itself, such as the account a
+ * sign-in names rather than the address it came from.
+ *
+ * Reports the window without spending it: the rules this serves count failures,
+ * and the route records those itself with `checkRateLimit` once it knows the
+ * attempt failed.
+ */
+export function enforceRateLimitKey(
+  key: string,
+  rule: RateLimitRule,
+): NextResponse | null {
+  const result = peekRateLimit(key, rule);
+
+  return result.ok ? null : rateLimited(result.retryAfterSeconds);
+}
+
+function rateLimited(retryAfterSeconds: number): NextResponse {
   return apiError("rate_limited", "Too many requests. Try again shortly.", {
-    headers: { "Retry-After": String(result.retryAfterSeconds) },
+    headers: { "Retry-After": String(retryAfterSeconds) },
   });
 }
 

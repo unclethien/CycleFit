@@ -6,8 +6,6 @@ import {
   buildRegistrationOptions,
   sweepExpiredChallenges,
 } from "@/server/auth/webauthn";
-import { displayNameSchema } from "@/lib/auth/display-name";
-import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { getSessionUser, sweepExpiredSessions } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -20,12 +18,8 @@ import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request
 export const dynamic = "force-dynamic";
 
 const bodySchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("registration"),
-    displayName: displayNameSchema,
-    /** Required for every registration after the first user. */
-    inviteToken: z.string().trim().min(1).max(200).optional(),
-  }),
+  /** Adding a passkey to the signed-in account; accounts are created with a password. */
+  z.object({ kind: z.literal("registration") }),
   z.object({ kind: z.literal("authentication") }),
 ]);
 
@@ -48,33 +42,17 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json(await buildAuthenticationOptions());
   }
 
-  // An already-signed-in user is adding a second passkey.
+  // A passkey is always added to an existing account: registration creates the
+  // account with a username and password, and this ceremony only adds a way to
+  // sign into it.
   const currentUser = await getSessionUser();
-  if (currentUser) {
-    return NextResponse.json(
-      await buildRegistrationOptions({
-        userName: currentUser.displayName,
-        userDisplayName: currentUser.displayName,
-        userId: currentUser.id,
-      }),
-    );
-  }
-
-  const bootstrap = await isFirstUserBootstrap();
-  if (!bootstrap) {
-    const { inviteToken } = body.data;
-    if (!inviteToken) {
-      return apiError("forbidden", "Registration requires an invite.");
-    }
-    if (!(await findUsableInvite(inviteToken))) {
-      return apiError("forbidden", "This invite is invalid, used, or expired.");
-    }
-  }
+  if (!currentUser) return apiError("unauthorized", "Sign in required.");
 
   return NextResponse.json(
     await buildRegistrationOptions({
-      userName: body.data.displayName,
-      userDisplayName: body.data.displayName,
+      userName: currentUser.username,
+      userDisplayName: currentUser.displayName,
+      userId: currentUser.id,
     }),
   );
 }

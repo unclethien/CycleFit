@@ -101,7 +101,12 @@ export const authChallenges = pgTable(
   "auth_challenges",
   {
     id: primaryKeyId(),
-    /** Null during first-user registration, when no user row exists yet. */
+    /**
+     * Null for a sign-in challenge, which is answered by whichever discoverable
+     * credential the authenticator offers. A registration challenge always
+     * names its user: accounts are created with a username and password, so
+     * adding a passkey is the only thing a registration ceremony does.
+     */
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     challenge: text("challenge").notNull(),
     kind: authChallengeKind("kind").notNull(),

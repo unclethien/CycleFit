@@ -52,10 +52,10 @@ export async function DELETE(
   });
 
   if (!result.ok) {
-    if (result.reason === "last_passkey") {
+    if (result.reason === "last_method") {
       return apiError(
         "conflict",
-        "This is your only passkey. Add another before removing this one.",
+        "This is your only way to sign in. Set a password or add another passkey before removing it.",
       );
     }
     return apiError("not_found", "Passkey not found.");

@@ -10,10 +10,12 @@ import { listPasskeys, removePasskey, renamePasskey } from "@/server/auth/passke
  * Passkey management against a real Postgres.
  *
  * Two invariants matter here and both are enforced in SQL rather than in the
- * UI: a user can only ever touch their own credentials, and the last passkey
- * cannot be removed (which would lock a single-user instance out of its own
- * data, recoverable only through the break-glass path in
- * TRUENAS_DEPLOYMENT.md).
+ * UI: a user can only ever touch their own credentials, and an account is never
+ * left with no way to sign in (which would lock a single-user instance out of
+ * its own data, recoverable only through the break-glass path in
+ * TRUENAS_DEPLOYMENT.md). The accounts here hold no password, so their last
+ * passkey is their last method; the password side of that rule lives in
+ * passkey-last-method.test.ts.
  */
 
 async function resetTables(): Promise<void> {
@@ -167,13 +169,13 @@ describe("removal", () => {
     expect(await listPasskeys(userId)).toHaveLength(1);
   });
 
-  it("refuses to remove the last passkey, which would lock the user out", async () => {
+  it("refuses to remove the last passkey of a passkey-only account", async () => {
     const userId = await createUser("Owner");
     const only = await addPasskey(userId, "iPhone");
 
     expect(await removePasskey(userId, only)).toEqual({
       ok: false,
-      reason: "last_passkey",
+      reason: "last_method",
     });
 
     expect(await listPasskeys(userId)).toHaveLength(1);
@@ -186,7 +188,7 @@ describe("removal", () => {
     await addPasskey(ownerId, "iPhone");
     const target = await addPasskey(ownerId, "Laptop");
 
-    // The attacker has two of their own, so the last-passkey guard is not what
+    // The attacker has two of their own, so the last-method guard is not what
     // stops this — the ownership scope is.
     await addPasskey(attackerId, "Attacker A");
     await addPasskey(attackerId, "Attacker B");
@@ -244,7 +246,7 @@ describe("removing a passkey revokes sessions", () => {
 
     const result = await removePasskey(userId, target);
 
-    expect(result).toEqual({ ok: false, reason: "last_passkey" });
+    expect(result).toEqual({ ok: false, reason: "last_method" });
     // The guard returns before any delete, so the session must survive.
     expect(await countSessions(userId)).toBe(1);
   });
@@ -269,6 +271,6 @@ describe("removing a passkey revokes sessions", () => {
     // must never be left with nothing to sign in with.
     expect(await countPasskeys(userId)).toBeGreaterThanOrEqual(1);
     expect(results.filter((r) => r.ok)).toHaveLength(passkeyIds.length - 1);
-    expect(results.some((r) => !r.ok && r.reason === "last_passkey")).toBe(true);
+    expect(results.some((r) => !r.ok && r.reason === "last_method")).toBe(true);
   });
 });

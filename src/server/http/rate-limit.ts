@@ -38,6 +38,20 @@ export type RateLimitRule = {
 /** Auth ceremonies: tight, because these are the credential-guessing surface. */
 export const AUTH_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 60_000 };
 
+/**
+ * Failed password sign-ins for ONE username, on top of the per-address rule.
+ *
+ * Ten in fifteen minutes is far above a person mistyping and far below anything
+ * useful for guessing, and the key is the name rather than the address so a
+ * distributed attempt gains nothing by rotating addresses. Only failures are
+ * recorded (the login route peeks before verifying), so signing in from several
+ * devices never spends the budget.
+ */
+export const PASSWORD_LOGIN_RATE_LIMIT: RateLimitRule = {
+  limit: 10,
+  windowMs: 15 * 60_000,
+};
+
 /** Ordinary mutations: loose enough that fast set logging never trips it. */
 export const MUTATION_RATE_LIMIT: RateLimitRule = { limit: 120, windowMs: 60_000 };
 
@@ -80,6 +94,35 @@ export function checkRateLimit(key: string, rule: RateLimitRule): RateLimitResul
   const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
 
   if (existing.count > rule.limit) {
+    return { ok: false, retryAfterSeconds, remaining: 0 };
+  }
+
+  return {
+    ok: true,
+    retryAfterSeconds,
+    remaining: rule.limit - existing.count,
+  };
+}
+
+/**
+ * Reports a key's window WITHOUT counting against it.
+ *
+ * For limits that count failures rather than attempts: the caller peeks before
+ * doing the expensive, possibly-successful work, and calls `checkRateLimit`
+ * only when that work failed. Counting the attempt up front would make ten
+ * successful sign-ins lock the account they succeeded on.
+ */
+export function peekRateLimit(key: string, rule: RateLimitRule): RateLimitResult {
+  const now = Date.now();
+  const existing = windows.get(key);
+
+  if (!existing || existing.resetAt <= now) {
+    return { ok: true, retryAfterSeconds: 0, remaining: rule.limit };
+  }
+
+  const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+
+  if (existing.count >= rule.limit) {
     return { ok: false, retryAfterSeconds, remaining: 0 };
   }
 

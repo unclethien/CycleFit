@@ -80,7 +80,14 @@ describe("PUT /api/settings/account", () => {
     // Trimmed by the shared schema, so registration and this route cannot
     // disagree about what the stored name is.
     expect(await response.json()).toEqual({
-      user: { id: userId, displayName: "Thien", isAdmin: false },
+      user: {
+        id: userId,
+        // The sign-in name is not what this route writes, and it comes back
+        // unchanged: it is immutable after registration.
+        username: "account-route-1",
+        displayName: "Thien",
+        isAdmin: false,
+      },
     });
     expect(await storedName(userId)).toBe("Thien");
   });
@@ -92,6 +99,7 @@ describe("PUT /api/settings/account", () => {
 
     expect(await getSessionUser()).toEqual({
       id: userId,
+      username: "account-route-1",
       displayName: "Thien",
       isAdmin: false,
     });
