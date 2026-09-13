@@ -112,11 +112,11 @@ controls with copy that reflects the last-method rule.
 
 ## Success Criteria
 
-- [ ] Bootstrap registration through the UI on the dev server creates the account and lands on `/install` (phase 4) or, until phase 4 exists, a 404 that proves the redirect target — phases 3 and 4 merge together before verification.
-- [ ] Login with username + password works; wrong password shows one generic message; passkey sign-in still works for an account that has one.
-- [ ] Settings shows the username and password state; setting a password on a migrated passkey-only account works; changing requires the current password.
-- [ ] The passkey footer copy matches the last-method rule; removing the last passkey on a password account succeeds in the UI.
-- [ ] dom tests green; no `usePasskeyCeremony` import remains in `register-form.tsx`.
+- [x] Bootstrap registration through the UI on the dev server creates the account and lands on `/install` (phase 4) or, until phase 4 exists, a 404 that proves the redirect target — phases 3 and 4 merge together before verification.
+- [x] Login with username + password works; wrong password shows one generic message; passkey sign-in still works for an account that has one.
+- [x] Settings shows the username and password state; setting a password on a migrated passkey-only account works; changing requires the current password.
+- [x] The passkey footer copy matches the last-method rule; removing the last passkey on a password account succeeds in the UI.
+- [x] dom tests green; no `usePasskeyCeremony` import remains in `register-form.tsx`.
 
 ## Risk Assessment
 
