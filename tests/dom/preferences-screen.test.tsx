@@ -164,6 +164,18 @@ function renderScreen(
 
 beforeEach(() => {
   resetUi();
+
+  // jsdom has no matchMedia, and the install-help sheet asks whether this
+  // document is the installed app.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+
   sent = [];
   putStatus = 200;
   getStatus = 200;
@@ -570,5 +582,76 @@ describe("preferences screen", () => {
     );
     await user.click(screen.getByTestId("close-licence"));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers training setup to a fully onboarded profile too", async () => {
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+
+    const link = await screen.findByTestId("training-setup-link");
+    expect(link.getAttribute("href")).toBe("/onboarding");
+    // The schedule fields stay where they were; the link is an addition.
+    expect(screen.getByTestId("preferences-workouts-per-week")).toBeDefined();
+    expect(screen.queryByTestId("training-setup-unsaved")).toBeNull();
+  });
+
+  it("warns before training setup carries unsaved settings away", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+
+    await screen.findByTestId("preferences-wake-lock");
+    await user.click(screen.getByTestId("preferences-wake-lock"));
+
+    expect(await screen.findByTestId("training-setup-unsaved")).toBeDefined();
+    // The link is still there: the warning explains, it does not block.
+    expect(screen.getByTestId("training-setup-link").getAttribute("href")).toBe(
+      "/onboarding",
+    );
+  });
+
+  it("re-opens install help without touching the dismissal flag", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("cyclefit:a2hs-dismissed", "1");
+    renderScreen();
+
+    await screen.findByTestId("install-help-row");
+    await user.click(screen.getByTestId("install-help-row"));
+
+    expect(await screen.findByRole("dialog")).toBeDefined();
+    expect(localStorage.getItem("cyclefit:a2hs-dismissed")).toBe("1");
+
+    await user.click(screen.getByTestId("close-install-help"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(localStorage.getItem("cyclefit:a2hs-dismissed")).toBe("1");
+  });
+
+  it("keeps install help reachable when the preferences read fails", async () => {
+    const user = userEvent.setup();
+    getStatus = 503;
+    renderScreen();
+
+    await screen.findByTestId("preferences-load-error");
+    await user.click(screen.getByTestId("install-help-row"));
+    expect(await screen.findByRole("dialog")).toBeDefined();
+  });
+
+  it("does not lose an unsaved edit while install help is open", async () => {
+    const user = userEvent.setup();
+    renderScreen({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+
+    await screen.findByTestId("preferences-wake-lock");
+    await user.click(screen.getByTestId("preferences-wake-lock"));
+    const before = screen
+      .getByTestId("preferences-wake-lock")
+      .getAttribute("aria-checked");
+
+    await user.click(screen.getByTestId("install-help-row"));
+    await screen.findByRole("dialog");
+    await user.click(screen.getByTestId("close-install-help"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect(
+      screen.getByTestId("preferences-wake-lock").getAttribute("aria-checked"),
+    ).toBe(before);
+    expect(sent).toEqual([]);
   });
 });

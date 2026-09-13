@@ -94,23 +94,41 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
         <div className="t-head">Install CycleFit</div>
       </div>
 
-      {isIos() ? (
-        <p className="muted small" style={{ marginBottom: 12 }}>
-          Tap the Share button, then <strong>Add to Home Screen</strong>. Running from
-          the Home Screen is what lets your workouts survive with no signal at the gym —
-          a Safari tab doesn&rsquo;t get the same guarantees.
-        </p>
-      ) : (
-        <p className="muted small" style={{ marginBottom: 12 }}>
-          Install CycleFit from your browser&rsquo;s menu (look for
-          &ldquo;Install&rdquo; or &ldquo;Add to Home Screen&rdquo;) so it opens like an
-          app and works offline.
-        </p>
-      )}
+      <InstallInstructions ios={isIos()} />
 
       <Button onClick={dismiss} data-testid="dismiss-install-guidance">
         Got it
       </Button>
     </aside>
+  );
+}
+
+/**
+ * The steps themselves, without the card around them.
+ *
+ * Shared with the Settings sheet (`install-help-sheet.tsx`), which re-opens the
+ * same explanation on demand — the card here hides itself once dismissed, and
+ * the explanation has to outlive that.
+ *
+ * `ios` is passed in rather than read here so the caller decides how it learned
+ * the answer: this card only ever renders after hydration, while the sheet
+ * reads it through `usePlatform`.
+ */
+export function InstallInstructions({ ios }: { ios: boolean }) {
+  if (ios) {
+    return (
+      <p className="muted small" style={{ marginBottom: 12 }}>
+        Tap the Share button, then <strong>Add to Home Screen</strong>. Running from the
+        Home Screen is what lets your workouts survive with no signal at the gym &mdash;
+        a Safari tab doesn&rsquo;t get the same guarantees.
+      </p>
+    );
+  }
+
+  return (
+    <p className="muted small" style={{ marginBottom: 12 }}>
+      Install CycleFit from your browser&rsquo;s menu (look for &ldquo;Install&rdquo; or
+      &ldquo;Add to Home Screen&rdquo;) so it opens like an app and works offline.
+    </p>
   );
 }
