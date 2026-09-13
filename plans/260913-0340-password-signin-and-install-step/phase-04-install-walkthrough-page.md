@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Install walkthrough page"
-status: pending
+status: completed
 priority: P1
 effort: "6h"
 dependencies: [3]
@@ -57,9 +57,9 @@ journey around password registration.
   - iOS: 1 Tap Share, 2 Add to Home Screen, 3 Add; then the signed-out note.
   - Android: Install button when `available`, else 1 Open the Chrome menu,
     2 Install app / Add to Home screen, 3 Install.
-  Buttons: primary "Continue" (`data-testid="install-continue"`) → sets
-  `DISMISSED_KEY`, `router.push("/today")`. Test ids `install-steps-ios`,
-  `install-steps-android`, `install-native-button`.
+    Buttons: primary "Continue" (`data-testid="install-continue"`) → sets
+    `DISMISSED_KEY`, `router.push("/today")`. Test ids `install-steps-ios`,
+    `install-steps-android`, `install-native-button`.
 - `src/app/install/page.tsx` — Server Component: `requirePageUser()`,
   `metadata.title = "Install"`, `dynamic = "force-dynamic"`, renders the
   walkthrough. Sibling of `src/app/onboarding/page.tsx`, outside the `(app)`
@@ -95,13 +95,13 @@ journey around password registration.
    → fill username, name, password → lands on `/install` (assert heading and
    `install-continue`) → Continue → `/today|/onboarding` → `/settings/security`
    shows the username and the password state "Set" → add a passkey with the virtual authenticator (`passkey-row` count
-   1) → create invite → sign out → sign in with password → sign out → sign
-   in with passkey → remove the only passkey (allowed because a password
-   exists) → sign out. Second journey: invite-only registration with password
-   (no invite → forbidden message; with invite → success). Third: wrong
-   password shows the generic error; a passkey-only account cannot remove its
-   last passkey is now covered by an integration test (phase 2) since the UI
-   cannot create one.
+   1. → create invite → sign out → sign in with password → sign out → sign
+      in with passkey → remove the only passkey (allowed because a password
+      exists) → sign out. Second journey: invite-only registration with password
+      (no invite → forbidden message; with invite → success). Third: wrong
+      password shows the generic error; a passkey-only account cannot remove its
+      last passkey is now covered by an integration test (phase 2) since the UI
+      cannot create one.
 5. Grep other e2e specs for the old registration flow and switch them to the
    password helper.
 6. Run `pnpm test` (dom) and `pnpm lint`/`typecheck`. Run `pnpm test:e2e`
