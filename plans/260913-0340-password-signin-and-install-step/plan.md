@@ -1,7 +1,7 @@
 ---
 title: "Password sign-in and install step"
 description: "Username + password account creation and sign-in ahead of passkeys, passkeys added later from Settings, and a post-registration /install walkthrough for iOS and Android"
-status: pending
+status: in-progress
 priority: P1
 effort: "3-4d"
 tags: [auth, password, passkeys, pwa, install, settings, deploy]
@@ -47,23 +47,23 @@ commit secrets; docs use placeholders, never the real hostname or addresses.
 
 ## Goals
 
-| # | Goal | Priority |
-|---|------|----------|
-| 1 | Create an account and sign in with username + password on the deployed origin; passkeys remain a supported sign-in and can be added from Settings | P1 |
-| 2 | Password guessing is blunted per username as well as per client address, and the login response never reveals which of username or password was wrong | P1 |
-| 3 | A new user sees platform-specific install steps once after registration, including the iPhone note that the Home Screen app opens signed out | P1 |
-| 4 | A forgotten password is recoverable by the operator without hand-written SQL | P2 |
-| 5 | Docs, ADR, `pnpm verify`, integration and e2e coverage, and the VM deployment reflect the new auth model | P1 |
+| #   | Goal                                                                                                                                                  | Priority |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 1   | Create an account and sign in with username + password on the deployed origin; passkeys remain a supported sign-in and can be added from Settings     | P1       |
+| 2   | Password guessing is blunted per username as well as per client address, and the login response never reveals which of username or password was wrong | P1       |
+| 3   | A new user sees platform-specific install steps once after registration, including the iPhone note that the Home Screen app opens signed out          | P1       |
+| 4   | A forgotten password is recoverable by the operator without hand-written SQL                                                                          | P2       |
+| 5   | Docs, ADR, `pnpm verify`, integration and e2e coverage, and the VM deployment reflect the new auth model                                              | P1       |
 
 ## Phases
 
-| # | Phase | Status |
-|---|-------|--------|
-| 1 | [Phase 1: Data model and password core](./phase-01-start.md) | Pending |
-| 2 | [Phase 2: Password routes and last-method guard](./phase-02-password-routes-and-last-method-guard.md) | Pending |
-| 3 | [Phase 3: Register/login UI and Settings](./phase-03-register-login-ui-and-settings.md) | Pending |
-| 4 | [Phase 4: Install walkthrough page](./phase-04-install-walkthrough-page.md) | Pending |
-| 5 | [Phase 5: Recovery script, docs, verify and deploy](./phase-05-recovery-script-docs-verify-deploy.md) | Pending |
+| #   | Phase                                                                                                 | Status               |
+| --- | ----------------------------------------------------------------------------------------------------- | -------------------- |
+| 1   | [Phase 1: Data model and password core](./phase-01-start.md)                                          | Completed 2026-09-13 |
+| 2   | [Phase 2: Password routes and last-method guard](./phase-02-password-routes-and-last-method-guard.md) | Completed 2026-09-13 |
+| 3   | [Phase 3: Register/login UI and Settings](./phase-03-register-login-ui-and-settings.md)               | Completed 2026-09-13 |
+| 4   | [Phase 4: Install walkthrough page](./phase-04-install-walkthrough-page.md)                           | Completed 2026-09-13 |
+| 5   | [Phase 5: Recovery script, docs, verify and deploy](./phase-05-recovery-script-docs-verify-deploy.md) | In progress          |
 
 Dependencies: 2 → 1; 3 → 2; 4 → 3 (register form pushes `/install`);
 5 → 1–4. Phases 3 and 4 touch disjoint files after phase 2 lands and may be

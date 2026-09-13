@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Register/login UI and Settings"
-status: pending
+status: completed
 priority: P1
 effort: "6h"
 dependencies: [2]
