@@ -146,12 +146,22 @@ export const reviewKeys = {
  * Coach conversations. `thread` holds the thread row and its messages together
  * because that is how the server answers and how the screen renders: splitting
  * them would only let a reply appear beside a header from before it.
+ *
+ * Every key carries the account it belongs to. A conversation is the most
+ * private thing this app stores — it names injuries, it quotes the log, and the
+ * server answers it from the session cookie. Two people sharing a browser would
+ * otherwise meet each other's threads in the cache between the switch and the
+ * first refetch, and a reply still in flight when the account changed would land
+ * on the key the next person is reading. `owner` is the whole of one account's
+ * coach cache, so a switch can cancel and remove exactly that and nothing else.
  */
 export const coachKeys = {
   all: ["coach"] as const,
-  lists: () => [...coachKeys.all, "list"] as const,
-  threads: () => [...coachKeys.all, "thread"] as const,
-  thread: (threadId: string) => [...coachKeys.threads(), threadId] as const,
+  owner: (userId: string) => [...coachKeys.all, userId] as const,
+  lists: (userId: string) => [...coachKeys.owner(userId), "list"] as const,
+  threads: (userId: string) => [...coachKeys.owner(userId), "thread"] as const,
+  thread: (userId: string, threadId: string) =>
+    [...coachKeys.threads(userId), threadId] as const,
 };
 
 /**

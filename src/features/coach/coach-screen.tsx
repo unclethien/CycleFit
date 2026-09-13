@@ -1,40 +1,61 @@
 "use client";
 
-import Link from "next/link";
+import { useEffect } from "react";
 
-import { Icon } from "@/components/icon";
-import { CoachConversation } from "@/features/coach/coach-conversation";
+import {
+  enterCoachRoute,
+  leaveCoachRoute,
+  useCoachPanel,
+} from "@/features/coach/coach-panel-store";
 
 /**
- * `/coach` — asking the coach about your own plan, full screen.
+ * `/coach` — the bridge between the verified page and the one conversation.
  *
- * The same conversation the floating panel hosts, given a whole screen: a deep
- * link that survives a reload, the honest explanation on a deployment with no
- * model behind the coach, and the roomy reading of a long answer. Everything
- * below the header belongs to `CoachConversation`; this file owns only the
- * frame and the way back to Today.
+ * The conversation is not here. It is mounted once by `CoachHost` in the
+ * `(app)` layout, which is what lets a draft, a reply in flight and an
+ * unapproved proposal survive being expanded to this screen and minimized back
+ * to the panel. Moving the subtree into this route would undo exactly that.
+ *
+ * What this route does own is the three facts the client cannot honestly guess:
+ * which account the server verified for this request, the name the user gave
+ * the coach, and whether this deployment has a model behind it at all. It hands
+ * them to the host and steps aside.
+ *
+ * Until the host has them it keeps the header and says what is happening, so a
+ * direct address or a reload never shows a blank page. Only one of the two is
+ * ever on screen, so the screen has one main landmark and one `h1`.
  */
 export function CoachScreen({
+  userId,
   coachName,
   aiEnabled,
 }: {
+  /** The account `requirePageUser` verified for this request. */
+  userId: string;
   coachName: string;
   /** Whether this deployment has a model behind the coach at all. */
   aiEnabled: boolean;
 }) {
+  const { route } = useCoachPanel();
+
+  useEffect(() => {
+    enterCoachRoute({ userId, coachName, aiEnabled });
+    return () => {
+      leaveCoachRoute();
+    };
+  }, [userId, coachName, aiEnabled]);
+
+  if (route !== null) return null;
+
   return (
-    <main className="page">
+    <main className="page" data-testid="coach-route-loading">
       <div className="hdr">
         <div>
           <h1>{coachName}</h1>
           <div className="sub">Ask about your plan, your log and what to do next</div>
         </div>
-        <Link href="/today" className="iconbtn" aria-label="Today">
-          <Icon name="house" />
-        </Link>
       </div>
-
-      <CoachConversation coachName={coachName} aiEnabled={aiEnabled} host="route" />
+      <p className="muted small">Opening your conversation…</p>
     </main>
   );
 }

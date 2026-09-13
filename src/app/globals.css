@@ -2092,9 +2092,67 @@ body.resting .app-shell {
     border-top: var(--hair) solid var(--sep-op);
   }
 
+  /* The same frame given the whole screen, on `/coach`. Only the framing
+     changes: the conversation inside `.bd` is the same subtree that was in the
+     panel a moment ago, so none of this may alter its box. It stops above the
+     tab bar rather than covering it, because the route is still a destination
+     in the bar. */
+  #coach-panel.full {
+    top: 0;
+    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    max-height: none;
+    background: var(--bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 0;
+    box-shadow: none;
+    /* A page does not slide up from the bottom edge; a panel does. */
+    animation: none;
+  }
+  /* The panel's title row read as a page header: `.page`'s column and padding,
+     `.hdr`'s type and baseline alignment. */
+  #coach-panel.full > .hd,
+  #coach-panel.full > .bd {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding-left: var(--pad);
+    padding-right: var(--pad);
+  }
+  #coach-panel.full > .hd {
+    align-items: flex-end;
+    padding-top: calc(var(--sat) + 8px);
+    padding-bottom: 14px;
+    border-bottom: 0;
+  }
+  #coach-panel.full > .hd .nm {
+    white-space: normal;
+    overflow: visible;
+  }
+  #coach-panel.full > .hd h1 {
+    font-size: 34px;
+    line-height: 1.06;
+    font-weight: 700;
+    letter-spacing: -0.028em;
+  }
+  #coach-panel.full > .hd .sub {
+    color: var(--label-2);
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: -0.006em;
+    margin-top: 4px;
+  }
+  #coach-panel.full > .bd {
+    padding-top: 0;
+  }
+  /* The sticky composer sits on the page's own ground here, not a card's. */
+  #coach-panel.full .coach-composer {
+    background: var(--bg);
+  }
+
   /* Wide enough to read the plan beside the conversation instead of under it. */
   @media (min-width: 48rem) {
-    #coach-panel {
+    #coach-panel:not(.full) {
       left: auto;
       right: 16px;
       width: min(26rem, 100vw - 2rem);
@@ -2103,7 +2161,7 @@ body.resting .app-shell {
       border-radius: var(--r-xl);
       overflow: hidden;
     }
-    #coach-panel > .bd {
+    #coach-panel:not(.full) > .bd {
       padding-bottom: 8px;
     }
   }
