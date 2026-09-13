@@ -30,7 +30,11 @@ async function resetTables(): Promise<void> {
 async function createUser(displayName: string, isAdmin = false): Promise<string> {
   const [row] = await db
     .insert(users)
-    .values({ displayName, isAdmin })
+    .values({
+      username: displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      displayName,
+      isAdmin,
+    })
     .returning({ id: users.id });
 
   if (!row) throw new Error(`failed to create user ${displayName}`);

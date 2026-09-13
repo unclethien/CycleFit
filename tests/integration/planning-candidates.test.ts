@@ -67,7 +67,9 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "planning-candidates-1", displayName: "Planner" });
 });
 
 afterAll(async () => {

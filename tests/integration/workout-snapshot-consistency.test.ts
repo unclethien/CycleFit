@@ -40,7 +40,11 @@ beforeEach(async () => {
   await db.delete(users);
   catalog = await seedCatalog();
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Snapshot owner" });
+  await db.insert(users).values({
+    id: userId,
+    username: "workout-snapshot-consist-1",
+    displayName: "Snapshot owner",
+  });
   await db
     .insert(userProfiles)
     .values({ userId, timezone: "America/Chicago", unitSystem: "metric" });

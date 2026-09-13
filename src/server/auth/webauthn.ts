@@ -1,4 +1,5 @@
 import "server-only";
+import { randomBytes } from "node:crypto";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -218,6 +219,10 @@ export async function verifyRegistration(params: {
         .insert(users)
         .values({
           displayName: params.displayName,
+          // A passkey ceremony collects no sign-in name, so one is generated
+          // in the same shape the migration gave accounts that predate the
+          // column. The account signs in by passkey either way.
+          username: `user-${randomBytes(4).toString("hex")}`,
           // The bootstrapping user administers the instance; there is nobody
           // else who could grant it.
           isAdmin: isFirstUser,

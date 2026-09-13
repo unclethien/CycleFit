@@ -97,6 +97,7 @@ beforeEach(async () => {
 
   await db.insert(users).values({
     id: signedInUser.id,
+    username: "onboarding-route-1",
     displayName: "Lifter",
     isAdmin: false,
   });
@@ -419,7 +420,11 @@ describe("PUT /api/onboarding", () => {
 
   it("keeps one user's onboarding out of another's", async () => {
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "onboarding-route-2",
+      displayName: "Someone else",
+    });
     await db.insert(userProfiles).values({ userId: otherId });
 
     await PUT(put(validInput()));
@@ -439,7 +444,11 @@ describe("PUT /api/onboarding", () => {
 
   it("leaves another user's active restrictions alone when this one saves", async () => {
     const otherId = uuidv7();
-    await db.insert(users).values({ id: otherId, displayName: "Someone else" });
+    await db.insert(users).values({
+      id: otherId,
+      username: "onboarding-route-3",
+      displayName: "Someone else",
+    });
     await db.insert(userProfiles).values({ userId: otherId });
     await db
       .insert(movementRestrictions)

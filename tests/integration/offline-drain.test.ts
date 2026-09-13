@@ -98,7 +98,11 @@ beforeEach(async () => {
 
   authenticated = true;
   signedInUser.id = uuidv7();
-  await db.insert(users).values({ id: signedInUser.id, displayName: "Lifter" });
+  await db.insert(users).values({
+    id: signedInUser.id,
+    username: "offline-drain-1",
+    displayName: "Lifter",
+  });
   plan = await seedPlan({ userId: signedInUser.id, catalog });
 
   offline = createOfflineDb(`offline-drain-test-${(counter += 1)}`);
@@ -326,7 +330,11 @@ describe("what the real endpoint refuses", () => {
     });
     const engineUnderTest = engine(queueOwnerId);
     signedInUser.id = uuidv7();
-    await db.insert(users).values({ id: signedInUser.id, displayName: "Other" });
+    await db.insert(users).values({
+      id: signedInUser.id,
+      username: "offline-drain-2",
+      displayName: "Other",
+    });
 
     const outcome = await engineUnderTest.drain();
 

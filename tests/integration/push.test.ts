@@ -100,8 +100,8 @@ beforeEach(async () => {
   userId = uuidv7();
   otherUserId = uuidv7();
   await db.insert(users).values([
-    { id: userId, displayName: "Lifter", isAdmin: false },
-    { id: otherUserId, displayName: "Other", isAdmin: false },
+    { id: userId, username: "push-1", displayName: "Lifter", isAdmin: false },
+    { id: otherUserId, username: "push-2", displayName: "Other", isAdmin: false },
   ]);
 });
 

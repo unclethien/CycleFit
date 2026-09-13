@@ -43,8 +43,12 @@ beforeEach(async () => {
   userId = uuidv7();
   otherUserId = uuidv7();
   await db.insert(users).values([
-    { id: userId, displayName: "Lifter" },
-    { id: otherUserId, displayName: "Other Lifter" },
+    { id: userId, username: "previous-performance-1", displayName: "Lifter" },
+    {
+      id: otherUserId,
+      username: "previous-performance-2",
+      displayName: "Other Lifter",
+    },
   ]);
 
   plan = await seedPlan({ userId, catalog });

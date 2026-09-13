@@ -278,8 +278,8 @@ beforeEach(async () => {
   setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
 
   await db.insert(users).values([
-    { id: ownerId, displayName: "Edit owner" },
-    { id: otherId, displayName: "Edit other" },
+    { id: ownerId, username: "plan-edit-proposal-1", displayName: "Edit owner" },
+    { id: otherId, username: "plan-edit-proposal-2", displayName: "Edit other" },
   ]);
   await db.insert(userProfiles).values(
     [ownerId, otherId].map((userId) => ({

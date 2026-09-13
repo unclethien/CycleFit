@@ -24,7 +24,22 @@ breaking (renames/drops/type changes) without a decision record.
 
 ## Domain: identity & auth (M0)
 
-**users** — id, display_name, is_admin bool, created_at.
+**users** — id, username text unique, display_name, is_admin bool, created_at.
+`username` is the sign-in name: lower-case (enforced by a `username =
+lower(username)` check), 3–32 characters of `[a-z0-9._-]`, and never rewritten
+after creation — login and the per-name rate-limit key need an identifier that
+cannot move, while `display_name` stays free-form and editable in Settings.
+Accounts created before the column existed were backfilled with
+`user-<first 8 hex of id>` and can be renamed only by an operator.
+
+**user_passwords** — user_id PK/FK users cascade, hash bytea, salt bytea,
+params jsonb, created_at, updated_at. One row per password-holding user; a
+passkey-only account has none. scrypt (`node:crypto`, no native dependency in
+the runtime image); the cost parameters that produced the hash are stored
+beside it, so raising the cost later is a constant change plus a rehash on the
+next successful sign-in rather than a migration that cannot recompute
+anything. Owned by [`src/server/auth/password.ts`](../src/server/auth/password.ts)
+and [`src/server/auth/password-hash.ts`](../src/server/auth/password-hash.ts).
 
 **user_credentials** (passkeys) — id, user_id FK, credential_id text unique
 (base64url), public_key bytea, counter bigint, transports text[], label text,

@@ -60,7 +60,11 @@ async function registerUnderLock(
 
     const [user] = await tx
       .insert(users)
-      .values({ displayName, isAdmin: isFirstUser })
+      .values({
+        username: displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        displayName,
+        isAdmin: isFirstUser,
+      })
       .returning({ id: users.id });
 
     if (!user) throw new Error("Failed to create user");

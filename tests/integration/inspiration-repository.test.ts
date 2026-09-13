@@ -171,8 +171,12 @@ beforeEach(async () => {
   userId = uuidv7();
   otherUserId = uuidv7();
   await db.insert(users).values([
-    { id: userId, displayName: "Inbox Owner" },
-    { id: otherUserId, displayName: "Someone Else" },
+    { id: userId, username: "inspiration-repository-1", displayName: "Inbox Owner" },
+    {
+      id: otherUserId,
+      username: "inspiration-repository-2",
+      displayName: "Someone Else",
+    },
   ]);
 
   squatId = await seedExercise(EXERCISE_SLUGS[0], "Air Squat Variation");

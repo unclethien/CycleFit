@@ -90,7 +90,9 @@ beforeEach(async () => {
   catalog = await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Lifter" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "workout-snapshot-1", displayName: "Lifter" });
   await db.insert(userProfiles).values({ userId, timezone: "America/Chicago" });
 });
 
@@ -428,7 +430,11 @@ describe("the active session", () => {
     await applyWorkoutOperation({ userId, operation });
 
     const otherUserId = uuidv7();
-    await db.insert(users).values({ id: otherUserId, displayName: "Other Lifter" });
+    await db.insert(users).values({
+      id: otherUserId,
+      username: "workout-snapshot-2",
+      displayName: "Other Lifter",
+    });
 
     const snapshot = await getWorkoutSnapshot(otherUserId, NOW);
 

@@ -24,7 +24,12 @@ import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 import { buildStartSession, resetWorkouts, seedPlan } from "../fixtures/workout-plan";
 
-const owner = { id: "", displayName: "Recovery owner", isAdmin: false };
+const owner = {
+  id: "",
+  username: "recovery-owner",
+  displayName: "Recovery owner",
+  isAdmin: false,
+};
 vi.mock("@/server/auth/middleware", () => ({
   requireApiUser: async () => ({ ok: true, user: owner }),
 }));

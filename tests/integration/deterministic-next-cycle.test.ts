@@ -274,7 +274,11 @@ beforeEach(async () => {
 
   userId = uuidv7();
   signedInUser.id = userId;
-  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db.insert(users).values({
+    id: userId,
+    username: "deterministic-next-cycle-1",
+    displayName: "Planner",
+  });
   await db.insert(userProfiles).values({
     userId,
     timezone: "UTC",

@@ -139,7 +139,9 @@ beforeEach(async () => {
   await seedCatalog();
 
   userId = uuidv7();
-  await db.insert(users).values({ id: userId, displayName: "Planner" });
+  await db
+    .insert(users)
+    .values({ id: userId, username: "omnirouter-ai-runs-1", displayName: "Planner" });
   await db.insert(userProfiles).values({
     userId,
     timezone: "UTC",

@@ -111,8 +111,16 @@ beforeEach(async () => {
   ownerId = uuidv7();
   otherId = uuidv7();
   await db.insert(users).values([
-    { id: ownerId, displayName: "Coach storage fixture" },
-    { id: otherId, displayName: "Other coach storage fixture" },
+    {
+      id: ownerId,
+      username: "coach-repository-1",
+      displayName: "Coach storage fixture",
+    },
+    {
+      id: otherId,
+      username: "coach-repository-2",
+      displayName: "Other coach storage fixture",
+    },
   ]);
   cycleId = await seedCycle(ownerId);
   otherCycleId = await seedCycle(otherId);
