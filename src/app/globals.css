@@ -26,8 +26,15 @@
 
   /* text */
   --label: #ffffff;
-  --label-2: rgba(235, 235, 245, 0.6);
-  --label-3: rgba(235, 235, 245, 0.32);
+  /* openGym's alphas were 0.6 and 0.32. A translucent label is seen as its
+     colour composited over the surface behind it, and at 0.32 that is a
+     142-grey on `--surface` — 2.65:1, well under the 4.5:1 body-text floor.
+     Raised until the darkest surface each tier actually lands on clears 4.5:1
+     (`--surface-2` for both), with the gap between the tiers kept wide enough
+     to still read as two levels. `--label-4` is untouched: it draws a hairline
+     and a track, never text. */
+  --label-2: rgba(235, 235, 245, 0.72);
+  --label-3: rgba(235, 235, 245, 0.55);
   --label-4: rgba(235, 235, 245, 0.18);
 
   /* lines */
@@ -91,8 +98,11 @@
   --surface-3: #e3e3e8;
 
   --label: #000000;
-  --label-2: rgba(60, 60, 67, 0.6);
-  --label-3: rgba(60, 60, 67, 0.3);
+  /* Light needs more than dark did: at openGym's 0.6 the second tier is only
+     3.44:1 on white, so fixing the third without this one would have put the
+     quieter label above the louder one. */
+  --label-2: rgba(60, 60, 67, 0.88);
+  --label-3: rgba(60, 60, 67, 0.75);
   --label-4: rgba(60, 60, 67, 0.16);
 
   --sep: rgba(60, 60, 67, 0.29);
@@ -921,6 +931,40 @@ body.resting .app-shell {
     min-height: 92px;
     resize: vertical;
     line-height: 1.42;
+  }
+
+  /* --- file field --- */
+  /* A file input is a button and a filename, and left alone the button is the
+     platform's, not ours — the one control on these screens drawn by the OS.
+     The box stays `.field`; only the button inside it is restated, as the
+     tinted small button the rest of the app uses for a secondary action. The
+     34px line-height sets the filename on the button's centre line without
+     changing the input's display, which browsers lay out specially. */
+  .field[type="file"] {
+    padding: 7px 10px;
+    font-size: 15px;
+    line-height: 34px;
+    color: var(--label-2);
+    cursor: pointer;
+  }
+  .field[type="file"]::file-selector-button {
+    margin-right: 10px;
+    padding: 0 14px;
+    height: 34px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: var(--acc-soft);
+    color: var(--acc);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    vertical-align: middle;
+    cursor: pointer;
+    transition: opacity var(--fast);
+  }
+  .field[type="file"]::file-selector-button:active {
+    opacity: 0.55;
   }
 
   /* --- search field --- */
@@ -3223,6 +3267,11 @@ body.resting .app-shell {
   content: "";
   position: absolute;
   inset: -7px 0;
+}
+/* The inline variant paints 28px rather than 30px, so the same -7px left it at
+   42 — two short of the minimum the rule above exists to meet. */
+.seg-inline button::before {
+  inset: -8px 0;
 }
 /* Set-row steppers paint 32×40 (23 and 20 wide when three share a row) so the
    row fits a phone; their targets grow into the number box beside them, which
