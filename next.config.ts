@@ -37,17 +37,38 @@ const nextConfig: NextConfig = {
     "/api/health": [
       "./drizzle/**/*",
       "./node_modules/drizzle-orm/**/*",
+      // The migrator opens its own pool, so the driver belongs to the script's
+      // closure as much as the ORM does. The image has it today only because a
+      // compiled route happens to import it as an external — listing it stops
+      // that from being a coincidence the next refactor can remove.
+      "./node_modules/pg/**/*",
       // The exercise import runs the same way
       // (`docker compose run --rm web pnpm import:exercises <file>`), and its
       // modules are likewise invisible to tracing: no route imports the
       // workbook parser, the import pipeline, or SheetJS.
       "./node_modules/xlsx/**/*",
       // The schema modules are copied as raw source, so their own runtime
-      // dependency has to come along too — tracing only bundled it into the
-      // compiled route output, which these files do not go through.
+      // dependencies have to come along too — tracing only bundled them into
+      // the compiled route output, which these files do not go through. zod is
+      // here for exactly the reason uuidv7 is: the schema and the modules it
+      // reaches evaluate zod at import time, so a missing package is not a
+      // degraded feature but a script that cannot start.
       "./node_modules/uuidv7/**/*",
+      "./node_modules/zod/**/*",
       "./src/server/db/schema/**/*",
       "./src/server/imports/**/*",
+      // Whole directories, not the handful of files those two trees reach
+      // today. The schema's transitive imports change with every feature — a
+      // column type borrowed from src/lib, a shared contract from src/domain —
+      // and a hand-kept file list drifts silently: nothing in the repo fails,
+      // and the gap only appears on the deploy box, as a module resolution
+      // error the first time an operator runs the migrator or the importer.
+      // That already happened once, for src/lib/settings/appearance.ts.
+      // Copying both source trees whole costs a little image size and removes
+      // the failure mode; tests/unit/runtime-image-tracing.test.ts keeps the
+      // rest of this list honest.
+      "./src/lib/**/*",
+      "./src/domain/**/*",
     ],
   },
 };
