@@ -12,6 +12,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/controls";
+import { Icon } from "@/components/icon";
 import { Media } from "@/components/media";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
@@ -80,6 +81,8 @@ export function ExerciseCard({
   partnerLabel,
   cue,
   joinedToPrevious = false,
+  unitHidden = false,
+  onFocusUnit = null,
   sessionId,
   exerciseNames,
   plan,
@@ -110,6 +113,18 @@ export function ExerciseCard({
   cue: string | null;
   /** Inside a superset card, every partner after the first is joined by a `+`. */
   joinedToPrevious?: boolean;
+  /**
+   * Out of sight in focused mode, without leaving the tree.
+   *
+   * `hidden` rather than a conditional render: every set row owns its own
+   * unfinished draft text in local state, and unmounting to hide a unit would
+   * throw away a load someone typed before walking to the rack. The attribute
+   * takes the subtree out of layout, out of the tab order and out of the
+   * accessibility tree in one go, which a `display: none` class would not.
+   */
+  unitHidden?: boolean;
+  /** Offered in the overview: bring this unit back into focus. */
+  onFocusUnit?: (() => void) | null;
   sessionId: string;
   /** The snapshot's name list, which also carries this exercise's substitutes. */
   exerciseNames: readonly SnapshotExerciseNamePayload[];
@@ -300,6 +315,7 @@ export function ExerciseCard({
   return (
     <li
       className={`exblock${joinedToPrevious ? " ss-ex" : ""}`}
+      hidden={unitHidden}
       data-testid={`exercise-${log.id}`}
     >
       {joinedToPrevious ? <div className="ss-amp">+</div> : null}
@@ -324,6 +340,17 @@ export function ExerciseCard({
           </span>
         )}
         {name}
+        {onFocusUnit === null ? null : (
+          <button
+            type="button"
+            className="iconbtn wfocus-pick"
+            aria-label={`Focus ${name}`}
+            onClick={onFocusUnit}
+            data-testid={`focus-unit-${log.id}`}
+          >
+            <Icon name="chevronRight" />
+          </button>
+        )}
       </div>
 
       {/*

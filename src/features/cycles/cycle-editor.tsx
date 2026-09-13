@@ -119,6 +119,21 @@ function fallbackReasonOf(draft: PlanDraftDigest | null): string | null {
 }
 
 /**
+ * The plan as the server would store it, rendered so two of them can be
+ * compared.
+ *
+ * Compared after normalization rather than field by field, because the form
+ * holds strings where the payload holds numbers: `"5"` and `5` are the same
+ * saved plan and must not read as an unsaved edit. A draft that does not
+ * currently validate has no fingerprint at all, which is the right answer — it
+ * is certainly not what was last saved.
+ */
+function planFingerprint(values: unknown): string | null {
+  const parsed = cyclePlanSchema.safeParse(values);
+  return parsed.success ? JSON.stringify(parsed.data) : null;
+}
+
+/**
  * The discard confirm keeps its own error line: the sheet renders outside the
  * editor's tree, so the mutation's `isError` cannot reach it as a prop.
  */
@@ -258,19 +273,48 @@ export function CycleEditor({
 
   const isDraft = cycle === undefined || cycle.status === "draft";
 
+  /**
+   * The cycle this editor is saving into, which a first save can create.
+   *
+   * Held in state rather than read off the prop because a save no longer always
+   * navigates: when newer edits are on screen the editor stays where it is, and
+   * the next save has to edit the cycle the last one created instead of making
+   * a second one.
+   */
+  const [cycleId, setCycleId] = useState<string | null>(cycle?.id ?? null);
+
   const save = useMutation({
     mutationFn: (plan: CyclePlan) =>
-      cycle === undefined
+      cycleId === null
         ? fetchJson<{ cycleId: string }>("/api/cycles", {
             method: "POST",
             body: JSON.stringify(plan),
           })
-        : fetchJson<{ cycleId: string }>(`/api/cycles/${cycle.id}`, {
+        : fetchJson<{ cycleId: string }>(`/api/cycles/${cycleId}`, {
             method: "PUT",
             body: JSON.stringify(plan),
           }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, submitted) => {
+      setCycleId(saved.cycleId);
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+
+      /**
+       * A save is a baseline for the values it SENT, and for nothing else.
+       *
+       * Typing continues while the request is in flight, and those edits are
+       * newer than the server's copy. Marking the form clean would then let
+       * "Start this cycle" activate a plan the user has already changed —
+       * silently, since the screen still shows the newer one — and navigating
+       * or resetting would discard the edits outright. So when the values have
+       * moved on, this does neither: the edits stay, the form stays dirty, and
+       * activation stays closed until they are saved too.
+       */
+      if (planFingerprint(form.getValues()) !== planFingerprint(submitted)) return;
+
+      // Re-baselined on the values themselves rather than on the submitted
+      // payload: they are equal here, and the form's own shape is what its
+      // dirty comparison is made against.
+      form.reset(form.getValues());
       router.push(`/plan/${saved.cycleId}`);
       router.refresh();
     },
@@ -331,6 +375,17 @@ export function CycleEditor({
   });
 
   const endsOn = startsOn ? cycleEndDate(startsOn) : null;
+
+  /**
+   * Whether the screen is showing something the server has not been told about.
+   *
+   * The whole reason activation is gated. Activation reads the persisted cycle,
+   * so starting one while edits are on screen would begin a fortnight of the
+   * plan the user can see they have changed — and the two mutations touch the
+   * same row, so letting them overlap would race besides.
+   */
+  const unsaved = isDraft && form.formState.isDirty;
+  const activationBlocked = unsaved || save.isPending || activate.isPending;
 
   /**
    * The cycle this draft was planned to follow, and how it differs from it.
@@ -487,7 +542,7 @@ export function CycleEditor({
               type="submit"
               variant="primary"
               icon="check"
-              disabled={save.isPending}
+              disabled={save.isPending || activate.isPending}
               data-testid="save-cycle"
             >
               {save.isPending ? "Saving…" : "Save cycle"}
@@ -504,10 +559,23 @@ export function CycleEditor({
             </p>
           ) : null}
 
+          {/*
+            Said beside the button rather than behind a tooltip or a toast the
+            tap would have to produce: the reason a disabled control is disabled
+            belongs where the control is, and this one is an instruction.
+          */}
+          {activationBlocked && !activate.isPending ? (
+            <p className="small dim" data-testid="activate-needs-save">
+              {save.isPending
+                ? "Saving your changes. Starting will be available once they are stored."
+                : "Save your changes first. Starting now would use the last plan you saved, not the one on screen."}
+            </p>
+          ) : null}
+
           <Button
             variant="tinted"
             icon="play"
-            disabled={activate.isPending}
+            disabled={activationBlocked}
             onClick={() => void activate.mutateAsync().catch(() => undefined)}
             data-testid="activate-cycle"
           >
