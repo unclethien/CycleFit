@@ -1,7 +1,7 @@
 ---
 title: "Password sign-in and install step"
 description: "Username + password account creation and sign-in ahead of passkeys, passkeys added later from Settings, and a post-registration /install walkthrough for iOS and Android"
-status: in-progress
+status: completed
 priority: P1
 effort: "3-4d"
 tags: [auth, password, passkeys, pwa, install, settings, deploy]
@@ -63,7 +63,7 @@ commit secrets; docs use placeholders, never the real hostname or addresses.
 | 2   | [Phase 2: Password routes and last-method guard](./phase-02-password-routes-and-last-method-guard.md) | Completed 2026-09-13 |
 | 3   | [Phase 3: Register/login UI and Settings](./phase-03-register-login-ui-and-settings.md)               | Completed 2026-09-13 |
 | 4   | [Phase 4: Install walkthrough page](./phase-04-install-walkthrough-page.md)                           | Completed 2026-09-13 |
-| 5   | [Phase 5: Recovery script, docs, verify and deploy](./phase-05-recovery-script-docs-verify-deploy.md) | In progress          |
+| 5   | [Phase 5: Recovery script, docs, verify and deploy](./phase-05-recovery-script-docs-verify-deploy.md) | Completed 2026-09-13 |
 
 Dependencies: 2 → 1; 3 → 2; 4 → 3 (register form pushes `/install`);
 5 → 1–4. Phases 3 and 4 touch disjoint files after phase 2 lands and may be
@@ -207,6 +207,32 @@ plan's response:
 
 ## Validation Log
 
-_Pending — filled during implementation._
+Verified 2026-09-13 against commit `7ae6ade`.
+
+- `pnpm verify` in a throwaway worktree: format, lint, typecheck, 2794 unit and
+  dom tests, production compile clean.
+- `pnpm test:integration`: 485 tests, 18 files.
+- `pnpm test:e2e`: 69 tests. The first auth journey aborted its opening
+  navigation against a just-started standalone server; re-running
+  `e2e/auth.spec.ts` alone passed all nine in 8.7s, so the whole suite is
+  accounted for. The journey covers register, install walkthrough, add a
+  passkey, mint an invite, sign in by password, sign in by passkey, and remove
+  the only passkey.
+- `scripts/set-password.ts` exercised against the isolated test database: piped
+  and interactive entry, the interactive prompt echoes nothing, a short
+  password is refused by rule and not by value, an unknown name is named, and
+  sessions are revoked in the same transaction.
+- Deployed to the VM: image built at `7ae6ade`, database backed up first,
+  migration `0020` applied with the old writer stopped, health endpoint `ok`.
+- Public HTTPS origin: `/login` serves the username, password, sign-in and
+  passkey controls; `/install` answers a signed-out visitor with a redirect to
+  `/login`.
+
+Not verified, and deliberately: password sign-in and registration on the
+deployed instance. Its one account (`user-01a099e3`, admin) predates passwords
+and holds only a passkey, and registration is invite-only. Giving it a password
+means choosing one and signing that account out of every device, which is the
+account holder's call. The command is
+`docker compose run --rm -T web node scripts/set-password.ts user-01a099e3`.
 
 <!-- slug: password-signin-and-install-step -->
