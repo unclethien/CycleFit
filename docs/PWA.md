@@ -306,7 +306,11 @@ passkey) is what makes that step possible at all.
 
 The Today reminder card stays for anyone who skipped or came back later, and
 Continue marks it dismissed so the user who just read the steps is not told
-again. The screen is required reading before the offline guarantees in §3
+again. Dismissal is not the end of the road: Settings → About carries a "How to
+install CycleFit" row (`install-help-row`) that opens the same instructions in a
+sheet (`src/features/pwa/install-help-sheet.tsx`, sharing
+`InstallInstructions` with the Today card), so someone who dismissed the card
+months ago, or who signs in on a second phone, can still find the steps. The screen is required reading before the offline guarantees in §3
 apply — a non-installed Safari-tab user gets no eviction exemption, no Web
 Push, and should be told logging still works locally within a single tab
 session but is not eviction-safe.
