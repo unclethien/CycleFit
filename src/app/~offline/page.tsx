@@ -21,10 +21,12 @@ export default function OfflinePage() {
         and keep training; everything you log is saved on your phone and syncs when
         you&rsquo;re back online.
       </p>
-      <a
-        href="/today"
-        className="mx-auto rounded-lg bg-[var(--color-accent)] px-5 py-3 font-medium text-[var(--color-accent-ink)]"
-      >
+      {/*
+        The system's own primary action, not a hand-built one. A lone 8px radius
+        on the one control an offline user has is the kind of drift that makes a
+        fallback page read as a different app than the one it sends them back to.
+      */}
+      <a href="/today" className="btn primary">
         Go to Today
       </a>
     </main>
