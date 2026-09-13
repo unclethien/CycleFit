@@ -73,11 +73,12 @@ function promptHidden(question: string): Promise<string> {
     const write = process.stdout.write.bind(process.stdout);
     let muted = false;
 
-    // @ts-expect-error — deliberately narrowing the overloaded signature.
-    process.stdout.write = (chunk, ...rest) => {
-      if (muted) return true;
-      return write(chunk, ...rest);
-    };
+    // Cast both ways: `write` is overloaded three times over, and a
+    // replacement that only has to decide "swallow or pass through" cannot
+    // satisfy every overload without repeating all of them.
+    const passThrough = write as (...args: unknown[]) => boolean;
+    process.stdout.write = ((...args: unknown[]) =>
+      muted ? true : passThrough(...args)) as typeof process.stdout.write;
 
     rl.question(question, (answer) => {
       muted = false;
