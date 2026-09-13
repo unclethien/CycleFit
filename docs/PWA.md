@@ -285,15 +285,30 @@ even as a progressive enhancement on iOS.
 
 ## 4. Install UX
 
-A2HS (Add to Home Screen) guidance screen: since iOS Safari has no
-`beforeinstallprompt` event (Chrome/Android-only), CycleFit shows an explicit
-in-app instructional screen (Share → Add to Home Screen) on first visit from
-a non-standalone context, detected via
-`window.matchMedia('(display-mode: standalone)').matches === false` combined
-with iOS UA/platform detection. Re-shown from Settings on demand, not nagged
-repeatedly. This screen is required reading before the offline guarantees in
-§3 apply — a non-installed Safari-tab user gets no eviction exemption, no
-Web Push, and should be told logging still works locally within a single tab
+Registration ends on `/install`, a walkthrough rather than a nag. The phone
+that just created the account is the phone that should hold the icon, and the
+user is already paying attention, so the steps are shown once at the moment
+they make sense instead of being inferred from a "first visit".
+
+Platform detection picks the steps: iOS gets Share → Add to Home Screen → Add,
+Android gets the Chrome menu path, and the other platform stays available in a
+collapsed section for anyone reading on the wrong device. Android also gets a
+real Install button when the browser fired `beforeinstallprompt`; iOS Safari
+never fires it, which is why the instructional screen exists at all. Detection
+is `window.matchMedia('(display-mode: standalone)')` plus UA platform checks,
+and a browser already running standalone is sent straight to Today — there is
+nothing left to install.
+
+iOS users are told the installed app opens signed out, because the Home Screen
+web app has its own cookie jar and does not inherit the Safari session. Signing
+in there with the username and password is one step, and a password (not only a
+passkey) is what makes that step possible at all.
+
+The Today reminder card stays for anyone who skipped or came back later, and
+Continue marks it dismissed so the user who just read the steps is not told
+again. The screen is required reading before the offline guarantees in §3
+apply — a non-installed Safari-tab user gets no eviction exemption, no Web
+Push, and should be told logging still works locally within a single tab
 session but is not eviction-safe.
 
 ## 5. Android / desktop
@@ -331,5 +346,6 @@ behavior beyond standard manifest/SW install. Not the primary dogfood target
   remaining time is correct (regression test against tick-counting).
 - Wake Lock feature-detection: logging flow completes identically with
   `navigator.wakeLock` mocked absent.
-- A2HS screen: shown when `display-mode: standalone` is false on iOS,
-  suppressed when already installed.
+- Install walkthrough: reached after registration, shows the iOS steps on
+  iOS and the Android steps on Android, and redirects to Today when
+  `display-mode: standalone` is already true.

@@ -29,8 +29,9 @@ layers are its own.
 ## Stack
 
 Next.js 16 (App Router, Turbopack) · React 19 · TypeScript (strict) ·
-Tailwind v4 · Drizzle ORM · PostgreSQL 17 + pgvector · Passkeys via
-SimpleWebAuthn · TanStack Query · Serwist service worker · Vitest · Playwright.
+Tailwind v4 · Drizzle ORM · PostgreSQL 17 + pgvector · scrypt passwords and
+passkeys via SimpleWebAuthn · TanStack Query · Serwist service worker ·
+Vitest · Playwright.
 
 Node 24, pnpm 11.
 
@@ -53,13 +54,20 @@ pnpm db:migrate
 pnpm dev            # http://localhost:3000
 ```
 
-Register the first user at `/register` — the first account on an instance
+Register the first user at `/register` — pick a username, a display name and a
+password of at least twelve characters. The first account on an instance
 bootstraps freely and becomes the administrator. Everyone after needs an invite
-link generated from `/settings/security`.
+link generated from `/settings/security`. Registration finishes on a short
+walkthrough for putting the app on a phone's Home Screen.
 
-Passkeys work over `http://localhost` (the one origin the WebAuthn spec exempts
-from HTTPS). They do **not** work over `http://<lan-ip>` — a bare IP is not a
-valid Relying Party ID.
+A passkey is optional and is added afterwards from Settings. Passkeys work over
+`http://localhost` (the one origin the WebAuthn spec exempts from HTTPS). They
+do **not** work over `http://<lan-ip>` — a bare IP is not a valid Relying Party
+ID. Password sign-in has no such restriction, so a phone on the LAN can still
+sign in against a dev server.
+
+Forgotten password, on a deployment:
+`docker compose run --rm -T web node scripts/set-password.ts <username>`.
 
 ## Commands
 
@@ -135,10 +143,11 @@ workflow in the full runbook—especially the one-time writer-first rollout for
 the user-source uniqueness migration. Do not run pending production migrations
 under an older application writer.
 
-Passkeys need a stable HTTPS origin, so put a reverse proxy (Caddy, Nginx Proxy
-Manager, a Cloudflare Tunnel) in front and set `APP_URL`, `PASSKEY_ORIGIN`, and
-`PASSKEY_RP_ID` to that public domain. **Changing the domain after passkeys are
-registered breaks them** — the RP ID is bound at registration.
+Passkeys and installable PWAs need a stable HTTPS origin, so put a reverse
+proxy (Caddy, Nginx Proxy Manager, a Cloudflare Tunnel) in front and set
+`APP_URL`, `PASSKEY_ORIGIN`, and `PASSKEY_RP_ID` to that public domain.
+**Changing the domain after passkeys are registered breaks them** — the RP ID
+is bound at registration. Password sign-in survives a domain change.
 
 Back up before every migration against real data:
 [`docs/BACKUP_RESTORE.md`](docs/BACKUP_RESTORE.md).

@@ -523,9 +523,25 @@ outcomes.
 
 ## 20. Auth
 
-Passkeys/WebAuthn via maintained library ("open app → Face ID → signed in").
-Multiple passkeys, naming, removal, recovery, admin reset. HTTPS in production.
-Alternative auth requires an ADR.
+Two ways into one account. A username and password is the way every account
+starts, because it works on a borrowed laptop, on a browser that has never seen
+this phone, and on the desktop where the first user sets the instance up. A
+passkey is added afterwards from Settings and gives the "open app → Face ID →
+signed in" path on the phone that holds it.
+
+Registration takes a username, a display name and a password, plus an invite
+token once the instance has its first user. The username is the sign-in handle,
+lower-case and fixed; the display name is what the app greets you with and can
+be changed. Passwords are at least twelve characters and are never the
+username. Passkeys keep naming, removal and multiple credentials; the last one
+can only be removed when a password is set, or the account would have no way
+in. Recovery is an operator running the break-glass script on the server.
+HTTPS in production. See `docs/DECISIONS/0008-username-password-with-scrypt-beside-passkeys.md`.
+
+Registration ends on a short install walkthrough rather than the app itself:
+the phone that just created the account is the phone that should hold the Home
+Screen icon, and on iOS a web app installed later starts signed out because the
+Home Screen has its own cookie jar.
 
 ## 21. Notifications (opt-in)
 
@@ -646,7 +662,7 @@ One journey per line, because the numbers are referenced elsewhere and a
 compact inline list gets renumbered by the formatter.
 
 1. First-user setup
-2. Passkey auth
+2. Password and passkey auth
 3. Onboarding
 4. Exercise browsing
 5. Exercise filtering

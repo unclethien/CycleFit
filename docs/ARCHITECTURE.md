@@ -137,7 +137,8 @@ see docs/OFFLINE_SYNC.md.
 
 Break-glass recovery runs `scripts/set-password.ts <username>` inside the
 runtime image, reading the new password from stdin and revoking that user's
-sessions; the SQL bootstrap path stays documented for a passkey-only account.
+sessions. An account made before passwords existed carries a generated
+`user-<hex>` username and takes the same command.
 The admin-reset UI remains post-MVP. Registration is
 invite-only after the first user (admin-generated invite links,
 `user_invites`). **Deployment is public-domain** (validation decision
