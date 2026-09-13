@@ -1,13 +1,15 @@
 import "server-only";
 import { and, asc, eq, sql } from "drizzle-orm";
 
+import { hasPassword } from "@/server/auth/password";
 import { destroyAllSessionsForUser } from "@/server/auth/session";
 import { db } from "@/server/db/client";
 import { userCredentials } from "@/server/db/schema";
 
 /**
- * Serializes the last-passkey check against concurrent removals for the SAME
- * user. Distinct from the registration lock so the two never block each other.
+ * Serializes the last-sign-in-method check against concurrent removals for the
+ * SAME user. Distinct from the registration lock so the two never block each
+ * other.
  */
 const PASSKEY_REMOVAL_LOCK_KEY = 8_471_024;
 
@@ -56,21 +58,23 @@ export async function renamePasskey(
 
 export type RemovePasskeyResult =
   | { ok: true; sessionsRevoked: number }
-  | { ok: false; reason: "not_found" | "last_passkey" };
+  | { ok: false; reason: "not_found" | "last_method" };
 
 /**
  * Removes a passkey and revokes the sessions it could have created.
  *
- * Refuses to remove the last one: on a single-user instance that would lock
- * the owner out of their own data, recoverable only through the break-glass
- * SQL path in TRUENAS_DEPLOYMENT.md. Making that unreachable by accident is
- * worth the extra check.
+ * Refuses when it is the account's last way to sign in — the last passkey of an
+ * account that has no password. On a single-user instance that would lock the
+ * owner out of their own data, recoverable only through the break-glass path in
+ * TRUENAS_DEPLOYMENT.md. A password is a way back in, so an account that has
+ * one may remove every passkey it holds.
  *
- * The count is taken under an advisory lock rather than trusted from a plain
- * SELECT. Without it, two concurrent removals of two DIFFERENT passkeys both
- * read 2 under READ COMMITTED, both pass the guard, and both delete — leaving
- * zero credentials and exactly the lockout the guard exists to prevent. Same
- * reasoning, and the same mechanism, as the first-user check in webauthn.ts.
+ * Both the count and the password check are taken under an advisory lock rather
+ * than trusted from a plain SELECT. Without it, two concurrent removals of two
+ * DIFFERENT passkeys both read 2 under READ COMMITTED, both pass the guard, and
+ * both delete — leaving zero credentials and exactly the lockout the guard
+ * exists to prevent. Same reasoning, and the same mechanism, as the first-user
+ * check in register-account.ts.
  */
 export async function removePasskey(
   userId: string,
@@ -95,8 +99,8 @@ export async function removePasskey(
       .from(userCredentials)
       .where(eq(userCredentials.userId, userId));
 
-    if ((counted?.count ?? 0) <= 1) {
-      return { ok: false, reason: "last_passkey" } as const;
+    if ((counted?.count ?? 0) <= 1 && !(await hasPassword(tx, userId))) {
+      return { ok: false, reason: "last_method" } as const;
     }
 
     const deleted = await tx

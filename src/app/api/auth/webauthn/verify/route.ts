@@ -8,10 +8,7 @@ import type {
 import {
   verifyAdditionalCredential,
   verifyAuthentication,
-  verifyRegistration,
 } from "@/server/auth/webauthn";
-import { displayNameSchema } from "@/lib/auth/display-name";
-import { findUsableInvite, isFirstUserBootstrap } from "@/server/auth/invites";
 import { createSession, getSessionUser } from "@/server/auth/session";
 import { AUTH_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
@@ -38,9 +35,7 @@ const credentialResponseSchema = z
 const bodySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("registration"),
-    displayName: displayNameSchema,
     credentialLabel: z.string().trim().min(1).max(60).optional(),
-    inviteToken: z.string().trim().min(1).max(200).optional(),
     response: credentialResponseSchema,
   }),
   z.object({
@@ -71,50 +66,19 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ ok: true });
   }
 
-  const response = body.data.response as unknown as RegistrationResponseJSON;
-
-  // Signed in already: this is an added passkey, not a new account.
+  // A registration ceremony only ever adds a passkey to the signed-in account;
+  // accounts themselves are created through the password route.
   const currentUser = await getSessionUser();
-  if (currentUser) {
-    const added = await verifyAdditionalCredential({
-      response,
-      userId: currentUser.id,
-      ...(body.data.credentialLabel
-        ? { credentialLabel: body.data.credentialLabel }
-        : {}),
-    });
+  if (!currentUser) return apiError("unauthorized", "Sign in required.");
 
-    if (!added.ok) return apiError("bad_request", added.reason);
-    return NextResponse.json({ ok: true });
-  }
-
-  const isFirstUser = await isFirstUserBootstrap();
-
-  let inviteId: string | undefined;
-  if (!isFirstUser) {
-    const { inviteToken } = body.data;
-    if (!inviteToken) return apiError("forbidden", "Registration requires an invite.");
-
-    const found = await findUsableInvite(inviteToken);
-    if (!found)
-      return apiError("forbidden", "This invite is invalid, used, or expired.");
-    inviteId = found;
-  }
-
-  // `isFirstUser` here is only used to decide whether an invite is required
-  // up front. The authoritative decision is made inside verifyRegistration's
-  // transaction, under a lock — this check is necessarily stale.
-  const result = await verifyRegistration({
-    response,
-    displayName: body.data.displayName,
-    ...(inviteId ? { inviteId } : {}),
+  const added = await verifyAdditionalCredential({
+    response: body.data.response as unknown as RegistrationResponseJSON,
+    userId: currentUser.id,
     ...(body.data.credentialLabel
       ? { credentialLabel: body.data.credentialLabel }
       : {}),
   });
 
-  if (!result.ok) return apiError("bad_request", result.reason);
-
-  await createSession(result.userId);
-  return NextResponse.json({ ok: true, isFirstUser: result.isFirstUser });
+  if (!added.ok) return apiError("bad_request", added.reason);
+  return NextResponse.json({ ok: true });
 }

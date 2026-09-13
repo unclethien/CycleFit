@@ -40,6 +40,7 @@ export async function renameUser(
     .where(eq(users.id, userId))
     .returning({
       id: users.id,
+      username: users.username,
       displayName: users.displayName,
       isAdmin: users.isAdmin,
     });

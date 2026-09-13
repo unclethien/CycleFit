@@ -56,6 +56,8 @@ const LAST_SEEN_REFRESH_MS = 60 * 60 * 1000;
 
 export type SessionUser = {
   id: string;
+  /** Sign-in name. Immutable, so the UI can show it as the account's identity. */
+  username: string;
   displayName: string;
   isAdmin: boolean;
 };
@@ -127,6 +129,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       sessionId: sessions.id,
       lastSeenAt: sessions.lastSeenAt,
       id: users.id,
+      username: users.username,
       displayName: users.displayName,
       isAdmin: users.isAdmin,
     })
@@ -145,7 +148,12 @@ export async function getSessionUser(): Promise<SessionUser | null> {
       .where(eq(sessions.id, row.sessionId));
   }
 
-  return { id: row.id, displayName: row.displayName, isAdmin: row.isAdmin };
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.displayName,
+    isAdmin: row.isAdmin,
+  };
 }
 
 /**
