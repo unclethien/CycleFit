@@ -1,15 +1,21 @@
 import { expect, test } from "@playwright/test";
 
+import {
+  registerWithPassword,
+  signInWithPassword,
+  signOut,
+  TEST_PASSWORD,
+} from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
- * Phase 1 journeys: first-user setup and passkey auth
- * (Phase 1 step 9; PRODUCT_SPEC.md §27 journey list).
+ * First-user setup, password sign-in and passkeys
+ * (PRODUCT_SPEC.md §27 journey list).
  *
  * Serial, and order-dependent: the first test consumes the instance's
- * first-user bootstrap, and the invite-only tests below only mean anything
- * once a user exists.
+ * first-user bootstrap and leaves the invite the second one needs, and the
+ * invite-only tests below only mean anything once a user exists.
  *
  * The first test is one long journey rather than several small ones because
  * Playwright gives each test a fresh browser context — a session established
@@ -19,8 +25,13 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 test.describe.configure({ mode: "serial" });
 test.use({ extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.auth) });
 
-test.describe("passkey authentication", () => {
-  test("first visitor registers, stays signed in, manages passkeys, and signs out", async ({
+const FIRST_USER = { username: "dogfood", displayName: "Dogfood User" };
+
+/** Minted by the first test from Settings, spent by the invite-only test below. */
+let inviteToken: string | null = null;
+
+test.describe("password and passkey authentication", () => {
+  test("first visitor registers with a password, reads the install steps, adds a passkey, and signs in both ways", async ({
     page,
   }) => {
     const authenticator = await addVirtualAuthenticator(page);
@@ -37,12 +48,16 @@ test.describe("passkey authentication", () => {
       // No invite field during bootstrap — the first user needs no invite.
       await expect(page.getByTestId("invite-input")).toHaveCount(0);
 
-      await page.getByTestId("display-name-input").fill("Dogfood User");
-      await page.getByTestId("register-button").click();
+      await registerWithPassword(page, FIRST_USER);
 
-      // Registration lands on /today, which sends a user who has not onboarded
-      // on to the setup form. This file is about the passkey ceremony, so it
-      // only checks that the session took.
+      // --- install walkthrough --------------------------------------------
+      // The account is made, and the first thing it meets is how to install.
+      await expect(page).toHaveURL(/\/install/, { timeout: 20_000 });
+      await expect(
+        page.getByRole("heading", { name: "Install CycleFit" }),
+      ).toBeVisible();
+
+      await page.getByTestId("install-continue").click();
       await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
 
       // --- session survives a reload, and security settings ---------------
@@ -51,14 +66,30 @@ test.describe("passkey authentication", () => {
       await page.reload();
       await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
 
-      // Registration created exactly one passkey.
-      await expect(page.getByTestId("passkey-row")).toHaveCount(1);
+      await expect(page.getByTestId("username-row")).toContainText(FIRST_USER.username);
+      await expect(page.getByTestId("password-row")).toContainText("Set");
 
+      // --- add a passkey ---------------------------------------------------
+      // Registration no longer performs a WebAuthn ceremony, so the account
+      // starts with none and this is where the virtual authenticator earns its
+      // place: the add-passkey path runs the same ceremony code the old
+      // registration did.
+      await expect(page.getByTestId("passkey-row")).toHaveCount(0);
+      await page.getByTestId("add-passkey-button").click();
+      await expect(page.getByTestId("passkey-row")).toHaveCount(1, {
+        timeout: 20_000,
+      });
+
+      // --- invites ---------------------------------------------------------
       // The first user is the administrator, so invites are available.
       await page.getByTestId("create-invite-button").click();
       const fresh = page.getByTestId("fresh-invite");
       await expect(fresh).toBeVisible();
       await expect(fresh).toContainText("/register?invite=");
+
+      const inviteUrl = await fresh.locator("code").innerText();
+      inviteToken = inviteUrl.split("invite=")[1]?.trim() ?? null;
+      expect(inviteToken).not.toBeNull();
 
       // The licence sheet reads NOTICE.md from disk, so its row appearing here
       // proves the file made it into the server the tests run against.
@@ -67,14 +98,36 @@ test.describe("passkey authentication", () => {
       await expect(page.getByTestId("licence-text")).toContainText("openGym");
       await page.getByTestId("close-licence").click();
 
-      // --- sign out --------------------------------------------------------
-      await page.goto("/settings/security");
-      await page.getByRole("button", { name: "Sign out" }).click();
-      await expect(page).toHaveURL(/\/login/);
+      // --- sign out, then in with the password -----------------------------
+      await signOut(page);
 
       // The root now routes to login rather than register: a user exists.
       await page.goto("/");
       await expect(page).toHaveURL(/\/login/);
+
+      await signInWithPassword(page, { username: FIRST_USER.username });
+      await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+
+      // --- and once more with the passkey ----------------------------------
+      await signOut(page);
+      await page.goto("/login");
+      await page.getByTestId("passkey-signin-button").click();
+      await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+
+      // --- remove the only passkey -----------------------------------------
+      // Allowed because the account has a password: the last-method guard
+      // refuses only when the passkey is the sole way in.
+      await page.goto("/settings/security");
+      await page.getByTestId("passkey-row").click();
+      await page.getByTestId("remove-passkey").click();
+      await page.getByTestId("confirm-remove-passkey").click();
+
+      await expect(page.getByTestId("passkey-row")).toHaveCount(0, {
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("security-error")).toHaveCount(0);
+
+      await signOut(page);
     } finally {
       await authenticator.dispose();
     }
@@ -88,27 +141,47 @@ test.describe("passkey authentication", () => {
     ).toBeVisible();
     await expect(page.getByTestId("invite-input")).toBeVisible();
 
-    // Without a token the form cannot be submitted at all.
-    await page.getByTestId("display-name-input").fill("Uninvited Person");
-    await expect(page.getByTestId("register-button")).toBeDisabled();
+    // An empty invite field is refused by the server, which is the only thing
+    // that can decide it.
+    await registerWithPassword(page, {
+      username: "uninvited",
+      displayName: "Uninvited Person",
+    });
+    await expect(page.getByTestId("auth-error")).toBeVisible();
+    await expect(page).toHaveURL(/\/register/);
+
+    // So is a token nobody issued.
+    await registerWithPassword(page, {
+      username: "uninvited",
+      displayName: "Uninvited Person",
+      invite: "not-a-real-token",
+    });
+    await expect(page.getByTestId("auth-error")).toContainText(
+      /invalid, used, or expired/i,
+    );
+    await expect(page).toHaveURL(/\/register/);
+
+    // The invite the first user minted does work, and lands on the same
+    // install walkthrough.
+    expect(inviteToken).not.toBeNull();
+    await registerWithPassword(page, {
+      username: "invited",
+      displayName: "Invited Person",
+      ...(inviteToken === null ? {} : { invite: inviteToken }),
+    });
+    await expect(page).toHaveURL(/\/install/, { timeout: 20_000 });
   });
 
-  test("a bogus invite token is rejected by the server", async ({ page }) => {
-    const authenticator = await addVirtualAuthenticator(page);
+  test("a wrong password is refused without saying which half was wrong", async ({
+    page,
+  }) => {
+    await page.goto("/login");
+    await page.getByTestId("username-input").fill(FIRST_USER.username);
+    await page.getByTestId("password-input").fill(`${TEST_PASSWORD}-wrong`);
+    await page.getByTestId("signin-button").click();
 
-    try {
-      await page.goto("/register?invite=not-a-real-token");
-
-      await page.getByTestId("display-name-input").fill("Uninvited Person");
-      await page.getByTestId("register-button").click();
-
-      await expect(page.getByTestId("auth-error")).toContainText(
-        /invalid, used, or expired/i,
-      );
-      await expect(page).toHaveURL(/\/register/);
-    } finally {
-      await authenticator.dispose();
-    }
+    await expect(page.getByTestId("auth-error")).toContainText("Sign-in failed.");
+    await expect(page).toHaveURL(/\/login/);
   });
 
   test("an unknown passkey cannot sign in", async ({ page }) => {
@@ -118,7 +191,7 @@ test.describe("passkey authentication", () => {
 
     try {
       await page.goto("/login");
-      await page.getByTestId("signin-button").click();
+      await page.getByTestId("passkey-signin-button").click();
 
       await expect(page.getByTestId("auth-error")).toBeVisible();
       await expect(page).toHaveURL(/\/login/);
@@ -149,10 +222,24 @@ test.describe("api surface", () => {
     });
   });
 
-  test("oversized request bodies are rejected", async ({ request }) => {
+  test("adding a passkey requires a session", async ({ request }) => {
+    // Accounts are created with a password; the registration ceremony only
+    // adds a passkey to an account that already exists.
     const response = await request.post("/api/auth/webauthn/options", {
       headers: { "content-type": "application/json" },
-      data: { kind: "registration", displayName: "x".repeat(200_000) },
+      data: { kind: "registration" },
+    });
+
+    expect(response.status()).toBe(401);
+    expect(await response.json()).toMatchObject({
+      error: { code: "unauthorized" },
+    });
+  });
+
+  test("oversized request bodies are rejected", async ({ request }) => {
+    const response = await request.post("/api/auth/password/login", {
+      headers: { "content-type": "application/json" },
+      data: { username: "someone", password: "x".repeat(200_000) },
     });
 
     expect(response.status()).toBe(413);

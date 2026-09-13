@@ -74,11 +74,10 @@ export async function cycleStatuses(): Promise<Record<string, string>> {
   });
 }
 
-export async function register(page: Page, displayName: string): Promise<void> {
-  await page.goto("/register");
-  await page.getByTestId("display-name-input").fill(displayName);
-  await page.getByTestId("register-button").click();
-}
+// Re-exported for the journeys that take their whole setup from this file:
+// creating an account is `support/auth.ts`'s business, and a second copy here
+// would drift from the form it drives.
+export { register } from "./auth";
 
 /**
  * How much variety the user asked for, when a journey cares.
