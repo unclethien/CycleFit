@@ -55,9 +55,12 @@ const nextConfig: NextConfig = {
       // degraded feature but a script that cannot start.
       "./node_modules/uuidv7/**/*",
       "./node_modules/zod/**/*",
+      // The break-glass password reset (`node scripts/set-password.ts`) hashes
+      // with the same modules the app does, so they ship as raw source too.
+      "./src/server/auth/**/*",
       "./src/server/db/schema/**/*",
       "./src/server/imports/**/*",
-      // Whole directories, not the handful of files those two trees reach
+      // Whole directories, not the handful of files those trees reach
       // today. The schema's transitive imports change with every feature — a
       // column type borrowed from src/lib, a shared contract from src/domain —
       // and a hand-kept file list drifts silently: nothing in the repo fails,

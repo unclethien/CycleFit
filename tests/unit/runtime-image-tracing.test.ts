@@ -7,8 +7,9 @@ import nextConfig from "../../next.config";
 /**
  * The runtime image must contain everything the one-off scripts import.
  *
- * `scripts/db-migrate.ts` and `scripts/import-exercises.ts` run inside the
- * deployed container as plain TypeScript on Node's type stripping, so every
+ * `scripts/db-migrate.ts`, `scripts/import-exercises.ts` and
+ * `scripts/set-password.ts` run inside the deployed container as plain
+ * TypeScript on Node's type stripping, so every
  * module they reach ships as raw source — nothing bundles them. Dependency
  * tracing never sees them either, because no request path imports them, which
  * leaves `outputFileTracingIncludes["/api/health"]` in next.config.ts as the
@@ -31,12 +32,25 @@ import nextConfig from "../../next.config";
  * Both scripts themselves are copied by the Dockerfile (`COPY … /app/scripts`),
  * not by tracing, so they are walked but not required to match an include.
  */
-const ENTRY_SCRIPTS = ["scripts/db-migrate.ts", "scripts/import-exercises.ts"];
+const ENTRY_SCRIPTS = [
+  "scripts/db-migrate.ts",
+  "scripts/import-exercises.ts",
+  "scripts/set-password.ts",
+];
 
 const HEALTH_INCLUDES = nextConfig.outputFileTracingIncludes?.["/api/health"] ?? [];
 
-/** `import … from "x"`, including multi-line and type-only forms. */
-const IMPORT_FROM = /^import\s+(?:type\s+)?[^;'"]*?\sfrom\s*["']([^"']+)["']/gm;
+/** `import … from "x"`, including multi-line forms. */
+const IMPORT_FROM = /^import\s+[^;'"]*?\sfrom\s*["']([^"']+)["']/gm;
+/**
+ * `import type … from "x"` — matched only to be discarded.
+ *
+ * Node's type stripping erases a type-only import statement whole, so the
+ * specifier is never resolved at runtime and the file behind it does not need
+ * to be in the image. Following it anyway would demand that `server-only` and
+ * the app environment ship for a script that deliberately avoids both.
+ */
+const TYPE_ONLY_IMPORT = /^import\s+type\s+[^;'"]*?\sfrom\s*["']([^"']+)["']/gm;
 /** `import "x"` — side-effect only. */
 const SIDE_EFFECT_IMPORT = /^import\s*["']([^"']+)["']/gm;
 /** `export * from "x"` / `export { … } from "x"`, type-only or not. */
@@ -66,6 +80,12 @@ function specifiers(source: string): Set<string> {
     for (const match of source.matchAll(pattern)) {
       found.add(match[1] as string);
     }
+  }
+
+  // `IMPORT_FROM` cannot tell a type-only import from a value one without
+  // re-parsing, so they are subtracted here instead.
+  for (const match of source.matchAll(TYPE_ONLY_IMPORT)) {
+    found.delete(match[1] as string);
   }
 
   return found;

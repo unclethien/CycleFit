@@ -296,7 +296,7 @@ for op in pending ops (oldest first, per session):
   on 401/403 (auth expired — NOT a permanent failure of the op):
     keep op.status = 'pending'
     STOP draining, set app state = reauth-required
-    UI prompts passkey re-login; ordinary triggers remain gated
+    UI prompts sign-in again; ordinary triggers remain gated
     resume only after the returned session is verified as the queue owner
   on other 4xx (permanent — validation/conflict/not-found):
     mark op.status = 'failed', store lastError
@@ -484,7 +484,7 @@ display purposes beyond that window.
 | Clock skew (client clock wrong)                                    | uuidv7 timestamp portion may misorder relative to server wall-clock, but ordering only matters relative to other ops from the SAME device/queue (monotonic device clock during a session is enough); server does not use client timestamp for authorization or business logic — `completed_at`/`started_at` compared only in relative terms within a session. Server records its own `applied_at`. |
 | App closed before any drain ever runs                              | Queue persists (§9); drains on next open via app-open trigger.                                                                                                                                                                                                                                                                                                                                     |
 | Op fails permanently (4xx)                                         | Session queue halts (§6); status = Sync Failed; user sees retry action; manual retry re-attempts the same op (never regenerates a new opId for the same logical action).                                                                                                                                                                                                                           |
-| Auth expired mid-queue (401/403)                                   | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts passkey login; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare.                                                                                                                                                        |
+| Auth expired mid-queue (401/403)                                   | Ops stay `pending` (never `failed`); UI enters reauth-required state and prompts sign-in with a password or passkey; drain resumes after auth. Session lifetime is long (60-90d, single user, own hardware — see ARCHITECTURE auth) precisely to make this rare.                                                                                                                                   |
 | Genuinely unresolvable op (e.g. conflict that retry can never fix) | Escape hatch: per-op **Discard** action (op removed from queue; its payload is shown to the user and copyable/exportable first — nothing silently lost) and **Abandon session locally** (discards the session's remaining queue the same way). Ops behind the discarded one then drain normally.                                                                                                   |
 
 ## 12. Test list
