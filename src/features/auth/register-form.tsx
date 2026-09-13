@@ -2,24 +2,28 @@
  * Derived from openGym
  * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
  * frontend/src/views/Login.jsx, the RegisterSheet: name field, invite code
- * field shown only when the instance is invite-only, and the passkey button),
+ * field shown only when the instance is invite-only, and the create button),
  * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: a route instead of a
- * sheet so the invite link can land on it, and the first user of an instance
- * registers freely as its administrator.
+ * sheet so the invite link can land on it, the first user of an instance
+ * registers freely as its administrator, and the account is created with a
+ * username and password — a passkey is added later from Settings.
  */
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { Button, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { displayNameSchema } from "@/lib/auth/display-name";
+import { passwordMatchesUsername, passwordSchema } from "@/lib/auth/password";
+import { usernameSchema } from "@/lib/auth/username";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
 
-import { usePasskeyCeremony } from "./use-passkey-ceremony";
+import { PasswordField } from "./password-field";
 
 /**
  * Account creation.
@@ -27,14 +31,21 @@ import { usePasskeyCeremony } from "./use-passkey-ceremony";
  * Two modes (validation decision 2026-08-24): the very first user of an
  * instance registers freely; everyone after needs an invite token, which
  * normally arrives in the URL from an admin-generated link.
+ *
+ * Validated here with the same three schemas the Route Handler re-validates
+ * with, so a refusal that the server would issue anyway — an eleven-character
+ * password, a username with a space — costs no round trip and no rate-limit
+ * budget.
  */
 export function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const ceremony = usePasskeyCeremony();
 
+  const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
   const [inviteToken, setInviteToken] = useState(searchParams.get("invite") ?? "");
+  const [invalid, setInvalid] = useState<string | null>(null);
 
   const mode = useQuery({
     queryKey: authKeys.registrationMode(),
@@ -42,23 +53,62 @@ export function RegisterForm() {
   });
 
   const needsInvite = mode.data ? !mode.data.bootstrap : false;
-  const canSubmit =
-    displayName.trim().length > 0 &&
-    (!needsInvite || inviteToken.trim().length > 0) &&
-    !ceremony.pending &&
-    !mode.isPending;
 
-  async function handleRegister() {
-    const created = await ceremony.register({
-      displayName: displayName.trim(),
+  const register = useMutation({
+    mutationFn: (input: {
+      username: string;
+      displayName: string;
+      password: string;
+      inviteToken?: string;
+    }) =>
+      fetchJson<{ ok: true; isFirstUser: boolean }>("/api/auth/password/register", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      // The walkthrough runs once, here, while it is still obvious why the app
+      // is asking to be installed. `refresh()` as well as `push()`: the server
+      // has to re-render with the new session cookie or `/install` still sees a
+      // signed-out request.
+      router.push("/install");
+      router.refresh();
+    },
+  });
+
+  function submit(): void {
+    const parsedUsername = usernameSchema.safeParse(username);
+    if (!parsedUsername.success) {
+      setInvalid(parsedUsername.error.issues[0]?.message ?? "Enter a username.");
+      return;
+    }
+
+    const parsedName = displayNameSchema.safeParse(displayName);
+    if (!parsedName.success) {
+      setInvalid(parsedName.error.issues[0]?.message ?? "Enter a name.");
+      return;
+    }
+
+    const parsedPassword = passwordSchema.safeParse(password);
+    if (!parsedPassword.success) {
+      setInvalid(parsedPassword.error.issues[0]?.message ?? "Enter a password.");
+      return;
+    }
+
+    if (passwordMatchesUsername(parsedPassword.data, parsedUsername.data)) {
+      setInvalid("Choose something other than your username.");
+      return;
+    }
+
+    setInvalid(null);
+    register.mutate({
+      username: parsedUsername.data,
+      displayName: parsedName.data,
+      password: parsedPassword.data,
       ...(needsInvite ? { inviteToken: inviteToken.trim() } : {}),
     });
-
-    if (created) {
-      router.push("/today");
-      router.refresh();
-    }
   }
+
+  const error = invalid ?? (register.isError ? register.error.message : null);
 
   return (
     <main className="page auth">
@@ -69,8 +119,30 @@ export function RegisterForm() {
       <p className="muted lead">
         {mode.data?.bootstrap
           ? "You're the first user, so this account administers the instance."
-          : "Pick a name, then confirm with your device's unlock. The passkey stays on the device — no password needed."}
+          : "Pick a username and password. You can add a passkey later in Settings."}
       </p>
+
+      <div className="q">
+        <label className="lbl" htmlFor="username">
+          Username
+        </label>
+        <TextField
+          id="username"
+          type="text"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={32}
+          data-testid="username-input"
+        />
+        <span className="dim small">
+          Lowercase letters, numbers, dots, dashes and underscores. You can&rsquo;t
+          change it later.
+        </span>
+      </div>
 
       <div className="q">
         <label className="lbl" htmlFor="display-name">
@@ -85,6 +157,20 @@ export function RegisterForm() {
           maxLength={80}
           data-testid="display-name-input"
         />
+      </div>
+
+      <div className="q">
+        <label className="lbl" htmlFor="password">
+          Password
+        </label>
+        <PasswordField
+          id="password"
+          value={password}
+          onChange={setPassword}
+          autoComplete="new-password"
+          testId="password-input"
+        />
+        <span className="dim small">At least 12 characters.</span>
       </div>
 
       {needsInvite ? (
@@ -112,16 +198,16 @@ export function RegisterForm() {
       <Button
         variant="primary"
         icon="sparkles"
-        onClick={() => void handleRegister()}
-        disabled={!canSubmit}
+        onClick={submit}
+        disabled={register.isPending || mode.isPending}
         data-testid="register-button"
       >
-        {ceremony.pending ? "Waiting for passkey…" : "Create passkey"}
+        {register.isPending ? "Creating account…" : "Create account"}
       </Button>
 
-      {ceremony.error ? (
+      {error ? (
         <p role="alert" data-testid="auth-error" className="small err field-err">
-          {ceremony.error}
+          {error}
         </p>
       ) : null}
 

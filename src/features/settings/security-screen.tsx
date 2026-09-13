@@ -18,12 +18,14 @@ import { Button, Row, Section, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
+import { openPasswordSheet } from "@/features/settings/password-sheet";
 import { openSheet } from "@/features/ui/sheet-store";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { inviteKeys, passkeyKeys } from "@/lib/query/keys";
 
 /**
- * /settings/security — passkey management and (for admins) invite links.
+ * /settings/security — the sign-in name and password, passkey management and
+ * (for admins) invite links.
  */
 
 type PasskeyRow = {
@@ -60,9 +62,13 @@ function describePasskey(passkey: PasskeyRow): string {
 
 export function SecurityScreen({
   displayName,
+  username,
+  hasPassword,
   isAdmin,
 }: {
   displayName: string;
+  username: string;
+  hasPassword: boolean;
   isAdmin: boolean;
 }) {
   const router = useRouter();
@@ -134,7 +140,7 @@ export function SecurityScreen({
   async function handleAddPasskey() {
     if (ceremony.pending) return;
     setActionError(null);
-    const added = await ceremony.register({ displayName });
+    const added = await ceremony.register();
     if (added) {
       await queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() });
     }
@@ -172,9 +178,32 @@ export function SecurityScreen({
         </div>
       </div>
 
+      <Section title="Sign-in">
+        <Row
+          icon="person"
+          iconTint="var(--grey)"
+          title="Username"
+          subtitle="Used to sign in — can't be changed"
+          value={username}
+          testId="username-row"
+        />
+        <Row
+          icon="lock"
+          iconTint="var(--blue)"
+          title="Password"
+          value={hasPassword ? "Set" : "Not set"}
+          accessory="chevron"
+          onClick={() => {
+            setActionError(null);
+            openPasswordSheet(hasPassword);
+          }}
+          testId="password-row"
+        />
+      </Section>
+
       <Section
         title="Passkeys"
-        footer="Your last passkey can't be removed — without it you'd be locked out and would need the break-glass recovery path in the deployment guide."
+        footer="You can remove your last passkey once a password is set; without one it stays, or you'd be locked out."
       >
         {passkeys.isPending ? (
           <Row title={<span className="dim">Loading…</span>} />

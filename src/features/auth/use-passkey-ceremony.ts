@@ -46,23 +46,21 @@ function describeError(error: unknown): string {
 export function usePasskeyCeremony() {
   const [state, setState] = useState<CeremonyState>({ pending: false, error: null });
 
+  /**
+   * Adds a passkey to the signed-in account.
+   *
+   * Takes no identity: accounts are created with a username and password, so
+   * both routes read the account from the session and answer 401 without one.
+   */
   const register = useCallback(
-    async (params: {
-      displayName: string;
-      inviteToken?: string;
-      credentialLabel?: string;
-    }): Promise<boolean> => {
+    async (params: { credentialLabel?: string } = {}): Promise<boolean> => {
       setState({ pending: true, error: null });
       try {
         const options = await fetchJson<PublicKeyCredentialCreationOptionsJSON>(
           "/api/auth/webauthn/options",
           {
             method: "POST",
-            body: JSON.stringify({
-              kind: "registration",
-              displayName: params.displayName,
-              ...(params.inviteToken ? { inviteToken: params.inviteToken } : {}),
-            }),
+            body: JSON.stringify({ kind: "registration" }),
           },
         );
 
@@ -72,8 +70,6 @@ export function usePasskeyCeremony() {
           method: "POST",
           body: JSON.stringify({
             kind: "registration",
-            displayName: params.displayName,
-            ...(params.inviteToken ? { inviteToken: params.inviteToken } : {}),
             ...(params.credentialLabel
               ? { credentialLabel: params.credentialLabel }
               : {}),

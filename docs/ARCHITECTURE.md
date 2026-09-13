@@ -107,8 +107,21 @@ planning, inspiration metadata. No second form library.
 
 ## Auth
 
-Passkeys (WebAuthn) via @simplewebauthn server+browser; opaque session token in
-httpOnly secure cookie, hash in `sessions` table. Session lifetime 60-90 days
+Two sign-in methods, one session. An account is created with an immutable
+lower-case `username`, a display name and a password; passkeys (WebAuthn, via
+@simplewebauthn server+browser) are added afterwards from `/settings/security`
+and sign in from the same login screen. The WebAuthn registration ceremony
+creates no accounts. Passwords are hashed with `node:crypto` scrypt (N=2^17,
+r=8, p=1, 64-byte key) into `user_passwords`, one row per user with its own
+salt and the parameters that produced it, so raising the cost later rehashes on
+the next successful login. An unknown username is verified against a decoy hash
+so it costs the same work as a wrong password, and every sign-in failure
+returns one generic message. Removing a passkey is refused only when it is the
+account's last way in — its last passkey and no password. See
+docs/DECISIONS/0008-username-password-with-scrypt-beside-passkeys.md.
+
+Sessions are unchanged by the method that created them: an opaque token in an
+httpOnly secure cookie, hash in the `sessions` table. Session lifetime 60-90 days
 (single user, own hardware) — long enough that an offline queue rarely meets an
 expired session (OFFLINE_SYNC reauth-required handling covers when it does).
 A second cookie, `cyclefit_user`, carries the signed-in user's id and is NOT
@@ -122,13 +135,20 @@ IndexedDB it names. The accepted consequence (decision 2026-08-29) is that
 offline, "signed in" degrades to "this device was last used by this person";
 see docs/OFFLINE_SYNC.md.
 
-Break-glass recovery for a lost passkey (documented SQL bootstrap path) ships
-with Phase 1 even while the admin-reset UI stays post-MVP. Registration is
+Break-glass recovery runs `scripts/set-password.ts <username>` inside the
+runtime image, reading the new password from stdin and revoking that user's
+sessions; the SQL bootstrap path stays documented for a passkey-only account.
+The admin-reset UI remains post-MVP. Registration is
 invite-only after the first user (admin-generated invite links,
 `user_invites`). **Deployment is public-domain** (validation decision
 2026-08-24, e.g. behind Cloudflare Tunnel): rate limiting and request-size
 limits are IN MVP (Phase 1) — auth + mutation endpoints rate-limited
-(in-process limiter, no Redis), body-size caps on all Route Handlers. One
+(in-process limiter, no Redis), body-size caps on all Route Handlers. Password
+sign-in is limited on two axes: the per-address auth window, and ten FAILED
+attempts per username per 15 minutes, checked before any hashing so a locked
+name costs no CPU and successes never spend the budget. The accepted trade-off
+is that an attacker can lock one username for 15 minutes; passkey sign-in
+bypasses that key entirely, so the account is never actually shut out. One
 deliberate exception: `POST /api/workouts/ops` is NOT rate-limited. A queue
 drain legitimately bursts a whole offline session's operations at once and
 OFFLINE_SYNC §6 maps every 4xx to permanent failure, so a 429 there would park

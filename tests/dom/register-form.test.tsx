@@ -1,0 +1,185 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+
+import { RegisterForm } from "@/features/auth/register-form";
+import { HttpError } from "@/lib/query/client";
+import { fetchJson } from "@/lib/query/fetch-json";
+
+/**
+ * Registration creates the account from a username, a name and a password.
+ *
+ * The contract worth pinning is which requests leave the screen: a password
+ * the shared schema already refuses must not reach the route at all, and the
+ * one success path lands on the install walkthrough.
+ */
+
+const router = { push: vi.fn(), refresh: vi.fn() };
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+vi.mock("@/lib/query/fetch-json", () => ({ fetchJson: vi.fn() }));
+
+const request = fetchJson as unknown as Mock;
+
+const REGISTER_URL = "/api/auth/password/register";
+
+function registrations(): unknown[] {
+  return request.mock.calls
+    .filter((call) => call[0] === REGISTER_URL)
+    .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as unknown);
+}
+
+function renderForm(bootstrap: boolean, onRegister?: () => Promise<unknown>) {
+  request.mockImplementation((url: string) => {
+    if (url === "/api/auth/registration-mode") return Promise.resolve({ bootstrap });
+    if (url === REGISTER_URL) {
+      return onRegister
+        ? onRegister()
+        : Promise.resolve({ ok: true, isFirstUser: bootstrap });
+    }
+    return Promise.reject(new Error(`unexpected request: ${url}`));
+  });
+
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RegisterForm />
+    </QueryClientProvider>,
+  );
+}
+
+async function fillAccount(
+  user: ReturnType<typeof userEvent.setup>,
+  fields: { username: string; displayName: string; password: string },
+) {
+  await user.type(screen.getByTestId("username-input"), fields.username);
+  await user.type(screen.getByTestId("display-name-input"), fields.displayName);
+  await user.type(screen.getByTestId("password-input"), fields.password);
+}
+
+beforeEach(() => {
+  router.push.mockClear();
+  router.refresh.mockClear();
+  request.mockReset();
+});
+
+describe("register form", () => {
+  it("asks for an invite only when the instance is past its first user", async () => {
+    renderForm(true);
+
+    await screen.findByText("Set up CycleFit");
+    expect(screen.queryByTestId("invite-input")).toBeNull();
+
+    cleanup();
+    renderForm(false);
+
+    await screen.findByTestId("invite-input");
+    expect(screen.getByText("Create your account")).toBeTruthy();
+  });
+
+  it("refuses a username with a space and a short password without a request", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "bad name",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    expect((await screen.findByTestId("auth-error")).textContent).toContain(
+      "lowercase letters",
+    );
+    expect(registrations()).toEqual([]);
+
+    await user.clear(screen.getByTestId("username-input"));
+    await user.type(screen.getByTestId("username-input"), "sam");
+    await user.clear(screen.getByTestId("password-input"));
+    await user.type(screen.getByTestId("password-input"), "elevenchar");
+    await user.click(screen.getByTestId("register-button"));
+
+    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+      "Use at least 12 characters.",
+    );
+    expect(registrations()).toEqual([]);
+  });
+
+  it("reveals the password on demand and hides it again", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    const field = screen.getByTestId("password-input");
+    const toggle = screen.getByTestId("password-input-toggle");
+    expect(field.getAttribute("type")).toBe("password");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await user.click(toggle);
+    expect(screen.getByTestId("password-input").getAttribute("type")).toBe("text");
+    expect(
+      screen.getByTestId("password-input-toggle").getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    await user.click(screen.getByTestId("password-input-toggle"));
+    expect(screen.getByTestId("password-input").getAttribute("type")).toBe("password");
+  });
+
+  it("shows the server's refusal of a taken username", async () => {
+    const user = userEvent.setup();
+    renderForm(true, () =>
+      Promise.reject(new HttpError(409, "That username is taken.")),
+    );
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+      "That username is taken.",
+    );
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("sends the trimmed account and continues to the install walkthrough", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: " Sam ",
+      displayName: " Sam ",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+    expect(registrations()).toEqual([
+      {
+        username: "sam",
+        displayName: "Sam",
+        password: "correct horse battery",
+      },
+    ]);
+    expect(router.refresh).toHaveBeenCalled();
+  });
+});
