@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
@@ -54,12 +55,6 @@ test.beforeAll(async () => {
 const LOAD = "42.5";
 /** Inside the planned 5–8, and not its floor, so a fallback cannot fake it. */
 const REPS = "6";
-
-async function register(page: Page, displayName: string): Promise<void> {
-  await page.goto("/register");
-  await page.getByTestId("display-name-input").fill(displayName);
-  await page.getByTestId("register-button").click();
-}
 
 /** Onboarding, filled with the minimum that lets a cycle be built. */
 async function onboard(page: Page): Promise<void> {

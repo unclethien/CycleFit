@@ -5,6 +5,8 @@ import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/controls";
 
+import { isIos, useDisplayMode } from "./platform";
+
 /**
  * Add-to-Home-Screen guidance (PWA.md §4).
  *
@@ -21,7 +23,15 @@ import { Button } from "@/components/controls";
  * a hydration mismatch or a setState-in-effect cascade.
  */
 
-const DISMISSED_KEY = "cyclefit:a2hs-dismissed";
+/**
+ * The flag that keeps this card quiet, also written by the install walkthrough:
+ * someone who has just been walked through the steps does not need the card.
+ */
+export const DISMISSED_KEY = "cyclefit:a2hs-dismissed";
+
+// Re-exported because the card was where the detection lived; it now sits in
+// `platform.ts` beside the walkthrough's own checks.
+export { isIos } from "./platform";
 
 const listeners = new Set<() => void>();
 
@@ -41,16 +51,6 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-function isStandalone(): boolean {
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    // iOS Safari predates the display-mode media query for installed apps and
-    // reports this non-standard flag instead.
-    ("standalone" in window.navigator &&
-      (window.navigator as Navigator & { standalone?: boolean }).standalone === true)
-  );
-}
-
 function isDismissed(): boolean {
   try {
     return window.localStorage.getItem(DISMISSED_KEY) === "1";
@@ -61,38 +61,17 @@ function isDismissed(): boolean {
   }
 }
 
-function getSnapshot(): boolean {
-  return !isStandalone() && !isDismissed();
-}
-
-/** The server cannot know the display mode, so it renders nothing. */
+/** The server cannot read localStorage, so it renders nothing. */
 function getServerSnapshot(): boolean {
-  return false;
-}
-
-/**
- * True for the Safari family that has no `beforeinstallprompt` and installs via
- * the Share sheet.
- *
- * The user-agent test alone misses the iPad: since iPadOS 13, Safari requests
- * desktop sites by default and reports a Macintosh UA, so an iPad would fall
- * through to the generic "look in your browser menu" copy and be told to find a
- * menu item that is not there. A real Mac reports `maxTouchPoints` 0 — a
- * trackpad is not a touch screen — so pairing the two separates them.
- */
-export function isIos(): boolean {
-  if (typeof window === "undefined") return false;
-
-  const ua = window.navigator.userAgent;
-  if (/iphone|ipad|ipod/i.test(ua)) return true;
-
-  return /macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1;
+  return true;
 }
 
 const TILE_TINT = { "--tint": "var(--blue)" } as CSSProperties;
 
 export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
-  const shouldShow = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const displayMode = useDisplayMode();
+  const dismissed = useSyncExternalStore(subscribe, isDismissed, getServerSnapshot);
+  const shouldShow = displayMode === "browser" && !dismissed;
 
   const dismiss = useCallback(() => {
     try {

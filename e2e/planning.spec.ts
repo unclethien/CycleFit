@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { buildAndActivate } from "./support/cycle-journey";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
@@ -46,12 +47,6 @@ test.beforeEach(async () => {
     await pool.end();
   }
 });
-
-async function register(page: Page, displayName: string): Promise<void> {
-  await page.goto("/register");
-  await page.getByTestId("display-name-input").fill(displayName);
-  await page.getByTestId("register-button").click();
-}
 
 /**
  * Fills in and submits onboarding, returning the weekdays it asked to train on.
