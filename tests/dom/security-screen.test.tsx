@@ -90,7 +90,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderScreen(isAdmin = true) {
+function renderScreen(isAdmin = true, hasPassword = true) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
@@ -119,7 +119,12 @@ function renderScreen(isAdmin = true) {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <SecurityScreen displayName="Sam" isAdmin={isAdmin} />
+      <SecurityScreen
+        displayName="Sam"
+        username="sam"
+        hasPassword={hasPassword}
+        isAdmin={isAdmin}
+      />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -202,6 +207,23 @@ describe("security screen", () => {
     await screen.findAllByTestId("passkey-row");
     expect(screen.queryByTestId("create-invite-button")).toBeNull();
     expect(screen.queryByTestId("invite-row")).toBeNull();
+  });
+
+  it("shows the sign-in name, the password state and opens the password sheet", async () => {
+    const user = userEvent.setup();
+    renderScreen(false, false);
+
+    const usernameRow = await screen.findByTestId("username-row");
+    expect(usernameRow.textContent).toContain("sam");
+    expect(usernameRow.textContent).toContain("can't be changed");
+
+    const passwordRow = screen.getByTestId("password-row");
+    expect(passwordRow.textContent).toContain("Not set");
+
+    await user.click(passwordRow);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Set a password")).toBeTruthy();
+    expect(within(dialog).queryByTestId("current-password-input")).toBeNull();
   });
 
   it("signs out through the shared helper", async () => {
