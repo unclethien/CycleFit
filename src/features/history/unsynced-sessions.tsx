@@ -75,8 +75,11 @@ export function UnsyncedSessions() {
   if (pending.length === 0) return null;
 
   return (
+    // A card, the same surface and radius as the rows it sits above. Built out
+    // of utilities it was 8px against their 14px, which read as a banner bolted
+    // on rather than as the first thing in the list.
     <p
-      className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface-raised)] px-4 py-3 text-sm text-[var(--color-ink-muted)]"
+      className="card small muted"
       data-testid="history-unsynced"
       role="status"
       aria-live="polite"
