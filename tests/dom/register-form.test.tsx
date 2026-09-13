@@ -182,4 +182,87 @@ describe("register form", () => {
     ]);
     expect(router.refresh).toHaveBeenCalled();
   });
+
+  it("creates the account once when Enter is pressed in a field", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+    expect(registrations()).toHaveLength(1);
+  });
+
+  it("does not submit when the reveal toggle is pressed", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("password-input-toggle"));
+
+    expect(registrations()).toEqual([]);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("points the refused field at the message explaining it", async () => {
+    const user = userEvent.setup();
+    renderForm(true);
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "bad name",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.type(screen.getByTestId("username-input"), "{Enter}");
+
+    const message = await screen.findByTestId("auth-error");
+    const field = screen.getByTestId("username-input");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(message.id);
+    expect(message.id).toBeTruthy();
+    expect(
+      screen.getByTestId("display-name-input").getAttribute("aria-describedby"),
+    ).toBeNull();
+    expect(registrations()).toEqual([]);
+  });
+
+  it("refuses a second submission while the first is in flight", async () => {
+    const user = userEvent.setup();
+    let release = (): void => {};
+    renderForm(
+      true,
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, isFirstUser: true });
+        }),
+    );
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+    await waitFor(() => expect(registrations()).toHaveLength(1));
+
+    await user.type(screen.getByTestId("password-input"), "{Enter}");
+    await user.click(screen.getByTestId("register-button"));
+    expect(registrations()).toHaveLength(1);
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+  });
 });

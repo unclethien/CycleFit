@@ -31,6 +31,12 @@ import { usePasskeyCeremony } from "./use-passkey-ceremony";
  * Nothing is validated here beyond "not empty": the server answers every
  * failure with one message, and a client-side rule that refused a short
  * password would say that the stored one is longer.
+ *
+ * The credentials sit in a real `<form>` so Enter from either field signs in:
+ * a password screen a phone keyboard cannot submit is the one screen where
+ * reaching for a button is most awkward. The passkey button is deliberately
+ * OUTSIDE it — it is a second door, not a second submit — and the reveal
+ * toggle inside `PasswordField` is `type="button"` for the same reason.
  */
 export function LoginForm() {
   const router = useRouter();
@@ -59,6 +65,19 @@ export function LoginForm() {
     if (await ceremony.authenticate()) onSignedIn();
   }
 
+  const busy = signIn.isPending || ceremony.pending;
+
+  /**
+   * Guarded here and not only by the disabled button: a disabled submit button
+   * does not stop Enter from submitting the form it belongs to, so the mutation
+   * would fire a second time while the first was still in flight.
+   */
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (busy) return;
+    signIn.mutate({ username, password });
+  }
+
   const error = signIn.isError ? signIn.error.message : (ceremony.error ?? null);
 
   return (
@@ -69,53 +88,55 @@ export function LoginForm() {
       <h1>CycleFit</h1>
       <p className="muted lead">Sign in to keep training.</p>
 
-      <div className="q">
-        <label className="lbl" htmlFor="username">
-          Username
-        </label>
-        <TextField
-          id="username"
-          type="text"
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-          autoComplete="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          maxLength={32}
-          data-testid="username-input"
-        />
-      </div>
+      <form onSubmit={handleSubmit} data-testid="signin-form">
+        <div className="q">
+          <label className="lbl" htmlFor="username">
+            Username
+          </label>
+          <TextField
+            id="username"
+            type="text"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={32}
+            data-testid="username-input"
+          />
+        </div>
 
-      <div className="q">
-        <label className="lbl" htmlFor="password">
-          Password
-        </label>
-        <PasswordField
-          id="password"
-          value={password}
-          onChange={setPassword}
-          autoComplete="current-password"
-          testId="password-input"
-        />
-      </div>
+        <div className="q">
+          <label className="lbl" htmlFor="password">
+            Password
+          </label>
+          <PasswordField
+            id="password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+            testId="password-input"
+          />
+        </div>
 
-      <Button
-        variant="primary"
-        icon="person"
-        onClick={() => signIn.mutate({ username, password })}
-        disabled={signIn.isPending || ceremony.pending}
-        data-testid="signin-button"
-      >
-        {signIn.isPending ? "Signing in…" : "Sign in"}
-      </Button>
+        <Button
+          variant="primary"
+          icon="person"
+          type="submit"
+          disabled={busy}
+          data-testid="signin-button"
+        >
+          {signIn.isPending ? "Signing in…" : "Sign in"}
+        </Button>
+      </form>
 
       <p className="dim small">or</p>
 
       <Button
         icon="key"
         onClick={() => void handlePasskeySignIn()}
-        disabled={signIn.isPending || ceremony.pending}
+        disabled={busy}
         data-testid="passkey-signin-button"
       >
         {ceremony.pending ? "Waiting for passkey…" : "Sign in with a passkey"}

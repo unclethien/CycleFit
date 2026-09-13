@@ -2472,6 +2472,14 @@ body.resting .app-shell {
     min-height: 78dvh;
     text-align: center;
   }
+  /* The credentials live in a real form so Enter submits them. It carries the
+     column's own layout rather than becoming one opaque block child, so the
+     fields and the button sit exactly where they did before the element
+     existed. */
+  .auth form {
+    display: flex;
+    flex-direction: column;
+  }
   .auth-mark {
     display: flex;
     justify-content: center;
@@ -2513,6 +2521,35 @@ body.resting .app-shell {
   }
   .auth .foot a {
     color: var(--acc);
+  }
+
+  /* --- parked-queue recovery (CycleFit) --- */
+  /* A card, ringed in red rather than filled with it: the queue is safe, and
+     the screen is asking for a sign-in, not reporting a loss. */
+  .reauth {
+    box-shadow: inset 0 0 0 1.5px var(--red);
+  }
+  .reauth h2 {
+    margin-bottom: 2px;
+  }
+  .reauth form {
+    display: flex;
+    flex-direction: column;
+    margin-top: 14px;
+  }
+  .reauth .q {
+    margin-bottom: 12px;
+  }
+  .reauth .btn {
+    margin-top: 2px;
+  }
+  .reauth-or {
+    text-align: center;
+    margin: 10px 0;
+  }
+  .reauth .err {
+    display: block;
+    margin-top: 12px;
   }
 
   /* --- onboarding (CycleFit) --- */
