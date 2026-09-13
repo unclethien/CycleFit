@@ -707,3 +707,163 @@ describe("cycle editor", () => {
     ).toBe(false);
   });
 });
+
+/**
+ * Starting a cycle activates what the SERVER holds, not what is on screen.
+ *
+ * The two are the same only right after a save, and the plan screen has no
+ * autosave: every other moment the user can see one fortnight and begin a
+ * different one. Nothing here weakens the server's own refusal — the 409 test
+ * above still stands — it closes the door before the request is made.
+ */
+describe("starting a draft cycle", () => {
+  /** A saved draft, exactly as the server handed it over. */
+  function savedDraft(): EditableCycle {
+    return { ...activeCycle(), status: "draft" };
+  }
+
+  it("offers to start a draft nobody has touched", () => {
+    renderEditor(savedDraft());
+
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByTestId("activate-needs-save")).toBeNull();
+  });
+
+  it("closes starting while an edit is unsaved, and says why", async () => {
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+
+    await user.type(screen.getByTestId("cycle-goal-input"), " harder");
+
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("activate-needs-save")).toBeDefined();
+
+    // Disabled rather than merely discouraged: the tap must not reach the route.
+    await user.click(screen.getByTestId("activate-cycle"));
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
+  });
+
+  it("opens starting again once the edit has been saved", async () => {
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+
+    await user.type(screen.getByTestId("cycle-goal-input"), " harder");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false),
+    );
+    expect(screen.queryByTestId("activate-needs-save")).toBeNull();
+  });
+
+  /**
+   * The race the gate is really for: a slow save, and a user who keeps typing.
+   *
+   * The reply is about the plan that was SENT. Treating it as a baseline for
+   * whatever is on screen now would mark newer edits saved and let them be
+   * activated away; navigating on it would throw them out entirely.
+   */
+  it("keeps newer edits when a save resolves after them", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor(savedDraft());
+
+    await user.clear(screen.getByTestId("cycle-goal-input"));
+    await user.type(screen.getByTestId("cycle-goal-input"), "A");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect((sent[0]?.body as { goal: string }).goal).toBe("A");
+
+    await user.clear(screen.getByTestId("cycle-goal-input"));
+    await user.type(screen.getByTestId("cycle-goal-input"), "B");
+
+    release();
+    await waitFor(() =>
+      expect(screen.getByTestId("save-cycle").textContent).toBe("Save cycle"),
+    );
+
+    // B is what the user last typed, so B is what stays on screen, stays
+    // unsaved, and keeps the cycle from starting on A.
+    expect((screen.getByTestId("cycle-goal-input") as HTMLInputElement).value).toBe(
+      "B",
+    );
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("activate-needs-save")).toBeDefined();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the edits and stays closed when the save is refused", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ error: { code: "conflict", message: "Already active." } }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    renderEditor(savedDraft());
+
+    await user.clear(screen.getByTestId("cycle-goal-input"));
+    await user.type(screen.getByTestId("cycle-goal-input"), "Unsaved");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    expect(await screen.findByTestId("save-error")).toBeDefined();
+    expect((screen.getByTestId("cycle-goal-input") as HTMLInputElement).value).toBe(
+      "Unsaved",
+    );
+    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
+  });
+
+  it("edits the cycle a first save created rather than creating a second", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+
+    await user.type(screen.getByTestId("cycle-goal-input"), "Base");
+    await user.click(screen.getByTestId("save-cycle"));
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles/new-cycle-id")).toBe(
+        true,
+      ),
+    );
+
+    const second = sent.find((request) => request.url === "/api/cycles/new-cycle-id");
+    expect(second?.method).toBe("PUT");
+    // One POST, and only one: a second would leave two cycles behind.
+    expect(sent.filter((request) => request.url === "/api/cycles")).toHaveLength(1);
+  });
+});

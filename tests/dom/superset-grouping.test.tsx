@@ -297,6 +297,13 @@ describe("a superset on the logger", () => {
 
     expect(screen.queryByTestId(`group-${GROUP_ID}`)).toBeNull();
     expect(screen.queryByTestId(`partner-${logIds[0]}`)).toBeNull();
+
+    // Two ungrouped exercises are two units, so the second is a page away in
+    // the focused view. Asked for explicitly rather than assumed on screen.
+    await userEvent.click(screen.getByTestId("pick-workout-view-overview"));
+
+    expect(screen.getByTestId(`exercise-${logIds[1]}`).hidden).toBe(false);
+    expect(screen.queryByTestId(`partner-${logIds[1]}`)).toBeNull();
   });
 
   it("does not group a normal group", async () => {

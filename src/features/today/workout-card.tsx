@@ -18,7 +18,10 @@ import { RestTodayControl } from "@/features/today/rest-today-control";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { startWorkout } from "@/features/workouts/start-workout";
 import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
-import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
+import type {
+  SnapshotTodayPlanPayload,
+  WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
 
 /**
  * Today's workout (PRODUCT_SPEC §14).
@@ -36,10 +39,7 @@ const REST_TILE: CSSProperties = {
 
 export function WorkoutCard() {
   const router = useRouter();
-  const { engine, db } = useSyncEngine();
   const { session, snapshot, isPending } = useActiveSession();
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   if (isPending) {
     return (
@@ -77,6 +77,31 @@ export function WorkoutCard() {
       </section>
     );
   }
+
+  return <PlannedToday snapshot={snapshot} />;
+}
+
+/**
+ * Today's plan and the durable Start that begins it.
+ *
+ * Split from the card above so the logger's idle route can draw the same
+ * surface without asking the same question twice. A second `useActiveSession`
+ * under a branch that is itself gated on that hook's `isPending` does not
+ * settle: mounting it subscribes another observer to the live-snapshot query,
+ * an errored query with no data refetches on subscribe and goes back to
+ * `pending`, and the parent's loading branch then unmounts the component that
+ * caused it — round and round. One consumer per tree; the surface takes the
+ * snapshot it renders from as a prop.
+ */
+export function PlannedToday({
+  snapshot,
+}: {
+  snapshot: WorkoutSnapshotPayload | null;
+}) {
+  const router = useRouter();
+  const { engine, db } = useSyncEngine();
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const plan = snapshot?.todayPlan ?? null;
 

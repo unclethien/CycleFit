@@ -23,6 +23,7 @@ import {
   type SheetHandle,
   type SheetRender,
 } from "@/features/ui/sheet-store";
+import { PlannedToday } from "@/features/today/workout-card";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
@@ -30,11 +31,21 @@ import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout"
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
+import {
+  WorkoutFocusControls,
+  type WorkoutView,
+} from "@/features/workouts/workout-focus-controls";
 import { WorkTimerSheet } from "@/features/workouts/work-timer";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
+import {
+  blockSetProgress,
+  focusPositionLabel,
+  resolveFocusIndex,
+  type FocusChoice,
+} from "@/lib/workouts/workout-focus";
 import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
 import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
@@ -174,6 +185,55 @@ function ActiveWorkout() {
   const effortScale = snapshot?.preferences.effortScale ?? "rir";
   const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
   const plan = snapshot?.todayPlan ?? null;
+
+  /** The workout as it is performed: supersets and circuits as single blocks. */
+  const blocks = active === null ? [] : blocksFor({ session: active, plan });
+
+  /**
+   * One unit at a time, with the whole session one tap away.
+   *
+   * The choice is UI state and deliberately nothing more — no column, no
+   * operation, no queue entry. A reload landing back on the first unfinished
+   * unit is the right answer and costs nothing, and a workout is the last place
+   * to introduce a write that exists only to remember where someone was
+   * looking.
+   */
+  const [view, setView] = useState<WorkoutView>("focus");
+  const [chosen, setChosen] = useState<(FocusChoice & { sessionId: string }) | null>(
+    null,
+  );
+
+  const activeId = active?.id ?? null;
+  const forThisSession =
+    chosen !== null && chosen.sessionId === activeId ? chosen : null;
+  const focusIndex = resolveFocusIndex(blocks, forThisSession);
+
+  /**
+   * Seeded once per workout, during render, and then left alone.
+   *
+   * Derived fresh every render instead, the "first unfinished unit" rule would
+   * become auto-advance: completing the last set of a unit would move the
+   * screen off it, out from under a correction the user was in the middle of
+   * making. Storing it makes the rule what it says it is — where a fresh mount
+   * STARTS. Adjusted during render rather than in an effect for the reason the
+   * session hook gives at length: an effect would commit one frame of the wrong
+   * unit first.
+   */
+  if (activeId !== null && blocks.length > 0 && forThisSession === null) {
+    setChosen({ sessionId: activeId, key: blocks[focusIndex]!.key, index: focusIndex });
+  }
+
+  /**
+   * Bumped when the overview's own control is about to vanish under the tap
+   * that used it, so the bar can take the keyboard focus it leaves behind.
+   */
+  const [returnFocus, setReturnFocus] = useState(0);
+
+  function focusUnit(index: number): void {
+    const block = blocks[index];
+    if (block === undefined || activeId === null) return;
+    setChosen({ sessionId: activeId, key: block.key, index });
+  }
 
   /** Built once rather than scanned per card, and read for three fields each. */
   const exercisesById = new Map(
@@ -413,15 +473,24 @@ function ActiveWorkout() {
           when it was the only way out.
         */}
         <FailedOperations ops={ops} />
-        <div className="empty" data-testid="workout-none">
-          <div className="ico">
-            <Icon name="dumbbell" />
-          </div>
-          No workout in progress.
+        {/*
+          The Start tab lands here, so this is the chooser, not a dead end.
+          `PlannedToday` is the surface Today draws below its own session check,
+          and it already answers every case this screen has to: a planned day
+          with its durable start, a rest day, a completed day, and nothing
+          planned at all. Reused rather than restated so the two entry points
+          cannot drift into disagreeing about what today is, or into two start
+          paths with one set of duplicate guards between them. It takes the
+          snapshot this screen already resolved — asking for it a second time
+          from inside a branch gated on that same answer never settles.
+
+          The testid stays on the wrapper: what these tests are really asserting
+          is that the logger has no session under way, and that is still exactly
+          what this branch means.
+        */}
+        <div data-testid="workout-none">
+          <PlannedToday snapshot={snapshot} />
         </div>
-        <Link href="/today" className="btn" data-testid="workout-today-link">
-          Back to today
-        </Link>
       </Shell>
     );
   }
@@ -429,12 +498,12 @@ function ActiveWorkout() {
   /** The row's Stop and the sheet's Stop agree because both read this. */
   const timingSetId = work === null ? null : (running?.setId ?? null);
 
-  /** The workout as it is performed: supersets and circuits as single blocks. */
-  const blocks = blocksFor({ session: active, plan });
-
   // Read out here because `card` is a declaration, and TypeScript will not carry
   // the null check above into a function it cannot see the call sites of.
   const activeSession = active;
+
+  /** Focused mode is the default, and is meaningless with a single unit. */
+  const focused = view === "focus" && blocks.length > 1;
 
   const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
   const doneSets = completedSetCount(active);
@@ -485,7 +554,13 @@ function ActiveWorkout() {
     finishSheet.current = openSheet(finishBody.current, { kind: "center" });
   }
 
-  function card(entry: WorkoutEntry, next: WorkoutEntry | null, joined: boolean) {
+  function card(
+    entry: WorkoutEntry,
+    next: WorkoutEntry | null,
+    joined: boolean,
+    /** Only an ungrouped block is its own row; a group's wrapper carries these. */
+    unitOptions: { hidden?: boolean; onFocusUnit?: (() => void) | null } = {},
+  ) {
     /**
      * The exercise behind the log row, which carries the two columns that
      * decide what the card renders: `modality` picks the controls and
@@ -511,6 +586,8 @@ function ActiveWorkout() {
     return (
       <ExerciseCard
         key={entry.log.id}
+        unitHidden={unitOptions.hidden ?? false}
+        onFocusUnit={unitOptions.onFocusUnit ?? null}
         log={entry.log}
         planned={entry.planned}
         name={exercise?.name ?? "Unnamed exercise"}
@@ -596,14 +673,60 @@ function ActiveWorkout() {
         </div>
       ) : null}
 
+      {/*
+        Offered only where there is a choice to make. One unit IS the whole
+        workout, and a Focus/Overview switch over it would be a control for a
+        decision that does not exist.
+      */}
+      {blocks.length > 1 ? (
+        <WorkoutFocusControls
+          view={view}
+          onView={setView}
+          position={
+            view === "overview"
+              ? "Whole workout"
+              : focusPositionLabel(blocks[focusIndex]!, focusIndex, blocks.length)
+          }
+          progress={
+            view === "overview"
+              ? `${doneSets}/${totalSets} sets`
+              : `${blockSetProgress(blocks[focusIndex]!).done}/${blockSetProgress(blocks[focusIndex]!).total} sets`
+          }
+          hasPrevious={view === "focus" && focusIndex > 0}
+          hasNext={view === "focus" && focusIndex < blocks.length - 1}
+          onPrevious={() => focusUnit(focusIndex - 1)}
+          onNext={() => focusUnit(focusIndex + 1)}
+          returnFocus={returnFocus}
+        />
+      ) : null}
+
       <ol data-testid="workout-exercise-list">
-        {blocks.map((block) =>
-          block.group === null ? (
-            block.entries.map((entry) => card(entry, null, false))
+        {blocks.map((block, index) => {
+          /**
+           * Every unit stays mounted in both views; only its visibility moves.
+           * `SetRow` holds a load and reps the user has typed but not yet
+           * completed in local state, and unmounting a unit to hide it would
+           * discard exactly that.
+           */
+          const unitHidden = focused && index !== focusIndex;
+          const pick =
+            focused || blocks.length < 2
+              ? null
+              : () => {
+                  focusUnit(index);
+                  setView("focus");
+                  setReturnFocus((count) => count + 1);
+                };
+
+          return block.group === null ? (
+            block.entries.map((entry) =>
+              card(entry, null, false, { hidden: unitHidden, onFocusUnit: pick }),
+            )
           ) : (
             <li
               key={block.key}
               className="ss-card exblock"
+              hidden={unitHidden}
               data-testid={`group-${block.group.id}`}
             >
               {/*
@@ -618,16 +741,27 @@ function ActiveWorkout() {
                 {block.group.kind === "circuit" ? "Circuit" : "Superset"}
                 {block.group.rounds === null ? null : ` · ${block.group.rounds} rounds`}
                 {" · back-to-back, rest after all"}
+                {pick === null ? null : (
+                  <button
+                    type="button"
+                    className="iconbtn wfocus-pick"
+                    aria-label={`Focus ${block.label ?? "this group"}`}
+                    onClick={pick}
+                    data-testid={`focus-unit-${block.group.id}`}
+                  >
+                    <Icon name="chevronRight" />
+                  </button>
+                )}
               </div>
 
               <ol>
-                {block.entries.map((entry, index) =>
-                  card(entry, block.entries[index + 1] ?? null, index > 0),
+                {block.entries.map((entry, entryIndex) =>
+                  card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0),
                 )}
               </ol>
             </li>
-          ),
-        )}
+          );
+        })}
       </ol>
 
       {/*

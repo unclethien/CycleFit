@@ -1821,6 +1821,33 @@ body.resting .app-shell {
     color: var(--acc);
   }
 
+  /* --- focused workout (CycleFit) --- */
+  .wfocus-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .wfocus-mid {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+  }
+  .wfocus-t {
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Pushed to the trailing edge of the unit's own header row, in the overview
+     only, so the header keeps reading as the unit's name rather than a button. */
+  .wfocus-pick {
+    margin-left: auto;
+    flex: none;
+  }
+
   /* --- work timer sheet (CycleFit) --- */
   .worksheet {
     text-align: center;
