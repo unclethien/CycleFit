@@ -93,7 +93,7 @@ openssl rand -hex 24      # -> POSTGRES_PASSWORD (hex: it sits unescaped inside
 # env reference table below (APP_URL, PASSKEY_*, AI_*, CYCLEFIT_*_PATH).
 
 ./scripts/build-image.sh
-docker compose run --rm web pnpm db:migrate
+docker compose run --rm web node scripts/db-migrate.ts
 docker compose up -d
 
 # Seed the Exercise Knowledge Base from the Excel workbook (spec §11). The
@@ -325,7 +325,7 @@ without AI (spec §1).
 git pull
 ./scripts/build-image.sh
 docker compose stop web
-docker compose run --rm web pnpm db:migrate
+docker compose run --rm web node scripts/db-migrate.ts
 docker compose up -d
 ```
 
@@ -351,7 +351,7 @@ docker compose up -d web
 # Verify every app instance now runs the new image, then stop all writers.
 docker compose stop web
 # Back up here: see docs/BACKUP_RESTORE.md.
-docker compose run --rm web pnpm db:migrate
+docker compose run --rm web node scripts/db-migrate.ts
 docker compose up -d
 ```
 
@@ -505,7 +505,7 @@ manual `INSERT` must supply one — `gen_random_uuid()` works for a recovery row
 > the dangerous version is silent. Guarded by
 > `tests/unit/compose-project-isolation.test.ts`.
 > | Passkey registration/login fails with an origin error | `PASSKEY_RP_ID` / `PASSKEY_ORIGIN` / `APP_URL` don't match the domain actually used in the browser, or you're on plain HTTP. | Align all three to the exact HTTPS origin end users hit; re-check after any domain/proxy change. |
-> | `docker compose run --rm web pnpm db:migrate` fails partway | Bad migration SQL, or schema drift from a manual change. | Do not force `up -d` on a half-migrated DB. Restore the pre-migration dump per `docs/BACKUP_RESTORE.md`, then fix and re-run migrate. |
+> | `docker compose run --rm web node scripts/db-migrate.ts` fails partway | Bad migration SQL, or schema drift from a manual change. | Do not force `up -d` on a half-migrated DB. Restore the pre-migration dump per `docs/BACKUP_RESTORE.md`, then fix and re-run migrate. |
 > | `web` healthy but 502/504 through the proxy | Proxy pointed at the wrong port, or `web` not actually listening on `CYCLEFIT_PORT` inside the container. | Confirm the compose port mapping and proxy upstream match; check `docker compose logs web`. |
 > | Media uploads 500 | `MEDIA_STORAGE_PATH` bind mount missing or wrong ownership. | Verify `CYCLEFIT_MEDIA_PATH` dataset exists and is owned by the `web` container's UID. |
 

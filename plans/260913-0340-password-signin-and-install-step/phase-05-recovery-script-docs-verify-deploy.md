@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Recovery script, docs, verify and deploy"
-status: in-progress
+status: completed
 priority: P1
 effort: "6h"
 dependencies: [1, 2, 3, 4]
