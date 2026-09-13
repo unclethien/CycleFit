@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { CoachDock } from "@/features/coach/coach-dock";
+import { CoachHost } from "@/features/coach/coach-host";
 import { BottomNav } from "@/features/navigation/bottom-nav";
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { AppearanceSync } from "@/features/ui/appearance-sync";
@@ -9,12 +9,12 @@ import { Toast } from "@/features/ui/toast";
 
 /**
  * Chrome for every signed-in screen: the content, padded so nothing ends
- * behind the bar, then the bar itself, the sheet stack, the coach's dock and
+ * behind the bar, then the bar itself, the sheet stack, the coach's host and
  * the toast line.
  *
  * The offline queue is opened once, here. `SyncEngine.start()` is not
  * reference-counted, so a per-screen provider and a layout one would stop each
- * other's drain; one mount above everything also lets the coach's dock keep a
+ * other's drain; one mount above everything also lets the coach's host keep one
  * conversation — and a pending plan change — alive across navigation.
  *
  * No data access here, on purpose. `/today` and `/workout` are `force-static`
@@ -30,7 +30,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       <div className="app-shell pb-[var(--bottom-nav-height)]">{children}</div>
       <BottomNav />
       <Sheets />
-      <CoachDock />
+      <CoachHost />
       <Toast />
       <AppearanceSync />
     </AppSyncProvider>

@@ -12,9 +12,23 @@ import { useSyncExternalStore } from "react";
  * draft, the reply being generated and a pending review are React state in the
  * conversation and survive without any of it being copied out. What the store
  * carries is the one bit the bubble needs — open or minimized — plus the cycle
- * a new thread should be given as context, and whether the conversation is
- * holding a review the user has not settled.
+ * a new thread should be given as context, whether the conversation is holding
+ * a review the user has not settled, and the `/coach` route's registration.
+ *
+ * The route registration is here rather than in props because the two ends are
+ * siblings: the page is inside the layout's children and the host is beside
+ * them, so the only thing they can hand each other is this. What it carries is
+ * what only the server knew — the verified account, the coach's name and
+ * whether this deployment has a model — and its presence is what tells the host
+ * to present itself as the whole screen instead of a panel.
  */
+
+/** What `/coach` verified on the server, for the host to present. */
+export type CoachRouteEntry = {
+  userId: string;
+  coachName: string;
+  aiEnabled: boolean;
+};
 
 export type CoachPanelState = {
   open: boolean;
@@ -22,10 +36,17 @@ export type CoachPanelState = {
   cycleId: string | null;
   /** A proposal the conversation is offering, so the bubble can say so. */
   pendingProposal: boolean;
+  /** Set while the `/coach` route is mounted; null everywhere else. */
+  route: CoachRouteEntry | null;
 };
 
 /** Minimized, with nothing pending: the server's answer, and a fresh tab's. */
-const CLOSED: CoachPanelState = { open: false, cycleId: null, pendingProposal: false };
+const CLOSED: CoachPanelState = {
+  open: false,
+  cycleId: null,
+  pendingProposal: false,
+  route: null,
+};
 
 /**
  * Open/minimized survives a reload, per tab.
@@ -103,6 +124,45 @@ export function minimizeCoach(): void {
 export function setCoachProposalPending(pending: boolean): void {
   if (state.pendingProposal === pending) return;
   setState({ pendingProposal: pending });
+}
+
+/**
+ * `/coach` announcing itself, with the facts only the server render had.
+ *
+ * Idempotent by value: the route re-registers on every one of its own renders,
+ * and a store write per render is a loop rather than an update.
+ */
+export function enterCoachRoute(entry: CoachRouteEntry): void {
+  const current = state.route;
+  if (
+    current !== null &&
+    current.userId === entry.userId &&
+    current.coachName === entry.coachName &&
+    current.aiEnabled === entry.aiEnabled
+  ) {
+    return;
+  }
+  setState({ route: entry });
+}
+
+/** Leaving `/coach`. The conversation is not touched; only its framing. */
+export function leaveCoachRoute(): void {
+  if (state.route === null) return;
+  setState({ route: null });
+}
+
+/**
+ * Back to a closed panel about nothing, for a different account.
+ *
+ * Called when the host's identity changes. The route registration is left
+ * alone: it belongs to whichever page is mounted, and that page re-registers
+ * for the account it verified.
+ */
+export function resetCoachContext(): void {
+  writeStoredOpen(false);
+  if (state.open || state.cycleId !== null || state.pendingProposal) {
+    setState({ open: false, cycleId: null, pendingProposal: false });
+  }
 }
 
 function readStoredOpen(): boolean {

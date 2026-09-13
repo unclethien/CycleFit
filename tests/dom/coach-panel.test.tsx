@@ -5,24 +5,27 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CoachDock } from "@/features/coach/coach-dock";
 import { CoachEntry } from "@/features/coach/coach-entry";
+import { CoachHost } from "@/features/coach/coach-host";
 import {
   getCoachPanel,
   openCoach,
   resetCoachPanel,
   setCoachProposalPending,
 } from "@/features/coach/coach-panel-store";
+import { CoachScreen } from "@/features/coach/coach-screen";
+import { coachKeys } from "@/lib/query/keys";
 
 /**
- * The coach's floating bubble and panel.
+ * The coach's one conversation and the two ways it is shown.
  *
- * The whole reason it lives in the layout is that minimizing must not throw
- * away what the user typed, the reply on its way or a review waiting to be
- * approved — so the assertions below are about the panel staying mounted while
- * hidden, about the bubble saying a review is waiting, and about who is offered
- * a coach at all. A deployment with no model, a signed-out device and the two
- * routes that own their own bottom corner get nothing.
+ * The whole reason it lives in the layout is that neither minimizing nor
+ * expanding to `/coach` may throw away what the user typed, the reply on its
+ * way or a review waiting to be approved — so the assertions below are about
+ * one subtree surviving both, about exactly one sender and one approval
+ * existing for it, and about who is offered a coach at all. A deployment with
+ * no model, a signed-out device and the logger get nothing. An account change
+ * gets a conversation of its own, and none of the last one.
  */
 
 const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
@@ -40,7 +43,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-/** The queue belongs to the layout; the dock only needs a state to read. */
+/** The queue belongs to the layout; the host only needs a state to read. */
 const sync = vi.hoisted(() => ({
   db: null,
   queueOwnerId: "coach-owner" as string | null,
@@ -63,63 +66,188 @@ vi.mock("@/features/offline/sync-engine-provider", () => ({
 }));
 
 const USER = "01936b3c-0000-7000-8000-00000000b001";
+const OTHER_USER = "01936b3c-0000-7000-8000-00000000b002";
+const THREAD = "01936b3c-0000-7000-8000-00000000b003";
+const REPLY = "01936b3c-0000-7000-8000-00000000b004";
+const CYCLE = "01936b3c-0000-7000-8000-00000000b005";
+const REQUEST = "01936b3c-0000-7000-8000-00000000b006";
+const PROPOSAL = "01936b3c-0000-7000-8000-00000000b007";
+const PLANNED = "01936b3c-0000-7000-8000-00000000b008";
+const EXERCISE = "01936b3c-0000-7000-8000-00000000b009";
+const AT = "2026-09-13T10:00:00.000Z";
+const HASH = "a".repeat(64);
 
-let requested: string[] = [];
+type Call = { url: string; method: string };
+let calls: Call[] = [];
 
-function json(body: unknown): Response {
+function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { "content-type": "application/json" },
   });
 }
 
-function stubNetwork({ aiEnabled }: { aiEnabled: boolean }) {
+const thread = () => ({ id: THREAD, cycleId: null, createdAt: AT, updatedAt: AT });
+
+const replyMessage = (text: string, status: "completed" | "pending" = "completed") => ({
+  id: REPLY,
+  threadId: THREAD,
+  requestId: REQUEST,
+  role: "assistant" as const,
+  text,
+  status,
+  deadlineAt: null,
+  aiRunId: null,
+  proposalId: null,
+  createdAt: AT,
+  completedAt: status === "completed" ? AT : null,
+});
+
+/** An edit the coach offers, in the shape the review card can approve. */
+const editProposal = () => ({
+  proposalId: PROPOSAL,
+  requestId: REQUEST,
+  kind: "edit" as const,
+  cycleId: CYCLE,
+  expectedRevision: 3,
+  contextHash: HASH,
+  reason: "Your last three sets were all at the top of the range.",
+  preview: {
+    kind: "edit" as const,
+    cycleId: CYCLE,
+    expectedRevision: 3,
+    contextHash: HASH,
+    unit: "kg" as const,
+    changes: [
+      {
+        plannedExerciseId: PLANNED,
+        dayOffset: 2,
+        exerciseName: "Back Squat",
+        mode: "permission" as const,
+        before: {
+          exerciseId: EXERCISE,
+          sets: 3,
+          repMin: 8,
+          repMax: 8,
+          targetLoad: 60,
+          targetDurationSeconds: null,
+        },
+        after: {
+          exerciseId: EXERCISE,
+          sets: 3,
+          repMin: 8,
+          repMax: 8,
+          targetLoad: 62.5,
+          targetDurationSeconds: null,
+        },
+        why: ["linear", 2.5],
+      },
+    ],
+    warnings: [],
+  },
+});
+
+type Options = {
+  aiEnabled?: boolean;
+  /** What `POST .../messages` answers with, or a promise that never settles. */
+  onSend?: () => Response | Promise<Response>;
+  messages?: () => unknown[];
+};
+
+function stubNetwork({ aiEnabled = true, onSend, messages }: Options = {}) {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => {
-      requested.push(url);
+    vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+
       if (url.startsWith("/api/onboarding/status"))
         return Promise.resolve(
           json({ onboarded: true, unitSystem: "metric", coachName: "Kai", aiEnabled }),
         );
-      if (url === "/api/coach/threads") return Promise.resolve(json({ threads: [] }));
-      throw new Error(`unexpected ${url}`);
+      if (url === "/api/coach/threads" && method === "GET")
+        return Promise.resolve(json({ threads: [] }));
+      if (url === "/api/coach/threads" && method === "POST")
+        return Promise.resolve(json({ thread: thread() }, 201));
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return Promise.resolve(
+          json({ thread: thread(), messages: messages?.() ?? [] }),
+        );
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return Promise.resolve(
+          onSend?.() ??
+            json({
+              replayed: false,
+              message: replyMessage("Squats first."),
+              proposal: null,
+            }),
+        );
+      if (url === `/api/cycles/${CYCLE}/changes/apply`)
+        return Promise.resolve(
+          json({
+            replayed: false,
+            result: {
+              kind: "edit",
+              cycleId: CYCLE,
+              appliedAt: "2026-09-13T11:00:00.000Z",
+              revision: 4,
+              changes: [],
+              consumed: [],
+            },
+          }),
+        );
+      throw new Error(`unexpected ${method} ${url}`);
     }),
   );
 }
 
-function renderDock({
-  aiEnabled = true,
+function renderHost({
   signedIn = true,
   pathname = "/today",
   extra = null,
+  network,
 }: {
-  aiEnabled?: boolean;
   signedIn?: boolean;
   pathname?: string;
   extra?: ReactNode;
+  network?: Options;
 } = {}) {
   nav.pathname = pathname;
   if (signedIn) document.cookie = `cyclefit_user=${USER}`;
-  stubNetwork({ aiEnabled });
+  stubNetwork(network);
 
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const tree = (
+
+  /** The layout: the route's own children, then the host beside them. */
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       {extra}
-      <CoachDock />
+      {nav.pathname === "/coach" ? (
+        <CoachScreen
+          userId={USER}
+          coachName="Kai"
+          aiEnabled={network?.aiEnabled ?? true}
+        />
+      ) : null}
+      <CoachHost />
     </QueryClientProvider>
   );
-  const view = render(tree);
+  const view = render(tree());
 
   return {
     user: userEvent.setup(),
-    /** The layout re-rendering on a route change, which is all a nav is here. */
+    queryClient,
+    /** A client navigation: the layout stays, the route's children change. */
     navigate: (to: string) => {
       nav.pathname = to;
-      view.rerender(tree);
+      view.rerender(tree());
+    },
+    /** Someone else signs in on this browser, without the layout unmounting. */
+    switchAccount: (to: string) => {
+      document.cookie = `cyclefit_user=${to}`;
+      view.rerender(tree());
     },
   };
 }
@@ -127,10 +255,14 @@ function renderDock({
 const bubble = () => screen.getByTestId("coach-bubble");
 const panel = () => screen.getByTestId("coach-panel");
 const input = () => screen.getByTestId("coach-input") as HTMLTextAreaElement;
+const sendButton = () => screen.getByTestId("coach-send") as HTMLButtonElement;
+const sends = () =>
+  calls.filter((call) => call.url.endsWith("/messages") && call.method === "POST");
 
 beforeEach(() => {
-  requested = [];
+  calls = [];
   router.push.mockClear();
+  router.refresh.mockClear();
   resetCoachPanel();
 });
 
@@ -139,46 +271,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("CoachDock", () => {
+describe("CoachHost", () => {
   it("offers nothing when this deployment has no model behind the coach", async () => {
-    renderDock({ aiEnabled: false });
+    renderHost({ network: { aiEnabled: false } });
 
     // The read has to have answered before "nothing" means anything.
     await waitFor(() => {
-      expect(requested).toContain("/api/onboarding/status");
+      expect(calls.some((call) => call.url === "/api/onboarding/status")).toBe(true);
     });
     expect(screen.queryByTestId("coach-bubble")).toBeNull();
     expect(screen.queryByTestId("coach-panel")).toBeNull();
   });
 
   it("offers nothing before sign-in, and asks nothing of the server", async () => {
-    renderDock({ signedIn: false });
+    renderHost({ signedIn: false });
 
     await waitFor(() => {
       expect(screen.queryByTestId("coach-bubble")).toBeNull();
     });
-    expect(requested).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
-  it.each(["/coach", "/workout", "/workout/live"])(
+  it.each(["/workout", "/workout/live"])(
     "stays mounted but out of sight on %s",
     async (pathname) => {
       openCoach();
-      renderDock({ pathname });
+      renderHost({ pathname });
 
-      await waitFor(() => {
-        expect(requested).toContain("/api/onboarding/status");
-      });
       // Hidden rather than gone: a proposal made before starting the workout is
       // still there when the user comes back for it.
-      const bubble = await screen.findByTestId("coach-bubble");
-      expect(bubble.hasAttribute("hidden")).toBe(true);
-      expect(screen.getByTestId("coach-panel").hasAttribute("hidden")).toBe(true);
+      const opener = await screen.findByTestId("coach-bubble");
+      expect(opener.hasAttribute("hidden")).toBe(true);
+      expect(panel().hasAttribute("hidden")).toBe(true);
+      expect(screen.getByTestId("coach-input")).toBeTruthy();
     },
   );
 
   it("opens on the bubble, named after the coach, with focus in the box", async () => {
-    const { user } = renderDock();
+    const { user } = renderHost();
 
     const opener = await screen.findByTestId("coach-bubble");
     expect(opener.getAttribute("aria-label")).toBe("Ask Kai");
@@ -196,7 +326,7 @@ describe("CoachDock", () => {
   });
 
   it("keeps the draft through a minimize, and hands focus back to the bubble", async () => {
-    const { user } = renderDock();
+    const { user } = renderHost();
 
     await user.click(await screen.findByTestId("coach-bubble"));
     await user.type(input(), "Can I go up next time?");
@@ -215,13 +345,13 @@ describe("CoachDock", () => {
   });
 
   it("carries the conversation from one screen to the next", async () => {
-    const { user, navigate } = renderDock({ pathname: "/plan/cyc-1" });
+    const { user, navigate } = renderHost({ pathname: "/plan/cyc-1" });
 
     await user.click(await screen.findByTestId("coach-bubble"));
     await user.type(input(), "Can I go up next time?");
     await user.click(screen.getByTestId("coach-panel-minimize"));
 
-    // The dock is mounted by the layout, which a route change does not
+    // The host is mounted by the layout, which a route change does not
     // remount — so what was typed on the plan is still there on Today.
     act(() => navigate("/today"));
 
@@ -230,7 +360,7 @@ describe("CoachDock", () => {
   });
 
   it("says on the bubble that a change is waiting to be approved", async () => {
-    const { user } = renderDock();
+    const { user } = renderHost();
 
     await user.click(await screen.findByTestId("coach-bubble"));
     act(() => setCoachProposalPending(true));
@@ -243,7 +373,7 @@ describe("CoachDock", () => {
   });
 
   it("minimizes on Escape from inside the panel", async () => {
-    const { user } = renderDock();
+    const { user } = renderHost();
 
     await user.click(await screen.findByTestId("coach-bubble"));
     expect(panel().hasAttribute("hidden")).toBe(false);
@@ -255,7 +385,7 @@ describe("CoachDock", () => {
   });
 
   it("opens over the screen the entry card is on, with that cycle as context", async () => {
-    const { user } = renderDock({
+    const { user } = renderHost({
       pathname: "/plan/cyc-1",
       extra: (
         <CoachEntry
@@ -279,17 +409,235 @@ describe("CoachDock", () => {
 
   it("puts nothing into a server render, so the precached shells still hydrate", () => {
     document.cookie = `cyclefit_user=${USER}`;
-    stubNetwork({ aiEnabled: true });
+    stubNetwork();
     const queryClient = new QueryClient();
 
     const html = renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
-        <CoachDock />
+        <CoachHost />
       </QueryClientProvider>,
     );
 
-    // No cookie on the server, and none read during hydration either: the dock
+    // No cookie on the server, and none read during hydration either: the host
     // fills in after it, which is why there is nothing to mismatch.
     expect(html).toBe("");
+  });
+});
+
+describe("expanding the coach to the whole screen and back", () => {
+  it("keeps the composer, the thread and the unapproved proposal, and asks once", async () => {
+    const { user, navigate } = renderHost({
+      network: {
+        onSend: () =>
+          json({
+            replayed: false,
+            message: replyMessage("Add 2.5 kg next time."),
+            proposal: editProposal(),
+          }),
+        messages: () => [replyMessage("Add 2.5 kg next time.")],
+      },
+    });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "Am I ready to go heavier?");
+    await user.click(sendButton());
+
+    expect(await screen.findByTestId("coach-proposal")).toBeTruthy();
+    // The next question, typed and not yet sent.
+    await user.type(input(), "And my shoulder?");
+    const composerBefore = input();
+    const reviewBefore = screen.getByTestId("coach-proposal-review");
+
+    act(() => navigate("/coach"));
+
+    // The same elements, not new ones that happen to look the same: that is
+    // what makes the draft, the answer and the whole review subtree — including
+    // whatever has been ticked inside it — survive rather than be restored.
+    expect(input()).toBe(composerBefore);
+    expect(input().value).toBe("And my shoulder?");
+    expect(screen.getByTestId("coach-proposal-review")).toBe(reviewBefore);
+    expect(screen.getByTestId("coach-reply").textContent).toContain("2.5 kg");
+
+    act(() => navigate("/today"));
+
+    expect(input()).toBe(composerBefore);
+    expect(input().value).toBe("And my shoulder?");
+    expect(screen.getByTestId("coach-proposal-review")).toBe(reviewBefore);
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+    // Settled: the conversation stops offering it, and so does the bubble.
+    await waitFor(() => {
+      expect(screen.queryByTestId("coach-proposal")).toBeNull();
+    });
+    expect(bubble().getAttribute("aria-label")).toBe("Ask Kai");
+
+    // One sender and one approval path, however many times the view changed.
+    expect(sends()).toHaveLength(1);
+    expect(
+      calls.filter((call) => call.url === `/api/cycles/${CYCLE}/changes/apply`),
+    ).toHaveLength(1);
+  });
+
+  it("does not start a second reply when the view changes mid-answer", async () => {
+    let answer: (() => void) | null = null;
+    const pendingSend = new Promise<Response>((resolve) => {
+      answer = () =>
+        resolve(
+          json({
+            replayed: false,
+            message: replyMessage("Squats first."),
+            proposal: null,
+          }),
+        );
+    });
+
+    const { user, navigate } = renderHost({
+      network: {
+        onSend: () => pendingSend,
+        messages: () => [replyMessage("Squats first.")],
+      },
+    });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "What now?");
+    await user.click(sendButton());
+
+    expect(await screen.findByTestId("coach-local-question")).toBeTruthy();
+
+    act(() => navigate("/coach"));
+    act(() => navigate("/today"));
+
+    expect(sends()).toHaveLength(1);
+    // The reply that was in flight across both switches lands on the screen
+    // that asked for it, once.
+    await act(async () => {
+      answer?.();
+      await pendingSend;
+    });
+    expect(await screen.findByTestId("coach-reply")).toBeTruthy();
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("swaps the panel's dialog for the route's own landmark", async () => {
+    const { user, navigate } = renderHost();
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    expect(panel().getAttribute("role")).toBe("dialog");
+
+    act(() => navigate("/coach"));
+
+    const frame = panel();
+    expect(frame.getAttribute("role")).toBe("main");
+    expect(frame.hasAttribute("aria-modal")).toBe(false);
+    expect(frame.className).toContain("full");
+    expect(frame.hasAttribute("hidden")).toBe(false);
+    // One main landmark: the route's own loading frame has stepped aside.
+    expect(screen.queryByTestId("coach-route-loading")).toBeNull();
+    expect(document.querySelectorAll("main, [role='main']")).toHaveLength(1);
+    // The bubble has no corner to sit in here.
+    expect(bubble().hasAttribute("hidden")).toBe(true);
+
+    act(() => navigate("/today"));
+    expect(panel().getAttribute("role")).toBe("dialog");
+    expect(panel().className).not.toContain("full");
+  });
+
+  it("opens on a direct address, with no panel ever having been opened", async () => {
+    renderHost({ pathname: "/coach" });
+
+    const frame = await screen.findByTestId("coach-panel");
+    expect(frame.getAttribute("role")).toBe("main");
+    expect(screen.getByTestId("coach-input")).toBeTruthy();
+    // Named by what the server verified rather than by a client guess.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Kai");
+  });
+});
+
+describe("another account on the same browser", () => {
+  it("never shows the last conversation, and drops its cached threads", async () => {
+    const { user, queryClient, switchAccount } = renderHost();
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "Can I go up next time?");
+    await waitFor(() => {
+      expect(queryClient.getQueryData(coachKeys.lists(USER))).toBeDefined();
+    });
+
+    act(() => switchAccount(OTHER_USER));
+
+    // The panel is closed and the conversation is gone, not merely hidden: a
+    // draft is the most personal thing on this screen. The next account has to
+    // ask for a coach of its own, exactly as a fresh device would.
+    expect(screen.queryByTestId("coach-input")).toBeNull();
+    expect(getCoachPanel().open).toBe(false);
+    expect(queryClient.getQueryData(coachKeys.lists(USER))).toBeUndefined();
+
+    // And when it does, it gets its own, under its own key.
+    await user.click(bubble());
+    expect(input().value).toBe("");
+    await waitFor(() => {
+      expect(queryClient.getQueryData(coachKeys.lists(OTHER_USER))).toBeDefined();
+    });
+    expect(queryClient.getQueryData(coachKeys.lists(USER))).toBeUndefined();
+  });
+
+  it("lets no reply from the previous account reach the new one", async () => {
+    let answer: (() => void) | null = null;
+    const pendingSend = new Promise<Response>((resolve) => {
+      answer = () =>
+        resolve(
+          json({
+            replayed: false,
+            message: replyMessage("The last account's answer."),
+            proposal: editProposal(),
+          }),
+        );
+    });
+
+    const { user, queryClient, switchAccount } = renderHost({
+      network: {
+        onSend: () => pendingSend,
+        messages: () => [replyMessage("The last account's answer.")],
+      },
+    });
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "What now?");
+    await user.click(sendButton());
+    expect(await screen.findByTestId("coach-local-question")).toBeTruthy();
+
+    act(() => switchAccount(OTHER_USER));
+    await act(async () => {
+      answer?.();
+      await pendingSend;
+    });
+
+    // It resolved into a tree that is no longer mounted and a cache key nobody
+    // reads. Nothing of it is on screen, and no review is offered.
+    expect(screen.queryByTestId("coach-reply")).toBeNull();
+    expect(screen.queryByTestId("coach-proposal")).toBeNull();
+    expect(getCoachPanel().pendingProposal).toBe(false);
+    expect(queryClient.getQueryData(coachKeys.thread(USER, THREAD))).toBeUndefined();
+  });
+});
+
+describe("when the deployment status read fails", () => {
+  it("keeps the conversation that is already open", async () => {
+    const { user, queryClient } = renderHost();
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+    await user.type(input(), "Can I go up next time?");
+
+    // The phone walks out of signal and the status read is retried.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["onboarding"] });
+    });
+
+    expect(screen.queryByTestId("coach-panel")).not.toBeNull();
+    expect(input().value).toBe("Can I go up next time?");
   });
 });

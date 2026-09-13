@@ -46,9 +46,14 @@ import { coachKeys } from "@/lib/query/keys";
  * The coach cannot change anything here. A proposal is reviewed and approved
  * through the same plan-control path the manual controls use.
  *
- * Two hosts render this, and every piece of conversation state lives here so
- * that the panel host can keep it across navigation: the floating panel, which
- * stays mounted while minimized, and the `/coach` route.
+ * One instance renders it, mounted by `CoachHost` and never moved: the panel
+ * and the `/coach` route are two framings of the same subtree, so every piece
+ * of conversation state can live here as ordinary React state and survive both
+ * a minimize and an expansion. Nothing below is copied out to be restored.
+ *
+ * Every query it makes is keyed to the account it belongs to. The host discards
+ * that key on an identity change, so a reply still in flight when someone else
+ * signs in lands on a cache nothing reads.
  */
 
 const STARTERS = [
@@ -73,21 +78,19 @@ type Failure = {
   text: string;
 };
 
-/** Where this conversation is rendered; the panel also reports to the bubble. */
-export type CoachHost = "route" | "panel";
-
 export function CoachConversation({
+  userId,
   coachName,
   aiEnabled,
   cycleId,
-  host,
 }: {
+  /** The account this conversation belongs to; every cache key carries it. */
+  userId: string;
   coachName: string;
   /** Whether this deployment has a model behind the coach at all. */
   aiEnabled: boolean;
   /** The cycle the conversation was opened from, recorded as thread context. */
   cycleId?: string | null;
-  host: CoachHost;
 }) {
   const queryClient = useQueryClient();
   const { state } = useSyncEngine();
@@ -102,7 +105,7 @@ export function CoachConversation({
   const [selected, setSelected] = useState<string | null>(null);
 
   const threads = useQuery({
-    queryKey: coachKeys.lists(),
+    queryKey: coachKeys.lists(userId),
     queryFn: listCoachThreads,
     enabled: aiEnabled,
     retry: false,
@@ -110,7 +113,7 @@ export function CoachConversation({
   const threadId = selected ?? threads.data?.[0]?.id ?? null;
 
   const conversation = useQuery({
-    queryKey: coachKeys.thread(threadId ?? "none"),
+    queryKey: coachKeys.thread(userId, threadId ?? "none"),
     queryFn: () => readCoachThread(threadId!),
     enabled: aiEnabled && threadId !== null,
     retry: false,
@@ -119,16 +122,14 @@ export function CoachConversation({
   /*
    * A review the user has not settled is the one thing the minimized panel has
    * to say from the outside, so the bubble can offer to bring it back instead
-   * of leaving it out of sight. Only the panel reports: on the route there is
-   * no bubble, and a route render must not overwrite what a panel published.
+   * of leaving it out of sight. There is one conversation now, so it reports
+   * whatever it is holding and the bubble decides whether it is on screen to
+   * say so.
    */
   useEffect(() => {
-    if (host === "panel") setCoachProposalPending(proposal !== null);
-  }, [host, proposal]);
-  useEffect(
-    () => (host === "panel" ? () => setCoachProposalPending(false) : undefined),
-    [host],
-  );
+    setCoachProposalPending(proposal !== null);
+  }, [proposal]);
+  useEffect(() => () => setCoachProposalPending(false), []);
 
   const messages = conversation.data?.messages ?? [];
   const pending =
@@ -159,16 +160,18 @@ export function CoachConversation({
         const thread = await createCoachThread(cycleId ?? undefined);
         id = thread.id;
         setSelected(thread.id);
-        void queryClient.invalidateQueries({ queryKey: coachKeys.lists() });
+        void queryClient.invalidateQueries({ queryKey: coachKeys.lists(userId) });
       }
       const reply = sendCoachMessage(id, { requestId, text: trimmed });
       // The turn is claimed in the database before the model is called, so a
       // read now shows the question and names the row Stop would cancel.
-      void queryClient.invalidateQueries({ queryKey: coachKeys.thread(id) });
+      void queryClient.invalidateQueries({ queryKey: coachKeys.thread(userId, id) });
       const outcome = await reply;
       setProposal(outcome.proposal);
       setDraft("");
-      await queryClient.invalidateQueries({ queryKey: coachKeys.thread(id) });
+      await queryClient.invalidateQueries({
+        queryKey: coachKeys.thread(userId, id),
+      });
     } catch (caught) {
       const refusal = caught instanceof CoachError ? caught : null;
       setFailure({
@@ -180,7 +183,9 @@ export function CoachConversation({
         text: trimmed,
       });
       if (id !== null)
-        void queryClient.invalidateQueries({ queryKey: coachKeys.thread(id) });
+        void queryClient.invalidateQueries({
+          queryKey: coachKeys.thread(userId, id),
+        });
     } finally {
       setSending(null);
     }
@@ -193,7 +198,9 @@ export function CoachConversation({
     } catch {
       // It may have just finished; the thread read below says which.
     }
-    await queryClient.invalidateQueries({ queryKey: coachKeys.thread(threadId) });
+    await queryClient.invalidateQueries({
+      queryKey: coachKeys.thread(userId, threadId),
+    });
   }
 
   async function remove(): Promise<void> {
@@ -212,12 +219,12 @@ export function CoachConversation({
       });
       return;
     }
-    queryClient.removeQueries({ queryKey: coachKeys.thread(threadId) });
+    queryClient.removeQueries({ queryKey: coachKeys.thread(userId, threadId) });
     setSelected(null);
     setProposal(null);
     setFailure(null);
     setConfirmDelete(false);
-    await queryClient.invalidateQueries({ queryKey: coachKeys.lists() });
+    await queryClient.invalidateQueries({ queryKey: coachKeys.lists(userId) });
   }
 
   function applyStarter(text: string): void {

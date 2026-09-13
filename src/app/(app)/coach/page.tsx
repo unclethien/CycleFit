@@ -12,10 +12,11 @@ export const dynamic = "force-dynamic";
 /**
  * `/coach`.
  *
- * Server-rendered for two facts the client cannot honestly guess: the name the
- * user gave the coach, and whether this deployment has a model behind it at
- * all. Approving a proposal is a plan change, and a plan change waits for this
- * device's queue to drain — the queue the `(app)` layout has already opened.
+ * Server-rendered for three facts the client cannot honestly guess: who this
+ * request is actually from, the name the user gave the coach, and whether this
+ * deployment has a model behind it at all. They go to the conversation the
+ * `(app)` layout already holds, which is also where the queue a proposal's
+ * approval waits on was opened.
  */
 export default async function CoachPage() {
   const user = await requirePageUser();
@@ -23,6 +24,7 @@ export default async function CoachPage() {
 
   return (
     <CoachScreen
+      userId={user.id}
       coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
       aiEnabled={env.ENABLE_AI}
     />

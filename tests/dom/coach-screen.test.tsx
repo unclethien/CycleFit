@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CoachHost } from "@/features/coach/coach-host";
+import { resetCoachPanel } from "@/features/coach/coach-panel-store";
 import { CoachScreen } from "@/features/coach/coach-screen";
 
 /**
- * The coach conversation. What is worth pinning: the screen says which failure
+ * The coach conversation, reached the way `/coach` reaches it: the route hands
+ * the host what the server verified, and the host presents the one conversation
+ * as the whole screen. What is worth pinning: the screen says which failure
  * happened rather than "something went wrong", a failed turn leaves the typed
  * message where the user can send it again, a reply still being generated can
  * be stopped, deleting the conversation is confirmed first, and a deployment
@@ -15,7 +20,25 @@ import { CoachScreen } from "@/features/coach/coach-screen";
  */
 
 const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  usePathname: () => "/coach",
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 type QueueState = {
   initialized: boolean;
@@ -136,13 +159,17 @@ function stubOneTurn(replyText: string, messages?: () => unknown[]) {
   });
 }
 
+const USER = "01936b3c-0000-7000-8000-00000000c001";
+
 function renderScreen({ aiEnabled = true } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <CoachScreen coachName="Kai" aiEnabled={aiEnabled} />
+      {/* The route bridge and the host, in the order the layout mounts them. */}
+      <CoachScreen userId={USER} coachName="Kai" aiEnabled={aiEnabled} />
+      <CoachHost />
     </QueryClientProvider>,
   );
   return userEvent.setup();
@@ -153,6 +180,7 @@ const send = () => screen.getByTestId("coach-send") as HTMLButtonElement;
 
 beforeEach(() => {
   calls = [];
+  resetCoachPanel();
   router.refresh.mockClear();
   sync.state = {
     initialized: true,
@@ -359,5 +387,30 @@ describe("CoachScreen", () => {
       "workouts still log offline",
     );
     expect(input().disabled).toBe(true);
+  });
+});
+
+describe("the /coach route bridge", () => {
+  it("carries a header and an explanation on its own, so the address is never blank", () => {
+    // The server render, which is what a typed address or a reload draws first:
+    // the host has not been told anything yet and the layout has not hydrated.
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <CoachScreen userId={USER} coachName="Kai" aiEnabled />
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain("<main");
+    expect(html).toContain("Kai");
+    expect(html).toContain("Opening your conversation");
+  });
+
+  it("steps aside once the host is presenting, leaving one main landmark", () => {
+    stubOneTurn("Squats first.");
+    renderScreen();
+
+    expect(screen.queryByTestId("coach-route-loading")).toBeNull();
+    expect(document.querySelectorAll("main, [role='main']")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Kai");
   });
 });
