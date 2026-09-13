@@ -33,6 +33,7 @@ import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-
 import { openAccountNameSheet } from "@/features/settings/account-name-sheet";
 import { AppearanceSection } from "@/features/settings/appearance-section";
 import { openLicenceSheet } from "@/features/settings/licence-sheet";
+import { openInstallHelpSheet } from "@/features/pwa/install-help-sheet";
 import { NotificationsSection } from "@/features/settings/notifications-section";
 import { applyAppearance } from "@/features/ui/theme";
 import {
@@ -188,6 +189,20 @@ export function PreferencesScreen({
       {pushEnabled ? <NotificationsSection /> : null}
 
       <Section title="About">
+        {/*
+          Outside the preferences form on purpose, and a sheet rather than a
+          link: re-reading the install steps must not discard a half-edited
+          Settings page or re-run the post-registration walkthrough.
+        */}
+        <Row
+          icon="download"
+          iconTint="var(--blue)"
+          title="How to install CycleFit"
+          subtitle="Home Screen install keeps offline workouts safe."
+          accessory="chevron"
+          onClick={openInstallHelpSheet}
+          testId="install-help-row"
+        />
         <Row icon="info" iconTint="var(--blue)" title="Version" value={version} />
         {notice === null ? (
           <Row
@@ -461,16 +476,41 @@ function PreferencesForm({
           Schedule changes apply to future drafts only. Your active cycles stay
           unchanged.
         </p>
-        {availableDays == null ? (
-          <div className="sect-b">
-            <Row
-              title="Set up your training schedule"
-              subtitle="Choose your available days in training setup."
-              href="/onboarding"
-              accessory="chevron"
-              testId="training-setup-link"
-            />
-          </div>
+        {/*
+          Always here, not only for a profile that never answered. Onboarding
+          promises the answers can be changed later in Settings, and session
+          length, variety and restrictions are only editable there — a link that
+          disappeared the moment someone finished onboarding took the rest of
+          their setup with it.
+        */}
+        <div className="sect-b">
+          <Row
+            icon="calendar"
+            iconTint="var(--indigo)"
+            title={
+              availableDays == null
+                ? "Set up your training schedule"
+                : "Open training setup"
+            }
+            subtitle={
+              availableDays == null
+                ? "Choose your available days in training setup."
+                : "Session length, variety and restrictions live here."
+            }
+            href="/onboarding"
+            accessory="chevron"
+            testId="training-setup-link"
+          />
+        </div>
+        {/*
+          Said rather than silently risked: training setup is its own route, so
+          anything typed here and not saved does not travel with it.
+        */}
+        {form.formState.isDirty ? (
+          <p className="sect-f err" data-testid="training-setup-unsaved">
+            Save this page first. Unsaved changes here are not carried into training
+            setup.
+          </p>
         ) : null}
       </section>
 
