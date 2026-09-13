@@ -175,6 +175,9 @@ demo URLs live in hyperlink relationships, not cell text.
 Tables per docs/DATA_MODEL.md. Cycle = exactly 14 days, start/end dates, goal,
 optional previous-cycle ref, source metadata, approval required before
 activation. Statuses: draft/active/completed/archived. One active cycle per user.
+A draft with unsaved edits on screen cannot be activated: the editor disables
+the activate control and says why, because activating would start the last
+_saved_ plan rather than the one the user is looking at.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
 **Reset**: an active cycle with no started workout can be replaced. The current
 cycle stays active and usable while the replacement is planned and reviewed; the
@@ -201,6 +204,13 @@ contract: docs/DATA_MODEL.md.
   one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
   select, previous values prefilled, add/remove set, substitution, pain flag,
   rest+work timers, resume, offline-safe state, visible sync state.
+- **Focus and overview**: the logger opens on one exercise at a time, with its
+  position in the workout, steppers to the one either side, and a switch to the
+  whole-workout list; the list offers a way back into any exercise. The two are
+  presentations of one session — row drafts, timers, group semantics and writes
+  are identical in both, and switching loses nothing.
+- **Start destination**: `/workout` with nothing in progress is today's workout,
+  ready to start, not a "nothing in progress" dead end.
 - **Modality UIs**: strength SET/LB/REPS/RIR · bodyweight SET/REPS/ADDED/RIR ·
   assisted SET/REPS/ASSIST/RIR · timed SET/DURATION · distance SET/DIST/DUR ·
   cardio DUR/DIST/SPEED/INCLINE · unilateral SET/LOAD/REPS-PER-SIDE.
