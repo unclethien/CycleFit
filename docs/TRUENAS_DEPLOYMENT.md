@@ -7,8 +7,10 @@
 > persistence across `down`/`up`, backup, and restore — with the corrections
 > from that run folded in.
 >
-> Not yet verified **on TrueNAS SCALE itself**: the dataset/UID guidance and the
-> reverse-proxy section remain intended-path until the first real NAS deploy.
+> Deployed for real on 2026-09-13, in a VM on a TrueNAS SCALE box rather than on
+> the host's own Docker — see "VM variant" below for what that shape changes.
+> Still unverified **on the TrueNAS host itself**: the `/mnt/<pool>` dataset and
+> UID guidance remains intended-path until someone runs it there.
 
 ## Prerequisites
 
@@ -49,6 +51,32 @@ UID 1001 is the `cyclefit` user created by `Dockerfile`. The backup dataset is
 host-written by `scripts/backup.sh`, so it belongs to the account that runs that
 script rather than to either container.
 
+### VM variant (the verified shape)
+
+Running the stack in a VM on the TrueNAS box, instead of on the host's Docker,
+is supported and is what the 2026-09-13 deploy used: Ubuntu 26.04 LTS,
+4 vCPU, 8 GiB RAM, a single 80 GB VirtIO disk (root LVM grown to the disk with
+`growpart` + `lvextend -r`), Docker Engine 29 and the Compose plugin from
+Docker's own apt repo rather than the distribution packages. Give it 8 GiB: the
+image build peaks at 3–4 GB and a 4 GiB VM is uncomfortably tight.
+
+With one disk there are no per-app datasets. The bind mounts are ordinary
+directories on the root filesystem, with the same ownership rules as above:
+
+```bash
+mkdir -p /srv/cyclefit/{postgres,media,backups}
+chown -R 999:999 /srv/cyclefit/postgres && chmod 700 /srv/cyclefit/postgres
+chown -R 1001:1001 /srv/cyclefit/media
+chown -R "$(id -u):$(id -g)" /srv/cyclefit/backups
+```
+
+Point `CYCLEFIT_DATA_PATH` / `CYCLEFIT_MEDIA_PATH` / `CYCLEFIT_BACKUP_PATH` at
+those three paths. Snapshots then live one level down: TrueNAS snapshots the
+zvol backing the VM's disk, so the per-dataset snapshot schedule above does not
+apply — snapshot the zvol instead. A zvol snapshot is only crash-consistent for
+Postgres, so keep taking application-consistent dumps with `scripts/backup.sh`
+and treat the zvol snapshot as the whole-machine restore point.
+
 ## First deploy
 
 ```bash
@@ -59,7 +87,8 @@ cp .env.example .env
 
 # Generate secrets — never reuse example values in production.
 openssl rand -base64 32   # -> AUTH_SECRET
-openssl rand -base64 32   # -> POSTGRES_PASSWORD
+openssl rand -hex 24      # -> POSTGRES_PASSWORD (hex: it sits unescaped inside
+                          #    DATABASE_URL, where base64's + and / do not)
 # Paste both into .env (CHANGE_ME placeholders), then edit the rest of the
 # env reference table below (APP_URL, PASSKEY_*, AI_*, CYCLEFIT_*_PATH).
 
@@ -67,8 +96,14 @@ openssl rand -base64 32   # -> POSTGRES_PASSWORD
 docker compose run --rm web pnpm db:migrate
 docker compose up -d
 
-# Seed the Exercise Knowledge Base from the Excel workbook (spec §11):
-docker compose run --rm web pnpm import:exercises "Functional+Fitness+Exercise+Database+(version+2.9).xlsx"
+# Seed the Exercise Knowledge Base from the Excel workbook (spec §11). The
+# workbook is gitignored and is in no image layer, so the path has to be a host
+# file bind-mounted into the one-off container — a bare filename resolves inside
+# the container and is not there.
+docker compose run --rm \
+  -v "$PWD/Functional+Fitness+Exercise+Database+(version+2.9).xlsx:/app/catalog.xlsx:ro" \
+  web pnpm import:exercises /app/catalog.xlsx
+# A clean first run reports 3242 rows seen, 3240 created, 2 skipped, 0 failed.
 
 # Optional: fetch the exercise animations onto YOUR machine (see the note below).
 docker compose exec web node scripts/fetch-exercise-media.ts
@@ -76,6 +111,30 @@ docker compose exec web node scripts/fetch-exercise-media.ts
 
 Migrations run explicitly, never on container boot (ARCHITECTURE.md
 Deployment) — `web` does not auto-migrate at startup.
+
+### Cloning a private repo
+
+A read-only GitHub deploy key is the least-privileged way in. Generate the pair
+on the deployment host (`ssh-keygen -t ed25519 -f ~/.ssh/github-deploy`), copy
+the public half to a machine that already holds GitHub credentials, and register
+it there:
+
+```bash
+gh repo deploy-key add github-deploy.pub --title cyclefit-vm --repo <owner>/<repo>
+```
+
+If the clone authenticates and then hangs with no transfer progress — port 22
+egress is filtered often enough that this is worth trying before debugging the
+key — route SSH over 443 in the host's `~/.ssh/config`:
+
+```
+Host github.com
+  Hostname ssh.github.com
+  Port 443
+  User git
+  IdentityFile ~/.ssh/github-deploy
+  IdentitiesOnly yes
+```
 
 ### Exercise media is fetched, never shipped
 
@@ -198,6 +257,24 @@ Traefik, or a Cloudflare Tunnel:
   default to 1 MB (`client_max_body_size 60m;`), Traefik and Caddy do not cap
   it. Without this, an uploaded clip fails with the proxy's own 413 and the
   screen can only report what it was told.
+
+### Cloudflare Tunnel variant (no inbound port)
+
+The 2026-09-13 deploy uses a Cloudflare Tunnel: a public hostname routed to the
+origin `http://<vm-ip>:3000`. `cloudflared` runs wherever you already keep it —
+it does not have to run on the app host — and nothing inbound is opened on the
+router or the host, so this is the shortest path to the HTTPS origin passkeys
+require when you do not want a port forward.
+
+- `APP_URL` and `PASSKEY_ORIGIN` are `https://<your-hostname>`;
+  `PASSKEY_RP_ID` is the bare `<your-hostname>`. The tunnel terminates TLS, so
+  the origin itself stays plain HTTP on the LAN — that is fine, the browser
+  never sees it.
+- `TRUSTED_PROXY_HOPS=1`. Cloudflare is the single hop appending to
+  `X-Forwarded-For`; use `2` only if you also run your own proxy behind the
+  tunnel.
+- The 60 MB body-limit note above applies to any proxy you add behind the
+  tunnel; the tunnel itself does not need that setting.
 
 ### `X-Forwarded-For` and the rate limiter
 
@@ -417,6 +494,7 @@ manual `INSERT` must supply one — `gen_random_uuid()` works for a recovery row
 | `next start` warns it "does not work with output: standalone"                                                                        | `next start` is not the production entrypoint for this build.                                                                                               | The image runs `node server.js` from the standalone output. Locally, use `pnpm start:standalone`.                                                                                                                                                                                     |
 | A direct image build stops because `GIT_SHA` is empty or `dev`                                                                       | The service-worker shell revision would not identify the checkout being deployed.                                                                           | Run `./scripts/build-image.sh`; it requires a clean tree and supplies the full current commit SHA.                                                                                                                                                                                    |
 | `web` unhealthy; logs show `password authentication failed for user "cyclefit"`; browser shows an opaque `Minified React error #441` | `web` is talking to the **wrong** Postgres. React 441 just means "a Server Component render threw" — the real error is always in `docker compose logs web`. | Both compose files now declare explicit project names (`cyclefit` / `cyclefit-dev`) so they can never collide. Confirm with `docker network inspect cyclefit_default` that only `cyclefit-postgres-1` and `cyclefit-web-1` are attached. Never remove those `name:` keys — see below. |
+| `pnpm db:migrate` or `pnpm import:exercises` fails in the container with `ERR_MODULE_NOT_FOUND`                                      | The maintenance scripts reach modules the request path never imports, so a file or package outside the traced set is absent from the runtime image.         | The tracing include list in `next.config.ts` has drifted from what those scripts import. Add the missing path or package there and rebuild the image; `tests/unit/runtime-image-tracing.test.ts` pins the expected set and names the missing file when it fails.                      |
 
 > **Why the compose files declare `name:`.** Compose derives a project name from
 > the directory, and both `docker-compose.yml` and `docker-compose.dev.yml`

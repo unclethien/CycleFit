@@ -151,19 +151,27 @@ summaries in inference requests, not persistent file/knowledge uploads. No impor
 by the assistant is recorded. Exercise catalog import was into CycleFit's database,
 not WebUI. Manual uploads by the user have not been checked remotely.
 
-Deployment progress (2026-09-10): goal 5 is in progress on a dedicated Ubuntu
-26.04.1 LTS Server VM (`cyclefit`, 4 vCPU, 8 GiB, 40 GiB VirtIO system disk on the
-`Nas` pool, bridged to `br0`) that the user created on TrueNAS SCALE instead of
-the host's own Docker. The VM is reachable over ssh, its root volume is extended
-to the full disk, and Docker Engine 29.8 with Compose v2 is installed from
-Docker's apt repo. Nothing from the repo runs there yet: the private repository
-cannot be cloned until the user picks an access method (read-only deploy key,
-public repo, or rsync from the Mac), the data zvol disk is not attached, and the
-public HTTPS origin, TLS termination and the AI/embeddings/push flags for this
-deploy are undecided. The persistence criterion below stays open; the runbook
-[`docs/TRUENAS_DEPLOYMENT.md`](../../docs/TRUENAS_DEPLOYMENT.md) still needs a
-VM variant of its dataset section. Continuation contract:
-[handoff](../handoffs/truenas-vm-deployment-20260910-1040.md).
+Deployment progress (2026-09-13): goal 5 is met. CycleFit runs from a git clone
+on the Ubuntu 26.04 LTS VM the user created on TrueNAS SCALE (4 vCPU, 8 GiB,
+single 80 GB disk; Docker Engine 29 + Compose plugin), with `/srv/cyclefit/`
+bind mounts for Postgres, media and backups, AI on, embeddings and push off, and
+a Cloudflare Tunnel in front (`TRUSTED_PROXY_HOPS=1`, no inbound port). Evidence:
+`docker compose config` valid, both services healthy, `/api/health` returns
+`{"status":"ok"}` locally and over HTTPS through the tunnel, 3240 exercises
+imported from the workbook (3242 seen, 2 skipped, 0 failed), `docker compose
+down` (no `-v`) then `up -d` left the catalog and the import run intact, and
+`scripts/backup.sh` produced a pg_restore-verified dump plus a media archive.
+The deploy exposed two defects, both fixed: the runbook's import command named a
+workbook that is gitignored and absent from the image (now a bind-mounted
+one-off run), and the runtime image lacked the source modules and `zod` the
+importer's schema imports reach — `next.config.ts` tracing now covers them,
+pinned by `tests/unit/runtime-image-tracing.test.ts` (`2ff424e`). Still open:
+passkey registration and login have not been exercised on the deployed instance
+because the user decided to add username/password sign-in before onboarding, no
+real workout is logged there yet, and the install ISO is still attached to the
+VM. The continuation handoff was removed — the deployment it covered is done.
+Runbook: [`docs/TRUENAS_DEPLOYMENT.md`](../../docs/TRUENAS_DEPLOYMENT.md), which
+now carries the VM variant, the Cloudflare Tunnel variant and both fixes.
 
 ## Revision-pass protocol (user decision 2026-08-24)
 
@@ -194,7 +202,7 @@ Never let Phase 4 wait on raw material.
 - [ ] First deterministic cycle review from ≥14 days of real data, acted on
 - [ ] AI plan draft validated, reviewed, transactionally approved; invalid drafts cannot activate; FakeGateway covers all CI paths
 - [ ] `pnpm verify` green; e2e suite covers the PRODUCT_SPEC.md §27 journey list (incl. offline cold-start)
-- [ ] TrueNAS compose deploy: persistence survives `down` (no `-v`) + `up` — in progress 2026-09-10 on a TrueNAS VM (Docker installed, repo not yet cloned; see Deployment progress above)
+- [x] TrueNAS compose deploy: persistence survives `down` (no `-v`) + `up` — done 2026-09-13 on the TrueNAS VM (commit 2ff424e; see Deployment progress)
 - [ ] Zero breaking migrations to Phase 2-3 tables during Phases 4-5
 
 ## Red Team Review
