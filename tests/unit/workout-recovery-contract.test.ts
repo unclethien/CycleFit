@@ -5,6 +5,12 @@ import {
   workoutRecoveryPreviewSchema,
   workoutRecoveryResultSchema,
 } from "@/lib/workouts/recovery";
+import {
+  MAX_START_OPERATION_BYTES,
+  serializedJsonBytes,
+} from "@/lib/workouts/payload-limits";
+import { timeBudgetOf } from "@/domain/workouts/session-start-context";
+import { maximumTimeBudgetWorkoutStart } from "../fixtures/maximum-workout-start";
 
 const operation = {
   operationId: "01936b3c-0000-7000-8000-000000000001",
@@ -43,6 +49,21 @@ describe("workout recovery public contract", () => {
     expect(schema.safeParse({ ...plan, completedSessionId: "not-an-id" }).success).toBe(
       false,
     );
+  });
+
+  it("carries an accepted shorter workout into recovery with its intent intact", () => {
+    const start = maximumTimeBudgetWorkoutStart();
+    const parsed = workoutRecoveryRequestSchema.parse({
+      action: "preview",
+      operation: start,
+    });
+    // Recovery re-validates the original operation against a preserved plan; it
+    // must not be a route by which the reason a workout was short gets dropped.
+    expect(parsed.operation.payload.startContext).toEqual(start.payload.startContext);
+    expect(
+      timeBudgetOf(parsed.operation.payload.startContext)?.deferredUnitIds,
+    ).toEqual(timeBudgetOf(start.payload.startContext)?.deferredUnitIds);
+    expect(serializedJsonBytes(start)).toBeLessThanOrEqual(MAX_START_OPERATION_BYTES);
   });
 
   it("accepts original legacy starts without inventing provenance", () => {

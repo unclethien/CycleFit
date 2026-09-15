@@ -493,16 +493,23 @@ describe("set completion", () => {
     expect(completion.plannedSets).toBe(24);
     expect(completion.completedSets).toBe(23);
     expect(completion.setCompletionPct).toBe(95.83);
+    // Nothing was deferred, so the original ask and the accepted one agree.
+    expect(completion.originalPlannedSets).toBe(24);
+    expect(completion.deferredSets).toBe(0);
     expect(completion.byExercise.get(SQUAT)).toEqual({
       exerciseId: SQUAT,
       plannedSets: 12,
       completedSets: 12,
+      originalPlannedSets: 12,
+      deferredSets: 0,
       sessions: 4,
     });
     expect(completion.byExercise.get(PUSH_UP)).toEqual({
       exerciseId: PUSH_UP,
       plannedSets: 12,
       completedSets: 11,
+      originalPlannedSets: 12,
+      deferredSets: 0,
       sessions: 4,
     });
   });
@@ -978,5 +985,487 @@ describe("the envelope", () => {
     expect(() =>
       computeReviewMetrics({ ...baseline(), timeZone: "Mars/Olympus_Mons" }),
     ).toThrow(/not a zone Intl recognises/);
+  });
+});
+
+describe("captured completion and review evidence", () => {
+  function captured(sets = [1, 2], unilateral = false) {
+    return {
+      version: 1,
+      exerciseId: SQUAT,
+      plannedExerciseId: null,
+      modality: "strength",
+      manual: false,
+      reason: null,
+      previousSessionId: null,
+      sets: sets.flatMap((setNumber) =>
+        (unilateral ? ["left", "right"] : ["both"]).map((side) => ({
+          setNumber,
+          side,
+          isWarmup: false,
+          values: {
+            loadKg: 100,
+            addedLoadKg: null,
+            assistedLoadKg: null,
+            reps: 5,
+            durationSeconds: null,
+            distanceM: null,
+            speedKmh: null,
+            inclinePct: null,
+            rir: null,
+            rpe: null,
+          },
+          sources: {
+            loadKg: "plan",
+            addedLoadKg: "unknown",
+            assistedLoadKg: "unknown",
+            reps: "progression",
+            durationSeconds: "unknown",
+            distanceM: "unknown",
+            speedKmh: "unknown",
+            inclinePct: "unknown",
+            rir: "unknown",
+            rpe: "unknown",
+          },
+        })),
+      ),
+    };
+  }
+  function inputFor(logs: ReviewExerciseLogInput[]) {
+    return cycle({
+      days: [workoutDay(0, [squatSlot(0)])],
+      sessions: [
+        session({
+          id: "one",
+          workoutDayId: "day-0",
+          startedAt: "2026-08-24T17:00:00Z",
+          logs,
+        }),
+      ],
+    });
+  }
+  function log(
+    sets: ReviewSetInput[],
+    targetSnapshot: unknown = captured(),
+  ): ReviewExerciseLogInput {
+    return {
+      id: "log",
+      exerciseId: SQUAT,
+      plannedExerciseId: "squat-0",
+      substituted: false,
+      painFlag: false,
+      sets,
+      targetSnapshot,
+    };
+  }
+  it("keeps removed targets and prevents bonus numbers and warmups from covering them", () => {
+    const input = inputFor([
+      log([
+        setRow(0, { reps: 5, loadKg: 100 }),
+        setRow(1, { reps: 5, loadKg: 100, warmup: true }),
+        setRow(2, { reps: 5, loadKg: 100 }),
+      ]),
+    ]);
+    expect(computeCompletion(input)).toMatchObject({
+      plannedSets: 2,
+      completedSets: 1,
+    });
+    expect(computeReviewMetrics(input).exercises[0]).toMatchObject({
+      targetEvaluation: "graded",
+      stallCount: 1,
+      capturedTarget: { sets: 2, reps: 5, seconds: null },
+    });
+  });
+  it("retains an empty target-bearing log in review grading", () => {
+    const input = inputFor([log([])]);
+    expect(computeCompletion(input)).toMatchObject({
+      plannedSets: 2,
+      completedSets: 0,
+    });
+    expect(computeReviewMetrics(input).exercises[0]).toMatchObject({
+      targetEvaluation: "graded",
+      stallCount: 1,
+    });
+  });
+  it("counts unilateral working sets only when both captured sides were completed", () => {
+    const left = { ...setRow(0, { reps: 5, loadKg: 100 }), side: "left" as const };
+    const right = { ...left, side: "right" as const };
+    expect(
+      computeCompletion(inputFor([log([left], captured([1], true))])),
+    ).toMatchObject({ plannedSets: 1, completedSets: 0 });
+    expect(
+      computeCompletion(inputFor([log([left, right], captured([1], true))])),
+    ).toMatchObject({ plannedSets: 1, completedSets: 1 });
+  });
+  it("adds identical repeated slots without allowing their identities to overlap", () => {
+    const first = log([setRow(0, { reps: 5, loadKg: 100 })], captured([1]));
+    const second = { ...log([], captured([1])), id: "log2" };
+    expect(computeCompletion(inputFor([first, second]))).toMatchObject({
+      plannedSets: 2,
+      completedSets: 1,
+    });
+  });
+  it("uses frozen identities even when the current day and slot have been removed", () => {
+    const slotId = uuidv7();
+    const logId = uuidv7();
+    const startContext = {
+      version: 1,
+      cycleId: uuidv7(),
+      workoutDayId: uuidv7(),
+      planRevision: 1,
+      plannedFor: "2026-08-24",
+      name: "Original day",
+      groups: [],
+      acceptedSlotIds: [slotId],
+      baseSlots: [
+        {
+          id: slotId,
+          exerciseId: SQUAT,
+          exerciseLogId: logId,
+          name: "Squat",
+          modality: "strength",
+          position: 0,
+          groupId: null,
+          groupPosition: null,
+          sets: 2,
+          plannedSets: null,
+          repMin: 5,
+          repMax: 5,
+          targetLoadKg: "100",
+          targetRir: null,
+          targetRpe: null,
+          targetDurationSeconds: null,
+          targetDistanceM: null,
+          targetAssistedLoadKg: null,
+          restSeconds: 60,
+          progressionStrategy: "linear",
+          note: null,
+          workingSets: [
+            { setNumber: 1, sides: ["left", "right"] },
+            { setNumber: 2, sides: ["left", "right"] },
+          ],
+        },
+      ],
+    };
+    const input = cycle({
+      sessions: [
+        {
+          ...session({
+            id: "one",
+            workoutDayId: null,
+            startedAt: "2026-08-24T17:00:00Z",
+            logs: [
+              {
+                ...log([
+                  { ...setRow(0, { reps: 5, loadKg: 100 }), side: "left" },
+                  { ...setRow(0, { reps: 5, loadKg: 100 }), side: "right" },
+                  { ...setRow(1, { reps: 5, loadKg: 100 }), side: "left" },
+                ]),
+                id: logId,
+              },
+            ],
+          }),
+          startContext,
+        },
+      ],
+    });
+    expect(computeCompletion(input)).toMatchObject({
+      plannedSets: 2,
+      completedSets: 1,
+    });
+  });
+  it("marks mixed captured targets non-evaluable in the review", () => {
+    const snapshot = captured();
+    snapshot.sets[1]!.values.reps = 8;
+    const input = inputFor([
+      log(
+        [setRow(0, { reps: 5, loadKg: 100 }), setRow(1, { reps: 8, loadKg: 100 })],
+        snapshot,
+      ),
+    ]);
+    expect(computeReviewMetrics(input).exercises[0]).toMatchObject({
+      targetEvaluation: "non-evaluable",
+      stallCount: 0,
+      status: "hold",
+      capturedTarget: null,
+    });
+  });
+});
+
+/**
+ * A workout the user shortened on purpose, scored twice over.
+ *
+ * The point of every number here is that two different questions have two
+ * different denominators: what the session asked of the user, which is what
+ * completion is a percentage of, and what the day originally held, which is
+ * what says how much was set aside. A fixture small enough to add up by hand —
+ * three slots of four working sets, one of them deferred — is what makes the
+ * difference between them legible.
+ */
+describe("a shorter workout", () => {
+  const SQUAT_SLOT = uuidv7();
+  const PUSH_UP_SLOT = uuidv7();
+  const PLANK_SLOT = uuidv7();
+  const SQUAT_LOG = uuidv7();
+  const PUSH_UP_LOG = uuidv7();
+
+  function plannedSlot(
+    id: string,
+    exerciseId: string,
+    position: number,
+    name: string,
+  ): ReviewPlannedExerciseInput {
+    return {
+      id,
+      exerciseId,
+      position,
+      name,
+      modality: "strength",
+      targetMuscleSlugs: ["quadriceps"],
+      targets: {
+        sets: 4,
+        repMin: 5,
+        repMax: 5,
+        targetDurationSeconds: null,
+        progressionStrategy: "linear",
+      },
+      plannedSets: null,
+    };
+  }
+
+  /** The whole original day, as the session froze it at the start. */
+  function frozenSlot(
+    id: string,
+    exerciseId: string,
+    position: number,
+    exerciseLogId: string | null,
+    unilateral = false,
+  ) {
+    return {
+      id,
+      exerciseId,
+      exerciseLogId,
+      name: "Frozen slot",
+      modality: "strength",
+      position,
+      groupId: null,
+      groupPosition: null,
+      sets: 4,
+      plannedSets: null,
+      repMin: 5,
+      repMax: 5,
+      targetLoadKg: "100",
+      targetRir: null,
+      targetRpe: null,
+      targetDurationSeconds: null,
+      targetDistanceM: null,
+      targetAssistedLoadKg: null,
+      restSeconds: 60,
+      progressionStrategy: "linear",
+      note: null,
+      workingSets: [1, 2, 3, 4].map((setNumber) => ({
+        setNumber,
+        sides: unilateral ? ["left", "right"] : ["both"],
+      })),
+    };
+  }
+
+  /**
+   * Squat and push-up accepted, plank deferred. The squat is unilateral, and
+   * its last set was only ever performed on one side: an accepted set left
+   * half-done is still a miss, whatever the reason the workout was short.
+   */
+  function shorterSession(): ReviewSessionInput {
+    const startContext = {
+      version: 2,
+      cycleId: uuidv7(),
+      workoutDayId: uuidv7(),
+      planRevision: 0,
+      plannedFor: "2026-08-24",
+      name: "Shortened day",
+      groups: [],
+      acceptedSlotIds: [SQUAT_SLOT, PUSH_UP_SLOT],
+      baseSlots: [
+        frozenSlot(SQUAT_SLOT, SQUAT, 0, SQUAT_LOG, true),
+        frozenSlot(PUSH_UP_SLOT, PUSH_UP, 1, PUSH_UP_LOG),
+        frozenSlot(PLANK_SLOT, PLANK, 2, null),
+      ],
+      timeBudget: {
+        budgetMinutes: 25,
+        selectorVersion: 1,
+        protectionPolicyVersion: 1,
+        durationEstimatorVersion: 1,
+        proof: "proof.signature",
+        baseEstimatedMinutes: 40,
+        acceptedEstimatedMinutes: 24,
+        retainedUnitIds: [SQUAT_SLOT, PUSH_UP_SLOT],
+        deferredUnitIds: [PLANK_SLOT],
+      },
+    };
+
+    const sided = (setNumber: number, side: "left" | "right") => ({
+      ...setRow(setNumber - 1, { reps: 5, loadKg: 100 }),
+      side,
+    });
+
+    return {
+      ...session({
+        id: "short",
+        workoutDayId: "day-0",
+        startedAt: "2026-08-24T17:00:00Z",
+        logs: [
+          {
+            ...exerciseLog({
+              exerciseId: SQUAT,
+              plannedExerciseId: SQUAT_SLOT,
+              sets: [],
+            }),
+            id: SQUAT_LOG,
+            sets: [
+              sided(1, "left"),
+              sided(1, "right"),
+              sided(2, "left"),
+              sided(2, "right"),
+              sided(3, "left"),
+              sided(3, "right"),
+              // The fourth set was started and never finished on the right.
+              sided(4, "left"),
+            ],
+          },
+          {
+            ...exerciseLog({
+              exerciseId: PUSH_UP,
+              plannedExerciseId: PUSH_UP_SLOT,
+              sets: [1, 2, 3, 4].map(() => ({ reps: 12 })),
+            }),
+            id: PUSH_UP_LOG,
+          },
+        ],
+      }),
+      startContext,
+    };
+  }
+
+  function shorterCycle(): ReviewCycleInput {
+    return cycle({
+      days: [
+        workoutDay(0, [
+          plannedSlot(SQUAT_SLOT, SQUAT, 0, "Back Squat"),
+          plannedSlot(PUSH_UP_SLOT, PUSH_UP, 1, "Push-up"),
+          plannedSlot(PLANK_SLOT, PLANK, 2, "Plank"),
+        ]),
+      ],
+      sessions: [shorterSession()],
+    });
+  }
+
+  it("scores the accepted work and reports the deferred work beside it", () => {
+    // Accepted: 4 squat + 4 push-up = 8, of which the half-done squat set
+    // misses: 7 of 8. Original: 12, so 4 sets were deferred.
+    const completion = computeCompletion(shorterCycle());
+    expect(completion).toMatchObject({
+      plannedSets: 8,
+      completedSets: 7,
+      originalPlannedSets: 12,
+      deferredSets: 4,
+      setCompletionPct: 87.5,
+    });
+  });
+
+  it("never counts deferred work as planned, missed or performed", () => {
+    const completion = computeCompletion(shorterCycle());
+    expect(completion.byExercise.get(PLANK)).toEqual({
+      exerciseId: PLANK,
+      plannedSets: 0,
+      completedSets: 0,
+      originalPlannedSets: 4,
+      deferredSets: 4,
+      sessions: 0,
+    });
+    expect(completion.byExercise.get(SQUAT)).toEqual({
+      exerciseId: SQUAT,
+      plannedSets: 4,
+      completedSets: 3,
+      originalPlannedSets: 4,
+      deferredSets: 0,
+      sessions: 1,
+    });
+  });
+
+  it("carries both denominators into the stored envelope", () => {
+    const metrics = computeReviewMetrics(shorterCycle());
+    expect(reviewMetricsSchema.parse(metrics)).toBeTruthy();
+    expect(metrics).toMatchObject({
+      schemaVersion: REVIEW_METRICS_SCHEMA_VERSION,
+      plannedSets: 8,
+      completedSets: 7,
+      originalPlannedSets: 12,
+      deferredSets: 4,
+    });
+
+    const plank = metrics.exercises.find((row) => row.exerciseId === PLANK);
+    expect(plank).toMatchObject({
+      sessions: 0,
+      plannedSets: 0,
+      completedSets: 0,
+      originalPlannedSets: 4,
+      deferredSets: 4,
+    });
+  });
+
+  it("measures nothing for a session whose day this cycle's plan does not hold", () => {
+    // The frozen plan describes a day that is not part of this cycle, so every
+    // denominator it would contribute to belongs to another review.
+    const base = shorterCycle();
+    const elsewhere = { ...base.sessions[0]!, workoutDayId: uuidv7() };
+    const completion = computeCompletion({ ...base, sessions: [elsewhere] });
+
+    expect(completion).toMatchObject({
+      plannedSets: 0,
+      completedSets: 0,
+      originalPlannedSets: 0,
+      deferredSets: 0,
+    });
+    expect(completion.byExercise.size).toBe(0);
+  });
+
+  it("reads an ordinary start exactly as it did before the budget existed", () => {
+    const ordinary = cycle({
+      days: [
+        workoutDay(0, [
+          plannedSlot(SQUAT_SLOT, SQUAT, 0, "Back Squat"),
+          plannedSlot(PUSH_UP_SLOT, PUSH_UP, 1, "Push-up"),
+          plannedSlot(PLANK_SLOT, PLANK, 2, "Plank"),
+        ]),
+      ],
+      sessions: [
+        (() => {
+          const short = shorterSession();
+          const { timeBudget: _budget, ...context } = short.startContext as {
+            timeBudget: unknown;
+            baseSlots: ReturnType<typeof frozenSlot>[];
+          };
+          return {
+            ...short,
+            startContext: {
+              ...context,
+              version: 1,
+              acceptedSlotIds: [SQUAT_SLOT, PUSH_UP_SLOT],
+              baseSlots: context.baseSlots.filter((slot) => slot.id !== PLANK_SLOT),
+            },
+          };
+        })(),
+      ],
+    });
+
+    // The same two accepted slots, with no third slot to have deferred: one
+    // ask, one denominator, and nothing set aside.
+    expect(computeCompletion(ordinary)).toMatchObject({
+      plannedSets: 8,
+      completedSets: 7,
+      originalPlannedSets: 8,
+      deferredSets: 0,
+      setCompletionPct: 87.5,
+    });
   });
 });

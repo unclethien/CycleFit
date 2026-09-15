@@ -2,13 +2,34 @@ import { defaultCache } from "@serwist/next/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 import { CacheFirst, ExpirationPlugin, NetworkOnly, Serwist } from "serwist";
 
+/*
+ * The one module this worker shares with the app, by a relative path.
+ *
+ * It imports nothing itself (see its header), so bringing it in here does not
+ * drag the app graph into the worker. The path is relative rather than the `@/`
+ * alias because this file is compiled by the Serwist build, not by Next, and
+ * that build resolves no tsconfig paths.
+ */
+import {
+  extractShellAssetReferences,
+  isShellProbeRequest,
+  REQUIRED_SHELL_ROUTES,
+  SHELL_PROBE_RESULT_TYPE,
+  SHELL_PROBE_VERSION,
+  shellBuildId,
+  type ShellProbeEntry,
+  type ShellProbeResult,
+} from "../lib/offline/shell-probe-protocol";
+
 /**
  * Service worker (PWA.md §2).
  *
  * Compiled to public/sw.js by @serwist/next. The precache manifest is injected
- * as `self.__SW_MANIFEST`; next.config.ts adds `/~offline` and `/today` with an
- * explicit git-SHA revision so every deploy invalidates the shell atomically
- * rather than leaving a stale one cached.
+ * as `self.__SW_MANIFEST`; serwist.config.js adds `/today`, `/workout` and
+ * `/~offline` with an explicit revision — the deploy's SHA joined to a digest
+ * of the emitted static assets — so every deploy, and every rebuild that
+ * emitted different assets, invalidates the shell atomically rather than
+ * leaving a stale one cached.
  */
 
 declare global {
@@ -29,10 +50,22 @@ declare const self: ServiceWorkerGlobalScope;
  */
 const PRIVATE_MEDIA_PREFIX = "/media/inspirations/";
 
+/**
+ * This worker's own manifest, read exactly once.
+ *
+ * Once, because `self.__SW_MANIFEST` is an injection point rather than a
+ * variable: the Serwist build substitutes the generated array for it and
+ * rejects a source that names it more than once. Everything that needs the
+ * manifest — the precache below, and the shell probe's build identity — reads
+ * this constant instead.
+ *
+ * It is injected at build time and undefined in a development build where the
+ * SW is disabled; an empty list is the correct "nothing precached".
+ */
+const precacheManifest: (PrecacheEntry | string)[] = self.__SW_MANIFEST ?? [];
+
 const serwist = new Serwist({
-  // `__SW_MANIFEST` is injected at build time and is undefined in a dev build
-  // where the SW is disabled; an empty list is the correct "nothing precached".
-  precacheEntries: self.__SW_MANIFEST ?? [],
+  precacheEntries: precacheManifest,
   // A half-updated app — new shell, old chunks — is worse than a brief reload,
   // so a new worker takes over immediately rather than waiting for every tab.
   skipWaiting: true,
@@ -356,9 +389,99 @@ self.addEventListener("pushsubscriptionchange", (event) => {
  */
 const MAX_REST_NOTIFICATION_DELAY_MS = 60 * 60 * 1000;
 
+/* -------------------------------------------------------------------------- */
+/* Shell probe (PWA.md §2)                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Answers "can you still serve the shell?" from this worker's own precache.
+ *
+ * Two deliberate refusals. It never calls `caches.match`, which would search
+ * every cache on the origin and answer with a previous deploy's shell that this
+ * worker would not serve; `matchPrecache` resolves the revisioned key of THIS
+ * manifest and nothing else. And it never fetches, because the question is what
+ * survives with no network at all.
+ *
+ * The static entries are taken from the cached documents rather than from the
+ * manifest. Asking the manifest whether the manifest's own entries are cached
+ * is close to a tautology — after a rebuild of the same commit that emitted new
+ * chunk names, every new entry can be present while the cached HTML still asks
+ * for the old ones. Reading the references out of the cached HTML asks what the
+ * cold start will ask.
+ *
+ * The reply carries URLs and booleans. No response body, no header, nothing
+ * about the person using the app.
+ */
+async function answerShellProbe(id: string, port: MessagePort): Promise<void> {
+  const entries: ShellProbeEntry[] = [];
+  const answered = new Set<string>();
+  const references: { url: string; kind: "script" | "style" }[] = [];
+
+  const fromPrecache = async (url: string): Promise<Response | undefined> => {
+    try {
+      return await serwist.matchPrecache(url);
+    } catch {
+      // A cache the browser took away mid-read is a missing entry, not a
+      // failed probe: the caller has to hear about the other two routes.
+      return undefined;
+    }
+  };
+
+  for (const route of REQUIRED_SHELL_ROUTES) {
+    const response = await fromPrecache(route);
+    entries.push({ url: route, kind: "route", cached: response !== undefined });
+    answered.add(route);
+
+    if (response === undefined) continue;
+
+    const html = await response.text().catch(() => "");
+    references.push(...extractShellAssetReferences(html));
+  }
+
+  for (const reference of references) {
+    if (answered.has(reference.url)) continue;
+    answered.add(reference.url);
+
+    const asset = await fromPrecache(reference.url);
+    entries.push({
+      url: reference.url,
+      kind: reference.kind,
+      cached: asset !== undefined,
+    });
+  }
+
+  const result: ShellProbeResult = {
+    type: SHELL_PROBE_RESULT_TYPE,
+    version: SHELL_PROBE_VERSION,
+    id,
+    // One shell revision covers all three documents, so `/today`'s names the
+    // build the whole answer describes.
+    buildId: shellBuildId(precacheManifest, "/today"),
+    entries,
+  };
+
+  try {
+    port.postMessage(result);
+  } finally {
+    // A port the page already neutered throws on post rather than answering,
+    // and leaving it open would leak it for as long as this worker lives.
+    port.close();
+  }
+}
+
 self.addEventListener("message", (event) => {
   const data: unknown = event.data;
   if (typeof data !== "object" || data === null) return;
+
+  if (isShellProbeRequest(data)) {
+    const port = event.ports[0];
+    // No port is a caller that cannot hear the answer; there is nothing to do
+    // and nothing to report it to.
+    if (port === undefined) return;
+
+    event.waitUntil(answerShellProbe(data.id, port));
+    return;
+  }
 
   const message = data as { type?: unknown; at?: unknown; title?: unknown };
   if (message.type !== "schedule-rest-notification") return;

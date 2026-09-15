@@ -1,6 +1,58 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+/**
+ * What the browser said when this app asked to keep its storage (PWA.md §3).
+ *
+ * `unknown` until the one request below resolves; `unsupported` where the API
+ * is absent (Safari and jsdom both) or the request throws. Nothing gates on
+ * this — a denied or unsupported answer still leaves local logging usable — so
+ * it is exposed as detail a readiness panel can show, not as a permission.
+ */
+export type PersistenceStatus = "unknown" | "granted" | "denied" | "unsupported";
+
+let persistenceStatus: PersistenceStatus = "unknown";
+const persistenceListeners = new Set<() => void>();
+
+function setPersistenceStatus(next: PersistenceStatus) {
+  if (next === persistenceStatus) return;
+
+  persistenceStatus = next;
+  for (const listener of persistenceListeners) listener();
+}
+
+function subscribeToPersistence(listener: () => void) {
+  persistenceListeners.add(listener);
+  return () => {
+    persistenceListeners.delete(listener);
+  };
+}
+
+function readPersistenceStatus(): PersistenceStatus {
+  return persistenceStatus;
+}
+
+/** The server rendered no browser, so it knows nothing — never `unsupported`. */
+function readServerPersistenceStatus(): PersistenceStatus {
+  return "unknown";
+}
+
+/**
+ * Reads the outcome of the single `persist()` request the registrar makes.
+ *
+ * A module store rather than context: the request happens once per document,
+ * in the registrar mounted in the root layout, and any subtree may want to
+ * describe the answer without being able to ask again. PWA.md §3 is explicit
+ * that asking twice buys nothing.
+ */
+export function usePersistenceStatus(): PersistenceStatus {
+  return useSyncExternalStore(
+    subscribeToPersistence,
+    readPersistenceStatus,
+    readServerPersistenceStatus,
+  );
+}
 
 /**
  * Registers /sw.js in production, and removes any worker everywhere else.
@@ -74,8 +126,22 @@ export function ServiceWorkerRegistrar() {
   useEffect(() => {
     // PWA.md §3: ask once, never gate on the answer. Safari shows no prompt and
     // the return value is heuristic, so this is a hint to the browser and
-    // nothing in the architecture depends on it.
-    void navigator.storage?.persist?.().catch(() => undefined);
+    // nothing in the architecture depends on it. The answer is recorded only so
+    // a readiness panel can describe it; see `usePersistenceStatus`.
+    const storage: StorageManager | undefined = navigator.storage;
+    if (typeof storage?.persist !== "function") {
+      setPersistenceStatus("unsupported");
+      return;
+    }
+
+    void storage
+      .persist()
+      .then((granted) => {
+        setPersistenceStatus(granted ? "granted" : "denied");
+      })
+      .catch(() => {
+        setPersistenceStatus("unsupported");
+      });
   }, []);
 
   return null;

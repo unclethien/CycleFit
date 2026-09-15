@@ -225,6 +225,49 @@ describe("today's workout card", () => {
     expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
+  it("offers a shorter version below Start without changing what Start does", async () => {
+    renderCard(snapshot());
+
+    const start = await screen.findByTestId("start-workout");
+    const shorter = screen.getByTestId("workout-duration-open");
+
+    // Below Start, which is what says the full workout is still the offer.
+    expect(
+      start.compareDocumentPosition(shorter) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(start);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+
+    /**
+     * An ordinary start is still an ordinary start. The whole day is accepted
+     * and the frozen context stays at version 1 — a Start that had quietly
+     * become a shorter-workout start would log less than the plan asked for
+     * and record no reason for it.
+     */
+    const [queued] = await listAllOps(getOfflineDb(userId));
+    const payload = queued?.payload as {
+      startContext: {
+        version: number;
+        acceptedSlotIds: string[];
+        baseSlots: unknown[];
+      };
+    };
+    expect(payload.startContext.version).toBe(1);
+    expect(payload.startContext.acceptedSlotIds).toHaveLength(
+      payload.startContext.baseSlots.length,
+    );
+  });
+
+  it("asks for one online refresh when the cached plan carries no proof", async () => {
+    renderCard(snapshot());
+
+    await userEvent.click(await screen.findByTestId("workout-duration-open"));
+
+    expect(screen.getByTestId("workout-duration-unavailable")).toBeDefined();
+    expect(screen.queryByTestId("workout-duration-preview")).toBeNull();
+  });
+
   it("says a rest day is a rest day rather than offering a workout", async () => {
     renderCard(
       snapshot({
@@ -234,5 +277,7 @@ describe("today's workout card", () => {
 
     expect(await screen.findByTestId("today-workout-rest")).toBeDefined();
     expect(screen.queryByTestId("start-workout")).toBeNull();
+    // Nothing to shorten either: a rest day is not a short workout.
+    expect(screen.queryByTestId("workout-duration")).toBeNull();
   });
 });

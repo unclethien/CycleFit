@@ -14,7 +14,15 @@ import { createHash } from "node:crypto";
  * exercise are ordered, and reordering them is a different payload.
  */
 
-/** Bounds the recursion; the deepest real payload is the session tree at 3. */
+/**
+ * Bounds the recursion.
+ *
+ * The deepest real payload is a `start_session` carrying a frozen start
+ * context: operation → payload → startContext → baseSlots → slot →
+ * plannedSets → items → item, which reaches eight. The limit is left well
+ * clear of that so a legitimate payload can never trip it; it exists to stop
+ * a hostile or corrupt one from recursing without end.
+ */
 const MAX_DEPTH = 12;
 
 export function canonicalizeJson(value: unknown, depth = 0): string {

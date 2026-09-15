@@ -1,3 +1,5 @@
+import type { ExerciseTargetSnapshot } from "../../../domain/workouts/exercise-target-snapshot.ts";
+import type { SessionStartContext } from "../../../domain/workouts/session-start-context.ts";
 import { relations, sql } from "drizzle-orm";
 import type { PlannedSets } from "../../../domain/workouts/planned-set-prescription.ts";
 import {
@@ -320,6 +322,7 @@ export const workoutSessions = pgTable(
     status: workoutSessionStatus("status").notNull().default("active"),
     /** Original client provenance; absence remains unknown on legacy starts. */
     originalPlanRevision: integer("original_plan_revision"),
+    startContext: jsonb("start_context").$type<SessionStartContext>(),
     originalPlannedFor: date("original_planned_for"),
     startedAt: timestampTz("started_at").notNull().defaultNow(),
     completedAt: timestampTz("completed_at"),
@@ -373,6 +376,7 @@ export const exerciseLogs = pgTable(
       .notNull()
       .references(() => exercises.id, { onDelete: "restrict" }),
     position: integer("position").notNull(),
+    targetSnapshot: jsonb("target_snapshot").$type<ExerciseTargetSnapshot>(),
     substituted: boolean("substituted").notNull().default(false),
     substitutionReason: text("substitution_reason"),
     painFlag: boolean("pain_flag").notNull().default(false),

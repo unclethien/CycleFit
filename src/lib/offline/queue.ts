@@ -4,6 +4,7 @@ import {
 } from "@/lib/workouts/operations";
 
 import type { OfflineDb, NewPendingOp, PendingOp } from "./db";
+import { assertWorkoutOperationSize } from "@/lib/workouts/payload-limits";
 
 /**
  * The durable write queue (docs/OFFLINE_SYNC.md §4, §6, §11).
@@ -64,6 +65,7 @@ export async function enqueueOperations(
 ): Promise<PendingOp[]> {
   const rows = inputs.map((input) => {
     const operation = workoutOperationSchema.parse(input.operation);
+    assertWorkoutOperationSize(operation);
 
     return {
       opId: operation.operationId,

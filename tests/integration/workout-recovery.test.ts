@@ -29,6 +29,12 @@ import {
   workoutOperationSchema,
   type StartSessionOperation,
 } from "@/lib/workouts/operations";
+import { signPreparationProof } from "@/server/workouts/preparation-token";
+import type { SessionStartContextV2 } from "@/domain/workouts/session-start-context";
+import {
+  selectTimeBudgetVariant,
+  timeBudgetInputFromContext,
+} from "@/domain/workouts/time-budget-variant";
 
 let userId: string;
 let otherId: string;
@@ -818,5 +824,221 @@ describe("recovery ownership, signing and races", () => {
     expect(tree.sessions).toHaveLength(1);
     expect(tree.sessions[0]!.status).toBe("active");
     expect(tree.ledger).toHaveLength(1);
+  });
+});
+
+/**
+ * One frozen slot of the original day, as the device would have kept it.
+ *
+ * Only the fields the server re-checks against the preserved plan matter here;
+ * the rest is what a real materialization carries so the shape stays honest.
+ */
+function frozenOriginalSlot(index: number, exerciseLogId: string | null) {
+  return {
+    id: plannedIds[index]!,
+    exerciseId: exerciseIds[index]!,
+    exerciseLogId,
+    laterality: null,
+    name: index === 0 ? "Original assisted pull" : "Original press",
+    modality: index === 0 ? "bodyweight" : "strength",
+    position: index,
+    groupId: null,
+    groupPosition: null,
+    sets: 3,
+    plannedSets: null,
+    repMin: 8,
+    repMax: 12,
+    targetLoadKg: index === 1 ? "50.00" : null,
+    targetRir: null,
+    targetRpe: null,
+    targetDurationSeconds: null,
+    targetDistanceM: null,
+    targetAssistedLoadKg: index === 0 ? "30.00" : null,
+    restSeconds: null,
+    progressionStrategy: "double_progression",
+    note: null,
+    workingSets: [1, 2, 3].map((setNumber) => ({ setNumber, sides: ["both"] })),
+  };
+}
+
+/**
+ * The original day as an accepted shorter workout: the first exercise kept, the
+ * second deferred, and the server's own proof of the plan both were chosen
+ * against.
+ *
+ * The intent is filled in from a real run of the selector rather than written
+ * by hand, because the point of the case is that the server's rerun agrees —
+ * hard-coding the answer here would let the two drift and still pass.
+ */
+function shorterOriginal(budgetMinutes = 5): StartSessionOperation {
+  const keptLogId = uuidv7();
+  const facts = {
+    version: 1 as const,
+    userId,
+    cycleId,
+    workoutDayId: dayIds[0]!,
+    planRevision: 0,
+    plannedFor: "2026-09-07",
+    selectorVersion: 1 as const,
+    protectionPolicyVersion: 1 as const,
+    durationEstimatorVersion: 1 as const,
+    groups: [],
+    slots: [
+      {
+        id: plannedIds[0]!,
+        exerciseId: exerciseIds[0]!,
+        position: 0,
+        groupId: null,
+        patternBucket: "pull" as const,
+      },
+      {
+        id: plannedIds[1]!,
+        exerciseId: exerciseIds[1]!,
+        position: 1,
+        groupId: null,
+        patternBucket: "core" as const,
+      },
+    ],
+  };
+
+  const context = {
+    version: 2 as const,
+    cycleId,
+    workoutDayId: dayIds[0]!,
+    planRevision: 0,
+    plannedFor: "2026-09-07",
+    name: "Original upper day",
+    groups: [],
+    baseSlots: [frozenOriginalSlot(0, keptLogId), frozenOriginalSlot(1, null)],
+    acceptedSlotIds: [plannedIds[0]!],
+    timeBudget: {
+      budgetMinutes,
+      selectorVersion: 1 as const,
+      protectionPolicyVersion: 1 as const,
+      durationEstimatorVersion: 1 as const,
+      proof: signPreparationProof(facts),
+      baseEstimatedMinutes: 0,
+      acceptedEstimatedMinutes: 0,
+      retainedUnitIds: [plannedIds[0]!],
+      deferredUnitIds: [plannedIds[1]!],
+    },
+  } as SessionStartContextV2;
+
+  const selection = selectTimeBudgetVariant(timeBudgetInputFromContext(context, facts));
+  if (selection.status !== "variant")
+    throw new Error(`expected a shorter version, got ${selection.status}`);
+  context.timeBudget = {
+    ...context.timeBudget,
+    baseEstimatedMinutes: selection.baseEstimatedMinutes,
+    acceptedEstimatedMinutes: selection.acceptedEstimatedMinutes,
+    retainedUnitIds: selection.retainedUnitIds,
+    deferredUnitIds: selection.deferredUnitIds,
+  };
+
+  return workoutOperationSchema.options[0].parse({
+    operationId: uuidv7(),
+    kind: "start_session",
+    entityId: uuidv7(),
+    payload: {
+      cycleId,
+      workoutDayId: dayIds[0],
+      startedAt: "2026-09-07T15:00:00Z",
+      timezone: "America/Chicago",
+      planRevision: 0,
+      plannedFor: "2026-09-07",
+      startContext: context,
+      exerciseLogs: [
+        {
+          id: keptLogId,
+          plannedExerciseId: plannedIds[0],
+          exerciseId: exerciseIds[0],
+          position: 0,
+          setLogs: [1, 2, 3].map((setNumber) => ({ id: uuidv7(), setNumber })),
+          targetSnapshot: {
+            version: 1,
+            exerciseId: exerciseIds[0],
+            plannedExerciseId: plannedIds[0],
+            modality: "bodyweight",
+            manual: false,
+            reason: null,
+            previousSessionId: null,
+            sets: [1, 2, 3].map((setNumber) => ({
+              setNumber,
+              side: "both",
+              isWarmup: false,
+              values: {
+                loadKg: null,
+                addedLoadKg: null,
+                assistedLoadKg: 30,
+                reps: 12,
+                durationSeconds: null,
+                distanceM: null,
+                speedKmh: null,
+                inclinePct: null,
+                rir: null,
+                rpe: null,
+              },
+              // A field with no value carries no provenance either.
+              sources: {
+                loadKg: "unknown",
+                addedLoadKg: "unknown",
+                assistedLoadKg: "plan",
+                reps: "plan",
+                durationSeconds: "unknown",
+                distanceM: "unknown",
+                speedKmh: "unknown",
+                inclinePct: "unknown",
+                rir: "unknown",
+                rpe: "unknown",
+              },
+            })),
+          },
+        },
+      ],
+    },
+  });
+}
+
+describe("a shorter workout recovered after the plan moved", () => {
+  it("is still verifiable, because the proof was never time-limited", async () => {
+    const operation = shorterOriginal();
+    await movePlan();
+
+    // The plan has moved on, so this start can only be applied against the
+    // revision it was made under. The proof states that revision and carries no
+    // expiry, which is what lets a workout performed offline still be admitted.
+    const selected = await candidate(operation, 0);
+    expect(await recoverWorkout(userId, operation, selected.token)).toMatchObject({
+      status: "applied",
+      result: { kind: "start_session", entityId: operation.entityId },
+    });
+
+    const tree = await sessionTree();
+    // Only the accepted work was written, and the reason the rest is missing
+    // survived the recovery rather than being flattened into an ordinary start.
+    expect(tree.exercises).toHaveLength(1);
+    expect(tree.sessions[0]?.startContext?.version).toBe(2);
+    expect(tree.sessions[0]?.startContext?.baseSlots).toHaveLength(2);
+    expect(
+      tree.sessions[0]?.startContext?.version === 2
+        ? tree.sessions[0]?.startContext.timeBudget.deferredUnitIds
+        : null,
+    ).toEqual([plannedIds[1]]);
+  });
+
+  it("is refused, and stays queued, when a kept slot disagrees with that plan", async () => {
+    const operation = shorterOriginal();
+    const context = operation.payload.startContext;
+    if (context?.version !== 2) throw new Error("the fixture carries no time budget");
+    // Fewer reps on retained work would have made a longer day fit the budget.
+    // A preserved plan is judged exactly as the live one is, so no revision can
+    // match this — and the answer is "keep it queued", never a silent repair.
+    context.baseSlots[0]!.repMax = 6;
+    await movePlan();
+
+    const preview = await previewWorkoutRecovery(userId, operation);
+
+    expect(preview.ok).toBe(false);
+    expect((await sessionTree()).sessions).toHaveLength(0);
   });
 });

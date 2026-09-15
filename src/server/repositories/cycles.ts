@@ -38,6 +38,7 @@ export type PlannedDay = {
 };
 
 export type PlannedExerciseRow = {
+  sourceType?: "established" | "progression" | "inspiration" | "refresh" | undefined;
   plannedSets?: PlannedSets | null | undefined;
   id: string;
   exerciseId: string;
@@ -134,6 +135,7 @@ export async function findPlannedExercises(
         targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
         restSeconds: plannedExercises.restSeconds,
         progressionStrategy: plannedExercises.progressionStrategy,
+        sourceType: plannedExercises.sourceType,
         note: plannedExercises.note,
       })
       .from(plannedExercises)

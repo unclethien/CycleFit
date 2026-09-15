@@ -17,6 +17,10 @@ import { Button, FieldError, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
+import {
+  deferredSlotIdsOf,
+  timeBudgetOf,
+} from "@/domain/workouts/session-start-context";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
 import {
@@ -140,6 +144,7 @@ export function FinishSheet({
   const completedSets = completedSetCount(session);
   const volume = fromKilograms(volumeKg(session), unit);
   const elapsed = elapsedSeconds(session.startedAt, openedAtMs);
+  const deferred = deferredWork(session);
 
   async function finish(values: FinishForm): Promise<void> {
     if (busy) return;
@@ -190,6 +195,17 @@ export function FinishSheet({
               ? "1 set logged"
               : `${String(completedSets)} sets logged`}
           </span>
+          {/*
+            The work this workout deliberately set aside, named at the moment
+            the user decides they are done: the set count above is of the
+            ACCEPTED plan, and a summary that reported only that would let a
+            shorter session read as a full one.
+          */}
+          {deferred === null ? null : (
+            <span style={{ display: "block" }} data-testid="finish-deferred">
+              {`${String(deferred.sets)} of ${String(deferred.plannedSets)} planned sets deferred: ${deferred.names.join(", ")}`}
+            </span>
+          )}
         </div>
       </div>
 
@@ -379,4 +395,34 @@ export function AbandonConfirm({ session, engine, db, close }: EndProps) {
       </Button>
     </div>
   );
+}
+
+/**
+ * The sets this session set aside on purpose, or null when it set aside none.
+ *
+ * Counted over the frozen base slots rather than over the logs, because the
+ * deferred work has no logs by design — nothing was performed, so nothing was
+ * materialized, and looking for a row that was deliberately never made is how a
+ * deferral turns into a phantom failure.
+ */
+function deferredWork(session: SnapshotActiveSessionPayload): {
+  sets: number;
+  plannedSets: number;
+  names: string[];
+} | null {
+  const context = session.startContext ?? null;
+  if (timeBudgetOf(context) === null || !context) return null;
+
+  const deferredIds = new Set(deferredSlotIdsOf(context));
+  const deferredSlots = context.baseSlots.filter((slot) => deferredIds.has(slot.id));
+  if (deferredSlots.length === 0) return null;
+
+  const setsOf = (slots: readonly { workingSets: readonly unknown[] }[]): number =>
+    slots.reduce((total, slot) => total + slot.workingSets.length, 0);
+
+  return {
+    sets: setsOf(deferredSlots),
+    plannedSets: setsOf(context.baseSlots),
+    names: deferredSlots.map((slot) => slot.name),
+  };
 }

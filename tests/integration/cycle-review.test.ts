@@ -7,12 +7,21 @@ import {
   reviewMetricsSchema,
   REVIEW_METRICS_SCHEMA_VERSION,
 } from "@/lib/reviews/contract";
+import {
+  selectTimeBudgetVariant,
+  type TimeBudgetSelection,
+} from "@/domain/workouts/time-budget-variant";
+import { materializeSession } from "@/lib/workouts/materialize-session";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import { db, pool } from "@/server/db/client";
 import {
   allowedActions,
   cycleReviews,
   equipment,
+  exerciseMovementPatterns,
   exercises,
+  movementPatterns,
   personalRecords,
   trainingCycles,
   userEquipment,
@@ -27,8 +36,10 @@ import {
   readCycleReviewState,
   reviewEligibility,
 } from "@/server/services/cycle-review";
+import { findReviewEvidence } from "@/server/repositories/reviews";
 import { setFlags } from "@/server/repositories/user-exercise-preferences";
 import { loadPlanningContext } from "@/server/services/planning-context";
+import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import {
   EQUIPMENT_ITEMS,
@@ -909,5 +920,244 @@ describe("the review's refresh offers", () => {
     if (!again.ok) throw new Error(`review refused: ${again.reason}`);
     expect(again.review.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
     expect(await readCycleReview(userId, plan.cycleId)).not.toBeNull();
+  });
+});
+
+/**
+ * A fortnight with one workout the user shortened on purpose.
+ *
+ * The crossing this proves is the one no unit test can: that a context written
+ * by the device, stored as jsonb and read back by the review's own queries
+ * still says "this was intent, not a miss" — in the set counts, in the skip
+ * signal that decides whether an exercise is offered for rotation, and in the
+ * day's duration, which the action that shortens a day for good is computed
+ * from.
+ */
+describe("a workout shortened to fit the day", () => {
+  /**
+   * The day's trailing exercises given a pattern the protection policy does
+   * not defend, so the selector has something it may set aside. The first unit
+   * of a day is protected whatever its pattern.
+   */
+  async function makeDeferrable(): Promise<void> {
+    const [pattern] = await db
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, "squat"));
+    if (!pattern) throw new Error("the catalog has no unprotected pattern");
+
+    for (const row of plannedForDay(plan, 0)) {
+      await db
+        .delete(exerciseMovementPatterns)
+        .where(eq(exerciseMovementPatterns.exerciseId, row.exerciseId));
+      await db.insert(exerciseMovementPatterns).values({
+        exerciseId: row.exerciseId,
+        movementPatternId: pattern.id,
+        rank: 1,
+      });
+    }
+  }
+
+  /** What the device holds the morning of day 0: the plan and its proof. */
+  async function cachedDayZero() {
+    const snapshot = workoutSnapshotSchema.parse(
+      await getWorkoutSnapshot(userId, new Date(`${STARTS_ON}T15:00:00.000Z`)),
+    );
+    const today = snapshot.todayPlan;
+    if (!today?.preparation) throw new Error("day 0 carries no preparation proof");
+    const facts = readPreparationFacts(today.preparation);
+    if (!facts) throw new Error("the proof does not read back on the device");
+    return { snapshot, today, proof: today.preparation, facts };
+  }
+
+  /** The chooser's own preview, computed from that cache alone. */
+  function preview(
+    cache: Awaited<ReturnType<typeof cachedDayZero>>,
+    budgetMinutes: number,
+  ): TimeBudgetSelection {
+    const bucket = new Map(
+      cache.facts.slots.map((slot) => [slot.id, slot.patternBucket]),
+    );
+    const laterality = new Map(
+      cache.snapshot.exerciseNames.map((name) => [name.id, name.laterality ?? null]),
+    );
+
+    return selectTimeBudgetVariant({
+      slots: cache.today.plannedExercises.map((row) => ({
+        id: row.id,
+        position: row.position,
+        groupId: row.groupId,
+        groupPosition: row.groupPosition,
+        laterality: laterality.get(row.exerciseId) ?? null,
+        sets: row.sets,
+        repMin: row.repMin,
+        repMax: row.repMax,
+        targetDurationSeconds: row.targetDurationSeconds,
+        restSeconds: row.restSeconds,
+        plannedSets: row.plannedSets ?? null,
+        patternBucket: bucket.get(row.id) ?? null,
+      })),
+      groups: cache.today.groups,
+      budgetMinutes,
+    });
+  }
+
+  /**
+   * Starts day 0 as an accepted shorter version, ticks the first exercise and
+   * finishes forty minutes later. The deferred slots are named back so the
+   * assertions can ask about the exercises the user never saw.
+   */
+  async function shortenedDayZero(): Promise<{
+    sessionId: string;
+    deferredSlotIds: string[];
+  }> {
+    await makeDeferrable();
+    const cache = await cachedDayZero();
+
+    const whole = preview(cache, 240);
+    if (whole.status !== "full-fits")
+      throw new Error(`the whole day does not fit four hours: ${whole.status}`);
+    const selection = preview(cache, whole.estimatedMinutes - 1);
+    if (selection.status !== "variant")
+      throw new Error(`expected a shorter version, got ${selection.status}`);
+
+    const session = materializeSession(cache.today, {
+      now: new Date(`${STARTS_ON}T17:00:00.000Z`),
+      timezone: "UTC",
+      exerciseNames: cache.snapshot.exerciseNames,
+      timeBudget: {
+        selection,
+        budgetMinutes: whole.estimatedMinutes - 1,
+        proof: cache.proof,
+      },
+    });
+
+    const started = await applyWorkoutOperation({
+      userId,
+      operation: {
+        operationId: uuidv7(),
+        kind: "start_session",
+        entityId: session.sessionId,
+        payload: session.payload,
+      },
+    });
+    if (started.status === "rejected")
+      throw new Error(`shorter start refused: ${started.message}`);
+
+    // The first accepted exercise performed in full; the rest of the accepted
+    // work left undone, which is a miss and has to keep reading as one.
+    const [log] = session.payload.exerciseLogs;
+    if (!log) throw new Error("the shorter workout accepted nothing");
+    for (const [index, set] of log.setLogs.entries()) {
+      const completed = await applyWorkoutOperation({
+        userId,
+        operation: {
+          operationId: uuidv7(),
+          kind: "complete_set",
+          entityId: set.id,
+          payload: {
+            completedAt: `${STARTS_ON}T17:${String(10 + index).padStart(2, "0")}:00.000Z`,
+            reps: 10,
+            loadKg: 60,
+          },
+        },
+      });
+      if (completed.status === "rejected")
+        throw new Error(`set refused: ${completed.message}`);
+    }
+
+    await finishSession(session.sessionId, `${STARTS_ON}T17:40:00.000Z`);
+
+    return { sessionId: session.sessionId, deferredSlotIds: selection.deferredSlotIds };
+  }
+
+  it("leaves the day's duration to the sessions that ran their full length", async () => {
+    const { deferredSlotIds } = await shortenedDayZero();
+    expect(deferredSlotIds.length).toBeGreaterThan(0);
+
+    const evidence = await findReviewEvidence(userId, plan.cycleId);
+    const dayZero = evidence?.dayCompletions.find(
+      (row) => row.workoutDayId === plan.dayIdByOffset[0],
+    );
+
+    // Trained once, and that once was a shorter version: forty real minutes
+    // that say nothing about how long this day takes.
+    expect(dayZero).toEqual({
+      workoutDayId: plan.dayIdByOffset[0],
+      completedSessions: 1,
+      timeBudgetSessions: 1,
+      averageActualMinutes: null,
+    });
+  });
+
+  it("counts deferred work as deferred, never as planned or skipped", async () => {
+    const { deferredSlotIds } = await shortenedDayZero();
+    const deferred = plannedForDay(plan, 0).filter((row) =>
+      deferredSlotIds.includes(row.id),
+    );
+    const accepted = plannedForDay(plan, 0).filter(
+      (row) => !deferredSlotIds.includes(row.id),
+    );
+    if (deferred.length === 0 || accepted.length < 2)
+      throw new Error("the fixture deferred nothing worth asserting about");
+
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+    const metrics = reviewMetricsSchema.parse((await storedReview())?.metrics);
+    const rowFor = (exerciseId: string) => {
+      const row = metrics.exercises.find((entry) => entry.exerciseId === exerciseId);
+      if (!row) throw new Error("the envelope carries no such exercise");
+      return row;
+    };
+
+    expect(computed.review.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
+    // Three sets per slot: the accepted ones are the only ask, and the day's
+    // original prescription is still recorded beside them.
+    expect(metrics.plannedSets).toBe(accepted.length * 3);
+    expect(metrics.deferredSets).toBe(deferred.length * 3);
+    expect(metrics.originalPlannedSets).toBe((accepted.length + deferred.length) * 3);
+
+    for (const row of deferred) {
+      expect(rowFor(row.exerciseId)).toMatchObject({
+        sessions: 0,
+        plannedSets: 0,
+        completedSets: 0,
+        deferredSets: 3,
+        // Never asked for, so never avoided: this is what keeps the review
+        // from offering to replace an exercise it deferred itself.
+        skippedSessions: 0,
+      });
+    }
+
+    // The accepted exercise nobody touched is still a miss, and still a skip.
+    const untouched = accepted.at(-1);
+    if (!untouched) throw new Error("the fixture accepted nothing to miss");
+    expect(rowFor(untouched.exerciseId)).toMatchObject({
+      plannedSets: 3,
+      completedSets: 0,
+      deferredSets: 0,
+      skippedSessions: 1,
+    });
+  });
+
+  it("recomputes a review stored under an older schema", async () => {
+    await shortenedDayZero();
+    const computed = await computeCycleReview(userId, plan.cycleId);
+    if (!computed.ok) throw new Error(`review refused: ${computed.reason}`);
+
+    // The envelope shape changed with this version, so what was stored under
+    // the last one is not read at all — it is recomputed from the logs.
+    await db
+      .update(cycleReviews)
+      .set({ schemaVersion: REVIEW_METRICS_SCHEMA_VERSION - 1 })
+      .where(eq(cycleReviews.cycleId, plan.cycleId));
+
+    expect(await readCycleReview(userId, plan.cycleId)).toBeNull();
+    expect(await reviewEligibility(userId, plan.cycleId)).toEqual({ status: "ended" });
+
+    const again = await computeCycleReview(userId, plan.cycleId);
+    if (!again.ok) throw new Error(`recompute refused: ${again.reason}`);
+    expect(again.review.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
+    expect((await storedReview())?.schemaVersion).toBe(REVIEW_METRICS_SCHEMA_VERSION);
   });
 });

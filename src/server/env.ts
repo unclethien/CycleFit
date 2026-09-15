@@ -50,6 +50,22 @@ const envSchema = z
     ),
 
     /**
+     * The PRECEDING `AUTH_SECRET`, kept only across a rotation.
+     *
+     * Time-budget preparation proofs are signed with `AUTH_SECRET` and may be
+     * verified days later, when a workout performed offline finally syncs. Set
+     * this to the old value before changing `AUTH_SECRET` and keep it until
+     * every device has refreshed and drained; the verifier then tries current
+     * then previous, under the preparation domain only. It authenticates no
+     * user, opens no session and cannot confirm a workout recovery.
+     */
+    WORKOUT_PREPARATION_PREVIOUS_KEY: z
+      .string()
+      .trim()
+      .min(32, "WORKOUT_PREPARATION_PREVIOUS_KEY must be at least 32 characters")
+      .optional(),
+
+    /**
      * WebAuthn Relying Party ID — the bare domain, no scheme, no port.
      * TRUENAS_DEPLOYMENT.md: changing this after passkeys exist breaks them.
      */

@@ -6,12 +6,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { workoutKeys } from "@/lib/query/keys";
-import { readSnapshot, writeSnapshot, type OfflineDb } from "@/lib/offline/db";
+import { readSnapshot, type OfflineDb } from "@/lib/offline/db";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
-  workoutSnapshotSchema,
-  type WorkoutSnapshotPayload,
-} from "@/lib/workouts/snapshot";
+  refreshSnapshot,
+  subscribeToSnapshotCommits,
+} from "@/lib/offline/snapshot-refresh";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 /**
  * The offline snapshot, cached copy first (OFFLINE_SYNC.md §2).
@@ -44,21 +45,37 @@ export type WorkoutSnapshotResult = {
   isRefreshing: boolean;
 };
 
-async function refreshSnapshot(
+/**
+ * The live read, through the fence every refresh origin shares.
+ *
+ * The response is validated and written by `snapshot-refresh.ts` rather than
+ * here, so that a drain's refresh and this one cannot overwrite each other: the
+ * slower of two overlapping requests is discarded instead of replacing newer
+ * rows with older ones. When that happens this query resolves to the committed
+ * copy on disk — what the device actually holds — and never to the response
+ * that lost the race.
+ */
+async function fetchLiveSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
-): Promise<WorkoutSnapshotPayload> {
-  // Parsed, not cast: this is a trust boundary like any other, and a shape the
-  // client does not understand must not reach Dexie where a later cold start
-  // would read it back.
-  const snapshot = workoutSnapshotSchema.parse(
-    await fetchJson<unknown>("/api/workouts/snapshot", {
-      headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
-    }),
-  );
+): Promise<WorkoutSnapshotPayload | null> {
+  const result = await refreshSnapshot({
+    db,
+    owner: queueOwnerId,
+    fetchSnapshot: () =>
+      fetchJson<unknown>("/api/workouts/snapshot", {
+        headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
+      }),
+  });
 
-  await writeSnapshot(db, snapshot);
-  return snapshot;
+  if (result.status === "invalid") {
+    // An error rather than a null result, so the cached query below is what the
+    // screen renders — the same outcome a failed request has, because a
+    // response this build cannot read is no more usable than no response.
+    throw new Error("The workout snapshot response did not match the expected shape.");
+  }
+
+  return result.snapshot;
 }
 
 export function useWorkoutSnapshot(): WorkoutSnapshotResult {
@@ -94,12 +111,52 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
     });
   }, [state.pendingCount, queryClient, queueOwnerId]);
 
+  /**
+   * Whoever replaced the copy on disk, this screen renders it.
+   *
+   * The disk copy has several writers — this query, the drain's refresh, the
+   * Today control, and any other tab signed in as the same user — and one of
+   * them committing is invisible to the queries here. It is not a corner case:
+   * a response that lost the fence resolves to the copy committed at that
+   * instant, which is the PREVIOUS one while the overtaking request is still
+   * in flight, so without this the screen would keep rendering a plan the
+   * device has already replaced until the next focus.
+   *
+   * The commit is the trigger and the disk is the answer, so a commit made in
+   * this tab and one broadcast from another converge on the same rows. Only
+   * the disk read is invalidated; the live query is seeded, because a commit
+   * is not a reason to ask the server again.
+   */
+  useEffect(() => {
+    if (db === null || queueOwnerId === null) return;
+
+    const database = db;
+    const owner = queueOwnerId;
+
+    return subscribeToSnapshotCommits(database.name, () => {
+      void (async () => {
+        try {
+          const committed = await readSnapshot(database);
+          queryClient.setQueryData(workoutKeys.liveSnapshot(owner), committed);
+          await queryClient.invalidateQueries({
+            queryKey: workoutKeys.cachedSnapshot(owner),
+          });
+        } catch {
+          // The notification is coordination. A database that cannot be read
+          // right now is the cached query's problem to report, not a reason to
+          // throw out of a broadcast handler.
+        }
+      })();
+    });
+  }, [db, queueOwnerId, queryClient]);
+
   const cached = useQuery({
     queryKey: workoutKeys.cachedSnapshot(queueOwnerId ?? "unavailable"),
     queryFn: () => (db ? readSnapshot(db) : null),
     enabled: db !== null,
-    // The disk copy is only ever replaced by a write this hook performs, so
-    // refetching it on focus would re-read what the live query already wrote.
+    // Every writer of the disk copy announces its commit, and the subscription
+    // above re-reads on one, so there is nothing a refetch on focus would find
+    // that this query has not already been told about.
     staleTime: Infinity,
     // A Dexie read, so being offline must not pause it — see the same note on
     // the queue read in `useActiveSession`. This is the query an offline cold
@@ -109,7 +166,7 @@ export function useWorkoutSnapshot(): WorkoutSnapshotResult {
 
   const live = useQuery({
     queryKey: workoutKeys.liveSnapshot(queueOwnerId ?? "unavailable"),
-    queryFn: () => (db && queueOwnerId ? refreshSnapshot(db, queueOwnerId) : null),
+    queryFn: () => (db && queueOwnerId ? fetchLiveSnapshot(db, queueOwnerId) : null),
     enabled: db !== null && queueOwnerId !== null,
     // Offline this rejects, and that is the expected state rather than an error
     // worth retrying into — the cached copy below is what the screen shows.

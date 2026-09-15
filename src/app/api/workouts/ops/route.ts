@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { workoutOperationSchema } from "@/lib/workouts/operations";
+import {
+  MAX_START_OPERATION_BYTES,
+  workoutOperationByteLimit,
+} from "@/lib/workouts/payload-limits";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import { requireApiUser } from "@/server/auth/middleware";
 import { apiError, parseJsonBody } from "@/server/http/request";
@@ -19,8 +23,8 @@ import { applyWorkoutOperation } from "@/server/services/workout-ops";
  * Deliberately NOT rate limited. A queue drain legitimately bursts a whole
  * offline session's operations at once, and §6 maps every 4xx to permanent
  * failure — a 429 here would park real workout data as `failed`. The endpoint
- * is auth-gated, single-user, and each request is already bounded by the 64 KiB
- * body cap. If a limit is ever added, the drain must learn to treat 429 as
+ * is auth-gated, single-user, and each request has a bounded body (starts have
+ * a larger allowance for captured targets). If a rate limit is added, treat 429 as
  * retryable first.
  */
 
@@ -34,7 +38,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     return apiError("forbidden", "This queued change belongs to a different account.");
   }
 
-  const body = await parseJsonBody(request, workoutOperationSchema);
+  const body = await parseJsonBody(
+    request,
+    workoutOperationSchema,
+    MAX_START_OPERATION_BYTES,
+    workoutOperationByteLimit,
+  );
   if (!body.ok) return body.response;
 
   const outcome = await applyWorkoutOperation({

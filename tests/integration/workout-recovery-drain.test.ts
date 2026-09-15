@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
 import { uuidv7 } from "uuidv7";
 import { eq } from "drizzle-orm";
 import { createOfflineDb, type OfflineDb } from "@/lib/offline/db";
@@ -14,6 +15,7 @@ import {
   trainingCycles,
   workoutDays,
   workoutSessions,
+  exerciseLogs,
   setLogs,
 } from "@/server/db/schema";
 import {
@@ -23,6 +25,7 @@ import {
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
 import { buildStartSession, resetWorkouts, seedPlan } from "../fixtures/workout-plan";
+import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
 
 const owner = {
   id: "",
@@ -206,6 +209,104 @@ describe("recovering a retained offline workout through the real routes", () => 
       ).toBe(1);
     },
   );
+
+  it("carries a shortened start through recovery unchanged, under this key alone", async () => {
+    // Today is the day the fixture moved to offset 1, and its trailing slot is
+    // given a pattern the budget may set aside.
+    const NOW = new Date("2026-08-25T18:00:00Z");
+    const trailing = plan.planned.filter((row) => row.dayOffset === 0).at(-1);
+    if (trailing === undefined) throw new Error("fixture produced no day to shorten");
+    await makeDeferrable(trailing.exerciseId);
+
+    const { operation, selection } = await shorterStart({ userId: owner.id, now: NOW });
+    expect(selection.deferredSlotIds).toEqual([trailing.id]);
+
+    // The plan moves on under the queued workout, which is what makes this a
+    // recovery rather than an ordinary drain.
+    await db.transaction(async (tx) => {
+      await captureCycleRevision(tx, owner.id, plan.cycleId);
+      await tx
+        .update(workoutDays)
+        .set({ name: "Renamed while the phone was offline" })
+        .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+      await advanceCycleRevision(tx, owner.id, plan.cycleId);
+    });
+
+    const setId = operation.payload.exerciseLogs[0]!.setLogs[0]!.id;
+    const queue = [
+      operation,
+      {
+        operationId: uuidv7(),
+        kind: "complete_set" as const,
+        entityId: setId,
+        payload: { completedAt: "2026-08-25T18:05:00Z", reps: 8, loadKg: 60 },
+      },
+      {
+        operationId: uuidv7(),
+        kind: "finish_session" as const,
+        entityId: operation.entityId,
+        payload: { completedAt: "2026-08-25T18:40:00Z" },
+      },
+    ];
+    for (const queued of queue)
+      await enqueueOperation(offline, {
+        operation: queued,
+        queueGroup: operation.entityId,
+      });
+    expect((await engine.drain()).failedGroups).toEqual([operation.entityId]);
+
+    const preview = workoutRecoveryPreviewSchema.parse(
+      await (await recovery({ action: "preview", operation })).json(),
+    );
+    const candidate = preview.candidates.find((row) => row.revision === 1);
+    if (candidate === undefined)
+      throw new Error("no candidate for the queued revision");
+
+    // The preparation proof survives an AUTH_SECRET rotation on purpose; a
+    // recovery approval does not. A token whose body this server wrote but
+    // whose signature another key made confirms nothing.
+    const body = candidate.token.split(".")[0]!;
+    const forged = `${body}.${createHmac(
+      "sha256",
+      "another-auth-secret-0123456789abcdefghij",
+    )
+      .update("cyclefit/workout-recovery/v1\n")
+      .update(body)
+      .digest("base64url")}`;
+    const before = await listAllOps(offline);
+    expect(
+      (await recovery({ action: "recover", operation, token: forged })).status,
+    ).toBe(409);
+    expect(await listAllOps(offline)).toEqual(before);
+    expect(await db.select().from(workoutSessions)).toEqual([]);
+
+    expect(
+      (await recovery({ action: "recover", operation, token: candidate.token })).status,
+    ).toBe(200);
+    expect((await engine.retry(operation.entityId)).sent).toBe(3);
+    expect(await listAllOps(offline)).toEqual([]);
+
+    const [session] = await db
+      .select()
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, operation.entityId));
+    expect(session).toMatchObject({
+      status: "completed",
+      originalPlanRevision: 1,
+      dayNameSnapshot: "Training day 0",
+    });
+    // The account of why the workout was short is the one the device wrote,
+    // replayed against the revision it was written under.
+    expect(session?.startContext).toEqual(operation.payload.startContext);
+
+    const logs = await db
+      .select({ plannedExerciseId: exerciseLogs.plannedExerciseId })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.sessionId, operation.entityId));
+    expect(logs.map((row) => row.plannedExerciseId).sort()).toEqual(
+      [...selection.acceptedSlotIds].sort(),
+    );
+  });
 
   it("rejects wrong account and forged top-level approval without touching the queue", async () => {
     await enqueueOperation(offline, { operation: start, queueGroup: start.entityId });

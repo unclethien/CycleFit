@@ -1,12 +1,10 @@
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import type { WorkoutOperation } from "@/lib/workouts/operations";
-import {
-  workoutSnapshotSchema,
-  type WorkoutSnapshotPayload,
-} from "@/lib/workouts/snapshot";
+import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
-import { writeSnapshot, type OfflineDb, type PendingOp } from "./db";
+import { type OfflineDb, type PendingOp } from "./db";
+import { refreshSnapshot } from "./snapshot-refresh";
 import {
   discardOperation,
   discardQueueGroup,
@@ -334,22 +332,37 @@ export class SyncEngine {
    * wholesale anyway, so one read after a productive drain is both simpler and
    * more correct.
    *
-   * Returns null when the response cannot be validated. A snapshot is a cache;
-   * refusing to persist a shape we do not understand keeps the offline cold start
-   * rendering the last good one instead of a broken new one.
+   * Returns null when the response cannot be validated, and when a newer
+   * request overtook this one. A snapshot is a cache; refusing to persist a
+   * shape we do not understand — or one that is already out of date by the time
+   * it lands — keeps the offline cold start rendering the last good copy
+   * instead of a broken or older one.
+   *
+   * The fetch, the validation and the write belong to `snapshot-refresh.ts`,
+   * which every refresh origin shares: this one, the live query, and the manual
+   * control on Today. What stays here is WHEN a drain refreshes — after each
+   * productive group, whatever unrelated groups are doing.
    */
   async refreshSnapshot(): Promise<WorkoutSnapshotPayload | null> {
-    const parsed = workoutSnapshotSchema.safeParse(await this.fetchSnapshot());
+    const result = await refreshSnapshot({
+      db: this.db,
+      fetchSnapshot: this.fetchSnapshot,
+      now: this.now,
+    });
 
-    if (!parsed.success) {
-      console.warn(
-        "The workout snapshot response failed validation; keeping the cache.",
-      );
-      return null;
-    }
+    return result.status === "committed" ? result.snapshot : null;
+  }
 
-    await writeSnapshot(this.db, parsed.data);
-    return parsed.data;
+  /**
+   * Whether a drain is unwinding right now.
+   *
+   * Published for the manual refresh on Today and for nothing else: that
+   * control would otherwise race a drain that is about to refresh the snapshot
+   * itself. The ordinary triggers deliberately do not consult it — a queue
+   * that is busy is not a reason to stop reading.
+   */
+  isDraining(): boolean {
+    return this.inFlight !== null;
   }
 
   /**

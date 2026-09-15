@@ -1,3 +1,11 @@
+import {
+  readExerciseTargetSnapshot,
+  type ExerciseTargetSnapshot,
+} from "@/domain/workouts/exercise-target-snapshot";
+import {
+  readSessionStartContext,
+  type SessionStartContext,
+} from "@/domain/workouts/session-start-context";
 import "server-only";
 import { and, desc, eq, sql } from "drizzle-orm";
 
@@ -60,6 +68,7 @@ export type SessionSummary = {
 
 export type SessionDetailExercise = {
   id: string;
+  targetSnapshot?: ExerciseTargetSnapshot | null;
   exerciseId: string;
   name: string;
   slug: string;
@@ -105,6 +114,17 @@ export type SessionDetail = {
   soreness: number | null;
   notes: string | null;
   dayName: string | null;
+  /**
+   * The plan this workout froze when it began, when it recorded one.
+   *
+   * Read back here rather than re-derived from the logs, because it is the only
+   * place that says what the day originally asked for: a session started with
+   * an accepted time budget logs a subset on purpose, and without the context
+   * the missing blocks are indistinguishable from work that was skipped. Null
+   * for a workout started before contexts existed, or one that stored an
+   * unreadable value.
+   */
+  startContext: SessionStartContext | null;
   exercises: SessionDetailExercise[];
 };
 
@@ -202,6 +222,7 @@ export async function findSessionDetail(
       energy: workoutSessions.energy,
       soreness: workoutSessions.soreness,
       notes: workoutSessions.notes,
+      startContext: workoutSessions.startContext,
       dayName: sql<string | null>`case
         when ${workoutSessions.dayNameSnapshotCaptured}
           then ${workoutSessions.dayNameSnapshot}
@@ -234,6 +255,7 @@ export async function findSessionDetail(
       position: exerciseLogs.position,
       substituted: exerciseLogs.substituted,
       substitutionReason: exerciseLogs.substitutionReason,
+      targetSnapshot: exerciseLogs.targetSnapshot,
       painFlag: exerciseLogs.painFlag,
       notes: exerciseLogs.notes,
     })
@@ -281,6 +303,11 @@ export async function findSessionDetail(
 
   return {
     ...session,
-    exercises: logs.map((log) => ({ ...log, sets: setsByLog.get(log.id) ?? [] })),
+    startContext: readSessionStartContext(session.startContext),
+    exercises: logs.map((log) => ({
+      ...log,
+      targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
+      sets: setsByLog.get(log.id) ?? [],
+    })),
   };
 }

@@ -1,11 +1,17 @@
 import { z } from "zod";
 import { workoutOperationSchema } from "./operations";
+import { MAX_START_OPERATION_BYTES, serializedJsonBytes } from "./payload-limits";
 
-const plannedStart = workoutOperationSchema.options[0].refine(
-  (operation) =>
-    operation.payload.cycleId != null && operation.payload.workoutDayId != null,
-  "Recovery requires the original planned workout identifiers.",
-);
+const plannedStart = workoutOperationSchema.options[0]
+  .refine(
+    (operation) =>
+      operation.payload.cycleId != null && operation.payload.workoutDayId != null,
+    "Recovery requires the original planned workout identifiers.",
+  )
+  .refine(
+    (operation) => serializedJsonBytes(operation) <= MAX_START_OPERATION_BYTES,
+    "The original start operation exceeds its wire limit.",
+  );
 
 export const workoutRecoveryRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("preview"), operation: plannedStart }),

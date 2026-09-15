@@ -302,7 +302,7 @@ async function loadReviewView(
   cycleId: string,
 ): Promise<CycleReviewView | null> {
   const stored = await findReview(userId, cycleId, tx);
-  if (!stored) return null;
+  if (!stored || stored.schemaVersion !== REVIEW_METRICS_SCHEMA_VERSION) return null;
 
   const recovered = await latestSessionCompletionAfter(
     userId,

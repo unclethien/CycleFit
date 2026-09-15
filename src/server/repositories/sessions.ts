@@ -1,3 +1,24 @@
+import {
+  needsManualSetProgression,
+  readPlannedSets,
+} from "@/domain/workouts/planned-set-prescription";
+import {
+  readExerciseTargetSnapshot,
+  type ExerciseTargetSnapshot,
+} from "@/domain/workouts/exercise-target-snapshot";
+import {
+  readSessionStartContext,
+  type SessionStartContext,
+  type SessionStartContextV2,
+} from "@/domain/workouts/session-start-context";
+import {
+  isSupportedTimeBudgetVersions,
+  selectTimeBudgetVariant,
+  timeBudgetInputFromContext,
+  timeBudgetMatchesSelection,
+  UnsupportedTimeBudgetVersionError,
+} from "@/domain/workouts/time-budget-variant";
+import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import "server-only";
 import { and, asc, count, eq, gte, inArray, lte, sql } from "drizzle-orm";
 
@@ -7,6 +28,7 @@ import {
   bodyweightEntries,
   dailyCheckins,
   exerciseLogs,
+  exerciseGroups,
   exercises,
   plannedExercises,
   setLogs,
@@ -185,8 +207,21 @@ async function originalAssistedTarget(
     plannedExerciseId: string | null;
     exerciseId: string;
     targetAssistedLoadKg: string | null;
+    targetSnapshot?: unknown;
+    setNumber?: number;
+    side?: string;
   },
 ): Promise<string | null> {
+  const target = readExerciseTargetSnapshot(row.targetSnapshot);
+  if (target) {
+    const set =
+      target.sets.find(
+        (set) => set.setNumber === row.setNumber && set.side === row.side,
+      ) ?? target.sets.find((set) => !set.isWarmup);
+    return set?.values.assistedLoadKg == null
+      ? null
+      : String(set.values.assistedLoadKg);
+  }
   if (!row.cycleId || row.originalPlanRevision === null || !row.plannedExerciseId)
     return row.targetAssistedLoadKg;
   const [revision] = await tx
@@ -219,7 +254,9 @@ async function findOwnedSetContext(
       plannedExerciseId: exerciseLogs.plannedExerciseId,
       exerciseId: exerciseLogs.exerciseId,
       targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+      targetSnapshot: exerciseLogs.targetSnapshot,
       side: setLogs.side,
+      setNumber: setLogs.setNumber,
     })
     .from(setLogs)
     .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
@@ -252,6 +289,7 @@ async function findOwnedExerciseLogContext(
       plannedExerciseId: exerciseLogs.plannedExerciseId,
       exerciseId: exerciseLogs.exerciseId,
       targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
+      targetSnapshot: exerciseLogs.targetSnapshot,
     })
     .from(exerciseLogs)
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
@@ -377,6 +415,92 @@ async function validateStartSession(
       !payload.workoutDayId)
   ) {
     return conflict("The original active plan cannot be verified.");
+  }
+  if (payload.startContext) {
+    const context = payload.startContext;
+    if (
+      context.cycleId !== payload.cycleId ||
+      context.workoutDayId !== payload.workoutDayId ||
+      context.plannedFor !== payload.plannedFor ||
+      context.planRevision !== (payload.planRevision ?? null)
+    )
+      return conflict("Frozen session provenance does not match the start.");
+    if (context.version === 1) {
+      if (
+        context.baseSlots.length !== payload.exerciseLogs.length ||
+        context.acceptedSlotIds.length !== context.baseSlots.length
+      )
+        return conflict("An ordinary start must retain every original slot.");
+    } else if (payload.exerciseLogs.length !== context.acceptedSlotIds.length) {
+      // A shorter workout logs its accepted work and nothing else; the base
+      // slots still describe the whole original day.
+      return conflict("A shorter workout must log exactly the work it accepted.");
+    }
+    const accepted = new Set(context.acceptedSlotIds);
+    for (const slot of context.baseSlots) {
+      if (!accepted.has(slot.id)) {
+        if (
+          context.version === 1 ||
+          slot.exerciseLogId !== null ||
+          payload.exerciseLogs.some((log) => log.plannedExerciseId === slot.id)
+        )
+          return conflict("Deferred work cannot carry a logged exercise.");
+        continue;
+      }
+      const log = payload.exerciseLogs.find((log) => log.id === slot.exerciseLogId);
+      if (
+        !log ||
+        !log.targetSnapshot ||
+        log.plannedExerciseId !== slot.id ||
+        log.exerciseId !== slot.exerciseId ||
+        log.position !== slot.position
+      )
+        return conflict("Frozen slot identities do not match the workout.");
+    }
+  }
+  for (const log of payload.exerciseLogs) {
+    const target = log.targetSnapshot;
+    if (!target) continue;
+    if (
+      target.exerciseId !== log.exerciseId ||
+      target.plannedExerciseId !== (log.plannedExerciseId ?? null) ||
+      target.sets.length !== log.setLogs.length
+    )
+      return conflict("Captured targets do not match their exercise slot.");
+    if (
+      target.sets.some(
+        (targetSet) =>
+          !log.setLogs.some(
+            (set) =>
+              set.setNumber === targetSet.setNumber &&
+              (set.side ?? "both") === targetSet.side &&
+              (set.isWarmup ?? false) === targetSet.isWarmup,
+          ),
+      )
+    )
+      return conflict("Captured target set identities do not match the workout.");
+  }
+  const previousIds = [
+    ...new Set(
+      payload.exerciseLogs.flatMap((log) =>
+        log.targetSnapshot?.previousSessionId
+          ? [log.targetSnapshot.previousSessionId]
+          : [],
+      ),
+    ),
+  ];
+  if (previousIds.length) {
+    const owned = await tx
+      .select({ id: workoutSessions.id })
+      .from(workoutSessions)
+      .where(
+        and(
+          eq(workoutSessions.userId, userId),
+          inArray(workoutSessions.id, previousIds),
+        ),
+      );
+    if (owned.length !== previousIds.length)
+      return notFound("A previous performance session does not exist.");
   }
   const exerciseLogIds = new Set<string>();
   const setLogIds = new Set<string>();
@@ -561,6 +685,10 @@ async function validateStartSession(
           id: plannedExercises.id,
           exerciseId: plannedExercises.exerciseId,
           position: plannedExercises.position,
+          groupId: plannedExercises.groupId,
+          groupPosition: plannedExercises.groupPosition,
+          restSeconds: plannedExercises.restSeconds,
+          progressionStrategy: plannedExercises.progressionStrategy,
           sets: plannedExercises.sets,
           plannedSets: plannedExercises.plannedSets,
           repMin: plannedExercises.repMin,
@@ -580,6 +708,101 @@ async function validateStartSession(
         .where(eq(plannedExercises.workoutDayId, payload.workoutDayId))
         .for("share")
         .orderBy(asc(plannedExercises.position), asc(plannedExercises.id));
+
+  if (payload.startContext) {
+    const context = payload.startContext;
+    const groups = historical
+      ? historical.groups.filter((group) => group.workoutDayId === day.id)
+      : await tx
+          .select()
+          .from(exerciseGroups)
+          .where(eq(exerciseGroups.workoutDayId, day.id))
+          // Held for the transaction like the planned rows above: the frozen
+          // context is checked against these, so an edit landing mid-check
+          // would decide a start against half of two plans.
+          .for("share");
+    const groupShape = (group: (typeof context.groups)[number]) => ({
+      id: group.id,
+      kind: group.kind,
+      label: group.label,
+      rounds: group.rounds,
+      restSecondsAfter: group.restSecondsAfter,
+      position: group.position,
+    });
+    if (
+      groups.length !== context.groups.length ||
+      context.groups.some((group) => {
+        const original = groups.find((row) => row.id === group.id);
+        return (
+          !original ||
+          JSON.stringify(groupShape(original)) !== JSON.stringify(groupShape(group))
+        );
+      })
+    )
+      return conflict("Frozen groups do not match the original workout.");
+    // Every original slot, exactly once. For an ordinary start the per-log
+    // checks already force this; a shorter workout logs fewer rows than the day
+    // has, so an omission the client never declared would otherwise pass.
+    if (
+      context.version === 2 &&
+      (context.baseSlots.length !== planned.length ||
+        planned.some((row) => !context.baseSlots.some((slot) => slot.id === row.id)))
+    )
+      return conflict("A shorter workout must still describe every planned exercise.");
+    for (const slot of context.baseSlots) {
+      const row = planned.find((row) => row.id === slot.id);
+      if (
+        !row ||
+        slot.groupId !== row.groupId ||
+        slot.groupPosition !== row.groupPosition ||
+        slot.restSeconds !== row.restSeconds ||
+        slot.sets !== row.sets ||
+        JSON.stringify(slot.plannedSets) !==
+          JSON.stringify(readPlannedSets(row.plannedSets)) ||
+        (slot.modality !== null && slot.modality !== row.modality)
+      )
+        return conflict("Frozen slot structure does not match the original workout.");
+      // The estimator reads reps, duration and whether the work is performed
+      // per side. For an ordinary start those only decorate the display; for a
+      // shorter workout they are what the accepted minutes were computed from,
+      // so a frozen copy that disagrees with the plan would let a device buy a
+      // shorter session with numbers the plan never prescribed.
+      //
+      // Laterality is compared on the one thing the estimate depends on —
+      // whether the work doubles — rather than string for string: a snapshot
+      // cached before the field existed carries null for a bilateral exercise,
+      // and that is agreement, not drift.
+      if (
+        context.version === 2 &&
+        (slot.repMin !== row.repMin ||
+          slot.repMax !== row.repMax ||
+          slot.targetDurationSeconds !== row.targetDurationSeconds ||
+          isUnilateral(slot.laterality) !== isUnilateral(row.laterality))
+      )
+        return conflict("Frozen slot targets do not match the original workout.");
+      const expectedWorking = expectedPlannedSetRows(row.sets, row.laterality)
+        .filter(
+          (set) =>
+            row.plannedSets?.items.find((item) => item.setNumber === set.setNumber)
+              ?.role !== "warmup",
+        )
+        .map((set) => `${set.setNumber}:${set.side}`)
+        .sort();
+      const suppliedWorking = slot.workingSets
+        .flatMap((set) => set.sides.map((side) => `${set.setNumber}:${side}`))
+        .sort();
+      if (JSON.stringify(expectedWorking) !== JSON.stringify(suppliedWorking))
+        return conflict("Original working-set identities do not match the plan.");
+    }
+    if (context.version === 2) {
+      const invalid = validateTimeBudget(context, {
+        userId,
+        revision: effectiveRevision,
+        plannedFor: effectiveDate,
+      });
+      if (invalid) return invalid;
+    }
+  }
 
   if (planned.some((row) => !row.active)) {
     return conflict("The plan contains an exercise that is no longer active.");
@@ -630,10 +853,17 @@ async function validateStartSession(
     return conflict("A planned exercise belongs to a different day.");
   }
 
+  // A shorter workout logs its accepted slots; the frozen context above has
+  // already proven those are a complete, disjoint partition of the same planned
+  // rows, so the day is still fully accounted for.
+  const expectedLogCount =
+    payload.startContext?.version === 2
+      ? payload.startContext.acceptedSlotIds.length
+      : planned.length;
   if (
-    payload.exerciseLogs.length !== planned.length ||
+    payload.exerciseLogs.length !== expectedLogCount ||
     suppliedPlannedIds.some((id) => id == null) ||
-    new Set(suppliedPlannedIds).size !== planned.length
+    new Set(suppliedPlannedIds).size !== expectedLogCount
   ) {
     return conflict("The workout must contain every planned exercise exactly once.");
   }
@@ -643,6 +873,23 @@ async function validateStartSession(
       ? byPlannedId.get(log.plannedExerciseId)
       : undefined;
     if (!row) return conflict("A planned exercise belongs to a different day.");
+    if (
+      log.targetSnapshot &&
+      (log.targetSnapshot.manual !== needsManualSetProgression(row.plannedSets) ||
+        log.targetSnapshot.sets.some(
+          (set) =>
+            set.isWarmup !==
+            (row.plannedSets?.items.find((item) => item.setNumber === set.setNumber)
+              ?.role ===
+              "warmup"),
+        ))
+    )
+      return conflict("Captured target roles do not match the original prescription.");
+    if (
+      log.targetSnapshot?.modality != null &&
+      log.targetSnapshot.modality !== row.modality
+    )
+      return conflict("Captured target modality does not match its original exercise.");
     if (log.exerciseId !== row.exerciseId || log.position !== row.position) {
       return conflict("The workout exercise does not match its planned row.");
     }
@@ -668,6 +915,115 @@ async function validateStartSession(
       if (error) return conflict(error);
     }
   }
+
+  return null;
+}
+
+/** Whether a set of rows describes the same things, ignoring order. */
+function sameSet<A, B>(
+  left: readonly A[],
+  right: readonly B[],
+  leftKey: (row: A) => string,
+  rightKey: (row: B) => string,
+): boolean {
+  const keys = new Set(right.map(rightKey));
+  return (
+    left.length === right.length &&
+    keys.size === right.length &&
+    left.every((row) => keys.has(leftKey(row)))
+  );
+}
+
+/** The estimator doubles the work of a unilateral exercise and nothing else. */
+function isUnilateral(laterality: string | null | undefined): boolean {
+  return laterality === "unilateral";
+}
+
+/**
+ * A claimed shorter workout, re-decided from the server's own evidence.
+ *
+ * The device chose offline, possibly days ago, so nothing it says about WHY the
+ * choice was legitimate is taken on trust. The proof is this server's own
+ * signature over the plan's identity, structure and movement patterns; the
+ * frozen context has already been matched against the planned rows above; and
+ * the selector is then re-run over exactly those two, through the same input
+ * builder the device used. Agreement on all five reported fields is the only
+ * thing that makes this a shorter version of the plan rather than a shorter
+ * workout somebody asked for.
+ *
+ * A disagreement is a conflict, never a silent acceptance and never a strip:
+ * the operation stays queued and actionable, with the user's intent intact.
+ */
+function validateTimeBudget(
+  context: SessionStartContextV2,
+  plan: { userId: string; revision: number; plannedFor: string },
+): ApplyFailure | null {
+  const intent = context.timeBudget;
+  const versions = {
+    selector: intent.selectorVersion,
+    protection: intent.protectionPolicyVersion,
+    estimator: intent.durationEstimatorVersion,
+  };
+  if (!isSupportedTimeBudgetVersions(versions))
+    return conflict(new UnsupportedTimeBudgetVersionError(versions).message);
+
+  const facts = verifyPreparationProof(intent.proof);
+  if (!facts)
+    return conflict(
+      "The time-budget proof cannot be verified. Keep this workout queued.",
+    );
+  if (
+    facts.userId !== plan.userId ||
+    facts.cycleId !== context.cycleId ||
+    facts.workoutDayId !== context.workoutDayId ||
+    facts.planRevision !== plan.revision ||
+    facts.plannedFor !== plan.plannedFor ||
+    facts.selectorVersion !== intent.selectorVersion ||
+    facts.protectionPolicyVersion !== intent.protectionPolicyVersion ||
+    facts.durationEstimatorVersion !== intent.durationEstimatorVersion
+  )
+    return conflict(
+      "The time-budget proof describes a different workout. Keep this workout queued.",
+    );
+
+  // Compared as sets: the proof carries the order the snapshot was built in and
+  // the context the order the device materialized in, and neither ordering is a
+  // claim about the plan.
+  if (
+    !sameSet(
+      facts.slots,
+      context.baseSlots,
+      (slot) =>
+        `${slot.id}|${slot.exerciseId}|${String(slot.position)}|${slot.groupId ?? ""}`,
+      (slot) =>
+        `${slot.id}|${slot.exerciseId}|${String(slot.position)}|${slot.groupId ?? ""}`,
+    ) ||
+    !sameSet(
+      facts.groups,
+      context.groups,
+      (group) =>
+        `${group.id}|${group.kind}|${String(group.restSecondsAfter)}|${String(group.position)}`,
+      (group) =>
+        `${group.id}|${group.kind}|${String(group.restSecondsAfter)}|${String(group.position)}`,
+    )
+  )
+    return conflict(
+      "The time-budget proof does not describe this plan's blocks. Keep this workout queued.",
+    );
+
+  let selection;
+  try {
+    selection = selectTimeBudgetVariant(timeBudgetInputFromContext(context, facts));
+  } catch (error) {
+    if (error instanceof UnsupportedTimeBudgetVersionError)
+      return conflict(error.message);
+    throw error;
+  }
+  if (
+    selection.status !== "variant" ||
+    !timeBudgetMatchesSelection(intent, context.acceptedSlotIds, selection)
+  )
+    return conflict("The accepted time-budget variant does not match the plan.");
 
   return null;
 }
@@ -744,6 +1100,7 @@ async function materializeSession(
       workoutDayId: payload.workoutDayId ?? null,
       originalPlanRevision: historical?.cycle.revision ?? payload.planRevision ?? null,
       originalPlannedFor: originalDay?.plannedFor ?? payload.plannedFor ?? null,
+      startContext: payload.startContext,
       status: "active",
       startedAt: new Date(payload.startedAt),
       timezone: payload.timezone,
@@ -795,6 +1152,7 @@ async function materializeSession(
       exerciseId: log.exerciseId,
       position: log.position,
       notes: log.notes,
+      targetSnapshot: log.targetSnapshot,
       exerciseNameSnapshot: originalExercise?.name ?? performed.name,
       exerciseSlugSnapshot: originalExercise?.slug ?? performed.slug,
       exerciseModalitySnapshot: performed.modality,
@@ -1392,6 +1750,9 @@ export async function findPreviousPerformance(
 
 /** One set of one finished session, as the progression engine reads history. */
 export type HistorySetRow = {
+  exerciseLogId?: string;
+  targetSnapshot?: unknown;
+  side?: "both" | "left" | "right";
   exerciseId: string;
   sessionId: string;
   startedAt: Date;
@@ -1427,6 +1788,9 @@ export async function findExerciseHistory(
   const ranked = tx
     .select({
       exerciseId: exerciseLogs.exerciseId,
+      exerciseLogId: exerciseLogs.id,
+      targetSnapshot: exerciseLogs.targetSnapshot,
+      side: setLogs.side,
       sessionId: sql<string>`${workoutSessions.id}`.as("session_id"),
       startedAt: workoutSessions.startedAt,
       setLogId: sql<string>`${setLogs.id}`.as("set_log_id"),
@@ -1444,8 +1808,8 @@ export async function findExerciseHistory(
         order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
       )`.as("session_rank"),
     })
-    .from(setLogs)
-    .innerJoin(exerciseLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .from(exerciseLogs)
+    .leftJoin(setLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
     .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
     .where(
       and(
@@ -1468,10 +1832,17 @@ export async function findExerciseHistory(
       ranked.setLogId,
     );
 
-  return rows.map(({ rank: _rank, setLogId: _setLogId, ...row }) => row);
+  return rows.map(({ rank: _rank, setLogId: _setLogId, ...row }) => ({
+    ...row,
+    setNumber: row.setNumber ?? 0,
+    side: row.side ?? "both",
+    isWarmup: row.isWarmup ?? false,
+    completed: row.completed ?? false,
+  }));
 }
 
 export type ActiveSessionRow = {
+  startContext?: SessionStartContext | null | undefined;
   id: string;
   cycleId: string | null;
   workoutDayId: string | null;
@@ -1483,6 +1854,7 @@ export type ActiveSessionRow = {
 };
 
 export type SessionExerciseLogRow = {
+  targetSnapshot?: ExerciseTargetSnapshot | null | undefined;
   id: string;
   plannedExerciseId: string | null;
   exerciseId: string;
@@ -1567,6 +1939,7 @@ export async function findActiveSession(
   const [row] = await tx
     .select({
       id: workoutSessions.id,
+      startContext: workoutSessions.startContext,
       cycleId: workoutSessions.cycleId,
       workoutDayId: workoutSessions.workoutDayId,
       startedAt: workoutSessions.startedAt,
@@ -1581,7 +1954,9 @@ export async function findActiveSession(
     )
     .limit(1);
 
-  return row;
+  return row
+    ? { ...row, startContext: readSessionStartContext(row.startContext) }
+    : row;
 }
 
 export async function findSessionExerciseLogs(
@@ -1591,6 +1966,7 @@ export async function findSessionExerciseLogs(
   return tx
     .select({
       id: exerciseLogs.id,
+      targetSnapshot: exerciseLogs.targetSnapshot,
       plannedExerciseId: exerciseLogs.plannedExerciseId,
       exerciseId: exerciseLogs.exerciseId,
       position: exerciseLogs.position,

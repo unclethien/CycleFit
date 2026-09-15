@@ -31,7 +31,11 @@
    Not in Postgres; back up separately.
 3. **`.env`** — secrets (`AUTH_SECRET`, `POSTGRES_PASSWORD`, `AI_GATEWAY_API_KEY`).
    Store encrypted or offline, never alongside plaintext DB/media backups, and
-   never committed to git.
+   never committed to git. Keep the copy taken before a secret rotation until
+   the rotation has fully landed: restoring an older dump against a newer
+   `AUTH_SECRET` still signs everyone out, and the overlap key a rotation needs
+   is the value in the previous copy. The procedure is
+   `docs/TRUENAS_DEPLOYMENT.md` "Rotating `AUTH_SECRET`".
 
 ## Database backup — pg_dump (custom format)
 

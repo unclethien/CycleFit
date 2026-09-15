@@ -2,7 +2,7 @@ import {
   groupHistory,
   prescribe,
   toExerciseConfig,
-  toLoggedEntry,
+  toGradingEntry,
   type HistorySession,
 } from "@/domain/progression/from-cyclefit";
 import {
@@ -116,7 +116,14 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
       sessions: scored?.sessions ?? 0,
       plannedSets: scored?.plannedSets ?? 0,
       completedSets: scored?.completedSets ?? 0,
+      originalPlannedSets: scored?.originalPlannedSets ?? 0,
+      deferredSets: scored?.deferredSets ?? 0,
       status: statusOf(prescription, painCount),
+      targetEvaluation: sessions.length
+        ? (toGradingEntry(sessions.at(-1)!, unit).evaluation ?? "legacy-unknown")
+        : "legacy-unknown",
+      capturedTarget: latestTarget(sessions, unit),
+      latestCompletion: latestCompletion(sessions, unit),
       stallCount: stalled,
       trend: computeTrend(planned.modality, sessions),
       avgRir: effort.avgRir,
@@ -147,6 +154,8 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
     abandonedWorkouts: adherence.abandonedWorkouts,
     plannedSets: completion.plannedSets,
     completedSets: completion.completedSets,
+    originalPlannedSets: completion.originalPlannedSets,
+    deferredSets: completion.deferredSets,
     exercises,
     stalls,
     painExercises,
@@ -197,7 +206,7 @@ function stallsOf(
   );
   const mode = modeOf(config);
   const graded = sessionsFor(
-    sessions.map((session) => toLoggedEntry(session, unit)),
+    sessions.map((session) => toGradingEntry(session, unit)),
     { mode, sets: config.sets, reps: config.reps, seconds: config.seconds },
   ).filter((session) => session.mode === mode);
   return stallCount(graded);
@@ -276,4 +285,34 @@ function firstSlotPerExercise(input: ReviewCycleInput): ReviewPlannedExerciseInp
     }
   }
   return out;
+}
+
+function latestTarget(sessions: readonly HistorySession[], unit: Unit) {
+  const last = sessions.at(-1);
+  if (!last) return null;
+  const entry = toGradingEntry(last, unit);
+  if (entry.evaluation !== "graded" || !entry.target) return null;
+  return {
+    sets: entry.target.sets ?? 0,
+    reps: entry.target.reps ?? null,
+    seconds: entry.target.seconds ?? null,
+  };
+}
+
+function latestCompletion(sessions: readonly HistorySession[], unit: Unit) {
+  const last = sessions.at(-1);
+  if (!last) return null;
+  const entry = toGradingEntry(last, unit);
+  if (entry.evaluation !== "graded") return null;
+  const done = entry.sets.filter((set) => set.done);
+  const timed = entry.target?.mode === "time";
+  const values = done
+    .map((set) => (timed ? set.seconds : set.reps))
+    .filter((value): value is number => value != null);
+  return {
+    sets: done.length,
+    min: values.length ? Math.min(...values) : null,
+    max: values.length ? Math.max(...values) : null,
+    unit: timed ? ("s" as const) : ("reps" as const),
+  };
 }

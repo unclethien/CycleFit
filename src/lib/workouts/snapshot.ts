@@ -1,5 +1,12 @@
 import { z } from "zod";
+import {
+  exerciseTargetSnapshotSchema,
+  previousPerformanceSummarySchema,
+  frozenPreviousPerformanceSchema,
+} from "@/domain/workouts/exercise-target-snapshot";
+import { sessionStartContextSchema } from "@/domain/workouts/session-start-context";
 import { readPlannedSets } from "@/domain/workouts/planned-set-prescription";
+import { MAX_PREPARATION_TOKEN_LENGTH } from "./workout-preparation";
 
 import { POLICIES, PRESCRIPTION_KINDS } from "@/domain/progression/policies";
 
@@ -113,6 +120,7 @@ const snapshotSetLog = z.object({
 });
 
 const snapshotExerciseLog = z.object({
+  targetSnapshot: exerciseTargetSnapshotSchema.nullable().optional(),
   id: z.uuid(),
   plannedExerciseId: z.uuid().nullable(),
   exerciseId: z.uuid(),
@@ -125,6 +133,7 @@ const snapshotExerciseLog = z.object({
 });
 
 const snapshotActiveSession = z.object({
+  startContext: sessionStartContextSchema.nullable().optional(),
   id: z.uuid(),
   cycleId: z.uuid().nullable(),
   workoutDayId: z.uuid().nullable(),
@@ -147,6 +156,11 @@ const snapshotExerciseGroup = z.object({
 });
 
 const snapshotPlannedExercise = z.object({
+  previousPerformanceSummary: previousPerformanceSummarySchema.optional(),
+  previousSetLookup: frozenPreviousPerformanceSchema.optional(),
+  sourceType: z
+    .enum(["established", "progression", "inspiration", "refresh"])
+    .optional(),
   plannedSets: z.unknown().transform(readPlannedSets).optional(),
   id: z.uuid(),
   exerciseId: z.uuid(),
@@ -190,6 +204,17 @@ const snapshotTodayPlan = z.object({
   workoutDayId: z.uuid(),
   /** Absent on old caches; a recovered moved workout must not be offered twice. */
   completedSessionId: z.uuid().nullable().optional(),
+  /**
+   * The server's signed statement of this day's slots, groups and movement
+   * patterns, so a shorter version of the workout can be chosen with no network
+   * (`workout-preparation.ts`).
+   *
+   * Optional, which is what makes adding it free: a snapshot cached by an
+   * earlier build still parses and reads back absent, and the duration chooser
+   * says one online refresh is needed rather than the whole cached workout
+   * becoming unreadable. Null on a rest day and on a day with nothing planned.
+   */
+  preparation: z.string().max(MAX_PREPARATION_TOKEN_LENGTH).nullable().optional(),
   name: z.string().nullable(),
   isRest: z.boolean(),
   estimatedMinutes: z.int().nullable(),
@@ -300,6 +325,25 @@ const snapshotPreferences = z.object({
   restTimerDefaultSeconds: z.int().positive().max(3600).default(120),
   /** Mirrors `user_profiles.wake_lock_enabled`. */
   wakeLockEnabled: z.boolean().default(true),
+  /**
+   * The zone that decided `todayPlan.date`: the profile's `user_profiles.timezone`
+   * as the server resolved it, which is the configured default when the profile
+   * has none and UTC when neither is usable.
+   *
+   * Carried so the device can tell whether the cached copy is still for today
+   * without asking the server. The device's own zone is not a substitute: a
+   * user training away from home would have their saved copy read as stale, or
+   * worse as current, for the hours the two zones disagree.
+   *
+   * Nullable AND optional, per §2's rule for adding a field: a snapshot cached
+   * before this existed still parses, and its absence reads as "this copy
+   * cannot say which day it is for" rather than as any particular zone.
+   * Optional rather than defaulted for the reason `planRevision` is — a default
+   * would state a zone the cached copy never carried, and the whole point of
+   * the field is to decide whether a date claim can be made at all. Nothing
+   * about logging depends on it either way.
+   */
+  timezone: z.string().nullable().optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

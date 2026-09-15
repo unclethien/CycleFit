@@ -6,16 +6,34 @@ import { db, pool } from "@/server/db/client";
 import {
   bodyweightEntries,
   dailyCheckins,
+  exerciseGroups,
   exerciseLogs,
+  exerciseMovementPatterns,
   exercises,
+  movementPatterns,
   plannedExercises,
   setLogs,
   trainingCycles,
   users,
   workoutSessions,
 } from "@/server/db/schema";
-import type { WorkoutOperation } from "@/lib/workouts/operations";
+import type { OperationOf, WorkoutOperation } from "@/lib/workouts/operations";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import { signPreparationProof } from "@/server/workouts/preparation-token";
+import { materializeSession } from "@/lib/workouts/materialize-session";
+import {
+  workoutSnapshotSchema,
+  type SnapshotTodayPlanPayload,
+  type WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
+import type { SessionStartContextV2 } from "@/domain/workouts/session-start-context";
+import {
+  selectTimeBudgetVariant,
+  type TimeBudgetSelection,
+  type TimeBudgetVariant,
+} from "@/domain/workouts/time-budget-variant";
 import {
   resetCatalog,
   seedCatalog,
@@ -1713,5 +1731,421 @@ describe("what a second write replaces", () => {
     // The later description of the same pain is the accurate one; this column
     // has exactly one writer, so there is no other text to lose.
     expect(row?.notes).toBe("Sharp, stopped the set");
+  });
+});
+
+/**
+ * A workout the user asked to make shorter.
+ *
+ * The device decides which whole blocks to set aside while it may be offline,
+ * and the server decides the same thing again, from the signed statement of the
+ * plan the choice was made against plus the plan rows it still holds. These
+ * cases are about the second decision: it must accept exactly the variant its
+ * own rules produce, and refuse everything that merely looks like one — a
+ * half-kept superset, a retained row whose targets were edited on the way, a
+ * proof from another workout, a deferral that still carries a performance.
+ *
+ * The fixture day is reshaped first, because the seeded one cannot be shortened
+ * at all: every exercise in it is a pressing pattern, and pressing patterns are
+ * protected.
+ */
+const SHORTER_NOW = new Date("2026-08-24T18:00:00Z");
+
+/** The fourth slot, and the superset that skips over the third to reach it. */
+let shortenable: { groupId: string; fourthSlotId: string };
+
+/**
+ * Gives day zero a deferrable shape: four slots, the second and fourth in one
+ * superset, and a pattern outside the protected set on everything but the first.
+ *
+ * The superset is deliberately NOT contiguous. A group whose members sit at
+ * positions one and three is one unit all the same, and the only way to see
+ * that the server agrees is to shape a day where treating it as two would
+ * produce a different, plausible-looking answer.
+ */
+async function reshapeDayZero(): Promise<void> {
+  const workoutDayId = plan.dayIdByOffset[0];
+  const rows = plannedForDay(plan, 0);
+  const [first, second, third] = rows;
+  if (workoutDayId === undefined || !first || !second || !third)
+    throw new Error("fixture produced no day to reshape");
+
+  const fourthSlotId = uuidv7();
+  const fourthExerciseId = catalog.idByIndex[21] as string;
+  await db.insert(plannedExercises).values({
+    id: fourthSlotId,
+    workoutDayId,
+    exerciseId: fourthExerciseId,
+    position: 3,
+    sets: 3,
+    repMin: 8,
+    repMax: 12,
+    targetLoadKg: "40.00",
+    restSeconds: 120,
+    progressionStrategy: "double_progression",
+    sourceType: "established",
+  });
+
+  const groupId = uuidv7();
+  await db.insert(exerciseGroups).values({
+    id: groupId,
+    workoutDayId,
+    kind: "superset",
+    label: "A",
+    restSecondsAfter: 90,
+    position: 0,
+  });
+  await db
+    .update(plannedExercises)
+    .set({ groupId, groupPosition: 1 })
+    .where(eq(plannedExercises.id, second.id));
+  await db
+    .update(plannedExercises)
+    .set({ groupId, groupPosition: 2 })
+    .where(eq(plannedExercises.id, fourthSlotId));
+
+  const [unprotected] = await db
+    .select({ id: movementPatterns.id })
+    .from(movementPatterns)
+    .where(eq(movementPatterns.slug, "squat"));
+  if (unprotected === undefined) throw new Error("catalog has no unprotected pattern");
+
+  for (const exerciseId of [second.exerciseId, third.exerciseId, fourthExerciseId]) {
+    await db
+      .delete(exerciseMovementPatterns)
+      .where(eq(exerciseMovementPatterns.exerciseId, exerciseId));
+    await db.insert(exerciseMovementPatterns).values({
+      exerciseId,
+      movementPatternId: unprotected.id,
+      rank: 1,
+    });
+  }
+
+  shortenable = { groupId, fourthSlotId };
+}
+
+/** Today's plan as the device caches it, with the proof the server signed. */
+async function cachedToday(): Promise<{
+  snapshot: WorkoutSnapshotPayload;
+  today: SnapshotTodayPlanPayload;
+  proof: string;
+}> {
+  const snapshot = workoutSnapshotSchema.parse(
+    await getWorkoutSnapshot(userId, SHORTER_NOW),
+  );
+  const today = snapshot.todayPlan;
+  if (!today?.preparation) throw new Error("today's plan carries no preparation proof");
+  return { snapshot, today, proof: today.preparation };
+}
+
+/** What the duration chooser computes on the device, from that cache alone. */
+function previewSelection(
+  snapshot: WorkoutSnapshotPayload,
+  today: SnapshotTodayPlanPayload,
+  proof: string,
+  budgetMinutes: number,
+): TimeBudgetSelection {
+  const facts = readPreparationFacts(proof);
+  if (!facts) throw new Error("the proof does not read back on the device");
+  const bucket = new Map(facts.slots.map((slot) => [slot.id, slot.patternBucket]));
+  const laterality = new Map(
+    snapshot.exerciseNames.map((name) => [name.id, name.laterality ?? null]),
+  );
+
+  return selectTimeBudgetVariant({
+    slots: today.plannedExercises.map((row) => ({
+      id: row.id,
+      position: row.position,
+      groupId: row.groupId,
+      groupPosition: row.groupPosition,
+      laterality: laterality.get(row.exerciseId) ?? null,
+      sets: row.sets,
+      repMin: row.repMin,
+      repMax: row.repMax,
+      targetDurationSeconds: row.targetDurationSeconds,
+      restSeconds: row.restSeconds,
+      plannedSets: row.plannedSets ?? null,
+      patternBucket: bucket.get(row.id) ?? null,
+    })),
+    groups: today.groups,
+    budgetMinutes,
+  });
+}
+
+/** The whole day's estimate, so a budget can be chosen relative to it. */
+async function baseMinutes(): Promise<number> {
+  const { snapshot, today, proof } = await cachedToday();
+  const selection = previewSelection(snapshot, today, proof, 240);
+  if (selection.status !== "full-fits")
+    throw new Error(`the whole day does not fit four hours: ${selection.status}`);
+  return selection.estimatedMinutes;
+}
+
+/** The start operation a device would queue for `budgetMinutes`. */
+async function shorterStart(budgetMinutes: number): Promise<{
+  operation: OperationOf<"start_session">;
+  selection: TimeBudgetVariant;
+  today: SnapshotTodayPlanPayload;
+}> {
+  const { snapshot, today, proof } = await cachedToday();
+  const selection = previewSelection(snapshot, today, proof, budgetMinutes);
+  if (selection.status !== "variant")
+    throw new Error(`expected a shorter version, got ${selection.status}`);
+
+  const session = materializeSession(today, {
+    now: SHORTER_NOW,
+    timezone: "America/Chicago",
+    exerciseNames: snapshot.exerciseNames,
+    timeBudget: { selection, budgetMinutes, proof },
+  });
+
+  return {
+    operation: {
+      operationId: uuidv7(),
+      kind: "start_session",
+      entityId: session.sessionId,
+      payload: session.payload,
+    },
+    selection,
+    today,
+  };
+}
+
+/** The v2 context of a start under test, for the cases that corrupt one field. */
+function contextOf(operation: OperationOf<"start_session">): SessionStartContextV2 {
+  const context = operation.payload.startContext;
+  if (!context || context.version !== 2)
+    throw new Error("the start under test carries no time budget");
+  return context;
+}
+
+describe("a shorter workout", () => {
+  beforeEach(async () => {
+    await reshapeDayZero();
+  });
+
+  it("writes only the work the user accepted, and remembers why", async () => {
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(base - 1);
+
+    // One whole unit set aside, and the superset kept intact behind it.
+    expect(selection.deferredUnitIds).toHaveLength(1);
+    expect(selection.retainedUnitIds).toContain(shortenable.groupId);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+
+    const logs = await db
+      .select({ plannedExerciseId: exerciseLogs.plannedExerciseId })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.sessionId, operation.entityId));
+    expect(logs.map((row) => row.plannedExerciseId).sort()).toEqual(
+      [...selection.acceptedSlotIds].sort(),
+    );
+
+    const [session] = await db
+      .select({ startContext: workoutSessions.startContext })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, operation.entityId));
+    // The whole day is still on the session, deferred rows included: the reason
+    // a workout was short has to outlive the device that decided it.
+    expect(session?.startContext?.version).toBe(2);
+    expect(session?.startContext?.baseSlots).toHaveLength(4);
+    expect(
+      session?.startContext?.version === 2
+        ? session.startContext.timeBudget.deferredUnitIds
+        : null,
+    ).toEqual(selection.deferredUnitIds);
+  });
+
+  it("keeps a superset whole, or defers all of it", async () => {
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(Math.max(base - 20, 5));
+
+    // A budget small enough to reach past the ungrouped tail into the superset
+    // takes both of its members, one of which is not adjacent to the other.
+    expect(selection.deferredUnitIds).toContain(shortenable.groupId);
+    expect(selection.deferredSlotIds).toContain(shortenable.fourthSlotId);
+
+    expect((await applyWorkoutOperation({ userId, operation })).status).toBe("applied");
+  });
+
+  it("refuses a start that keeps half a superset", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(Math.max(base - 20, 5));
+    const context = contextOf(operation);
+    const half = context.baseSlots.find((slot) => slot.id === shortenable.fourthSlotId);
+    const partner = context.baseSlots.find(
+      (slot) => slot.groupId === shortenable.groupId && slot.id !== half?.id,
+    );
+    if (!half || !partner) throw new Error("the start under test has no superset");
+
+    // Declared as if the group could be split in two. The payload agrees with
+    // itself, which is exactly the story the server must not buy.
+    context.timeBudget.deferredUnitIds = [
+      ...context.timeBudget.deferredUnitIds.filter((id) => id !== shortenable.groupId),
+      partner.id,
+    ];
+    context.timeBudget.retainedUnitIds = [
+      ...context.timeBudget.retainedUnitIds,
+      half.id,
+    ];
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses an omission that declares no reason for itself", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+
+    // The same short payload, with the intent removed. An ordinary start is a
+    // promise to log the whole day; dropping the declaration must not turn a
+    // deliberate shorter workout into an unexplained one.
+    operation.payload.startContext = {
+      ...context,
+      version: 1,
+      timeBudget: undefined,
+    } as unknown as SessionStartContextV2;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a retained slot whose targets were edited on the way", async () => {
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+    const retained = context.baseSlots.find((slot) =>
+      selection.acceptedSlotIds.includes(slot.id),
+    );
+    if (!retained) throw new Error("the start under test retained nothing");
+
+    // Halving the reps of kept work would make a longer workout look like it
+    // fit the budget. The frozen slot is checked against the plan row for
+    // exactly the fields the estimator reads.
+    retained.repMax = 6;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a deferred slot that still carries a performance", async () => {
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+    const deferredId = selection.deferredSlotIds[0];
+    const kept = operation.payload.exerciseLogs[0];
+    if (deferredId === undefined || !kept)
+      throw new Error("the start under test deferred nothing");
+
+    operation.payload.exerciseLogs = [
+      ...operation.payload.exerciseLogs,
+      {
+        ...kept,
+        id: uuidv7(),
+        plannedExerciseId: deferredId,
+        exerciseId:
+          context.baseSlots.find((slot) => slot.id === deferredId)?.exerciseId ??
+          kept.exerciseId,
+        position: 9,
+        setLogs: kept.setLogs.map((set) => ({ ...set, id: uuidv7() })),
+      },
+    ];
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a start that leaves a planned slot out of the frozen day", async () => {
+    const base = await baseMinutes();
+    const { operation, selection } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+    const deferredId = selection.deferredSlotIds[0];
+    if (deferredId === undefined)
+      throw new Error("the start under test deferred nothing");
+
+    // Dropping the deferred slot from `baseSlots` would hide the work rather
+    // than defer it, and the review would never know it had been set aside.
+    context.baseSlots = context.baseSlots.filter((slot) => slot.id !== deferredId);
+    context.timeBudget.deferredUnitIds = context.timeBudget.deferredUnitIds.filter(
+      (id) => id !== deferredId,
+    );
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a proof whose bytes were altered", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+    const [body, signature] = context.timeBudget.proof.split(".");
+    if (body === undefined || signature === undefined)
+      throw new Error("the proof is not a two-part token");
+
+    context.timeBudget.proof = `${body}.${signature.slice(0, -1)}${
+      signature.endsWith("A") ? "B" : "A"
+    }`;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a genuine proof issued to somebody else", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+    const borrowed = readPreparationFacts(context.timeBudget.proof);
+    if (!borrowed) throw new Error("the proof does not read back");
+
+    // Correctly signed, and about this very plan — for another account. A proof
+    // is a statement about one user's day, and reading it as anyone's would let
+    // one account authorize another's shorter workout.
+    context.timeBudget.proof = signPreparationProof({
+      ...borrowed,
+      userId: otherUserId,
+    });
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
+  });
+
+  it("refuses a budget the accepted variant does not actually meet", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    const context = contextOf(operation);
+
+    // Same deferral, a budget it no longer satisfies: the server reruns the
+    // selector against the budget it was given rather than trusting the split.
+    context.timeBudget.budgetMinutes = 5;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome.status).toBe("rejected");
+    if (outcome.status !== "rejected") return;
+    expect(outcome.reason).toBe("conflict");
   });
 });

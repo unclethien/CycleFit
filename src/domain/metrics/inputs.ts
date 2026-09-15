@@ -38,6 +38,7 @@ export type ReviewHistoryRow = HistorySetRow & RatedSet;
 /** One `exercise_logs` row: what was actually performed in one session. */
 export type ReviewExerciseLogInput = {
   id: string;
+  targetSnapshot?: unknown;
   /** Null for an exercise added mid-workout; the slot a substitution replaced. */
   plannedExerciseId: string | null;
   /** What was performed, which a substitution changes. */
@@ -49,6 +50,7 @@ export type ReviewExerciseLogInput = {
 
 export type ReviewSessionInput = {
   id: string;
+  startContext?: unknown;
   /** Null for an ad-hoc workout, or a day an edit removed from the cycle. */
   workoutDayId: string | null;
   status: ReviewSessionStatus;
@@ -223,9 +225,27 @@ export function historyRowsOf(
   log: ReviewExerciseLogInput,
 ): ReviewHistoryRow[] {
   const startedAt = instantOf(session.startedAt);
-  return log.sets.map((set) => ({
+  const sets: readonly ReviewSetInput[] = log.sets.length
+    ? log.sets
+    : [
+        {
+          setNumber: 0,
+          isWarmup: false,
+          completed: false,
+          loadKg: null,
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          reps: null,
+          durationSeconds: null,
+          rir: null,
+          rpe: null,
+        },
+      ];
+  return sets.map((set) => ({
     ...set,
     exerciseId: log.exerciseId,
+    exerciseLogId: log.id,
+    targetSnapshot: log.targetSnapshot,
     sessionId: session.id,
     startedAt,
     painFlag: log.painFlag,

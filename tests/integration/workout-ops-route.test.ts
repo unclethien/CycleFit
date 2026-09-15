@@ -3,7 +3,11 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import { users } from "@/server/db/schema";
-import { apiError, MAX_JSON_BODY_BYTES } from "@/server/http/request";
+import { apiError } from "@/server/http/request";
+import {
+  MAX_START_OPERATION_BYTES,
+  MAX_WORKOUT_MUTATION_BYTES,
+} from "@/lib/workouts/payload-limits";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
   resetCatalog,
@@ -198,13 +202,28 @@ describe("POST /api/workouts/ops", () => {
     const operation = buildStartSession({ plan, dayOffset: 0 });
     const oversized = {
       ...operation,
-      payload: { ...operation.payload, notes: "x".repeat(MAX_JSON_BODY_BYTES) },
+      payload: { ...operation.payload, notes: "x".repeat(MAX_START_OPERATION_BYTES) },
     };
 
     const response = await postOperation(request(oversized));
 
     // Rejected on size before validation, so an enormous body never becomes
     // parse work.
+    expect(response.status).toBe(413);
+  });
+
+  it("keeps non-start mutations under the ordinary body cap", async () => {
+    const response = await postOperation(
+      request({
+        operationId: uuidv7(),
+        kind: "finish_session",
+        entityId: uuidv7(),
+        payload: {
+          completedAt: "2026-08-24T19:00:00Z",
+          notes: "x".repeat(MAX_WORKOUT_MUTATION_BYTES),
+        },
+      }),
+    );
     expect(response.status).toBe(413);
   });
 

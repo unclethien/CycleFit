@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
-import type { Prescription } from "@/domain/progression/next-prescription";
+import {
+  NON_EVALUABLE_WHY,
+  type Prescription,
+} from "@/domain/progression/next-prescription";
 import {
   assembleAllowedActions,
   type AssembleAllowedActionsInput,
@@ -289,10 +292,25 @@ function metrics(): ReviewMetrics {
 
 const COMPLETIONS: ReviewDayCompletion[] = [
   // 60 minutes against a 45-minute estimate: a third over, so it ran long.
-  { workoutDayId: dayId(0), completedSessions: 2, averageActualMinutes: 60 },
-  { workoutDayId: dayId(2), completedSessions: 1, averageActualMinutes: 45 },
+  {
+    workoutDayId: dayId(0),
+    completedSessions: 2,
+    averageActualMinutes: 60,
+    timeBudgetSessions: 0,
+  },
+  {
+    workoutDayId: dayId(2),
+    completedSessions: 1,
+    averageActualMinutes: 45,
+    timeBudgetSessions: 0,
+  },
   // Never trained.
-  { workoutDayId: dayId(4), completedSessions: 0, averageActualMinutes: null },
+  {
+    workoutDayId: dayId(4),
+    completedSessions: 0,
+    averageActualMinutes: null,
+    timeBudgetSessions: 0,
+  },
 ];
 
 function minter(): () => string {
@@ -519,6 +537,18 @@ describe("assembleAllowedActions", () => {
     }
     expect(curl.get("keep")?.reasonCode).toBe("pain_reported");
     expect(curl.get("keep")?.explanation).toContain("Biceps Curl");
+  });
+
+  it("does not describe a non-evaluable captured cohort as a missed target", () => {
+    const prescriptions = new Map(PRESCRIPTIONS);
+    prescriptions.set(BENCH, {
+      policy: "linear",
+      kind: "hold",
+      why: [NON_EVALUABLE_WHY],
+    });
+    const actions = forExercise(assemble({ prescriptions }), BENCH);
+    expect(actions.get("keep")?.reasonCode).toBe("insufficient_history");
+    expect(actions.get("keep")?.explanation).not.toContain("missed");
   });
 
   it("blocks volume and range changes on one session of history", () => {

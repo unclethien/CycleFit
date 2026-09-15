@@ -323,3 +323,58 @@ describe("materializeSession — laterality", () => {
     ).toBe(true);
   });
 });
+
+it("freezes the displayed progression target separately from blank actuals and a changed plan", async () => {
+  const { sessionSnapshotFrom } = await import("@/lib/workouts/materialize-session");
+  const { sessionPlanFor } = await import("@/lib/workouts/planned-exercise");
+  const { setEntryFor } = await import("@/lib/workouts/set-entry");
+  const exercise = plannedExercise({
+    targetDurationSeconds: 45,
+    prescription: {
+      policy: "time",
+      kind: "up",
+      unit: "kg",
+      weight: null,
+      reps: null,
+      sets: 3,
+      seconds: 50,
+      why: ["Next hold: {0} seconds", 50],
+    },
+  });
+  const original = plan([exercise]);
+  const created = materializeSession(original, {
+    now: NOW,
+    timezone: "America/Chicago",
+  });
+  const frozen = created.payload.exerciseLogs[0]!.targetSnapshot!;
+  expect(frozen.sets[0]!.values.durationSeconds).toBe(50);
+  expect(frozen.sets[0]!.sources.durationSeconds).toBe("progression");
+  expect(created.payload.exerciseLogs[0]!.setLogs[0]!.durationSeconds).toBeUndefined();
+  const resumed = sessionSnapshotFrom(created);
+  original.name = "Changed day";
+  exercise.targetDurationSeconds = 120;
+  const resumedPlan = sessionPlanFor(resumed, original)!;
+  expect(resumedPlan.name).toBe("Lower A");
+  expect(resumedPlan.plannedExercises[0]!.targetDurationSeconds).toBe(45);
+  const actual = resumed.exerciseLogs[0]!.setLogs[0]!;
+  expect(actual.durationSeconds).toBeNull();
+  expect(
+    setEntryFor({
+      set: actual,
+      planned: resumedPlan.plannedExercises[0]!,
+      target: frozen.sets[0],
+      unit: "kg",
+      effortScale: "rir",
+    }).duration,
+  ).toBe(50);
+  expect(
+    setEntryFor({
+      set: { ...actual, durationSeconds: 51 },
+      planned: null,
+      target: frozen.sets[0],
+      unit: "kg",
+      effortScale: "rir",
+    }).duration,
+  ).toBe(51);
+  expect(frozen.sets[0]!.values.durationSeconds).toBe(50);
+});

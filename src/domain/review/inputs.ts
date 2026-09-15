@@ -101,8 +101,19 @@ export type ReviewDayCompletion = {
   workoutDayId: string;
   /** Completed sessions of this day; a day trained twice counts twice here. */
   completedSessions: number;
-  /** Mean wall-clock minutes over those sessions; null when there were none. */
+  /**
+   * Mean wall-clock minutes over the sessions that performed the whole day;
+   * null when there were none.
+   *
+   * A session the user shortened on purpose is excluded, because the only
+   * question this number is asked — does this day run longer than it was
+   * estimated to — cannot be answered by a workout that was never allowed to
+   * take its full length. Including it would let two busy Tuesdays argue that
+   * the day is too long and should lose an exercise for good.
+   */
   averageActualMinutes: number | null;
+  /** Completed sessions of this day that accepted a shorter version. */
+  timeBudgetSessions: number;
 };
 
 export type ReviewPrescriptions = ReadonlyMap<string, Prescription>;

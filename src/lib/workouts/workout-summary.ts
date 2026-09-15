@@ -109,9 +109,11 @@ export function recordThresholdKg(
   planned: PlannedExercise | null,
 ): number | null {
   const previous = planned?.previousPerformance ?? null;
-  if (previous === null) return null;
+  if (previous === null && !planned?.previousPerformanceSummary) return null;
 
-  const before = bestLoadKg(previous.sets);
+  const before = planned?.previousPerformanceSummary
+    ? planned.previousPerformanceSummary.bestWorkingLoadKg
+    : bestLoadKg(previous?.sets ?? []);
   if (before === null) return null;
 
   const today = bestLoadKg(log.setLogs);
@@ -132,9 +134,13 @@ export function personalRecords(input: {
 
   for (const log of input.session.exerciseLogs) {
     const previous = input.plannedFor(log)?.previousPerformance ?? null;
-    if (previous === null) continue;
+    if (previous === null && !input.plannedFor(log)?.previousPerformanceSummary)
+      continue;
 
-    const before = bestLoadKg(previous.sets);
+    const summary = input.plannedFor(log)?.previousPerformanceSummary;
+    const before = summary
+      ? summary.bestWorkingLoadKg
+      : bestLoadKg(previous?.sets ?? []);
     const today = bestLoadKg(log.setLogs);
     if (before === null || today === null || today <= before) continue;
 

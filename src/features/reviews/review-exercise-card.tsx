@@ -95,9 +95,31 @@ export function ReviewExerciseCard({
         )}
       </p>
 
+      <p className="small" data-testid={`review-target-${exercise.exerciseId}`}>
+        <strong>Target:</strong>{" "}
+        {exercise.capturedTarget
+          ? `${exercise.capturedTarget.sets} sets × ${exercise.capturedTarget.seconds !== null ? `${exercise.capturedTarget.seconds}s` : `${exercise.capturedTarget.reps} reps`} (captured at start)`
+          : exercise.targetEvaluation === "non-evaluable"
+            ? "Captured targets are mixed, manual or inherited; progression is not graded."
+            : "Unknown historical target; progression uses the current plan as a legacy fallback."}
+      </p>
+
+      {exercise.latestCompletion ? (
+        <p
+          className="small"
+          data-testid={`review-completed-target-${exercise.exerciseId}`}
+        >
+          <strong>Completed:</strong> {exercise.latestCompletion.sets} intended sets
+          last session
+          {exercise.latestCompletion.min !== null
+            ? ` · ${exercise.latestCompletion.min}${exercise.latestCompletion.max !== exercise.latestCompletion.min ? `–${exercise.latestCompletion.max}` : ""} ${exercise.latestCompletion.unit}`
+            : ""}
+        </p>
+      ) : null}
+
       <div className="stats">
         <div className="stat">
-          <div className="l">Sets</div>
+          <div className="l">Cycle sets</div>
           <div className="v" data-testid={`review-sets-${exercise.exerciseId}`}>
             {exercise.completedSets}
             <span className="unit"> of {exercise.plannedSets}</span>
@@ -130,7 +152,7 @@ export function ReviewExerciseCard({
           style={{ marginTop: 10 }}
           data-testid={`review-why-${exercise.exerciseId}`}
         >
-          {why}
+          <strong>Next:</strong> {why}
         </p>
       )}
 

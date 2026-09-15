@@ -15,6 +15,10 @@ import Link from "next/link";
 
 import { Row, Section } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import {
+  deferredSlotIdsOf,
+  timeBudgetOf,
+} from "@/domain/workouts/session-start-context";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import {
   formatSessionDate,
@@ -49,6 +53,11 @@ export function SessionDetailScreen({
 }) {
   const unit = entryUnitFor(unitSystem);
   const duration = formatSessionDuration(session.startedAt, session.completedAt);
+
+  const timeBudget = timeBudgetOf(session.startContext);
+  const deferredIds = new Set(deferredSlotIdsOf(session.startContext));
+  const deferredSlots =
+    session.startContext?.baseSlots.filter((slot) => deferredIds.has(slot.id)) ?? [];
 
   const meta = [
     formatSessionDate(session.startedAt, session.timezone),
@@ -104,6 +113,40 @@ export function SessionDetailScreen({
         </p>
       )}
 
+      {/*
+        A workout that was deliberately shortened, said before the exercises
+        rather than after them.
+
+        Without this the history of such a session is a plan with blocks
+        missing, which reads as work abandoned — and the deferred exercises have
+        no logs at all, so there is nothing further down the page for them to be
+        listed among. The names come from the frozen context, which is the only
+        record of what the day originally asked for.
+      */}
+      {timeBudget === null ? null : (
+        <div data-testid="detail-time-budget">
+          <div className="detail-tags">
+            <span className="tag">Shortened to {timeBudget.budgetMinutes} min</span>
+          </div>
+          <p className="sect-note">
+            {`You asked for ${String(timeBudget.budgetMinutes)} minutes. About ${String(timeBudget.acceptedEstimatedMinutes)} min of work was accepted from a day estimated at ${String(timeBudget.baseEstimatedMinutes)} min.`}
+          </p>
+          {deferredSlots.length === 0 ? null : (
+            <Section title="Deferred" testId="detail-deferred">
+              {deferredSlots.map((slot) => (
+                <Row
+                  key={slot.id}
+                  testId={`detail-deferred-${slot.id}`}
+                  icon="clock"
+                  title={slot.name}
+                  value={`${String(slot.workingSets.length)} sets`}
+                />
+              ))}
+            </Section>
+          )}
+        </div>
+      )}
+
       {session.exercises.length === 0 ? (
         <div className="empty" data-testid="detail-empty">
           <div className="ico">
@@ -155,6 +198,55 @@ export function SessionDetailScreen({
                   </span>
                 ) : null}
               </Row>
+
+              <p
+                className="sect-note"
+                data-testid={`detail-target-provenance-${exercise.id}`}
+              >
+                {exercise.targetSnapshot
+                  ? exercise.targetSnapshot.exerciseId !== exercise.exerciseId
+                    ? "Targets inherited from the original exercise; not grading the replacement."
+                    : "Targets captured at workout start. Completed values are shown separately."
+                  : "Historical targets unknown — this workout did not capture its prescription."}
+              </p>
+              {exercise.targetSnapshot?.sets.map((target) => (
+                <Row
+                  key={`target-${target.setNumber}-${target.side}`}
+                  testId={`detail-target-${exercise.id}-${target.setNumber}-${target.side}`}
+                  title={`Target ${target.isWarmup ? "warm-up" : `set ${target.setNumber}`}`}
+                  value={summarizeSet(
+                    {
+                      ...target.values,
+                      side: target.side,
+                      isWarmup: target.isWarmup,
+                      bodyweightKg: null,
+                      loadKg: target.values.loadKg?.toString() ?? null,
+                      addedLoadKg: target.values.addedLoadKg?.toString() ?? null,
+                      assistedLoadKg: target.values.assistedLoadKg?.toString() ?? null,
+                      distanceM: target.values.distanceM?.toString() ?? null,
+                      speedKmh: target.values.speedKmh?.toString() ?? null,
+                      inclinePct: target.values.inclinePct?.toString() ?? null,
+                      rpe: target.values.rpe?.toString() ?? null,
+                      effortScale:
+                        target.values.rir !== null
+                          ? "rir"
+                          : target.values.rpe !== null
+                            ? "rpe"
+                            : null,
+                    },
+                    unit,
+                  )}
+                  subtitle={
+                    [
+                      ...new Set(
+                        Object.values(target.sources).filter(
+                          (source) => source !== "unknown",
+                        ),
+                      ),
+                    ].join(" · ") || "Unknown values"
+                  }
+                />
+              ))}
 
               {/*
                 A unilateral pair shares one set number, so both rows carry the

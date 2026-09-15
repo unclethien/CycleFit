@@ -1,8 +1,12 @@
+import type {
+  TargetSet,
+  TargetValues,
+  TargetSource,
+} from "@/domain/workouts/exercise-target-snapshot";
 import { fromKilograms, loadFromText, toKilograms, type EntryUnit } from "./load-units";
 import {
   plannedSetFor,
   needsManualSetProgression,
-  resolveSetTarget,
 } from "@/domain/workouts/planned-set-prescription";
 import { SET_FIELDS, type SetField, type SetVariant } from "./modality";
 import type {
@@ -63,79 +67,111 @@ function firstOf(...values: (number | null)[]): number | null {
   return values.find((value) => value !== null) ?? null;
 }
 
+/** Resolve intended values once in canonical units; actual measurements never enter this function. */
+export function resolveDisplayedTargets(input: {
+  planned: PlannedExercise | null;
+  setNumber: number;
+  side: SetLog["side"];
+  isWarmup: boolean;
+}): TargetSet {
+  const { planned, setNumber, side, isWarmup } = input;
+  const previous = previousSetFor(
+    planned?.previousSetLookup ?? planned?.previousPerformance ?? null,
+    setNumber,
+    side,
+    isWarmup,
+  );
+  const prescribed = needsManualSetProgression(planned?.plannedSets)
+    ? null
+    : (planned?.prescription ?? null);
+  const individual = plannedSetFor(planned?.plannedSets, setNumber);
+  const values = {} as TargetValues;
+  const sources = {} as TargetSet["sources"];
+  const choose = (
+    field: keyof TargetValues,
+    candidates: [number | null | undefined, TargetSource][],
+  ) => {
+    const match = candidates.find(([value]) => value != null);
+    values[field] = match?.[0] ?? null;
+    sources[field] = match?.[1] ?? "unknown";
+  };
+  choose("loadKg", [
+    [prescribedLoad(prescribed, "kg"), "progression"],
+    [numberFromText(previous?.loadKg), "previous"],
+    [numberFromText(planned?.targetLoadKg), "plan"],
+  ]);
+  choose("addedLoadKg", [
+    [prescribedLoad(prescribed, "kg"), "progression"],
+    [numberFromText(previous?.addedLoadKg), "previous"],
+  ]);
+  choose("assistedLoadKg", [
+    [numberFromText(previous?.assistedLoadKg), "previous"],
+    [numberFromText(planned?.targetAssistedLoadKg), "plan"],
+  ]);
+  choose("reps", [
+    [prescribed?.reps, "progression"],
+    [individual?.reps, "individual"],
+    [previous?.reps, "previous"],
+    [planned?.repMin ?? planned?.repMax, "plan"],
+  ]);
+  choose("durationSeconds", [
+    [prescribed?.seconds, "progression"],
+    [individual?.durationSeconds, "individual"],
+    [previous?.durationSeconds, "previous"],
+    [planned?.targetDurationSeconds, "plan"],
+  ]);
+  choose("distanceM", [
+    [numberFromText(previous?.distanceM), "previous"],
+    [numberFromText(planned?.targetDistanceM), "plan"],
+  ]);
+  choose("speedKmh", [[numberFromText(previous?.speedKmh), "previous"]]);
+  choose("inclinePct", [[numberFromText(previous?.inclinePct), "previous"]]);
+  choose("rir", [
+    [previous?.rir, "previous"],
+    [planned?.targetRir, "plan"],
+  ]);
+  choose("rpe", [
+    [numberFromText(previous?.rpe), "previous"],
+    [numberFromText(planned?.targetRpe), "plan"],
+  ]);
+  return { setNumber, side, isWarmup, values, sources };
+}
+
 export function setEntryFor(input: {
   set: SetLog;
   planned: PlannedExercise | null;
   unit: EntryUnit;
   effortScale: EffortScale;
+  target?: TargetSet | null | undefined;
 }): SetEntry {
   const { set, planned, unit, effortScale } = input;
-  const previous = previousSetFor(
-    planned?.previousPerformance ?? null,
-    set.setNumber,
-    set.side,
-    set.isWarmup,
-  );
-  const prescribed = needsManualSetProgression(planned?.plannedSets)
-    ? null
-    : (planned?.prescription ?? null);
-  const individual = plannedSetFor(planned?.plannedSets, set.setNumber);
-
+  const target = (
+    input.target ??
+    resolveDisplayedTargets({
+      planned,
+      setNumber: set.setNumber,
+      side: set.side,
+      isWarmup: set.isWarmup,
+    })
+  ).values;
+  const load = (value: number | null) =>
+    value === null ? null : fromKilograms(value, unit);
   return {
-    load: firstOf(
-      loadFromText(set.loadKg, unit),
-      prescribedLoad(prescribed, unit),
-      loadFromText(previous?.loadKg ?? null, unit),
-      loadFromText(planned?.targetLoadKg ?? null, unit),
-    ),
-    /**
-     * Bodyweight is not zero load (§9): what is added to or taken off the body
-     * is its own measurement, and the plan carries a target only for the
-     * assisted half of that pair. The engine's weight is the external load as a
-     * whole — a belt on a dip — so its answer seeds the added half as well; its
-     * zero is bodyweight, which `prescribedLoad` reads as no opinion.
-     */
-    addedLoad: firstOf(
-      loadFromText(set.addedLoadKg, unit),
-      prescribedLoad(prescribed, unit),
-      loadFromText(previous?.addedLoadKg ?? null, unit),
-    ),
+    load: firstOf(loadFromText(set.loadKg, unit), load(target.loadKg)),
+    addedLoad: firstOf(loadFromText(set.addedLoadKg, unit), load(target.addedLoadKg)),
     assistedLoad: firstOf(
       loadFromText(set.assistedLoadKg, unit),
-      loadFromText(previous?.assistedLoadKg ?? null, unit),
-      loadFromText(planned?.targetAssistedLoadKg ?? null, unit),
+      load(target.assistedLoadKg),
     ),
-    reps: resolveSetTarget(
-      set.reps,
-      prescribed?.reps ?? null,
-      individual?.reps ?? null,
-      previous?.reps ?? null,
-      planned?.repMin ?? planned?.repMax ?? null,
-    ),
-    duration: resolveSetTarget(
-      set.durationSeconds,
-      prescribed?.seconds ?? null,
-      individual?.durationSeconds ?? null,
-      previous?.durationSeconds ?? null,
-      planned?.targetDurationSeconds ?? null,
-    ),
-    /**
-     * Distance, speed and incline stay in the units the columns store — metres,
-     * km/h, percent — because there is no imperial counterpart decided for them.
-     * `load-units.ts` crosses kilograms and pounds only, and inventing miles
-     * here would put a number in front of the user that nothing else agrees on.
-     */
-    distance: firstOf(
-      numberFromText(set.distanceM),
-      numberFromText(previous?.distanceM),
-      numberFromText(planned?.targetDistanceM ?? null),
-    ),
-    speed: firstOf(numberFromText(set.speedKmh), numberFromText(previous?.speedKmh)),
-    incline: firstOf(
-      numberFromText(set.inclinePct),
-      numberFromText(previous?.inclinePct),
-    ),
-    effort: effortFor({ set, previous, planned, effortScale }),
+    reps: firstOf(set.reps, target.reps),
+    duration: firstOf(set.durationSeconds, target.durationSeconds),
+    distance: firstOf(numberFromText(set.distanceM), target.distanceM),
+    speed: firstOf(numberFromText(set.speedKmh), target.speedKmh),
+    incline: firstOf(numberFromText(set.inclinePct), target.inclinePct),
+    effort:
+      effortScale === "rpe"
+        ? firstOf(numberFromText(set.rpe), target.rpe)
+        : firstOf(set.rir, target.rir),
   };
 }
 
@@ -170,31 +206,6 @@ export function entryDiffers(a: SetEntry, b: SetEntry, variant: SetVariant): boo
 /** An entry with nothing in it, for a field list to be laid over. */
 export function emptyEntry(): SetEntry {
   return Object.fromEntries(SET_FIELDS.map((field) => [field, null])) as SetEntry;
-}
-
-function effortFor(input: {
-  set: SetLog;
-  previous: PreviousSet | null;
-  planned: PlannedExercise | null;
-  effortScale: EffortScale;
-}): number | null {
-  const { set, previous, planned, effortScale } = input;
-
-  /**
-   * RIR and RPE are never conflated (PRODUCT_SPEC §13), so a value recorded on
-   * the other scale is not offered as a prefill for this one. Reading a 2 that
-   * meant "two reps in reserve" as an RPE of 2 would describe an easy set as a
-   * near-maximal one.
-   */
-  if (effortScale === "rpe") {
-    return firstOf(
-      numberFromText(set.rpe),
-      numberFromText(previous?.rpe),
-      numberFromText(planned?.targetRpe ?? null),
-    );
-  }
-
-  return firstOf(set.rir, previous?.rir ?? null, planned?.targetRir ?? null);
 }
 
 /**

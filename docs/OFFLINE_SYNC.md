@@ -118,6 +118,8 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   alongside. Every planned exercise has one (`manual` reads as `kind: "off"`);
   it is nullable AND `.default(null)`, so `null` means only that the snapshot
   predates it, and the logger then reads as before.
+  Optional `preparation` is the signed statement a shorter version of the day is
+  chosen against, described below; absent on a rest day and on older caches.
   Optional `plannedSets` carries versioned individual reps/seconds, warm-up roles
   and tempo. The reader accepts absence and maps unknown/malformed versions to
   null, preserving scalar fallback. No new snapshot key or operation kind is
@@ -142,7 +144,7 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   `laterality` and `substitutionFor` both carry a Zod `.default()`, which is what
   made adding them free under the field-versus-key rule below.
 - `key = 'preferences'` — `{unitSystem, effortScale, bodyweightKg,
-restTimerDefaultSeconds, wakeLockEnabled}`. Profile-owned fields come from
+restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come from
   `user_profiles`; `bodyweightKg` is the latest dated `bodyweight_entries`
   measurement and defaults to null for older cached snapshots. The
   logger renders loads in the user's own unit and records RIR or RPE as they
@@ -156,6 +158,14 @@ restTimerDefaultSeconds, wakeLockEnabled}`. Profile-owned fields come from
   rather than to an absent key. The two timer settings are what the rest timer
   falls back to when today's plan names no `restSeconds` for an exercise, and
   whether the logger asks to hold the screen awake at all (`PWA.md` §3).
+  `timezone` is the zone `todayPlan.date` was actually computed in — the
+  profile's, resolved, falling back to the configured default and then UTC
+  rather than shipping a stored value the server did not use — validated on
+  the client with [`isValidTimeZone`](../src/lib/profile/timezone.ts). It is what
+  lets a device decide whether its saved copy is still for today without a
+  network; the device's own zone is a different day for anyone training away
+  from home. Optional, like the plan revision: a snapshot cached before it
+  existed cannot state a zone, and a default would invent one.
 
 Adding a key is not free: `readSnapshot` requires a row for every key in
 `SNAPSHOT_KEYS`, so a snapshot cached by an earlier build reads back as "no
@@ -174,6 +184,140 @@ optional: defaulting an unknown plan revision would invent historical evidence.
 Snapshot is overwritten wholesale on refresh; it is never the source of truth
 and never merged with pending ops for display (UI reads pendingOps + snapshot
 together at render time, see §7).
+
+### One fenced refresh, three callers
+
+Three places replace the cache — the live query in
+[`use-workout-snapshot.ts`](../src/features/workouts/use-workout-snapshot.ts) on
+mount, focus and invalidation; `SyncEngine.refreshSnapshot` after each productive
+queue group; and the manual control on Today — and all three go through
+[`snapshot-refresh.ts`](../src/lib/offline/snapshot-refresh.ts). Two of them
+overlapping is ordinary, and a second tab signed in as the same user makes it two
+runtimes writing one IndexedDB, so the slower response must never replace the
+newer rows.
+
+A refresh takes a numbered turn before it asks the network anything. The fence is
+one optional row in the existing `snapshot` store under the reserved key
+`__refresh` — `{issuedGeneration, committedGeneration, requestId, outcome}` —
+deliberately NOT a member of `SNAPSHOT_KEYS`, so `readSnapshot` never sees it and
+no new store or store version is needed. A database without the row reads as all
+zeros; the cached workout beside it stays valid.
+
+- Reserve (`rw` on `snapshot`): bump `issuedGeneration`, mint a `requestId`.
+- Fetch and validate OUTSIDE any transaction; an IndexedDB transaction that waits
+  on a request is committed or aborted under it.
+- Commit (one `rw` transaction): re-read the fence, require the same generation
+  and request id, `bulkPut` the snapshot keys, read them back, parse, compare,
+  then record `committedGeneration`. Any failure throws inside the transaction,
+  so the rows and the fence roll back together and the previous copy survives.
+
+A response that lost its turn is discarded as superseded: it is never returned to
+the live query as a new snapshot, and the caller resolves from committed disk
+state instead. A failed fetch marks only its own request failed and leaves the
+previous committed copy and every pending operation untouched. An account switch
+mid-request is checked separately, against the database's own name, because the
+generations of the previous account's database would still line up. Each commit
+notifies same-owner tabs over a `BroadcastChannel` named for the database.
+
+### Local readiness
+
+[`workout-readiness.ts`](../src/lib/offline/workout-readiness.ts) derives, and
+never stores, whether this device can open today's workout:
+`checking | available | partial | missing | stale | error | rest`. Its inputs are
+the committed snapshot, the fence row, the account the database belongs to, the
+worker's own answer about its precached shell
+([`shell-readiness.ts`](../src/lib/offline/shell-readiness.ts)) and today's date
+in the snapshot's profile zone. `available` requires all of them to agree,
+including a complete shell answer from a controlling worker.
+
+What it does not mean: not that the copy matches the server (offline there is
+nothing to compare with), not that the copy will still be there later (a browser
+may evict it after any check), and not that anyone was authenticated — offline
+the app cannot authenticate, and the owner comparison is about which database was
+read. A copy for yesterday is stale even when it was read a moment ago, while a
+workout already under way stays resumable. A cached copy with no zone cannot
+claim the date and reads as partial, and it logs normally. A valid rest day or an
+absent plan is neutral, not a missing cache. Today's line
+([`offline-readiness.tsx`](../src/features/today/offline-readiness.tsx)) re-checks
+on foreground, profile-zone midnight, owner switch, `controllerchange` and every
+committed snapshot write; each check carries an id and re-reads the fence before
+publishing, so an out-of-order answer is dropped rather than shown.
+
+### Captured targets and start context
+
+Starting a workout freezes what the logger asked for before any actual values
+are entered. The [materializer](../src/lib/workouts/materialize-session.ts)
+uses the [shared target resolver](../src/lib/workouts/set-entry.ts) and carries
+that evidence through the existing `start_session` operation, queue projection,
+ordinary sync and explicit recovery. Server admission validates ownership,
+identity and bounded evidence; reconnecting must not replace captured values
+with a newer prescription. The [session plan adapter](../src/lib/workouts/planned-exercise.ts)
+keeps the name, groups/rest and exercise context stable even when Today changes
+or disappears. Frozen display evidence preserves Last time and record comparisons
+without changing numeric target authority.
+
+[Shared payload limits](../src/lib/workouts/payload-limits.ts) own the UTF-8
+operation budgets, including the larger start allowance and recovery wrapper
+budget. Oversized operations fail before local acceptance; never drop target
+metadata to fit a request. The [ordinary route](../src/app/api/workouts/ops/route.ts)
+and [recovery route](../src/app/api/workouts/recovery/route.ts) must retain those
+same bounds.
+
+Roll out additive nullable storage and accepting server/readers before enabling
+capture clients. Older operations and cached sessions may omit this evidence;
+absence means unknown historical intent, not permission to backfill from Today.
+For rollback, disable new capture while retaining columns and accepting
+server/readers until queued starts drain. A server that strips captured fields
+is not a safe downgrade target. Back up real data using the
+[backup runbook](./BACKUP_RESTORE.md); never clear queues or rewrite completed
+history to downgrade.
+
+### A shorter version of today's workout
+
+A user with 25 minutes can accept a shorter version of the day, decided on the
+device — including offline — and re-decided by the server when the start syncs.
+
+`todayPlan.preparation` carries the server's own signed statement of the day the
+choice is made against: the plan's identity and revision, its date, its blocks,
+its slots and each slot's movement-pattern role. It is optional and nullable, so
+a snapshot cached before it existed reads as "no shorter version on offer" rather
+than as a broken cache, and a rest day carries none. The statement contains no
+issue time and never expires: a refetch on window focus would otherwise
+invalidate the preview a user is reading, and a workout performed offline on
+Tuesday and synced on Friday would be refused for having taken too long to
+arrive. Two refreshes of the same revision of the same day produce the same
+bytes, because it is a pure function of the plan rows.
+
+`start_session` carries the acceptance as start context version 2, which adds one
+key — `timeBudget` — and changes the meaning of none. `baseSlots` is still the
+whole original day, deferred slots included, with their prescribed working sets
+intact; `acceptedSlotIds` is still exactly what the session logs; a deferred slot
+names no exercise log, because deferred work is intent and never a performance
+nobody performed. A superset or circuit is one indivisible block, contiguous in
+the plan or not, and the first block and any pressing, pulling, hinge or
+knee-dominant work are never deferred.
+
+The device's answer is never taken on trust. The server verifies the signature,
+checks the statement against the plan rows it still holds, and re-runs the same
+selection through the same input its own rules use
+([selector](../src/domain/workouts/time-budget-variant.ts),
+[admission](../src/server/repositories/sessions.ts)). Disagreement is a conflict:
+the operation stays queued with the user's intent intact, and is never silently
+accepted or stripped back to an ordinary start. The device runs the identical
+check against the payload it is about to queue, so drift surfaces before the
+workout rather than after it.
+
+Rolling this out is the field-versus-key rule above, in both directions.
+`todayPlan.preparation` is additive and optional, so an older client ignores it
+and simply never offers a shorter version. Start context version 2 is the other
+direction: a client older than the server writes version 1 and is unaffected, but
+a context written by a newer client cannot be read by an older one, which reports
+the snapshot as missing until it updates. Roll the accepting server out before
+the client that produces it, and on rollback keep the accepting server until
+queued shorter workouts have drained — a server that cannot read version 2
+refuses starts the user already performed. `AUTH_SECRET` signs the statement;
+`WORKOUT_PREPARATION_PREVIOUS_KEY` holds the outgoing key across a rotation so
+queued acceptances still verify, and it is read by this verifier alone.
 
 ### Original-plan provenance
 
@@ -278,6 +422,11 @@ rather than a background-sync registration.
 `navigator.onLine`/online-offline events are flaky per [research] (esp. iOS
 Safari/WKWebView); triggers above are therefore redundant by design — the app
 never relies on a single connectivity signal.
+
+`SyncEngine.isDraining()` exists for exactly one caller: Today's manual snapshot
+refresh, which defers rather than race a drain that is about to refresh the
+snapshot itself. Nothing else consults it — a busy queue is not a reason to stop
+reading — and deferring never clears, merges or reorders queued work.
 
 ## 6. Drain algorithm
 

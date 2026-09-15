@@ -126,6 +126,7 @@ export async function parseJsonBody<S extends z.ZodType>(
   request: Request,
   schema: S,
   maxBytes: number = MAX_JSON_BODY_BYTES,
+  byteLimitForBody?: (body: unknown) => number,
 ): Promise<ParsedBody<z.infer<S>>> {
   const declaredLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
@@ -154,6 +155,18 @@ export async function parseJsonBody<S extends z.ZodType>(
     parsedJson = raw.trim() === "" ? {} : (JSON.parse(raw) as unknown);
   } catch {
     return { ok: false, response: apiError("bad_request", "Body is not valid JSON.") };
+  }
+
+  // A shared endpoint may accept a larger start tree while retaining the
+  // ordinary mutation limit, including whitespace and keys the schema strips.
+  if (
+    byteLimitForBody &&
+    Buffer.byteLength(raw, "utf8") > byteLimitForBody(parsedJson)
+  ) {
+    return {
+      ok: false,
+      response: apiError("payload_too_large", "Request body is too large."),
+    };
   }
 
   const result = schema.safeParse(parsedJson);

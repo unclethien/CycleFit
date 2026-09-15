@@ -309,6 +309,28 @@ describe("review screen", () => {
     expect(screen.getByTestId("review-tile-records").textContent).toBe("2");
   });
 
+  it("compares captured and completed targets from the same last session", async () => {
+    const view = review();
+    view.metrics.exercises = [
+      exercise({
+        targetEvaluation: "graded",
+        capturedTarget: { sets: 3, reps: null, seconds: 50 },
+        latestCompletion: { sets: 2, min: 45, max: 50, unit: "s" },
+      }),
+    ];
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: view,
+    });
+    expect(
+      (await screen.findByTestId(`review-target-${BENCH_ID}`)).textContent,
+    ).toContain("3 sets × 50s (captured at start)");
+    expect(
+      screen.getByTestId(`review-completed-target-${BENCH_ID}`).textContent,
+    ).toContain("2 intended sets last session · 45–50 s");
+    expect(screen.getByTestId(`review-sets-${BENCH_ID}`).textContent).toContain("11");
+  });
+
   it("draws each exercise from the review and nothing else", async () => {
     renderScreen({
       eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
@@ -331,7 +353,7 @@ describe("review screen", () => {
     expect(within(card).getByTestId(`review-stalls-${BENCH_ID}`).textContent).toBe("0");
     // The engine hands over a template and its arguments; the sentence is made here.
     expect(within(card).getByTestId(`review-why-${BENCH_ID}`).textContent).toBe(
-      "Every set hit 8 reps — add 2.5 kg.",
+      "Next: Every set hit 8 reps — add 2.5 kg.",
     );
     expect(screen.getByTestId("review-missing-data").textContent).toContain(
       "how hard your sets felt",

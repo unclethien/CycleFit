@@ -413,6 +413,37 @@ triggers. Its materializer corrects only newly created, uncommitted rows; this i
 not permission to rewrite existing workout history.
 Index (session_id). Previous-performance index (exercise_id, session_id).
 
+Nullable `workout_sessions.start_context` and `exercise_logs.target_snapshot`
+JSONB preserve intention separately from performed measurements. Their bounded,
+versioned contracts are owned by [SessionStartContext](../src/domain/workouts/session-start-context.ts)
+and [ExerciseTargetSnapshot](../src/domain/workouts/exercise-target-snapshot.ts),
+with storage in the [workout schema](../src/server/db/schema/workouts.ts).
+`start_context` is versioned: version 1 states the frozen plan a session began
+from, and version 2 adds the shorter version a user accepted for it — which whole
+blocks were kept, which were deferred, the budget asked for, and the server's own
+signed statement of the plan the choice was made against. Version 2 changes the
+meaning of nothing in version 1: the frozen slots are still the whole original
+day, and the accepted slots are still exactly what the session logs. Deferred
+work names no `exercise_logs` row at all, so "the user chose a shorter workout"
+and "the user stopped halfway" stay distinguishable for as long as the session
+exists.
+
+A captured target is evidence of what the logger showed, not proof of work done
+or a server endorsement of the prescription. It retains original exercise/slot
+identity, canonical units, per-field provenance and unknowns; editing or removing
+actual rows must not rewrite that intention. Substitution retains the original
+target identity and labels inherited values.
+
+The start context freezes the day name, groups/rest, source revision/date and
+ordered base slots. Base work and accepted slot identities are separate so a
+slot's logical working-set requirements remain representable without a performed
+log; ordinary starts accept all base slots. Numeric accepted targets remain
+log-owned. Optional bounded previous-performance/prescription display evidence
+keeps Last time and record comparisons stable on resume; it is not another
+numeric target authority. Legacy and imported sessions remain unknown rather
+than receiving guessed targets from today's plan. See the [offline rollout
+contract](./OFFLINE_SYNC.md#captured-targets-and-start-context).
+
 **set_logs** — id (client UUIDv7), exercise_log_id FK, set_number int,
 is_warmup bool, completed bool, side enum(`both`,`left`,`right`) default
 `both`, load_kg numeric(6,2), added_load_kg numeric(6,2),

@@ -36,6 +36,10 @@ import {
   type WorkoutView,
 } from "@/features/workouts/workout-focus-controls";
 import { WorkTimerSheet } from "@/features/workouts/work-timer";
+import {
+  deferredSlotIdsOf,
+  timeBudgetOf,
+} from "@/domain/workouts/session-start-context";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { entryUnitFor } from "@/lib/workouts/load-units";
@@ -47,7 +51,7 @@ import {
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
 import { setVariantFor } from "@/lib/workouts/modality";
-import { plannedExerciseFor } from "@/lib/workouts/planned-exercise";
+import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
 import { durationFrom } from "@/lib/workouts/work-timer";
 import {
@@ -184,7 +188,7 @@ function ActiveWorkout() {
   const unit = entryUnitFor(unitSystem);
   const effortScale = snapshot?.preferences.effortScale ?? "rir";
   const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
-  const plan = snapshot?.todayPlan ?? null;
+  const plan = sessionPlanFor(active, snapshot?.todayPlan ?? null);
 
   /** The workout as it is performed: supersets and circuits as single blocks. */
   const blocks = active === null ? [] : blocksFor({ session: active, plan });
@@ -288,8 +292,12 @@ function ActiveWorkout() {
           // something is. Falls back rather than hiding the timer: a missing
           // name is not a reason to stop counting a set someone is holding.
           exerciseName: exercisesById.get(runningLog.exerciseId)?.name ?? "this set",
-          targetSeconds:
-            plannedExerciseFor(plan, runningLog)?.targetDurationSeconds ?? null,
+          targetSeconds: runningLog.targetSnapshot
+            ? (runningLog.targetSnapshot.sets.find(
+                (set) =>
+                  set.setNumber === timedSet.setNumber && set.side === timedSet.side,
+              )?.values.durationSeconds ?? null)
+            : (plannedExerciseFor(plan, runningLog)?.targetDurationSeconds ?? null),
         };
 
   /**
@@ -505,6 +513,16 @@ function ActiveWorkout() {
   /** Focused mode is the default, and is meaningless with a single unit. */
   const focused = view === "focus" && blocks.length > 1;
 
+  /**
+   * The accepted shorter version, if this workout is one.
+   *
+   * Read from the frozen start context rather than inferred from a log count:
+   * "the user asked for a 25-minute version" and "the user stopped early" are
+   * different facts, and only the context can tell them apart.
+   */
+  const timeBudget = timeBudgetOf(active.startContext);
+  const deferredCount = deferredSlotIdsOf(active.startContext).length;
+
   const totalSets = active.exerciseLogs.reduce((n, log) => n + log.setLogs.length, 0);
   const doneSets = completedSetCount(active);
   const exercisesDone = active.exerciseLogs.filter(
@@ -633,6 +651,19 @@ function ActiveWorkout() {
           <div className="sub">
             <Elapsed startedAt={active.startedAt} /> · {doneSets}/{totalSets} sets
           </div>
+          {/*
+            Why this workout is shorter than the plan, said where the progress
+            is: without it, a session that logs three of five blocks reads as
+            one someone gave up on — including to the person who chose it, an
+            hour and a force-quit later.
+          */}
+          {timeBudget === null ? null : (
+            <div className="sub" data-testid="workout-time-budget">
+              {`Shortened to ${String(timeBudget.budgetMinutes)} min · ${String(deferredCount)} ${
+                deferredCount === 1 ? "exercise" : "exercises"
+              } deferred`}
+            </div>
+          )}
         </div>
         <button
           type="button"

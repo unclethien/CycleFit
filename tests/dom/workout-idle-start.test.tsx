@@ -166,6 +166,26 @@ describe("the logger with no workout in progress", () => {
     expect(queued[0]?.kind).toBe("start_session");
   });
 
+  it("offers the same shorter-version question Today does", async () => {
+    renderLogger(snapshot());
+
+    const start = await screen.findByTestId("start-workout");
+    const shorter = screen.getByTestId("workout-duration-open");
+
+    // The two entry points draw one surface, so the chooser cannot exist on
+    // Today and be missing from the tab the Start button lives in.
+    expect(
+      start.compareDocumentPosition(shorter) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(start);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/workout"));
+
+    const [queued] = await listAllOps(getOfflineDb(userId));
+    const payload = queued?.payload as { startContext: { version: number } };
+    expect(payload.startContext.version).toBe(1);
+  });
+
   it("says a rest day is a rest day rather than offering a workout", async () => {
     renderLogger(
       snapshot({
