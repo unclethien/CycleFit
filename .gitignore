@@ -74,3 +74,6 @@ yarn-error.log*
 
 # per-machine agent settings, not project configuration
 /.claude/
+
+# planning artifacts — plans, reports, journals and handoffs stay local
+/plans/

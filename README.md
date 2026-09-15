@@ -22,9 +22,9 @@ layers are its own.
 > **Status:** Phases 1 and 2 are complete. Phase 3 logs, resumes, finishes and
 > reads workouts back, including the automated offline cold-start journey. The
 > frontend is being rebuilt in openGym's design language before dogfooding
-> ([`plans/260903-0934-opengym-look-on-cyclefit/plan.md`](plans/260903-0934-opengym-look-on-cyclefit/plan.md));
+> (`plans/260903-0934-opengym-look-on-cyclefit/plan.md`, a local planning record);
 > AI first-cycle generation and real-device/TrueNAS dogfooding remain. See
-> [`plans/260824-1805-cyclefit-whole-app-implementation/plan.md`](plans/260824-1805-cyclefit-whole-app-implementation/plan.md).
+> `plans/260824-1805-cyclefit-whole-app-implementation/plan.md` (local; the `plans/` directory is not tracked).
 
 ## Stack
 
