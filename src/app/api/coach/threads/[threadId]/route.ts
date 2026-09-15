@@ -10,7 +10,7 @@ import {
 } from "@/server/repositories/coach";
 import { deleteCoachConversation, toView } from "@/server/services/coach-conversation";
 
-import { threadView } from "../route";
+import { threadView } from "@/server/services/coach-thread-view";
 
 export const dynamic = "force-dynamic";
 
