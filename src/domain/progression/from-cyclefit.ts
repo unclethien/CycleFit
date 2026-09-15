@@ -1,3 +1,4 @@
+import { readExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import { fromKilograms, toKilograms } from "@/lib/workouts/load-units";
 
 import {
@@ -35,6 +36,9 @@ export type ExerciseModality =
 /** One `set_logs` row joined to its session, as the history query returns it. */
 export type HistorySetRow = {
   exerciseId: string;
+  exerciseLogId?: string | undefined;
+  targetSnapshot?: unknown;
+  side?: "both" | "left" | "right" | undefined;
   sessionId: string;
   startedAt: string | Date;
   setNumber: number;
@@ -152,13 +156,12 @@ function instantOf(value: string | Date): string {
  * One session as the engine sees it, in the user's unit.
  *
  * Warm-ups are dropped: they are never judged against the target. An unticked
- * working set stays, unticked — the engine counts it as a miss, which is what
- * "planned three, did two" is. No per-session target is recorded, so the engine
- * judges every past session against the exercise's current plan.
+ * working set stays, unticked. This adapter remains actual-only for records
+ * and trends; toGradingEntry separately matches captured intention.
  */
 export function toLoggedEntry(session: HistorySession, unit: Unit): LoggedEntry {
   const sets: LoggedSet[] = session.sets
-    .filter((row) => !row.isWarmup)
+    .filter((row) => !row.isWarmup && row.setNumber > 0)
     .map((row) => ({
       done: row.completed,
       weight: fromKilograms(loggedWeightKg(row), unit),
@@ -166,6 +169,91 @@ export function toLoggedEntry(session: HistorySession, unit: Unit): LoggedEntry 
       seconds: row.durationSeconds,
     }));
   return { date: session.performedAt, sets };
+}
+
+/** Captured identities alone decide which actuals can satisfy intended work. */
+export function toGradingEntry(session: HistorySession, unit: Unit): LoggedEntry {
+  const actual = toLoggedEntry(session, unit);
+  const logs = new Map<string, HistorySetRow[]>();
+  for (const row of session.sets) {
+    const key = row.exerciseLogId ?? "legacy";
+    const rows = logs.get(key) ?? [];
+    rows.push(row);
+    logs.set(key, rows);
+  }
+  const snapshots = [...logs.values()].map((rows) =>
+    readExerciseTargetSnapshot(rows[0]?.targetSnapshot),
+  );
+  if (session.sets.every((row) => row.targetSnapshot == null)) {
+    return { ...actual, evaluation: "legacy-unknown" };
+  }
+  const ungraded = (): LoggedEntry => ({ ...actual, evaluation: "non-evaluable" });
+  if (snapshots.some((snapshot) => snapshot === null)) return ungraded();
+
+  const sets: LoggedSet[] = [];
+  let signature: string | undefined;
+  let mode: SessionMode | undefined;
+  let reps: number | null = null;
+  let seconds: number | null = null;
+  for (const [, rows] of [...logs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const snapshot = readExerciseTargetSnapshot(rows[0]?.targetSnapshot)!;
+    if (
+      snapshot.exerciseId !== rows[0]?.exerciseId ||
+      snapshot.manual ||
+      !snapshot.modality
+    )
+      return ungraded();
+    const working = snapshot.sets.filter((set) => !set.isWarmup);
+    if (!working.length) return ungraded();
+    mode = sessionModeFor(snapshot.modality as ExerciseModality);
+    if (mode === "cardio") return ungraded();
+    const logical = new Map<number, typeof working>();
+    for (const target of working) {
+      const current = JSON.stringify([snapshot.modality, target.values]);
+      if (signature !== undefined && current !== signature) return ungraded();
+      signature = current;
+      reps = target.values.reps;
+      seconds = target.values.durationSeconds;
+      if ((mode === "time" ? seconds : reps) == null) return ungraded();
+      const sides = logical.get(target.setNumber) ?? [];
+      sides.push(target);
+      logical.set(target.setNumber, sides);
+    }
+    for (const targets of logical.values()) {
+      const matched = targets.map((target) =>
+        rows.find(
+          (row) =>
+            row.setNumber === target.setNumber &&
+            (row.side ?? "both") === target.side &&
+            !row.isWarmup,
+        ),
+      );
+      const bilateral = targets.some((target) => target.side === "both");
+      if (
+        (!bilateral &&
+          !(
+            targets.some((target) => target.side === "left") &&
+            targets.some((target) => target.side === "right")
+          )) ||
+        (bilateral && targets.length !== 1)
+      )
+        return ungraded();
+      sets.push({
+        done: matched.every((row) => row?.completed === true),
+        weight: Math.min(
+          ...matched.map((row) => (row ? fromKilograms(loggedWeightKg(row), unit) : 0)),
+        ),
+        reps: Math.min(...matched.map((row) => row?.reps ?? 0)),
+        seconds: Math.min(...matched.map((row) => row?.durationSeconds ?? 0)),
+      });
+    }
+  }
+  return {
+    date: actual.date,
+    evaluation: "graded",
+    target: { mode, sets: sets.length, reps, seconds },
+    sets,
+  };
 }
 
 /** How a modality is logged, and therefore which policies can drive it. */
@@ -324,7 +412,7 @@ export function toPrescriptionInput(input: {
       ...toExerciseConfig(input.planned, input.facts, input.unit),
       sessionIndex: performed,
     },
-    entries: input.sessions.map((session) => toLoggedEntry(session, input.unit)),
+    entries: input.sessions.map((session) => toGradingEntry(session, input.unit)),
     unit: input.unit,
     cyclePolicy: input.cyclePolicy,
   };

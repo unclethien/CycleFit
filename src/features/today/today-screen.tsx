@@ -21,6 +21,7 @@ import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { EndedCycleCard } from "@/features/reviews/ended-cycle-card";
 import { CheckinSection } from "@/features/today/checkin-form";
 import { CycleProgress } from "@/features/today/cycle-progress";
+import { OfflineReadiness } from "@/features/today/offline-readiness";
 import { TodayPushTriggers } from "@/features/today/push-triggers";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
@@ -215,6 +216,12 @@ export function TodayScreen() {
           */}
           <TodayPushTriggers />
           <TodaySyncBadge />
+          {/*
+            Beside the queue pill, never folded into it: "this device can open
+            today's workout offline" and "this device has work the server has
+            not taken yet" are independent, and either can be true alone.
+          */}
+          <OfflineReadiness />
           {/*
             A finished cycle is the one thing more urgent than today's workout:
             there is no workout until the next fourteen days are planned. Asked

@@ -222,6 +222,16 @@ async function stripQueuedProvenance(page: Page): Promise<number> {
             if (row.kind !== "start_session") continue;
             delete row.payload["planRevision"];
             delete row.payload["plannedFor"];
+            // Pre-upgrade clients also had no captured targets or frozen
+            // context. Keeping today's context while deleting its matching
+            // provenance creates a corrupt modern payload, not a legacy one.
+            delete row.payload["startContext"];
+            for (const log of row.payload["exerciseLogs"] as Record<
+              string,
+              unknown
+            >[]) {
+              delete log["targetSnapshot"];
+            }
             store.put(row);
             stripped += 1;
           }

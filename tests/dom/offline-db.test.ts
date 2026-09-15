@@ -1,17 +1,20 @@
 import "fake-indexeddb/auto";
 
 import Dexie, { type Table } from "dexie";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   clearSnapshot,
   createOfflineDb,
+  readRefreshMeta,
   readSnapshot,
   writeSnapshot,
+  SNAPSHOT_REFRESH_KEY,
   type OfflineDb,
   type PendingOp,
 } from "@/lib/offline/db";
 import { enqueueOperation } from "@/lib/offline/queue";
+import { refreshSnapshot } from "@/lib/offline/snapshot-refresh";
 import { SNAPSHOT_KEYS, type WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
 import { completeSet, editSet } from "../fixtures/offline-operations";
@@ -285,5 +288,100 @@ describe("the snapshot cache", () => {
     expect(await readSnapshot(db)).toBeNull();
     // The cache is disposable. Unsent work never is.
     expect(await db.pendingOps.count()).toBe(1);
+  });
+});
+
+/**
+ * The fence that decides which refresh may replace the cache.
+ *
+ * It lives in the snapshot store as a reserved string key, so the properties
+ * worth proving are about what OTHER readers see and about what survives a
+ * write that goes wrong halfway.
+ */
+describe("the refresh fence", () => {
+  it("is invisible to a reader that only knows the snapshot keys", async () => {
+    const { db } = freshDb();
+    const payload = snapshotPayload();
+
+    await refreshSnapshot({ db, fetchSnapshot: () => Promise.resolve(payload) });
+
+    // The row is there…
+    expect(await db.snapshot.get(SNAPSHOT_REFRESH_KEY)).toBeDefined();
+    expect(await db.snapshot.count()).toBe(SNAPSHOT_KEYS.length + 1);
+    // …and the snapshot reads exactly as it did before the fence existed,
+    // which is what makes it safe to add without a store version.
+    expect(await readSnapshot(db)).toEqual(payload);
+  });
+
+  it("initialises from a cache written before it existed, without invalidating it", async () => {
+    const { db } = freshDb();
+    const payload = snapshotPayload();
+    await writeSnapshot(db, payload);
+
+    expect(await readRefreshMeta(db)).toEqual({
+      issuedGeneration: 0,
+      committedGeneration: 0,
+      requestId: null,
+      outcome: null,
+    });
+    expect(await readSnapshot(db)).toEqual(payload);
+  });
+
+  it("rolls the whole replacement back when the rows do not read back", async () => {
+    const { db } = freshDb();
+    const previous = snapshotPayload();
+    await refreshSnapshot({ db, fetchSnapshot: () => Promise.resolve(previous) });
+    const committed = (await readRefreshMeta(db)).committedGeneration;
+
+    // Storage that accepts a write and hands back something else. Rare, and
+    // exactly the case a write-then-read verification exists for: without the
+    // rollback the device would be left with rows nobody has read successfully.
+    const bulkGet = vi.spyOn(db.snapshot, "bulkGet").mockResolvedValueOnce([
+      { key: "activeSession", value: null },
+      { key: "todayPlan", value: null },
+      // Not what the refresh below writes: the rows read back as the copy
+      // that was already there.
+      { key: "exerciseNames", value: previous.exerciseNames },
+      { key: "preferences", value: previous.preferences },
+    ]);
+
+    await expect(
+      refreshSnapshot({
+        db,
+        fetchSnapshot: () => Promise.resolve(snapshotPayload({ exerciseNames: [] })),
+      }),
+    ).rejects.toThrow(/read back/);
+
+    bulkGet.mockRestore();
+
+    // The previous copy is still whole, and the fence still points at it.
+    expect(await readSnapshot(db)).toEqual(previous);
+    const meta = await readRefreshMeta(db);
+    expect(meta.committedGeneration).toBe(committed);
+    expect(meta.outcome?.kind).toBe("failed");
+  });
+
+  it("keeps the previous rows and the queue when a refresh fails", async () => {
+    const { db } = freshDb();
+    const previous = snapshotPayload();
+    await refreshSnapshot({ db, fetchSnapshot: () => Promise.resolve(previous) });
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+
+    await expect(
+      refreshSnapshot({
+        db,
+        fetchSnapshot: () => Promise.reject(new TypeError("Failed to fetch")),
+      }),
+    ).rejects.toThrow(/Failed to fetch/);
+
+    expect(await readSnapshot(db)).toEqual(previous);
+    expect(await db.pendingOps.count()).toBe(1);
+
+    const meta = await readRefreshMeta(db);
+    // The request that failed is the one marked failed; the copy the device
+    // still holds is the one that committed before it.
+    expect(meta.issuedGeneration).toBe(2);
+    expect(meta.committedGeneration).toBe(1);
+    expect(meta.outcome).toMatchObject({ kind: "failed" });
   });
 });

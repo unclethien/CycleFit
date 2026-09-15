@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { exerciseTargetSnapshotSchema } from "@/domain/workouts/exercise-target-snapshot";
+import { sessionStartContextSchema } from "@/domain/workouts/session-start-context";
 
 /**
  * The offline queue's wire contract (docs/OFFLINE_SYNC.md §2, §7).
@@ -107,6 +109,7 @@ const plannedSetLog = setMeasurements.extend({
 });
 
 const plannedExerciseLog = z.object({
+  targetSnapshot: exerciseTargetSnapshotSchema.optional(),
   id: uuid,
   /** Null for an exercise added mid-workout that no plan row describes. */
   plannedExerciseId: uuid.nullish(),
@@ -124,20 +127,64 @@ const plannedExerciseLog = z.object({
  * server cannot expand a plan and hand ids back to a phone with no network, and
  * every later operation in the session targets these same ids.
  */
-const startSessionPayload = z.object({
-  cycleId: uuid.nullish(),
-  /** Copied from the original cached plan; replay must never invent provenance. */
-  planRevision: z.int().min(0).max(2_147_483_647).optional(),
-  plannedFor: localDate.optional(),
-  /** Null marks an ad-hoc workout that no planned day describes. */
-  workoutDayId: uuid.nullish(),
-  startedAt: instant,
-  timezone: z.string().trim().max(64).optional(),
-  energy: fivePointScale.optional(),
-  soreness: fivePointScale.optional(),
-  notes: noteText.optional(),
-  exerciseLogs: z.array(plannedExerciseLog).max(MAX_EXERCISE_LOGS_PER_SESSION),
-});
+const startSessionPayload = z
+  .object({
+    startContext: sessionStartContextSchema.optional(),
+    cycleId: uuid.nullish(),
+    /** Copied from the original cached plan; replay must never invent provenance. */
+    planRevision: z.int().min(0).max(2_147_483_647).optional(),
+    plannedFor: localDate.optional(),
+    /** Null marks an ad-hoc workout that no planned day describes. */
+    workoutDayId: uuid.nullish(),
+    startedAt: instant,
+    timezone: z.string().trim().max(64).optional(),
+    energy: fivePointScale.optional(),
+    soreness: fivePointScale.optional(),
+    notes: noteText.optional(),
+    exerciseLogs: z.array(plannedExerciseLog).max(MAX_EXERCISE_LOGS_PER_SESSION),
+  })
+  .superRefine((payload, ctx) => {
+    const context = payload.startContext;
+    if (!context) return;
+    const accepted = new Set(context.acceptedSlotIds);
+    for (const slot of context.baseSlots) {
+      if (!accepted.has(slot.id)) continue;
+      const log = payload.exerciseLogs.find((log) => log.id === slot.exerciseLogId);
+      if (
+        !log?.targetSnapshot ||
+        log.targetSnapshot.exerciseId !== slot.exerciseId ||
+        log.targetSnapshot.plannedExerciseId !== slot.id
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["exerciseLogs"],
+          message: "Frozen accepted slots require their original captured targets.",
+        });
+    }
+    if (context.version !== 2) return;
+    // A shorter version logs the accepted work and nothing else. An extra row
+    // for a deferred slot would be a performance nobody performed; a missing
+    // one would be a slot the user agreed to do with nowhere to record it.
+    if (payload.exerciseLogs.length !== context.acceptedSlotIds.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["exerciseLogs"],
+        message: "A shorter workout logs exactly the work it accepted.",
+      });
+    if (
+      payload.exerciseLogs.some(
+        (log) =>
+          log.plannedExerciseId != null &&
+          context.baseSlots.some((slot) => slot.id === log.plannedExerciseId) &&
+          !accepted.has(log.plannedExerciseId),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["exerciseLogs"],
+        message: "Deferred work cannot carry a logged exercise.",
+      });
+  });
 
 const completeSetPayload = setMeasurements.extend({
   completedAt: instant,

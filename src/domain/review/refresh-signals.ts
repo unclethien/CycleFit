@@ -6,6 +6,10 @@ import {
   type ReviewCycleInput,
 } from "@/domain/metrics/inputs";
 import {
+  deferredSlotIdsOf,
+  readSessionStartContext,
+} from "@/domain/workouts/session-start-context";
+import {
   MAX_TENURE_CYCLES,
   type ExerciseRole,
   type ReviewMetrics,
@@ -92,6 +96,11 @@ export function withRefreshSignals(
  * exercise did the slot's work with another movement, so the slot was not
  * skipped — and a swap the user made themselves is not evidence that the app
  * should make one for them.
+ *
+ * Work a time budget deferred is not a skip either, and for a stronger reason:
+ * the session never asked for it. Counting it would make an exercise that
+ * happened to sit at the end of two rushed days look like one the user avoids,
+ * and the app would offer to replace it on the strength of its own suggestion.
  */
 export function skippedSessionsByExercise(
   input: ReviewCycleInput,
@@ -108,6 +117,10 @@ export function skippedSessionsByExercise(
     // left to have skipped anything against.
     if (!slots) continue;
 
+    const deferred = new Set(
+      deferredSlotIdsOf(readSessionStartContext(session.startContext)),
+    );
+
     const worked = new Set(
       session.exerciseLogs
         .filter((log) => log.sets.some(isCompletedWorkingSet))
@@ -117,7 +130,7 @@ export function skippedSessionsByExercise(
     );
 
     for (const slot of slots) {
-      if (worked.has(slot.id)) continue;
+      if (worked.has(slot.id) || deferred.has(slot.id)) continue;
       skipped.set(slot.exerciseId, (skipped.get(slot.exerciseId) ?? 0) + 1);
     }
   }

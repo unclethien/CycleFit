@@ -23,7 +23,7 @@ import { PRESCRIPTION_KINDS } from "@/domain/progression/policies";
  */
 
 /** Bumped whenever `ReviewMetrics` changes shape. */
-export const REVIEW_METRICS_SCHEMA_VERSION = 2;
+export const REVIEW_METRICS_SCHEMA_VERSION = 4;
 
 export { ALLOWED_ACTION_KINDS };
 export type { AllowedActionKind };
@@ -156,6 +156,25 @@ export const UNREAD_REFRESH_SIGNALS: ReviewRefreshSignals = {
   interestScore: null,
 };
 
+/**
+ * What the original plan asked for, next to what the session accepted.
+ *
+ * `plannedSets` is always the work the session actually asked of the user, so
+ * every completion percentage stays a percentage of a workout somebody agreed
+ * to do. These two say what a time budget set aside before it began:
+ * `originalPlannedSets` is the untrimmed day and `deferredSets` is the
+ * difference, which is intent rather than a miss and is reported as such.
+ *
+ * Optional, and absent means none of it happened: a cycle with no shorter
+ * workout in it reads as zero deferred sets and an original ask equal to the
+ * planned one, which is what it is. Both are always written by
+ * `@/domain/metrics/review`.
+ */
+const deferrableSetsShape = {
+  originalPlannedSets: z.int().nonnegative().optional(),
+  deferredSets: z.int().nonnegative().optional(),
+} as const;
+
 export const reviewExerciseMetricsSchema = z.strictObject({
   ...reviewRefreshSignalsSchema.shape,
   exerciseId: z.uuid(),
@@ -166,8 +185,27 @@ export const reviewExerciseMetricsSchema = z.strictObject({
   sessions: z.int().nonnegative(),
   plannedSets: z.int().nonnegative(),
   completedSets: z.int().nonnegative(),
+  ...deferrableSetsShape,
   status: z.enum(REVIEW_EXERCISE_STATUSES),
   stallCount: z.int().nonnegative(),
+  targetEvaluation: z.enum(["graded", "legacy-unknown", "non-evaluable"]).optional(),
+  capturedTarget: z
+    .strictObject({
+      sets: z.int().nonnegative(),
+      reps: z.number().nullable(),
+      seconds: z.number().nullable(),
+    })
+    .nullable()
+    .optional(),
+  latestCompletion: z
+    .strictObject({
+      sets: z.int().nonnegative(),
+      min: z.number().nullable(),
+      max: z.number().nullable(),
+      unit: z.enum(["s", "reps"]).nullable(),
+    })
+    .nullable()
+    .optional(),
   trend: z.strictObject({
     metric: z.enum(REVIEW_TREND_METRICS).nullable(),
     first: z.number().nullable(),
@@ -199,6 +237,7 @@ export const reviewMetricsSchema = z.strictObject({
   abandonedWorkouts: z.int().nonnegative(),
   plannedSets: z.int().nonnegative(),
   completedSets: z.int().nonnegative(),
+  ...deferrableSetsShape,
   exercises: z.array(reviewExerciseMetricsSchema),
   /** Exercise ids whose `stallCount` reached the policy's deload threshold. */
   stalls: z.array(z.uuid()),

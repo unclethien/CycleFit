@@ -1,0 +1,267 @@
+import { afterAll, beforeEach, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { db, pool } from "@/server/db/client";
+import {
+  exerciseLogs,
+  exercises,
+  plannedExercises,
+  users,
+  userProfiles,
+  workoutDays,
+} from "@/server/db/schema";
+import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import { findSessionDetail } from "@/server/repositories/session-history";
+import {
+  captureCycleRevision,
+  advanceCycleRevision,
+} from "@/server/repositories/cycle-revisions";
+import {
+  previewWorkoutRecovery,
+  recoverWorkout,
+} from "@/server/services/workout-recovery";
+import { materializeSession } from "@/lib/workouts/materialize-session";
+import {
+  workoutOperationSchema,
+  type WorkoutOperation,
+} from "@/lib/workouts/operations";
+import { resetCatalog, seedCatalog } from "../fixtures/exercise-catalog";
+import { resetWorkouts, seedPlan, type SeededPlan } from "../fixtures/workout-plan";
+import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
+
+let userId: string;
+let plan: SeededPlan;
+const NOW = new Date("2026-08-25T18:00:00Z");
+
+beforeEach(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  const catalog = await seedCatalog();
+  userId = uuidv7();
+  await db
+    .insert(users)
+    .values({ id: userId, username: "captured-targets", displayName: "Lifter" });
+  await db
+    .insert(userProfiles)
+    .values({ userId, timezone: "America/Chicago", unitSystem: "metric" });
+  plan = await seedPlan({ userId, catalog, startsOn: "2026-08-25" });
+  const target = plan.planned[0]!;
+  await db
+    .update(exercises)
+    .set({ modality: "isometric", laterality: "bilateral" })
+    .where(eq(exercises.id, target.exerciseId));
+  await db
+    .update(plannedExercises)
+    .set({
+      targetDurationSeconds: 45,
+      targetLoadKg: null,
+      repMin: null,
+      repMax: null,
+      progressionStrategy: "time_progression",
+    })
+    .where(eq(plannedExercises.id, target.id));
+});
+
+afterAll(async () => {
+  await resetWorkouts();
+  await resetCatalog();
+  await db.delete(users);
+  await pool.end();
+});
+
+async function apply(operation: WorkoutOperation) {
+  const result = await applyWorkoutOperation({ userId, operation });
+  expect(result.status, JSON.stringify(result)).toBe("applied");
+}
+
+async function capturedStart(now = NOW) {
+  const snapshot = await getWorkoutSnapshot(userId, now);
+  if (!snapshot.todayPlan) throw new Error("Expected today's plan");
+  const session = materializeSession(snapshot.todayPlan, {
+    now,
+    timezone: "America/Chicago",
+    exerciseNames: snapshot.exerciseNames,
+  });
+  return workoutOperationSchema.options[0].parse({
+    operationId: uuidv7(),
+    kind: "start_session",
+    entityId: session.sessionId,
+    payload: session.payload,
+  });
+}
+
+it("advances timed targets from 45 to 50 to 55 through snapshot, capture, persisted actuals and history", async () => {
+  const sessionIds: string[] = [];
+  for (const [index, seconds] of [45, 50, 55].entries()) {
+    const now = new Date(NOW.getTime() + index * 3_600_000);
+    const start = await capturedStart(now);
+    const log = start.payload.exerciseLogs[0]!;
+    expect(log.targetSnapshot?.sets.map((set) => set.values.durationSeconds)).toEqual([
+      seconds,
+      seconds,
+      seconds,
+    ]);
+    await apply(start);
+    const active = (await getWorkoutSnapshot(userId, now)).activeSession!;
+    expect(active.startContext).toEqual(start.payload.startContext);
+    expect(active.exerciseLogs[0]?.targetSnapshot).toEqual(log.targetSnapshot);
+    expect(
+      active.exerciseLogs[0]?.setLogs.every(
+        (set) => set.durationSeconds === null && !set.completed,
+      ),
+    ).toBe(true);
+    for (const set of log.setLogs) {
+      await apply({
+        operationId: uuidv7(),
+        kind: "complete_set",
+        entityId: set.id,
+        payload: {
+          durationSeconds: seconds,
+          completedAt: new Date(now.getTime() + 60_000).toISOString(),
+        },
+      });
+    }
+    await apply({
+      operationId: uuidv7(),
+      kind: "finish_session",
+      entityId: start.entityId,
+      payload: { completedAt: new Date(now.getTime() + 120_000).toISOString() },
+    });
+    sessionIds.push(start.entityId);
+  }
+  await db
+    .update(plannedExercises)
+    .set({ targetDurationSeconds: 90 })
+    .where(eq(plannedExercises.id, plan.planned[0]!.id));
+  await db
+    .update(workoutDays)
+    .set({ name: "Changed after training" })
+    .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+  for (const [index, sessionId] of sessionIds.entries()) {
+    const history = await findSessionDetail(userId, sessionId);
+    expect(history?.dayName).toBe("Training day 0");
+    expect(history?.exercises[0]?.targetSnapshot?.sets[0]?.values.durationSeconds).toBe(
+      [45, 50, 55][index],
+    );
+    expect(history?.exercises[0]?.sets.map((set) => set.durationSeconds)).toEqual(
+      Array(3).fill([45, 50, 55][index]),
+    );
+  }
+});
+
+it("retains every intended row after all actual rows are removed", async () => {
+  const start = await capturedStart();
+  await apply(start);
+  const log = start.payload.exerciseLogs[0]!;
+  for (const set of log.setLogs)
+    await apply({
+      operationId: uuidv7(),
+      kind: "remove_set",
+      entityId: set.id,
+      payload: {},
+    });
+  await apply({
+    operationId: uuidv7(),
+    kind: "finish_session",
+    entityId: start.entityId,
+    payload: { completedAt: "2026-08-25T18:30:00Z" },
+  });
+  const history = await findSessionDetail(userId, start.entityId);
+  expect(history?.exercises[0]?.sets).toEqual([]);
+  expect(history?.exercises[0]?.targetSnapshot).toEqual(log.targetSnapshot);
+});
+
+it("rejects a frozen context whose referenced log has lost its targets", async () => {
+  const start = await capturedStart();
+  delete start.payload.exerciseLogs[0]!.targetSnapshot;
+  const result = await applyWorkoutOperation({ userId, operation: start });
+  expect(result.status).toBe("rejected");
+  expect((await getWorkoutSnapshot(userId, NOW)).activeSession).toBeNull();
+});
+
+it("refuses recovery when a context-referenced log has lost its targets", async () => {
+  const start = await capturedStart();
+  await db.transaction(async (tx) => {
+    await captureCycleRevision(tx, userId, plan.cycleId);
+    await tx
+      .update(workoutDays)
+      .set({ name: "Changed name" })
+      .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+    await advanceCycleRevision(tx, userId, plan.cycleId);
+  });
+  delete start.payload.exerciseLogs[0]!.targetSnapshot;
+  const preview = await previewWorkoutRecovery(userId, start);
+  expect(preview.ok).toBe(false);
+  expect((await getWorkoutSnapshot(userId, NOW)).activeSession).toBeNull();
+});
+
+it("recovers the original context and targets after a newer plan revision", async () => {
+  const start = await capturedStart();
+  await db.transaction(async (tx) => {
+    await captureCycleRevision(tx, userId, plan.cycleId);
+    await tx
+      .update(plannedExercises)
+      .set({ targetDurationSeconds: 90 })
+      .where(eq(plannedExercises.id, plan.planned[0]!.id));
+    await tx
+      .update(workoutDays)
+      .set({ name: "New training name" })
+      .where(eq(workoutDays.id, plan.dayIdByOffset[0]!));
+    await advanceCycleRevision(tx, userId, plan.cycleId);
+  });
+  const rejected = await applyWorkoutOperation({ userId, operation: start });
+  expect(rejected.status).toBe("rejected");
+  const preview = await previewWorkoutRecovery(userId, start);
+  if (!preview.ok) throw new Error(preview.message);
+  const original = preview.candidates.find(
+    (candidate) => candidate.revision === start.payload.planRevision,
+  );
+  expect(original).toBeDefined();
+  const recovered = await recoverWorkout(userId, start, original!.token);
+  expect(recovered.status, JSON.stringify(recovered)).toBe("applied");
+  const active = (await getWorkoutSnapshot(userId, NOW)).activeSession;
+  expect(active?.startContext).toEqual(start.payload.startContext);
+  expect(active?.exerciseLogs[0]?.targetSnapshot).toEqual(
+    start.payload.exerciseLogs[0]?.targetSnapshot,
+  );
+});
+
+it("captures every accepted target and writes no row for the deferred slot", async () => {
+  const day = plan.planned.filter((row) => row.dayOffset === 0);
+  const deferred = day.at(-1);
+  if (deferred === undefined) throw new Error("fixture produced no day to shorten");
+  await makeDeferrable(deferred.exerciseId);
+
+  const { operation, selection } = await shorterStart({ userId, now: NOW });
+  expect(selection.deferredSlotIds).toEqual([deferred.id]);
+  await apply(operation);
+
+  // Work nobody is going to perform gets no row to perform it in — not an
+  // empty log, not a log of skipped sets.
+  const rows = await db
+    .select({ plannedExerciseId: exerciseLogs.plannedExerciseId })
+    .from(exerciseLogs)
+    .where(eq(exerciseLogs.sessionId, operation.entityId));
+  expect(rows.map((row) => row.plannedExerciseId).sort()).toEqual(
+    [...selection.acceptedSlotIds].sort(),
+  );
+
+  // The accepted half is an ordinary workout: same frozen targets, same
+  // timed prescription, read back from the database that stored them.
+  const active = (await getWorkoutSnapshot(userId, NOW)).activeSession;
+  expect(active?.exerciseLogs.map((log) => log.targetSnapshot)).toEqual(
+    operation.payload.exerciseLogs.map((log) => log.targetSnapshot),
+  );
+  expect(active?.exerciseLogs[0]?.targetSnapshot?.sets[0]?.values.durationSeconds).toBe(
+    45,
+  );
+
+  // The deferred slot survives on the session's own account of the day.
+  const context = active?.startContext;
+  expect(context?.version).toBe(2);
+  expect(
+    context?.baseSlots.find((slot) => slot.id === deferred.id)?.exerciseLogId,
+  ).toBeNull();
+});

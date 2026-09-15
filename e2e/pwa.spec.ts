@@ -1,4 +1,76 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+/** What the worker replies with; `src/lib/offline/shell-probe-protocol.ts`. */
+type ProbeEntry = { url: string; kind: "route" | "script" | "style"; cached: boolean };
+type ProbeReply = { buildId: string; entries: ProbeEntry[] };
+
+const SHELL_ROUTES = ["/today", "/workout", "/~offline"];
+
+/**
+ * Asks the controlling worker the same question the app asks it.
+ *
+ * The request is posted from inside the page rather than through the client
+ * module, because `page.evaluate` runs a serialized function in the browser and
+ * cannot import one. The protocol literal is therefore restated here, which is
+ * the point: if the worker's half of the contract drifts, this goes red.
+ */
+async function probeShell(page: Page, id: string): Promise<ProbeReply> {
+  const reply = await page.evaluate(async (probeId) => {
+    await navigator.serviceWorker.ready;
+    const controller = navigator.serviceWorker.controller;
+    if (controller === null) return null;
+
+    return await new Promise<unknown>((resolve) => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(null), 10_000);
+
+      channel.port1.onmessage = (event: MessageEvent) => {
+        clearTimeout(timer);
+        resolve(event.data);
+      };
+
+      controller.postMessage(
+        { type: "cyclefit:shell-probe", version: 1, id: probeId },
+        [channel.port2],
+      );
+    });
+  }, id);
+
+  if (reply === null) {
+    throw new Error("no controlling worker answered the shell probe");
+  }
+
+  return reply as ProbeReply;
+}
+
+/**
+ * The page-side reading of a reply, restated for the same reason as above.
+ *
+ * The rule itself belongs to `probeShellReadiness` and is pinned in
+ * `tests/unit/shell-readiness.test.ts`; what this proves is that a real worker
+ * with a real precache produces entries the rule reads as a whole shell.
+ */
+function summarize(reply: ProbeReply) {
+  const missing = reply.entries.filter((entry) => !entry.cached).map((e) => e.url);
+  const routes = reply.entries
+    .filter((entry) => entry.kind === "route")
+    .map((entry) => entry.url);
+
+  return {
+    missing,
+    complete:
+      reply.entries.length > 0 &&
+      missing.length === 0 &&
+      SHELL_ROUTES.every((route) => routes.includes(route)),
+  };
+}
+
+/** Puts the page under the worker's control, which a first load is not. */
+async function controlledPage(page: Page) {
+  await page.goto("/today");
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+}
 
 /**
  * PWA shell journeys (PWA.md §6 test list).
@@ -59,6 +131,15 @@ test.describe("progressive web app shell", () => {
     // …each with an explicit revision, so a redeploy cannot leave a stale
     // shell cached. Without this the precache entry would be bare.
     expect(source).toMatch(/revision:\s*"[^"]+"/);
+
+    /*
+     * And that revision is the deploy joined to a digest of the assets the
+     * shell references, not the deploy alone. A bare commit SHA cannot tell two
+     * builds of the same commit apart, so a rebuild that emitted different
+     * chunk names would leave the old shell HTML cached beside the new chunks
+     * it does not reference.
+     */
+    expect(source).toMatch(/revision:\s*"[^".]+\.[0-9a-f]{16}"/);
   });
 
   test("serves the pre-paint theme script in a form the browser will run", async ({
@@ -222,6 +303,76 @@ test.describe("progressive web app shell", () => {
     }
 
     await expect(page.getByRole("heading", { name: "Workout" })).toBeVisible();
+  });
+
+  test("answers a shell probe out of its own precache", async ({ page }) => {
+    await controlledPage(page);
+
+    const reply = await probeShell(page, "e2e-shell-probe-complete");
+
+    /*
+     * The build identity is the shell's precache revision: the deploy joined to
+     * a digest of the emitted assets. The dot is what says both halves are
+     * there — a bare SHA would mean the binding was lost.
+     */
+    expect(reply.buildId).toMatch(/^[^.]+\.[0-9a-f]{16}$/);
+
+    for (const route of SHELL_ROUTES) {
+      expect(reply.entries).toContainEqual({ url: route, kind: "route", cached: true });
+    }
+
+    // The worker reads the chunks out of the cached documents, so a shell that
+    // referenced nothing would be a broken extraction rather than a light page.
+    const assets = reply.entries.filter((entry) => entry.kind !== "route");
+    expect(assets.length).toBeGreaterThan(0);
+    expect(assets.every((entry) => entry.url.startsWith("/_next/static/"))).toBe(true);
+
+    expect(summarize(reply)).toEqual({ missing: [], complete: true });
+  });
+
+  test("reports a partial shell once a required asset is evicted", async ({ page }) => {
+    /**
+     * The check has to answer for what is in the cache now, not for what was
+     * put there at install. Browsers evict, iOS most of all (PWA.md §3), and a
+     * status line that could not notice would be promising a cold start that
+     * fails in the gym.
+     */
+    await controlledPage(page);
+
+    const before = await probeShell(page, "e2e-shell-probe-before-eviction");
+    const asset = before.entries.find((entry) => entry.kind === "script");
+    expect(asset).toBeDefined();
+    const evictedUrl = asset?.url ?? "";
+
+    const deleted = await page.evaluate(async (pathname) => {
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          if (new URL(request.url).pathname === pathname) {
+            return await cache.delete(request);
+          }
+        }
+      }
+      return false;
+    }, evictedUrl);
+
+    expect(deleted).toBe(true);
+
+    const after = await probeShell(page, "e2e-shell-probe-after-eviction");
+
+    expect(after.entries).toContainEqual({
+      url: evictedUrl,
+      kind: "script",
+      cached: false,
+    });
+    expect(summarize(after)).toEqual({ missing: [evictedUrl], complete: false });
+    // The same worker, so the same shell — only its contents changed.
+    expect(after.buildId).toBe(before.buildId);
+
+    // An evicted chunk costs the offline cold start, not the app: online, the
+    // precache route falls back to the network and the page still renders.
+    await page.reload();
+    await expect(page.getByTestId("nav-today")).toBeVisible();
   });
 
   test("shows install guidance when not running standalone", async ({ page }) => {

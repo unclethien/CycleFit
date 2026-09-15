@@ -25,7 +25,10 @@ import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 import { createOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listGroupOps, toOperation } from "@/lib/offline/queue";
 import { startWorkout, sessionQueueGroup } from "@/features/workouts/start-workout";
+import { signPreparationProof } from "@/server/workouts/preparation-token";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import { buildStartSession, resetWorkouts, seedPlan } from "../fixtures/workout-plan";
+import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
 import {
   resetCatalog,
   seedCatalog,
@@ -267,6 +270,70 @@ describe("cycle revisions and original start provenance", () => {
       offline.close();
       await offline.delete();
     }
+  });
+
+  it("accepts a shortened start only under the revision and date its proof names", async () => {
+    const plan = await seedPlan({ userId, catalog });
+    const day = plan.planned.filter((row) => row.dayOffset === 0);
+    const deferrable = day.at(-1);
+    if (deferrable === undefined) throw new Error("fixture produced no day to shorten");
+    await makeDeferrable(deferrable.exerciseId);
+
+    const { operation } = await shorterStart({
+      userId,
+      now: new Date("2026-08-24T18:00:00Z"),
+    });
+    const context = operation.payload.startContext;
+    if (context?.version !== 2) throw new Error("the start carries no time budget");
+    const facts = readPreparationFacts(context.timeBudget.proof);
+    if (!facts) throw new Error("the proof does not read back");
+
+    // Both forgeries are signed by this very server, so the signature is
+    // genuine and only the statement is wrong: a proof issued for the next
+    // revision of this day, and one issued for the day after.
+    for (const elsewhere of [
+      { planRevision: facts.planRevision + 1 },
+      { plannedFor: "2026-08-25" },
+    ]) {
+      const outcome = await applyWorkoutOperation({
+        userId,
+        operation: {
+          ...operation,
+          operationId: uuidv7(),
+          payload: {
+            ...operation.payload,
+            startContext: {
+              ...context,
+              timeBudget: {
+                ...context.timeBudget,
+                proof: signPreparationProof({ ...facts, ...elsewhere }),
+              },
+            },
+          },
+        },
+      });
+      expect(outcome, JSON.stringify(elsewhere)).toMatchObject({
+        status: "rejected",
+        reason: "conflict",
+        message:
+          "The time-budget proof describes a different workout. Keep this workout queued.",
+      });
+      expect(await db.select().from(workoutSessions)).toHaveLength(0);
+    }
+
+    // The proof the server actually issued for this revision of this day.
+    expect(await applyWorkoutOperation({ userId, operation })).toMatchObject({
+      status: "applied",
+    });
+    const [session] = await db
+      .select()
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, operation.entityId));
+    expect(session).toMatchObject({
+      originalPlanRevision: 0,
+      originalPlannedFor: "2026-08-24",
+    });
+    expect(session?.startContext?.version).toBe(2);
   });
 
   it.each([{ planRevision: 1 }, { plannedFor: "2026-08-25" }])(

@@ -21,6 +21,8 @@ import {
 } from "@/server/db/schema";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
+import { verifyPreparationProof } from "@/server/workouts/preparation-token";
+import { bucketFor } from "@/domain/planning/pattern-slugs";
 import {
   CATALOG,
   resetCatalog,
@@ -134,6 +136,9 @@ describe("the snapshot's shape", () => {
       bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
+      // The zone `todayPlan.date` was computed in, so the device can judge
+      // whether its saved copy is still for today without asking again.
+      timezone: "America/Chicago",
     });
   });
 
@@ -190,7 +195,22 @@ describe("the snapshot's shape", () => {
       bodyweightRecordedOn: null,
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
+      // No profile row still leaves a zone that decided the day, and that is
+      // the one the device has to compare its saved date against.
+      timezone: "America/Chicago",
     });
+  });
+
+  it("states the zone the plan date was computed in, even with no profile zone", async () => {
+    await db.delete(userProfiles).where(eq(userProfiles.userId, userId));
+    await seedPlanStartingSoThat(0);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    // Without this the device reads "this copy cannot say which day it is
+    // for" and can never tell today's copy from yesterday's.
+    expect(snapshot.preferences.timezone).not.toBeNull();
+    expect(snapshot.todayPlan?.date).toBe(localDateIn(snapshot.preferences.timezone!));
   });
 
   it("is empty rather than absent for a user with no cycle", async () => {
@@ -1141,5 +1161,156 @@ describe("one cycle at a time", () => {
         .from(trainingCycles)
         .where(eq(trainingCycles.userId, userId)),
     ).toHaveLength(2);
+  });
+});
+
+/**
+ * The signed statement of what today's workout is made of, carried in the same
+ * cache the logger already works from.
+ *
+ * The device decides a shorter version of the day offline; the server re-decides
+ * it from this proof when the start syncs. That only works if the proof says
+ * exactly what the plan says, if it says the same bytes every time the cache is
+ * refreshed, and if it never quietly invents a movement pattern the catalog does
+ * not have.
+ */
+describe("the preparation proof", () => {
+  it("verifies, and names exactly the slots and blocks of today's plan", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const day = plan.dayIdByOffset[0];
+    const first = plannedForDay(plan, 0)[0];
+    if (day === undefined || first === undefined) throw new Error("fixture is empty");
+
+    const groupId = uuidv7();
+    await db.insert(exerciseGroups).values({
+      id: groupId,
+      workoutDayId: day,
+      kind: "superset",
+      label: "A",
+      restSecondsAfter: 90,
+      position: 0,
+    });
+    await db
+      .update(plannedExercises)
+      .set({ groupId, groupPosition: 1 })
+      .where(eq(plannedExercises.id, first.id));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const token = snapshot.todayPlan?.preparation;
+    if (token == null) throw new Error("today's plan carries no preparation proof");
+
+    const facts = verifyPreparationProof(token);
+    expect(facts).not.toBeNull();
+    expect(facts).toMatchObject({
+      version: 1,
+      userId,
+      cycleId: plan.cycleId,
+      workoutDayId: day,
+      planRevision: 0,
+      plannedFor: localDateIn("America/Chicago"),
+      selectorVersion: 1,
+      protectionPolicyVersion: 1,
+      durationEstimatorVersion: 1,
+    });
+    expect(facts?.groups).toEqual([
+      { id: groupId, kind: "superset", restSecondsAfter: 90, position: 0 },
+    ]);
+    // Every planned slot, with the block membership the estimator needs — a
+    // proof that described fewer slots than the plan would let an omission
+    // travel as if it had been decided.
+    expect(facts?.slots.map((slot) => slot.id).sort()).toEqual(
+      plannedForDay(plan, 0)
+        .map((row) => row.id)
+        .sort(),
+    );
+    expect(facts?.slots.find((slot) => slot.id === first.id)?.groupId).toBe(groupId);
+    expect(facts?.slots.find((slot) => slot.id === first.id)?.exerciseId).toBe(
+      first.exerciseId,
+    );
+    expect(facts?.slots.find((slot) => slot.id === first.id)?.patternBucket).toBe(
+      bucketFor(catalog.specByIndex[0]?.patternSlug ?? ""),
+    );
+  });
+
+  it("states the same bytes on every refresh of the same day", async () => {
+    await seedPlanStartingSoThat(0);
+
+    const first = await getWorkoutSnapshot(userId, NOW);
+    const second = await getWorkoutSnapshot(userId, NOW);
+
+    // A preview the user is looking at must survive a refetch on focus. If the
+    // bytes moved, the accepted variant would stop matching the cached proof
+    // and the shorter workout would become unstartable mid-decision.
+    expect(second.todayPlan?.preparation).toBe(first.todayPlan?.preparation);
+    expect(first.todayPlan?.preparation).toEqual(expect.any(String));
+  });
+
+  it("says a slot has no pattern rather than guessing one", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const orphan = plannedForDay(plan, 0)[2];
+    if (orphan === undefined) throw new Error("fixture is empty");
+
+    await db
+      .delete(exerciseMovementPatterns)
+      .where(eq(exerciseMovementPatterns.exerciseId, orphan.exerciseId));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const facts = verifyPreparationProof(snapshot.todayPlan?.preparation ?? "");
+
+    expect(
+      facts?.slots.find((slot) => slot.id === orphan.id)?.patternBucket,
+    ).toBeNull();
+    // The others keep the bucket the catalog does rank, so the null above is
+    // the missing link and not a broken join.
+    expect(
+      facts?.slots
+        .filter((slot) => slot.id !== orphan.id)
+        .every((slot) => typeof slot.patternBucket === "string"),
+    ).toBe(true);
+  });
+
+  it("reads the rank the catalog put first when an exercise has several", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const slot = plannedForDay(plan, 0)[0];
+    if (slot === undefined) throw new Error("fixture is empty");
+
+    const before = verifyPreparationProof(
+      (await getWorkoutSnapshot(userId, NOW)).todayPlan?.preparation ?? "",
+    );
+    const primaryBucket = before?.slots.find(
+      (entry) => entry.id === slot.id,
+    )?.patternBucket;
+    expect(primaryBucket).toBe(bucketFor(catalog.specByIndex[0]?.patternSlug ?? ""));
+
+    const [secondary] = await db
+      .select({ id: movementPatterns.id })
+      .from(movementPatterns)
+      .where(eq(movementPatterns.slug, "squat"));
+    if (secondary === undefined) throw new Error("fixture has no second pattern");
+
+    await db.insert(exerciseMovementPatterns).values({
+      exerciseId: slot.exerciseId,
+      movementPatternId: secondary.id,
+      rank: 2,
+    });
+
+    const after = verifyPreparationProof(
+      (await getWorkoutSnapshot(userId, NOW)).todayPlan?.preparation ?? "",
+    );
+
+    // Rank two is a secondary pattern. Letting it win would change which work
+    // the selector is allowed to defer, for a plan nobody edited.
+    expect(after?.slots.find((entry) => entry.id === slot.id)?.patternBucket).toBe(
+      primaryBucket,
+    );
+  });
+
+  it("carries no proof on a rest day, because there is nothing to shorten", async () => {
+    await seedPlanStartingSoThat(1);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan?.isRest).toBe(true);
+    expect(snapshot.todayPlan?.preparation ?? null).toBeNull();
   });
 });

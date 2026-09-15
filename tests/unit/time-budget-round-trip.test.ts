@@ -1,0 +1,558 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+
+import type {
+  SnapshotTodayPlanPayload,
+  WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
+import {
+  selectTimeBudgetVariant,
+  timeBudgetInputFromContext,
+  timeBudgetMatchesSelection,
+  type TimeBudgetSlot,
+  type TimeBudgetVariant,
+} from "@/domain/workouts/time-budget-variant";
+import {
+  serializePreparationFacts,
+  workoutPreparationFactsSchema,
+  type WorkoutPreparationFacts,
+} from "@/lib/workouts/workout-preparation";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
+import { readSessionStartContext } from "@/domain/workouts/session-start-context";
+
+/**
+ * From a cached plan to the bytes the server will judge, and back again.
+ *
+ * The device decides which work to keep from `todayPlan`; the server re-decides
+ * from the materialized context and the signed proof. Those are different
+ * objects, so this fixes the one property that makes the feature safe to use
+ * offline: running the selector again over what is ACTUALLY queued reproduces
+ * the choice exactly. A disagreement here is a workout that can never sync.
+ *
+ * The same file pins the ordinary path byte for byte, because adding the
+ * shorter-workout branch must not have changed what a normal Start produces.
+ */
+
+let counter = 0;
+vi.mock("@/lib/offline/uuid", () => ({
+  newOperationId: () => {
+    counter += 1;
+    return `00000000-0000-7000-8000-${String(counter).padStart(12, "0")}`;
+  },
+}));
+
+const enqueueOperation = vi.fn();
+vi.mock("@/lib/offline/queue", () => ({
+  enqueueOperation: (...args: unknown[]) => enqueueOperation(...args),
+}));
+
+const { materializeSession } = await import("@/lib/workouts/materialize-session");
+const { startWorkout, TimeBudgetPreflightError } =
+  await import("@/features/workouts/start-workout");
+
+const CYCLE_ID = "018f0000-0000-7000-8000-000000000001";
+const DAY_ID = "018f0000-0000-7000-8000-000000000002";
+const GROUP_ID = "018f0000-0000-7000-8000-000000000003";
+const SLOT_IDS = [
+  "018f0000-0000-7000-8000-000000000010",
+  "018f0000-0000-7000-8000-000000000011",
+  "018f0000-0000-7000-8000-000000000012",
+  "018f0000-0000-7000-8000-000000000013",
+] as const;
+const EXERCISE_IDS = [
+  "018f0000-0000-7000-8000-000000000020",
+  "018f0000-0000-7000-8000-000000000021",
+  "018f0000-0000-7000-8000-000000000022",
+  "018f0000-0000-7000-8000-000000000023",
+] as const;
+const USER_ID = "018f0000-0000-7000-8000-000000000099";
+
+const NOW = new Date("2026-08-29T15:00:00.000Z");
+
+type Planned = SnapshotTodayPlanPayload["plannedExercises"][number];
+
+function slot(
+  overrides: Partial<Planned> & Pick<Planned, "id" | "exerciseId" | "position">,
+): Planned {
+  return {
+    groupId: null,
+    groupPosition: null,
+    sets: 3,
+    repMin: 8,
+    repMax: 12,
+    targetLoadKg: null,
+    targetRir: null,
+    targetRpe: null,
+    targetDurationSeconds: null,
+    targetDistanceM: null,
+    targetAssistedLoadKg: null,
+    restSeconds: 120,
+    progressionStrategy: "double_progression",
+    note: null,
+    previousPerformance: null,
+    prescription: null,
+    ...overrides,
+  };
+}
+
+/**
+ * A day with everything that has ever been got wrong in one plan: a superset
+ * whose members sit either side of an ungrouped exercise, a held isometric, a
+ * prescribed set list with a warm-up, a unilateral exercise, and one slot whose
+ * exercise the cached snapshot has no name for at all.
+ */
+function goldenPlan(): SnapshotTodayPlanPayload {
+  return {
+    cycleId: CYCLE_ID,
+    planRevision: 4,
+    cycleStartsOn: "2026-08-24",
+    date: "2026-08-29",
+    dayOffset: 5,
+    workoutDayId: DAY_ID,
+    name: "Lower A",
+    isRest: false,
+    estimatedMinutes: 60,
+    notes: null,
+    groups: [
+      {
+        id: GROUP_ID,
+        kind: "superset",
+        label: "A",
+        rounds: 3,
+        restSecondsAfter: 90,
+        position: 0,
+      },
+    ],
+    plannedExercises: [
+      slot({ id: SLOT_IDS[0], exerciseId: EXERCISE_IDS[0], position: 0 }),
+      slot({
+        id: SLOT_IDS[1],
+        exerciseId: EXERCISE_IDS[1],
+        position: 1,
+        groupId: GROUP_ID,
+        groupPosition: 0,
+        restSeconds: 60,
+        repMin: 10,
+        repMax: 10,
+      }),
+      slot({
+        id: SLOT_IDS[2],
+        exerciseId: EXERCISE_IDS[2],
+        position: 2,
+        repMin: null,
+        repMax: null,
+        targetDurationSeconds: 45,
+        restSeconds: 60,
+        progressionStrategy: "time_progression",
+      }),
+      slot({
+        id: SLOT_IDS[3],
+        exerciseId: EXERCISE_IDS[3],
+        position: 3,
+        groupId: GROUP_ID,
+        groupPosition: 1,
+        restSeconds: 60,
+        repMin: 12,
+        repMax: 12,
+        plannedSets: {
+          version: 1,
+          items: [
+            {
+              setNumber: 1,
+              role: "warmup",
+              reps: 8,
+              durationSeconds: null,
+              tempo: null,
+            },
+            {
+              setNumber: 2,
+              role: "working",
+              reps: 12,
+              durationSeconds: null,
+              tempo: null,
+            },
+            {
+              setNumber: 3,
+              role: "working",
+              reps: 12,
+              durationSeconds: null,
+              tempo: null,
+            },
+          ],
+        },
+      }),
+    ],
+    progress: { sessionsDone: 2, streakWeeks: 1 },
+  };
+}
+
+/** No entry for the third exercise: the snapshot simply does not name it. */
+function goldenNames(): WorkoutSnapshotPayload["exerciseNames"] {
+  return [
+    {
+      id: EXERCISE_IDS[0],
+      name: "Back Squat",
+      modality: "strength",
+      laterality: "bilateral",
+      substitutionFor: [],
+      mediaGifPath: null,
+      mediaImagePath: null,
+    },
+    {
+      id: EXERCISE_IDS[1],
+      name: "Split Squat",
+      modality: "strength",
+      laterality: "unilateral",
+      substitutionFor: [],
+      mediaGifPath: null,
+      mediaImagePath: null,
+    },
+    {
+      id: EXERCISE_IDS[3],
+      name: "Row",
+      modality: "strength",
+      laterality: "bilateral",
+      substitutionFor: [],
+      mediaGifPath: null,
+      mediaImagePath: null,
+    },
+  ];
+}
+
+const BUCKETS: Record<string, "knee" | "arms" | "core" | "other"> = {
+  [SLOT_IDS[0]]: "knee",
+  [SLOT_IDS[1]]: "arms",
+  [SLOT_IDS[2]]: "other",
+  [SLOT_IDS[3]]: "core",
+};
+
+function goldenFacts(): WorkoutPreparationFacts {
+  const plan = goldenPlan();
+  return workoutPreparationFactsSchema.parse({
+    version: 1,
+    userId: USER_ID,
+    cycleId: CYCLE_ID,
+    workoutDayId: DAY_ID,
+    planRevision: 4,
+    plannedFor: plan.date,
+    selectorVersion: 1,
+    protectionPolicyVersion: 1,
+    durationEstimatorVersion: 1,
+    groups: plan.groups.map((group) => ({
+      id: group.id,
+      kind: group.kind,
+      restSecondsAfter: group.restSecondsAfter,
+      position: group.position,
+    })),
+    slots: plan.plannedExercises.map((row) => ({
+      id: row.id,
+      exerciseId: row.exerciseId,
+      position: row.position,
+      groupId: row.groupId,
+      patternBucket: BUCKETS[row.id]!,
+    })),
+  });
+}
+
+/** A token body the device can read; only the server can make the signature. */
+function unsignedToken(facts: WorkoutPreparationFacts): string {
+  return `${Buffer.from(serializePreparationFacts(facts), "utf8").toString("base64url")}.${Buffer.from(
+    "signature-belongs-to-the-server",
+  ).toString("base64url")}`;
+}
+
+/** What the duration chooser's preview would compute, from the cached plan. */
+function previewSelection(budgetMinutes: number) {
+  const plan = goldenPlan();
+  const names = goldenNames();
+  const slots: TimeBudgetSlot[] = plan.plannedExercises.map((row) => ({
+    id: row.id,
+    position: row.position,
+    groupId: row.groupId,
+    groupPosition: row.groupPosition,
+    laterality: names.find((name) => name.id === row.exerciseId)?.laterality ?? null,
+    sets: row.sets,
+    repMin: row.repMin,
+    repMax: row.repMax,
+    targetDurationSeconds: row.targetDurationSeconds,
+    restSeconds: row.restSeconds,
+    plannedSets: row.plannedSets ?? null,
+    patternBucket: BUCKETS[row.id]!,
+  }));
+  return selectTimeBudgetVariant({
+    slots,
+    groups: plan.groups,
+    budgetMinutes,
+  });
+}
+
+beforeEach(() => {
+  counter = 0;
+  enqueueOperation.mockReset();
+});
+
+describe("an ordinary start", () => {
+  /**
+   * The materialized tree, hashed.
+   *
+   * Captured from this module before the shorter-workout branch existed, with
+   * the id generator stubbed so only real content can move it. Regenerate it
+   * ONLY together with a deliberate decision to change what a normal Start
+   * sends — every byte of this payload is what the server validates against the
+   * plan, and what a queued workout replays days later.
+   */
+  const V1_PAYLOAD_SHA256 =
+    "48a2a971e344ffb879cb08d9956b3b5441d8039062a26e75d2d2ce85c22ce0a3";
+
+  it("is byte for byte what it was before shorter workouts existed", () => {
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+    });
+    const json = JSON.stringify(session);
+    expect(json).toHaveLength(13_244);
+    expect(createHash("sha256").update(json).digest("hex")).toBe(V1_PAYLOAD_SHA256);
+    expect(session.payload.startContext?.version).toBe(1);
+  });
+
+  it("still accepts every slot and gives every one a log", () => {
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+    });
+    expect(session.payload.startContext?.acceptedSlotIds).toEqual([...SLOT_IDS]);
+    expect(
+      session.payload.startContext?.baseSlots.every(
+        (slot) => slot.exerciseLogId !== null,
+      ),
+    ).toBe(true);
+    expect(session.payload.exerciseLogs).toHaveLength(4);
+  });
+});
+
+describe("an accepted shorter version of the same plan", () => {
+  const BUDGET = 20;
+
+  function accepted(): TimeBudgetVariant {
+    const selection = previewSelection(BUDGET);
+    if (selection.status !== "variant") throw new Error(selection.status);
+    return selection;
+  }
+
+  it("defers the ungrouped slot and keeps the split superset whole", () => {
+    const selection = accepted();
+    expect(selection.baseEstimatedMinutes).toBe(25);
+    expect(selection.acceptedEstimatedMinutes).toBe(20);
+    expect(selection.retainedUnitIds).toEqual([SLOT_IDS[0], GROUP_ID]);
+    expect(selection.deferredUnitIds).toEqual([SLOT_IDS[2]]);
+    // Position 3 survives because position 1 did, across the gap at position 2.
+    expect(selection.acceptedSlotIds).toEqual([SLOT_IDS[0], SLOT_IDS[1], SLOT_IDS[3]]);
+  });
+
+  it("materializes logs for the accepted work and base slots for the whole day", () => {
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: accepted(),
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts()),
+      },
+    });
+    const context = session.payload.startContext!;
+    expect(context.version).toBe(2);
+    expect(session.payload.exerciseLogs.map((log) => log.plannedExerciseId)).toEqual([
+      SLOT_IDS[0],
+      SLOT_IDS[1],
+      SLOT_IDS[3],
+    ]);
+    expect(context.baseSlots.map((slot) => slot.id)).toEqual([...SLOT_IDS]);
+
+    const deferred = context.baseSlots.find((slot) => slot.id === SLOT_IDS[2])!;
+    expect(deferred.exerciseLogId).toBeNull();
+    // Deferred work still states the sets it would have been: the review has to
+    // be able to say how much was set aside without a log to count.
+    expect(deferred.workingSets).toEqual([
+      { setNumber: 1, sides: ["both"] },
+      { setNumber: 2, sides: ["both"] },
+      { setNumber: 3, sides: ["both"] },
+    ]);
+  });
+
+  it("keeps every retained slot exactly as an ordinary start would have frozen it", () => {
+    const ordinary = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+    });
+    counter = 0;
+    const shorter = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: accepted(),
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts()),
+      },
+    });
+    for (const id of [SLOT_IDS[0], SLOT_IDS[1], SLOT_IDS[3]]) {
+      const before = ordinary.payload.startContext!.baseSlots.find((s) => s.id === id);
+      const after = shorter.payload.startContext!.baseSlots.find((s) => s.id === id);
+      // Ids differ only where the generator ran a different number of times;
+      // everything the plan prescribes is identical.
+      expect({ ...after, exerciseLogId: null }).toEqual({
+        ...before,
+        exerciseLogId: null,
+      });
+    }
+  });
+
+  it("is a valid operation whose context re-parses as version 2", () => {
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: accepted(),
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts()),
+      },
+    });
+    const parsed = workoutOperationSchema.options[0].parse({
+      operationId: "018f0000-0000-7000-8000-0000000000aa",
+      kind: "start_session",
+      entityId: session.sessionId,
+      payload: session.payload,
+    });
+    expect(parsed.payload.startContext).toEqual(session.payload.startContext);
+    expect(readSessionStartContext(session.payload.startContext)).toEqual(
+      session.payload.startContext,
+    );
+  });
+
+  it("re-derives the same choice from the queued context, not from the plan", () => {
+    const session = materializeSession(goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: accepted(),
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts()),
+      },
+    });
+    const context = session.payload.startContext!;
+    if (context.version !== 2) throw new Error("expected a shorter-workout context");
+    const rerun = selectTimeBudgetVariant(
+      timeBudgetInputFromContext(context, goldenFacts()),
+    );
+    expect(rerun.status).toBe("variant");
+    if (rerun.status !== "variant") return;
+    expect(
+      timeBudgetMatchesSelection(context.timeBudget, context.acceptedSlotIds, rerun),
+    ).toBe(true);
+  });
+});
+
+describe("the pre-flight before anything is queued", () => {
+  const BUDGET = 20;
+  const db = {} as never;
+
+  function accepted(): TimeBudgetVariant {
+    const selection = previewSelection(BUDGET);
+    if (selection.status !== "variant") throw new Error(selection.status);
+    return selection;
+  }
+
+  it("queues the shorter workout when the rerun agrees", async () => {
+    const sessionId = await startWorkout(db, goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: accepted(),
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts()),
+      },
+    });
+    expect(enqueueOperation).toHaveBeenCalledOnce();
+    const queued = enqueueOperation.mock.calls[0]![1] as {
+      operation: { entityId: string; payload: { startContext?: { version: number } } };
+    };
+    expect(queued.operation.entityId).toBe(sessionId);
+    expect(queued.operation.payload.startContext?.version).toBe(2);
+  });
+
+  it("queues nothing when the claimed minutes are not what the selector says", async () => {
+    await expect(
+      startWorkout(db, goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: {
+          selection: { ...accepted(), acceptedEstimatedMinutes: 12 },
+          budgetMinutes: BUDGET,
+          proof: unsignedToken(goldenFacts()),
+        },
+      }),
+    ).rejects.toThrow(TimeBudgetPreflightError);
+    expect(enqueueOperation).not.toHaveBeenCalled();
+  });
+
+  it("queues nothing when the proof cannot be read on this device", async () => {
+    await expect(
+      startWorkout(db, goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: {
+          selection: accepted(),
+          budgetMinutes: BUDGET,
+          proof: "not-a-token",
+        },
+      }),
+    ).rejects.toThrow(TimeBudgetPreflightError);
+    expect(enqueueOperation).not.toHaveBeenCalled();
+  });
+
+  it("queues nothing when the proof describes a differently classified plan", async () => {
+    // The device's preview kept the superset because it read it as accessory
+    // work; a proof saying it is a hinge protects it, so the partition the
+    // device is about to queue is not the one these facts produce.
+    const drifted = workoutPreparationFactsSchema.parse({
+      ...goldenFacts(),
+      slots: goldenFacts().slots.map((slot) =>
+        slot.id === SLOT_IDS[2] ? { ...slot, patternBucket: "hinge" as const } : slot,
+      ),
+    });
+    await expect(
+      startWorkout(db, goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: {
+          selection: accepted(),
+          budgetMinutes: BUDGET,
+          proof: unsignedToken(drifted),
+        },
+      }),
+    ).rejects.toThrow(TimeBudgetPreflightError);
+    expect(enqueueOperation).not.toHaveBeenCalled();
+  });
+
+  it("leaves an ordinary start untouched by any of this", async () => {
+    await startWorkout(db, goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+    });
+    const queued = enqueueOperation.mock.calls[0]![1] as {
+      operation: { payload: { startContext?: { version: number } } };
+    };
+    expect(queued.operation.payload.startContext?.version).toBe(1);
+  });
+});

@@ -69,10 +69,16 @@ export type SessionTarget = {
   seconds?: number | null | undefined;
 };
 
+export const NON_EVALUABLE_WHY =
+  "Captured targets cannot be graded together — no progression or stall inferred.";
+
+export type TargetEvaluation = "graded" | "legacy-unknown" | "non-evaluable";
+
 /** One finished session of a single exercise. */
 export type LoggedEntry = {
   /** ISO date, for ordering and for explaining a stall. */
   date: string;
+  evaluation?: TargetEvaluation | undefined;
   target?: SessionTarget | null | undefined;
   sets: readonly LoggedSet[];
 };
@@ -124,7 +130,12 @@ export type ExerciseConfig = {
   sessionIndex?: number | undefined;
 };
 
-type SessionBase = { date: string; weight: number; ok: boolean };
+type SessionBase = {
+  date: string;
+  weight: number;
+  ok: boolean;
+  evaluation?: TargetEvaluation | undefined;
+};
 
 export type RepsSession = SessionBase & {
   mode: "reps" | "cardio";
@@ -589,12 +600,18 @@ export function readSession(
     const held = sets.map((set) => (set.done ? num(set.seconds) : 0));
     return {
       date: entry.date,
+      evaluation: entry.evaluation,
       mode,
       goal,
       held,
       weight,
       best: Math.max(0, ...held),
-      ok: goal > 0 && enough && held.length > 0 && held.every((h) => h >= goal),
+      ok:
+        entry.evaluation !== "non-evaluable" &&
+        goal > 0 &&
+        enough &&
+        held.length > 0 &&
+        held.every((h) => h >= goal),
     };
   }
 
@@ -602,6 +619,7 @@ export function readSession(
   const reps = sets.map((set) => (set.done ? num(set.reps) : 0));
   return {
     date: entry.date,
+    evaluation: entry.evaluation,
     mode,
     goal,
     reps,
@@ -609,7 +627,12 @@ export function readSession(
     count: reps.length,
     low: reps.length ? Math.min(...reps) : 0,
     amrap: reps.length ? reps[reps.length - 1]! : 0,
-    ok: goal > 0 && enough && reps.length > 0 && reps.every((r) => r >= goal),
+    ok:
+      entry.evaluation !== "non-evaluable" &&
+      goal > 0 &&
+      enough &&
+      reps.length > 0 &&
+      reps.every((r) => r >= goal),
   };
 }
 
@@ -622,15 +645,22 @@ export function sessionsFor(
   fallback?: SessionTarget | null | undefined,
 ): Session[] {
   return entries
-    .filter((entry) => entry.sets.some((set) => set.done))
+    .filter(
+      (entry) =>
+        entry.evaluation === "graded" ||
+        entry.evaluation === "non-evaluable" ||
+        entry.sets.some((set) => set.done),
+    )
     .map((entry) => readSession(entry, fallback));
 }
 
 /** How many sessions in a row ended in a miss, counting back from the latest. */
-export function stallCount(sessions: readonly Pick<Session, "ok">[]): number {
+export function stallCount(
+  sessions: readonly Pick<Session, "ok" | "evaluation">[],
+): number {
   let n = 0;
   for (let i = sessions.length - 1; i >= 0; i--) {
-    if (sessions[i]!.ok) break;
+    if (sessions[i]!.ok || sessions[i]!.evaluation === "non-evaluable") break;
     n++;
   }
   return n;
@@ -658,6 +688,14 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   const sessions = sessionsFor(entries, configTarget(config)).filter(
     (session) => session.mode === mode,
   );
+
+  if (sessions.at(-1)?.evaluation === "non-evaluable") {
+    return {
+      policy,
+      kind: "hold",
+      why: [NON_EVALUABLE_WHY],
+    };
+  }
 
   /*
    * The reference policies run ahead of everything below, including the "no

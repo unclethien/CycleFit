@@ -32,3 +32,41 @@ export function plannedExerciseFor(
     null
   );
 }
+
+/** Resumed sessions use their original day even after Today changes or disappears. */
+export function sessionPlanFor(
+  session: SnapshotActiveSessionPayload | null,
+  today: SnapshotTodayPlanPayload | null,
+): SnapshotTodayPlanPayload | null {
+  const context = session?.startContext;
+  if (!context) return today;
+  return {
+    cycleId: context.cycleId,
+    workoutDayId: context.workoutDayId,
+    ...(context.planRevision === null ? {} : { planRevision: context.planRevision }),
+    cycleStartsOn: context.plannedFor,
+    date: context.plannedFor,
+    dayOffset: 0,
+    name: context.name,
+    isRest: false,
+    estimatedMinutes: null,
+    notes: null,
+    groups: context.groups,
+    progress: { sessionsDone: 0, streakWeeks: 0 },
+    plannedExercises: context.baseSlots
+      .filter((slot) => context.acceptedSlotIds.includes(slot.id))
+      .map((slot) => {
+        const target = session.exerciseLogs.find(
+          (log) => log.id === slot.exerciseLogId,
+        )?.targetSnapshot;
+        return {
+          ...slot,
+          sourceType: slot.sourceType ?? undefined,
+          previousPerformance: target?.displayPreviousPerformance ?? null,
+          previousPerformanceSummary: target?.displayPreviousSummary,
+          previousSetLookup: target?.previousSetLookup,
+          prescription: target?.displayPrescription ?? null,
+        };
+      }),
+  };
+}

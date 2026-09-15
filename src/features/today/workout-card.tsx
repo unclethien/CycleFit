@@ -15,6 +15,7 @@ import { useState, type CSSProperties } from "react";
 import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { RestTodayControl } from "@/features/today/rest-today-control";
+import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { startWorkout } from "@/features/workouts/start-workout";
 import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
@@ -237,6 +238,16 @@ export function PlannedToday({
         </span>
         <span className="tag acc">{starting ? "Starting…" : "Start"}</span>
       </button>
+
+      {/*
+        Below Start and above the plan controls: a shorter version of TODAY is
+        a way of doing the workout, not a change to the cycle, and the order on
+        screen is what says so.
+      */}
+      <WorkoutDurationControl
+        plan={plan}
+        exerciseNames={snapshot?.exerciseNames ?? []}
+      />
 
       <RestTodayControl plan={plan} />
 

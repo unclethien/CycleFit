@@ -43,6 +43,10 @@ const metrics: ReviewMetrics = {
   abandonedWorkouts: 1,
   plannedSets: 54,
   completedSets: 48,
+  // Six of the fortnight's sets were set aside by a shorter version, so the
+  // original ask is larger than the one the sessions scored against.
+  originalPlannedSets: 60,
+  deferredSets: 6,
   exercises: [
     {
       exerciseId: EXERCISE_ID,
@@ -79,6 +83,8 @@ const metrics: ReviewMetrics = {
       sessions: 2,
       plannedSets: 6,
       completedSets: 4,
+      originalPlannedSets: 12,
+      deferredSets: 6,
       status: "pain",
       stallCount: 2,
       trend: { metric: null, first: null, last: null, unit: null },
@@ -152,6 +158,20 @@ describe("the review metrics envelope", () => {
     expect(
       reviewMetricsSchema.safeParse({ ...metrics, schemaVersion: 0 }).success,
     ).toBe(false);
+    // And the one stored before a workout could be shortened on purpose.
+    expect(
+      reviewMetricsSchema.safeParse({ ...metrics, schemaVersion: 3 }).success,
+    ).toBe(false);
+  });
+
+  it("reads a cycle that deferred nothing without those counts", () => {
+    const {
+      originalPlannedSets: _original,
+      deferredSets: _deferred,
+      ...untrimmed
+    } = metrics;
+
+    expect(reviewMetricsSchema.parse(untrimmed)).toEqual(untrimmed);
   });
 
   it("refuses a metric it does not know", () => {

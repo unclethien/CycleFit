@@ -1,3 +1,5 @@
+import type { SessionStartContext } from "@/domain/workouts/session-start-context";
+import { readExerciseTargetSnapshot } from "@/domain/workouts/exercise-target-snapshot";
 import "server-only";
 import { and, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 
@@ -24,7 +26,16 @@ import {
   getPreviousPerformance,
   type PreviousPerformance,
 } from "@/server/services/previous-performance";
+import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
+import { bucketFor } from "@/domain/planning/pattern-slugs";
+import {
+  DURATION_ESTIMATOR_VERSION,
+  PROTECTION_POLICY_VERSION,
+  TIME_BUDGET_SELECTOR_VERSION,
+} from "@/domain/workouts/time-budget-variant";
+import { WORKOUT_PREPARATION_VERSION } from "@/lib/workouts/workout-preparation";
+import { preparationProofFor } from "@/server/workouts/preparation-token";
 import {
   getPrescriptions,
   type SnapshotPrescription,
@@ -56,6 +67,7 @@ export type SnapshotExerciseLog = SessionExerciseLogRow & {
 };
 
 export type SnapshotActiveSession = {
+  startContext?: SessionStartContext | null | undefined;
   id: string;
   cycleId: string | null;
   workoutDayId: string | null;
@@ -90,6 +102,8 @@ export type SnapshotTodayPlan = {
   workoutDayId: string;
   /** A recovered workout remains completed when its day identity moves. */
   completedSessionId?: string | null | undefined;
+  /** Signed slot/group/pattern facts a shorter version may be chosen from. */
+  preparation?: string | null | undefined;
   name: string | null;
   isRest: boolean;
   estimatedMinutes: number | null;
@@ -130,6 +144,18 @@ export type SnapshotPreferences = {
   restTimerDefaultSeconds: number;
   /** Whether the logger asks to hold the screen awake (PWA.md §3). */
   wakeLockEnabled: boolean;
+  /**
+   * The zone that decided `todayPlan.date`: the profile's, resolved, with the
+   * configured default and then UTC behind it.
+   *
+   * The resolved value rather than the stored one, because the device compares
+   * its saved date against today in this zone — handed the raw column it would
+   * either read no zone at all (no profile row) or a zone the server never
+   * used, and would then be unable to tell a copy for today from a copy for
+   * yesterday. Nullable only as the type's own default; every snapshot this
+   * service builds states a zone.
+   */
+  timezone: string | null;
 };
 
 export type WorkoutSnapshot = {
@@ -147,6 +173,9 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   bodyweightRecordedOn: null,
   restTimerDefaultSeconds: 120,
   wakeLockEnabled: true,
+  // Overwritten with the resolved zone wherever these defaults are used: the
+  // column has no default zone, but the day was still decided in one.
+  timezone: null,
 };
 
 /** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
@@ -224,11 +253,13 @@ async function buildWorkoutSnapshot(
           bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
           restTimerDefaultSeconds: settings.restTimerDefaultSeconds,
           wakeLockEnabled: settings.wakeLockEnabled,
+          timezone,
         }
       : {
           ...DEFAULT_PREFERENCES,
           bodyweightKg: bodyweight?.weightKg ?? null,
           bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
+          timezone,
         },
   };
 }
@@ -274,6 +305,7 @@ async function buildActiveSession(
 
   return {
     id: session.id,
+    startContext: session.startContext,
     cycleId: session.cycleId,
     workoutDayId: session.workoutDayId,
     startedAt: session.startedAt.toISOString(),
@@ -283,6 +315,7 @@ async function buildActiveSession(
     notes: session.notes,
     exerciseLogs: logs.map((log) => ({
       ...log,
+      targetSnapshot: readExerciseTargetSnapshot(log.targetSnapshot),
       setLogs: setsByLog.get(log.id) ?? [],
     })),
   };
@@ -340,6 +373,10 @@ async function buildTodayPlan(
     dayOffset,
     workoutDayId: day.id,
     ...(completed ? { completedSessionId: completed.id } : {}),
+    preparation: await buildPreparationProof(
+      { userId, cycle, dayId: day.id, isRest: day.isRest, today, planned, groups },
+      tx,
+    ),
     name: day.name,
     isRest: day.isRest,
     estimatedMinutes: day.estimatedMinutes,
@@ -352,6 +389,69 @@ async function buildTodayPlan(
     })),
     progress,
   };
+}
+
+/**
+ * The signed facts today's plan may be shortened from, or null when there is
+ * nothing to shorten.
+ *
+ * Issued alongside the ordinary refresh rather than from a table of its own:
+ * the facts are already in the rows this function just read, and persisting a
+ * second copy would need a revision bump and a rewrite of history to stay true.
+ * Nothing is written — the token is a pure function of the plan state above, so
+ * two refreshes of the same revision of the same day produce the same bytes and
+ * a focus refetch cannot invalidate a preview the user is looking at.
+ */
+async function buildPreparationProof(
+  input: {
+    userId: string;
+    cycle: { id: string; revision: number };
+    dayId: string;
+    isRest: boolean;
+    today: string;
+    planned: PlannedExerciseRow[];
+    groups: ExerciseGroupRow[];
+  },
+  tx: SnapshotReader,
+): Promise<string | null> {
+  if (input.isRest || input.planned.length === 0) return null;
+
+  const slugs = await findPatternSlugs(
+    [...new Set(input.planned.map((row) => row.exerciseId))],
+    tx,
+  );
+
+  return preparationProofFor({
+    version: WORKOUT_PREPARATION_VERSION,
+    userId: input.userId,
+    cycleId: input.cycle.id,
+    workoutDayId: input.dayId,
+    planRevision: input.cycle.revision,
+    plannedFor: input.today,
+    selectorVersion: TIME_BUDGET_SELECTOR_VERSION,
+    protectionPolicyVersion: PROTECTION_POLICY_VERSION,
+    durationEstimatorVersion: DURATION_ESTIMATOR_VERSION,
+    groups: input.groups.map((group) => ({
+      id: group.id,
+      kind: group.kind,
+      restSecondsAfter: group.restSecondsAfter,
+      position: group.position,
+    })),
+    slots: input.planned.map((row) => {
+      const slug = slugs.get(row.exerciseId);
+      return {
+        id: row.id,
+        exerciseId: row.exerciseId,
+        position: row.position,
+        groupId: row.groupId,
+        // An exercise the catalog never ranked has no bucket at all, which the
+        // selector reads as a reason to keep the work rather than as licence to
+        // drop it. Guessing from today's live taxonomy would be worse: the
+        // answer would change under a queued start.
+        patternBucket: typeof slug === "string" ? bucketFor(slug) : null,
+      };
+    }),
+  });
 }
 
 /**

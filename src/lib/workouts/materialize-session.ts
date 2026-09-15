@@ -1,3 +1,7 @@
+import { freezePreviousPerformance } from "./freeze-previous-performance";
+import { resolveDisplayedTargets } from "./set-entry";
+import { needsManualSetProgression } from "@/domain/workouts/planned-set-prescription";
+import { renderWhy } from "@/lib/progression/why-copy";
 /**
  * Turning today's plan into the session tree the workout begins from.
  *
@@ -24,6 +28,12 @@ import {
   type PlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
 import { newOperationId } from "@/lib/offline/uuid";
+import {
+  DURATION_ESTIMATOR_VERSION,
+  PROTECTION_POLICY_VERSION,
+  TIME_BUDGET_SELECTOR_VERSION,
+  type TimeBudgetVariant,
+} from "@/domain/workouts/time-budget-variant";
 
 type StartSessionPayload = OperationOf<"start_session">["payload"];
 
@@ -64,7 +74,27 @@ export function materializeSession(
      * exercise materializes bilaterally, which is what a snapshot cached before
      * the field existed reads back as.
      */
-    exerciseNames?: readonly { id: string; laterality?: string | null }[];
+    exerciseNames?: readonly {
+      id: string;
+      name?: string;
+      modality?: string;
+      laterality?: string | null;
+    }[];
+    /**
+     * An accepted shorter version of this same plan.
+     *
+     * Absent, this produces exactly what it always has: a version-1 context in
+     * which every slot is accepted and carries a log. Present, the SAME base
+     * slots are frozen — the whole original day, deferred rows included, with
+     * their logical working sets intact — and only the accepted ones are given
+     * exercise logs to write into. Deferred work is recorded as intent; it is
+     * never materialized as rows nobody performed.
+     */
+    timeBudget?: {
+      selection: TimeBudgetVariant;
+      budgetMinutes: number;
+      proof: string;
+    };
   },
 ): MaterializedSession {
   const sessionId = newOperationId();
@@ -84,6 +114,102 @@ export function materializeSession(
     ]),
   );
 
+  /**
+   * Null for an ordinary start, where every slot is accepted. A set rather than
+   * the array, because membership is asked once per slot and the answer decides
+   * whether the slot gets a log at all.
+   */
+  const accepted = options.timeBudget
+    ? new Set(options.timeBudget.selection.acceptedSlotIds)
+    : null;
+
+  const exerciseLogs: StartSessionPayload["exerciseLogs"] = [];
+
+  /**
+   * One pass over the day, building the log and the frozen slot together.
+   *
+   * Both are needed for every row — the frozen slot's logical working sets are
+   * the original prescription, and a deferred slot has to state them too or the
+   * review could not say how much work was set aside. Only the LOG is withheld.
+   */
+  const baseSlots = ordered.map((planned) => {
+    const setLogs = materializeSetLogs(
+      planned.sets,
+      sidesFor(laterality.get(planned.exerciseId)),
+      planned.plannedSets,
+    );
+    const exercise = options.exerciseNames?.find(
+      (row) => row.id === planned.exerciseId,
+    );
+    const isAccepted = accepted === null || accepted.has(planned.id);
+    const log = isAccepted
+      ? {
+          id: newOperationId(),
+          plannedExerciseId: planned.id,
+          exerciseId: planned.exerciseId,
+          position: planned.position,
+          targetSnapshot: {
+            version: 1 as const,
+            exerciseId: planned.exerciseId,
+            plannedExerciseId: planned.id,
+            modality: exercise?.modality ?? null,
+            manual: needsManualSetProgression(planned.plannedSets),
+            reason: renderWhy(planned.prescription?.why),
+            previousSessionId: planned.previousPerformance?.sessionId ?? null,
+            ...freezePreviousPerformance(planned.previousPerformance),
+            displayPrescription: structuredClone(planned.prescription),
+            sets: setLogs.map((set) =>
+              resolveDisplayedTargets({
+                planned,
+                setNumber: set.setNumber,
+                side: set.side ?? "both",
+                isWarmup: set.isWarmup ?? false,
+              }),
+            ),
+          },
+          setLogs,
+        }
+      : null;
+    if (log) exerciseLogs.push(log);
+
+    const {
+      previousPerformance: _previous,
+      prescription: _prescription,
+      ...metadata
+    } = planned;
+    const working = setLogs.filter((set) => !(set.isWarmup ?? false));
+    return {
+      ...metadata,
+      plannedSets: planned.plannedSets ?? null,
+      exerciseLogId: log?.id ?? null,
+      name: exercise?.name ?? "Exercise",
+      modality: exercise?.modality ?? null,
+      sourceType: planned.sourceType ?? null,
+      laterality: exercise?.laterality ?? null,
+      workingSets: [...new Set(working.map((set) => set.setNumber))].map(
+        (setNumber) => ({
+          setNumber,
+          sides: working
+            .filter((set) => set.setNumber === setNumber)
+            .map((set) => set.side ?? ("both" as const)),
+        }),
+      ),
+    };
+  });
+
+  const frozenPlan = {
+    cycleId: plan.cycleId,
+    workoutDayId: plan.workoutDayId,
+    planRevision: plan.planRevision ?? null,
+    plannedFor: plan.date,
+    name: plan.name,
+    groups: plan.groups,
+    acceptedSlotIds: ordered
+      .filter((row) => accepted === null || accepted.has(row.id))
+      .map((row) => row.id),
+    baseSlots,
+  };
+
   return {
     sessionId,
     payload: {
@@ -93,17 +219,25 @@ export function materializeSession(
       plannedFor: plan.date,
       startedAt: options.now.toISOString(),
       timezone: options.timezone,
-      exerciseLogs: ordered.map((planned) => ({
-        id: newOperationId(),
-        plannedExerciseId: planned.id,
-        exerciseId: planned.exerciseId,
-        position: planned.position,
-        setLogs: materializeSetLogs(
-          planned.sets,
-          sidesFor(laterality.get(planned.exerciseId)),
-          planned.plannedSets,
-        ),
-      })),
+      startContext: options.timeBudget
+        ? {
+            version: 2,
+            ...frozenPlan,
+            timeBudget: {
+              budgetMinutes: options.timeBudget.budgetMinutes,
+              selectorVersion: TIME_BUDGET_SELECTOR_VERSION,
+              protectionPolicyVersion: PROTECTION_POLICY_VERSION,
+              durationEstimatorVersion: DURATION_ESTIMATOR_VERSION,
+              proof: options.timeBudget.proof,
+              baseEstimatedMinutes: options.timeBudget.selection.baseEstimatedMinutes,
+              acceptedEstimatedMinutes:
+                options.timeBudget.selection.acceptedEstimatedMinutes,
+              retainedUnitIds: options.timeBudget.selection.retainedUnitIds,
+              deferredUnitIds: options.timeBudget.selection.deferredUnitIds,
+            },
+          }
+        : { version: 1, ...frozenPlan },
+      exerciseLogs,
     },
   };
 }
@@ -163,8 +297,14 @@ export function sessionSnapshotFrom(
     energy: session.payload.energy ?? null,
     soreness: session.payload.soreness ?? null,
     notes: session.payload.notes ?? null,
+    ...(session.payload.startContext === undefined
+      ? {}
+      : { startContext: session.payload.startContext }),
     exerciseLogs: session.payload.exerciseLogs.map((log) => ({
       id: log.id,
+      ...(log.targetSnapshot === undefined
+        ? {}
+        : { targetSnapshot: log.targetSnapshot }),
       plannedExerciseId: log.plannedExerciseId ?? null,
       exerciseId: log.exerciseId,
       position: log.position,

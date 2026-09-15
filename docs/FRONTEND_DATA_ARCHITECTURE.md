@@ -35,6 +35,13 @@ Server Component. If the user acts on the data client-side (edits, polls,
 filters, must survive offline), use TanStack Query. DB is always the source
 of truth; the query cache is never authoritative (ARCHITECTURE.md).
 
+A decision taken before a workout starts follows the same rule and is drawn
+entirely from the cached snapshot: the duration chooser on Today reads today's
+plan and the server's signed statement of it out of the Dexie copy, decides
+synchronously, and writes the result as one queued operation. It awaits no
+request at any point, because the screen it lives on is the one a phone in a
+gym basement opens onto.
+
 ## 2. Query-key factories
 
 `src/lib/query/keys.ts` per ARCHITECTURE.md. Convention: a factory per
@@ -91,6 +98,18 @@ Broad invalidation (`.all`) is acceptable only after an operation with
 wide-reaching effects (e.g., import run completing, which can touch thousands
 of exercise rows) — the factory shape makes that an explicit, deliberate
 choice rather than an accident of key structure.
+
+The live snapshot query keeps its automatic mount and focus refetches, and its
+`queryFn` goes through the shared fenced refresh (OFFLINE_SYNC.md §2). When a
+newer request has overtaken it, it resolves to the committed copy on disk rather
+than to its own now-stale response — the cache never holds a snapshot that lost
+the race. Today's manual refresh invalidates both the cached and the live
+snapshot keys after a commit.
+
+Local readiness is NOT a query. It is derived from the device's own state — disk,
+fence row, worker, clock — on foreground, profile-zone midnight, owner switch,
+`controllerchange` and each committed snapshot write, and is never cached under a
+key or persisted: a stored "ready" flag would outlive the eviction it describes.
 
 ## 4. Optimistic updates — rollback safety
 

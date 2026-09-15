@@ -8,6 +8,9 @@
  * the offline queue are CycleFit's own.
  */
 "use client";
+
+import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
+
 import { plannedSetFor } from "@/domain/workouts/planned-set-prescription";
 
 import { useEffect, useRef, useState } from "react";
@@ -205,6 +208,7 @@ function entryFrom(draft: SetDraft): SetEntry {
 
 export function SetRow({
   set,
+  target,
   planned,
   variant,
   compact,
@@ -222,6 +226,7 @@ export function SetRow({
   onStopWork,
 }: {
   set: SetLog;
+  target?: TargetSet | null | undefined;
   planned: PlannedExercise | null;
   /** Which controls this modality poses — see `modality.ts`. */
   variant: SetVariant;
@@ -252,7 +257,7 @@ export function SetRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const prefilled = setEntryFor({ set, planned, unit, effortScale });
+  const prefilled = setEntryFor({ set, planned, unit, effortScale, target });
   const individual = plannedSetFor(planned?.plannedSets, set.setNumber);
 
   /**

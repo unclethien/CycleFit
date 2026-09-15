@@ -23,6 +23,7 @@ import { newOperationId } from "@/lib/offline/uuid";
 import { startWorkout, sessionQueueGroup } from "@/features/workouts/start-workout";
 import { createSyncEngine } from "@/lib/offline/sync-engine";
 import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
+import { maximumWorkoutStart } from "../fixtures/maximum-workout-start";
 
 import {
   checkin,
@@ -59,6 +60,17 @@ afterEach(async () => {
 });
 
 describe("enqueue", () => {
+  it("preserves every target in a maximum-size workout across disk reopen and wire reparsing", async () => {
+    const db = freshDb();
+    const operation = maximumWorkoutStart();
+    await enqueueOperation(db, { operation, queueGroup: operation.entityId });
+    db.close();
+    await db.open();
+    const [saved] = await listGroupOps(db, operation.entityId);
+    expect(saved).toBeDefined();
+    expect(toOperation(saved!)).toEqual(operation);
+  });
+
   it("keeps original start provenance through durable queue reload and a sync drain", async () => {
     const db = freshDb();
     const snapshot = workoutSnapshotSchema.parse({

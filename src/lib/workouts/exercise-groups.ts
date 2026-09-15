@@ -1,4 +1,4 @@
-import { plannedExerciseFor } from "./planned-exercise";
+import { plannedExerciseFor, sessionPlanFor } from "./planned-exercise";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -88,7 +88,8 @@ export function blocksFor(input: {
   session: SnapshotActiveSessionPayload;
   plan: SnapshotTodayPlanPayload | null;
 }): WorkoutBlock[] {
-  const { session, plan } = input;
+  const { session } = input;
+  const plan = sessionPlanFor(session, input.plan);
 
   const logs = [...session.exerciseLogs].sort((a, b) => a.position - b.position);
   const blocks: WorkoutBlock[] = [];

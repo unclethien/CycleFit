@@ -1,6 +1,9 @@
 import type { TargetBundle } from "@/domain/planning/edit-permissions";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
-import type { Prescription } from "@/domain/progression/next-prescription";
+import {
+  NON_EVALUABLE_WHY,
+  type Prescription,
+} from "@/domain/progression/next-prescription";
 import {
   DELOAD_AFTER,
   MAX_BW_SETS,
@@ -741,6 +744,7 @@ function holdReason(
   repsOnly: boolean,
 ): ReasonCode {
   if (prescription.why?.[0] === PAIN_HOLD_WHY) return "pain_reported";
+  if (prescription.why?.[0] === NON_EVALUABLE_WHY) return "insufficient_history";
 
   const noLoadToAdd = repsOnly || (prescription.weight ?? 1) <= 0;
   const atCeiling = (current.sets ?? 0) >= MAX_BW_SETS;

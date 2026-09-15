@@ -40,13 +40,17 @@ type Extends<A, B> = A extends B ? true : false;
  * accident without anything noticing.
  */
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
-// Legacy caches may omit provenance. Every new server snapshot must supply it.
-type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan"> & {
+// Legacy caches may omit provenance and the zone the copy was built for. Every
+// new server snapshot supplies both.
+type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan" | "preferences"> & {
   todayPlan:
     | (Omit<NonNullable<WorkoutSnapshot["todayPlan"]>, "planRevision"> & {
         planRevision?: number | undefined;
       })
     | null;
+  preferences: Omit<WorkoutSnapshot["preferences"], "timezone"> & {
+    timezone?: string | null | undefined;
+  };
 };
 const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
   true;
@@ -101,6 +105,7 @@ const populated: WorkoutSnapshot = {
   },
   todayPlan: {
     planRevision: 3,
+    preparation: "cHJlcGFyYXRpb24tYm9keQ.c2lnbmF0dXJl",
     cycleId: "018f9c3a-0000-7000-8000-000000000002",
     cycleStartsOn: "2026-08-24",
     date: "2026-08-25",
@@ -201,10 +206,39 @@ const populated: WorkoutSnapshot = {
     bodyweightRecordedOn: null,
     restTimerDefaultSeconds: 150,
     wakeLockEnabled: false,
+    // The zone `todayPlan.date` was computed in, so a device can tell whether
+    // its saved copy is still for today without asking the server.
+    timezone: "America/Chicago",
   },
 };
 
 describe("the snapshot wire contract", () => {
+  it("carries the preparation proof and reads an older cache as simply not having one", () => {
+    expect(workoutSnapshotSchema.parse(populated).todayPlan?.preparation).toBe(
+      populated.todayPlan?.preparation,
+    );
+
+    const { preparation: _omitted, ...legacy } = populated.todayPlan!;
+    const cached = workoutSnapshotSchema.parse({ ...populated, todayPlan: legacy });
+    // Absent rather than invalid: a workout cached before the proof existed is
+    // still a workout the user can perform, they just cannot shorten it until
+    // one online refresh.
+    expect(cached.todayPlan).not.toHaveProperty("preparation");
+    expect(cached.todayPlan?.plannedExercises).toHaveLength(1);
+
+    expect(
+      workoutSnapshotSchema.parse({
+        ...populated,
+        todayPlan: { ...legacy, preparation: null },
+      }).todayPlan?.preparation,
+    ).toBeNull();
+    expect(
+      workoutSnapshotSchema.safeParse({
+        ...populated,
+        todayPlan: { ...legacy, preparation: "a".repeat(32 * 1024 + 1) },
+      }).success,
+    ).toBe(false);
+  });
   it("preserves revision zero and leaves legacy revision unknown", () => {
     const { planRevision: _omitted, ...legacy } = populated.todayPlan!;
     expect(
@@ -317,6 +351,26 @@ describe("the snapshot wire contract", () => {
       restTimerDefaultSeconds: 120,
       wakeLockEnabled: true,
     });
+  });
+
+  /**
+   * The zone is what lets a device decide whether its saved copy is still for
+   * today. A cache written before it existed simply cannot answer that, and
+   * must say so rather than fall back to the device's own zone — which is a
+   * different day for anyone training away from home.
+   */
+  it("keeps the zone the plan date was computed in, and tolerates its absence", () => {
+    expect(workoutSnapshotSchema.parse(populated).preferences.timezone).toBe(
+      "America/Chicago",
+    );
+
+    const { timezone: _omitted, ...withoutZone } = populated.preferences;
+    const cached: unknown = { ...populated, preferences: withoutZone };
+
+    const parsed = workoutSnapshotSchema.safeParse(cached);
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.preferences.timezone ?? null).toBeNull();
   });
 
   it("still reads a snapshot cached before the cycle progress existed", () => {

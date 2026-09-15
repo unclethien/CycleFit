@@ -51,6 +51,19 @@ function freshDb(): OfflineDb {
   return db;
 }
 
+/**
+ * A second connection to the same database.
+ *
+ * What a second tab signed in as the same user actually is: another runtime,
+ * another Dexie instance, one IndexedDB. Nothing in memory is shared between
+ * them, which is the point of the tests that use it.
+ */
+function secondTab(db: OfflineDb): OfflineDb {
+  const other = createOfflineDb(db.name);
+  opened.push(other);
+  return other;
+}
+
 /** A fake server whose answer each call is scripted by the test. */
 function server() {
   const sent: WorkoutOperation[] = [];
@@ -76,7 +89,12 @@ function server() {
   };
 }
 
-function snapshotPayload(): WorkoutSnapshotPayload {
+/**
+ * The rest-timer default doubles as a marker: two refreshes racing each other
+ * have to be told apart by their content, and this is the cheapest field that
+ * carries no other meaning here.
+ */
+function snapshotPayload(restTimerDefaultSeconds = 120): WorkoutSnapshotPayload {
   return {
     activeSession: null,
     todayPlan: null,
@@ -86,7 +104,7 @@ function snapshotPayload(): WorkoutSnapshotPayload {
       effortScale: "rir",
       bodyweightKg: null,
       bodyweightRecordedOn: null,
-      restTimerDefaultSeconds: 120,
+      restTimerDefaultSeconds,
       wakeLockEnabled: true,
     },
   };
@@ -1018,5 +1036,141 @@ describe("triggers", () => {
     expect(remote.sent).toHaveLength(0);
     hidden.mockRestore();
     stop();
+  });
+});
+
+/**
+ * Two refreshes in the air at once.
+ *
+ * Not an edge case: a drain finishing while the screen is refocused is the
+ * ordinary way it happens, and a second tab signed in as the same user makes it
+ * two runtimes writing one IndexedDB. Whichever response was asked for LAST is
+ * the only one allowed to land, however the network orders their replies.
+ */
+describe("overlapping snapshot refreshes", () => {
+  /** A fetch the test can hold open, and that says when it was called. */
+  function heldSnapshot() {
+    let settle: (value: unknown) => void = () => {};
+    let fail: (error: unknown) => void = () => {};
+    let began: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+
+    return {
+      started,
+      fetchSnapshot: () => {
+        began();
+        return new Promise<unknown>((resolve, reject) => {
+          settle = resolve;
+          fail = reject;
+        });
+      },
+      answer(payload: WorkoutSnapshotPayload) {
+        settle(payload);
+      },
+      reject(error: Error) {
+        fail(error);
+      },
+    };
+  }
+
+  it("discards an older response that arrives after a newer one, across tabs", async () => {
+    const db = freshDb();
+    const other = secondTab(db);
+    const older = heldSnapshot();
+    const newer = heldSnapshot();
+
+    const first = engineFor(db, {
+      fetchSnapshot: older.fetchSnapshot,
+    }).refreshSnapshot();
+    // The reservation is taken before the request goes out, so a started fetch
+    // means this refresh already holds its generation.
+    await older.started;
+    const second = engineFor(other, {
+      fetchSnapshot: newer.fetchSnapshot,
+    }).refreshSnapshot();
+    await newer.started;
+
+    newer.answer(snapshotPayload(180));
+    expect(await second).toEqual(snapshotPayload(180));
+
+    older.answer(snapshotPayload(120));
+
+    // The overtaken response is not returned to its caller and never reaches
+    // the disk, so the cache keeps the newer copy.
+    expect(await first).toBeNull();
+    expect(await readSnapshot(db)).toEqual(snapshotPayload(180));
+  });
+
+  it("does not revive an older response when the newer request fails", async () => {
+    const db = freshDb();
+    await engineFor(db, {
+      fetchSnapshot: () => Promise.resolve(snapshotPayload(240)),
+    }).refreshSnapshot();
+
+    const older = heldSnapshot();
+    const newer = heldSnapshot();
+
+    const first = engineFor(db, {
+      fetchSnapshot: older.fetchSnapshot,
+    }).refreshSnapshot();
+    await older.started;
+    const second = engineFor(db, {
+      fetchSnapshot: newer.fetchSnapshot,
+    }).refreshSnapshot();
+    await newer.started;
+
+    newer.reject(new TypeError("Failed to fetch"));
+    await expect(second).rejects.toThrow(/Failed to fetch/);
+
+    older.answer(snapshotPayload(120));
+
+    expect(await first).toBeNull();
+    // The copy the device already had, not the stale response that lost the
+    // race: a failed refresh keeps the last committed copy and nothing else.
+    expect(await readSnapshot(db)).toEqual(snapshotPayload(240));
+  });
+
+  it("refreshes for a productive group while an unrelated group is parked", async () => {
+    const db = freshDb();
+    const remote = server();
+    const fetchSnapshot = vi.fn(() => Promise.resolve(snapshotPayload()));
+    // The session is parked from an earlier attempt and needs a person; the
+    // check-in behind it is unrelated and drains normally.
+    const parked = await enqueueOperation(db, {
+      operation: completeSet(),
+      queueGroup: "session-a",
+    });
+    await markFailed(db, parked.seq, { error: "Refused.", now: 1_700_000_000_000 });
+    await enqueueOperation(db, { operation: checkin(), queueGroup: "checkin" });
+
+    const outcome = await engineFor(db, {
+      postOperation: remote.postOperation,
+      fetchSnapshot,
+    }).drain();
+
+    expect(outcome.sent).toBe(1);
+    expect(outcome.failedGroups).toEqual(["session-a"]);
+    // No global pending gate: the group that reached the server refreshes.
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(await readSnapshot(db)).toEqual(snapshotPayload());
+    // And the parked work is still parked, not cleared by the refresh.
+    expect(await countPendingOps(db)).toBe(1);
+  });
+
+  it("reports a drain in flight only while one is running", async () => {
+    const db = freshDb();
+    const remote = server();
+    await enqueueOperation(db, { operation: completeSet(), queueGroup: "session-a" });
+    const engine = engineFor(db, remote);
+
+    expect(engine.isDraining()).toBe(false);
+
+    const draining = engine.drain();
+    expect(engine.isDraining()).toBe(true);
+
+    await draining;
+    expect(engine.isDraining()).toBe(false);
   });
 });

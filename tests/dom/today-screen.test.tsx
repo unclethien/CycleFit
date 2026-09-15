@@ -195,6 +195,25 @@ describe("today screen", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
+  it("reports offline readiness beside the queue badge, without gating the workout", async () => {
+    renderScreen(true);
+
+    expect(await screen.findByTestId("offline-readiness")).toBeDefined();
+    // This device has no saved copy for the account yet, which is a different
+    // statement from anything the queue pill makes.
+    await waitFor(() =>
+      expect(screen.getByTestId("offline-readiness-status").textContent).toBe(
+        "Not saved",
+      ),
+    );
+    expect(screen.getByTestId("today-sync-badge").textContent).toBe(
+      "Saved · 0 pending",
+    );
+    // Missing readiness evidence never takes away the way into training.
+    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
+  });
+
   it("greets the user by time of day and name, under a date the device wrote", async () => {
     renderScreen(true);
 

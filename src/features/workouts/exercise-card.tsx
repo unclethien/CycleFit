@@ -26,6 +26,11 @@ import {
 import { addSet, removeSet } from "@/features/workouts/set-operations";
 import { SubstitutePicker } from "@/features/workouts/substitute-picker";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
+import {
+  capturedTargetFor,
+  capturedTargetSummary,
+  previousSummaryCopy,
+} from "@/lib/workouts/target-copy";
 import { KIND_CHIP, describeTarget, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
@@ -166,7 +171,14 @@ export function ExerciseCard({
    */
   const variant = setVariantFor({
     modality,
-    targetAssistedLoadKg: planned?.targetAssistedLoadKg,
+    targetAssistedLoadKg: log.targetSnapshot
+      ? log.targetSnapshot.sets.find((set) => !set.isWarmup)?.values.assistedLoadKg ==
+        null
+        ? null
+        : String(
+            log.targetSnapshot.sets.find((set) => !set.isWarmup)!.values.assistedLoadKg,
+          )
+      : planned?.targetAssistedLoadKg,
   });
   const sides = sidesFor(laterality);
   const compact = variant.fields.length <= COMPACT_FIELD_LIMIT;
@@ -390,9 +402,12 @@ export function ExerciseCard({
         </Button>
       ) : null}
 
-      {previous ? (
+      {previous || planned?.previousPerformanceSummary ? (
         <div className="small dim exnote" data-testid={`previous-${log.id}`}>
-          Last time: {summarizeWorkingSets(previous.sets, unit)}
+          Last time:{" "}
+          {planned?.previousPerformanceSummary
+            ? previousSummaryCopy(planned.previousPerformanceSummary, unit)
+            : summarizeWorkingSets(previous!.sets, unit)}
         </div>
       ) : null}
 
@@ -466,11 +481,17 @@ export function ExerciseCard({
           </div>
         ) : null}
 
+        <div className="small dim exnote" data-testid={`captured-target-${log.id}`}>
+          {log.targetSnapshot
+            ? `${log.targetSnapshot.exerciseId === log.exerciseId ? "Captured target" : "Inherited target from original exercise"}: ${capturedTargetSummary(log.targetSnapshot, unit)}. ${log.targetSnapshot.reason ?? ""}`
+            : "Original target unknown; displayed suggestions use available plan/history."}
+        </div>
         <ol>
           {sets.map((set) => (
             <SetRow
               key={set.id}
               set={set}
+              target={capturedTargetFor(log.targetSnapshot, set)}
               planned={planned}
               variant={variant}
               compact={compact}

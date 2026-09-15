@@ -1,7 +1,10 @@
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ServiceWorkerRegistrar } from "@/features/pwa/service-worker-registrar";
+import {
+  ServiceWorkerRegistrar,
+  usePersistenceStatus,
+} from "@/features/pwa/service-worker-registrar";
 
 /**
  * The two halves of the registrar's contract.
@@ -48,8 +51,21 @@ function settle() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** jsdom ships no `navigator.storage`, which is itself one of the cases. */
+function stubStorage(persist: () => Promise<boolean>) {
+  Object.defineProperty(navigator, "storage", {
+    value: { persist },
+    configurable: true,
+  });
+}
+
+function PersistenceReadout() {
+  return <span data-testid="persistence">{usePersistenceStatus()}</span>;
+}
+
 afterEach(() => {
   Reflect.deleteProperty(navigator, "serviceWorker");
+  Reflect.deleteProperty(navigator, "storage");
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -118,5 +134,60 @@ describe("ServiceWorkerRegistrar", () => {
     const { container } = render(<ServiceWorkerRegistrar />);
 
     expect(container.innerHTML).toBe("");
+  });
+});
+
+/**
+ * The persistence answer, published rather than discarded.
+ *
+ * PWA.md §3: the app asks once and nothing gates on the reply — a denied or
+ * unsupported answer still leaves local logging usable. What changes here is
+ * only that the answer is readable, so a readiness panel can describe the
+ * storage this device actually promised rather than implying a guarantee.
+ *
+ * The store is one per document, as the request is. Each case below therefore
+ * asserts a transition away from the previous case's value; none repeats the
+ * one before it.
+ */
+describe("usePersistenceStatus", () => {
+  function renderAndRead(): HTMLElement {
+    render(
+      <>
+        <ServiceWorkerRegistrar />
+        <PersistenceReadout />
+      </>,
+    );
+
+    return screen.getByTestId("persistence");
+  }
+
+  it("reports unsupported where the browser offers no storage manager", async () => {
+    const readout = renderAndRead();
+
+    await waitFor(() => expect(readout.textContent).toBe("unsupported"));
+  });
+
+  it("reports what the browser granted", async () => {
+    stubStorage(() => Promise.resolve(true));
+
+    const readout = renderAndRead();
+
+    await waitFor(() => expect(readout.textContent).toBe("granted"));
+  });
+
+  it("reports a refusal as denied, which blocks nothing", async () => {
+    stubStorage(() => Promise.resolve(false));
+
+    const readout = renderAndRead();
+
+    await waitFor(() => expect(readout.textContent).toBe("denied"));
+  });
+
+  it("treats a throwing storage manager as unsupported, not as a failure", async () => {
+    stubStorage(() => Promise.reject(new Error("no")));
+
+    const readout = renderAndRead();
+
+    await waitFor(() => expect(readout.textContent).toBe("unsupported"));
   });
 });

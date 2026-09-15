@@ -20,10 +20,13 @@ import {
 } from "../fixtures/exercise-catalog";
 import {
   buildStartSession,
+  plannedForDay,
   resetWorkouts,
   seedPlan,
   type SeededPlan,
 } from "../fixtures/workout-plan";
+import { maximumTimeBudgetWorkoutStart } from "../fixtures/maximum-workout-start";
+import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
 
 /**
  * The idempotency ledger against real Postgres.
@@ -365,5 +368,76 @@ describe("a delivery that arrives mid-apply", () => {
     } finally {
       holder.release();
     }
+  });
+});
+
+/**
+ * A start the user shortened, through the same ledger as any other.
+ *
+ * The frozen context a time budget adds is the largest and deepest thing the
+ * write path hashes, and the hash is what decides whether a replay is the same
+ * delivery or an audited difference. Both cases below are about the ledger
+ * rather than about the budget: the decision itself is proven against real rows
+ * in the appliers suite.
+ */
+describe("a shortened start", () => {
+  const SHORTER_NOW = new Date("2026-08-24T18:00:00Z");
+
+  it("is claimed, applied and replayed exactly once, deferred rows and all", async () => {
+    const day = plannedForDay(plan, 0);
+    const last = day.at(-1);
+    if (last === undefined) throw new Error("fixture produced no day to shorten");
+    await makeDeferrable(last.exerciseId);
+
+    const { operation, selection } = await shorterStart({ userId, now: SHORTER_NOW });
+    expect(selection.deferredSlotIds).toEqual([last.id]);
+
+    const first = await applyWorkoutOperation({ userId, operation });
+    const second = await applyWorkoutOperation({ userId, operation });
+
+    expect(first.status, JSON.stringify(first)).toBe("applied");
+    expect(second.status).toBe("replayed");
+    if (first.status === "rejected" || second.status === "rejected") return;
+    expect(second.result).toEqual(first.result);
+
+    const rows = await db
+      .select({
+        payloadHash: clientOperations.payloadHash,
+        entityId: clientOperations.entityId,
+      })
+      .from(clientOperations);
+    expect(rows).toHaveLength(1);
+    // The hash walks the whole payload, so the frozen day and its budget are
+    // part of what a replay is compared against.
+    expect(rows[0]?.payloadHash).toBe(hashPayload(operation.payload));
+    expect(rows[0]?.entityId).toBe(operation.entityId);
+
+    // Only the accepted work became rows; the deferred slot exists on the
+    // session's context and nowhere else.
+    const logs = await db
+      .select({ plannedExerciseId: exerciseLogs.plannedExerciseId })
+      .from(exerciseLogs)
+      .where(eq(exerciseLogs.sessionId, operation.entityId));
+    expect(logs.map((row) => row.plannedExerciseId).sort()).toEqual(
+      [...selection.acceptedSlotIds].sort(),
+    );
+    expect(await countSessions()).toBe(1);
+  });
+
+  it("answers the largest payload the wire admits without claiming it", async () => {
+    // The maximal day, declared short, against a plan this account does not
+    // hold: the point is that hashing and claiming a payload of this size and
+    // depth is ordinary work, and that refusing it leaves nothing behind for a
+    // retry to trip over.
+    const operation = maximumTimeBudgetWorkoutStart();
+    expect(hashPayload(operation.payload)).toMatch(/^[0-9a-f]{64}$/);
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    expect(outcome.status).toBe("rejected");
+
+    expect(
+      await db.select({ id: clientOperations.operationId }).from(clientOperations),
+    ).toHaveLength(0);
+    expect(await countSessions()).toBe(0);
   });
 });

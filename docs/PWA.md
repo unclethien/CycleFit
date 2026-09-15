@@ -53,6 +53,71 @@ through `scripts/build-image.sh`, which requires a clean tree and supplies the
 full current SHA; the Dockerfile rejects an empty or reusable `dev` revision.
 Do not depend on per-asset content hashing alone for the top-level shell entry.
 
+The SHA alone is not enough either, and for the opposite reason: it cannot tell
+two builds of the same commit apart. Next's emitted chunk names are a function
+of the toolchain as well as the source, so the same commit can produce `/today`
+HTML that references different `/_next/static` files. With a bare SHA as the
+revision Serwist sees an unchanged shell entry, keeps the cached HTML, precaches
+the new chunks beside the old ones, and the offline cold start opens a document
+whose chunks are gone. The shell revision is therefore `<sha>.<digest>`, where
+the digest covers every emitted asset's URL and revision, sorted — computed in a
+`manifestTransforms` callback in `serwist.config.js`, which also emits the three
+shell entries so exactly one place produces them. Same commit and same assets
+give the same revision and no needless re-download; same commit and different
+assets give a new one, so the HTML is re-precached together with the chunks it
+references. The SHA stays in front as the trace back to the deploy.
+
+### Shell availability probe
+
+The page can ask the worker controlling it whether it can still serve the shell.
+One bounded request/reply over a `MessageChannel`, handled in the worker's
+existing `message` listener beside the rest notification:
+
+- request `{ type: "cyclefit:shell-probe", version: 1, id }`, posted to
+  `navigator.serviceWorker.controller` with one transferred port;
+- reply `cyclefit:shell-probe-result` on that port, carrying the same `id`, a
+  `buildId`, and one `{ url, kind, cached }` entry per checked URL, where `kind`
+  is `route`, `script` or `style`.
+
+The shapes, the guards and the worker's pure helpers live in
+`src/lib/offline/shell-probe-protocol.ts` — a module that imports nothing, which
+is what lets `src/app/sw.ts` share it without ceasing to be a worker. The page
+side is `probeShellReadiness` in `src/lib/offline/shell-readiness.ts`: it
+correlates on id and version, times out at 1.5 s, and closes its port on
+completion, timeout and abort. No controller (development, where the registrar
+unregisters the worker, or a first visit before activation) and no
+`navigator.serviceWorker` are reported as their own statuses, never as failure.
+
+The worker answers from its OWN precache, through `serwist.matchPrecache`, which
+resolves the revisioned key of this manifest without a network request. Not
+`caches.match`, which would search every cache on the origin and answer with a
+previous deploy's shell this worker would never serve; and never a fetch, since
+the question is what survives with no network at all. `buildId` is the `/today`
+entry's revision from `self.__SW_MANIFEST`, so the reply names the build it
+describes.
+
+The static entries come from the cached documents, not from the manifest. The
+worker reads each cached shell's HTML and collects the `/_next/static`
+references in its `<script src>`, `<link rel="stylesheet">` and
+`<link rel="preload" as="script"|"style">` tags, then asks the precache for each
+one. Asking the manifest whether the manifest's own entries are cached is close
+to a tautology — after a rebuild of the same commit every new entry can be
+present while the cached HTML still asks for the old ones. Reading the
+references out of the document asks what the cold start will ask.
+
+Nothing on this wire is private. The reply carries URLs and booleans: no
+response body, no header, nothing about the person using the app.
+
+**What "available" means here.** That this worker, right now, holds the three
+shell documents and every chunk they reference. It is not a promise about the
+future: the browser may evict any of it afterwards (§3), and an installed iOS
+PWA's exemption is from ITP's 7-day cap, not from eviction under storage
+pressure. It says nothing about whether the server has a newer plan, and
+`navigator.storage.persist()` — asked once by
+`src/features/pwa/service-worker-registrar.tsx`, whose answer that file
+publishes through `usePersistenceStatus` — is a heuristic hint, not a
+retention guarantee. A denied or unsupported answer blocks nothing.
+
 ### Offline fallback route
 
 `/~offline` — dedicated route served on failed document (navigation)
@@ -342,6 +407,11 @@ behavior beyond standard manifest/SW install. Not the primary dogfood target
   uncached route, assert offline page renders (not a browser error page).
   ARCHITECTURE.md's e2e offline testing (`context.setOffline`) is the
   execution vehicle.
+- Shell probe: Playwright — post the probe from the page, assert the reply
+  accounts for all three shell documents plus the chunks they reference, and
+  that `buildId` carries both halves of the shell revision. Then delete one
+  required asset from the precache and re-probe: the same worker must report it
+  missing rather than a whole shell.
 - API responses NOT cached: assert `/api/*` requests are not served from the
   SW cache when offline (they should fail/be handled by the app's Dexie
   fallback, not by a stale SW-cached JSON body).

@@ -680,3 +680,135 @@ describe("an operation the server refused", () => {
     await waitFor(() => expect(screen.queryByTestId("failed-operations")).toBeNull());
   });
 });
+
+it.each(["missing", "changed"] as const)(
+  "restores frozen Last time, prescription and PR evidence after drain with %s Today",
+  async (todayState) => {
+    const { materializeSession, sessionSnapshotFrom } =
+      await import("@/lib/workouts/materialize-session");
+    const { sessionPlanFor, plannedExerciseFor } =
+      await import("@/lib/workouts/planned-exercise");
+    const { recordThresholdKg, personalRecords } =
+      await import("@/lib/workouts/workout-summary");
+    const { workoutSnapshotSchema } = await import("@/lib/workouts/snapshot");
+    const original = snapshot({ previousLoadKg: "61.23" });
+    original.todayPlan!.plannedExercises[0]!.prescription = {
+      policy: "linear",
+      kind: "up",
+      unit: "lb",
+      weight: 140,
+      reps: 5,
+      sets: 2,
+      seconds: null,
+      why: ["Original increase to {0} lb", 140],
+    };
+    const started = materializeSession(original.todayPlan!, {
+      now: new Date("2026-08-29T15:00:00Z"),
+      timezone: "America/Chicago",
+      exerciseNames: original.exerciseNames,
+    });
+    const active = sessionSnapshotFrom(started);
+    const frozenLog = active.exerciseLogs[0]!;
+    const originalPrevious = structuredClone(
+      frozenLog.targetSnapshot!.displayPreviousPerformance,
+    );
+    // A drained response must contain all evidence itself: no queued start remains.
+    original.activeSession = active;
+    if (todayState === "missing") original.todayPlan = null;
+    else {
+      original.todayPlan!.plannedExercises[0]!.previousPerformance!.sets[0]!.loadKg =
+        "100";
+      original.todayPlan!.plannedExercises[0]!.prescription!.weight = 225;
+    }
+    const afterDrain = workoutSnapshotSchema.parse(
+      JSON.parse(JSON.stringify(original)),
+    );
+    await cache(afterDrain);
+    renderLogger();
+    expect(
+      (await screen.findByTestId(`previous-${frozenLog.id}`)).textContent,
+    ).toContain("135 lb");
+    expect(screen.getByTestId(`prescription-${frozenLog.id}`)).not.toBeNull();
+    expect(screen.getByTestId(`why-${frozenLog.id}`).textContent).toContain(
+      "Original increase to 140 lb",
+    );
+    expect(screen.getByTestId(`set-load-${frozenLog.setLogs[0]!.id}`)).toHaveProperty(
+      "value",
+      "140",
+    );
+    const frozenPlan = sessionPlanFor(afterDrain.activeSession, afterDrain.todayPlan)!;
+    expect(frozenPlan.plannedExercises[0]!.previousPerformance).toEqual(
+      originalPrevious,
+    );
+    expect(recordThresholdKg(frozenLog, frozenPlan.plannedExercises[0]!)).toBe(61.23);
+    frozenLog.setLogs[0]!.completed = true;
+    frozenLog.setLogs[0]!.loadKg = "65";
+    expect(
+      personalRecords({
+        session: active,
+        plannedFor: (log) => plannedExerciseFor(frozenPlan, log),
+        nameFor: () => "Squat",
+      }),
+    ).toMatchObject([{ loadKg: 65, previousLoadKg: 61.23 }]);
+    expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+  },
+);
+
+it("starts and reopens aggregated 240-row history with complete PR and bonus-set evidence", async () => {
+  const { materializeSession, sessionSnapshotFrom } =
+    await import("@/lib/workouts/materialize-session");
+  const { sessionPlanFor } = await import("@/lib/workouts/planned-exercise");
+  const { recordThresholdKg } = await import("@/lib/workouts/workout-summary");
+  const { resolveDisplayedTargets } = await import("@/lib/workouts/set-entry");
+  const original = snapshot({ previousLoadKg: "61.23" });
+  const planned = original.todayPlan!.plannedExercises[0]!;
+  const previousSet = planned.previousPerformance!.sets[0]!;
+  planned.previousPerformance!.sets = Array.from({ length: 240 }, (_, index) => ({
+    ...previousSet,
+    setNumber: (index % 100) + 1,
+    loadKg: index === 211 ? "90" : "61.23",
+    reps: (index % 20) + 1,
+  }));
+  const expectedBonus = resolveDisplayedTargets({
+    planned,
+    setNumber: 3,
+    side: "both",
+    isWarmup: false,
+  });
+  const started = materializeSession(original.todayPlan!, {
+    now: new Date("2026-08-29T15:00:00Z"),
+    timezone: "America/Chicago",
+    exerciseNames: original.exerciseNames,
+  });
+  const db = getOfflineDb(userId);
+  await enqueueOperation(db, {
+    operation: {
+      kind: "start_session",
+      entityId: started.sessionId,
+      operationId: newOperationId(),
+      payload: started.payload,
+    },
+    queueGroup: `session:${started.sessionId}`,
+  });
+  expect(await listAllOps(db)).toHaveLength(1);
+  await db.pendingOps.clear(); // Model acknowledged drain, leaving only durable snapshot evidence.
+  original.activeSession = sessionSnapshotFrom(started);
+  original.todayPlan = null;
+  await cache(original);
+  renderLogger();
+  const log = original.activeSession.exerciseLogs[0]!;
+  const text = (await screen.findByTestId(`previous-${log.id}`)).textContent;
+  expect(text).toContain("240 working rows of 240 total; aggregated");
+  const frozenPlan = sessionPlanFor(original.activeSession, null)!;
+  expect(frozenPlan.plannedExercises[0]!.previousPerformance).toBeNull();
+  expect(recordThresholdKg(log, frozenPlan.plannedExercises[0]!)).toBe(90);
+  expect(
+    resolveDisplayedTargets({
+      planned: frozenPlan.plannedExercises[0]!,
+      setNumber: 3,
+      side: "both",
+      isWarmup: false,
+    }),
+  ).toEqual(expectedBonus);
+  expect(log.targetSnapshot!.sets).toHaveLength(2);
+});

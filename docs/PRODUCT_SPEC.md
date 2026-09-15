@@ -137,10 +137,12 @@ review offers to rotate it, counting the cycle just finished as its first:
 running, `fresh` two, `experimental` after a single one. Two things bypass tenure
 at every level except `consistent` — an exercise the user marked "Not for me",
 and one skipped in at least half of the sessions that planned it (two sessions
-minimum, so one missed workout is not read as avoidance). A favourite is immune
-to tenure alone but not to a dislike or to being skipped. The level never
-touches the plan's compounds, and never rotates an exercise the fortnight
-flagged pain on — that is a stop, not a preference.
+minimum, so one missed workout is not read as avoidance). Work a shorter
+version of the workout deferred (§13) counts as neither: the session never
+asked for it, so it is neither a skip nor one of the sessions being counted. A
+favourite is immune to tenure alone but not to a dislike or to being skipped.
+The level never touches the plan's compounds, and never rotates an exercise the
+fortnight flagged pain on — that is a stop, not a preference.
 
 ## 9. Exercise modalities & measurements
 
@@ -200,6 +202,19 @@ contract: docs/DATA_MODEL.md.
   applied against the plan revision the user reviewed — a plan that changed in
   between is refused, not applied blind — and neither is offered while the
   offline queue holds work. Offline logging is unaffected.
+- **Short on time**: before a workout starts, Today and the Start tab offer a
+  one-off duration for that day alone. The user names the minutes they have and
+  sees, before committing to anything, which whole blocks would be kept, which
+  would wait, the estimated minutes either way, and the warning that the
+  estimate counts sets and rest and nothing else. A budget the whole day already
+  fits in sends them back to Start; a budget the protected work cannot fit names
+  the minimum it needs and refuses. Nothing is written until the user accepts,
+  and accepting starts the workout in one durable operation; cancelling changes
+  nothing. The plan, its dates and its targets are never touched — this is a way
+  of performing today, not a change to the cycle. An accepted session says so
+  wherever it is read: in the logger's header, in the finish summary, which names
+  the exercises and the sets it set aside, and in its history entry, which keeps
+  that list for good.
 - **Logger** (phone-optimized, NOT a generic table): large tap targets,
   one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
   select, previous values prefilled, add/remove set, substitution, pain flag,
@@ -216,6 +231,13 @@ contract: docs/DATA_MODEL.md.
   cardio DUR/DIST/SPEED/INCLINE · unilateral SET/LOAD/REPS-PER-SIDE.
 - **Previous performance**: show latest relevant sets when opening an exercise;
   prefill targets; never overwrite history.
+- **Captured intention**: starting freezes displayed targets separately from
+  actual measurements, together with the day name, groups/rest and original
+  exercise context. Resume must preserve these when Today changes or disappears.
+  Editing/removing a performed set does not erase its target; bonus sets do not
+  enlarge the original requirement. History and review distinguish captured,
+  inherited and unknown targets; older/imported history is never backfilled with
+  today's prescription. See [target evidence](./PROGRESSION_ENGINE.md#historical-target-evidence).
 - **Rest timer**: default + per-exercise override, adjust/skip/restart,
   timestamp-based accuracy, superset-aware (rest after last group exercise).
 - **Work timer** for timed exercises; record actual completed duration.
@@ -261,6 +283,20 @@ claim server persistence for local-only data. Queue survives refresh, PWA
 close/reopen, network loss. Offline scope = active workout, not a DB replica.
 Unsynced-count badge on Today. Details: docs/OFFLINE_SYNC.md.
 
+The one-off duration above is decided on the device, so it works with no
+network — but only from a plan whose saved copy carries the server's signed
+statement of it. A copy cached before that existed asks for one online refresh
+and offers nothing until it has one, rather than guessing; ordinary logging is
+unaffected either way.
+
+Today also carries a readiness line, independent of the sync badge, saying
+whether this device holds today's workout: checking / available / partial /
+missing / stale / error, with a rest day or no plan reported as neutral rather
+than as a missing cache. It reports the local time of the check — never freshness
+against a server it cannot reach, never a guarantee the copy survives, never a
+verified sign-in — names what is missing and offers an online refresh through the
+same atomic snapshot path. It never disables Start or Resume.
+
 ## 15. Progression engine (deterministic)
 
 Strategy abstraction `ProgressionStrategy.evaluate(ctx) → decision`. Initial:
@@ -300,11 +336,17 @@ changes their training on:
    reported separately rather than folded in.
 2. **Set completion %** — completed working sets over planned working sets,
    counted over completed sessions only: an unfinished workout has no honest
-   denominator, and adherence already reports the ones abandoned. Extra sets are
-   capped at what the slot planned, or one bonus set would make a day read as
-   fully done. Individual per-set targets are the authority when the plan states
-   them; warm-ups are never scored. Everything is attributed to the planned
-   slot, so a substituted exercise still completes the slot's work.
+   denominator, and adherence already reports the ones abandoned. Captured
+   logical working-set identities are the authority: a unilateral set requires
+   both sides, removed rows remain required, and bonus sets cannot fill another
+   identity. Warm-ups are never scored. Legacy sessions retain the plan fallback.
+   Everything is attributed to the planned slot, so a substituted exercise still
+   completes the slot's work. The [completion owner](../src/domain/metrics/completion.ts)
+   defines how frozen accepted work and legacy plans supply the denominator.
+   A workout the user shortened on purpose (§13) is scored on the work it
+   accepted, never on the day it was trimmed from: the deferred sets are
+   reported on their own, beside the day's original ask, so "I did all of a
+   short workout" and "I did most of a long one" stay different sentences.
 3. **Per-exercise progression status** — the engine's own verdict for the
    exercise actually performed: first, up, hold, deload or off (§15), plus
    `pain`, which is not a prescription but the absence of one.
@@ -322,7 +364,8 @@ changes their training on:
    deload-due.
 
 Alongside them the envelope carries scheduled / completed / abandoned workouts,
-planned / completed sets, personal records set inside the window, the
+planned / completed sets, the original ask and the sets a time budget deferred,
+personal records set inside the window, the
 pain-flagged exercises, and a **missing-data** list naming what was never
 recorded (effort, load, check-ins) so the review can say so instead of
 averaging the three sets that happen to carry a number. The long tail —
@@ -335,14 +378,16 @@ rather than computed: whether it is a **compound or an accessory** (decided from
 its rank-1 movement pattern and whether the movement can carry a load at all —
 a bodyweight push-up is not somebody's bench press), how many **consecutive
 earlier cycles** planned it, how many **completed sessions of a day that
-planned it logged none of its sets**, and whether the user has marked it
+planned it logged none of its sets** — a session that deferred it is not one of
+those, because it never asked for it — and whether the user has marked it
 **disliked** or a **favourite** along with any interest score the inbox scored
 it with. Because these arrive from outside the pure computation, an envelope
 computed without them reads every exercise as a compound, so a missing read
 offers to swap nothing rather than offering to replace somebody's squat. They
-are the second version of the envelope; a review stored in the first is not
-migrated or half-read — it fails to parse, and the screen offers to recompute
-it, which is what the versioning is for.
+arrived with a version of the envelope, as did the deferred-set counts. A
+review stored under an earlier version is not migrated or half-read — it fails
+to parse, and the screen offers to recompute it, which is what the versioning is
+for.
 
 Allowed actions generated deterministically: keep, increase_repetitions,
 increase_weight, decrease_weight, increase_sets, decrease_sets, change_rep_range,
@@ -354,8 +399,12 @@ not do this?" is a question the review has to answer; a blocked action carries
 its reasons. A pain-flagged exercise offers only substitute_exercise,
 add_recovery and no_change unblocked (§17). A timed exercise's deload surfaces
 as `decrease_weight` — the engine shortens the hold, and there is no separate
-kind for it. `introduce_inspiration_exercise` is unblocked exactly when the
-inbox (§19) holds an approved exercise that is not already planned in a cycle
+kind for it. `shorten_workout` weighs a day's estimate against the wall-clock
+mean of the sessions that ran their full length; a session the user shortened
+on purpose contributes none, so choosing a 25-minute version on a busy Tuesday
+never argues that the day should lose an exercise for good.
+`introduce_inspiration_exercise` is unblocked exactly when the inbox (§19) holds
+an approved exercise that is not already planned in a cycle
 starting on or after its approval; it then proposes those exercises at two sets
 and the analysis's rep suggestion clamped to 5–20 (8–12 where there is none).
 With nothing approved it is offered blocked, so the review still answers "why

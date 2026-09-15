@@ -2,12 +2,8 @@ import { NextResponse } from "next/server";
 import { workoutRecoveryRequestSchema } from "@/lib/workouts/recovery";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import { requireApiUser } from "@/server/auth/middleware";
-import {
-  apiError,
-  enforceRateLimit,
-  parseJsonBody,
-  MAX_JSON_BODY_BYTES,
-} from "@/server/http/request";
+import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { MAX_WORKOUT_RECOVERY_BYTES } from "@/lib/workouts/payload-limits";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
   previewWorkoutRecovery,
@@ -31,7 +27,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const body = await parseJsonBody(
     request,
     workoutRecoveryRequestSchema,
-    MAX_JSON_BODY_BYTES + 8192,
+    MAX_WORKOUT_RECOVERY_BYTES,
   );
   if (!body.ok) return body.response;
   if (body.data.action === "preview") {

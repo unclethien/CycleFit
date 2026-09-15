@@ -4,9 +4,9 @@ Deterministic. Pure functions in `src/domain/progression/`, ported from
 openGym's `frontend/src/lib/{progression,history,onerm,effort}.js` (AGPL,
 per-file origin headers; see `NOTICE.md`). No IO, no AI, no React. Every
 prescription is reproducible from the workout log; nothing is written back into
-a finished workout, and nothing is persisted about a decision — the next target
-is derived from history every time it is needed, so a corrected set or a changed
-strategy is reflected on the next snapshot with no counter to drift.
+a finished workout. The next target is derived from history every time it is
+needed, with no counter to drift; starting a workout captures the displayed
+target as immutable evidence of that session’s intention.
 
 ## Modules
 
@@ -84,8 +84,36 @@ the rule clears whichever reference the new rule does not read.
 **Rep target.** Weighted double progression is judged against the top of the
 range — that is where the weight goes up. Every other policy is judged against
 the bottom: a linear 8–12 means "hit 8", so a clean 3 × 10 is not scored as a
-miss. Sessions carry no target of their own, so every past session is judged
-against the current plan.
+miss. These plan rules also provide the explicitly labelled fallback for legacy
+history whose original target is unknown. Captured sessions are judged against
+their own evaluable targets.
+
+## Historical target evidence
+
+The [history adapter](../src/domain/progression/from-cyclefit.ts) distinguishes
+`graded`, `legacy-unknown` and `non-evaluable` evidence. Known homogeneous
+working targets can establish success or a miss against what was actually
+requested, including moving rep or duration goals. Repeated slots retain their
+own log/set/side identities; removed target rows remain required and bonus sets
+cannot satisfy another identity. Both sides complete one unilateral logical set.
+
+Legacy absence retains the labelled current-plan fallback; it must never be
+presented as a captured prescription. Mixed targets, manual sequences,
+unsupported or incomplete evidence, and targets inherited from a different
+performed exercise are non-evaluable: preserve the performance, but invent
+neither a success nor a stall and never bridge a miss streak across that cohort.
+History and review explain captured, inherited and unknown provenance.
+The [target contract](../src/domain/workouts/exercise-target-snapshot.ts) owns
+that evidence; the [engine](../src/domain/progression/next-prescription.ts)
+owns its grading boundary. Records and trends continue to use actual completed
+measurements, never intended targets.
+
+Work a shorter version of the workout set aside is evidence of nothing. The
+session writes no log for it (`docs/DATA_MODEL.md`, `start_context`), so the
+engine never sees it: it is not a missed session, it cannot extend a stall, and
+the review counts it as deferred rather than skipped (PRODUCT_SPEC §8, §16).
+That distinction is what keeps a fortnight of short days from deloading an
+exercise nobody was asked to perform.
 
 ## Reference maxes
 
@@ -148,11 +176,12 @@ weight, reps, sets, seconds, why }`. `why` is a template and its arguments,
 rendered by `src/lib/progression/why-copy.ts`, so copy can change without the
 engine or the snapshot knowing.
 
-**On the card** (`src/features/workouts/exercise-card.tsx`): the set row seeds
-from the prescription ahead of last time (`src/lib/workouts/set-entry.ts`:
-recorded → progression → individual planned target → previous → scalar plan), a chip names the kind, and the why
-opens a sheet with the target and the sentence. Progression that is off shows
-neither.
+**On the card** ([exercise card](../src/features/workouts/exercise-card.tsx)):
+recorded values overlay the captured target. The [shared resolver](../src/lib/workouts/set-entry.ts)
+owns field-specific precedence at capture and the legacy fallback; refreshing
+Today must not resolve a started workout's targets again. A chip names the
+prescription kind, and the why opens its explanation. Progression that is off
+shows neither.
 
 Individual planned sets are separate from the engine's computed prescription.
 Uniform working targets feed their explicit reps/seconds into the existing
@@ -191,10 +220,6 @@ session rather than reimplementing the rules.
 
 ## Known limits
 
-- History carries no snapshot of the per-set target, so a policy whose goal moves session to
-  session (rep climbs, timed holds) is judged against the plan's target each
-  time; a historically captured target or computed prescription would let the goal
-  advance.
 - A policy/mode mismatch resolves to `off` silently; the plan editor does not
   yet prevent picking one — except for the percentage rules, which the editor
   offers only on a rep target and the planning gates refuse outright.

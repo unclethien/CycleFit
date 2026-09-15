@@ -526,3 +526,44 @@ describe("setEntryFor", () => {
     });
   });
 });
+
+it("records field-specific canonical sources without conflating effort scales", async () => {
+  const { resolveDisplayedTargets } = await import("@/lib/workouts/set-entry");
+  const planned = {
+    ...withPrevious([
+      previousSet({
+        loadKg: "40",
+        addedLoadKg: "10",
+        assistedLoadKg: "20",
+        reps: 8,
+        rir: 2,
+        rpe: "8.5",
+      }),
+    ]),
+    targetAssistedLoadKg: "30",
+    targetRir: 4,
+    targetRpe: "7",
+    prescription: { ...prescribed, unit: "lb" as const, weight: 110, reps: 6 },
+  };
+  const target = resolveDisplayedTargets({
+    planned,
+    setNumber: 1,
+    side: "both",
+    isWarmup: false,
+  });
+  expect(target.values.loadKg).toBeCloseTo(49.895, 2);
+  expect(target.values).toMatchObject({
+    assistedLoadKg: 20,
+    reps: 6,
+    rir: 2,
+    rpe: 8.5,
+  });
+  expect(target.sources).toMatchObject({
+    loadKg: "progression",
+    addedLoadKg: "progression",
+    assistedLoadKg: "previous",
+    reps: "progression",
+    rir: "previous",
+    rpe: "previous",
+  });
+});

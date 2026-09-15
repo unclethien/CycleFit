@@ -17,10 +17,12 @@ import {
 } from "../fixtures/exercise-catalog";
 import {
   buildStartSession,
+  plannedForDay,
   resetWorkouts,
   seedPlan,
   type SeededPlan,
 } from "../fixtures/workout-plan";
+import { makeDeferrable, shorterStart } from "../fixtures/time-budget-start";
 
 /**
  * Reading a finished workout back (PRODUCT_SPEC §27 journey 14).
@@ -475,6 +477,46 @@ describe("findSessionDetail", () => {
     const flagged = detail?.exercises.find((exercise) => exercise.id === logIds[0]);
 
     expect(flagged?.painFlag).toBe(true);
+  });
+
+  it("reads a shortened workout back with the whole day it set aside", async () => {
+    const trailing = plannedForDay(plan, 0).at(-1);
+    if (trailing === undefined) throw new Error("fixture produced no day to shorten");
+    await makeDeferrable(trailing.exerciseId);
+
+    const { operation, selection, budgetMinutes } = await shorterStart({
+      userId,
+      now: new Date("2026-08-24T18:00:00Z"),
+    });
+    await apply(operation);
+    await apply({
+      operationId: uuidv7(),
+      kind: "finish_session",
+      entityId: operation.entityId,
+      payload: { completedAt: "2026-08-24T18:40:00Z" },
+    });
+
+    const detail = await findSessionDetail(userId, operation.entityId);
+
+    // Only the accepted work has rows to read, and the reason the rest is
+    // missing is on the session rather than inferred from its absence.
+    expect(detail?.exercises).toHaveLength(selection.acceptedSlotIds.length);
+    const context = detail?.startContext;
+    expect(context?.version).toBe(2);
+    if (context?.version !== 2) return;
+    expect(context.timeBudget.budgetMinutes).toBe(budgetMinutes);
+    expect(context.timeBudget.deferredUnitIds).toEqual(selection.deferredUnitIds);
+    expect(context.baseSlots).toHaveLength(plannedForDay(plan, 0).length);
+    expect(
+      context.baseSlots
+        .filter((slot) => !context.acceptedSlotIds.includes(slot.id))
+        .map((slot) => slot.id),
+    ).toEqual(selection.deferredSlotIds);
+    // The deferred slot can still be named on the page: the frozen day carries
+    // its own description, and no log of it exists to look one up from.
+    expect(
+      context.baseSlots.find((slot) => slot.id === trailing.id)?.name.length,
+    ).toBeGreaterThan(0);
   });
 
   it("returns null for a session that does not exist", async () => {

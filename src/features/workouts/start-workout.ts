@@ -1,6 +1,9 @@
 "use client";
 
-import { materializeSession } from "@/lib/workouts/materialize-session";
+import {
+  materializeSession,
+  type MaterializedSession,
+} from "@/lib/workouts/materialize-session";
 import { enqueueOperation } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { OfflineDb } from "@/lib/offline/db";
@@ -8,6 +11,27 @@ import type {
   SnapshotTodayPlanPayload,
   WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
+import {
+  selectTimeBudgetVariant,
+  timeBudgetInputFromContext,
+  timeBudgetMatchesSelection,
+  type TimeBudgetVariant,
+} from "@/domain/workouts/time-budget-variant";
+
+/**
+ * The shorter version could not be re-derived from what would actually be sent.
+ *
+ * Thrown BEFORE anything is queued, so the workout is simply not started: the
+ * alternative is a session the user performs and the server then refuses
+ * forever, which is the one outcome offline logging must never produce.
+ */
+export class TimeBudgetPreflightError extends Error {
+  override readonly name = "TimeBudgetPreflightError";
+  constructor() {
+    super("This shorter version can't be verified on this device — use Start.");
+  }
+}
 
 /**
  * A workout's queue group is its session id.
@@ -39,6 +63,12 @@ export async function startWorkout(
     timezone?: string;
     /** Read only for `laterality`, which decides one row per set or a left/right pair. */
     exerciseNames?: WorkoutSnapshotPayload["exerciseNames"];
+    /** An accepted shorter version of this same plan; absent starts the whole day. */
+    timeBudget?: {
+      selection: TimeBudgetVariant;
+      budgetMinutes: number;
+      proof: string;
+    };
   } = {},
 ): Promise<string> {
   if (plan.completedSessionId)
@@ -50,7 +80,10 @@ export async function startWorkout(
     // the profile later: a session logged while travelling belongs to where it
     // was performed.
     timezone: options.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ...(options.timeBudget ? { timeBudget: options.timeBudget } : {}),
   });
+
+  if (options.timeBudget) assertVariantSurvivesMaterialization(session.payload);
 
   await enqueueOperation(db, {
     operation: {
@@ -63,4 +96,37 @@ export async function startWorkout(
   });
 
   return session.sessionId;
+}
+
+/**
+ * Re-derives the shorter version from the payload that is about to be queued.
+ *
+ * The preview is drawn from the cached plan; the server judges the materialized
+ * context. Those are two different objects, and any drift between them — a
+ * laterality the device did not know, a slot ordering that only agrees by
+ * accident — would otherwise surface as a permanent conflict on a workout the
+ * user had already performed. Running the SAME input builder the server runs,
+ * against the same bytes the server will read, moves that failure from "after
+ * the gym" to "before anything is queued".
+ */
+function assertVariantSurvivesMaterialization(
+  payload: MaterializedSession["payload"],
+): void {
+  const context = payload.startContext;
+  if (!context || context.version !== 2) throw new TimeBudgetPreflightError();
+
+  const facts = readPreparationFacts(context.timeBudget.proof);
+  if (!facts) throw new TimeBudgetPreflightError();
+
+  let selection;
+  try {
+    selection = selectTimeBudgetVariant(timeBudgetInputFromContext(context, facts));
+  } catch {
+    throw new TimeBudgetPreflightError();
+  }
+  if (
+    selection.status !== "variant" ||
+    !timeBudgetMatchesSelection(context.timeBudget, context.acceptedSlotIds, selection)
+  )
+    throw new TimeBudgetPreflightError();
 }

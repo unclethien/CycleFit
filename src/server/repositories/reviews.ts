@@ -29,6 +29,10 @@ import {
   needsManualSetProgression,
   readPlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
+import {
+  readSessionStartContext,
+  timeBudgetOf,
+} from "@/domain/workouts/session-start-context";
 import type { AllowedActionView, ReviewMetrics } from "@/lib/reviews/contract";
 import { entryUnitFor, loadFromText } from "@/lib/workouts/load-units";
 import { db, type TransactionRunner } from "@/server/db/client";
@@ -38,9 +42,7 @@ import {
   dailyCheckins,
   exerciseGroups,
   exerciseLogs,
-  exerciseMovementPatterns,
   exercises,
-  movementPatterns,
   personalRecords,
   plannedExercises,
   setLogs,
@@ -50,6 +52,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { findExerciseProgressionFacts } from "@/server/repositories/exercises";
+import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import { resolveTimeZone } from "@/server/time/zone";
 
 /**
@@ -430,6 +433,7 @@ export async function findReviewEvidence(
       status: workoutSessions.status,
       startedAt: workoutSessions.startedAt,
       completedAt: workoutSessions.completedAt,
+      startContext: workoutSessions.startContext,
     })
     .from(workoutSessions)
     .where(
@@ -449,6 +453,7 @@ export async function findReviewEvidence(
             exerciseId: exerciseLogs.exerciseId,
             substituted: exerciseLogs.substituted,
             painFlag: exerciseLogs.painFlag,
+            targetSnapshot: exerciseLogs.targetSnapshot,
           })
           .from(exerciseLogs)
           .where(inArray(exerciseLogs.sessionId, sessionIds))
@@ -466,6 +471,7 @@ export async function findReviewEvidence(
             id: setLogs.id,
             exerciseLogId: setLogs.exerciseLogId,
             setNumber: setLogs.setNumber,
+            side: setLogs.side,
             isWarmup: setLogs.isWarmup,
             completed: setLogs.completed,
             loadKg: setLogs.loadKg,
@@ -526,6 +532,7 @@ export async function findReviewEvidence(
       status: session.status,
       startedAt: session.startedAt,
       completedAt: session.completedAt,
+      startContext: session.startContext,
       exerciseLogs: (logsBySession.get(session.id) ?? []).map(
         (log): ReviewExerciseLogInput => ({
           id: log.id,
@@ -533,8 +540,10 @@ export async function findReviewEvidence(
           exerciseId: log.exerciseId,
           substituted: log.substituted,
           painFlag: log.painFlag,
+          targetSnapshot: log.targetSnapshot,
           sets: (setsByLog.get(log.id) ?? []).map((row): ReviewSetInput => ({
             setNumber: row.setNumber,
+            side: row.side,
             isWarmup: row.isWarmup,
             completed: row.completed,
             loadKg: row.loadKg,
@@ -610,33 +619,6 @@ export async function findReviewEvidence(
       tx,
     ),
   };
-}
-
-/** The rank-1 pattern slug of each exercise named; absent where it has none. */
-async function findPatternSlugs(
-  exerciseIds: readonly string[],
-  tx: TransactionRunner,
-): Promise<Map<string, string | null>> {
-  if (exerciseIds.length === 0) return new Map();
-
-  const rows = await tx
-    .select({
-      exerciseId: exerciseMovementPatterns.exerciseId,
-      slug: movementPatterns.slug,
-    })
-    .from(exerciseMovementPatterns)
-    .innerJoin(
-      movementPatterns,
-      eq(movementPatterns.id, exerciseMovementPatterns.movementPatternId),
-    )
-    .where(
-      and(
-        inArray(exerciseMovementPatterns.exerciseId, [...exerciseIds]),
-        eq(exerciseMovementPatterns.rank, 1),
-      ),
-    );
-
-  return new Map(rows.map((row) => [row.exerciseId, row.slug]));
 }
 
 /**
@@ -750,15 +732,25 @@ function engineTargets(row: {
  *
  * Wall clock from start to finish, which is what the user experienced; a day
  * trained twice contributes both sessions to the mean.
+ *
+ * A session that accepted a time budget is counted as trained but contributes
+ * no minutes: it is short because the user asked it to be, and a mean that
+ * mixed the two would read a deliberate 25-minute version as evidence that the
+ * day is comfortably inside its estimate.
  */
 function dayCompletionsOf(input: ReviewCycleInput): ReviewDayCompletion[] {
   const minutes = new Map<string, number[]>();
   const counts = new Map<string, number>();
+  const shortened = new Map<string, number>();
 
   for (const session of completedSessionsInWindow(input)) {
     const dayId = session.workoutDayId;
     if (dayId === null) continue;
     counts.set(dayId, (counts.get(dayId) ?? 0) + 1);
+    if (timeBudgetOf(readSessionStartContext(session.startContext))) {
+      shortened.set(dayId, (shortened.get(dayId) ?? 0) + 1);
+      continue;
+    }
     if (session.completedAt === null) continue;
     const spent =
       (Date.parse(instantOf(session.completedAt)) -
@@ -773,6 +765,7 @@ function dayCompletionsOf(input: ReviewCycleInput): ReviewDayCompletion[] {
     return {
       workoutDayId: day.id,
       completedSessions: counts.get(day.id) ?? 0,
+      timeBudgetSessions: shortened.get(day.id) ?? 0,
       averageActualMinutes:
         spent.length === 0
           ? null
