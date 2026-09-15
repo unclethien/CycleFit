@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { threadView } from "@/server/services/coach-thread-view";
 import {
   CoachRepositoryError,
   createCoachThread,
@@ -53,18 +54,4 @@ export async function GET(request: Request): Promise<NextResponse> {
     { threads: threads.map(threadView) },
     { headers: { "Cache-Control": "no-store" } },
   );
-}
-
-export function threadView(thread: {
-  id: string;
-  cycleId: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    id: thread.id,
-    cycleId: thread.cycleId,
-    createdAt: thread.createdAt.toISOString(),
-    updatedAt: thread.updatedAt.toISOString(),
-  };
 }
