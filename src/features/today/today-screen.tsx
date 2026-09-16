@@ -28,7 +28,7 @@ import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
 import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
-import { greetingFor, greetingLine } from "@/lib/today/greeting";
+import { greetingFor, greetingParts } from "@/lib/today/greeting";
 import type { SessionUser } from "@/server/auth/session";
 
 /**
@@ -151,6 +151,9 @@ export function TodayScreen() {
   }
 
   const user = session.data?.user ?? null;
+  // Null until the client's first render, where the heading is still "Today".
+  const greeting =
+    hour === null ? null : greetingParts(greetingFor(hour), user?.displayName ?? null);
 
   return (
     <main className="page">
@@ -160,11 +163,27 @@ export function TodayScreen() {
             The device's clock decides the bucket — the only clock available
             offline. A screen left open across noon keeps the greeting it was
             rendered with.
+
+            The name is a node of its own so it can take a line of its own, and
+            the space before it is load-bearing: `display: block` separates the
+            two visually, but the heading's text content — and with it its
+            accessible name — is still the two nodes run together, and without
+            the space a screen reader says "Good morning,Thien".
           */}
           <h1 data-testid="today-greeting">
-            {hour === null
-              ? "Today"
-              : greetingLine(greetingFor(hour), user?.displayName ?? null)}
+            {greeting === null ? (
+              "Today"
+            ) : (
+              <>
+                {greeting.phrase}
+                {greeting.name === null ? null : (
+                  <>
+                    {" "}
+                    <span className="hdr-name">{greeting.name}</span>
+                  </>
+                )}
+              </>
+            )}
           </h1>
           {/*
             The date waits for the session query to settle. Rendering it on the

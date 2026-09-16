@@ -237,9 +237,15 @@
     -moz-osx-font-smoothing: grayscale;
     touch-action: manipulation;
     font-variant-numeric: tabular-nums;
-    /* Respect the iPhone notch/home indicator in standalone display mode. */
-    padding: env(safe-area-inset-top) env(safe-area-inset-right)
-      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    /* Respect the iPhone home indicator and the rounded sides in standalone
+       display mode. The top inset is deliberately absent: the box that draws
+       the first line owns it — the screen container `.page`, the sticky
+       workout header, which pins to the scrollport edge and so cannot inherit
+       padding from an ancestor anyway, and the fixed coach panel, which the
+       body's padding never reached. Padding it here as well would push every
+       screen down by two notch heights. */
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
   }
   button {
     font: inherit;
@@ -412,6 +418,19 @@ body.resting .app-shell {
     line-height: 1.06;
     font-weight: 700;
     letter-spacing: -0.028em;
+    /* A flex item will not shrink below its longest word, and a display name
+       may be one long word; without these the heading would push the icon
+       button beside it off the screen rather than wrap. The name is never
+       truncated: it breaks inside the word when nothing else will do. */
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* The name takes a line of its own instead of crowding the greeting into the
+     icon button beside it. A block-level span rather than a `<br>`, so the
+     heading stays one run of text and reads as one sentence: the space before
+     it still separates the two words for anything that flattens the markup. */
+  .hdr h1 .hdr-name {
+    display: block;
   }
   .hdr .sub {
     color: var(--label-2);
@@ -1858,8 +1877,14 @@ body.resting .app-shell {
     z-index: 5;
     align-items: center;
     background: var(--bg);
-    margin: -8px 0 12px;
-    padding: max(8px, env(safe-area-inset-top)) 0 8px;
+    /* The negative margin cancels `.page`'s top gap and the padding puts it
+       back inside this box, so the header absorbs the screen's only top inset
+       rather than adding a second one. It also keeps the title still as the
+       header sticks: unstuck the box starts where `.page`'s padding ended and
+       the title sits an inset below it; stuck at `top: 0` the box is at the
+       scrollport edge and the same padding is what clears the notch. */
+    margin: calc(-1 * (var(--sat) + 8px)) 0 12px;
+    padding: calc(var(--sat) + 8px) 0 8px;
   }
   .workhdr-mid {
     flex: 1;
