@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { nullableNumber } from "@/lib/forms/numbers";
 import {
+  BODYWEIGHT_RANGE,
   checkinFormSchema,
   isBodyweightInRange,
+  isHumanBodyweight,
   toCheckinPayload,
 } from "@/lib/workouts/checkin-form";
 import { toKilograms } from "@/lib/workouts/load-units";
@@ -127,6 +129,35 @@ describe("isBodyweightInRange", () => {
     // accept neither for the right reason.
     expect(isBodyweightInRange(1500, "lb")).toBe(true);
     expect(isBodyweightInRange(2500, "lb")).toBe(false);
+  });
+});
+
+describe("isHumanBodyweight", () => {
+  it("accepts weights people have", () => {
+    expect(isHumanBodyweight(30, "kg")).toBe(true);
+    expect(isHumanBodyweight(70, "kg")).toBe(true);
+    expect(isHumanBodyweight(250, "kg")).toBe(true);
+    expect(isHumanBodyweight(185, "lb")).toBe(true);
+  });
+
+  it("refuses what no person weighs", () => {
+    expect(isHumanBodyweight(3, "kg")).toBe(false);
+    expect(isHumanBodyweight(29, "kg")).toBe(false);
+    expect(isHumanBodyweight(251, "kg")).toBe(false);
+    expect(isHumanBodyweight(900, "kg")).toBe(false);
+  });
+
+  it("asks a different question from the column bound", () => {
+    // The two exist side by side on purpose: this one is whether a person
+    // weighs that, and `isBodyweightInRange` is whether numeric(5,2) holds it.
+    // A form that reused the column bound would take 3 kg and 900 kg.
+    expect(isBodyweightInRange(900, "kg")).toBe(true);
+    expect(isHumanBodyweight(900, "kg")).toBe(false);
+  });
+
+  it("is the range the weigh-in sheet's slider runs over", () => {
+    expect(BODYWEIGHT_RANGE.kg).toEqual({ min: 30, max: 250 });
+    expect(BODYWEIGHT_RANGE.lb).toEqual({ min: 66, max: 550 });
   });
 });
 

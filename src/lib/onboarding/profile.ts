@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { isHumanBodyweight } from "@/lib/workouts/checkin-form";
+import { MAX_HEIGHT_CM, MIN_HEIGHT_CM } from "@/lib/workouts/height-units";
 import { EFFORT_SCALES } from "@/lib/workouts/operations";
 import { timezoneSchema } from "@/lib/profile/timezone";
 import {
@@ -111,6 +113,27 @@ export const trainingExperienceSchema = z.enum(TRAINING_EXPERIENCES, {
   error: "Pick your experience level.",
 });
 
+/**
+ * The two body measurements, in the canonical units the wire carries.
+ *
+ * The client crosses from feet, inches and pounds once before submitting, the
+ * way every other measurement in the app does (`load-units.ts`), so the server
+ * bounds the stored value rather than re-implementing the conversion.
+ *
+ * Settings imports the height rule for the same reason it imports the goal's:
+ * a second copy would let one screen accept what the other refuses.
+ */
+export const heightCmSchema = z
+  .int("Enter your height.")
+  .min(MIN_HEIGHT_CM, "That height is outside the range we can record.")
+  .max(MAX_HEIGHT_CM, "That height is outside the range we can record.");
+
+export const bodyweightKgSchema = z
+  .number("Enter your weight.")
+  // The human range the weigh-in sheet's slider runs over, not the column
+  // ceiling `isBodyweightInRange` answers for — that one takes 3 kg and 900 kg.
+  .refine((kg) => isHumanBodyweight(kg, "kg"), "That weight is out of range.");
+
 export const onboardingSchema = z
   .object({
     unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
@@ -122,6 +145,14 @@ export const onboardingSchema = z
     primaryGoal: primaryGoalSchema,
 
     trainingExperience: trainingExperienceSchema,
+
+    /**
+     * Optional only until the wizard asks for them, which is where they become
+     * required; the writer skips what is absent, so a client that does not
+     * send them changes nothing.
+     */
+    heightCm: heightCmSchema.optional(),
+    bodyweightKg: bodyweightKgSchema.optional(),
 
     /**
      * The device's own zone, sent by the form; nothing is asked on screen.

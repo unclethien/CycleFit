@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 import type { PlannerProfileColumns } from "@/domain/planning/contract";
@@ -9,12 +9,14 @@ import type { Preferences } from "@/lib/settings/preferences";
 import { withCoachDefaults, type CoachPreferences } from "@/lib/coach/preferences";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 import {
+  bodyweightEntries,
   equipment,
   movementPatterns,
   movementRestrictions,
   userEquipment,
   userProfiles,
 } from "@/server/db/schema";
+import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
  * Profile reads (DATA_MODEL.md "Domain: profile & preferences").
@@ -148,6 +150,14 @@ export async function findPlannerProfile(
 export type OnboardingState = {
   onboardedAt: Date | null;
   unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
+  heightCm: number | null;
+  /**
+   * The user's latest weigh-in and the day it was taken, so a form can seed the
+   * weight field only when that day is today — a returning user saving a
+   * schedule change must not re-stamp today with a month-old reading.
+   */
+  bodyweightKg: number | null;
+  bodyweightMeasuredOn: string | null;
   effortScale: (typeof userProfiles.effortScale.enumValues)[number];
   noveltyPreference: (typeof userProfiles.noveltyPreference.enumValues)[number];
   primaryGoal: string | null;
@@ -167,6 +177,7 @@ export async function findOnboardingState(
     .select({
       onboardedAt: userProfiles.onboardedAt,
       unitSystem: userProfiles.unitSystem,
+      heightCm: userProfiles.heightCm,
       effortScale: userProfiles.effortScale,
       noveltyPreference: userProfiles.noveltyPreference,
       primaryGoal: userProfiles.primaryGoal,
@@ -181,7 +192,7 @@ export async function findOnboardingState(
 
   if (!profile) return undefined;
 
-  const [equipmentSlugs, restrictionRows] = await Promise.all([
+  const [equipmentSlugs, restrictionRows, bodyweight] = await Promise.all([
     listUserEquipmentSlugs(userId),
     db
       .select({
@@ -200,13 +211,36 @@ export async function findOnboardingState(
         ),
       )
       .orderBy(movementRestrictions.createdAt, movementRestrictions.id),
+    findLatestBodyweight(userId),
   ]);
 
   return {
     ...profile,
+    bodyweightKg: bodyweight === undefined ? null : Number(bodyweight.weightKg),
+    bodyweightMeasuredOn: bodyweight?.measuredOn ?? null,
     equipmentSlugs,
     restrictions: restrictionRows,
   };
+}
+
+/**
+ * The newest weigh-in, read the way the snapshot reads it: newest measured day,
+ * and within a day the newest row, so a corrected reading wins.
+ */
+async function findLatestBodyweight(
+  userId: string,
+): Promise<{ weightKg: string; measuredOn: string } | undefined> {
+  const [row] = await db
+    .select({
+      weightKg: bodyweightEntries.weightKg,
+      measuredOn: bodyweightEntries.measuredOn,
+    })
+    .from(bodyweightEntries)
+    .where(eq(bodyweightEntries.userId, userId))
+    .orderBy(desc(bodyweightEntries.measuredOn), desc(bodyweightEntries.createdAt))
+    .limit(1);
+
+  return row;
 }
 
 /** The user's equipment as sorted slugs — the shape both screens render and submit. */
@@ -246,6 +280,7 @@ export async function findPreferences(
       primaryGoal: userProfiles.primaryGoal,
       trainingExperience: userProfiles.trainingExperience,
       timezone: userProfiles.timezone,
+      heightCm: userProfiles.heightCm,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -253,7 +288,7 @@ export async function findPreferences(
 
   if (!profile) return undefined;
 
-  const { primaryGoal, trainingExperience, ...columns } = profile;
+  const { primaryGoal, trainingExperience, heightCm, ...columns } = profile;
 
   return {
     ...columns,
@@ -263,6 +298,7 @@ export async function findPreferences(
     // with. The zone is `not null`, so it always comes through.
     ...(primaryGoal === null ? {} : { primaryGoal }),
     ...(trainingExperience === null ? {} : { trainingExperience }),
+    ...(heightCm === null ? {} : { heightCm }),
     equipmentSlugs: await listUserEquipmentSlugs(userId),
   };
 }
@@ -298,6 +334,7 @@ export async function savePreferences(
           ? {}
           : { trainingExperience: input.trainingExperience }),
         ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+        ...(input.heightCm === undefined ? {} : { heightCm: input.heightCm }),
         ...merged,
         updatedAt: new Date(),
       })
@@ -418,7 +455,7 @@ export async function saveOnboarding(
       patternSlugs,
     );
 
-    await tx
+    const [profile] = await tx
       .update(userProfiles)
       .set({
         unitSystem: input.unitSystem,
@@ -429,6 +466,9 @@ export async function saveOnboarding(
         // The device's zone when the form sent one; otherwise the
         // `DEFAULT_TIMEZONE` registration wrote stays as it is.
         ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+        // Absent means preserve, the same rule the zone above follows: a client
+        // that does not ask for a height must not blank the stored one.
+        ...(input.heightCm === undefined ? {} : { heightCm: input.heightCm }),
         ...merged,
         maxWorkoutMinutes: input.maxWorkoutMinutes,
         onboardedAt,
@@ -437,7 +477,38 @@ export async function saveOnboarding(
         // firing for this particular call shape.
         updatedAt: onboardedAt,
       })
-      .where(eq(userProfiles.userId, userId));
+      .where(eq(userProfiles.userId, userId))
+      // Read back rather than added to `mergedProfilePreferences`' locked
+      // select: that result is spread into the `set` above, so an extra key
+      // there would be an extra column write.
+      .returning({ timezone: userProfiles.timezone });
+
+    /**
+     * The submitted weight becomes the user's weigh-in for today, in the same
+     * transaction as the profile: a height with no weight beside it, or the
+     * reverse, must not be reachable.
+     *
+     * The day is the profile's own, taken from the zone this transaction has
+     * just written — the submitted one when the form sent it, the stored one
+     * otherwise — so a user in Kiritimati and a user in Niue submitting at the
+     * same instant are recorded on their own dates. Upserted on
+     * `(user_id, measured_on)` exactly as the check-in applier does, which is
+     * what makes re-submitting onboarding idempotent rather than additive.
+     */
+    if (input.bodyweightKg !== undefined) {
+      const weightKg = input.bodyweightKg.toFixed(2);
+      await tx
+        .insert(bodyweightEntries)
+        .values({
+          userId,
+          measuredOn: localDate(onboardedAt, resolveTimeZone(profile?.timezone)),
+          weightKg,
+        })
+        .onConflictDoUpdate({
+          target: [bodyweightEntries.userId, bodyweightEntries.measuredOn],
+          set: { weightKg },
+        });
+    }
 
     await tx
       .update(movementRestrictions)

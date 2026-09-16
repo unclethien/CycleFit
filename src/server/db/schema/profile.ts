@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { ACCENTS, THEMES } from "../../../lib/settings/appearance.ts";
+import { MAX_HEIGHT_CM, MIN_HEIGHT_CM } from "../../../lib/workouts/height-units.ts";
 import {
   COACH_PERSONALITIES,
   COACH_RESPONSE_LENGTHS,
@@ -54,6 +55,13 @@ export const userProfiles = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     timezone: text("timezone").notNull().default("America/Chicago"),
     unitSystem: unitSystem("unit_system").notNull().default("imperial"),
+    /**
+     * Nullable, and it stays nullable: every profile that existed before the
+     * question has no height, and none of them is sent back through
+     * onboarding to answer it. Bounded by a check constraint reading the
+     * same two constants the form and the schema do.
+     */
+    heightCm: integer("height_cm"),
     primaryGoal: text("primary_goal"),
     trainingExperience: trainingExperience("training_experience"),
     /** Day-of-week integers, 0 = Sunday. */
@@ -104,6 +112,10 @@ export const userProfiles = pgTable(
     check(
       "user_profiles_workouts_per_week_check",
       sql`${table.workoutsPerWeek} is null or (${table.workoutsPerWeek} between 2 and 7 and ${table.availableDays} is not null and ${table.workoutsPerWeek} <= cardinality(${table.availableDays}))`,
+    ),
+    check(
+      "user_profiles_height_cm_check",
+      sql`${table.heightCm} is null or ${table.heightCm} between ${sql.raw(String(MIN_HEIGHT_CM))} and ${sql.raw(String(MAX_HEIGHT_CM))}`,
     ),
     check("user_profiles_theme_check", sql`${table.theme} in (${sqlList(THEMES)})`),
     check("user_profiles_accent_check", sql`${table.accent} in (${sqlList(ACCENTS)})`),

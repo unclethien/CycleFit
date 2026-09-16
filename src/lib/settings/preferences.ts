@@ -8,6 +8,7 @@ import {
 import {
   EFFORT_SCALES,
   equipmentSlugsSchema,
+  heightCmSchema,
   primaryGoalSchema,
   trainingExperienceSchema,
   UNIT_SYSTEMS,
@@ -83,6 +84,7 @@ export const preferencesSchema = z
     primaryGoal: primaryGoalSchema.optional(),
     trainingExperience: trainingExperienceSchema.optional(),
     timezone: timezoneSchema.optional(),
+    heightCm: heightCmSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const message = scheduleIssue(value);

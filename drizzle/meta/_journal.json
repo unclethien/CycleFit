@@ -155,6 +155,13 @@
       "when": 1789337447737,
       "tag": "0021_frozen-workout-targets",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1789571966572,
+      "tag": "0022_profile-height",
+      "breakpoints": true
     }
   ]
 }

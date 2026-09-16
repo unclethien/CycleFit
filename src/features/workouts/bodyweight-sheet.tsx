@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { queueCheckin } from "@/features/today/checkin-operation";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
-import { isBodyweightInRange } from "@/lib/workouts/checkin-form";
+import { BODYWEIGHT_RANGE, isBodyweightInRange } from "@/lib/workouts/checkin-form";
 import { formatLoad, fromKilograms, toKilograms } from "@/lib/workouts/load-units";
 
 /**
@@ -33,12 +33,6 @@ import { formatLoad, fromKilograms, toKilograms } from "@/lib/workouts/load-unit
  *
  * The value is edited in the user's own unit and converted once, on save.
  */
-
-/** Where the slider runs, per unit: below or above this is not a person. */
-const RANGE = {
-  kg: { min: 30, max: 250 },
-  lb: { min: 66, max: 550 },
-} as const;
 
 /** What the readout starts at with nothing known, openGym's own default. */
 const DEFAULT_KG = 70;
@@ -60,7 +54,7 @@ export function BodyweightSheet({
   db: OfflineDb | null;
   close: () => void;
 }) {
-  const range = RANGE[unit];
+  const range = BODYWEIGHT_RANGE[unit];
   const [value, setValue] = useState(() =>
     clamp(fromKilograms(knownKg ?? DEFAULT_KG, unit), range),
   );

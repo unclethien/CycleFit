@@ -4,6 +4,7 @@ import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
 import {
+  bodyweightEntries,
   movementRestrictions,
   userEquipment,
   userProfiles,
@@ -73,6 +74,25 @@ async function storedZone(): Promise<string | undefined> {
     .from(userProfiles)
     .where(eq(userProfiles.userId, signedInUser.id));
   return row?.timezone;
+}
+
+async function storedHeightCm(userId: string): Promise<number | null | undefined> {
+  const [row] = await db
+    .select({ heightCm: userProfiles.heightCm })
+    .from(userProfiles)
+    .where(eq(userProfiles.userId, userId));
+  return row?.heightCm;
+}
+
+async function storedWeighIns(userId: string) {
+  return db
+    .select({
+      measuredOn: bodyweightEntries.measuredOn,
+      weightKg: bodyweightEntries.weightKg,
+    })
+    .from(bodyweightEntries)
+    .where(eq(bodyweightEntries.userId, userId))
+    .orderBy(bodyweightEntries.measuredOn);
 }
 
 async function storedRestrictions(userId: string) {
@@ -466,6 +486,83 @@ describe("PUT /api/onboarding", () => {
         ),
       );
     expect(stillActive).toHaveLength(1);
+  });
+
+  it("writes the height and today's weigh-in from one submission", async () => {
+    const response = await PUT(
+      put(validInput({ heightCm: 178, bodyweightKg: 82.5, timezone: "Europe/Berlin" })),
+    );
+    expect(response.status).toBe(200);
+
+    expect(await storedHeightCm(signedInUser.id)).toBe(178);
+
+    const entries = await storedWeighIns(signedInUser.id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.weightKg).toBe("82.50");
+    expect(entries[0]?.measuredOn).toBe(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Berlin",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date()),
+    );
+  });
+
+  it("replaces today's weigh-in on a re-submission rather than adding one", async () => {
+    await PUT(put(validInput({ bodyweightKg: 82.5 })));
+    await PUT(put(validInput({ bodyweightKg: 81 })));
+
+    // The upsert the check-in applier uses, for the reason onboarding is a PUT:
+    // submitting twice in a day is one reading, corrected.
+    const entries = await storedWeighIns(signedInUser.id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.weightKg).toBe("81.00");
+  });
+
+  it("writes neither fact when the submission carries neither", async () => {
+    expect((await PUT(put(validInput()))).status).toBe(200);
+
+    expect(await storedHeightCm(signedInUser.id)).toBeNull();
+    expect(await storedWeighIns(signedInUser.id)).toEqual([]);
+  });
+
+  it("dates the weigh-in in the profile's zone, not the server's", async () => {
+    const otherId = uuidv7();
+    await db.insert(users).values({
+      id: otherId,
+      username: "onboarding-route-4",
+      displayName: "Someone else",
+    });
+    await db.insert(userProfiles).values({ userId: otherId });
+
+    await PUT(put(validInput({ bodyweightKg: 80, timezone: "Pacific/Kiritimati" })));
+    const east = signedInUser.id;
+    signedInUser.id = otherId;
+    await PUT(put(validInput({ bodyweightKg: 80, timezone: "Pacific/Niue" })));
+
+    // UTC+14 and UTC-11 are twenty-five hours apart, so their calendar dates
+    // differ at every instant of the year. A writer using the server's zone or
+    // UTC for both would give these two the same date.
+    const [eastEntry] = await storedWeighIns(east);
+    const [westEntry] = await storedWeighIns(otherId);
+    expect(eastEntry?.measuredOn).toBeDefined();
+    expect(westEntry?.measuredOn).toBeDefined();
+    expect(eastEntry?.measuredOn).not.toBe(westEntry?.measuredOn);
+  });
+
+  it("refuses a height the column would not take, without writing", async () => {
+    const response = await PUT(put(validInput({ heightCm: 300 })));
+
+    expect(response.status).toBe(400);
+    expect(await storedHeightCm(signedInUser.id)).toBeNull();
+  });
+
+  it("refuses a weight no person has, without writing", async () => {
+    // The human bound, not the column's: numeric(5,2) would hold 3 kg happily.
+    expect((await PUT(put(validInput({ bodyweightKg: 3 })))).status).toBe(400);
+    expect((await PUT(put(validInput({ bodyweightKg: 900 })))).status).toBe(400);
+    expect(await storedWeighIns(signedInUser.id)).toEqual([]);
   });
 
   it("refuses an anonymous caller", async () => {
