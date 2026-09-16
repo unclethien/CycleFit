@@ -69,6 +69,7 @@ export function LineChart({
   unit = "",
   color = "var(--acc)",
   axes = true,
+  label,
   testId,
 }: {
   points: readonly ChartPoint[];
@@ -76,6 +77,11 @@ export function LineChart({
   unit?: string;
   color?: string;
   axes?: boolean;
+  /**
+   * The chart's accessible name. Defaults to sessions, which is what the
+   * exercise curve plots; a series of measurements says so instead.
+   */
+  label?: string;
   testId?: string;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -205,7 +211,10 @@ export function LineChart({
         preserveAspectRatio="none"
         style={{ aspectRatio: `${String(VIEW_WIDTH)}/${String(height)}` }}
         role="img"
-        aria-label={`${String(points.length)} sessions plotted${unit ? ` in ${unit}` : ""}`}
+        aria-label={
+          label ??
+          `${String(points.length)} sessions plotted${unit ? ` in ${unit}` : ""}`
+        }
       >
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">

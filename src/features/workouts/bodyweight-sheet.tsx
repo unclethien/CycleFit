@@ -43,6 +43,8 @@ export function BodyweightSheet({
   date,
   engine,
   db,
+  subtitle,
+  skipLabel,
   close,
 }: {
   /** The last measurement, however old, as the starting point. */
@@ -52,6 +54,13 @@ export function BodyweightSheet({
   date: string;
   engine: SyncEngine | null;
   db: OfflineDb | null;
+  /**
+   * Why the sheet is open. The default is the logger's reason; a weigh-in
+   * started from Stats has no bodyweight sets waiting on it and says so.
+   */
+  subtitle?: string;
+  /** What leaving without saving does, for the same reason. */
+  skipLabel?: string;
   close: () => void;
 }) {
   const range = BODYWEIGHT_RANGE[unit];
@@ -102,7 +111,8 @@ export function BodyweightSheet({
     <div data-testid="bodyweight-sheet">
       <h3>Quick weigh-in</h3>
       <div className="muted small">
-        Today has bodyweight sets. Set your weight so they record what actually moved.
+        {subtitle ??
+          "Today has bodyweight sets. Set your weight so they record what actually moved."}
       </div>
 
       <div className="bwstep">
@@ -174,10 +184,14 @@ export function BodyweightSheet({
         data-testid="bodyweight-skip"
         onClick={close}
       >
-        Skip · keep{" "}
-        {knownKg === null
-          ? "none"
-          : `${formatLoad(fromKilograms(knownKg, unit))} ${unit}`}
+        {skipLabel ?? (
+          <>
+            Skip · keep{" "}
+            {knownKg === null
+              ? "none"
+              : `${formatLoad(fromKilograms(knownKg, unit))} ${unit}`}
+          </>
+        )}
       </Button>
     </div>
   );

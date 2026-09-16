@@ -275,16 +275,23 @@ contract: docs/DATA_MODEL.md.
   standing records timeline — newest first, the category named in words, the
   achieving set and the value in the profile's unit; the list itself is not
   windowed, because a best set from last year is still the record held. Body
-  shows the muscle map and a stacked weekly volume trend over 4, 8 or 12 weeks,
-  one region per exercise so the stack is real tonnage; a region trained
-  without external load (bodyweight, timed, distance) counts its sets with zero
-  volume and is one tap away rather than dropped. Exercises marks the sessions
-  that set an estimated-1RM record on the curve, from the stored estimates
-  rather than from the plotted points, so a capped window cannot claim a record
-  the lifter had already beaten. Every chart carries a summary `aria-label` and
-  a visually hidden table of its values. All of it is read from logged
-  sessions, sets, records and stored estimates; nothing is recomputed for
-  display.
+  opens on body weight — the current reading in the profile's unit, the date
+  it was taken, the change since the oldest reading held, a line over the
+  recorded days and the recent readings as rows — with a Log weight button that
+  writes through the same check-in operation as every other weigh-in, so there
+  is one writer and one table behind it; with a single reading it says the trend
+  starts at the second, and with none it says so and still offers the weigh-in.
+  Below that Body shows the muscle map and a stacked weekly volume trend over 4,
+  8 or 12 weeks, one region per exercise so the stack is real tonnage; a region
+  trained without external load (bodyweight, timed, distance) counts its sets
+  with zero volume and is one tap away rather than dropped. Exercises marks the
+  sessions that set an estimated-1RM record on the curve, from the stored
+  estimates rather than from the plotted points, so a capped window cannot claim
+  a record the lifter had already beaten. Every chart carries a summary
+  `aria-label`; the muscle-balance chart also carries a visually hidden table of
+  its values, and the body weight card lists its recent readings beside the line.
+  All of it is read from logged sessions, sets, records and stored estimates;
+  nothing is recomputed for display.
 
 ## 14. Offline (MVP-critical — user's gym has no internet)
 

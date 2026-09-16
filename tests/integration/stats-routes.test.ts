@@ -2,8 +2,15 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { uuidv7 } from "uuidv7";
 
 import { db, pool } from "@/server/db/client";
-import { exerciseLogs, setLogs, users, workoutSessions } from "@/server/db/schema";
+import {
+  bodyweightEntries,
+  exerciseLogs,
+  setLogs,
+  users,
+  workoutSessions,
+} from "@/server/db/schema";
 import { apiError } from "@/server/http/request";
+import { readBodyweightSeries } from "@/server/stats/repository";
 import {
   resetCatalog,
   seedCatalog,
@@ -37,6 +44,8 @@ const { GET: getMuscles } = await import("@/app/api/stats/muscles/route");
 const { GET: getExercises } = await import("@/app/api/stats/exercises/route");
 const { GET: getSeries } =
   await import("@/app/api/stats/exercise/[exerciseId]/e1rm/route");
+const { GET: getBodyweight, MAX_BODYWEIGHT_POINTS } =
+  await import("@/app/api/stats/bodyweight/route");
 
 let catalog: SeededCatalog;
 let plan: SeededPlan;
@@ -258,5 +267,84 @@ describe("GET /api/stats/exercise/:exerciseId/e1rm", () => {
     );
 
     expect(response.status).toBe(401);
+  });
+});
+
+describe("GET /api/stats/bodyweight", () => {
+  type Series = {
+    entries: { measuredOn: string; weightKg: number }[];
+    latest: { measuredOn: string; weightKg: number } | null;
+  };
+
+  /** Weigh-ins as the check-in applier writes them: a plain date and text kg. */
+  const weighIn = (rows: [string, string][]) =>
+    db.insert(bodyweightEntries).values(
+      rows.map(([measuredOn, weightKg]) => ({
+        userId: signedInUser.id,
+        measuredOn,
+        weightKg,
+      })),
+    );
+
+  it("returns the series oldest first, in numbers, with the newest carried", async () => {
+    await weighIn([
+      ["2026-09-08", "81.20"],
+      ["2026-09-01", "83.00"],
+      ["2026-09-15", "80.50"],
+    ]);
+
+    const response = await getBodyweight();
+    const body = (await response.json()) as Series;
+
+    expect(response.status).toBe(200);
+    expect(body.entries.map((entry) => entry.measuredOn)).toEqual([
+      "2026-09-01",
+      "2026-09-08",
+      "2026-09-15",
+    ]);
+    // `numeric` reaches the driver as text; a string here collapses the line.
+    expect(typeof body.entries[0]?.weightKg).toBe("number");
+    expect(body.entries[0]?.weightKg).toBeCloseTo(83, 2);
+    expect(body.latest).toEqual({ measuredOn: "2026-09-15", weightKg: 80.5 });
+  });
+
+  it("answers a user who has never weighed in with an empty series", async () => {
+    const response = await getBodyweight();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ entries: [], latest: null });
+  });
+
+  it("caps the series at its recent end", async () => {
+    const rows: [string, string][] = [
+      ["2026-09-01", "83.00"],
+      ["2026-09-08", "81.20"],
+      ["2026-09-15", "80.50"],
+    ];
+    await weighIn(rows);
+
+    // A year of daily weigh-ins is the most the chart draws; a history this
+    // short is under it, so the route drops nothing.
+    expect(MAX_BODYWEIGHT_POINTS).toBe(365);
+    const body = (await (await getBodyweight()).json()) as Series;
+    expect(body.entries.map((entry) => entry.measuredOn)).toEqual(
+      rows.map(([measuredOn]) => measuredOn),
+    );
+
+    // What the cap has to do is drop the OLDEST readings and keep the order,
+    // which a small limit proves without inserting a year of rows.
+    const capped = await readBodyweightSeries(signedInUser.id, 2);
+
+    expect(capped).toHaveLength(2);
+    expect(capped.map((entry) => entry.measuredOn)).toEqual([
+      "2026-09-08",
+      "2026-09-15",
+    ]);
+  });
+
+  it("refuses to read anything when nobody is signed in", async () => {
+    authenticated = false;
+
+    expect((await getBodyweight()).status).toBe(401);
   });
 });

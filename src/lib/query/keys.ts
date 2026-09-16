@@ -183,6 +183,11 @@ export const statsKeys = {
    */
   records: (limit: number) => [...statsKeys.all, "records", limit] as const,
   volume: (weeks: number) => [...statsKeys.all, "volume", weeks] as const,
+  /**
+   * The weigh-ins. No argument, because the route takes none: a weight history
+   * is short enough to read whole, so there is no window to key on.
+   */
+  bodyweight: () => [...statsKeys.all, "bodyweight"] as const,
 };
 
 /**

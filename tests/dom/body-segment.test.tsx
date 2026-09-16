@@ -31,9 +31,11 @@ const jsonBody = (load: RegionLoad, contributors = {}) => ({
 /**
  * Answers `/api/stats/muscles` and records the days each call asked for.
  *
- * The volume trend under the map reads its own endpoint, so the URLs are
- * filtered rather than counted: the two queries start together and the order
- * they resolve in is not this card's business.
+ * The weight card above the map and the volume trend under it read their own
+ * endpoints, so every URL is answered in its own branch and the muscle calls
+ * are filtered rather than counted: the three queries start together, the order
+ * they resolve in is not this card's business, and a neighbour handed the
+ * muscle body would corrupt the assertions below.
  */
 function stubMuscles(body: unknown) {
   const asked: string[] = [];
@@ -48,7 +50,9 @@ function stubMuscles(body: unknown) {
           Promise.resolve(
             input.startsWith("/api/stats/volume")
               ? { weeks: 8, since: "2026-07-13", weekStarts: [], rows: [] }
-              : body,
+              : input.startsWith("/api/stats/bodyweight")
+                ? { entries: [], latest: null }
+                : body,
           ),
       });
     }),
@@ -121,6 +125,20 @@ describe("<BodySegment />", () => {
     // The chips are the point of the card: a dark shoulder only means anything
     // next to a region carrying no colour at all.
     expect(screen.getByTestId("body-missed").textContent).toContain("Hamstrings");
+  });
+
+  it("puts the weight card above the muscle map", async () => {
+    // It is the fastest reading on the tab and the only card that holds an
+    // action, so it is the one the tab opens on.
+    stubMuscles(jsonBody({ chest: 5 }));
+
+    renderBodySegment();
+
+    await screen.findByTestId("body-row-chest");
+    const position = screen
+      .getByTestId("bodyweight-trend")
+      .compareDocumentPosition(screen.getByTestId("body-segment"));
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("reads a supporting muscle's share as the fraction it is", async () => {
