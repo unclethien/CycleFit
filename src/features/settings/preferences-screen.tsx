@@ -13,11 +13,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import {
   Button,
+  NumberField,
   Row,
   Section,
   SelectRow,
@@ -48,6 +49,8 @@ import {
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
 import { listTimeZones } from "@/lib/profile/timezone";
+import { fromCentimetres, toCentimetres } from "@/lib/workouts/height-units";
+import type { UnitSystem } from "@/lib/workouts/load-units";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys, settingsKeys, workoutKeys } from "@/lib/query/keys";
 import {
@@ -276,6 +279,7 @@ function PreferencesForm({
     name: "trainingExperience",
   });
   const timezone = useWatch({ control: form.control, name: "timezone" });
+  const heightCm = useWatch({ control: form.control, name: "heightCm" });
 
   /**
    * Appearance previews as it is picked, without touching the mirror the
@@ -317,6 +321,7 @@ function PreferencesForm({
   const restError = form.formState.errors.restTimerDefaultSeconds?.message;
   const coachNameError = form.formState.errors.coachName?.message;
   const goalError = form.formState.errors.primaryGoal?.message;
+  const heightError = form.formState.errors.heightCm?.message;
 
   /**
    * Every zone `Intl` knows, with the stored one guaranteed present — an alias
@@ -343,12 +348,27 @@ function PreferencesForm({
       <Section
         title="Profile"
         footer={
-          goalError ? (
-            <span className="err" role="alert" data-testid="goal-error">
-              {goalError}
-            </span>
+          (goalError ?? heightError) ? (
+            <>
+              {goalError ? (
+                <span className="err" role="alert" data-testid="goal-error">
+                  {goalError}
+                </span>
+              ) : null}
+              {goalError && heightError ? " " : null}
+              {heightError ? (
+                <span
+                  id="height-error"
+                  className="err"
+                  role="alert"
+                  data-testid="height-error"
+                >
+                  {heightError}
+                </span>
+              ) : null}
+            </>
           ) : (
-            "What the planner builds around. Your time zone decides which day is today for your plan; leave the goal blank to keep the one that is stored."
+            "What the planner builds around. Your time zone decides which day is today for your plan; leave the goal or your height blank to keep what is stored."
           )
         }
       >
@@ -382,6 +402,20 @@ function PreferencesForm({
           onChange={(value) => form.setValue("trainingExperience", value, write)}
           testId="preferences-experience"
         />
+        <Row title="Height">
+          {/*
+            Remounted when the units change, so the fields are re-seeded from
+            the stored centimetres once per toggle rather than converted back
+            and forth while someone types.
+          */}
+          <HeightFields
+            key={unitSystem}
+            unitSystem={unitSystem}
+            heightCm={heightCm}
+            invalid={Boolean(heightError)}
+            onChange={(cm) => form.setValue("heightCm", cm, write)}
+          />
+        </Row>
         <SelectRow
           icon="timer"
           iconTint="var(--blue)"
@@ -612,5 +646,98 @@ function PreferencesForm({
         {save.isPending ? "Saving…" : "Save"}
       </Button>
     </form>
+  );
+}
+
+/**
+ * Height, entered in the unit system the screen is currently showing.
+ *
+ * Imperial is two whole-number fields composed into the one stored value, and
+ * the pair is this component's own state: the display number is what someone
+ * is working with, and deriving it back from the centimetres on every
+ * keystroke is the convert-and-convert-back chain `load-units.ts` warns about.
+ *
+ * A blank field yields `undefined`, which the Route Handler reads as "leave the
+ * stored height alone" — the same reasoning the goal field's `setValueAs`
+ * carries above.
+ */
+function HeightFields({
+  unitSystem,
+  heightCm,
+  invalid,
+  onChange,
+}: {
+  unitSystem: UnitSystem;
+  heightCm: number | undefined;
+  invalid: boolean;
+  onChange: (cm: number | undefined) => void;
+}) {
+  const [imperial, setImperial] = useState<{
+    feet: number | null;
+    inches: number | null;
+  }>(() =>
+    heightCm === undefined ? { feet: null, inches: null } : fromCentimetres(heightCm),
+  );
+
+  const describedBy = invalid ? "height-error" : undefined;
+
+  if (unitSystem === "metric") {
+    return (
+      <div className="row" style={{ gap: 8 }}>
+        <NumberField
+          aria-label="Height in centimetres"
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+          decimal={false}
+          nullable
+          className="field"
+          style={{ width: 88 }}
+          data-testid="preferences-height-cm"
+          value={heightCm ?? null}
+          onChange={(value) => onChange(value ?? undefined)}
+        />
+        <span className="muted small">cm</span>
+      </div>
+    );
+  }
+
+  const write = (next: { feet: number | null; inches: number | null }): void => {
+    setImperial(next);
+    onChange(
+      next.feet === null && next.inches === null
+        ? undefined
+        : toCentimetres(next.feet ?? 0, next.inches ?? 0),
+    );
+  };
+
+  return (
+    <div className="row" style={{ gap: 8 }}>
+      <NumberField
+        aria-label="Height in feet"
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        decimal={false}
+        nullable
+        className="field"
+        style={{ width: 64 }}
+        data-testid="preferences-height-feet"
+        value={imperial.feet}
+        onChange={(value) => write({ ...imperial, feet: value })}
+      />
+      <span className="muted small">ft</span>
+      <NumberField
+        aria-label="Height in inches"
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        decimal={false}
+        nullable
+        className="field"
+        style={{ width: 64 }}
+        data-testid="preferences-height-inches"
+        value={imperial.inches}
+        onChange={(value) => write({ ...imperial, inches: value })}
+      />
+      <span className="muted small">in</span>
+    </div>
   );
 }

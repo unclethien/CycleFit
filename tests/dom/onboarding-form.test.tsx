@@ -54,6 +54,9 @@ const CATALOGS: OnboardingCatalogs = {
 const BLANK_STATE: OnboardingState = {
   onboardedAt: null,
   unitSystem: "imperial",
+  heightCm: null,
+  bodyweightKg: null,
+  bodyweightMeasuredOn: null,
   effortScale: "rir",
   noveltyPreference: "balanced",
   primaryGoal: null,

@@ -110,16 +110,22 @@ handlers stay thin. Repository layout per docs/ARCHITECTURE.md.
 
 ## 7. User profile
 
-display name, timezone (default America/Chicago), unit system, primary goal,
-training experience, preferred/available days, max workout duration, available
-equipment, preferred/disliked exercises, movement restrictions, recovery
-preferences, novelty preference, RIR-vs-RPE preference, notes.
+display name, timezone (default America/Chicago), unit system, height, body
+weight, primary goal, training experience, preferred/available days, max workout
+duration, available equipment, preferred/disliked exercises, movement
+restrictions, recovery preferences, novelty preference, RIR-vs-RPE preference,
+notes.
 Cycle length: 14 calendar days.
 
 Where each is edited: the display name in Settings → Account (its own
 `PUT /api/settings/account`, because the name is on `users` while the
-preferences are on `user_profiles`); the primary goal, training experience and
-timezone in Settings → Profile, travelling in the preferences PUT. The timezone
+preferences are on `user_profiles`); the primary goal, training experience,
+height and timezone in Settings → Profile, travelling in the preferences PUT.
+Height is captured at onboarding and editable there afterwards, entered in the
+unit system on screen and stored as whole centimetres. Body weight is captured
+at onboarding as the day's first reading and is never edited as a profile field
+afterwards — it changes only through a check-in or a weigh-in, so the series
+keeps one reading per day. The timezone
 is captured from the device at onboarding — the deployment default applies only
 when the device reports no usable zone — and it decides which calendar day the
 snapshot, the planner, the rest-day rotation and the coach call "today", so a

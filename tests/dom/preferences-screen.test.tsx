@@ -88,6 +88,8 @@ function renderScreen(
     primaryGoal?: string | undefined;
     trainingExperience?: string | undefined;
     timezone?: string | undefined;
+    heightCm?: number | undefined;
+    unitSystem?: "imperial" | "metric" | undefined;
   } = {},
 ): QueryClient {
   vi.stubGlobal(
@@ -330,7 +332,7 @@ describe("preferences screen", () => {
   });
 
   it("seeds every field from the read, equipment included", async () => {
-    renderScreen();
+    renderScreen({ heightCm: 178 });
 
     expect(
       (await screen.findByTestId("pick-preferences-unit-system-imperial")).getAttribute(
@@ -359,6 +361,14 @@ describe("preferences screen", () => {
     expect(
       screen.getByTestId("pick-equipment-resistance-band").getAttribute("aria-pressed"),
     ).toBe("false");
+    // Imperial profile, so the stored centimetres arrive split into the two
+    // fields this screen is currently showing.
+    expect(screen.getByTestId<HTMLInputElement>("preferences-height-feet").value).toBe(
+      "5",
+    );
+    expect(
+      screen.getByTestId<HTMLInputElement>("preferences-height-inches").value,
+    ).toBe("10");
   });
 
   it("refuses a rest default outside the bounds without sending", async () => {
@@ -462,10 +472,13 @@ describe("preferences screen", () => {
 
   it("seeds the profile section from the read and carries it in the PUT", async () => {
     const user = userEvent.setup();
-    renderScreen();
+    renderScreen({ heightCm: 178 });
 
     const goal = await screen.findByTestId<HTMLInputElement>("preferences-goal");
     expect(goal.value).toBe("Get stronger");
+    expect(screen.getByTestId("preferences-height-feet").getAttribute("value")).toBe(
+      "5",
+    );
     expect(screen.getByTestId("preferences-experience").textContent).toContain(
       "A few years in",
     );
@@ -486,8 +499,63 @@ describe("preferences screen", () => {
         primaryGoal: "Squat 405",
         trainingExperience: "advanced",
         timezone: "Europe/Berlin",
+        heightCm: 178,
       }),
     );
+  });
+
+  it("composes feet and inches into the centimetres it sends", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.type(await screen.findByTestId("preferences-height-feet"), "5");
+    await user.type(screen.getByTestId("preferences-height-inches"), "10");
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // The crossing happens here, once, exactly as every load in the app does
+    // it: the wire carries centimetres, never feet and inches.
+    expect(sent[0]?.body).toMatchObject({ heightCm: 178 });
+  });
+
+  it("sends a metric height as the number that was typed", async () => {
+    const user = userEvent.setup();
+    renderScreen({ unitSystem: "metric" });
+
+    await user.type(await screen.findByTestId("preferences-height-cm"), "178");
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toMatchObject({ heightCm: 178 });
+  });
+
+  it("treats a blank height as preserve rather than blocking the save", async () => {
+    const user = userEvent.setup();
+    renderScreen({ heightCm: 178, unitSystem: "metric" });
+
+    await user.clear(await screen.findByTestId("preferences-height-cm"));
+    await user.click(screen.getByTestId("save-preferences"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    // Omitted, which the Route Handler reads as "leave the stored height
+    // alone" — the same rule the goal above follows.
+    expect(sent[0]?.body).not.toHaveProperty("heightCm");
+    expect(screen.queryByTestId("height-error")).toBeNull();
+  });
+
+  it("refuses a height outside the recorded range without sending", async () => {
+    const user = userEvent.setup();
+    renderScreen({ unitSystem: "metric" });
+
+    await user.type(await screen.findByTestId("preferences-height-cm"), "300");
+    await user.click(screen.getByTestId("save-preferences"));
+
+    const error = await screen.findByTestId("height-error");
+    expect(error.textContent).toContain("outside the range");
+    expect(
+      screen.getByTestId("preferences-height-cm").getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(sent).toHaveLength(0);
   });
 
   it("treats a cleared goal as preserve rather than blocking every other change", async () => {

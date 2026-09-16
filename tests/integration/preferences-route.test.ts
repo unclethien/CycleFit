@@ -115,6 +115,7 @@ async function storedProfile() {
       primaryGoal: userProfiles.primaryGoal,
       trainingExperience: userProfiles.trainingExperience,
       timezone: userProfiles.timezone,
+      heightCm: userProfiles.heightCm,
       availableDays: userProfiles.availableDays,
       workoutsPerWeek: userProfiles.workoutsPerWeek,
     })
@@ -369,6 +370,48 @@ describe("PUT /api/settings/preferences", () => {
     // Refused whole: the row still carries the zone registration wrote, because
     // every "what is today" decision in the app reads this column.
     expect((await storedProfile())?.timezone).toBe("America/Chicago");
+  });
+
+  it("stores a height for a profile that never had one and reads it back", async () => {
+    await onboard();
+
+    expect((await PUT(put(validInput({ heightCm: 178 })))).status).toBe(200);
+    expect((await storedProfile())?.heightCm).toBe(178);
+
+    const read = await (await GET()).json();
+    expect(read.preferences).toMatchObject({ heightCm: 178 });
+  });
+
+  it("preserves the stored height when a client omits it", async () => {
+    await onboard();
+    await PUT(put(validInput({ heightCm: 178 })));
+
+    // The PUT an older client sends: every field it knows about, not this one.
+    expect((await PUT(put(validInput()))).status).toBe(200);
+    expect((await storedProfile())?.heightCm).toBe(178);
+  });
+
+  it("refuses a height outside the recorded range and writes nothing", async () => {
+    await onboard();
+    await PUT(put(validInput({ heightCm: 178 })));
+
+    const response = await PUT(put(validInput({ heightCm: 300, theme: "dark" })));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("bad_request");
+    // Refused whole, so the rest of the submission did not land either.
+    expect(await storedProfile()).toMatchObject({ heightCm: 178, theme: "light" });
+  });
+
+  it("backs the height range with a database check for writers that skip the validator", async () => {
+    await onboard();
+
+    await expect(
+      db
+        .update(userProfiles)
+        .set({ heightCm: 300 })
+        .where(eq(userProfiles.userId, signedInUser.id)),
+    ).rejects.toThrow();
   });
 
   it("refuses a blank goal rather than clearing the stored one", async () => {

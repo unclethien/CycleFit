@@ -61,7 +61,8 @@ valid unexpired invite token (admin-generated link).
 ## Domain: profile & preferences (M0/M2)
 
 **user_profiles** — user_id PK/FK, timezone text default 'America/Chicago',
-unit_system enum(`imperial`,`metric`), primary_goal text, training_experience
+unit_system enum(`imperial`,`metric`), height_cm int nullable (check: null or
+120-260), primary_goal text, training_experience
 enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
 available_days int[], workouts_per_week int nullable, max_workout_minutes int, recovery_preference text,
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
@@ -466,7 +467,10 @@ sleep_quality int nullable, notes text, unique(user_id, date).
 
 **bodyweight_entries** — id, user_id FK, measured_on date, weight_kg
 numeric(5,2), unique(user_id, measured_on). (Feeds bodyweight progression,
-e1RM for BW movements.)
+e1RM for BW movements.) Written by the check-in applier and, for the first
+reading, by onboarding: both upsert on (user_id, measured_on), and onboarding
+keys the row on the calendar date in the profile's own timezone, in the same
+transaction as the profile update.
 
 ## Domain: offline sync & idempotency (M2)
 

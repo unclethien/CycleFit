@@ -20,6 +20,26 @@ export const MAX_CHECKIN_NOTE_LENGTH = 500;
 /** What `numeric(5,2)` can hold, in the kilograms the column stores. */
 const MAX_BODYWEIGHT_KG = 999.99;
 
+/**
+ * Where a person's weight plausibly sits, per unit: the weigh-in sheet's
+ * slider runs over it and onboarding refuses outside it.
+ *
+ * A different question from `isBodyweightInRange` below, which asks only
+ * whether the column can hold the number. The pounds pair is the sheet's own
+ * rounded display range rather than a converted copy of the kilograms one
+ * (30 kg is 66.1 lb, 250 kg is 551.2 lb).
+ */
+export const BODYWEIGHT_RANGE = {
+  kg: { min: 30, max: 250 },
+  lb: { min: 66, max: 550 },
+} as const;
+
+/** Whether a typed weight is a weight a person has. */
+export function isHumanBodyweight(value: number, unit: "kg" | "lb"): boolean {
+  const { min, max } = BODYWEIGHT_RANGE[unit];
+  return value >= min && value <= max;
+}
+
 /** An unanswered five-point question is null, never zero. */
 const optionalScale = z.union([z.int().min(1).max(5), z.null()]).default(null);
 

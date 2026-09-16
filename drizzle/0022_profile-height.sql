@@ -1,0 +1,2 @@
+ALTER TABLE "user_profiles" ADD COLUMN "height_cm" integer;--> statement-breakpoint
+ALTER TABLE "user_profiles" ADD CONSTRAINT "user_profiles_height_cm_check" CHECK ("user_profiles"."height_cm" is null or "user_profiles"."height_cm" between 120 and 260);
