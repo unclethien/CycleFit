@@ -45,6 +45,15 @@ const { POST: generateRoute } = await import("@/app/api/cycles/generate/route");
 const weekday = new Date().getUTCDay();
 const AVAILABLE_DAYS = [weekday, (weekday + 2) % 7, (weekday + 4) % 7];
 
+/** The profile's zone is UTC, so today for this user is today in UTC. */
+const TODAY = new Date().toISOString().slice(0, 10);
+
+function daysFromToday(days: number): string {
+  const date = new Date(`${TODAY}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 function post(body?: unknown): Request {
   return new Request("http://localhost/api/cycles/generate", {
     method: "POST",
@@ -155,6 +164,49 @@ describe("POST /api/cycles/generate", () => {
 
     expect(response.status).toBe(409);
     expect((await response.json()).error.message).toMatch(/already have an active/i);
+  });
+
+  it("starts the cycle on the day the caller asked for", async () => {
+    const startsOn = daysFromToday(7);
+    const response = await generateRoute(post({ startsOn }));
+    const body = await response.json();
+
+    expect(response.status).toBe(201);
+
+    const [cycle] = await db
+      .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, body.cycleId));
+    expect(cycle?.startsOn).toBe(startsOn);
+    // Fourteen days inclusive of both ends.
+    expect(cycle?.endsOn).toBe(daysFromToday(20));
+  });
+
+  it("starts today when the caller names no day", async () => {
+    const body = await (await generateRoute(post())).json();
+
+    const [cycle] = await db
+      .select({ startsOn: trainingCycles.startsOn })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, body.cycleId));
+    expect(cycle?.startsOn).toBe(TODAY);
+  });
+
+  it("refuses a day that has already passed", async () => {
+    const response = await generateRoute(post({ startsOn: daysFromToday(-1) }));
+
+    // A cycle starting yesterday would open on day two with day one missed.
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toMatch(/cannot start in the past/i);
+    expect(await db.select().from(trainingCycles)).toHaveLength(0);
+  });
+
+  it("refuses a day beyond the planning horizon", async () => {
+    const response = await generateRoute(post({ startsOn: daysFromToday(31) }));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toMatch(/next 30 days/i);
+    expect(await db.select().from(trainingCycles)).toHaveLength(0);
   });
 
   it("rejects a body that is not a generate request", async () => {

@@ -18,6 +18,7 @@ import { RestTodayControl } from "@/features/today/rest-today-control";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { startWorkout } from "@/features/workouts/start-workout";
+import { dayDate } from "@/lib/cycles/describe";
 import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import type {
   SnapshotTodayPlanPayload,
@@ -105,6 +106,30 @@ export function PlannedToday({
   const [error, setError] = useState<string | null>(null);
 
   const plan = snapshot?.todayPlan ?? null;
+  const upcoming = snapshot?.preferences.upcomingCycleStartsOn ?? null;
+
+  /*
+   * A cycle written to begin later. Saying "nothing planned" here would read as
+   * a fault and offer to plan again — over a plan that already exists.
+   */
+  if (plan === null && upcoming !== null) {
+    return (
+      <section className="card" data-testid="today-workout-upcoming">
+        <div className="empty" style={{ padding: "18px 8px 16px" }}>
+          <div className="ico">
+            <Icon name="calendar" />
+          </div>
+          Your first cycle starts {dayDate(upcoming, 0)}
+          <div className="muted small" style={{ marginTop: 4 }}>
+            Nothing to log until then. Your plan is ready to look over.
+          </div>
+        </div>
+        <Link href="/plan" className="btn" data-testid="today-plan-link">
+          <span>View your plan</span>
+        </Link>
+      </section>
+    );
+  }
 
   if (plan === null) {
     return (

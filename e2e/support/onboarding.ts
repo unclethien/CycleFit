@@ -12,6 +12,9 @@ import type { Page } from "@playwright/test";
  * `onboard`: which weekdays it trains on, what it waits for after the save and
  * what it hands back are part of the journey, not of the form.
  *
+ * The form is a four-step wizard, so each of the first three helpers ends by
+ * pressing Continue — a journey that has more to do on a step says so.
+ *
  * The options are what every journey answers today. They are named rather than
  * hard-coded so a journey about one of them can state that one and leave the
  * rest at the answer the others share.
@@ -35,7 +38,15 @@ export type EffortScaleChoice = "rir" | "rpe";
  */
 export type NoveltyChoice = "consistent" | "balanced" | "fresh" | "experimental";
 
-/** Units, the goal in the user's own words, and how long they have trained. */
+/**
+ * Step one: units, the two measurements, the goal in the user's own words and
+ * how long they have trained.
+ *
+ * The measurements are typed in whichever system was picked, because the boxes
+ * are labelled in it — a metric profile is asked for centimetres and kilograms,
+ * an imperial one for feet, inches and pounds. The numbers describe the same
+ * person either way.
+ */
 export async function fillAboutYou(
   page: Page,
   options: {
@@ -44,11 +55,24 @@ export async function fillAboutYou(
     experience?: TrainingExperienceChoice;
   } = {},
 ): Promise<void> {
-  await page.getByTestId(`pick-unit-system-${options.unitSystem ?? "metric"}`).click();
+  const unitSystem = options.unitSystem ?? "metric";
+
+  await page.getByTestId(`pick-unit-system-${unitSystem}`).click();
+
+  if (unitSystem === "metric") {
+    await page.getByTestId("height-cm").fill("178");
+    await page.getByTestId("bodyweight-input").fill("80");
+  } else {
+    await page.getByTestId("height-feet").fill("5");
+    await page.getByTestId("height-inches").fill("10");
+    await page.getByTestId("bodyweight-input").fill("176");
+  }
+
   await page.getByTestId("goal-input").fill(options.goal ?? "Get stronger");
   await page
     .getByTestId(`experience-select-${options.experience ?? "intermediate"}`)
     .click();
+  await continueOnboarding(page);
 }
 
 /**
@@ -72,6 +96,7 @@ export async function fillYourWeek(
     await page.getByTestId(`pick-day-${String(weekday)}`).click();
   }
   await page.getByTestId("max-minutes-input-value").fill(options.minutes ?? "60");
+  await continueOnboarding(page);
 }
 
 /**
@@ -80,13 +105,28 @@ export async function fillYourWeek(
  * Every journey that plans a cycle takes the lot, so that each template slot
  * has candidates: with no equipment the first cycle is a fourteen-day rest
  * week, and a failure further along would then look like a pass.
+ *
+ * `move` is false for a journey with more to answer on this step — the
+ * restrictions live here too — which then presses Continue itself.
  */
-export async function fillEquipment(page: Page): Promise<void> {
+export async function fillEquipment(
+  page: Page,
+  options: { move?: boolean } = {},
+): Promise<void> {
   await page.getByTestId("equipment-select-all").click();
+  if (options.move !== false) await continueOnboarding(page);
+}
+
+/** The step's own button: everything it asks for has been answered. */
+export async function continueOnboarding(page: Page): Promise<void> {
+  await page.getByTestId("onboarding-next").click();
 }
 
 /**
- * The last answer and the button that writes the profile.
+ * The last step: the variety answer and the button that writes the profile.
+ *
+ * The start date is left at today, which is what the field already holds and
+ * what every journey that plans a cycle expects to train on.
  *
  * Where the save lands is the caller's business: most journeys wait for the
  * first cycle it plans, and one reads back the schedule it asked for instead.

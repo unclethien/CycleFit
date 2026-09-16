@@ -6,6 +6,7 @@ import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { buildAndActivate } from "./support/cycle-journey";
 import {
+  continueOnboarding,
   fillAboutYou,
   fillEquipment,
   fillYourWeek,
@@ -65,12 +66,25 @@ async function onboard(page: Page): Promise<Set<number>> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
   await expect(page.getByTestId("onboarding-form")).toBeVisible();
 
-  // The form refuses an incomplete answer: nothing is written yet.
-  await page.getByTestId("save-onboarding").click();
+  // The first step refuses an incomplete answer: nothing is written yet, and
+  // the wizard does not move on.
+  await page.getByTestId("onboarding-next").click();
   await expect(page.getByTestId("goal-error")).toBeVisible();
   await expect(page).toHaveURL(/\/onboarding/);
 
   await fillAboutYou(page);
+
+  // The wizard's footer has to fit the narrowest phone still in use. Both
+  // buttons are on screen from step two on, and both have to stay inside it.
+  const wide = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(page.getByTestId("onboarding-step")).toBeVisible();
+  for (const id of ["onboarding-back", "onboarding-next"]) {
+    const box = await page.getByTestId(id).boundingBox();
+    expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+  }
+  await page.setViewportSize(wide);
 
   const today = await page.evaluate(() => new Date().getDay());
   const days = new Set([1, 3, 5, today]);
@@ -78,7 +92,9 @@ async function onboard(page: Page): Promise<Set<number>> {
   // what this journey is about is the schedule, not the budget.
   await fillYourWeek(page, { weekdays: days, minutes: "90" });
 
-  await fillEquipment(page);
+  // The restrictions live on the equipment step, so this journey presses
+  // Continue itself once it has added one.
+  await fillEquipment(page, { move: false });
 
   await page.getByTestId("add-restriction").click();
   await page.getByTestId("restriction-description-0").fill("No overhead pressing");
@@ -89,6 +105,7 @@ async function onboard(page: Page): Promise<Set<number>> {
   await page.getByRole("dialog").getByText("No specific pattern").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  await continueOnboarding(page);
   await submitOnboarding(page);
 
   return days;

@@ -195,6 +195,15 @@ describe("today screen", () => {
     expect(router.replace).not.toHaveBeenCalled();
   });
 
+  it("still shows the plain empty state for a copy cached before cycles could wait", async () => {
+    renderScreen(true);
+
+    // The snapshot this suite answers with carries no `upcomingCycleStartsOn`,
+    // which is the shape of every copy cached before the field existed.
+    expect(await screen.findByTestId("today-workout-none")).toBeDefined();
+    expect(screen.queryByTestId("today-workout-upcoming")).toBeNull();
+  });
+
   it("reports offline readiness beside the queue badge, without gating the workout", async () => {
     renderScreen(true);
 

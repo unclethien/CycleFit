@@ -56,6 +56,8 @@ function validInput(overrides: Partial<OnboardingInput> = {}): OnboardingInput {
     effortScale: "rir",
     primaryGoal: "Get stronger without wrecking my shoulder",
     trainingExperience: "intermediate",
+    heightCm: 178,
+    bodyweightKg: 82.5,
     noveltyPreference: "balanced",
     availableDays: [1, 3, 5],
     maxWorkoutMinutes: 60,
@@ -520,8 +522,10 @@ describe("PUT /api/onboarding", () => {
     expect(entries[0]?.weightKg).toBe("81.00");
   });
 
-  it("writes neither fact when the submission carries neither", async () => {
-    expect((await PUT(put(validInput()))).status).toBe(200);
+  it("refuses a submission carrying neither, without writing", async () => {
+    const { heightCm: _height, bodyweightKg: _weight, ...without } = validInput();
+
+    expect((await PUT(put(without))).status).toBe(400);
 
     expect(await storedHeightCm(signedInUser.id)).toBeNull();
     expect(await storedWeighIns(signedInUser.id)).toEqual([]);

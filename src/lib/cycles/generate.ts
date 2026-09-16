@@ -38,6 +38,12 @@ export type GenerateInput = {
    * review is what a replacement is planned from.
    */
   previousCycleId?: string | null;
+  /**
+   * The day a first cycle opens on, when the caller asked the user for one.
+   * Onboarding does; nothing else does, and a draft that follows a cycle takes
+   * its dates from that cycle rather than from a request.
+   */
+  startsOn?: string;
 };
 
 export function useGenerateFirstCycle() {
@@ -47,11 +53,12 @@ export function useGenerateFirstCycle() {
     mutationFn: ({
       regenerate = false,
       previousCycleId = null,
+      startsOn,
     }: GenerateInput = {}): Promise<GeneratedCycle> =>
       previousCycleId === null
         ? fetchJson<GeneratedCycle>("/api/cycles/generate", {
             method: "POST",
-            body: JSON.stringify({ regenerate }),
+            body: JSON.stringify({ regenerate, ...(startsOn ? { startsOn } : {}) }),
           })
         : postAiPlan(previousCycleId, { regenerate }),
     onSuccess: () => {

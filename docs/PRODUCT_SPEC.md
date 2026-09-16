@@ -27,7 +27,8 @@ App remains fully useful when AI is unavailable.
 
 ## 2. Core product loop
 
-1. Onboarding: goals, availability, equipment, preferences, limitations, novelty.
+1. Onboarding: goals, height and weight, availability, equipment,
+   preferences, limitations, novelty, and the day the first cycle starts.
 2. Exercise Knowledge Base seeded by Excel import (+ user-created + approved
    inspiration exercises).
 3. User follows a 14-day training cycle, logs workouts.
@@ -122,7 +123,13 @@ Where each is edited: the display name in Settings → Account (its own
 preferences are on `user_profiles`); the primary goal, training experience,
 height and timezone in Settings → Profile, travelling in the preferences PUT.
 Height is captured at onboarding and editable there afterwards, entered in the
-unit system on screen and stored as whole centimetres. Body weight is captured
+unit system on screen and stored as whole centimetres. Onboarding asks in four
+steps — about you (units, height, weight, goal, experience), your week (effort
+scale, days, frequency, session length), equipment and restrictions, then the
+start date and variety — over one form and one save: nothing is written until
+the last step's button. Height and weight are required there, and the start
+date is the one answer that is not part of the profile at all; it names the day
+the first cycle opens on, from today to thirty days out. Body weight is captured
 at onboarding as the day's first reading and is never edited as a profile field
 afterwards — it changes only through a check-in or a weigh-in, so the series
 keeps one reading per day. The timezone

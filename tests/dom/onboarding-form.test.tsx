@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,8 @@ import {
 } from "@/features/onboarding/onboarding-form";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
+import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
+import { todayLocalDate } from "@/lib/dates/local-date";
 import { onboardingSchema } from "@/lib/onboarding/profile";
 import type { OnboardingState } from "@/server/repositories/profile";
 
@@ -19,6 +21,10 @@ import type { OnboardingState } from "@/server/repositories/profile";
  * The parity claim only means something if both sides really are the same
  * object, so the last test asserts the schema itself rejects what the form
  * refused — a second, drifting client copy would pass every test above it.
+ *
+ * The form is four steps over one submit, so a control is only in the document
+ * while its own step is showing. Every test therefore walks the steps it needs
+ * rather than reaching for a field by id alone.
  */
 
 const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
@@ -67,6 +73,11 @@ const BLANK_STATE: OnboardingState = {
   restrictions: [],
 };
 
+/** 5 ft 10 in, in the centimetres the wire carries. */
+const HEIGHT_CM = 178;
+/** 176 lb, in the kilograms the wire carries. */
+const WEIGHT_KG = 79.83;
+
 let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 
 function renderForm(state: OnboardingState = BLANK_STATE): void {
@@ -82,21 +93,51 @@ function renderForm(state: OnboardingState = BLANK_STATE): void {
   );
 }
 
-/** Fills every field the schema requires, leaving the caller's gap unfilled. */
-async function fillValidForm(
-  user: ReturnType<typeof userEvent.setup>,
-  skip: { days?: boolean; goal?: boolean } = {},
-): Promise<void> {
+type User = ReturnType<typeof userEvent.setup>;
+type Gap = { days?: boolean; goal?: boolean; measurements?: boolean };
+
+/** Step 1, in the imperial units a blank profile starts in. */
+async function fillAboutYou(user: User, skip: Gap = {}): Promise<void> {
   if (!skip.goal) {
     await user.type(screen.getByTestId("goal-input"), "Squat 405");
   }
   await user.click(screen.getByTestId("experience-select-intermediate"));
+  if (!skip.measurements) {
+    await user.type(screen.getByTestId("height-feet"), "5");
+    await user.type(screen.getByTestId("height-inches"), "10");
+    await user.type(screen.getByTestId("bodyweight-input"), "176");
+  }
+}
+
+/** Step 2. */
+async function fillYourWeek(user: User, skip: Gap = {}): Promise<void> {
   if (!skip.days) {
     await user.click(screen.getByTestId("pick-day-1"));
     await user.click(screen.getByTestId("pick-day-4"));
   }
   await user.clear(screen.getByTestId("max-minutes-input-value"));
   await user.type(screen.getByTestId("max-minutes-input-value"), "75");
+}
+
+async function continueStep(user: User): Promise<void> {
+  await user.click(screen.getByTestId("onboarding-next"));
+}
+
+/**
+ * Fills every field the schema requires and stops on the last step, where the
+ * only button is the one that sends. Equipment and restrictions are optional,
+ * so step 3 is walked past untouched.
+ */
+async function fillValidForm(user: User, skip: Gap = {}): Promise<void> {
+  await fillAboutYou(user, skip);
+  await continueStep(user);
+  await fillYourWeek(user, skip);
+  await continueStep(user);
+  await continueStep(user);
+}
+
+async function submitForm(user: User): Promise<void> {
+  await user.click(screen.getByTestId("save-onboarding"));
 }
 
 beforeEach(() => {
@@ -153,7 +194,12 @@ afterEach(() => {
 
 describe("onboarding form", () => {
   it("defaults legacy profiles to every available day without requesting a plan on load", async () => {
+    const user = userEvent.setup();
     renderForm({ ...BLANK_STATE, availableDays: [1, 3, 5] });
+
+    await fillAboutYou(user);
+    await continueStep(user);
+
     expect(screen.getByTestId("workouts-per-week").textContent).toContain(
       "Every available day",
     );
@@ -163,7 +209,10 @@ describe("onboarding form", () => {
   it("saves a weekly count independently of availability", async () => {
     const user = userEvent.setup();
     renderForm();
-    await fillValidForm(user);
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
     await user.click(screen.getByTestId("pick-day-6"));
     await user.click(screen.getByTestId("workouts-per-week"));
     for (const count of [2, 3, 4, 5, 6, 7]) {
@@ -172,7 +221,10 @@ describe("onboarding form", () => {
       ).toBeDefined();
     }
     await user.click(screen.getByTestId("pick-workouts-per-week-2"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
+    await continueStep(user);
+    await submitForm(user);
+
     await waitFor(() =>
       expect(sent[0]?.body).toMatchObject({
         availableDays: [1, 4, 6],
@@ -181,62 +233,198 @@ describe("onboarding form", () => {
     );
   });
 
-  it("keeps a saved count when removing availability, blocks save, and clears the error when repaired", async () => {
+  it("keeps a saved count when removing availability, blocks the step, and clears the error when repaired", async () => {
     const user = userEvent.setup();
     renderForm({ ...BLANK_STATE, availableDays: [1, 4, 6], workoutsPerWeek: 3 });
-    await fillValidForm(user, { days: true });
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user, { days: true });
     await user.click(screen.getByTestId("pick-day-6"));
+
     expect(screen.getByTestId("workouts-per-week").textContent).toContain(
       "3 workouts per week",
     );
     expect(screen.getByTestId("frequency-error").textContent).toContain(
       "cannot exceed",
     );
-    await user.click(screen.getByTestId("save-onboarding"));
+
+    await continueStep(user);
+    // Still on the step that can fix it, and nothing has been written.
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
     expect(sent).toHaveLength(0);
+
     await user.click(screen.getByTestId("pick-day-6"));
     await waitFor(() => expect(screen.queryByTestId("frequency-error")).toBeNull());
     await user.click(screen.getByTestId("workouts-per-week"));
     await user.click(screen.getByTestId("pick-workouts-per-week-every"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
+    await continueStep(user);
+    await submitForm(user);
+
     await waitFor(() => expect(sent[0]?.body).toMatchObject({ workoutsPerWeek: null }));
   });
 
-  it("refuses to submit without a goal", async () => {
+  it("refuses to leave the first step without a goal", async () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user, { goal: true });
-    await user.click(screen.getByTestId("save-onboarding"));
+    await fillAboutYou(user, { goal: true });
+    await continueStep(user);
 
     expect(await screen.findByTestId("goal-error")).toBeDefined();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
     // The point is not the message — it is that nothing was sent.
     expect(sent).toHaveLength(0);
   });
 
-  it("refuses to submit with fewer than two training days", async () => {
+  it("refuses to leave the first step without both measurements", async () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user, { days: true });
+    await fillAboutYou(user, { measurements: true });
+    await continueStep(user);
+
+    expect(await screen.findByTestId("height-error")).toBeDefined();
+    expect(screen.getByTestId("bodyweight-error")).toBeDefined();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a height no person has", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user, { measurements: true });
+    // Inches typed into the feet box: the classic entry slip, and 70 ft is the
+    // one bound a form can be sure about.
+    await user.type(screen.getByTestId("height-feet"), "70");
+    await user.type(screen.getByTestId("bodyweight-input"), "176");
+    await continueStep(user);
+
+    expect((await screen.findByTestId("height-error")).textContent).toContain(
+      "outside the range",
+    );
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("carries twelve inches or more into feet", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("height-feet"), "6");
+    await user.type(screen.getByTestId("height-inches"), "14");
+
+    // 6 ft 14 in is 7 ft 2 in, which is the height the boxes now read.
+    expect(screen.getByTestId<HTMLInputElement>("height-feet").value).toBe("7");
+    expect(screen.getByTestId<HTMLInputElement>("height-inches").value).toBe("2");
+  });
+
+  it("refuses fewer than two training days", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user, { days: true });
     await user.click(screen.getByTestId("pick-day-1"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
 
     // A fortnight scheduled on one weekday is two workouts, not a plan.
     expect(await screen.findByTestId("day-error")).toBeDefined();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
     expect(sent).toHaveLength(0);
+  });
+
+  it("re-enters a refused step quiet after Back", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user, { days: true });
+    await user.click(screen.getByTestId("pick-day-1"));
+    await continueStep(user);
+    expect(await screen.findByTestId("day-error")).toBeDefined();
+
+    // Leaving the step takes its errors with it: coming back is a fresh look,
+    // not a page that is still shouting about a fix it cannot see yet.
+    await user.click(screen.getByTestId("onboarding-back"));
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+    expect(screen.queryByTestId("day-error")).toBeNull();
   });
 
   it("refuses a session length shorter than a warm-up", async () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user);
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
     await user.clear(screen.getByTestId("max-minutes-input-value"));
     await user.type(screen.getByTestId("max-minutes-input-value"), "5");
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
 
     expect(await screen.findByTestId("max-minutes-error")).toBeDefined();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("counts the steps as it goes and walks back without losing anything", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+    await user.click(screen.getByTestId("pick-unit-system-metric"));
+    await user.type(screen.getByTestId("goal-input"), "Squat 405");
+    await user.click(screen.getByTestId("experience-select-intermediate"));
+    await user.type(screen.getByTestId("height-cm"), "178");
+    await user.type(screen.getByTestId("bodyweight-input"), "80");
+    await continueStep(user);
+
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+    await fillYourWeek(user);
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
+
+    await user.click(screen.getByTestId("onboarding-back"));
+    await user.click(screen.getByTestId("onboarding-back"));
+
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe("Squat 405");
+    expect(screen.getByTestId<HTMLInputElement>("height-cm").value).toBe("178");
+    expect(screen.getByTestId<HTMLInputElement>("bodyweight-input").value).toBe("80");
+    expect(
+      screen.getByTestId("pick-unit-system-metric").getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("converts what is on screen once when the units change", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(screen.getByTestId("height-feet"), "5");
+    await user.type(screen.getByTestId("height-inches"), "10");
+    await user.type(screen.getByTestId("bodyweight-input"), "176");
+    await user.click(screen.getByTestId("pick-unit-system-metric"));
+
+    // The stored value is what is shown again, rather than a number converted
+    // out of and back into the boxes on every keystroke.
+    expect(screen.getByTestId<HTMLInputElement>("height-cm").value).toBe("178");
+    expect(screen.getByTestId<HTMLInputElement>("bodyweight-input").value).toBe(
+      String(WEIGHT_KG),
+    );
+  });
+
+  it("treats Enter on an earlier step as Continue and sends nothing", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await user.type(screen.getByTestId("goal-input"), "{Enter}");
+
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
     expect(sent).toHaveLength(0);
   });
 
@@ -244,11 +432,15 @@ describe("onboarding form", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user);
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
     // The designed flow: name the gym, then trim what it got wrong.
     await user.click(screen.getByTestId("equipment-gym-commercial"));
     await user.click(screen.getByTestId("pick-equipment-dumbbell"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
+    await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
 
@@ -258,6 +450,8 @@ describe("onboarding form", () => {
     expect(sent[0]?.body).toMatchObject({
       primaryGoal: "Squat 405",
       trainingExperience: "intermediate",
+      heightCm: HEIGHT_CM,
+      bodyweightKg: WEIGHT_KG,
       availableDays: [1, 4],
       workoutsPerWeek: null,
       maxWorkoutMinutes: 75,
@@ -275,6 +469,93 @@ describe("onboarding form", () => {
       "/api/cycles",
       "/api/cycles/generate",
     ]);
+    expect(sent[2]?.body).toMatchObject({ startsOn: todayLocalDate() });
+  });
+
+  it("opens the cycle on the day the user picked", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    fireEvent.change(screen.getByTestId("onboarding-starts-on"), {
+      target: { value: shiftDate(todayLocalDate(), 7) },
+    });
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(
+        sent.find((request) => request.url === "/api/cycles/generate")?.body,
+      ).toBeDefined(),
+    );
+    expect(
+      sent.find((request) => request.url === "/api/cycles/generate")?.body,
+    ).toMatchObject({ startsOn: shiftDate(todayLocalDate(), 7) });
+  });
+
+  it("refuses a start date in the past, and sends nothing", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    fireEvent.change(screen.getByTestId("onboarding-starts-on"), {
+      target: { value: shiftDate(todayLocalDate(), -1) },
+    });
+    await submitForm(user);
+
+    expect(
+      (await screen.findByTestId("onboarding-starts-on-error")).textContent,
+    ).toContain("cannot start in the past");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a start date past the horizon, and sends nothing", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    fireEvent.change(screen.getByTestId("onboarding-starts-on"), {
+      target: { value: shiftDate(todayLocalDate(), MAX_START_OFFSET_DAYS + 1) },
+    });
+    await submitForm(user);
+
+    expect(
+      (await screen.findByTestId("onboarding-starts-on-error")).textContent,
+    ).toContain("within the next 30 days");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("sends one PUT however often the button is pressed", async () => {
+    const user = userEvent.setup();
+    // The save is held open, which is the state a second press arrives in on a
+    // real connection and the only state in which the guards mean anything.
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const answer = answering({ cycles: [] });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/onboarding"
+        ? held.then(() => answer(url, init))
+        : answer(url, init),
+    );
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByTestId("save-onboarding"));
+
+    expect(screen.getByTestId("save-onboarding").hasAttribute("disabled")).toBe(true);
+    // Enter reaches the same handler without touching the disabled button, so
+    // the guard that counts is the one inside it.
+    fireEvent.submit(screen.getByTestId("onboarding-form"));
+    release();
+
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-0000000000c1",
+      ),
+    );
+    // A profile written twice is harmless — a cycle generated twice is not.
+    expect(sent.filter((request) => request.url === "/api/onboarding")).toHaveLength(1);
   });
 
   it("sends the device's own time zone with the answers", async () => {
@@ -282,7 +563,7 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("save-onboarding"));
+    await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
     // Nothing on screen asks for it: the device already knows, and every "what
@@ -306,7 +587,7 @@ describe("onboarding form", () => {
       renderForm();
 
       await fillValidForm(user);
-      await user.click(screen.getByTestId("save-onboarding"));
+      await submitForm(user);
 
       await waitFor(() => expect(sent[0]).toBeDefined());
       expect(sent[0]?.body).not.toHaveProperty("timezone");
@@ -321,10 +602,11 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("save-onboarding"));
+    await submitForm(user);
 
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
-    // Re-answering the questions is not a request for another plan.
+    // Re-answering the questions is not a request for another plan, so the day
+    // they picked describes a cycle nobody is generating and is never sent.
     expect(sent.some((request) => request.url === "/api/cycles/generate")).toBe(false);
   });
 
@@ -350,7 +632,7 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("save-onboarding"));
+    await submitForm(user);
 
     const failure = await screen.findByTestId("planning-error");
     expect(failure.textContent).toContain("Could not reach the plan.");
@@ -360,12 +642,90 @@ describe("onboarding form", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it("lets a refused generate be answered with another date", async () => {
+    const user = userEvent.setup();
+    let refuse = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        if (url === "/api/cycles") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ cycles: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+
+        if (url === "/api/cycles/generate") {
+          if (refuse) {
+            refuse = false;
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  error: {
+                    code: "bad_request",
+                    message: "A cycle cannot start in the past.",
+                  },
+                }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ cycleId: "01936b3c-0000-7000-8000-0000000000c1" }),
+              { status: 201, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+    renderForm();
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    expect((await screen.findByTestId("planning-error")).textContent).toContain(
+      "cannot start in the past",
+    );
+
+    fireEvent.change(screen.getByTestId("onboarding-starts-on"), {
+      target: { value: shiftDate(todayLocalDate(), 3) },
+    });
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-0000000000c1",
+      ),
+    );
+    // The profile is written again on the way through, which is what a PUT of
+    // the same answers is for: the second save replaces the first.
+    expect(sent.at(-1)?.body).toMatchObject({
+      startsOn: shiftDate(todayLocalDate(), 3),
+    });
+  });
+
   it("sends no equipment when none is picked", async () => {
     const user = userEvent.setup();
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("save-onboarding"));
+    await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
     // Training at home with nothing but the floor is a real answer.
@@ -376,10 +736,14 @@ describe("onboarding form", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user);
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
     await user.click(screen.getByTestId("add-restriction"));
     await user.type(screen.getByTestId("restriction-description-0"), "No jumping");
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
+    await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
 
@@ -395,12 +759,16 @@ describe("onboarding form", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user);
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
     await user.click(screen.getByTestId("add-restriction"));
     await user.type(screen.getByTestId("restriction-description-0"), "No overhead");
     await user.click(screen.getByTestId("restriction-pattern-0"));
     await user.click(screen.getByTestId("pick-restriction-pattern-0-vertical-push"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
+    await submitForm(user);
 
     await waitFor(() => expect(sent[0]).toBeDefined());
 
@@ -412,19 +780,27 @@ describe("onboarding form", () => {
     const user = userEvent.setup();
     renderForm();
 
-    await fillValidForm(user);
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
     await user.click(screen.getByTestId("add-restriction"));
-    await user.click(screen.getByTestId("save-onboarding"));
+    await continueStep(user);
 
     expect(await screen.findByTestId("restriction-error-0")).toBeDefined();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
     expect(sent).toHaveLength(0);
   });
 
   it("seeds itself from what was saved last time", async () => {
+    const user = userEvent.setup();
     renderForm({
       ...BLANK_STATE,
       onboardedAt: new Date("2026-08-01T00:00:00Z"),
       unitSystem: "metric",
+      heightCm: 181,
+      bodyweightKg: 80.5,
+      bodyweightMeasuredOn: todayLocalDate(),
       primaryGoal: "Stay healthy",
       trainingExperience: "advanced",
       availableDays: [2, 6],
@@ -437,21 +813,43 @@ describe("onboarding form", () => {
     expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe(
       "Stay healthy",
     );
-    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
-      "45",
-    );
     expect(
       screen.getByTestId("pick-unit-system-metric").getAttribute("aria-pressed"),
     ).toBe("true");
+    expect(screen.getByTestId<HTMLInputElement>("height-cm").value).toBe("181");
+    expect(screen.getByTestId<HTMLInputElement>("bodyweight-input").value).toBe("80.5");
+
+    await continueStep(user);
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
+      "45",
+    );
     expect(screen.getByTestId("pick-day-2").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("pick-day-6").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("pick-day-1").getAttribute("aria-pressed")).toBe("false");
+
+    await continueStep(user);
     expect(
       screen.getByTestId("pick-equipment-dumbbell").getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
       screen.getByTestId<HTMLInputElement>("restriction-description-0").value,
     ).toBe("No overhead");
+  });
+
+  it("leaves the weight blank when the last weigh-in was not today", async () => {
+    renderForm({
+      ...BLANK_STATE,
+      onboardedAt: new Date("2026-08-01T00:00:00Z"),
+      unitSystem: "metric",
+      heightCm: 181,
+      bodyweightKg: 80.5,
+      bodyweightMeasuredOn: shiftDate(todayLocalDate(), -14),
+    });
+
+    // Saving stamps today's date on whatever weight is in the box, so seeding
+    // an older reading would file a fortnight-old number as today's.
+    expect(screen.getByTestId<HTMLInputElement>("bodyweight-input").value).toBe("");
+    expect(screen.getByTestId<HTMLInputElement>("height-cm").value).toBe("181");
   });
 
   it("surfaces a rejected save instead of pretending it worked", async () => {
@@ -467,10 +865,38 @@ describe("onboarding form", () => {
     renderForm();
 
     await fillValidForm(user);
-    await user.click(screen.getByTestId("save-onboarding"));
+    await submitForm(user);
 
     expect(await screen.findByTestId("submit-error")).toBeDefined();
     expect(router.push).not.toHaveBeenCalled();
+    // Still on the last step, with every answer where it was left.
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+    await user.click(screen.getByTestId("onboarding-back"));
+    await user.click(screen.getByTestId("onboarding-back"));
+    await user.click(screen.getByTestId("onboarding-back"));
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe("Squat 405");
+    expect(screen.getByTestId<HTMLInputElement>("height-feet").value).toBe("5");
+  });
+
+  it("replaces the Continue button rather than relabelling it", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await continueStep(user);
+    const beforeLastStep = screen.getByTestId("onboarding-next");
+    await continueStep(user);
+
+    /*
+     * Reusing the element would hand the last step's submit button to a finger
+     * that is still on Continue: a browser decides what a click did after the
+     * handlers have run, reads the type it has by then, and saves the profile
+     * a step early.
+     */
+    expect(beforeLastStep.isConnected).toBe(false);
+    expect(screen.getByTestId("save-onboarding")).not.toBe(beforeLastStep);
   });
 
   it("is validated by the same schema the Route Handler re-validates with", () => {
@@ -481,6 +907,8 @@ describe("onboarding form", () => {
         effortScale: "rir",
         primaryGoal: "Squat 405",
         trainingExperience: "intermediate",
+        heightCm: HEIGHT_CM,
+        bodyweightKg: WEIGHT_KG,
         availableDays: [1],
         maxWorkoutMinutes: 75,
         equipmentSlugs: [],
@@ -492,6 +920,22 @@ describe("onboarding form", () => {
         unitSystem: "imperial",
         effortScale: "rir",
         primaryGoal: "",
+        trainingExperience: "intermediate",
+        heightCm: HEIGHT_CM,
+        bodyweightKg: WEIGHT_KG,
+        availableDays: [1, 4],
+        maxWorkoutMinutes: 75,
+        equipmentSlugs: [],
+      }).success,
+    ).toBe(false);
+
+    // The wizard's own reason for existing: an answer with no measurements is
+    // refused by the schema both screens share, not only by the two boxes.
+    expect(
+      onboardingSchema.safeParse({
+        unitSystem: "imperial",
+        effortScale: "rir",
+        primaryGoal: "Squat 405",
         trainingExperience: "intermediate",
         availableDays: [1, 4],
         maxWorkoutMinutes: 75,

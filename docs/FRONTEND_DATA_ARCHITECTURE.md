@@ -199,7 +199,14 @@ shared with the corresponding server-side Zod validation where the same
 shape is re-validated at the Route Handler boundary (never trust client
 validation alone). Forms:
 
-- Onboarding (goals, availability, equipment, preferences, limitations)
+- Onboarding (goals, height and weight, availability, equipment,
+  preferences, limitations) — one form, four client-side steps, one `PUT` on
+  the last. `Continue` validates only the fields of the step it is leaving,
+  so a half-finished wizard writes nothing. The start date is the one value
+  on screen that is not part of `onboardingSchema`: it describes the cycle
+  generated after the profile is saved, so it travels with
+  `POST /api/cycles/generate` and is range-checked by the same rule module
+  on both sides.
 - Settings (profile fields, unit system, novelty preference, RIR/RPE
   preference, wake-lock toggle, rest-timer default)
   - `PUT /api/settings/preferences` carries the whole answer, including the
