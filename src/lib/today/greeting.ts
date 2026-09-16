@@ -18,13 +18,22 @@ export function greetingFor(hour: number): Greeting {
 }
 
 /**
- * The heading itself.
+ * The heading, in the two pieces it is drawn in.
+ *
+ * Two pieces rather than one string because the name sits on its own line, and
+ * the screen cannot put it there without a node to move. The comma belongs to
+ * the phrase: it exists only because a name follows it.
  *
  * Signed out or offline there is no name to greet, and the bare time-of-day
  * phrase is the whole heading rather than one trailing a comma. A name that is
  * only whitespace counts as no name for the same reason.
  */
-export function greetingLine(greeting: Greeting, name: string | null): string {
+export function greetingParts(
+  greeting: Greeting,
+  name: string | null,
+): { phrase: string; name: string | null } {
   const trimmed = name?.trim();
-  return trimmed ? `${greeting}, ${trimmed}` : greeting;
+  return trimmed
+    ? { phrase: `${greeting},`, name: trimmed }
+    : { phrase: greeting, name: null };
 }

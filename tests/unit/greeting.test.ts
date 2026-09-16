@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { greetingFor, greetingLine } from "@/lib/today/greeting";
+import { greetingFor, greetingParts } from "@/lib/today/greeting";
 
 describe("the time-of-day greeting", () => {
   it("says morning from 05:00 until noon", () => {
@@ -22,16 +22,37 @@ describe("the time-of-day greeting", () => {
   });
 });
 
-describe("the greeting line", () => {
-  it("names the user when there is a name", () => {
-    expect(greetingLine("Good morning", "Thien")).toBe("Good morning, Thien");
-    expect(greetingLine("Good evening", "Thien")).toBe("Good evening, Thien");
+describe("the greeting's two parts", () => {
+  it("carries the comma on the phrase and the name beside it", () => {
+    // The comma belongs to the phrase because it exists only to introduce the
+    // name.
+    expect(greetingParts("Good morning", "Thien")).toEqual({
+      phrase: "Good morning,",
+      name: "Thien",
+    });
+    expect(greetingParts("Good evening", "Thien")).toEqual({
+      phrase: "Good evening,",
+      name: "Thien",
+    });
   });
 
-  it("is the bare phrase when there is not", () => {
+  it("trims the name before deciding there is one", () => {
+    expect(greetingParts("Good morning", "  Thien  ")).toEqual({
+      phrase: "Good morning,",
+      name: "Thien",
+    });
+  });
+
+  it("is the bare phrase when there is no name", () => {
     // Signed out or offline the session cannot be read, and a heading that
     // trails a comma is worse than one that simply greets the hour.
-    expect(greetingLine("Good afternoon", null)).toBe("Good afternoon");
-    expect(greetingLine("Good afternoon", "   ")).toBe("Good afternoon");
+    expect(greetingParts("Good afternoon", null)).toEqual({
+      phrase: "Good afternoon",
+      name: null,
+    });
+    expect(greetingParts("Good afternoon", "   ")).toEqual({
+      phrase: "Good afternoon",
+      name: null,
+    });
   });
 });

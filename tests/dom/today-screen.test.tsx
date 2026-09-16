@@ -230,11 +230,18 @@ describe("today screen", () => {
     // falls in which bucket is greeting.test.ts's business.
     const phrase = greetingFor(new Date().getHours());
 
+    // Exact, not a substring: the name is a block-level node of its own, so the
+    // only thing standing between "Good morning, Planner" and the heading a
+    // screen reader announces as "Good morning,Planner" is the space between
+    // the two nodes, and nothing but an equality catches its loss.
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").textContent).toBe(
         `${phrase}, Planner`,
       ),
     );
+    expect(
+      screen.getByTestId("today-greeting").querySelector(".hdr-name")?.textContent,
+    ).toBe("Planner");
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
@@ -268,11 +275,14 @@ describe("today screen", () => {
     // is no name on this device, and the greeting is the time of day alone.
     renderScreen(true, null, null);
 
+    // The bare phrase and nothing else: no comma, no trailing space left over
+    // from the name that is not there, and no line for it to have sat on.
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").textContent).toBe(
         greetingFor(new Date().getHours()),
       ),
     );
+    expect(screen.getByTestId("today-greeting").querySelector(".hdr-name")).toBeNull();
   });
 
   it("offers the coach by the name the user gave it", async () => {
