@@ -4,6 +4,12 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./support/onboarding";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -58,15 +64,10 @@ const EXERCISES = [
 
 async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
-  await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("pick-unit-system-metric").click();
-  await page.getByTestId("pick-effort-scale-rir").click();
-  await page.getByTestId("pick-day-1").click();
-  await page.getByTestId("pick-day-3").click();
-  await page.getByTestId("max-minutes-input-value").fill("60");
-  await page.getByTestId("equipment-select-all").click();
-  await page.getByTestId("save-onboarding").click();
+  await fillAboutYou(page);
+  await fillYourWeek(page, { weekdays: [1, 3] });
+  await fillEquipment(page);
+  await submitOnboarding(page);
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
 

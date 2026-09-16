@@ -4,6 +4,12 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./support/onboarding";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -59,17 +65,10 @@ const REPS = "6";
 /** Onboarding, filled with the minimum that lets a cycle be built. */
 async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
-  await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("pick-unit-system-metric").click();
-  await page.getByTestId("pick-effort-scale-rir").click();
-  await page.getByTestId("pick-day-1").click();
-  await page.getByTestId("pick-day-3").click();
-  await page.getByTestId("max-minutes-input-value").fill("60");
-  // Equipment, so the cycle onboarding plans is a real one rather than a
-  // fourteen-day rest week that would make a failure here look like success.
-  await page.getByTestId("equipment-select-all").click();
-  await page.getByTestId("save-onboarding").click();
+  await fillAboutYou(page);
+  await fillYourWeek(page, { weekdays: [1, 3] });
+  await fillEquipment(page);
+  await submitOnboarding(page);
   // Saving plans a first cycle and opens it. That draft is left alone: this
   // journey needs a day whose one exercise is on a known strategy.
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });

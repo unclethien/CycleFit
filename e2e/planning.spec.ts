@@ -5,6 +5,12 @@ import { Pool } from "pg";
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { buildAndActivate } from "./support/cycle-journey";
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./support/onboarding";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -64,22 +70,15 @@ async function onboard(page: Page): Promise<Set<number>> {
   await expect(page.getByTestId("goal-error")).toBeVisible();
   await expect(page).toHaveURL(/\/onboarding/);
 
-  await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("pick-unit-system-metric").click();
-  await page.getByTestId("pick-effort-scale-rir").click();
+  await fillAboutYou(page);
 
   const today = await page.evaluate(() => new Date().getDay());
   const days = new Set([1, 3, 5, today]);
-  for (const day of days) {
-    await page.getByTestId(`pick-day-${String(day)}`).click();
-  }
-
   // Ninety minutes so the estimator has no reason to trim a day to nothing;
   // what this journey is about is the schedule, not the budget.
-  await page.getByTestId("max-minutes-input-value").fill("90");
-  // Everything in the fixture catalog, so every template slot has candidates.
-  await page.getByTestId("equipment-select-all").click();
+  await fillYourWeek(page, { weekdays: days, minutes: "90" });
+
+  await fillEquipment(page);
 
   await page.getByTestId("add-restriction").click();
   await page.getByTestId("restriction-description-0").fill("No overhead pressing");
@@ -90,7 +89,7 @@ async function onboard(page: Page): Promise<Set<number>> {
   await page.getByRole("dialog").getByText("No specific pattern").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  await page.getByTestId("save-onboarding").click();
+  await submitOnboarding(page);
 
   return days;
 }
