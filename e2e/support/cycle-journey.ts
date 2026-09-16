@@ -2,6 +2,13 @@ import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./onboarding";
+import type { NoveltyChoice } from "./onboarding";
 import { E2E_DATABASE_URL } from "./reset-database";
 
 /**
@@ -79,33 +86,15 @@ export async function cycleStatuses(): Promise<Record<string, string>> {
 // would drift from the form it drives.
 export { register } from "./auth";
 
-/**
- * How much variety the user asked for, when a journey cares.
- *
- * Left at the form's own default otherwise: most journeys are not about
- * novelty, and choosing a level they never asserted would hide the default from
- * every one of them.
- */
-export type NoveltyChoice = "consistent" | "balanced" | "fresh" | "experimental";
-
 export async function onboard(
   page: Page,
   options: { novelty?: NoveltyChoice } = {},
 ): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
-  await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("pick-unit-system-metric").click();
-  await page.getByTestId("pick-effort-scale-rir").click();
-  for (const weekday of ALL_WEEKDAYS) {
-    await page.getByTestId(`pick-day-${String(weekday)}`).click();
-  }
-  await page.getByTestId("max-minutes-input-value").fill("60");
-  await page.getByTestId("equipment-select-all").click();
-  if (options.novelty !== undefined) {
-    await page.getByTestId(`novelty-select-${options.novelty}`).click();
-  }
-  await page.getByTestId("save-onboarding").click();
+  await fillAboutYou(page);
+  await fillYourWeek(page, { weekdays: ALL_WEEKDAYS });
+  await fillEquipment(page);
+  await submitOnboarding(page, options);
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
 

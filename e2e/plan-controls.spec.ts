@@ -4,6 +4,12 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./support/onboarding";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -55,16 +61,10 @@ test.beforeEach(async () => {
  */
 async function onboard(page: Page, weekdays: number[]): Promise<void> {
   await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
-  await page.getByTestId("goal-input").fill("Get stronger");
-  await page.getByTestId("experience-select-intermediate").click();
-  await page.getByTestId("pick-unit-system-metric").click();
-  await page.getByTestId("pick-effort-scale-rir").click();
-  for (const weekday of weekdays) {
-    await page.getByTestId(`pick-day-${String(weekday)}`).click();
-  }
-  await page.getByTestId("max-minutes-input-value").fill("60");
-  await page.getByTestId("equipment-select-all").click();
-  await page.getByTestId("save-onboarding").click();
+  await fillAboutYou(page);
+  await fillYourWeek(page, { weekdays });
+  await fillEquipment(page);
+  await submitOnboarding(page);
   // Saving plans a first cycle from the starter template and opens it. These
   // journeys build their own instead, so that draft is left where it is.
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
