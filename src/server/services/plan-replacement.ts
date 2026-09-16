@@ -85,6 +85,10 @@ export async function generateReplacementCycle(
   if (!generated.ok) {
     if (generated.reason === "already_active")
       throw new Error("Replacement generation must not refuse a live cycle.");
+    // A replacement takes today, never a date from the request, so the
+    // generator has nothing to refuse here.
+    if (generated.reason === "invalid_start_date")
+      throw new Error("Replacement generation never asks for a start date.");
     return generated.reason === "unsupported_schedule"
       ? { ok: false, reason: "unsupported_schedule", message: generated.message }
       : { ok: false, reason: generated.reason };

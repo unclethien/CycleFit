@@ -9,6 +9,7 @@ import { AppSyncProvider } from "@/features/offline/app-sync-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
+import { dayDate } from "@/lib/cycles/describe";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
@@ -204,6 +205,27 @@ describe("the logger with no workout in progress", () => {
     expect(screen.getByText("Plan a cycle").closest("a")?.getAttribute("href")).toBe(
       "/plan",
     );
+  });
+
+  it("names the day a waiting cycle begins instead of offering to plan again", async () => {
+    renderLogger(
+      snapshot({
+        todayPlan: null,
+        preferences: {
+          ...snapshot().preferences,
+          upcomingCycleStartsOn: "2027-01-04",
+        },
+      }),
+    );
+
+    // A plan exists and starts on Monday; "nothing planned" would read as a
+    // fault and offer to plan over it.
+    const waiting = await screen.findByTestId("today-workout-upcoming");
+    // The app's one plain-date formatter, so the day reads the same here as it
+    // does on the plan the cycle belongs to.
+    expect(waiting.textContent).toContain(dayDate("2027-01-04", 0));
+    expect(screen.queryByTestId("today-workout-none")).toBeNull();
+    expect(screen.queryByTestId("start-workout")).toBeNull();
   });
 
   /**

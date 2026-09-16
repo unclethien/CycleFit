@@ -24,7 +24,7 @@ export const MIN_HEIGHT_CM = 120;
 export const MAX_HEIGHT_CM = 260;
 
 const CM_PER_INCH = 2.54;
-const INCHES_PER_FOOT = 12;
+export const INCHES_PER_FOOT = 12;
 
 /**
  * Whole feet and whole inches as the integer centimetres stored.

@@ -156,6 +156,13 @@ export type SnapshotPreferences = {
    * service builds states a zone.
    */
   timezone: string | null;
+  /**
+   * The day an active cycle begins, when that day is still ahead. Null
+   * whenever there is a plan for today, so the logger only sees it in the one
+   * case it changes what to say: a cycle written for a later start, where
+   * "nothing planned today" would read as a fault and offer to plan again.
+   */
+  upcomingCycleStartsOn: string | null;
 };
 
 export type WorkoutSnapshot = {
@@ -176,6 +183,7 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   // Overwritten with the resolved zone wherever these defaults are used: the
   // column has no default zone, but the day was still decided in one.
   timezone: null,
+  upcomingCycleStartsOn: null,
 };
 
 /** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
@@ -225,6 +233,13 @@ async function buildWorkoutSnapshot(
     tx,
   );
 
+  /**
+   * Asked only when today has no plan: with one, the cycle has plainly started.
+   */
+  const upcoming = todayPlan === null ? await findActiveCycle(userId, tx) : null;
+  const upcomingCycleStartsOn =
+    upcoming && upcoming.startsOn > today ? upcoming.startsOn : null;
+
   const referenced = new Set<string>();
   for (const planned of todayPlan?.plannedExercises ?? []) {
     referenced.add(planned.exerciseId);
@@ -254,12 +269,14 @@ async function buildWorkoutSnapshot(
           restTimerDefaultSeconds: settings.restTimerDefaultSeconds,
           wakeLockEnabled: settings.wakeLockEnabled,
           timezone,
+          upcomingCycleStartsOn,
         }
       : {
           ...DEFAULT_PREFERENCES,
           bodyweightKg: bodyweight?.weightKg ?? null,
           bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
           timezone,
+          upcomingCycleStartsOn,
         },
   };
 }

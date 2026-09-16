@@ -2594,6 +2594,16 @@ body.resting .app-shell {
   .btn.formsubmit {
     margin-top: 18px;
   }
+  /* A wizard's footer: Back beside Continue, both reachable with one thumb. */
+  .wiznav {
+    display: flex;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .wiznav .btn {
+    flex: 1;
+    min-width: 0;
+  }
   /* Detail page: tags under the header, the thumbnail slot beside the title. */
   .detail-tags {
     display: flex;

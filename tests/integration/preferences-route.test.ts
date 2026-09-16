@@ -79,6 +79,8 @@ const ONBOARDED_PROFILE = {
   primaryGoal: "Get stronger",
   trainingExperience: "intermediate",
   timezone: "America/Chicago",
+  // Onboarding asks for a height now, and a settings save leaves it alone.
+  heightCm: 178,
 };
 
 /** The answers onboarding wrote, so a settings save has something to leave alone. */
@@ -90,6 +92,8 @@ async function onboard(): Promise<Date> {
       effortScale: "rir",
       primaryGoal: "Get stronger",
       trainingExperience: "intermediate",
+      heightCm: 178,
+      bodyweightKg: 82.5,
       availableDays: [1, 3, 5],
       maxWorkoutMinutes: 60,
       equipmentSlugs: ["barbell", "dumbbell"],
@@ -303,9 +307,7 @@ describe("PUT /api/settings/preferences", () => {
       availableDays: [1, 3, 5],
       workoutsPerWeek: null,
       // Untouched by a PUT that omitted them, and read back beside the rest.
-      primaryGoal: "Get stronger",
-      trainingExperience: "intermediate",
-      timezone: "America/Chicago",
+      ...ONBOARDED_PROFILE,
     });
   });
 

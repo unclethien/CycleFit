@@ -20,6 +20,14 @@ export const dynamic = "force-dynamic";
 const requestSchema = z.object({
   /** Throw the waiting draft away and plan again. */
   regenerate: z.boolean().default(false),
+  /**
+   * The day the fortnight opens on, in the profile's zone. Today when absent.
+   *
+   * How far ahead it may be is checked in the service rather than here: the
+   * bound is relative to today in the profile's zone, and only the service has
+   * that zone loaded.
+   */
+  startsOn: z.iso.date().optional(),
 });
 
 /**
@@ -44,11 +52,15 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const outcome = await generateFirstCycle(auth.user.id, {
     regenerate: body.data.regenerate,
+    ...(body.data.startsOn === undefined ? {} : { startsOn: body.data.startsOn }),
   });
 
   if (!outcome.ok) {
     if (outcome.reason === "unsupported_schedule") {
       return apiError("conflict", outcome.message);
+    }
+    if (outcome.reason === "invalid_start_date") {
+      return apiError("bad_request", outcome.message);
     }
     const [code, message] = FAILURES[outcome.reason];
     return apiError(code, message);

@@ -10,7 +10,10 @@
 export function FieldError({
   message,
   testId,
+  id,
 }: {
+  /** Set when a control points at this message through `aria-describedby`. */
+  id?: string | undefined;
   // `| undefined` is explicit because the project runs with
   // exactOptionalPropertyTypes, and every caller passes an error that may be
   // absent rather than omitting the prop.
@@ -20,7 +23,7 @@ export function FieldError({
   if (!message) return null;
 
   return (
-    <span className="small err" data-testid={testId} role="alert">
+    <span className="small err" data-testid={testId} role="alert" id={id}>
       {message}
     </span>
   );

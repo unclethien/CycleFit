@@ -10,6 +10,7 @@ import {
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
 import type { CyclePlan } from "@/lib/cycles/plan-input";
+import { startDateIssue } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
 import { db } from "@/server/db/client";
@@ -54,7 +55,8 @@ export type FirstCycleGeneration =
       warnings: string[];
     }
   | { ok: false; reason: "not_onboarded" | "already_active" }
-  | { ok: false; reason: "unsupported_schedule"; message: string };
+  | { ok: false; reason: "unsupported_schedule"; message: string }
+  | { ok: false; reason: "invalid_start_date"; message: string };
 
 /**
  * The deterministic template produced something the gates refused.
@@ -91,6 +93,11 @@ export async function generateFirstCycle(
      * decides whether it is ever archived.
      */
     replacement?: boolean;
+    /**
+     * The day the fortnight opens on, as the user picked it at onboarding.
+     * Today in the profile's zone when absent, which is every other caller.
+     */
+    startsOn?: string;
   } = {},
 ): Promise<FirstCycleGeneration> {
   const planning = await loadPlanningContext(userId);
@@ -116,7 +123,15 @@ export async function generateFirstCycle(
     ...planning.profile,
     workoutsPerWeek: requestedWorkouts(planning.profile),
   };
-  const startsOn = localDate(new Date(), resolveTimeZone(planning.timeZone));
+  // The user's today, not the server's calendar date: the bound the client
+  // checked was relative to the same day, and the two must agree.
+  const today = localDate(new Date(), resolveTimeZone(planning.timeZone));
+  const issue =
+    options.startsOn === undefined ? null : startDateIssue(options.startsOn, today);
+  if (issue !== null)
+    return { ok: false, reason: "invalid_start_date", message: issue };
+
+  const startsOn = options.startsOn ?? today;
   const context: FirstCycleContext = {
     ...planning.gates,
     profile,

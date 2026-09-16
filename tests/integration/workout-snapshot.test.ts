@@ -139,6 +139,8 @@ describe("the snapshot's shape", () => {
       // The zone `todayPlan.date` was computed in, so the device can judge
       // whether its saved copy is still for today without asking again.
       timezone: "America/Chicago",
+      // There is a plan for today, so no cycle is waiting to begin.
+      upcomingCycleStartsOn: null,
     });
   });
 
@@ -198,6 +200,7 @@ describe("the snapshot's shape", () => {
       // No profile row still leaves a zone that decided the day, and that is
       // the one the device has to compare its saved date against.
       timezone: "America/Chicago",
+      upcomingCycleStartsOn: null,
     });
   });
 
@@ -219,6 +222,9 @@ describe("the snapshot's shape", () => {
     expect(snapshot.todayPlan).toBeNull();
     expect(snapshot.activeSession).toBeNull();
     expect(snapshot.exerciseNames).toEqual([]);
+    // Nothing to wait for either, which is a different screen from a cycle
+    // that starts next week.
+    expect(snapshot.preferences.upcomingCycleStartsOn).toBeNull();
   });
 });
 
@@ -251,16 +257,20 @@ describe("today's plan", () => {
     // Not clamped to day 13: clamping would replay the last workout every day
     // until somebody noticed.
     expect(snapshot.todayPlan).toBeNull();
+    // A cycle that began a fortnight ago is not one to wait for.
+    expect(snapshot.preferences.upcomingCycleStartsOn).toBeNull();
   });
 
-  it("has no plan before the cycle begins", async () => {
-    await seedPlan({
-      userId,
-      catalog,
-      startsOn: addDays(localDateIn("America/Chicago"), 3),
-    });
+  it("names the day a cycle begins while it is still ahead", async () => {
+    const startsOn = addDays(localDateIn("America/Chicago"), 3);
+    await seedPlan({ userId, catalog, startsOn });
 
-    expect((await getWorkoutSnapshot(userId, NOW)).todayPlan).toBeNull();
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan).toBeNull();
+    // Without this the logger says "nothing planned" over a plan that exists
+    // and offers to build another one.
+    expect(snapshot.preferences.upcomingCycleStartsOn).toBe(startsOn);
   });
 
   it("ignores a draft cycle", async () => {

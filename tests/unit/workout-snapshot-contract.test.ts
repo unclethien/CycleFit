@@ -40,16 +40,20 @@ type Extends<A, B> = A extends B ? true : false;
  * accident without anything noticing.
  */
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
-// Legacy caches may omit provenance and the zone the copy was built for. Every
-// new server snapshot supplies both.
+// Legacy caches may omit provenance, the zone the copy was built for and the
+// day a waiting cycle begins. Every new server snapshot supplies all three.
 type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan" | "preferences"> & {
   todayPlan:
     | (Omit<NonNullable<WorkoutSnapshot["todayPlan"]>, "planRevision"> & {
         planRevision?: number | undefined;
       })
     | null;
-  preferences: Omit<WorkoutSnapshot["preferences"], "timezone"> & {
+  preferences: Omit<
+    WorkoutSnapshot["preferences"],
+    "timezone" | "upcomingCycleStartsOn"
+  > & {
     timezone?: string | null | undefined;
+    upcomingCycleStartsOn?: string | null | undefined;
   };
 };
 const clientFitsServer: Extends<WorkoutSnapshotPayload, LegacyCompatibleSnapshot> =
@@ -209,6 +213,9 @@ const populated: WorkoutSnapshot = {
     // The zone `todayPlan.date` was computed in, so a device can tell whether
     // its saved copy is still for today without asking the server.
     timezone: "America/Chicago",
+    // Null because this copy has a plan for today, which is the only reason a
+    // cycle's start date would be worth naming.
+    upcomingCycleStartsOn: null,
   },
 };
 

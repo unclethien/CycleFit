@@ -344,6 +344,15 @@ const snapshotPreferences = z.object({
    * about logging depends on it either way.
    */
   timezone: z.string().nullable().optional(),
+  /**
+   * The day an active cycle begins when that day is still ahead, so the logger
+   * can say so instead of showing an empty day.
+   *
+   * Nullable AND optional for the same reason `timezone` is: a snapshot cached
+   * before this existed still parses, and reads as "no cycle is waiting",
+   * which is what every cached copy written before the field meant.
+   */
+  upcomingCycleStartsOn: z.string().nullable().optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

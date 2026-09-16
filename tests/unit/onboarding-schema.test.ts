@@ -29,6 +29,8 @@ const VALID = {
   effortScale: "rir",
   primaryGoal: "Get stronger",
   trainingExperience: "intermediate",
+  heightCm: 178,
+  bodyweightKg: 82.5,
   availableDays: [1, 3, 5],
   maxWorkoutMinutes: 60,
   equipmentSlugs: [],
@@ -50,6 +52,18 @@ describe("onboarding shape", () => {
     expect(parsed.noveltyPreference).toBe("balanced");
     expect(parsed.restrictions).toEqual([]);
     expect(parsed.workoutsPerWeek).toBeUndefined();
+  });
+
+  it("requires both measurements, so an answer without them cannot be saved", () => {
+    const { heightCm: _height, bodyweightKg: _weight, ...without } = VALID;
+
+    expect(onboardingSchema.safeParse(without).success).toBe(false);
+    expect(onboardingSchema.safeParse({ ...without, heightCm: 178 }).success).toBe(
+      false,
+    );
+    expect(onboardingSchema.safeParse({ ...without, bodyweightKg: 82.5 }).success).toBe(
+      false,
+    );
   });
 
   it("rejects a value outside an enum", () => {

@@ -146,13 +146,8 @@ export const onboardingSchema = z
 
     trainingExperience: trainingExperienceSchema,
 
-    /**
-     * Optional only until the wizard asks for them, which is where they become
-     * required; the writer skips what is absent, so a client that does not
-     * send them changes nothing.
-     */
-    heightCm: heightCmSchema.optional(),
-    bodyweightKg: bodyweightKgSchema.optional(),
+    heightCm: heightCmSchema,
+    bodyweightKg: bodyweightKgSchema,
 
     /**
      * The device's own zone, sent by the form; nothing is asked on screen.
