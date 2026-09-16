@@ -17,6 +17,7 @@ import {
 } from "@/domain/stats/weekly-volume";
 import { db } from "@/server/db/client";
 import {
+  bodyweightEntries,
   estimated1rms,
   exerciseLogs,
   exercises,
@@ -552,4 +553,37 @@ export async function readWeeklyVolume(
     .innerJoin(muscles, eq(muscles.id, exerciseMuscles.muscleId));
 
   return bucketWeeklyVolume(rows);
+}
+
+/** One weigh-in: the local calendar day it was taken on, and the kilograms. */
+export type BodyweightPoint = { measuredOn: string; weightKg: number };
+
+/**
+ * The weigh-ins behind the Body tab's weight card, oldest first.
+ *
+ * Read newest-first and reversed once here, so a `limit` over a long history
+ * keeps the recent end — the end the card is a reading of. `measured_on` is a
+ * plain date written by the check-in applier in the writer's own zone, and it
+ * is passed through as text for that reason: it is a calendar day, not an
+ * instant, and turning it into one would move it.
+ *
+ * `weight_kg` is `numeric(5,2)`, which Postgres hands back as text, so it is
+ * cast in SQL the way the volume sums are — one place knows the column's type,
+ * instead of every screen parsing its own numbers.
+ */
+export async function readBodyweightSeries(
+  userId: string,
+  limit: number,
+): Promise<BodyweightPoint[]> {
+  const rows = await db
+    .select({
+      measuredOn: bodyweightEntries.measuredOn,
+      weightKg: sql<number>`${bodyweightEntries.weightKg}::float8`,
+    })
+    .from(bodyweightEntries)
+    .where(eq(bodyweightEntries.userId, userId))
+    .orderBy(desc(bodyweightEntries.measuredOn))
+    .limit(limit);
+
+  return rows.reverse();
 }

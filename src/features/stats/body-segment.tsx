@@ -22,6 +22,7 @@ import {
   type RegionContributor,
   type RegionLoad,
 } from "@/domain/muscles/body-regions";
+import { BodyweightTrend } from "@/features/stats/bodyweight-trend";
 import { VolumeTrend } from "@/features/stats/volume-trend";
 import { openSheet } from "@/features/ui/sheet-store";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -86,6 +87,10 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
 
   return (
     <>
+      {/* First on the tab: it is the fastest reading here and the only card
+          that holds an action. The balance and the trend follow. */}
+      <BodyweightTrend unit={unit} />
+
       <div className="card" data-testid="body-segment">
         <h2>
           Muscle balance{" "}
