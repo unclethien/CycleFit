@@ -46,7 +46,7 @@ export function TrainingScheduleFields({
     <>
       <section className="sect" role="group" aria-label="Which days can you train?">
         <h2 className="sect-t">Which days can you train?</h2>
-        <div className="chips wrap">
+        <div className="chips days">
           {DAY_LABELS.map((label, day) => {
             const selected = availableDays.includes(day);
             return (
