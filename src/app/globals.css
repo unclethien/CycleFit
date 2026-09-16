@@ -904,6 +904,19 @@ body.resting .app-shell {
     color: var(--on-acc);
     font-weight: 500;
   }
+  /* Seven weekdays, one row, equal columns: content-sized chips in a flex row
+     change width when `.on` raises the font weight, so the row reflows on every
+     tap and the last day wraps on a narrow phone. `minmax(0, 1fr)` keeps a long
+     label from widening its track, and `overflow: visible` drops the scroller
+     region `.chips` reserves for a row that now always fits. */
+  .chips.days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    overflow: visible;
+  }
+  .chips.days .chip {
+    padding-inline: 0;
+  }
 
   /* --- text field --- */
   .field,
