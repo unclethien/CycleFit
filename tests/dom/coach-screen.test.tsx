@@ -359,6 +359,22 @@ describe("CoachScreen", () => {
     expect(calls.some((call) => call.url.endsWith("/messages"))).toBe(false);
   });
 
+  it("scrolls the transcript and keeps the composer in a footer beneath it", async () => {
+    stubOneTurn("Squats first.");
+    renderScreen();
+
+    const scroll = document.querySelector(".coach-scroll");
+    expect(scroll).not.toBeNull();
+    expect(scroll!.contains(screen.getByTestId("coach-disclosure"))).toBe(true);
+    expect(scroll!.contains(await screen.findByTestId("coach-starters"))).toBe(true);
+
+    // Whatever the route's height, the box and its Ask button are outside the
+    // box that scrolls.
+    expect(input().closest(".coach-foot")).not.toBeNull();
+    expect(send().closest(".coach-foot")).not.toBeNull();
+    expect(scroll!.contains(input())).toBe(false);
+  });
+
   it("is honest and closed when the coach is off on this deployment", () => {
     stubNetwork(() => json({ threads: [] }));
     renderScreen({ aiEnabled: false });

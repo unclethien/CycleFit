@@ -325,6 +325,24 @@ describe("CoachHost", () => {
     expect(document.activeElement).toBe(input());
   });
 
+  it("keeps the composer out of the scrolling transcript, and says what the keyboard covers", async () => {
+    const { user } = renderHost();
+
+    await user.click(await screen.findByTestId("coach-bubble"));
+
+    // The composer is a sibling of the scroller rather than its last child, so
+    // no length of transcript can push it off the panel.
+    expect(input().closest(".coach-foot")).not.toBeNull();
+    expect(input().closest(".coach-scroll")).toBeNull();
+    const scroll = panel().querySelector(".coach-scroll");
+    expect(scroll).not.toBeNull();
+    expect(scroll!.contains(screen.getByTestId("coach-messages"))).toBe(true);
+
+    // The overlap the panel lifts itself by. jsdom has no visual viewport, which
+    // is the desktop answer too: nothing is covered.
+    expect(panel().style.getPropertyValue("--kb")).toBe("0px");
+  });
+
   it("keeps the draft through a minimize, and hands focus back to the bubble", async () => {
     const { user } = renderHost();
 

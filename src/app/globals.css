@@ -2113,15 +2113,28 @@ body.resting .app-shell {
     border: 2px solid var(--bg);
   }
 
+  /* Above the tab bar at rest, and on top of the keyboard while one is up: the
+     bar and the home indicator are behind the keyboard, so the panel's bottom
+     edge is whichever of the two is higher. `--kb` is the overlap the frame
+     publishes; it is 0px wherever the keyboard resizes the viewport instead. */
   #coach-panel {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    bottom: max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px));
     z-index: 55;
     display: flex;
     flex-direction: column;
-    max-height: min(70dvh, 640px);
+    /* Whatever that edge is, the panel still has to start below the notch, so
+       the cap subtracts the same offset rather than the keyboard alone. */
+    max-height: min(
+      70dvh,
+      640px,
+      calc(
+        100dvh - max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px)) -
+          var(--sat) - 8px
+      )
+    );
     background: color-mix(in srgb, var(--surface) 92%, transparent);
     backdrop-filter: saturate(180%) blur(24px);
     -webkit-backdrop-filter: saturate(180%) blur(24px);
@@ -2154,24 +2167,69 @@ body.resting .app-shell {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* The conversation scrolls; the page behind the panel keeps its own scroll,
-     which is the whole point of a non-modal layer. */
+  /* Two boxes, not one: the transcript scrolls and the composer under it does
+     not. The column is the whole height of the panel, and the horizontal
+     padding stays here so `.full` can widen it to the 560px page column
+     without either box padding itself a second time. */
   #coach-panel > .bd {
     flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 16px;
+  }
+  /* The conversation scrolls; the page behind the panel keeps its own scroll,
+     which is the whole point of a non-modal layer. The panel is as tall as its
+     children's flex bases, so the transcript's basis has to be its content for
+     the panel to grow with the conversation up to its cap; a zero basis would
+     leave the panel at header-plus-composer with a sliver of transcript. When
+     the frame is too short for both, the shortfall is shared in proportion to
+     basis times shrink, so the weight here makes the transcript give way a
+     thousand times more readily than the footer: it is gone before the footer
+     loses a pixel. The footer keeps a shrink of 1, because a shrink sum under 1
+     would distribute only that fraction of the shortfall. */
+  #coach-panel .coach-scroll {
+    flex: 1 1000 auto;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 12px 16px calc(8px + var(--sab));
+    padding: 12px 0 10px;
   }
-  /* The box stays reachable however long the transcript above it grows. */
-  #coach-panel .coach-composer {
-    position: sticky;
-    bottom: 0;
-    margin: 10px 0 0;
-    padding: 8px 0 2px;
+  /* Outside the scroller, so the box you type in is on screen the moment the
+     panel opens however long the transcript above it has grown. No safe-area
+     length belongs on this edge: at rest the panel stops above the tab bar,
+     and under a keyboard its bottom is the keyboard, which is above the home
+     indicator either way. The footer may shrink — but only after the
+     transcript above it has already given up all of its height, because the
+     scroller's flex basis is zero — so a short window with the keyboard up
+     shortens the text box instead of pushing the Ask button out of the frame. */
+  #coach-panel .coach-foot {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 8px;
     background: var(--surface);
     border-top: var(--hair) solid var(--sep-op);
+  }
+  #coach-panel .coach-composer {
+    margin: 0;
+    padding: 8px 0 2px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* One 17px line plus the field's own padding: the least the box can shrink
+     to and still be a place to type, under the 92px every other text area
+     keeps. At rest it still has its three rows. */
+  #coach-panel .coach-composer textarea.area {
+    min-height: 52px;
+  }
+  /* Deleting is asked with the keyboard down; the confirmation never squashes. */
+  #coach-panel .coach-foot > .card {
+    flex: none;
   }
 
   /* The same frame given the whole screen, on `/coach`. Only the framing
@@ -2181,7 +2239,7 @@ body.resting .app-shell {
      in the bar. */
   #coach-panel.full {
     top: 0;
-    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    bottom: max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px));
     max-height: none;
     background: var(--bg);
     backdrop-filter: none;
@@ -2224,11 +2282,11 @@ body.resting .app-shell {
     letter-spacing: -0.006em;
     margin-top: 4px;
   }
-  #coach-panel.full > .bd {
+  #coach-panel.full .coach-scroll {
     padding-top: 0;
   }
-  /* The sticky composer sits on the page's own ground here, not a card's. */
-  #coach-panel.full .coach-composer {
+  /* The composer sits on the page's own ground here, not a card's. */
+  #coach-panel.full .coach-foot {
     background: var(--bg);
   }
 
@@ -2238,13 +2296,10 @@ body.resting .app-shell {
       left: auto;
       right: 16px;
       width: min(26rem, 100vw - 2rem);
-      bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+      bottom: max(calc(var(--bottom-nav-height) + 16px + var(--sab)), var(--kb, 0px));
       border: var(--hair) solid var(--sep-op);
       border-radius: var(--r-xl);
       overflow: hidden;
-    }
-    #coach-panel:not(.full) > .bd {
-      padding-bottom: 8px;
     }
   }
 
@@ -3170,9 +3225,6 @@ body.resting .app-shell {
     color: var(--label);
     font-size: 14px;
     line-height: 1.3;
-  }
-  .coach-composer {
-    margin: 12px 0 8px;
   }
   .coach-proposal {
     border: var(--hair) solid var(--acc-line);
