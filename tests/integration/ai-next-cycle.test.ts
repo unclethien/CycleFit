@@ -1,13 +1,17 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import type { ReviewPromptData } from "@/domain/planning/contract";
 import { planDiffSchema } from "@/lib/cycles/plan-diff";
 import {
   inspirationProposalSchema,
   refreshProposalSchema,
 } from "@/lib/reviews/contract";
+import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
+import { OmniRouterGateway } from "@/server/ai/gateway/omnirouter-gateway";
+import type { FetchLike } from "@/server/ai/gateway/structured-output";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import {
   resetAiGateway,
@@ -142,6 +146,24 @@ class ForgingGateway extends FakeGateway {
 
     if (!forged) throw new Error("fake plan cited no action to forge");
     return { ...result, data: { ...result.data, days } };
+  }
+}
+
+/**
+ * The same fake, with the review block it was handed kept for inspection.
+ *
+ * What the planner is shown is otherwise only visible in the prompt the real
+ * gateway writes, and the fold that puts a second-week session back on its
+ * weekday happens before either gateway is called.
+ */
+class CapturingGateway extends FakeGateway {
+  readonly reviews: ReviewPromptData[] = [];
+
+  override async generateWorkoutPlan(
+    input: PlanGenerationInput,
+  ): Promise<AiResult<PlanDraftPayload>> {
+    if (input.review !== undefined) this.reviews.push(input.review);
+    return super.generateWorkoutPlan(input);
   }
 }
 
@@ -621,6 +643,316 @@ describe("the model-written next cycle", () => {
   });
 });
 
+describe("the week the model is asked for", () => {
+  /** What a provider sends back, as OmniRouter frames it. */
+  const HEADERS = {
+    "x-omniroute-model": "anthropic/claude-fable-5",
+    "x-omniroute-provider": "anthropic",
+    "x-omniroute-latency-ms": "1200",
+    "x-omniroute-response-cost": "0.0074",
+    "x-omniroute-request-id": "req_next_cycle",
+  };
+
+  /** A stub socket answering every request with the same body, and a call count. */
+  function answerWith(content: string): { fetch: FetchLike; calls: () => number } {
+    let calls = 0;
+    return {
+      fetch: () => {
+        calls += 1;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              choices: [{ message: { content } }],
+              usage: { prompt_tokens: 900, completion_tokens: 600 },
+            }),
+            { status: 200, headers: HEADERS },
+          ),
+        );
+      },
+      calls: () => calls,
+    };
+  }
+
+  function bindRealGateway(fetchImpl: FetchLike): void {
+    setAiGatewayForTests(
+      new OmniRouterGateway({
+        config: {
+          baseUrl: "https://router.invalid.test/v1",
+          apiKey: "sk-test-key",
+          plannerModel: "planner-role",
+          videoModel: "video-role",
+          fastModel: "fast-role",
+        },
+        runs: aiRunWriter,
+        fetch: fetchImpl,
+        sleep: () => Promise.resolve(),
+      }),
+    );
+  }
+
+  /**
+   * The seven days a model would have answered with, taken from a fortnight the
+   * gates have already accepted.
+   *
+   * Deriving the week rather than writing one by hand is the only way to keep
+   * this about the mirror: a hand-written week would have to name catalog ids,
+   * the review's own action ids and targets the progression engine authorised,
+   * and the first of those to drift would fail a gate for a reason that has
+   * nothing to do with the second week. The load and the fallback note are
+   * stripped because they are the app's own writing and the wire schema refuses
+   * them.
+   */
+  function weekAnswerFrom(payload: unknown): string {
+    const { fallbackReason: _reason, ...stored } = storedPlanDraftSchema.parse(payload);
+
+    return JSON.stringify({
+      ...stored,
+      days: stored.days
+        .filter((day) => day.dayOffset < WEEK_DAY_COUNT)
+        .map((day) => ({
+          ...day,
+          exercises: day.exercises.map(({ targetLoadKg: _load, ...row }) => row),
+        })),
+    });
+  }
+
+  /** One stored day, with the two things the mirror is allowed to change removed. */
+  function comparable(day: {
+    dayOffset: number;
+    groups: { id: string }[];
+    exercises: { groupId: string | null }[];
+  }) {
+    return {
+      ...day,
+      dayOffset: day.dayOffset % WEEK_DAY_COUNT,
+      groups: day.groups.map(({ id: _id, ...group }) => group),
+      exercises: day.exercises.map(({ groupId: _groupId, ...row }) => row),
+    };
+  }
+
+  /**
+   * Moves the previous cycle further into the past, before anything is logged
+   * against it.
+   *
+   * The fixture's fortnight ends the day before today, so the next one starts
+   * where it ended and the two are in phase. A cycle that ended earlier cannot
+   * start in the past, so the next one starts today instead and the fortnight
+   * it adapts is rotated onto a new set of offsets.
+   */
+  async function ageThePreviousCycle(days: number): Promise<void> {
+    previousStartsOn = addDays(TODAY, -days);
+    previousEndsOn = addDays(previousStartsOn, 13);
+    await db
+      .update(trainingCycles)
+      .set({ startsOn: previousStartsOn, endsOn: previousEndsOn })
+      .where(eq(trainingCycles.id, previousCycleId));
+  }
+
+  /**
+   * Every weekday offered, as the browser journey's user offers them.
+   *
+   * A cycle planned out of phase keeps each session on the weekday it was
+   * trained on, and the fixture's three-day schedule does not include that one:
+   * without this the plan would be refused for a schedule the user has since
+   * changed, which is a different story from the one this case tells.
+   */
+  async function offerEveryWeekday(): Promise<void> {
+    await db
+      .update(userProfiles)
+      .set({ availableDays: [0, 1, 2, 3, 4, 5, 6] })
+      .where(eq(userProfiles.userId, userId));
+  }
+
+  /** Leaves the previous cycle one workout on day 0 and thirteen rest days. */
+  async function keepOnlyTheOpeningWorkout(): Promise<void> {
+    const days = await db
+      .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, previousCycleId));
+
+    const emptied = days.filter((day) => day.dayOffset !== 0).map((day) => day.id);
+    await db
+      .delete(plannedExercises)
+      .where(inArray(plannedExercises.workoutDayId, emptied));
+    await db
+      .update(workoutDays)
+      .set({ isRest: true })
+      .where(inArray(workoutDays.id, emptied));
+  }
+
+  /** Edits one second-week row so the fortnight is no longer a week repeated. */
+  async function partTheTwoWeeks(): Promise<void> {
+    const [row] = await db
+      .select({ id: plannedExercises.id, sets: plannedExercises.sets })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .where(
+        and(
+          eq(workoutDays.cycleId, previousCycleId),
+          gte(workoutDays.dayOffset, WEEK_DAY_COUNT),
+        ),
+      )
+      .orderBy(asc(workoutDays.dayOffset), asc(plannedExercises.position));
+
+    if (row === undefined) throw new Error("the previous cycle has no second week");
+    // Downward, so the day cannot overrun the session budget and fail a gate
+    // for a reason this case is not about.
+    const parted = (row.sets ?? 2) - 1;
+    if (parted < 1) throw new Error("the row has no set to drop");
+    await db
+      .update(plannedExercises)
+      .set({ sets: parted })
+      .where(eq(plannedExercises.id, row.id));
+  }
+
+  it("stores a fortnight when the model answers with one week", async () => {
+    await trainAndReview();
+    bindGateway();
+
+    // A plan the gates took, turned back into the week it would have been
+    // written as.
+    const written = await generateNextCycle(userId, previousCycleId);
+    if (!written.ok) throw new Error(`planning refused: ${written.reason}`);
+    const week = weekAnswerFrom((await draftsOf()).at(-1)?.payload);
+
+    const stub = answerWith(week);
+    bindRealGateway(stub.fetch);
+
+    const outcome = await generateNextCycle(userId, previousCycleId, {
+      regenerate: true,
+    });
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+    expect(stub.calls()).toBe(1);
+
+    const stored = storedPlanDraftSchema.parse((await draftsOf()).at(-1)?.payload);
+    expect(stored.days).toHaveLength(CYCLE_DAY_COUNT);
+    for (let dayOffset = 0; dayOffset < WEEK_DAY_COUNT; dayOffset += 1) {
+      expect(comparable(stored.days[dayOffset + WEEK_DAY_COUNT]!)).toEqual(
+        comparable(stored.days[dayOffset]!),
+      );
+    }
+
+    // And the cycle itself, which is what the user opens, repeats the week too.
+    const planned = await planOf(outcome.cycleId);
+    const trained = planned.filter((row) => row.dayOffset < WEEK_DAY_COUNT);
+    expect(
+      planned
+        .filter((row) => row.dayOffset >= WEEK_DAY_COUNT)
+        .map((row) => [row.dayOffset - WEEK_DAY_COUNT, row.exerciseId, row.sets]),
+    ).toEqual(trained.map((row) => [row.dayOffset, row.exerciseId, row.sets]));
+  });
+
+  it("shows a session that trained a week out of phase on its own weekday", async () => {
+    // Fifteen days back, so the next cycle cannot start where this one left
+    // off and is planned one day out of phase: the session on the cycle's
+    // first day rotates onto the second week of the fortnight the planner
+    // adapts, which is exactly where a one-week ask would lose it.
+    await ageThePreviousCycle(15);
+    await keepOnlyTheOpeningWorkout();
+    await offerEveryWeekday();
+    await trainAndReview();
+
+    const gateway = new CapturingGateway({ runs: aiRunWriter });
+    setAiGatewayForTests(gateway);
+
+    const written = await generateNextCycle(userId, previousCycleId);
+    if (!written.ok) throw new Error(`planning refused: ${written.reason}`);
+    expect(written.source).toBe("ai");
+
+    const [shown] = gateway.reviews;
+    const folded = shown?.previousCycle.days ?? [];
+    const session = folded.at(-1);
+    const previousPlan = await planOf(previousCycleId);
+
+    expect(folded.map((day) => day.dayOffset)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(session?.isRest).toBe(false);
+    expect(session?.exercises.map((row) => row.exerciseId)).toEqual(
+      previousPlan.map((row) => row.exerciseId),
+    );
+    // With the moves the review offered on them: a week shown without those is
+    // a week no plan can be built from.
+    expect(
+      session?.exercises.flatMap((row) => row.offeredActions).length,
+    ).toBeGreaterThan(0);
+    // And the app says so, because the fortnight it merged was not a repeat.
+    expect(shown?.previousWeeksDiffer).toBe(true);
+
+    // A model that copies the week it is shown is taken, and the session it
+    // copied is planned on both weeks of the fortnight for the same weight.
+    const stub = answerWith(weekAnswerFrom((await draftsOf()).at(-1)?.payload));
+    bindRealGateway(stub.fetch);
+
+    const outcome = await generateNextCycle(userId, previousCycleId, {
+      regenerate: true,
+    });
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const stored = storedPlanDraftSchema.parse((await draftsOf()).at(-1)?.payload);
+    const planned = [6, 6 + WEEK_DAY_COUNT].map((dayOffset) =>
+      (stored.days.find((day) => day.dayOffset === dayOffset)?.exercises ?? []).map(
+        (row) => [row.exerciseId, row.targetLoadKg],
+      ),
+    );
+
+    expect(planned[0]).toHaveLength(previousPlan.length);
+    expect(planned[1]).toEqual(planned[0]);
+  });
+
+  it("still asks the model when the last fortnight was two different weeks", async () => {
+    await trainAndReview();
+    await partTheTwoWeeks();
+    setAiGatewayForTests(new ForgingGateway({ runs: aiRunWriter }));
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // Asked once, refused on its merits, and only then named for what the user
+    // can act on: a fortnight the app can no longer write as one week.
+    expect(await runsOf()).toHaveLength(1);
+    expect(outcome.source).toBe("deterministic");
+    expect(outcome.fallbackReason).toBe("asymmetric_previous");
+
+    const drafts = await draftsOf();
+    expect(drafts.map((draft) => draft.status)).toEqual(["invalid", "draft"]);
+    expect(readDraftDigest(drafts.at(-1)?.payload)?.fallbackReason).toBe(
+      "asymmetric_previous",
+    );
+    expect(storedPlanDraftSchema.parse(drafts.at(-1)?.payload).days).toHaveLength(
+      CYCLE_DAY_COUNT,
+    );
+  });
+
+  it("says nothing about the two weeks when the model's answer is kept", async () => {
+    // One workout and thirteen rest days is a fortnight nobody wrote as a week,
+    // and it is what a hand-built cycle usually looks like. The reason belongs
+    // to a plan that was refused, so a plan that was kept must not carry it.
+    await keepOnlyTheOpeningWorkout();
+    await trainAndReview();
+    bindGateway();
+
+    // The fortnight really is two different weeks, or this proves nothing.
+    const previousPlan = await planOf(previousCycleId);
+    expect(previousPlan.map((row) => row.dayOffset)).toEqual(previousPlan.map(() => 0));
+    expect(previousPlan.length).toBeGreaterThan(0);
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const drafts = await draftsOf();
+    expect(drafts.map((draft) => draft.status)).toEqual(["draft"]);
+    expect(readDraftDigest(drafts[0]?.payload)?.fallbackReason ?? null).toBeNull();
+  });
+});
+
 describe("swapping one plan for the other", () => {
   it("replaces the model's fortnight with the engine's on request", async () => {
     await trainAndReview();
@@ -891,11 +1223,14 @@ describe("adding an exercise from the inbox", () => {
     expect(outcome.source).toBe("ai");
     expect(outcome.fallbackReason).toBeNull();
 
+    // Added to one day of the week the planner wrote, so the fortnight that
+    // week repeats into trains it once in each of its two weeks.
     const added = (await planOf(outcome.cycleId)).filter(
       (row) => row.exerciseId === offered.id,
     );
-    expect(added).toHaveLength(1);
-    expect(added[0]?.sourceType).toBe("inspiration");
+    expect(added).toHaveLength(2);
+    expect(added[1]?.dayOffset).toBe((added[0]?.dayOffset ?? -1) + WEEK_DAY_COUNT);
+    expect(added.map((row) => row.sourceType)).toEqual(["inspiration", "inspiration"]);
 
     // Approval asks the gates again with the same offer, so the provenance has
     // to survive the second pass as well as the first.
@@ -907,7 +1242,7 @@ describe("adding an exercise from the inbox", () => {
       live
         .filter((row) => row.sourceType === "inspiration")
         .map((row) => row.exerciseId),
-    ).toEqual([offered.id]);
+    ).toEqual([offered.id, offered.id]);
   });
 
   it("records a plan that credits the inbox for an exercise nobody approved", async () => {

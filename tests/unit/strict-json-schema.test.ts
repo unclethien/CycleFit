@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { coachResponseJsonSchema } from "@/server/ai/schemas/coach-response";
 import { exerciseMediaAnalysisJsonSchema } from "@/server/ai/schemas/media-analysis";
-import { planDraftJsonSchema } from "@/server/ai/schemas/plan-draft";
+import {
+  planDraftJsonSchema,
+  planWeekJsonSchema,
+} from "@/server/ai/schemas/plan-draft";
 import type { JsonSchemaNode } from "@/server/ai/schemas/strict-json-schema";
 
 /**
@@ -26,6 +29,7 @@ import type { JsonSchemaNode } from "@/server/ai/schemas/strict-json-schema";
 const SCHEMAS: [string, JsonSchemaNode][] = [
   ["coachResponseJsonSchema", coachResponseJsonSchema],
   ["planDraftJsonSchema", planDraftJsonSchema],
+  ["planWeekJsonSchema", planWeekJsonSchema],
   ["exerciseMediaAnalysisJsonSchema", exerciseMediaAnalysisJsonSchema],
 ];
 

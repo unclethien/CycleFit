@@ -166,9 +166,11 @@ test.describe("an approved inspiration exercise reaches the next cycle", () => {
       await expect(page.getByTestId("draft-source")).toContainText("Suggested by AI");
       await expect(page.getByTestId("plan-diff")).toBeVisible();
 
-      const added = page.locator('[data-testid^="plan-diff-change-"]', {
-        hasText: APPROVED_EXERCISE,
-      });
+      // The first of the two: the model writes one week and the app repeats it,
+      // so the exercise it added shows up on both weeks of the diff.
+      const added = page
+        .locator('[data-testid^="plan-diff-change-"]', { hasText: APPROVED_EXERCISE })
+        .first();
       await expect(added).toContainText("Added");
       // The diff says where it came from, which is the whole point of the
       // source type surviving the gates.

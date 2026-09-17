@@ -10,6 +10,7 @@ import type {
   ReviewPromptData,
 } from "@/domain/planning/contract";
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
+import { foldFortnight } from "@/domain/planning/mirror-week";
 import {
   buildNextCycleMessages,
   NEXT_CYCLE_PROMPT_VERSION,
@@ -119,75 +120,84 @@ const PROFILE: PlannerProfile = {
   restrictions: [],
 };
 
-function previousCycle(): PreviousCyclePromptData {
-  return {
-    days: [
-      {
-        dayOffset: 0,
-        name: "Lower",
-        isRest: false,
-        groups: [],
-        exercises: [
-          {
-            exerciseId: SQUAT,
-            name: "Barbell Back Squat",
-            sets: 3,
-            repMin: 5,
-            repMax: 8,
-            targetDurationSeconds: null,
-            targetRir: 2,
-            targetRpe: null,
-            restSeconds: 150,
-            progressionStrategy: "double_progression",
-            groupId: null,
-            status: "up",
-            offeredActions: [
-              {
-                id: UP_ACTION,
-                kind: "increase_repetitions",
-                proposed: {
-                  sets: 3,
-                  repMin: 6,
-                  repMax: 9,
-                  targetDurationSeconds: null,
-                },
+/**
+ * The reviewed fortnight as the service rotates it, before the fold.
+ *
+ * Three days of a fortnight rather than fourteen: the days nobody trained are
+ * the fold's business, and writing them out here would only pin the fold twice.
+ */
+function rotatedDays(): PreviousCyclePromptData["days"] {
+  return [
+    {
+      dayOffset: 0,
+      name: "Lower",
+      isRest: false,
+      groups: [],
+      exercises: [
+        {
+          exerciseId: SQUAT,
+          name: "Barbell Back Squat",
+          sets: 3,
+          repMin: 5,
+          repMax: 8,
+          targetDurationSeconds: null,
+          targetRir: 2,
+          targetRpe: null,
+          restSeconds: 150,
+          progressionStrategy: "double_progression",
+          groupId: null,
+          status: "up",
+          offeredActions: [
+            {
+              id: UP_ACTION,
+              kind: "increase_repetitions",
+              proposed: {
+                sets: 3,
+                repMin: 6,
+                repMax: 9,
+                targetDurationSeconds: null,
               },
-            ],
-          },
-        ],
-      },
-      {
-        dayOffset: 1,
-        name: "Rest",
-        isRest: true,
-        groups: [],
-        exercises: [],
-      },
-      {
-        dayOffset: 2,
-        name: "Upper",
-        isRest: false,
-        groups: [],
-        exercises: [
-          {
-            exerciseId: ROW,
-            name: "Barbell Row",
-            sets: 3,
-            repMin: 8,
-            repMax: 12,
-            targetDurationSeconds: null,
-            targetRir: 2,
-            targetRpe: null,
-            restSeconds: 120,
-            progressionStrategy: "double_progression",
-            groupId: null,
-            status: "hold",
-            offeredActions: [{ id: KEEP_ACTION, kind: "keep", proposed: null }],
-          },
-        ],
-      },
-    ],
-  };
+            },
+          ],
+        },
+      ],
+    },
+    {
+      dayOffset: 1,
+      name: "Rest",
+      isRest: true,
+      groups: [],
+      exercises: [],
+    },
+    {
+      dayOffset: 2,
+      name: "Upper",
+      isRest: false,
+      groups: [],
+      exercises: [
+        {
+          exerciseId: ROW,
+          name: "Barbell Row",
+          sets: 3,
+          repMin: 8,
+          repMax: 12,
+          targetDurationSeconds: null,
+          targetRir: 2,
+          targetRpe: null,
+          restSeconds: 120,
+          progressionStrategy: "double_progression",
+          groupId: null,
+          status: "hold",
+          offeredActions: [{ id: KEEP_ACTION, kind: "keep", proposed: null }],
+        },
+      ],
+    },
+  ];
+}
+
+/** What the service hands the prompt: that fortnight folded onto one week. */
+function previousCycle(): PreviousCyclePromptData {
+  return { days: foldFortnight(rotatedDays()) };
 }
 
 function review(
@@ -206,6 +216,7 @@ function review(
     inspiration,
     refresh,
     previousCycle: previous,
+    previousWeeksDiffer: false,
   };
 }
 
@@ -261,7 +272,7 @@ function untrustedBlock(prompt: string, label: string): string | null {
 
 describe("the next-cycle prompt", () => {
   it("is versioned, because a rejected draft is traced back through this string", () => {
-    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v2");
+    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v3");
   });
 
   it("carries every offered action once and no action the review blocked", () => {
@@ -301,13 +312,17 @@ describe("the next-cycle prompt", () => {
 
     // The previous cycle, the inspiration offer and the refresh offers each
     // have their own block, so none of them is repeated inside the numbers.
+    // Whether the two previous weeks differed is the app's own reading rather
+    // than one of the review's numbers, so it is not in the block either.
     const {
       previousCycle: _cycle,
+      previousWeeksDiffer: _differ,
       inspiration: _offer,
       refresh: _refresh,
       ...summary
     } = review();
     expect(parsed).toEqual(summary);
+    expect(parsed.previousWeeksDiffer).toBeUndefined();
     expect(parsed.previousCycle).toBeUndefined();
     expect(parsed.inspiration).toBeUndefined();
     expect(parsed.refresh).toBeUndefined();
@@ -334,7 +349,7 @@ describe("the next-cycle prompt", () => {
 
     expect(system).toContain('set sourceType to "inspiration"');
     expect(system).toContain(
-      "you may also add one of its exercises to one training day in each week of the fortnight",
+      "you may also add one of its exercises to one training day in the week",
     );
     expect(system).toContain("copy the sets and the rep range the block states for it");
   });
@@ -373,9 +388,7 @@ describe("the next-cycle prompt", () => {
     const { system } = messagesFor();
 
     expect(system).toContain('set sourceType to "refresh"');
-    expect(system).toContain(
-      "drop the entry's exerciseId from every day of the fortnight",
-    );
+    expect(system).toContain("drop the entry's exerciseId from every day of the week");
     expect(system).toContain("Never mix candidates between entries");
   });
 
@@ -408,8 +421,9 @@ describe("the next-cycle prompt", () => {
       .filter((line) => /^- \d+ \(/.test(line))
       .map((line) => Number(line.slice(2, line.indexOf(" ("))));
 
-    // 2026-09-07 is a Monday, so the Mondays and Wednesdays are 0, 2, 7 and 9.
-    expect(offsets).toEqual([0, 2, 7, 9]);
+    // 2026-09-07 is a Monday, so the week's Monday and Wednesday are 0 and 2.
+    // The app repeats them onto 7 and 9, which are the same weekdays.
+    expect(offsets).toEqual([0, 2]);
     expect(user).toContain("The cycle starts on 2026-09-07, which is day offset 0.");
     expect(user).toContain("Minute budget for a training day: 60.");
   });
@@ -428,11 +442,64 @@ describe("the next-cycle prompt", () => {
     expect(system).toContain("substitute_exercise");
   });
 
-  it("says this is the fortnight after a reviewed one", () => {
-    const { system } = messagesFor();
+  it("says this is the week after a reviewed fortnight, and that it repeats", () => {
+    const { system, user } = messagesFor();
 
     expect(system).toContain(
-      "next two-week training cycle, adapted from the fortnight they just finished and reviewed",
+      "next two-week training cycle, repeated: it is adapted from the fortnight they just finished and reviewed",
+    );
+    expect(system).toContain("Return exactly 7 days, one per dayOffset 0 to 6");
+    expect(user).toContain("Write day offsets 0 to 6");
+  });
+
+  it("shows the previous cycle as one week and asks for all of it", () => {
+    const { user } = messagesFor();
+    const block = untrustedBlock(user, "previous-cycle") ?? "";
+    const parsed = JSON.parse(block) as PreviousCyclePromptData;
+
+    // Seven days, because the model is answering for seven: a block of
+    // fourteen would leave it deciding which of them are days to fill.
+    expect(parsed.days.map((day) => day.dayOffset)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(user).toContain("The previous cycle below is shown as one week.");
+    expect(user).toContain(
+      "A session that fell only in its second week is listed on the same weekday of that week.",
+    );
+    expect(user).toContain("Keep every exercise listed.");
+  });
+
+  it("puts a session trained only in the second week on its own weekday", () => {
+    const lower = rotatedDays()[0]!;
+    const { user } = messagesFor({
+      review: review({ days: foldFortnight([{ ...lower, dayOffset: 13 }]) }),
+    });
+    const parsed = JSON.parse(
+      untrustedBlock(user, "previous-cycle") ?? "",
+    ) as PreviousCyclePromptData;
+    const [sunday] = parsed.days.slice(-1);
+
+    expect(parsed.days).toHaveLength(7);
+    expect(sunday).toMatchObject({ dayOffset: 6, name: "Lower", isRest: false });
+    // With the move the engine offered on it, or the plan that keeps it has
+    // nothing to cite.
+    expect(sunday?.exercises.map((row) => row.exerciseId)).toEqual([SQUAT]);
+    expect(sunday?.exercises[0]?.offeredActions.map((action) => action.id)).toEqual([
+      UP_ACTION,
+    ]);
+  });
+
+  it("says nothing about differing weeks when last cycle repeated itself", () => {
+    const { user } = messagesFor();
+
+    expect(user).not.toContain("Their previous two weeks differed");
+  });
+
+  it("names a previous fortnight whose two weeks were not the same week", () => {
+    const { user } = messagesFor({
+      review: { ...review(), previousWeeksDiffer: true },
+    });
+
+    expect(user).toContain(
+      "Their previous two weeks differed, so the week below merges them; say in the summary that the cycle is now one week repeated.",
     );
   });
 

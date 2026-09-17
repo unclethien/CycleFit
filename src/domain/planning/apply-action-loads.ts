@@ -1,11 +1,7 @@
 import { toKilograms } from "@/lib/workouts/load-units";
 
 import type { PlanDraftPayload } from "./contract";
-import {
-  previousExerciseFor,
-  type PreviousCycleForGates,
-  type ReviewAction,
-} from "./validate-next-cycle";
+import type { PreviousCycleForGates, ReviewAction } from "./validate-next-cycle";
 
 /**
  * The weight on every row of a planned next cycle, put there by the app rather
@@ -26,6 +22,11 @@ import {
  *
  * Pure, and applied after the gates rather than before: the gates compare the
  * targets the model chose, and a load the app inserted is not one of them.
+ *
+ * The weight is resolved once per exercise rather than once per day. A plan is
+ * one week the app repeats, so offset k and offset k + 7 are the same session;
+ * reading the load off whichever day the previous cycle happened to be heavier
+ * on would hand the user two different weeks from one authored one.
  */
 
 /** The two actions whose whole purpose is to move the weight. */
@@ -37,19 +38,16 @@ export function applyActionLoads(
   previous: PreviousCycleForGates,
 ): PlanDraftPayload {
   const actionsById = new Map(actions.map((action) => [action.id, action]));
+  const carried = carriedLoads(previous);
 
   return {
     ...draft,
     days: draft.days.map((day) => ({
       ...day,
       exercises: day.exercises.map((exercise) => {
-        const before = previousExerciseFor(
-          previous,
-          day.dayOffset,
-          exercise.exerciseId,
-        );
+        const before = carried.get(exercise.exerciseId) ?? null;
 
-        if (before === null || before.targetLoadKg === null) {
+        if (before === null) {
           return { ...exercise, targetLoadKg: null };
         }
 
@@ -71,10 +69,30 @@ export function applyActionLoads(
            * column stores kilograms. Converted here, once, the same way the
            * deterministic draft converts it.
            */
-          targetLoadKg:
-            moved === null ? before.targetLoadKg : toKilograms(moved, previous.unit),
+          targetLoadKg: moved === null ? before : toKilograms(moved, previous.unit),
         };
       }),
     })),
   };
+}
+
+/**
+ * What each exercise weighed last cycle, from the first day that carried it.
+ *
+ * The first appearance and not the same day's: a row that moved to another day
+ * still has a weight to carry over, and the mirrored copy of a session must
+ * read the same number as the session it copies.
+ */
+function carriedLoads(previous: PreviousCycleForGates): Map<string, number | null> {
+  const loads = new Map<string, number | null>();
+
+  for (const day of [...previous.days].sort((a, b) => a.dayOffset - b.dayOffset)) {
+    for (const exercise of day.exercises) {
+      if (!loads.has(exercise.exerciseId)) {
+        loads.set(exercise.exerciseId, exercise.targetLoadKg);
+      }
+    }
+  }
+
+  return loads;
 }

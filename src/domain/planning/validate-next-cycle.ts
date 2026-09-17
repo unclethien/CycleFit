@@ -157,8 +157,12 @@ export type NextCycleContext = FirstCycleContext & {
   refresh?: readonly NextCycleRefreshOffer[] | null | undefined;
 };
 
-/** The targets an action may move, and the only ones gate 11 compares. */
-const GATED_TARGETS = [
+/**
+ * The targets an action may move, and the only ones gate 11 compares. The
+ * symmetry check reads the same list, so a target added here is compared
+ * between the two weeks of a finished cycle as well.
+ */
+export const GATED_TARGETS = [
   "sets",
   "repMin",
   "repMax",

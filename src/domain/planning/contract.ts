@@ -226,10 +226,12 @@ export type PreviousCycleExercisePrompt = {
 };
 
 /**
- * The reviewed fortnight as the planner sees it, already rotated onto the new
- * start so `dayOffset` means the same thing in the prompt, in the gates and in
- * the stored diff. Blocked actions are absent: a move the engine refuses is
- * not a move the planner may weigh.
+ * The reviewed fortnight as the planner sees it: rotated onto the new start so
+ * `dayOffset` means the same thing in the prompt, in the gates and in the
+ * stored diff, then folded onto the seven weekdays the planner is asked to
+ * write, so a session that fell in only one of the two weeks is in front of it.
+ * Blocked actions are absent: a move the engine refuses is not a move the
+ * planner may weigh.
  */
 export type PreviousCyclePromptData = {
   days: {
@@ -307,6 +309,16 @@ export type ReviewPromptData = {
   records: number;
   missingData: string[];
   previousCycle: PreviousCyclePromptData;
+  /**
+   * Whether the reviewed fortnight's two weeks were different from each other.
+   *
+   * The answer is one week the app repeats, so a previous cycle that was not a
+   * repeat of itself reaches the model as a week merged out of two. It is told
+   * so in one sentence rather than left to notice. Computed by the
+   * caller (`isSymmetricFortnight`) and kept out of the fenced review block,
+   * which carries only what the user and the engine wrote.
+   */
+  previousWeeksDiffer: boolean;
   /**
    * Exercises the user approved in the inspiration inbox, or empty when there
    * are none. Required rather than optional so a caller that assembles a review

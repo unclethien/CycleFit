@@ -5,6 +5,10 @@ import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
 
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
+  WEEK_TWO_GROUP_MARKER,
+  WEEK_TWO_GROUP_SUFFIX,
+} from "@/domain/planning/mirror-week";
+import {
   CYCLE_DAY_COUNT,
   MAX_DAY_NAME_LENGTH,
   MAX_EXERCISES_PER_DAY,
@@ -14,6 +18,7 @@ import {
   PLANNED_TARGET_BOUNDS,
   progressionReferenceIssue,
   PROGRESSION_STRATEGIES,
+  WEEK_DAY_COUNT,
 } from "@/lib/cycles/plan-input";
 
 /**
@@ -128,28 +133,73 @@ export const storedPlanDraftExerciseSchema = withProgressionRule(
   }),
 );
 
-const draftGroupSchema = z.strictObject({
-  id: z.string().min(1).max(40),
-  kind: z.enum(["superset", "circuit"]),
-  label: z.string().max(8).nullable(),
-  rounds: z.int().min(1).max(20),
-  restSecondsAfter: z.int().min(0).max(3600),
-});
+/**
+ * The ceiling a group id written into `plan_drafts.payload` has to fit.
+ *
+ * The same number the plan column allows, because a draft is read back with
+ * `storedPlanDraftSchema` and an id it refuses is a draft nobody can open.
+ */
+const MAX_GROUP_ID_LENGTH = 40;
 
-/** The day and envelope shapes, over whichever exercise schema applies. */
-const draftDaySchemaOf = <T extends z.ZodType>(exercise: T) =>
+/**
+ * How much shorter a week's group id has to be, and the character a model may
+ * not use in one.
+ *
+ * Both halves keep the mirror honest. Without the length there is no room for
+ * the suffix it appends, and a 40-character id would come back 42 and no longer
+ * fit the column the draft is read out of; without the ban a model could hand
+ * back both `a` and `a~2` and the mirror would collide with itself.
+ */
+const MAX_WEEK_GROUP_ID_LENGTH = MAX_GROUP_ID_LENGTH - WEEK_TWO_GROUP_SUFFIX.length;
+
+const draftGroupSchemaOf = (maxIdLength: number) =>
   z.strictObject({
-    groups: z.array(draftGroupSchema).max(MAX_GROUPS_PER_DAY).default([]),
+    id: z.string().min(1).max(maxIdLength),
+    kind: z.enum(["superset", "circuit"]),
+    label: z.string().max(8).nullable(),
+    rounds: z.int().min(1).max(20),
+    restSecondsAfter: z.int().min(0).max(3600),
+  });
+
+const draftGroupSchema = draftGroupSchemaOf(MAX_GROUP_ID_LENGTH);
+
+/**
+ * A group id the mirror can extend: short enough for the suffix, and without
+ * the character the suffix is made of.
+ *
+ * The ban is a refinement rather than a `.regex()` on purpose. The wire schema
+ * is emitted by `strictJsonSchemaOf`, and a Zod regex arrives there as a JSON
+ * Schema `pattern` keyword — one this contract has never carried and that
+ * strict-mode providers honour unevenly. A refinement emits nothing, so the
+ * model is shown a length alone and the rule is kept where it can actually be
+ * enforced: at parse, on this side of the call.
+ */
+const weekGroupSchema = draftGroupSchemaOf(MAX_WEEK_GROUP_ID_LENGTH).refine(
+  (group) => !group.id.includes(WEEK_TWO_GROUP_MARKER),
+  {
+    path: ["id"],
+    message: `A group id may not contain "${WEEK_TWO_GROUP_MARKER}"; the app reserves it for the repeated week.`,
+  },
+);
+
+/** The day and envelope shapes, over whichever exercise and group schema applies. */
+const draftDaySchemaOf = <T extends z.ZodType, G extends z.ZodType>(
+  exercise: T,
+  group: G,
+  dayCount: number,
+) =>
+  z.strictObject({
+    groups: z.array(group).max(MAX_GROUPS_PER_DAY).default([]),
     dayOffset: z
       .int()
       .min(0)
-      .max(CYCLE_DAY_COUNT - 1),
+      .max(dayCount - 1),
     name: z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH),
     isRest: z.boolean(),
     exercises: z.array(exercise).max(MAX_EXERCISES_PER_DAY),
   });
 
-const draftSchemaOf = <T extends z.ZodType>(day: T) =>
+const draftSchemaOf = <T extends z.ZodType>(day: T, dayCount: number) =>
   z.strictObject({
     schemaVersion: z.union([z.literal(1), z.literal(PLAN_DRAFT_SCHEMA_VERSION)]),
     cycleTitle: z.string().trim().min(1).max(MAX_CYCLE_TITLE_LENGTH),
@@ -157,16 +207,39 @@ const draftSchemaOf = <T extends z.ZodType>(day: T) =>
     warnings: z
       .array(z.string().trim().min(1).max(MAX_WARNING_LENGTH))
       .max(MAX_PLAN_DRAFT_WARNINGS),
-    days: z.array(day).length(CYCLE_DAY_COUNT),
+    days: z.array(day).length(dayCount),
   });
 
-export const planDraftDaySchema = draftDaySchemaOf(planDraftExerciseSchema);
+export const planDraftDaySchema = draftDaySchemaOf(
+  planDraftExerciseSchema,
+  draftGroupSchema,
+  CYCLE_DAY_COUNT,
+);
 
-export const planDraftSchema = draftSchemaOf(planDraftDaySchema);
+export const planDraftSchema = draftSchemaOf(planDraftDaySchema, CYCLE_DAY_COUNT);
+
+/**
+ * What a model actually writes now: one week, which the server mirrors onto
+ * offsets 7-13 before anything else sees it (`@/domain/planning/mirror-week`).
+ *
+ * A sibling of `planDraftSchema` rather than a relaxation of it — same strict
+ * envelope, same rows, seven days instead of fourteen — so the fortnight the
+ * rest of the app reads, writes and stores keeps its exact contract.
+ */
+export const planWeekDaySchema = draftDaySchemaOf(
+  planDraftExerciseSchema,
+  weekGroupSchema,
+  WEEK_DAY_COUNT,
+);
+
+export const planWeekSchema = draftSchemaOf(planWeekDaySchema, WEEK_DAY_COUNT);
+
+export type PlanWeekPayload = z.infer<typeof planWeekSchema>;
 
 /** The payload as `plan_drafts.payload` holds it, load included. */
 export const storedPlanDraftSchema = draftSchemaOf(
-  draftDaySchemaOf(storedPlanDraftExerciseSchema),
+  draftDaySchemaOf(storedPlanDraftExerciseSchema, draftGroupSchema, CYCLE_DAY_COUNT),
+  CYCLE_DAY_COUNT,
 ).extend({
   /**
    * The app's note that this draft stands in for a model's. Absent on every
@@ -178,9 +251,17 @@ export const storedPlanDraftSchema = draftSchemaOf(
 export type PlanDraft = z.infer<typeof planDraftSchema>;
 
 /**
- * The strict-mode JSON schema handed to the gateway's `json_schema` response
- * format. Built once at module load — it is a pure function of the Zod schema.
+ * The strict-mode JSON schema for a whole fortnight, kept as the reference the
+ * converter's own rules are held to. Nothing sends it: a model is asked for a
+ * week, and the app writes the second one.
+ *
+ * Built once at module load — it is a pure function of the Zod schema.
  */
 export const planDraftJsonSchema: JsonSchemaNode = strictJsonSchemaOf(
   planDraftSchema.extend({ schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION) }),
+);
+
+/** The one a planner request actually carries: seven days, offsets 0 to 6. */
+export const planWeekJsonSchema: JsonSchemaNode = strictJsonSchemaOf(
+  planWeekSchema.extend({ schemaVersion: z.literal(PLAN_DRAFT_SCHEMA_VERSION) }),
 );

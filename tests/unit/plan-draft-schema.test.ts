@@ -4,12 +4,15 @@ import {
   cyclePlanSchema,
   CYCLE_DAY_COUNT,
   emptyCyclePlan,
+  WEEK_DAY_COUNT,
 } from "@/lib/cycles/plan-input";
 import {
   MAX_TARGET_LOAD_KG,
   PLAN_DRAFT_SCHEMA_VERSION,
   planDraftJsonSchema,
   planDraftSchema,
+  planWeekJsonSchema,
+  planWeekSchema,
   storedPlanDraftSchema,
 } from "@/server/ai/schemas/plan-draft";
 
@@ -266,5 +269,155 @@ describe("planDraftJsonSchema", () => {
       const required = new Set(node["required"] as string[]);
       for (const name of properties) expect(required.has(name)).toBe(true);
     }
+  });
+});
+
+/** The week the model is actually asked for, and everything it may not answer. */
+function weekDraft(overrides: Record<string, unknown> = {}) {
+  return {
+    ...draft(),
+    days: Array.from({ length: WEEK_DAY_COUNT }, (_unused, dayOffset) => ({
+      dayOffset,
+      name: dayOffset % 2 === 0 ? "Full body A" : "Rest",
+      isRest: dayOffset % 2 !== 0,
+      exercises: dayOffset % 2 === 0 ? [exercise()] : [],
+    })),
+    ...overrides,
+  };
+}
+
+function withGroup(id: string) {
+  const week = weekDraft();
+  week.days[0] = {
+    ...week.days[0],
+    groups: [{ id, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 90 }],
+    exercises: [exercise({ groupId: id })],
+  } as never;
+  return week;
+}
+
+describe("planWeekSchema", () => {
+  it("accepts the seven days the planner is asked for", () => {
+    const parsed = planWeekSchema.safeParse(weekDraft());
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.days).toHaveLength(WEEK_DAY_COUNT);
+  });
+
+  it("refuses the fortnight the model used to be asked for", () => {
+    // The server writes the second week. A model that wrote it too would have
+    // its plan silently truncated or doubled, so it is refused outright.
+    expect(planWeekSchema.safeParse(draft()).success).toBe(false);
+  });
+
+  it("refuses a day offset in the week the app repeats", () => {
+    const overrun = weekDraft();
+    overrun.days[0] = { ...overrun.days[0], dayOffset: WEEK_DAY_COUNT } as never;
+
+    expect(planWeekSchema.safeParse(overrun).success).toBe(false);
+  });
+
+  it("refuses a group id the mirror could collide with", () => {
+    // `a` and `a~2` in one week would both be `a~2` in the second.
+    expect(planWeekSchema.safeParse(withGroup("pair~2")).success).toBe(false);
+    expect(planWeekSchema.safeParse(withGroup("pair-a")).success).toBe(true);
+  });
+
+  it("refuses a group id with no room left for the suffix", () => {
+    expect(planWeekSchema.safeParse(withGroup("g".repeat(38))).success).toBe(true);
+    expect(planWeekSchema.safeParse(withGroup("g".repeat(39))).success).toBe(false);
+  });
+
+  it("stays as strict about a row as the fortnight schema is", () => {
+    const invented = weekDraft();
+    invented.days[0] = {
+      ...invented.days[0],
+      exercises: [exercise({ targetLoadKg: 60 })],
+    } as never;
+
+    expect(planWeekSchema.safeParse(invented).success).toBe(false);
+  });
+});
+
+describe("planWeekJsonSchema", () => {
+  it("is the schema the model is handed, and it asks for seven days", () => {
+    const days = (planWeekJsonSchema["properties"] as Record<string, JsonNode>)["days"];
+
+    expect(days?.["minItems"]).toBe(WEEK_DAY_COUNT);
+    expect(days?.["maxItems"]).toBe(WEEK_DAY_COUNT);
+  });
+
+  it("shows a group id as a length and nothing else", () => {
+    // The `~` rule is a refinement rather than a regex on purpose: a regex
+    // arrives here as a `pattern` keyword on the group id, which this wire
+    // contract has never carried on that field and which strict-mode providers
+    // honour unevenly. What the model is shown is the length alone; the
+    // character ban is enforced at parse, on the server.
+    expect(groupIdNode(planWeekJsonSchema)).toEqual({
+      type: "string",
+      minLength: 1,
+      maxLength: 38,
+    });
+    expect(groupIdNode(planDraftJsonSchema)).toEqual({
+      type: "string",
+      minLength: 1,
+      maxLength: 40,
+    });
+  });
+
+  it("is strict-mode compatible at every level", () => {
+    const nodes = objectNodes(planWeekJsonSchema);
+    expect(nodes.length).toBeGreaterThanOrEqual(3);
+
+    for (const node of nodes) {
+      expect(node["additionalProperties"]).toBe(false);
+
+      const properties = Object.keys(
+        (node["properties"] ?? {}) as Record<string, unknown>,
+      );
+      expect(node["required"]).toEqual(properties);
+    }
+  });
+});
+
+type JsonNode = Record<string, unknown>;
+
+/** The emitted node for a day's group id, wherever the nesting puts it. */
+function groupIdNode(schema: JsonNode): unknown {
+  const days = (schema["properties"] as Record<string, JsonNode>)["days"];
+  const day = days?.["items"] as JsonNode | undefined;
+  const groups = (day?.["properties"] as Record<string, JsonNode> | undefined)?.[
+    "groups"
+  ];
+  const group = groups?.["items"] as JsonNode | undefined;
+
+  return (group?.["properties"] as Record<string, JsonNode> | undefined)?.["id"];
+}
+
+describe("storedPlanDraftSchema and the week schema together", () => {
+  it("still reads a fourteen-day payload whose group ids run to forty characters", () => {
+    const long = draft();
+    const id = "g".repeat(40);
+    long.days[0] = {
+      ...long.days[0],
+      groups: [{ id, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 90 }],
+      exercises: [exercise({ groupId: id, targetLoadKg: 60 })],
+    } as never;
+
+    expect(storedPlanDraftSchema.safeParse(long).success).toBe(true);
+  });
+
+  it("holds a mirrored week's longest possible group id", () => {
+    // 38 characters is what the week allows, and `~2` makes 40 — exactly what
+    // the stored payload can still be read back as.
+    const mirrored = draft();
+    const id = `${"g".repeat(38)}~2`;
+    mirrored.days[7] = {
+      ...mirrored.days[7],
+      groups: [{ id, kind: "superset", label: "A", rounds: 3, restSecondsAfter: 90 }],
+      exercises: [exercise({ groupId: id })],
+    } as never;
+
+    expect(storedPlanDraftSchema.safeParse(mirrored).success).toBe(true);
   });
 });

@@ -488,9 +488,17 @@ modified; AI cannot bypass progression limits.
 Input: goal, experience, schedule, equipment, session length, previous cycle,
 cycle review, progression state, allowed actions, pain flags, recovery, history,
 preferences, approved inspiration, novelty. No unrelated private data.
-Output: strict Zod-validated PlanDraft (schemaVersion, 14 days, per-day exercises
+Output: strict Zod-validated PlanWeek (schemaVersion, 7 days at offsets 0-6,
+per-day exercises
 with sets/rep-range/targets/rest/sourceType established|progression|inspiration|refresh,
-changes[] with reasons, warnings[]). Validation gate: exactly 14 unique day
+changes[] with reasons, warnings[]). A cycle is one week the app repeats: the
+server mirrors the answered week onto offsets 7-13 at the gateway boundary,
+before validation, so everything downstream still reads a 14-day PlanDraft and a
+model can never hand back two different weeks. Group ids are re-keyed on the
+copy so they stay unique across the fortnight. A hand-edited cycle may still
+carry two different weeks; when the previous one does, the next plan is still
+asked of the model, and only a plan the gates refuse is reported as
+`asymmetric_previous`. Validation gate: exactly 14 unique day
 offsets, available days, exercise IDs exist, equipment, restrictions, pain flags,
 modality-appropriate fields, rep/load/duration/RIR/RPE/rest bounds, session
 duration, volume limits, progression caps, allowed-action IDs, inspiration
@@ -510,10 +518,12 @@ for future model comparison; never hardcode one model as best.
 **The next cycle, planned from a review.** Once a cycle is reviewed, a user on
 a deployment with a model can ask for the next fortnight instead of taking the
 deterministic one (§16). What the model is shown is the review's own numbers,
-the fortnight just finished — already rotated onto the new start date, so "day
-one" means the same thing to the prompt, the gates and the diff — and, per
-exercise, only the moves the review left unblocked, each with the targets it
-proposes. A blocked move is never sent. There is no weight in the schema and
+the fortnight just finished — rotated onto the new start date, so "day one"
+means the same thing to the prompt, the gates and the diff, then folded onto the
+one week the model is asked to write, each session on its own weekday, so a
+session trained in only one of the two weeks is still in front of it; the gates
+and the diff still read the rotated fortnight — and, per exercise, only the
+moves the review left unblocked, each with the targets it proposes. A blocked move is never sent. There is no weight in the schema and
 none in the prompt. Where the review offered to rotate an accessory (§16) the
 prompt also carries that offer's ranked replacements, each with its sets, rep
 range and the reason the rotation is due; nothing is sent for an accessory whose

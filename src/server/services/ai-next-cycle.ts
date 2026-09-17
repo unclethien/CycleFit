@@ -10,6 +10,7 @@ import type {
   PreviousCyclePromptData,
   ReviewPromptData,
 } from "@/domain/planning/contract";
+import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import {
   validateNextCycle,
@@ -135,6 +136,13 @@ export async function generateNextCycle(
    */
   const offered = await withOfferedCandidates(userId, context, offer);
 
+  /*
+   * Whether last fortnight was a week repeated, which changes two sentences and
+   * no decision: the model is asked either way, and only what the prompt says
+   * and what the fallback is called depend on the answer.
+   */
+  const symmetric = isSymmetricFortnight(previous.days);
+
   const attempt = await askTheModel(
     gateway,
     userId,
@@ -143,6 +151,7 @@ export async function generateNextCycle(
     previous,
     offer,
     refresh,
+    symmetric,
   );
 
   if (attempt.ok) {
@@ -181,6 +190,20 @@ export async function generateNextCycle(
     };
   }
 
+  /*
+   * Why the engine's plan is standing in, in terms the user can act on.
+   *
+   * The gates judge the model's week and say only that it failed them. After a
+   * fortnight whose two weeks were different that sentence blames the model for
+   * something the history did: there was no single week to adapt. Renamed here,
+   * after the call and outside every gate, so the check is unchanged and only
+   * the words the diff panel reads are different.
+   */
+  const fallbackReason: NextCycleFallbackReason =
+    attempt.fallbackReason === "failed_gates" && !symmetric
+      ? "asymmetric_previous"
+      : attempt.fallbackReason;
+
   const planned = buildNextCyclePayload(context);
 
   /*
@@ -201,7 +224,7 @@ export async function generateNextCycle(
     plan: planned.plan,
     diff: nextCycleDiff(context, planned.payload),
     replacing,
-    fallbackReason: attempt.fallbackReason,
+    fallbackReason,
   });
 
   return {
@@ -211,7 +234,7 @@ export async function generateNextCycle(
     source: "deterministic",
     summary: planned.payload.summary,
     warnings: planned.payload.warnings,
-    fallbackReason: attempt.fallbackReason,
+    fallbackReason,
   };
 }
 
@@ -222,11 +245,14 @@ type ModelAttempt =
 /**
  * One attempt at a model-written cycle.
  *
- * The three failure reasons are kept apart because they call for different
- * words on screen and describe different problems: a model that could not be
- * reached says nothing about this plan, a model that answered with something
- * that is not a plan is a schema or provider problem, and a model that answered
- * with a plan the gates refused is a planning problem worth reading about.
+ * The failure reasons are kept apart because they call for different words on
+ * screen and describe different problems: a model that could not be reached
+ * says nothing about this plan, a model that answered with something that is
+ * not a plan is a schema or provider problem, and a model that answered with a
+ * plan the gates refused is a planning problem worth reading about. That last
+ * one is relabelled by the caller when the previous cycle's two weeks
+ * differed, since a gate refusal is then as likely to be about the fold as
+ * about the plan.
  *
  * A plan that parsed but broke a gate is recorded as an `invalid` draft before
  * the fallback runs. It is the only trace that a model got it wrong, and
@@ -241,6 +267,7 @@ async function askTheModel(
   previous: PreviousCycleForGates,
   offer: InspirationOffer | null,
   refresh: readonly RefreshOffer[],
+  previousIsSymmetric: boolean,
 ): Promise<ModelAttempt> {
   const result = await gateway.generateWorkoutPlan({
     userId,
@@ -249,7 +276,7 @@ async function askTheModel(
     profile: context.planning.profile,
     candidates: context.planning.pool.candidates,
     allowedActions: offeredActions(context.review.actions),
-    review: reviewPromptData(context, offer, refresh),
+    review: reviewPromptData(context, offer, refresh, previousIsSymmetric),
   });
 
   if (result.outcome !== "ok") {
@@ -382,6 +409,7 @@ function reviewPromptData(
   context: NextCyclePlanContext,
   offer: InspirationOffer | null,
   refresh: readonly RefreshOffer[],
+  previousIsSymmetric: boolean,
 ): ReviewPromptData {
   const { review } = context;
   const { metrics } = review;
@@ -416,16 +444,22 @@ function reviewPromptData(
       })),
     })),
     previousCycle: previousCyclePrompt(context),
+    previousWeeksDiffer: !previousIsSymmetric,
   };
 }
 
 /**
- * The reviewed cycle as the model sees it: already rotated onto the new start,
- * with the review's verdict and the engine's offers on every row.
+ * The reviewed cycle as the model sees it: rotated onto the new start, folded
+ * onto one week, with the review's verdict and the engine's offers on every
+ * row.
  *
  * Rotated, because "day offset 3" has to mean the same day in the prompt, in
  * the gates and in the diff the user reads afterwards; the one rotation helper
- * feeds all three.
+ * feeds all three. Folded, because the answer is one week: a session that
+ * trained only in the fortnight's second week sits on rotated offset 7 to 13,
+ * and `foldFortnight` puts it back on its own weekday rather than asking the
+ * model to move it. Only this block is folded — the gates, the load carry and
+ * the diff read the rotated fortnight as it was trained.
  */
 function previousCyclePrompt(context: NextCyclePlanContext): PreviousCyclePromptData {
   const statuses = new Map(
@@ -437,39 +471,41 @@ function previousCyclePrompt(context: NextCyclePlanContext): PreviousCyclePrompt
   const offers = offersByExercise(context.review.actions);
 
   return {
-    days: context.previous.days.map((day) => {
-      const groups = promptGroups(day);
-      const groupIds = new Set(groups.map((group) => group.id));
+    days: foldFortnight(
+      context.previous.days.map((day) => {
+        const groups = promptGroups(day);
+        const groupIds = new Set(groups.map((group) => group.id));
 
-      return {
-        dayOffset: day.dayOffset,
-        name: day.name ?? `Day ${String(day.dayIndex + 1)}`,
-        isRest: day.isRest,
-        groups,
-        exercises: (day.isRest ? [] : day.exercises).map((exercise) => ({
-          exerciseId: exercise.exerciseId,
-          name: exercise.name,
-          sets: exercise.sets,
-          repMin: exercise.repMin,
-          repMax: exercise.repMax,
-          targetDurationSeconds: exercise.targetDurationSeconds,
-          targetRir: exercise.targetRir,
-          targetRpe: exercise.targetRpe,
-          restSeconds: exercise.restSeconds,
-          progressionStrategy: exercise.progressionStrategy,
-          // A pairing the day no longer carries must not be referenced, or the
-          // plan that copies the reference back fails the group gate.
-          groupId:
-            exercise.groupId !== null && groupIds.has(exercise.groupId)
-              ? exercise.groupId
-              : null,
-          // An exercise the fortnight planned but nobody trained has no verdict
-          // of its own; `first` is what the engine calls that.
-          status: statuses.get(exercise.exerciseId) ?? "first",
-          offeredActions: offers.get(exercise.exerciseId) ?? [],
-        })),
-      };
-    }),
+        return {
+          dayOffset: day.dayOffset,
+          name: day.name ?? `Day ${String(day.dayIndex + 1)}`,
+          isRest: day.isRest,
+          groups,
+          exercises: (day.isRest ? [] : day.exercises).map((exercise) => ({
+            exerciseId: exercise.exerciseId,
+            name: exercise.name,
+            sets: exercise.sets,
+            repMin: exercise.repMin,
+            repMax: exercise.repMax,
+            targetDurationSeconds: exercise.targetDurationSeconds,
+            targetRir: exercise.targetRir,
+            targetRpe: exercise.targetRpe,
+            restSeconds: exercise.restSeconds,
+            progressionStrategy: exercise.progressionStrategy,
+            // A pairing the day no longer carries must not be referenced, or
+            // the plan that copies the reference back fails the group gate.
+            groupId:
+              exercise.groupId !== null && groupIds.has(exercise.groupId)
+                ? exercise.groupId
+                : null,
+            // An exercise the fortnight planned but nobody trained has no
+            // verdict of its own; `first` is what the engine calls that.
+            status: statuses.get(exercise.exerciseId) ?? "first",
+            offeredActions: offers.get(exercise.exerciseId) ?? [],
+          })),
+        };
+      }),
+    ),
   };
 }
 

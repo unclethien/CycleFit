@@ -117,8 +117,13 @@ test.describe("planning the next cycle with a model", () => {
       await expect(page.getByTestId("plan-diff-summary")).toBeVisible();
 
       // The weight moved, and it moved to the number the engine chose: the
-      // model is never shown the field.
-      const change = page.getByTestId(/^plan-diff-change-/).first();
+      // model is never shown the field. Named by the change rather than taken
+      // first: the session trained a week ago is folded onto its weekday, so
+      // the diff also carries the day it arrived on.
+      const change = page
+        .getByTestId(/^plan-diff-change-/)
+        .filter({ hasText: "Add weight" })
+        .first();
       await expect(change).toBeVisible();
       await expect(change).toContainText("60 kg →");
       await expect(change).toContainText("Add weight");

@@ -344,6 +344,7 @@ const reviewedCycle: PlanGenerationInput = {
     inspiration: [],
     refresh: [],
     previousCycle,
+    previousWeeksDiffer: false,
   },
 };
 
@@ -363,17 +364,28 @@ const reviewedWithInspiration: PlanGenerationInput = {
 };
 
 describe("FakeGateway in review mode", () => {
-  it("reproduces the reviewed cycle day for day", async () => {
+  it("reproduces the week it was shown and repeats it", async () => {
     const plan = dataOf(await new FakeGateway().generateWorkoutPlan(reviewedCycle));
+    const [pairing] = previousCycle.days[0]!.groups;
 
+    // The block the review carries is one week, so the answer is that week and
+    // the week again seven days later — the two steps the real gateway takes
+    // around a model. Only a group id may differ between them, because ids are
+    // unique across the fortnight.
     expect(
       plan.days.map((day) => [day.dayOffset, day.name, day.isRest, day.groups]),
     ).toEqual([
-      [0, "Lower", false, previousCycle.days[0]!.groups],
+      [0, "Lower", false, [pairing]],
       [1, "Rest", true, []],
       [2, "Upper", false, []],
+      [7, "Lower", false, [{ ...pairing!, id: `${pairing!.id}~2` }]],
+      [8, "Rest", true, []],
+      [9, "Upper", false, []],
     ]);
     expect(plan.days.map((day) => day.exercises.map((row) => row.exerciseId))).toEqual([
+      [candidates[0]!.exerciseId, candidates[1]!.exerciseId],
+      [],
+      [candidates[2]!.exerciseId],
       [candidates[0]!.exerciseId, candidates[1]!.exerciseId],
       [],
       [candidates[2]!.exerciseId],

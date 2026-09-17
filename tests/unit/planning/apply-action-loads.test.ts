@@ -236,6 +236,47 @@ describe("applyActionLoads", () => {
     expect(loadsOf(applied)[0]).toBe(60);
   });
 
+  it("gives a mirrored session the same weight on both of its weeks", () => {
+    // The fortnight it follows lifted heavier in its second week — a hand-
+    // edited plan, or a cycle written before the planner wrote one week. The
+    // new plan is one week repeated, so its two copies of a session must not
+    // come out at two different weights.
+    const heavierSecondWeek: PreviousCycleForGates = {
+      unit: "kg",
+      days: [
+        ...PREVIOUS.days,
+        {
+          dayOffset: 7,
+          isRest: false,
+          exercises: [
+            {
+              exerciseId: ROW,
+              sets: 3,
+              repMin: 10,
+              repMax: 15,
+              targetDurationSeconds: null,
+              targetLoadKg: 55,
+            },
+          ],
+        },
+      ],
+    };
+
+    const mirrored: PlanDraftPayload = {
+      ...draft([row(ROW, ROW_HELD.id, { repMin: 10, repMax: 15 })]),
+      days: [0, 7].map((dayOffset) => ({
+        dayOffset,
+        name: "Full body",
+        isRest: false,
+        exercises: [row(ROW, ROW_HELD.id, { repMin: 10, repMax: 15 })],
+      })),
+    };
+
+    const applied = applyActionLoads(mirrored, ACTIONS, heavierSecondWeek);
+
+    expect(applied.days.map((day) => day.exercises[0]?.targetLoadKg)).toEqual([40, 40]);
+  });
+
   it("leaves the draft it was given untouched", () => {
     const original = draft();
     applyActionLoads(original, ACTIONS, PREVIOUS);

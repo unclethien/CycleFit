@@ -109,7 +109,8 @@ provider model is an env change, zero deploys of app logic.
 ### Per-role responsibilities
 
 **planner** (`AI_PLANNER_MODEL`) — given cycle review + allowed_actions
-(DATA_MODEL `cycle_reviews`, `allowed_actions`), produce a 14-day `PlanDraft`:
+(DATA_MODEL `cycle_reviews`, `allowed_actions`), produce a seven-day `PlanWeek`
+the server mirrors into the 14-day `PlanDraft` the rest of the app reads:
 selects among the allowed-action set per exercise/day, never invents an action
 outside it; writes human explanations (may reword deterministic
 `progression_decisions.explanation`, never invents a numeric change it wasn't
@@ -172,11 +173,31 @@ owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not 
 historical filename. Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
+A cycle is one week the app repeats, so the request carries `planWeekSchema` —
+seven days at offsets 0-6 — and not the fortnight. `generateWorkoutPlan` mirrors
+the answered week onto offsets 7-13
+([`mirror-week.ts`](../src/domain/planning/mirror-week.ts)) before the envelope
+leaves the gateway, re-keying the copy's group ids so they stay unique across
+the fortnight and re-pointing each row at its own week's group. Everything
+downstream — gates, diff, `plan_drafts.payload`, activation — still sees
+fourteen days, and a seven-day payload exists nowhere else. `FakeGateway` takes
+the same two steps: it answers the one-week block it is shown and mirrors it;
+`planDraftJsonSchema` is kept as the converter's reference and is no longer sent
+to anyone.
+
+The same module answers the question backwards: `isSymmetricFortnight` reads
+whether a fortnight already trained was one week repeated. It changes nothing
+about whether the model is called — it never is skipped — and only names the
+fallback. When the gates refuse the model's week and the previous fortnight was
+two different weeks, the deterministic draft is stored with
+`fallbackReason: "asymmetric_previous"` instead of `failed_gates`, which is the
+sentence the plan screen shows the user.
+
 `generateWorkoutPlan` has two modes, chosen by whether the input names a cycle
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v2`), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v3`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked
@@ -185,7 +206,14 @@ transport, the repair pass and the `ai_runs` accounting are the same code in
 both modes; only the messages and the prompt version differ. The review, the
 previous fortnight and the exercise candidates travel as labelled untrusted-data
 blocks, the previous fortnight as JSON on one line so a test double can read it
-back.
+back. It travels folded onto one week (`foldFortnight`): the rotated offsets `k`
+and `k + 7` share a weekday, so they are merged before the prompt is written and
+a session trained in only one of the two weeks is listed on its own weekday
+rather than left for the model to move. The lower offset wins a repeated
+exercise. Only the prompt reads the folded week — the gates, the load carry and
+the diff go on reading the rotated fortnight. When the two weeks differ, one
+extra sentence says the week below merges them and asks the summary to say that
+the cycle is now one week repeated.
 
 Version two adds the `refresh` block: the review may offer to rotate an
 accessory that has gone stale, and each offer carries the exercise being

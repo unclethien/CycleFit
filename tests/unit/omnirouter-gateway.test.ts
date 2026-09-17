@@ -142,16 +142,78 @@ const REVIEW_INPUT: PlanGenerationInput = {
         },
       ],
     },
+    previousWeeksDiffer: false,
   },
 };
 
-/** A schema-valid draft: fourteen rest days is the cheapest plan that parses. */
+/** A schema-valid answer: seven rest days is the cheapest week that parses. */
 function validDraft(title = "Two easy weeks"): string {
-  return JSON.stringify({
+  return JSON.stringify(week(title));
+}
+
+function week(title: string, days?: unknown[]): Record<string, unknown> {
+  return {
     schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
     cycleTitle: title,
     summary: "Rest, then rest some more.",
     warnings: [],
+    days:
+      days ??
+      Array.from({ length: 7 }, (_unused, dayOffset) => ({
+        dayOffset,
+        name: "Rest",
+        isRest: true,
+        exercises: [],
+      })),
+  };
+}
+
+/** One session inside an otherwise empty week, grouped so the re-keying shows. */
+const WEEK_WITH_SESSION = week("One session a week", [
+  {
+    dayOffset: 0,
+    name: "Lower",
+    isRest: false,
+    groups: [
+      {
+        id: "pair-a",
+        kind: "superset",
+        label: "A",
+        rounds: 3,
+        restSecondsAfter: 120,
+      },
+    ],
+    exercises: [
+      {
+        groupId: "pair-a",
+        plannedSets: null,
+        exerciseId: CANDIDATE.exerciseId,
+        allowedActionId: null,
+        sets: 3,
+        repMin: 5,
+        repMax: 8,
+        targetDurationSeconds: null,
+        targetRir: 2,
+        targetRpe: null,
+        restSeconds: 150,
+        progressionStrategy: "double_progression",
+        sourceType: "established",
+        explanation: "The main lift of the week.",
+      },
+    ],
+  },
+  ...Array.from({ length: 6 }, (_unused, index) => ({
+    dayOffset: index + 1,
+    name: "Rest",
+    isRest: true,
+    exercises: [],
+  })),
+]);
+
+/** A model that answered with the fortnight rather than the week it was asked for. */
+function fourteenDayAnswer(): string {
+  return JSON.stringify({
+    ...week("Two full weeks"),
     days: Array.from({ length: 14 }, (_unused, dayOffset) => ({
       dayOffset,
       name: "Rest",
@@ -320,6 +382,54 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
       requestId: "req_abc123",
       usage: { prompt_tokens: 900, completion_tokens: 200, total_tokens: 1150 },
     });
+  });
+
+  it("writes the second week itself from the one week the model answered", async () => {
+    const { gateway } = gatewayWith([completion(JSON.stringify(WEEK_WITH_SESSION))]);
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") return;
+
+    // Fourteen days reach the caller, because everything below this method —
+    // the gates, the draft table, the diff — has always read a fortnight.
+    expect(result.data.days).toHaveLength(14);
+    expect(result.data.days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: 14 }, (_unused, index) => index),
+    );
+
+    const [first, second] = [result.data.days[0], result.data.days[7]];
+    expect(second?.name).toBe(first?.name);
+    expect(second?.isRest).toBe(first?.isRest);
+    expect(second?.exercises.map((exercise) => exercise.exerciseId)).toEqual(
+      first?.exercises.map((exercise) => exercise.exerciseId),
+    );
+    expect(second?.exercises[0]?.sets).toBe(first?.exercises[0]?.sets);
+
+    // The one thing that cannot be copied: ids are unique across all fourteen
+    // days, so week two's group is re-keyed and its member re-points at it.
+    expect(first?.groups?.[0]?.id).toBe("pair-a");
+    expect(second?.groups?.[0]?.id).toBe("pair-a~2");
+    expect(second?.exercises[0]?.groupId).toBe("pair-a~2");
+  });
+
+  it("refuses a fourteen-day answer, including the one it repairs to", async () => {
+    // Both requests are answered: `callForJson` re-prompts once, so a stub that
+    // answered only the first would prove a transport failure instead.
+    const { gateway, finished } = gatewayWith([
+      completion(fourteenDayAnswer()),
+      completion(fourteenDayAnswer()),
+    ]);
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    expect(result).toMatchObject({ outcome: "failed_validation", data: null });
+    expect(finished[0]?.input).toMatchObject({
+      status: "failed_validation",
+      repairAttempted: true,
+    });
+    expect(finished[0]?.input.validationErrorCount).toBeGreaterThan(0);
   });
 
   it("falls back to its own clock when the gateway reports no latency", async () => {

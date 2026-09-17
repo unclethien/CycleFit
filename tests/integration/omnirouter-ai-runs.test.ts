@@ -3,7 +3,9 @@ import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
+import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
+import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { OmniRouterGateway } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
 import { db, pool as dbPool } from "@/server/db/client";
@@ -70,12 +72,14 @@ async function equipUser(): Promise<void> {
 }
 
 /**
- * A plan the gates will accept, borrowed from the deterministic template.
+ * A week the gates will accept, borrowed from the deterministic template.
  *
  * Writing one by hand would mean hardcoding catalog ids and re-deriving the
  * minute budget in the test; the template already produces a plan its own tests
  * prove the gates take, so retitling it isolates what this file is actually
- * about.
+ * about. The template writes the fortnight it will be trained over and a model
+ * is asked for one week, so only the first seven days are handed back — which
+ * is also what makes the mirror observable at the far end.
  */
 async function modelPlan(): Promise<string> {
   const planning = await loadPlanningContext(userId);
@@ -87,7 +91,11 @@ async function modelPlan(): Promise<string> {
     localDate(new Date(), "UTC"),
   );
 
-  return JSON.stringify({ ...payload, cycleTitle: MODEL_TITLE });
+  return JSON.stringify({
+    ...payload,
+    cycleTitle: MODEL_TITLE,
+    days: payload.days.filter((day) => day.dayOffset < WEEK_DAY_COUNT),
+  });
 }
 
 function answerWith(content: string): { fetch: FetchLike; calls: number } {
@@ -129,6 +137,28 @@ function bindGateway(fetchImpl: FetchLike): void {
       sleep: () => Promise.resolve(),
     }),
   );
+}
+
+/**
+ * One stored day with everything the mirror is allowed to change removed: the
+ * offset, and the group ids the second week has to re-key to stay unique.
+ */
+function withoutGroupIds(
+  day:
+    | {
+        dayOffset: number;
+        groups: { id: string }[];
+        exercises: { groupId: string | null }[];
+      }
+    | undefined,
+) {
+  if (day === undefined) throw new Error("the stored plan is missing a day");
+  return {
+    ...day,
+    dayOffset: day.dayOffset % WEEK_DAY_COUNT,
+    groups: day.groups.map(({ id: _id, ...group }) => group),
+    exercises: day.exercises.map(({ groupId: _groupId, ...row }) => row),
+  };
 }
 
 beforeEach(async () => {
@@ -182,7 +212,7 @@ describe("a first cycle written through OmniRouter", () => {
       resolvedModel: "anthropic/claude-fable-5",
       provider: "anthropic",
       latencyMs: 2431,
-      promptVersion: "first-cycle-v3",
+      promptVersion: "first-cycle-v4",
       repairAttempted: false,
       validationErrorCount: 0,
       // Nobody has looked at the plan yet.
@@ -217,12 +247,24 @@ describe("a first cycle written through OmniRouter", () => {
         id: planDrafts.id,
         status: planDrafts.status,
         aiRunId: planDrafts.aiRunId,
+        payload: planDrafts.payload,
       })
       .from(planDrafts)
       .where(eq(planDrafts.userId, userId));
 
     expect(draft).toMatchObject({ status: "draft", aiRunId: runs[0]?.id });
     expect(cycle?.planDraftId).toBe(draft?.id);
+
+    // The model was asked for seven days and the stored plan is a fortnight:
+    // the second week is the app's copy of the first, written before anything
+    // downstream — gates, diff, draft — ever saw the answer.
+    const stored = storedPlanDraftSchema.parse(draft?.payload);
+    expect(stored.days).toHaveLength(CYCLE_DAY_COUNT);
+    for (let dayOffset = 0; dayOffset < WEEK_DAY_COUNT; dayOffset += 1) {
+      expect(withoutGroupIds(stored.days[dayOffset + WEEK_DAY_COUNT])).toEqual(
+        withoutGroupIds(stored.days[dayOffset]),
+      );
+    }
   });
 
   it("records the failure and still hands the user a cycle", async () => {

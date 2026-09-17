@@ -8,6 +8,7 @@ import type {
   PlannerProfile,
   PreviousCyclePromptData,
 } from "@/domain/planning/contract";
+import { foldFortnight } from "@/domain/planning/mirror-week";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import {
   validateNextCycle,
@@ -1064,10 +1065,10 @@ describe("validateNextCycle on an accessory refreshed for variety", () => {
 });
 
 /**
- * The reviewed cycle as the prompt carries it, built from the same rows the
- * gates judge so that the two doubles and the gates cannot drift apart
- * unnoticed: what the fake gateway answers from this block must be what the
- * gates accept.
+ * The reviewed cycle as the prompt carries it: the same rows the gates judge,
+ * folded onto one week exactly as the service folds them, so that the two
+ * doubles and the gates cannot drift apart unnoticed. What the fake gateway
+ * answers from this block must be what the gates accept.
  */
 function previousCyclePrompt(): PreviousCyclePromptData {
   const names = new Map(
@@ -1078,41 +1079,43 @@ function previousCyclePrompt(): PreviousCyclePromptData {
   );
 
   return {
-    days: compliantDays().map((day) => ({
-      dayOffset: day.dayOffset,
-      name: day.name,
-      isRest: day.isRest,
-      groups: [],
-      exercises: day.exercises.map((exercise) => ({
-        exerciseId: exercise.exerciseId,
-        name: names.get(exercise.exerciseId) ?? exercise.exerciseId,
-        sets: exercise.sets,
-        repMin: exercise.repMin,
-        repMax: exercise.repMax,
-        targetDurationSeconds: exercise.targetDurationSeconds,
-        targetRir: exercise.targetRir,
-        targetRpe: exercise.targetRpe,
-        restSeconds: exercise.restSeconds,
-        progressionStrategy: exercise.progressionStrategy,
-        groupId: null,
-        status: "hold",
-        offeredActions: ACTIONS.filter(
-          (action) => !action.blocked && action.exerciseId === exercise.exerciseId,
-        ).map((action) => ({
-          id: action.id,
-          kind: action.action,
-          proposed:
-            action.proposed === null
-              ? null
-              : {
-                  sets: action.proposed.sets,
-                  repMin: action.proposed.repMin,
-                  repMax: action.proposed.repMax,
-                  targetDurationSeconds: action.proposed.targetDurationSeconds,
-                },
+    days: foldFortnight(
+      compliantDays().map((day) => ({
+        dayOffset: day.dayOffset,
+        name: day.name,
+        isRest: day.isRest,
+        groups: [],
+        exercises: day.exercises.map((exercise) => ({
+          exerciseId: exercise.exerciseId,
+          name: names.get(exercise.exerciseId) ?? exercise.exerciseId,
+          sets: exercise.sets,
+          repMin: exercise.repMin,
+          repMax: exercise.repMax,
+          targetDurationSeconds: exercise.targetDurationSeconds,
+          targetRir: exercise.targetRir,
+          targetRpe: exercise.targetRpe,
+          restSeconds: exercise.restSeconds,
+          progressionStrategy: exercise.progressionStrategy,
+          groupId: null,
+          status: "hold",
+          offeredActions: ACTIONS.filter(
+            (action) => !action.blocked && action.exerciseId === exercise.exerciseId,
+          ).map((action) => ({
+            id: action.id,
+            kind: action.action,
+            proposed:
+              action.proposed === null
+                ? null
+                : {
+                    sets: action.proposed.sets,
+                    repMin: action.proposed.repMin,
+                    repMax: action.proposed.repMax,
+                    targetDurationSeconds: action.proposed.targetDurationSeconds,
+                  },
+          })),
         })),
       })),
-    })),
+    ),
   };
 }
 
@@ -1141,6 +1144,7 @@ describe("the fake gateway against the review gates", () => {
         inspiration: [],
         refresh: [],
         previousCycle: previousCyclePrompt(),
+        previousWeeksDiffer: false,
       },
     });
 
@@ -1157,10 +1161,16 @@ describe("the fake gateway against the review gates", () => {
     expect(result.outcome).toBe("ok");
     if (result.outcome !== "ok") return;
 
+    // Added to one day of the week the fake answers with, so the fortnight it
+    // repeats that week into carries it once in each week — which is the once
+    // a week the approved-exercise gate allows.
     const added = result.data.days
       .flatMap((day) => day.exercises)
       .filter((row) => row.sourceType === "inspiration");
-    expect(added.map((row) => row.exerciseId)).toEqual([SLED.exerciseId]);
+    expect(added.map((row) => row.exerciseId)).toEqual([
+      SLED.exerciseId,
+      SLED.exerciseId,
+    ]);
 
     const gated = validateNextCycle(
       result.data,
@@ -1278,6 +1288,7 @@ function reviewInputWithOffer() {
       ],
       refresh: [],
       previousCycle: previousCyclePrompt(),
+      previousWeeksDiffer: false,
     },
   };
 }
@@ -1342,6 +1353,7 @@ function reviewInputWithRefresh() {
         },
       ],
       previousCycle: previousCyclePrompt(),
+      previousWeeksDiffer: false,
     },
   };
 }
