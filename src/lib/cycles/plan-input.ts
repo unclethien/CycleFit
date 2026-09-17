@@ -27,6 +27,16 @@ import {
 
 export const CYCLE_DAY_COUNT = 14;
 
+/**
+ * The planned week the cycle is two of.
+ *
+ * A cycle is a week written once and repeated: the template builds one week and
+ * appends it again, the planner is asked for one week and the server mirrors it,
+ * and the gates count sessions a week at a time. Derived rather than written as
+ * 7 so the two numbers cannot drift apart.
+ */
+export const WEEK_DAY_COUNT = CYCLE_DAY_COUNT / 2;
+
 export const EXERCISE_GROUP_KINDS = ["normal", "superset", "circuit"] as const;
 
 export const PROGRESSION_STRATEGIES = [

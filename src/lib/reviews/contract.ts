@@ -429,15 +429,18 @@ export type NextCycleRefusal = z.infer<typeof nextCycleRefusalSchema>;
 /**
  * Why the deterministic plan stood in for the model's.
  *
- * Three causes rather than one "it failed", because they call for different
+ * Four causes rather than one "it failed", because they call for different
  * words: the model could not be reached, it answered with something that was
- * not a plan, or it answered with a plan the gates refused. Null when nothing
- * fell back.
+ * not a plan, it answered with a plan the gates refused, or the fortnight it
+ * was adapting was not one week repeated, so there was no single week to keep
+ * and its refused plan is reported as that rather than as its own mistake. Null
+ * when nothing fell back.
  */
 export const NEXT_CYCLE_FALLBACK_REASONS = [
   "model_unavailable",
   "invalid_output",
   "failed_gates",
+  "asymmetric_previous",
 ] as const;
 
 export type NextCycleFallbackReason = (typeof NEXT_CYCLE_FALLBACK_REASONS)[number];

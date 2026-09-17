@@ -1,4 +1,4 @@
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import { groupByBucket } from "./candidate-pool";
@@ -11,6 +11,7 @@ import {
   type PlannerProfile,
 } from "./contract";
 import { estimateDayMinutes } from "./estimate-duration";
+import { mirrorDays } from "./mirror-week";
 import type { TemplateBucket } from "./pattern-slugs";
 import { firstWeekWorkoutOffsets, UnsupportedScheduleError } from "./workout-schedule";
 
@@ -264,11 +265,12 @@ export function templateFirstCycle(
 
   // Week one only. Offsets 7-13 fall on the same weekdays, so mirroring them
   // keeps the schedule honest and gives the second week the same sessions to
-  // beat — which is what a two-week cycle is for.
+  // beat — which is what a two-week cycle is for. The same mirror the model's
+  // week goes through, so there is one implementation of "offset + 7".
   const firstWeek: PlanDraftDay[] = [];
   let trainingIndex = 0;
 
-  for (let dayOffset = 0; dayOffset < CYCLE_DAY_COUNT / 2; dayOffset += 1) {
+  for (let dayOffset = 0; dayOffset < WEEK_DAY_COUNT; dayOffset += 1) {
     if (!scheduled.has(dayOffset)) {
       firstWeek.push({ dayOffset, name: "Rest", isRest: true, exercises: [] });
       continue;
@@ -302,10 +304,7 @@ export function templateFirstCycle(
     });
   }
 
-  const days = [
-    ...firstWeek,
-    ...firstWeek.map((day) => ({ ...day, dayOffset: day.dayOffset + 7 })),
-  ];
+  const days = mirrorDays(firstWeek);
 
   const sessionsPerWeek = firstWeek.filter((day) => !day.isRest).length;
 

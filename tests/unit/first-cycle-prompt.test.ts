@@ -93,7 +93,7 @@ function dataBlocks(user: string): string {
 
 describe("the first-cycle prompt", () => {
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v3");
+    expect(PROMPT_VERSION).toBe("first-cycle-v4");
   });
 
   it("offers every candidate exactly once", () => {
@@ -128,8 +128,9 @@ describe("the first-cycle prompt", () => {
       .filter((line) => /^- \d+ \(/.test(line))
       .map((line) => Number(line.slice(2, line.indexOf(" ("))));
 
-    // 0 and 7 are the Saturdays, 2 and 9 the Mondays.
-    expect(offsets).toEqual([0, 2, 7, 9]);
+    // The planned week only: 0 is the Saturday and 2 the Monday. The app
+    // repeats them onto 7 and 9, which fall on the same weekdays.
+    expect(offsets).toEqual([0, 2]);
     for (const offset of offsets) {
       expect(profile.availableDays).toContain(weekdayForOffset(STARTS_ON, offset));
     }
@@ -154,7 +155,7 @@ describe("the first-cycle prompt", () => {
     });
     expect(firstCycleProfileData(input).workoutsPerWeek).toBe(3);
     expect(messagesFor(input).system).toContain(
-      "exactly 3 non-rest workouts in EACH seven-day block: offsets 0-6 and offsets 7-13",
+      "Schedule exactly 3 non-rest workouts in the week.",
     );
   });
 

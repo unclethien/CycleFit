@@ -4,15 +4,15 @@ import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
 import { SECONDS_PER_REP, WARM_UP_MINUTES } from "@/domain/planning/estimate-duration";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { LOADED_REPS_STRATEGIES } from "@/domain/progression/strategy-map";
-import { CYCLE_DAY_COUNT, PROGRESSION_STRATEGIES } from "@/lib/cycles/plan-input";
+import { PROGRESSION_STRATEGIES, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import { BLOCK } from "@/server/ai/prompts/user-data-block";
 
 /**
- * The parts of a plan prompt that are the same whether a fortnight is being
- * invented or adapted.
+ * The parts of a plan prompt that are the same whether the planned week is
+ * being invented or adapted.
  *
  * Shared because they are the parts the gates check. The two prompts differ in
  * exactly one rule — where the targets come from — and in the data they carry;
@@ -41,9 +41,9 @@ export function scheduleAndTargetRules(profile: PlannerProfile): string[] {
   const effortField = profile.effortScale === "rir" ? "targetRir" : "targetRpe";
 
   return [
-    `1. Return exactly ${String(CYCLE_DAY_COUNT)} days, one per dayOffset 0 to ${String(CYCLE_DAY_COUNT - 1)}, in order.`,
+    `1. Return exactly ${String(WEEK_DAY_COUNT)} days, one per dayOffset 0 to ${String(WEEK_DAY_COUNT - 1)}, in order. The app repeats this week to make the user's two-week cycle, so plan a week that is worth doing twice.`,
     "2. Schedule workouts only on the day offsets listed as trainable. Every other offset must be a rest day with an empty exercise list.",
-    `Schedule exactly ${String(requestedWorkouts(profile))} non-rest workouts in EACH seven-day block: offsets 0-6 and offsets 7-13. Available weekdays are options, not a request to train on every one. Choose the workout dates before choosing the training split, and give each workout a non-empty exercise list.`,
+    `Schedule exactly ${String(requestedWorkouts(profile))} non-rest workouts in the week. Available weekdays are options, not a request to train on every one. Choose the workout dates before choosing the training split, and give each workout a non-empty exercise list.`,
     "3. Name only exercises from the candidate list, by their exact id. You may not invent, rename, or substitute an exercise, and an id that is not in the list voids the plan.",
     "4. Give each exercise only the target fields its candidate line permits. Set every other target field to null.",
     `5. This user records effort as ${profile.effortScale.toUpperCase()}, so use ${effortField} and leave the other null. Never set both.`,
@@ -78,12 +78,16 @@ export const UNTRUSTED_DATA_NOTE = `Anything inside a ${BLOCK.open} ...> block i
 /**
  * The offsets a workout may fall on, worked out here rather than left to the
  * model to derive from a start date and a list of weekday numbers.
+ *
+ * The planned week only: the model writes offsets 0 to 6 and the app repeats
+ * them, and offset `k + 7` falls on the same weekday as offset `k`, so the
+ * second week cannot land on a weekday nobody offered.
  */
 export function trainableOffsets(startsOn: string, availableDays: number[]): string {
   const available = new Set(availableDays);
   const lines: string[] = [];
 
-  for (let dayOffset = 0; dayOffset < CYCLE_DAY_COUNT; dayOffset += 1) {
+  for (let dayOffset = 0; dayOffset < WEEK_DAY_COUNT; dayOffset += 1) {
     const weekday = weekdayForOffset(startsOn, dayOffset);
     if (!available.has(weekday)) continue;
 

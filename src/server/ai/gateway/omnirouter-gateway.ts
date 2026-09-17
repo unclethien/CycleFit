@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
+import { mirrorWeek } from "@/domain/planning/mirror-week";
 import {
   COACH_OUTPUT_TOKEN_CAP,
   COACH_REQUEST_DEADLINE_MS,
@@ -29,7 +30,7 @@ import {
   exerciseMediaAnalysisSchema,
   MEDIA_ANALYSIS_SCHEMA_NAME,
 } from "@/server/ai/schemas/media-analysis";
-import { planDraftJsonSchema, planDraftSchema } from "@/server/ai/schemas/plan-draft";
+import { planWeekJsonSchema, planWeekSchema } from "@/server/ai/schemas/plan-draft";
 import type { AiRunWriter, FinishRunInput } from "@/server/repositories/ai-runs";
 
 import {
@@ -101,8 +102,12 @@ export type OmniRouterDeps = {
  */
 const PLANNER_TEMPERATURE = 0.4;
 
-/** The `json_schema.name` the strict response format is registered under. */
-const PLAN_DRAFT_SCHEMA_NAME = "plan_draft_v1";
+/**
+ * The `json_schema.name` the strict response format is registered under. Named
+ * for what the model answers with — one week — rather than for the fortnight
+ * this gateway mirrors it into.
+ */
+const PLAN_WEEK_SCHEMA_NAME = "plan_week_v1";
 const COACH_RESPONSE_SCHEMA_NAME = "coach_response_v1";
 
 /** Conversational, but a proposal must still pick the same option twice. */
@@ -192,11 +197,11 @@ export class OmniRouterGateway implements AiGateway {
         apiKey: config.apiKey,
         model: config.plannerModel,
         messages,
-        schemaName: PLAN_DRAFT_SCHEMA_NAME,
-        jsonSchema: planDraftJsonSchema,
+        schemaName: PLAN_WEEK_SCHEMA_NAME,
+        jsonSchema: planWeekJsonSchema,
         temperature: PLANNER_TEMPERATURE,
       },
-      planDraftSchema,
+      planWeekSchema,
       {
         fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
         ...(this.deps.now ? { now: this.deps.now } : {}),
@@ -206,7 +211,17 @@ export class OmniRouterGateway implements AiGateway {
 
     await runs.finishRun(runId, finishInput(result));
 
-    return envelope(result, runId, "plan_generation", config.apiKey);
+    /*
+     * The model writes one week; the fortnight is the app's own doing.
+     *
+     * Mirrored here, before the envelope leaves this method, because this is
+     * the last place a seven-day payload exists: both planning services store
+     * the answer as an `invalid` draft when a gate refuses it, and every
+     * `plan_drafts` row is read back as fourteen days.
+     */
+    const week = envelope(result, runId, "plan_generation", config.apiKey);
+
+    return week.outcome === "ok" ? { ...week, data: mirrorWeek(week.data) } : week;
   }
 
   async coachReply(

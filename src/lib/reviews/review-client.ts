@@ -113,10 +113,11 @@ export async function postDeterministicPlan(
  * Asks the model for the next cycle, and reports what actually got planned.
  *
  * The answer may say `deterministic`: the model can be unreachable, answer with
- * something that is not a plan, or answer with one the gates refuse, and in all
- * three cases the user still gets a fortnight — with `fallbackReason` saying
- * which happened, so the screen can tell them rather than quietly presenting
- * the engine's plan as the model's.
+ * something that is not a plan, or answer with one the gates refuse — which is
+ * reported differently again when the fortnight being adapted was not one week
+ * repeated. In all of those the user still gets a fortnight, with
+ * `fallbackReason` saying which happened, so the screen can tell them rather
+ * than quietly presenting the engine's plan as the model's.
  *
  * A refusal (no review, a stale one, no model bound) arrives as an `HttpError`
  * carrying the server's own sentence; the response body also names the reason

@@ -20,6 +20,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
  *
+ * Version four asks for one seven-day week instead of a fortnight. The server
+ * repeats it onto offsets 7-13 before any gate runs, so what rule 1 promises
+ * and what the draft holds are still the same plan.
+ *
  * Two ideas run through it. The first is that anything the gates will check,
  * the prompt states as already-computed fact: which day offsets are trainable,
  * which target fields each exercise may carry, how the minute budget is
@@ -34,7 +38,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v3";
+export const PROMPT_VERSION = "first-cycle-v4";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -71,7 +75,7 @@ export function firstCycleProfileData(
 
 function systemMessage(profile: PlannerProfile): string {
   return [
-    "You are a strength coach writing someone's first two-week training cycle.",
+    "You are a strength coach writing the seven-day week that will be someone's first two-week training cycle, repeated.",
     "They have no training history in this app, so there is nothing to progress from: you are choosing sensible starting work, not adapting anything.",
     "",
     "Rules. Every one of these is checked after you answer, and a plan that breaks any of them is discarded:",
@@ -83,7 +87,7 @@ function systemMessage(profile: PlannerProfile): string {
     "",
     UNTRUSTED_DATA_NOTE,
     "",
-    "Write the summary as one short paragraph addressed to the user, explaining the shape of the fortnight. Each explanation says in one sentence why that exercise is there. Put anything you could not honour into warnings.",
+    "Write the summary as one short paragraph addressed to the user, explaining the shape of the week and saying that it repeats for the second week of the fortnight. Each explanation says in one sentence why that exercise is there. Put anything you could not honour into warnings.",
   ].join("\n");
 }
 
@@ -91,7 +95,7 @@ function userMessage(input: PlanGenerationInput): string {
   const { profile, candidates, startsOn } = input;
 
   return [
-    `The cycle starts on ${startsOn}, which is day offset 0.`,
+    `The cycle starts on ${startsOn}, which is day offset 0. Write day offsets 0 to 6; the app repeats that week as offsets 7 to 13.`,
     "",
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),

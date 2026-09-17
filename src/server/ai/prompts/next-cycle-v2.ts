@@ -40,13 +40,19 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
- * Version two adds the refresh block: the review may now offer to rotate a
- * stale accessory, which is the second route this prompt has to an exercise the
+ * Version three asks for one seven-day week rather than a fortnight, and the
+ * server repeats it onto offsets 7-13 before any gate runs. The previous cycle
+ * travels as one week too: the server folds the fortnight's two weeks onto
+ * their shared weekdays first, so a session trained in only one of them is
+ * listed where it belongs instead of being left for the model to move.
+ *
+ * Version two added the refresh block: the review may offer to rotate a stale
+ * accessory, which is the second route this prompt has to an exercise the
  * previous fortnight did not carry. The id changes with the words, so a draft
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v2";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v3";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;
@@ -65,7 +71,7 @@ export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[
 
 function systemMessage(profile: PlannerProfile): string {
   return [
-    "You are a strength coach writing someone's next two-week training cycle, adapted from the fortnight they just finished and reviewed.",
+    "You are a strength coach writing the seven-day week that will be someone's next two-week training cycle, repeated: it is adapted from the fortnight they just finished and reviewed.",
     "Their previous cycle, the review of it, and the moves the app's progression engine will allow are given below. You are choosing among those moves and explaining them, not deriving new numbers.",
     "",
     "Rules. Every one of these is checked after you answer, and a plan that breaks any of them is discarded:",
@@ -74,23 +80,24 @@ function systemMessage(profile: PlannerProfile): string {
     ...setAndBudgetRules(),
     "8. Keep the exercises from the previous cycle. For each one, set allowedActionId to one of the ids in that exercise's offeredActions, and copy that action's proposed targets exactly; where the action proposes nothing, repeat the previous cycle's targets unchanged.",
     "Replace an exercise only where its offeredActions include substitute_exercise: name a candidate in its place, set that row's allowedActionId to null, and give it no more sets and no wider a rep range than the exercise it replaces.",
-    'Where an inspiration block is given, you may also add one of its exercises to one training day in each week of the fortnight: use its exerciseId, set that row\'s allowedActionId to the actionId in the block, set sourceType to "inspiration", copy the sets and the rep range the block states for it, and give it no duration.',
-    "Where a refresh block is given, each of its entries offers to rotate one accessory that has gone stale. To take an offer, drop the entry's exerciseId from every day of the fortnight and put ONE of that entry's candidates in its place: use the candidate's exerciseId, set that row's allowedActionId to the entry's actionId, set sourceType to \"refresh\", copy the sets and the rep range the candidate states, and give it no duration. Take the offer on every day the old exercise appeared, or leave the offer alone and keep the old exercise. Never mix candidates between entries, and never keep an entry's exercise while also planning one of its candidates.",
+    'Where an inspiration block is given, you may also add one of its exercises to one training day in the week: use its exerciseId, set that row\'s allowedActionId to the actionId in the block, set sourceType to "inspiration", copy the sets and the rep range the block states for it, and give it no duration.',
+    "Where a refresh block is given, each of its entries offers to rotate one accessory that has gone stale. To take an offer, drop the entry's exerciseId from every day of the week and put ONE of that entry's candidates in its place: use the candidate's exerciseId, set that row's allowedActionId to the entry's actionId, set sourceType to \"refresh\", copy the sets and the rep range the candidate states, and give it no duration. Take the offer on every day the old exercise appeared, or leave the offer alone and keep the old exercise. Never mix candidates between entries, and never keep an entry's exercise while also planning one of its candidates.",
     'Set sourceType to "progression" when a target moved and "established" when nothing moved. Never state a load or a weight. Use each allowedActionId at most once per day.',
     ...strategyAndLanguageRules(),
     "",
     UNTRUSTED_DATA_NOTE,
     "",
-    "Write the summary as one short paragraph addressed to the user, naming what changed for the fortnight. Each explanation says in one sentence, addressed to the user, why that action was taken. Put anything you could not honour into warnings.",
+    "Write the summary as one short paragraph addressed to the user, naming what changed and saying that the week repeats for the second week of the fortnight. Each explanation says in one sentence, addressed to the user, why that action was taken. Put anything you could not honour into warnings.",
   ].join("\n");
 }
 
 function userMessage(input: PlanGenerationInput, review: ReviewPromptData): string {
   const { profile, candidates, startsOn } = input;
-  const { previousCycle, inspiration, refresh, ...summary } = review;
+  const { previousCycle, previousWeeksDiffer, inspiration, refresh, ...summary } =
+    review;
 
   return [
-    `The cycle starts on ${startsOn}, which is day offset 0.`,
+    `The cycle starts on ${startsOn}, which is day offset 0. Write day offsets 0 to 6; the app repeats that week as offsets 7 to 13.`,
     "",
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),
@@ -104,6 +111,13 @@ function userMessage(input: PlanGenerationInput, review: ReviewPromptData): stri
     `${BLOCK.open} label="review">`,
     JSON.stringify(summary, null, 2),
     BLOCK.close,
+    "",
+    "The previous cycle below is shown as one week. A session that fell only in its second week is listed on the same weekday of that week. Keep every exercise listed.",
+    ...(previousWeeksDiffer
+      ? [
+          "Their previous two weeks differed, so the week below merges them; say in the summary that the cycle is now one week repeated.",
+        ]
+      : []),
     "",
     `${BLOCK.open} label="previous-cycle">`,
     // One line, so a reader — the browser journey's stub included — can take

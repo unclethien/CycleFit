@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { resetAiGateway } from "@/server/ai/gateway";
 import { db, pool } from "@/server/db/client";
 import {
@@ -430,6 +431,55 @@ describe("planning the next cycle from a review", () => {
       const old = oldAt(row);
       expect(row.repMax).toBe(old?.repMax ?? null);
     }
+  });
+
+  it("keeps the two weeks identical when the fortnight it follows was one week", async () => {
+    await trainAndReview();
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    /*
+     * A cycle is a week the app repeats, and the engine's rotation is the one
+     * path that could quietly stop repeating it: it resolves a target per row,
+     * and a row appears twice. So the fortnight it follows is checked to be one
+     * week repeated, and then the fortnight it wrote is held to the same thing.
+     */
+    const weekShape = (rows: PlannedRow[], week: number) =>
+      rows
+        .filter(
+          (row) =>
+            row.dayOffset >= week * WEEK_DAY_COUNT &&
+            row.dayOffset < (week + 1) * WEEK_DAY_COUNT,
+        )
+        .map((row) => [
+          row.dayOffset - week * WEEK_DAY_COUNT,
+          row.position,
+          row.exerciseId,
+          row.sets,
+          row.repMax,
+          row.targetLoadKg,
+          row.targetDurationSeconds,
+        ]);
+
+    const previousPlan = await planOf(previousCycleId);
+    expect(weekShape(previousPlan, 1)).toEqual(weekShape(previousPlan, 0));
+    expect(weekShape(previousPlan, 0).length).toBeGreaterThan(0);
+
+    const plan = await planOf(created.cycleId);
+    expect(weekShape(plan, 1)).toEqual(weekShape(plan, 0));
+
+    const days = await daysOf(created.cycleId);
+    expect(
+      days
+        .filter((day) => day.dayOffset >= WEEK_DAY_COUNT)
+        .map((day) => [day.dayOffset - WEEK_DAY_COUNT, day.isRest, day.name]),
+    ).toEqual(
+      days
+        .filter((day) => day.dayOffset < WEEK_DAY_COUNT)
+        .map((day) => [day.dayOffset, day.isRest, day.name]),
+    );
   });
 
   it("hands back the draft it already planned instead of a second one", async () => {

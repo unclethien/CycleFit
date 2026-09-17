@@ -20,8 +20,9 @@
  *
  * `next_cycle_plan` does the same for a plan: it reads the `previous-cycle`
  * block out of the prompt — the JSON on one line between
- * `<user-data label="previous-cycle">` and `</user-data>` — and answers with
- * that fortnight again, each exercise citing the first action it was offered
+ * `<user-data label="previous-cycle">` and `</user-data>`, the fortnight
+ * already folded onto one week — and answers with that week again, seven days
+ * the app repeats, each exercise citing the first action it was offered
  * and carrying that action's proposed targets. So the journey exercises the
  * real gateway, the real gates, the real diff and the real activation against a
  * plan derived from the app's own data rather than a fixture. A prompt with no
@@ -194,7 +195,12 @@ function untrustedJson(prompt, label) {
 }
 
 /**
- * The reviewed fortnight again, one offered action at a time.
+ * The week the prompt shows again, one offered action at a time.
+ *
+ * The previous cycle arrives folded onto seven days, so copying what is there
+ * is the whole job — and a block carrying fourteen would be answered with
+ * fourteen and refused by the wire schema, loudly, instead of quietly losing a
+ * session.
  *
  * The same rules the prompt states and the fake gateway follows: keep every
  * day, group and exercise; cite the first action each exercise was offered;
@@ -241,7 +247,7 @@ function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode)
   return {
     schemaVersion: PLAN_SCHEMA_VERSION,
     cycleTitle: "Adapted from your last cycle",
-    summary: `The same ${String(days.length)} days as last cycle, with ${String(applied)} of the app's own actions applied.`,
+    summary: `The same ${String(days.length)} days as last cycle's week, repeated, with ${String(applied)} of the app's own actions applied.`,
     warnings: [],
     days,
   };

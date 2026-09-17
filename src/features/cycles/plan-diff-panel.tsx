@@ -41,14 +41,16 @@ const SOURCE_NOTE: Record<"ai" | "deterministic" | "manual", string> = {
  * Why a plan came from the engine after a model was asked.
  *
  * Said in the panel rather than only logged: a user who pressed "Ask AI" and
- * got the engine's plan is owed the reason, and all three of these are the
- * app's doing rather than theirs.
+ * got the engine's plan is owed the reason, and none of these is something they
+ * did wrong.
  */
 const FALLBACK_COPY: Record<string, string | undefined> = {
   model_unavailable: "The model was unavailable, so this is the engine's plan.",
   invalid_output: "The model's answer did not parse, so this is the engine's plan.",
   failed_gates:
     "The model's plan failed the safety checks, so this is the engine's plan.",
+  asymmetric_previous:
+    "Your last cycle's two weeks were different, so this is the engine's plan.",
 };
 
 /** A reason this build does not have copy for still gets a line. */
