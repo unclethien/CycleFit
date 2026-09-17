@@ -1,7 +1,6 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
 import { useController, useForm, type Control } from "react-hook-form";
 
 import {
@@ -16,6 +15,8 @@ import {
 } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { queueCheckin } from "@/features/today/checkin-operation";
+import { useCheckinDay } from "@/features/today/checkin-local-state";
+import { CheckinPrompt } from "@/features/today/checkin-prompt";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { openSheet } from "@/features/ui/sheet-store";
 import type { OfflineDb } from "@/lib/offline/db";
@@ -31,7 +32,11 @@ import {
 } from "@/lib/workouts/checkin-form";
 
 /**
- * The daily check-in (PRODUCT_SPEC §14): a row on Today that opens a sheet.
+ * The daily check-in (PRODUCT_SPEC §14): a card or a row on Today, either of
+ * which opens the same sheet. Unanswered and undismissed for the day it is the
+ * recommendation card, because a row at the bottom of Today was answered
+ * rarely; answered or waved off it is the row, which is what still carries the
+ * queue's status and still opens the sheet for a correction.
  *
  * The first surface that writes through the offline queue rather than posting
  * directly: OFFLINE_SYNC.md §4 requires every mutation to reach Dexie BEFORE the
@@ -70,8 +75,8 @@ export function CheckinSection({
   date: string;
   unitSystem: "imperial" | "metric";
 }) {
-  const { engine, db, state } = useSyncEngine();
-  const [queued, setQueued] = useState(false);
+  const { engine, db, state, queueOwnerId } = useSyncEngine();
+  const { done, skipped, markDone, skipToday } = useCheckinDay(queueOwnerId, date);
 
   function open(): void {
     openSheet((close) => (
@@ -80,13 +85,22 @@ export function CheckinSection({
         unitSystem={unitSystem}
         engine={engine}
         db={db}
-        queued={queued}
+        queued={done}
         onQueued={() => {
-          setQueued(true);
+          markDone();
           close();
         }}
       />
     ));
+  }
+
+  /**
+   * Unanswered and undismissed, the check-in is a recommendation rather than a
+   * row to notice. Once either is true it goes back to being the row, so the
+   * answers can still be updated and the queue's own status is still on screen.
+   */
+  if (!done && !skipped) {
+    return <CheckinPrompt onOpen={open} onSkip={skipToday} />;
   }
 
   return (
@@ -96,11 +110,11 @@ export function CheckinSection({
         iconTint="var(--pink)"
         title="How are you today?"
         subtitle={
-          queued ? "Tap to update your answers" : "Energy, soreness, sleep, bodyweight"
+          done ? "Tap to update your answers" : "Energy, soreness, sleep, bodyweight"
         }
         value={
           <span data-testid="checkin-sync-status">
-            {queued ? SYNC_STATUS_LABELS[state.status] : ""}
+            {done ? SYNC_STATUS_LABELS[state.status] : ""}
           </span>
         }
         accessory="chevron"
@@ -192,7 +206,7 @@ export function CheckinForm({
   unitSystem: "imperial" | "metric";
   engine: SyncEngine | null;
   db: OfflineDb | null;
-  /** Whether a check-in for this date has already been queued this visit. */
+  /** Whether a check-in for this date has already been queued on this device. */
   queued: boolean;
   /** Called once the write is durable and the engine has re-read the queue. */
   onQueued: () => void;

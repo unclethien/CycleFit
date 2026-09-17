@@ -248,6 +248,20 @@ export function TodayScreen() {
             connection anyway.
           */}
           <EndedCycleCard enabled={onboarding.data?.onboarded === true} />
+          {/*
+            The check-in waits for the profile; the workout does not.
+            Its bodyweight field is denominated in the user's own unit, and
+            defaulting an imperial user to kilograms offline would put the wrong
+            unit in front of them at the moment they are least able to notice
+            why. The workout card needs nothing from the profile, so it renders
+            either way — and it is the one the cold start exists for.
+          */}
+          {onboarding.data ? (
+            <CheckinSection
+              date={todayLocalDate()}
+              unitSystem={onboarding.data.unitSystem}
+            />
+          ) : null}
           <WorkoutCard />
           {/*
             Offered only when this deployment has a model behind the coach, and
@@ -265,20 +279,6 @@ export function TodayScreen() {
             />
           ) : null}
           <CycleProgress />
-          {/*
-            The check-in waits for the profile; the workout does not.
-            Its bodyweight field is denominated in the user's own unit, and
-            defaulting an imperial user to kilograms offline would put the wrong
-            unit in front of them at the moment they are least able to notice
-            why. The workout card needs nothing from the profile, so it renders
-            either way — and it is the one the cold start exists for.
-          */}
-          {onboarding.data ? (
-            <CheckinSection
-              date={todayLocalDate()}
-              unitSystem={onboarding.data.unitSystem}
-            />
-          ) : null}
         </>
       ) : null}
 

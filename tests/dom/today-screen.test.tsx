@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +12,9 @@ import {
 } from "@/features/offline/sync-engine-provider";
 import { TodayScreen } from "@/features/today/today-screen";
 import { resetUi } from "@/features/ui/sheet-store";
+import { todayLocalDate } from "@/lib/dates/local-date";
 import { greetingFor } from "@/lib/today/greeting";
+import { clearCheckinFlags, seedCheckinDone } from "../fixtures/checkin-local-state";
 
 /**
  * What `/today` does before it has anything to show.
@@ -131,6 +134,17 @@ function renderScreen(
 
 beforeEach(() => {
   router.replace.mockClear();
+
+  /**
+   * This user already checked in today, on this device.
+   *
+   * Unanswered, the check-in renders as its recommendation card instead of the
+   * row, and the cases below are about the workout card, the offline badge and
+   * the profile gate rather than about which of the two is showing. The cases
+   * that ARE about the card clear the flag themselves.
+   */
+  clearCheckinFlags(USER.id);
+  seedCheckinDone(USER.id, todayLocalDate());
 
   // jsdom has no matchMedia, and the install hint asks it whether the app is
   // running standalone. Not-standalone is the state this screen is normally in.
@@ -344,5 +358,61 @@ describe("today screen", () => {
     // cannot submit would take away the cached workout they opened the app for.
     expect(await screen.findByTestId("today-greeting")).toBeDefined();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the check-in recommendation on today", () => {
+  /** Whether `first` stands before `second` in the rendered document. */
+  function precedes(first: Element, second: Element): boolean {
+    return Boolean(
+      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  }
+
+  it("asks for today's check-in above the workout, not below it", async () => {
+    clearCheckinFlags(USER.id);
+    renderScreen(true);
+
+    const prompt = await screen.findByTestId("checkin-prompt");
+    const workout = await screen.findByTestId("today-workout-none");
+    // The order is the point: answered before training, not after — a row under
+    // the workout card is what left it answered rarely.
+    expect(precedes(prompt, workout)).toBe(true);
+    // Recommended, never a gate: the way into training is untouched beside it.
+    expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
+  });
+
+  it("puts a finished cycle above it, because there is no workout until it is reviewed", async () => {
+    clearCheckinFlags(USER.id);
+    renderScreen(true, null, USER, [
+      {
+        id: "01936b3c-0000-7000-8000-0000000000c4",
+        status: "active",
+        endsOn: "2020-01-01",
+      },
+    ]);
+
+    const ended = await screen.findByTestId("cycle-ended");
+    const prompt = await screen.findByTestId("checkin-prompt");
+    expect(precedes(ended, prompt)).toBe(true);
+  });
+
+  it('takes "Not today" for an answer and leaves the rest of the screen alone', async () => {
+    const user = userEvent.setup();
+    clearCheckinFlags(USER.id);
+    renderScreen(true);
+
+    await screen.findByTestId("checkin-prompt");
+    // Waited for, not assumed: the workout card fills in from its own query,
+    // and "still there afterwards" only means something once it was there.
+    await screen.findByTestId("today-workout-none");
+    await user.click(screen.getByTestId("checkin-prompt-skip"));
+
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+    // Dismissed, not removed: the row is still there to answer later, and the
+    // workout card never noticed any of it.
+    expect(screen.getByTestId("checkin")).toBeDefined();
+    expect(screen.getByTestId("today-workout-none")).toBeDefined();
+    expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
   });
 });

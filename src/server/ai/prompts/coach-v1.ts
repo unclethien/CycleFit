@@ -30,7 +30,7 @@ import type {
  * (docs/AI_SAFETY.md, "Prompt injection").
  */
 
-export const COACH_PROMPT_VERSION = "coach-v1";
+export const COACH_PROMPT_VERSION = "coach-v2";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -94,6 +94,19 @@ function userMessage(input: CoachReplyInput): string {
   return [
     `Today is ${context.today}. Loads are in ${context.unit}.`,
     "Fields with no value are left out.",
+    /*
+     * The scales are spelled out because 1-5 means nothing on its own, and a
+     * model that reads soreness the way it reads energy will congratulate
+     * someone for being wrecked. The unit is spelled out for the same reason a
+     * kilogram bodyweight beside `lb` loads would otherwise be quoted back as a
+     * lift. The note the user may have typed is not here: it is not in the
+     * context at all (docs/AI_SAFETY.md "Privacy").
+     */
+    ...(context.checkin === null
+      ? []
+      : [
+          `Today's check-in, as the user recorded it (1-5; higher energy and sleep are better, higher soreness is worse; bodyweight is kilograms whatever the load unit): ${compact(context.checkin)}`,
+        ]),
     "",
     `${BLOCK.open} label="profile">`,
     compact(profileData(context)),

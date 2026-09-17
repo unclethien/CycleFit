@@ -7,7 +7,11 @@ import type {
   CoachHistoryEntry,
   CoachTurn,
 } from "@/server/ai/gateway/types";
-import { buildCoachMessages, coachInputBytes } from "@/server/ai/prompts/coach-v1";
+import {
+  buildCoachMessages,
+  coachInputBytes,
+  COACH_PROMPT_VERSION,
+} from "@/server/ai/prompts/coach-v1";
 import { BLOCK } from "@/server/ai/prompts/user-data-block";
 import { coachContext, coachReplyInput } from "../fixtures/coach-reply-input";
 
@@ -289,5 +293,94 @@ describe("what the prompt costs", () => {
     });
 
     expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET * 0.8);
+  });
+});
+
+/**
+ * Today's check-in is the one thing in the prompt the user typed this morning,
+ * and it arrives as four bare numbers on a 1-5 scale. What the prompt has to
+ * carry with them is what they mean — a model that reads soreness the way it
+ * reads energy congratulates someone for being wrecked, and a kilogram
+ * bodyweight beside pound loads gets quoted back as a lift.
+ *
+ * And the note the user may have typed beside them is not in the context at
+ * all, which is the point of assembling the context field by field.
+ */
+describe("today's check-in in the prompt", () => {
+  const CHECKIN_LINE = "Today's check-in, as the user recorded it";
+
+  it("states the numbers, the direction of each scale, and the unit", () => {
+    const prompt = userMessage(
+      coachReplyInput({
+        // Pounds everywhere else on this user's screen; the bodyweight is
+        // still kilograms, because that is how it is stored.
+        context: { ...coachContext, unit: "lb" },
+      }),
+    );
+
+    expect(prompt).toContain(
+      `${CHECKIN_LINE} (1-5; higher energy and sleep are better, higher soreness is worse; bodyweight is kilograms whatever the load unit):`,
+    );
+    expect(prompt).toContain(
+      '{"energy":4,"soreness":2,"sleepQuality":3,"bodyweightKg":78.5}',
+    );
+  });
+
+  it("says nothing at all on a day with neither a check-in nor a weigh-in", () => {
+    const prompt = userMessage(
+      coachReplyInput({ context: { ...coachContext, checkin: null } }),
+    );
+
+    expect(prompt).not.toContain(CHECKIN_LINE);
+  });
+
+  it("carries a weigh-in with no check-in behind it, and leaves the rest out", () => {
+    const prompt = userMessage(
+      coachReplyInput({
+        context: {
+          ...coachContext,
+          checkin: {
+            energy: null,
+            soreness: null,
+            sleepQuality: null,
+            bodyweightKg: 81.2,
+          },
+        },
+      }),
+    );
+
+    // The header's "fields with no value are left out" rule covers the three
+    // questions nobody answered; inventing a zero for them would record "not
+    // sore at all" for a user who said nothing.
+    expect(prompt).toContain(CHECKIN_LINE);
+    expect(prompt).toContain('{"bodyweightKg":81.2}');
+  });
+
+  it("is a new prompt generation, because it changed what the model is told", () => {
+    // `ai_runs.prompt_version` is how a reply is traced back to the text that
+    // produced it, and this text now describes the person as well as the plan.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v2");
+  });
+
+  it("writes the four numbers and no fifth key", () => {
+    const prompt = userMessage(coachReplyInput());
+    const line = prompt.split("\n").find((row) => row.startsWith(CHECKIN_LINE));
+    if (line === undefined) throw new Error("the prompt has no check-in line");
+
+    const recorded = JSON.parse(line.slice(line.indexOf("{"))) as Record<
+      string,
+      unknown
+    >;
+
+    /**
+     * The keys, not a search for one note's text: the note never reaches this
+     * function because it is not a field of `CoachContextCheckin`, and the only
+     * way a later edit could put one here is by writing a key that is not one
+     * of these four. What a real note does against a real database is
+     * coach-conversation.test.ts's assertion.
+     */
+    expect(Object.keys(recorded).sort()).toEqual(
+      ["bodyweightKg", "energy", "sleepQuality", "soreness"].sort(),
+    );
   });
 });

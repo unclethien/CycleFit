@@ -137,7 +137,7 @@ The coach turn (`coachReply`) is a `fast`-role call with a strict
 from the actions the server computed before the prompt was built. It cannot
 write a weight, a rep count or a set count as a change — a target change exists
 only as an option id the app minted. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v1`); the conversation service and the safety
+(`prompt_version` `coach-v2`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The client half is `src/lib/coach/coach-client.ts` and `src/features/coach/`.

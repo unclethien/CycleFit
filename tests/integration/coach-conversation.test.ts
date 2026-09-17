@@ -5,8 +5,10 @@ import { uuidv7 } from "uuidv7";
 import { db, pool } from "@/server/db/client";
 import {
   aiRuns,
+  bodyweightEntries,
   coachMessages,
   coachThreads,
+  dailyCheckins,
   equipment,
   exerciseLogs,
   exercises,
@@ -442,8 +444,20 @@ describe("what the coach is shown", () => {
     expect(prompt).not.toContain(ownerId);
     expect(prompt).toContain("Coach squat fixture");
     expect(Object.keys(input.context).sort()).toEqual(
-      ["cycle", "equipmentSlugs", "history", "profile", "today", "unit"].sort(),
+      [
+        "checkin",
+        "cycle",
+        "equipmentSlugs",
+        "history",
+        "profile",
+        "today",
+        "unit",
+      ].sort(),
     );
+    // Nothing was recorded this morning, so there is nothing to tell the coach
+    // about how the user feels — and the prompt leaves the line out entirely.
+    expect(input.context.checkin).toBeNull();
+    expect(prompt).not.toContain("Today's check-in");
     expect(input.context.today).toBe(TODAY); // the owner's local date, not the server's
     expect(input.context.cycle?.id).toBe(cycleId);
     expect(input.context.history).toEqual([
@@ -457,6 +471,119 @@ describe("what the coach is shown", () => {
       "rest_today",
       "reset_plan",
     ]);
+  });
+
+  /**
+   * What the coach is told about how the user feels today.
+   *
+   * The four numbers are a deliberate widening of the input allowlist
+   * (docs/AI_SAFETY.md "Privacy"): a coach that cannot see the user slept badly
+   * is advising somebody else. The note beside them is not, and the assertion
+   * that it is absent from the whole gateway input is the guard on that — the
+   * context selects named columns, so a later edit that spreads the row fails
+   * here rather than in production.
+   */
+  describe("today's check-in in the context", () => {
+    const NOTE = "Tweaked my lower back moving a sofa on Sunday";
+
+    it("carries the ratings and the weigh-in, and no part of the note", async () => {
+      await db.insert(dailyCheckins).values({
+        userId: ownerId,
+        date: TODAY,
+        energy: 2,
+        soreness: 4,
+        sleepQuality: 2,
+        notes: NOTE,
+      });
+      await db
+        .insert(bodyweightEntries)
+        .values({ userId: ownerId, measuredOn: TODAY, weightKg: "78.50" });
+
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "Should I train today?");
+
+      const input = capture.seen();
+      expect(input.context.checkin).toEqual({
+        energy: 2,
+        soreness: 4,
+        sleepQuality: 2,
+        // A numeric column arrives as a string; the context turns it into a
+        // number so the prompt does not quote a weight back in quotes.
+        bodyweightKg: 78.5,
+      });
+
+      const messages = buildCoachMessages(input);
+      const asked = messages.find((entry) => entry.role === "user")?.content;
+      if (typeof asked !== "string") throw new Error("the prompt has no user message");
+
+      expect(asked).toContain("Today's check-in, as the user recorded it");
+      expect(asked).toContain('"soreness":4');
+      expect(asked).not.toContain(NOTE);
+      // Belt and braces: nothing anywhere in the input the gateway receives,
+      // prompt or envelope.
+      expect(JSON.stringify(messages)).not.toContain("sofa");
+      expect(JSON.stringify(input)).not.toContain("sofa");
+    });
+
+    it("reports a weigh-in with no check-in behind it as exactly that", async () => {
+      await db
+        .insert(bodyweightEntries)
+        .values({ userId: ownerId, measuredOn: TODAY, weightKg: "81.20" });
+
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?");
+
+      // Weighed but not asked: three unanswered questions, not three zeroes.
+      expect(capture.seen().context.checkin).toEqual({
+        energy: null,
+        soreness: null,
+        sleepQuality: null,
+        bodyweightKg: 81.2,
+      });
+    });
+
+    it("treats a note-only check-in as no check-in, so the prompt spends nothing on it", async () => {
+      await db.insert(dailyCheckins).values({
+        userId: ownerId,
+        date: TODAY,
+        notes: NOTE,
+      });
+
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?");
+
+      const input = capture.seen();
+      expect(input.context.checkin).toBeNull();
+
+      const asked = buildCoachMessages(input).find(
+        (entry) => entry.role === "user",
+      )?.content;
+      if (typeof asked !== "string") throw new Error("the prompt has no user message");
+      // An empty block behind a sentence of scale instructions is worse than
+      // silence, and the note itself never had a path here either way.
+      expect(asked).not.toContain("Today's check-in");
+      expect(JSON.stringify(input)).not.toContain("sofa");
+    });
+
+    it("ignores what another user recorded today", async () => {
+      await db.insert(dailyCheckins).values({
+        userId: otherId,
+        date: TODAY,
+        energy: 5,
+        soreness: 1,
+        sleepQuality: 5,
+        notes: NOTE,
+      });
+
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?");
+
+      expect(capture.seen().context.checkin).toBeNull();
+    });
   });
 });
 
