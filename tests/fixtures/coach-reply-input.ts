@@ -71,6 +71,12 @@ export const coachContext: CoachContext = {
     restrictions: [],
   },
   equipmentSlugs: ["barbell"],
+  checkin: {
+    energy: 4,
+    soreness: 2,
+    sleepQuality: 3,
+    bodyweightKg: 78.5,
+  },
   history: [
     {
       exerciseId: COACH_EXERCISE_ID,

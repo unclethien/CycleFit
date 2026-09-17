@@ -9,12 +9,15 @@ import {
 } from "@/lib/workouts/load-units";
 import type {
   CoachContext,
+  CoachContextCheckin,
   CoachContextCycle,
   CoachContextProfile,
   CoachHistoryEntry,
 } from "@/server/ai/gateway/types";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
+  bodyweightEntries,
+  dailyCheckins,
   equipment,
   exercises,
   movementPatterns,
@@ -34,8 +37,13 @@ import { localDate, resolveTimeZone } from "@/server/time/zone";
  * What the coach is told, assembled field by field (docs/AI_SAFETY.md
  * "Privacy"). Every value here is a named column or a number derived from the
  * log; nothing is a row spread into JSON, so adding a column to a table cannot
- * widen the prompt. Check-in narratives, bodyweight, credentials and other
- * users' records have no path in.
+ * widen the prompt.
+ *
+ * That includes today's four check-in numbers — energy, soreness, sleep
+ * quality and bodyweight in kilograms — which the coach is now told, because a
+ * coach that cannot see the user slept badly gives advice for someone else.
+ * The check-in's free-text note is not among the columns selected, so it has no
+ * path in; neither do credentials or any other user's records.
  *
  * The log is handed over as computed facts — sessions completed, the last
  * working sets — so the model explains rather than derives, and an exercise
@@ -63,7 +71,7 @@ export async function assembleCoachContext(
     stored?.unitSystem === "imperial" ? "imperial" : "metric";
   const unit = entryUnitFor(unitSystem);
 
-  const [equipmentRows, restrictionRows] = await Promise.all([
+  const [equipmentRows, restrictionRows, checkin] = await Promise.all([
     tx
       .select({ slug: equipment.slug })
       .from(userEquipment)
@@ -87,6 +95,7 @@ export async function assembleCoachContext(
         ),
       )
       .orderBy(asc(movementRestrictions.id)),
+    readCheckin(tx, userId, today),
   ]);
 
   const profile: CoachContextProfile | null =
@@ -135,12 +144,64 @@ export async function assembleCoachContext(
       profile,
       equipmentSlugs: equipmentRows.map((row) => row.slug),
       history,
+      checkin,
     },
     cycle: cycleRow
       ? { id: cycleRow.id, revision: cycleRow.revision, status: cycleRow.status }
       : null,
     timeZone,
   };
+}
+
+/**
+ * Today's check-in numbers, from the two tables that record them.
+ *
+ * Named columns, never the row: `notes` is not selected, so the sentence a user
+ * typed into the check-in cannot reach a prompt even if a later edit here
+ * spreads what comes back. Null when today has no number at all; with one
+ * table present the other's numbers are simply absent, which the prompt's
+ * "fields with no value are left out" rule already covers.
+ */
+async function readCheckin(
+  tx: TransactionRunner,
+  userId: string,
+  today: string,
+): Promise<CoachContextCheckin | null> {
+  const [[recorded], [weighIn]] = await Promise.all([
+    tx
+      .select({
+        energy: dailyCheckins.energy,
+        soreness: dailyCheckins.soreness,
+        sleepQuality: dailyCheckins.sleepQuality,
+      })
+      .from(dailyCheckins)
+      .where(and(eq(dailyCheckins.userId, userId), eq(dailyCheckins.date, today)))
+      .limit(1),
+    tx
+      .select({ weightKg: bodyweightEntries.weightKg })
+      .from(bodyweightEntries)
+      .where(
+        and(
+          eq(bodyweightEntries.userId, userId),
+          eq(bodyweightEntries.measuredOn, today),
+        ),
+      )
+      .limit(1),
+  ]);
+
+  const checkin: CoachContextCheckin = {
+    energy: recorded?.energy ?? null,
+    soreness: recorded?.soreness ?? null,
+    sleepQuality: recorded?.sleepQuality ?? null,
+    // A `numeric` column comes back as a string, as the applier writes it.
+    bodyweightKg: weighIn === undefined ? null : Number(weighIn.weightKg),
+  };
+
+  // A row can exist with nothing in it worth telling the model: the form lets
+  // a user save a note alone, and the note never comes here. Four nulls would
+  // still spend a sentence of scale instructions on an empty block, so an
+  // empty day reads as no check-in at all.
+  return Object.values(checkin).every((value) => value === null) ? null : checkin;
 }
 
 type CycleRow = typeof trainingCycles.$inferSelect;

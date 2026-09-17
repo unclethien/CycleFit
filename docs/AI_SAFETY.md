@@ -404,11 +404,16 @@ server itself will fetch. Both are checked before anything is stored.
 - **Coach input allowlist.** `coachReply` input is assembled field by field in
   `src/server/services/coach-context.ts`: the profile fields the planner reads,
   equipment slugs, restriction descriptions and patterns, this plan's days and
-  planned exercises, per-exercise history counts and last working sets, the
-  offers, the coach preferences, and the conversation's own messages. The
-  user's time zone, display name, email and every other account's data stay
-  out of the prompt, and `ai_runs` stores hashes of the message and the
-  conversation rather than their text.
+  planned exercises, per-exercise history counts and last working sets, today's
+  check-in ratings (energy, soreness, sleep quality) and today's bodyweight in
+  kilograms, the offers, the coach preferences, and the conversation's own
+  messages. Those four check-in numbers do go to the model provider on every
+  coach turn — a coach that cannot see the user slept badly is advising
+  somebody else — and the check-in's free-text **note** never does: it is not a
+  field of the context and not a column the assembler selects. The user's time
+  zone, display name, email and every other account's data stay out of the
+  prompt, and `ai_runs` stores hashes of the message and the conversation
+  rather than their text.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
   session length, previous cycle, cycle review, progression state, allowed

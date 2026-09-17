@@ -221,9 +221,25 @@ export type CoachContextProfile = {
 };
 
 /**
+ * Today's check-in as the user recorded it, numbers only.
+ *
+ * There is no field for the note, and that absence is the mechanism rather
+ * than an omission: the allowlist is why a sentence someone typed into the
+ * check-in never reaches a provider (docs/AI_SAFETY.md "Privacy"). Kilograms
+ * whatever unit the user enters loads in, because that is how it is stored.
+ */
+export type CoachContextCheckin = {
+  energy: number | null;
+  soreness: number | null;
+  sleepQuality: number | null;
+  bodyweightKg: number | null;
+};
+
+/**
  * Everything the coach is told about the user, assembled field by field by the
- * conversation service (docs/AI_SAFETY.md "Privacy"). No check-in narrative,
- * no bodyweight, no credentials, no other user.
+ * conversation service (docs/AI_SAFETY.md "Privacy"). Today's check-in ratings
+ * and bodyweight are in; the check-in note, credentials and every other user's
+ * data are not.
  */
 export type CoachContext = {
   today: string;
@@ -232,6 +248,8 @@ export type CoachContext = {
   profile: CoachContextProfile | null;
   equipmentSlugs: string[];
   history: CoachHistoryEntry[];
+  /** Null when the user recorded neither a check-in nor a weigh-in today. */
+  checkin: CoachContextCheckin | null;
 };
 
 /**

@@ -204,7 +204,12 @@ contract: docs/DATA_MODEL.md.
 
 - **Today screen** (`/today`): a greeting by time of day and name, today's
   workout, check-in, estimated duration, progression explanation, previous
-  performance, start, reschedule, upcoming; rest-day state.
+  performance, start, reschedule, upcoming; rest-day state. The check-in is
+  offered first, above the workout: it is answered before training, and it is
+  what the coach reads and what the cycle review measures soreness from. It is
+  recommended, never required — "Not today" puts it away until the next local
+  date, it never blocks or delays the workout, and once answered or dismissed
+  it stays available as a row for the rest of the day.
 - **Take rest today**: brings the nearest later rest day in the same plan week
   forward and shifts the workouts between them by one day, preserving their
   order and the cycle's own dates. It never crosses a plan week, never drops a

@@ -19,6 +19,11 @@ import {
   type OfflineDb,
 } from "@/lib/offline/db";
 import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
+import {
+  clearCheckinFlags,
+  seedCheckinDone,
+  seedCheckinSkipped,
+} from "../fixtures/checkin-local-state";
 
 /**
  * The first surface that writes through the offline queue.
@@ -28,9 +33,14 @@ import { listGroupOps, CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
  * affect whether that local write lands. Which is why the fetch stub here
  * rejects — a check-in typed in a gym basement has to be durable anyway.
  *
- * The form lives in a sheet opened from a row, and the sheet renders outside
- * the screen's provider the way the signed-in layout mounts it — so the tests
- * go through the row, and the status they read back is the row's.
+ * The form lives in a sheet, and the sheet renders outside the screen's
+ * provider the way the signed-in layout mounts it — so the tests go through
+ * whichever surface opened it, and the status they read back is the row's.
+ *
+ * Which surface that is depends on two per-day flags this device keeps: the
+ * recommendation card until today is answered or waved off, the row after. The
+ * cases about the queue seed "answered" so they exercise the row; the cases
+ * about the card clear it.
  */
 
 const DATE = "2026-09-07";
@@ -82,14 +92,49 @@ function renderSection(unitSystem: "imperial" | "metric", userId = USER_ID) {
   );
 }
 
-/** Taps the row, which is the only way into the form. */
+/**
+ * The check-in with nobody signed in yet, which is what the section sees while
+ * the queue's owner is still unknown.
+ */
+function renderWithoutOwner(unitSystem: "imperial" | "metric") {
+  return render(
+    <>
+      <CheckinSection date={DATE} unitSystem={unitSystem} />
+      <Sheets />
+    </>,
+  );
+}
+
+/** Taps the row, which is one of the two ways into the form. */
 async function openCheckin(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(screen.getByTestId("checkin"));
   await screen.findByTestId("checkin-form");
 }
 
+/** Taps the recommendation card, which is the other. */
+async function openFromPrompt(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByTestId("checkin-prompt-open"));
+  await screen.findByTestId("checkin-form");
+}
+
+/**
+ * Both fixture users checked in today already, so the section renders its row.
+ *
+ * Unanswered it renders the recommendation card instead, and the cases below
+ * are about the queue, the payload and the honest status rather than about
+ * which presentation is showing. The cases that ARE about the card clear the
+ * flag first.
+ */
+function seedAnswered(): void {
+  for (const userId of [USER_ID, OTHER_USER_ID]) {
+    clearCheckinFlags(userId);
+    seedCheckinDone(userId, DATE);
+  }
+}
+
 beforeEach(async () => {
   await clearQueue();
+  seedAnswered();
   // Offline for every test unless a case says otherwise: the write must not
   // depend on the request succeeding.
   vi.stubGlobal(
@@ -99,6 +144,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const userId of [USER_ID, OTHER_USER_ID]) clearCheckinFlags(userId);
   resetSyncEngine();
   resetUi();
   vi.unstubAllGlobals();
@@ -140,9 +186,12 @@ describe("daily check-in", () => {
 
   it("offers to update rather than save once a check-in has been queued", async () => {
     const user = userEvent.setup();
+    // Nothing answered yet, so the way in is the card and the sheet is offering
+    // a first answer rather than a correction.
+    clearCheckinFlags(USER_ID);
     renderSection("metric");
 
-    await openCheckin(user);
+    await openFromPrompt(user);
     expect(screen.getByTestId("save-checkin").textContent).toBe("Save check-in");
     await user.click(screen.getByTestId("checkin-energy-4"));
     await user.click(screen.getByTestId("save-checkin"));
@@ -218,10 +267,14 @@ describe("daily check-in", () => {
     expect(screen.getByRole("dialog")).toBeDefined();
   });
 
-  it("shows no status at all until something has been queued", () => {
+  it("claims no sync status at all until something has been queued", () => {
+    clearCheckinFlags(USER_ID);
     renderSection("metric");
 
-    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+    // Nothing is queued, so there is nothing to report on — and PRODUCT_SPEC
+    // §14 forbids a status for data that does not exist. The card carries none.
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+    expect(screen.queryByTestId("checkin-sync-status")).toBeNull();
   });
 
   it("re-reads the queue before it reveals a status, and only then drains", async () => {
@@ -241,13 +294,14 @@ describe("daily check-in", () => {
       return { sent: 0, reauthRequired: false, failedGroups: [], retryGroups: [] };
     });
 
+    clearCheckinFlags(USER_ID);
     renderSection("metric");
     // The provider's own start() refreshes and drains on mount; this test is
     // about what submitting does, so only what follows it is counted.
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     calls.length = 0;
 
-    await openCheckin(user);
+    await openFromPrompt(user);
     await user.click(screen.getByTestId("checkin-energy-2"));
     await user.click(screen.getByTestId("save-checkin"));
 
@@ -308,8 +362,9 @@ describe("daily check-in", () => {
       .spyOn(db.pendingOps, "add")
       .mockRejectedValue(new Error("QuotaExceededError"));
 
+    clearCheckinFlags(USER_ID);
     renderSection("metric");
-    await openCheckin(user);
+    await openFromPrompt(user);
     await user.click(screen.getByTestId("checkin-energy-5"));
     await user.click(screen.getByTestId("save-checkin"));
 
@@ -318,8 +373,124 @@ describe("daily check-in", () => {
     // check-in" for something that was never recorded anywhere.
     expect(screen.getByRole("dialog")).toBeDefined();
     expect(screen.getByTestId("save-checkin").textContent).toBe("Save check-in");
-    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+    // And nothing behind it claims a status, because nothing was recorded.
+    expect(screen.queryByTestId("checkin-sync-status")).toBeNull();
 
     add.mockRestore();
+  });
+});
+
+describe("which surface the check-in offers itself as", () => {
+  it("takes a first answer from the card and leaves the row reporting the queue", async () => {
+    const user = userEvent.setup();
+    clearCheckinFlags(USER_ID);
+    renderSection("metric");
+
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+    expect(screen.queryByTestId("checkin")).toBeNull();
+
+    await openFromPrompt(user);
+    await user.click(screen.getByTestId("checkin-sleepQuality-3"));
+    await user.click(screen.getByTestId("save-checkin"));
+
+    await waitFor(async () => expect(await queuedOps()).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Answered, the recommendation is spent and the row takes over — with the
+    // queue's own word on where the answer is, which is the only honest one.
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+    expect(screen.getByTestId("checkin")).toBeDefined();
+    await waitFor(() =>
+      expect(screen.getByTestId("checkin-sync-status").textContent).not.toBe(""),
+    );
+  });
+
+  it("does not ask again after a reload on the day it was answered", () => {
+    // What the seeded flag stands for: a check-in queued from this device
+    // earlier today, before the page was closed and opened again.
+    renderSection("metric");
+
+    expect(screen.getByTestId("checkin")).toBeDefined();
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+  });
+
+  it("asks again the next day, however yesterday was answered", () => {
+    clearCheckinFlags(USER_ID);
+    seedCheckinDone(USER_ID, "2026-09-06");
+    renderSection("metric");
+
+    // A stored date rather than a flag is what makes this free: the day on
+    // screen and the day answered simply stop matching at midnight.
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+    expect(screen.queryByTestId("checkin")).toBeNull();
+  });
+
+  it("keeps one account's answer from speaking for the next one on the phone", () => {
+    clearCheckinFlags(USER_ID);
+    clearCheckinFlags(OTHER_USER_ID);
+    seedCheckinDone(OTHER_USER_ID, DATE);
+    renderSection("metric", USER_ID);
+
+    // localStorage is shared by every account that signs in here, so an
+    // unsuffixed key would hide this user's check-in behind somebody else's.
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+    expect(screen.queryByTestId("checkin")).toBeNull();
+  });
+
+  it("still offers the check-in while the queue's owner is unknown", () => {
+    // No provider, so there is no id to scope the flags to. Reading and writing
+    // nothing is the safe answer: an extra card, never a swallowed one.
+    expect(() => renderWithoutOwner("metric")).not.toThrow();
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+  });
+
+  it("leaves the card up when the sheet is closed without an answer", async () => {
+    const user = userEvent.setup();
+    clearCheckinFlags(USER_ID);
+    renderSection("metric");
+
+    await openFromPrompt(user);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Nothing was queued, so nothing was answered — and the recommendation is
+    // dismissed only by "Not today", never by walking away from the sheet.
+    expect(await queuedOps()).toHaveLength(0);
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+  });
+
+  it("puts the recommendation away for the day, and offers the row instead", async () => {
+    const user = userEvent.setup();
+    clearCheckinFlags(USER_ID);
+    renderSection("metric");
+
+    await user.click(screen.getByTestId("checkin-prompt-skip"));
+
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+    // Skipped is not refused: the row still opens the same sheet, and claims no
+    // status because nothing has been queued.
+    expect(screen.getByTestId("checkin")).toBeDefined();
+    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+  });
+
+  it("remembers a 'Not today' across a reload for the rest of the day", () => {
+    clearCheckinFlags(USER_ID);
+    seedCheckinSkipped(USER_ID, DATE);
+    renderSection("metric");
+
+    // The skip is a stored date, like the answer: a fresh mount reads it back
+    // rather than starting the day's recommendation over.
+    expect(screen.queryByTestId("checkin-prompt")).toBeNull();
+    expect(screen.getByTestId("checkin")).toBeDefined();
+    expect(screen.getByTestId("checkin-sync-status").textContent).toBe("");
+  });
+
+  it("recommends again the day after a 'Not today'", () => {
+    clearCheckinFlags(USER_ID);
+    seedCheckinSkipped(USER_ID, "2026-09-06");
+    renderSection("metric");
+
+    expect(screen.getByTestId("checkin-prompt")).toBeDefined();
+    expect(screen.queryByTestId("checkin")).toBeNull();
   });
 });
