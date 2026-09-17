@@ -301,6 +301,12 @@ const PATHS = {
   ),
 
   /* ---- objects ---- */
+  // A rounded speech rectangle with a tail at the lower left. No dots
+  // inside: three of them at tab-bar size close up into a smudge, and the
+  // set is single-weight strokes rather than fills.
+  bubble: (
+    <path d="M20.5 7.9a3.4 3.4 0 0 0-3.4-3.4H6.9A3.4 3.4 0 0 0 3.5 7.9v6.2a3.4 3.4 0 0 0 3.4 3.4h.7v3.4l4.2-3.4h5.3a3.4 3.4 0 0 0 3.4-3.4Z" />
+  ),
   person: (
     <>
       <circle cx="12" cy="8" r="3.8" />

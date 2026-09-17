@@ -236,200 +236,209 @@ export function CoachConversation({
 
   return (
     <>
-      <section className="card" data-testid="coach-disclosure">
-        <p className="small">
-          <Icon name="info" /> {coachName} is an AI, not a coach, physiotherapist or
-          doctor. It only knows what this app has recorded, it can be wrong, and it
-          cannot change your plan — anything it suggests comes to you to approve.
-        </p>
-      </section>
-
-      {!aiEnabled ? (
-        <section className="card" data-testid="coach-unavailable">
+      {/*
+        The transcript scrolls; the box you type in does not. Keeping the
+        composer out of this scroller is what puts it on screen the moment the
+        panel opens, however long the conversation above it has grown.
+      */}
+      <div className="coach-scroll">
+        <section className="card" data-testid="coach-disclosure">
           <p className="small">
-            The coach is not available on this deployment. Your plan, your workouts and
-            the rest-day and reset controls all still work.
+            <Icon name="info" /> {coachName} is an AI, not a coach, physiotherapist or
+            doctor. It only knows what this app has recorded, it can be wrong, and it
+            cannot change your plan — anything it suggests comes to you to approve.
           </p>
         </section>
-      ) : null}
 
-      {offline ? (
-        <p className="muted small" data-testid="coach-offline">
-          {availability === "reauth"
-            ? "Sign in again to talk to the coach. Your workouts still log offline."
-            : "The coach needs a connection. Your workouts still log offline."}
-        </p>
-      ) : null}
-
-      {aiEnabled ? (
-        <section
-          className="coach-log"
-          aria-label={`Conversation with ${coachName}`}
-          data-testid="coach-messages"
-        >
-          {conversation.isPending && threadId !== null ? (
-            <p className="muted small">Loading your conversation…</p>
-          ) : null}
-
-          {messages.length === 0 && localQuestion === null ? (
-            <p className="muted small" data-testid="coach-empty">
-              Nothing asked yet. Only you can see this conversation.
+        {!aiEnabled ? (
+          <section className="card" data-testid="coach-unavailable">
+            <p className="small">
+              The coach is not available on this deployment. Your plan, your workouts
+              and the rest-day and reset controls all still work.
             </p>
-          ) : null}
+          </section>
+        ) : null}
 
-          {messages.map((message) => (
-            <Bubble key={message.id} message={message} coachName={coachName} />
-          ))}
+        {offline ? (
+          <p className="muted small" data-testid="coach-offline">
+            {availability === "reauth"
+              ? "Sign in again to talk to the coach. Your workouts still log offline."
+              : "The coach needs a connection. Your workouts still log offline."}
+          </p>
+        ) : null}
 
-          {localQuestion !== null ? (
-            <div className="bub me" data-testid="coach-local-question">
-              {localQuestion.text}
-            </div>
-          ) : null}
+        {aiEnabled ? (
+          <section
+            className="coach-log"
+            aria-label={`Conversation with ${coachName}`}
+            data-testid="coach-messages"
+          >
+            {conversation.isPending && threadId !== null ? (
+              <p className="muted small">Loading your conversation…</p>
+            ) : null}
 
-          {sending !== null || pending !== null ? (
-            <div className="bub coach thinking" aria-busy="true">
-              {coachName} is thinking…
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+            {messages.length === 0 && localQuestion === null ? (
+              <p className="muted small" data-testid="coach-empty">
+                Nothing asked yet. Only you can see this conversation.
+              </p>
+            ) : null}
 
-      {/*
+            {messages.map((message) => (
+              <Bubble key={message.id} message={message} coachName={coachName} />
+            ))}
+
+            {localQuestion !== null ? (
+              <div className="bub me" data-testid="coach-local-question">
+                {localQuestion.text}
+              </div>
+            ) : null}
+
+            {sending !== null || pending !== null ? (
+              <div className="bub coach thinking" aria-busy="true">
+                {coachName} is thinking…
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {/*
         Announced, not focused: a reply arriving must not take the caret out of
         the box someone is typing the next question into.
       */}
-      <p
-        role="status"
-        aria-live="polite"
-        className="small dim"
-        data-testid="coach-status"
-      >
-        {status}
-      </p>
-
-      {pending !== null ? (
-        <Button size="sm" onClick={() => void stop()} data-testid="coach-stop">
-          Stop
-        </Button>
-      ) : null}
-
-      {failure !== null ? (
-        <div
-          className="card"
-          role={failure.reason === "cancelled" ? "status" : "alert"}
-          data-testid="coach-failure"
+        <p
+          role="status"
+          aria-live="polite"
+          className="small dim"
+          data-testid="coach-status"
         >
-          <p className={failure.reason === "cancelled" ? "small" : "small err"}>
-            {failure.message}
-          </p>
-          {failure.retryable ? (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => void send(failure.text)}
-              data-testid="coach-retry"
-            >
-              Try again
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+          {status}
+        </p>
 
-      {proposal !== null ? (
-        <CoachProposalReview
-          proposal={proposal}
-          coachName={coachName}
-          onSettled={() => setProposal(null)}
-        />
-      ) : null}
-
-      {aiEnabled && messages.length === 0 ? (
-        <div className="coach-starters" data-testid="coach-starters">
-          {STARTERS.map((starter) => (
-            <button
-              key={starter}
-              type="button"
-              className="starter"
-              onClick={() => applyStarter(starter)}
-            >
-              {starter}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <form
-        className="coach-composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send(draft);
-        }}
-      >
-        <label className="small dim" htmlFor="coach-message">
-          Your message
-        </label>
-        <TextArea
-          id="coach-message"
-          ref={composer}
-          rows={3}
-          value={draft}
-          maxLength={COACH_USER_MESSAGE_LIMIT}
-          disabled={!aiEnabled || offline || busy}
-          placeholder={`Ask ${coachName} about your plan`}
-          onChange={(event) => setDraft(event.target.value)}
-          data-testid="coach-input"
-        />
-        <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            icon="sparkles"
-            disabled={!canSend}
-            data-testid="coach-send"
-          >
-            {busy ? "Asking…" : "Ask"}
+        {pending !== null ? (
+          <Button size="sm" onClick={() => void stop()} data-testid="coach-stop">
+            Stop
           </Button>
-          {threadId !== null && !confirmDelete ? (
-            <Button
-              size="sm"
-              icon="trash"
-              disabled={busy}
-              onClick={() => setConfirmDelete(true)}
-              data-testid="coach-delete"
-            >
-              Delete conversation
-            </Button>
-          ) : null}
-        </div>
-      </form>
+        ) : null}
 
-      {confirmDelete ? (
-        <section className="card" data-testid="coach-delete-confirm">
-          <p className="small">
-            Delete this conversation and every message in it? Your plan, your workouts
-            and any change you already approved stay exactly as they are.
-          </p>
-          <div className="row" style={{ gap: 8, marginTop: 8 }}>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => void remove()}
-              data-testid="coach-delete-confirm-button"
-            >
-              Delete
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => setConfirmDelete(false)}
-              data-testid="coach-delete-keep"
-            >
-              Keep it
-            </Button>
+        {failure !== null ? (
+          <div
+            className="card"
+            role={failure.reason === "cancelled" ? "status" : "alert"}
+            data-testid="coach-failure"
+          >
+            <p className={failure.reason === "cancelled" ? "small" : "small err"}>
+              {failure.message}
+            </p>
+            {failure.retryable ? (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void send(failure.text)}
+                data-testid="coach-retry"
+              >
+                Try again
+              </Button>
+            ) : null}
           </div>
-        </section>
-      ) : null}
+        ) : null}
+
+        {proposal !== null ? (
+          <CoachProposalReview
+            proposal={proposal}
+            coachName={coachName}
+            onSettled={() => setProposal(null)}
+          />
+        ) : null}
+
+        {aiEnabled && messages.length === 0 ? (
+          <div className="coach-starters" data-testid="coach-starters">
+            {STARTERS.map((starter) => (
+              <button
+                key={starter}
+                type="button"
+                className="starter"
+                onClick={() => applyStarter(starter)}
+              >
+                {starter}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="coach-foot">
+        <form
+          className="coach-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send(draft);
+          }}
+        >
+          <label className="small dim" htmlFor="coach-message">
+            Your message
+          </label>
+          <TextArea
+            id="coach-message"
+            ref={composer}
+            rows={3}
+            value={draft}
+            maxLength={COACH_USER_MESSAGE_LIMIT}
+            disabled={!aiEnabled || offline || busy}
+            placeholder={`Ask ${coachName} about your plan`}
+            onChange={(event) => setDraft(event.target.value)}
+            data-testid="coach-input"
+          />
+          <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              icon="sparkles"
+              disabled={!canSend}
+              data-testid="coach-send"
+            >
+              {busy ? "Asking…" : "Ask"}
+            </Button>
+            {threadId !== null && !confirmDelete ? (
+              <Button
+                size="sm"
+                icon="trash"
+                disabled={busy}
+                onClick={() => setConfirmDelete(true)}
+                data-testid="coach-delete"
+              >
+                Delete conversation
+              </Button>
+            ) : null}
+          </div>
+        </form>
+
+        {confirmDelete ? (
+          <section className="card" data-testid="coach-delete-confirm">
+            <p className="small">
+              Delete this conversation and every message in it? Your plan, your workouts
+              and any change you already approved stay exactly as they are.
+            </p>
+            <div className="row" style={{ gap: 8, marginTop: 8 }}>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => void remove()}
+                data-testid="coach-delete-confirm-button"
+              >
+                Delete
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setConfirmDelete(false)}
+                data-testid="coach-delete-keep"
+              >
+                Keep it
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </div>
     </>
   );
 }

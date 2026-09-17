@@ -219,8 +219,170 @@ async function askFromPlan(page: Page, question: string): Promise<void> {
   await page.goto("/plan");
   await page.getByTestId("plan-coach-entry").click();
   await expect(page.getByTestId("coach-panel")).toBeVisible({ timeout: 20_000 });
+  // An empty conversation still opens onto the box, with nothing to scroll to.
+  await expectComposerOnScreen(page);
   await page.getByTestId("coach-input").fill(question);
   await page.getByTestId("coach-send").click();
+}
+
+/**
+ * Shorter than any portrait phone this ships to: an iPhone SE is 667 tall and
+ * its keyboard about 260, so with a 300px keyboard this window leaves less room
+ * than any device would. The footer has to fit whatever height the cap leaves,
+ * so the budget sits below every device instead of matching one of them.
+ */
+const PHONE = { width: 393, height: 620 };
+
+/** A generous status bar and a home indicator, fed to `env()` through CDP. */
+const SAFE_AREA = { top: 59, bottom: 34 };
+
+/** How much of the window a keyboard is pretended to be covering. */
+const KEYBOARD = 300;
+
+/** Three rows of 17px text plus the field's padding: the text box at rest. */
+const RESTING_TEXTAREA = 92;
+/** The least of the transcript that has to show at rest for it to be readable. */
+const TRANSCRIPT_FLOOR = 100;
+/** One row plus the padding: the least the text box may shrink to under a keyboard. */
+const SHRUNK_TEXTAREA = 52;
+
+/**
+ * Long enough that two turns outgrow the panel, which is the case the footer
+ * exists for: with the composer inside the scroller it would be below the fold.
+ */
+const LONG_QUESTIONS = [
+  "My plan says one workout today and I have about forty minutes in a busy gym, so what should I keep and what should I drop if the rack is taken when I get there?",
+  "If I feel fine afterwards, is it worth adding a second lighter session later in the week, and which exercises would you put in it given what is already on the plan?",
+] as const;
+
+/**
+ * The handle the fake viewport leaves on `window`: shrink it by `covered`
+ * pixels and announce it, which is all an on-screen keyboard does to a page.
+ * No automation protocol raises a real one — `navigator.virtualKeyboard` needs
+ * hardware behind it, and `interactive-widget` is not WebKit's yet.
+ */
+type Keyboarded = { coverViewport: (covered: number) => void };
+
+/** Replaces `window.visualViewport` with one this test can shrink. */
+function installFakeViewport(): void {
+  const fake = new EventTarget() as EventTarget & {
+    height: number;
+    width: number;
+    offsetTop: number;
+    offsetLeft: number;
+    pageTop: number;
+    pageLeft: number;
+    scale: number;
+  };
+  fake.height = window.innerHeight;
+  fake.width = window.innerWidth;
+  fake.offsetTop = 0;
+  fake.offsetLeft = 0;
+  fake.pageTop = 0;
+  fake.pageLeft = 0;
+  fake.scale = 1;
+
+  Object.defineProperty(window, "visualViewport", {
+    configurable: true,
+    get: () => fake,
+  });
+
+  (window as unknown as Keyboarded).coverViewport = (covered: number) => {
+    fake.height = window.innerHeight - covered;
+    fake.dispatchEvent(new Event("resize"));
+  };
+}
+
+async function cover(page: Page, covered: number): Promise<void> {
+  await page.evaluate((px) => {
+    (window as unknown as { coverViewport: (pixels: number) => void }).coverViewport(
+      px,
+    );
+  }, covered);
+}
+
+/**
+ * `env(safe-area-inset-*)` is `0px` on every desktop browser, so the notch is
+ * emulated: the panel's height has to clear a real inset, not a zero one. The
+ * assertions read `--sat` back rather than assuming, so a build that ignores
+ * the experimental command still measures something true.
+ */
+async function overrideSafeArea(page: Page): Promise<void> {
+  try {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setSafeAreaInsetsOverride", {
+      insets: { top: SAFE_AREA.top, bottom: SAFE_AREA.bottom },
+    });
+  } catch {
+    // Left at zero; `resolvedInset` reports what the cascade actually got.
+  }
+}
+
+/** What `var(--sat)` resolves to, whether or not the override took. */
+async function resolvedInset(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.paddingTop = "var(--sat)";
+    document.body.append(probe);
+    const value = Number.parseFloat(getComputedStyle(probe).paddingTop);
+    probe.remove();
+    return value;
+  });
+}
+
+/** The transcript's visible height and the height of what it holds. */
+async function transcriptHeights(
+  page: Page,
+): Promise<{ visible: number; content: number }> {
+  return page.evaluate(() => {
+    const scroller = document.querySelector(".coach-scroll");
+    if (scroller === null) throw new Error("the transcript has to be laid out");
+    return { visible: scroller.clientHeight, content: scroller.scrollHeight };
+  });
+}
+
+async function boxOf(locator: Locator): Promise<{ y: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (box === null) throw new Error("the element has to be laid out to be measured");
+  return box;
+}
+
+/** The band of the window still in use: the whole of it unless one is given. */
+/**
+ * Inside the band is not enough on its own: the frame clips paint but not
+ * layout, so a footer taller than the space the frame leaves it can still
+ * measure inside the band while its lower half is under the frame's edge.
+ * The footer has to fit the frame, and the box you type in has to stay a box.
+ */
+async function expectFooterFitsFrame(page: Page, panel: Locator): Promise<void> {
+  const frame = await boxOf(panel);
+  const send = await boxOf(page.getByTestId("coach-send"));
+  expect(
+    send.y + send.height,
+    "the Ask button inside the panel's frame",
+  ).toBeLessThanOrEqual(frame.y + frame.height + 1);
+  const input = await boxOf(page.getByTestId("coach-input"));
+  expect(
+    input.height,
+    "the text box still has a line to type on",
+  ).toBeGreaterThanOrEqual(SHRUNK_TEXTAREA);
+}
+
+async function expectComposerOnScreen(
+  page: Page,
+  band?: { top: number; bottom: number },
+): Promise<void> {
+  const limits = band ?? {
+    top: 0,
+    bottom: await page.evaluate(() => window.innerHeight),
+  };
+  for (const testId of ["coach-input", "coach-send"]) {
+    const box = await boxOf(page.getByTestId(testId));
+    expect(box.y, `${testId} top edge`).toBeGreaterThanOrEqual(limits.top - 1);
+    expect(box.y + box.height, `${testId} bottom edge`).toBeLessThanOrEqual(
+      limits.bottom + 1,
+    );
+  }
 }
 
 test.describe("asking the coach in a browser", () => {
@@ -406,6 +568,9 @@ test.describe("asking the coach in a browser", () => {
 
       await page.getByTestId("coach-bubble").click();
       await expect(panel).toBeVisible();
+      // Reopened over a transcript and a review, the box to type the next
+      // question into is on screen rather than below the fold of a scroller.
+      await expectComposerOnScreen(page);
       // The same pending review, not a re-asked question: one request, still open.
       await expect(panel.getByTestId("coach-proposal")).toBeVisible();
       expect((await planState(cycleId)).requests).toEqual([
@@ -526,6 +691,111 @@ test.describe("asking the coach in a browser", () => {
       const after = await planState(cycleId);
       expect(after.revision).toBe(activated);
       expect(after.requests).toEqual([{ status: "cancelled", kind: "edit" }]);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("keeps the composer on screen under a long transcript and a keyboard", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Typing");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+
+      await page.addInitScript(installFakeViewport);
+      await overrideSafeArea(page);
+      await page.setViewportSize(PHONE);
+      await page.goto(`/plan/${cycleId}`);
+
+      await page.getByTestId("cycle-coach-entry").click();
+      const panel = page.getByTestId("coach-panel");
+      await expect(panel).toBeVisible({ timeout: 20_000 });
+      const inset = await resolvedInset(page);
+      test.info().annotations.push({
+        type: "safe-area-inset",
+        description:
+          inset === SAFE_AREA.top
+            ? "env(safe-area-inset-top) overridden through CDP"
+            : `CDP override unavailable; --sat measured ${String(inset)}px`,
+      });
+      await expectComposerOnScreen(page);
+
+      // A transcript taller than the panel. Inside the scroller it would have
+      // carried the composer off the bottom with it.
+      for (const question of LONG_QUESTIONS) {
+        await page.getByTestId("coach-input").fill(question);
+        await page.getByTestId("coach-send").click();
+        await expect(page.getByTestId("coach-input")).toHaveValue("", {
+          timeout: 60_000,
+        });
+      }
+      // The transcript has to outgrow the panel for this to prove anything —
+      // and it has to be a real reading pane while it does, because the frame
+      // clips paint and a scroller squeezed to its own padding still reports
+      // overflow and still takes clicks.
+      const transcript = await transcriptHeights(page);
+      expect(transcript.visible, "the transcript at rest").toBeGreaterThanOrEqual(
+        TRANSCRIPT_FLOOR,
+      );
+      expect(transcript.content).toBeGreaterThan(transcript.visible);
+      await expectComposerOnScreen(page);
+
+      // Now the keyboard. The window keeps its height — that is the iOS case
+      // this is standing in for — and only the visual viewport shrinks.
+      const windowHeight = await page.evaluate(() => window.innerHeight);
+      const band = { top: 0, bottom: windowHeight - KEYBOARD };
+      // With room to spare the text box keeps its three rows; shrinking is for
+      // the keyboard, not the resting state.
+      const restingInPanel = await boxOf(page.getByTestId("coach-input"));
+      expect(restingInPanel.height).toBeGreaterThanOrEqual(RESTING_TEXTAREA);
+      await cover(page, KEYBOARD);
+
+      await expect(panel).toHaveAttribute("style", /--kb:\s*300px/);
+      await expectComposerOnScreen(page, band);
+      await expectFooterFitsFrame(page, panel);
+      // Lifted, not pushed off the top: the height cap gives back whatever the
+      // bottom edge took, so the panel still starts below the notch.
+      expect((await boxOf(panel)).y).toBeGreaterThanOrEqual(inset - 1);
+
+      // The keyboard going away leaves the panel where it rested.
+      await cover(page, 0);
+      await expect(panel).toHaveAttribute("style", /--kb:\s*0px/);
+      await expectComposerOnScreen(page);
+      expect(
+        Math.abs((await boxOf(page.getByTestId("coach-input"))).y - restingInPanel.y),
+      ).toBeLessThanOrEqual(1);
+
+      // The same fixed element given the whole screen. This is a client
+      // navigation, so the fake viewport survives it: record where the
+      // composer rests on the route, then raise the keyboard again. The page
+      // header is taller here, so this is the presentation with the least
+      // room under a keyboard.
+      await page.getByTestId("coach-panel-expand").click();
+      await expect(page).toHaveURL(/\/coach$/, { timeout: 20_000 });
+      await expect(page.getByTestId("coach-input")).toBeVisible({ timeout: 20_000 });
+      await expect(panel).toHaveAttribute("style", /--kb:\s*0px/);
+      await expectComposerOnScreen(page);
+      const resting = await boxOf(page.getByTestId("coach-input"));
+      expect(resting.height).toBeGreaterThanOrEqual(RESTING_TEXTAREA);
+      expect((await transcriptHeights(page)).visible).toBeGreaterThanOrEqual(
+        TRANSCRIPT_FLOOR,
+      );
+
+      await cover(page, KEYBOARD);
+      await expect(panel).toHaveAttribute("style", /--kb:\s*300px/);
+      await expectComposerOnScreen(page, band);
+      await expectFooterFitsFrame(page, panel);
+
+      // And the keyboard going away leaves no jump behind.
+      await cover(page, 0);
+      await expect(panel).toHaveAttribute("style", /--kb:\s*0px/);
+      await expectComposerOnScreen(page);
+      expect(
+        Math.abs((await boxOf(page.getByTestId("coach-input"))).y - resting.y),
+      ).toBeLessThanOrEqual(1);
     } finally {
       await authenticator.dispose();
     }

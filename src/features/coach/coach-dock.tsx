@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 
 import { Icon } from "@/components/icon";
 import { minimizeCoach, openCoach } from "@/features/coach/coach-panel-store";
+import { useKeyboardInset } from "@/features/ui/use-keyboard-inset";
 
 /**
  * The coach's bubble and the one frame its conversation is ever drawn in.
@@ -52,6 +53,16 @@ export function CoachDock({
   const minimize = useRef<HTMLButtonElement>(null);
   const asPanel = view === "panel";
   const panelOpen = asPanel && !frameHidden;
+
+  /*
+   * How much of the screen the on-screen keyboard is covering, published to
+   * the stylesheet. The frame is fixed to the viewport, so on iOS — where the
+   * keyboard does not resize the layout viewport — the composer would sit
+   * behind it. The rules read `--kb` to lift the frame's bottom edge onto the
+   * keyboard and take the same amount off its height. Both presentations are
+   * the same fixed element, so both get it.
+   */
+  const keyboard = useKeyboardInset();
 
   /*
    * Focus moves into the panel as it opens and back to whatever opened it — the
@@ -112,7 +123,7 @@ export function CoachDock({
         data-testid="coach-bubble"
         onClick={() => openCoach()}
       >
-        <Icon name="sparkles" />
+        <Icon name="bubble" />
       </button>
 
       <section
@@ -123,6 +134,7 @@ export function CoachDock({
         aria-modal={asPanel ? "false" : undefined}
         aria-label={asPanel ? coachName : undefined}
         hidden={frameHidden}
+        style={{ "--kb": `${String(keyboard)}px` } as CSSProperties}
         onKeyDown={asPanel ? onKeyDown : undefined}
         data-testid="coach-panel"
       >
@@ -148,7 +160,7 @@ export function CoachDock({
                 aria-label={`Open ${coachName} full screen`}
                 data-testid="coach-panel-expand"
               >
-                <Icon name="expand" />
+                <Icon name="chevronUp" />
               </Link>
               <button
                 type="button"
@@ -158,7 +170,7 @@ export function CoachDock({
                 data-testid="coach-panel-minimize"
                 onClick={() => minimizeCoach()}
               >
-                <Icon name="minimize" />
+                <Icon name="chevronDown" />
               </button>
             </>
           ) : (
