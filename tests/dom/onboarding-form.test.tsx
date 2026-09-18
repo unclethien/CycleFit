@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OnboardingForm,
   type OnboardingCatalogs,
+  WAITING_PACE,
+  type WaitingPace,
 } from "@/features/onboarding/onboarding-form";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
@@ -80,18 +82,40 @@ const WEIGHT_KG = 79.83;
 
 let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 
-function renderForm(state: OnboardingState = BLANK_STATE): void {
+function renderForm(
+  state: OnboardingState = BLANK_STATE,
+  pace: WaitingPace = WAITING_PACE,
+): ReturnType<typeof render> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
-      <OnboardingForm state={state} catalogs={CATALOGS} />
+      <OnboardingForm state={state} catalogs={CATALOGS} pace={pace} />
       <Sheets />
     </QueryClientProvider>,
   );
 }
+
+/** A JSON body of the shape `/api/cycles` answers with. */
+function cyclesListing(cycles: { id: string }[]): Response {
+  return new Response(JSON.stringify({ cycles }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** What a proxy answers when the server has not finished: no JSON, one status. */
+function gatewayTimeout(): Response {
+  return new Response("<html>524</html>", {
+    status: 524,
+    headers: { "content-type": "text/html" },
+  });
+}
+
+/** The reads that recover a plan after a gateway timeout: instant, few. */
+const QUICK_PACE: WaitingPace = { slowAfterMs: 0, attempts: 4, intervalMs: 0 };
 
 type User = ReturnType<typeof userEvent.setup>;
 type Gap = { days?: boolean; goal?: boolean; measurements?: boolean };
@@ -942,5 +966,228 @@ describe("onboarding form", () => {
         equipmentSlugs: [],
       }).success,
     ).toBe(false);
+  });
+  it("shows the week being written while the plan is generating, then opens it", async () => {
+    const user = userEvent.setup();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const answer = answering({ cycles: [] });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/cycles/generate"
+        ? held.then(() => answer(url, init))
+        : answer(url, init),
+    );
+    renderForm();
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    const waiting = await screen.findByTestId("plan-waiting");
+    expect(waiting.getAttribute("role")).toBe("status");
+    // Busy belongs on the form, not on the live region, whose changes some
+    // assistive tech would otherwise hold back until it cleared.
+    expect(waiting.getAttribute("aria-busy")).toBeNull();
+    expect(screen.getByTestId("onboarding-form").getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    // The pressed button is gone; the heading has the focus it would have dropped.
+    expect(document.activeElement).toBe(waiting.querySelector("h2"));
+    expect(waiting.getAttribute("data-mood")).toBe("writing");
+    expect(waiting.textContent).toContain("Writing your first week");
+    // The last step and its buttons give way to it; nothing is left to press.
+    expect(screen.queryByTestId("onboarding-step")).toBeNull();
+    expect(screen.queryByTestId("onboarding-starts-on")).toBeNull();
+    expect(screen.queryByTestId("save-onboarding")).toBeNull();
+    // Seven day columns: the shape of what is being written.
+    expect(waiting.querySelectorAll(".planwait-day")).toHaveLength(7);
+
+    release();
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(
+        "/plan/01936b3c-0000-7000-8000-0000000000c1",
+      ),
+    );
+  });
+
+  it("stops promising a quick answer once the wait runs long", async () => {
+    const user = userEvent.setup();
+    const answer = answering({ cycles: [] });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/cycles/generate"
+        ? new Promise<Response>(() => undefined)
+        : answer(url, init),
+    );
+    renderForm(BLANK_STATE, { ...WAITING_PACE, slowAfterMs: 0 });
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-waiting").getAttribute("data-mood")).toBe("slow"),
+    );
+    expect(screen.getByTestId("plan-waiting").textContent).toContain(
+      "up to two minutes",
+    );
+  });
+
+  it("reads the plan back when the connection gave up before the server did", async () => {
+    const user = userEvent.setup();
+    let releaseListing = (): void => undefined;
+    const heldListing = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    let cyclesReads = 0;
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/cycles/generate") return Promise.resolve(gatewayTimeout());
+      if (url === "/api/cycles") {
+        cyclesReads += 1;
+        // The read that decided to generate, then the first read-back, both
+        // empty; the one after that is held so the recovering state is on
+        // screen long enough to be seen, and then lists the plan.
+        if (cyclesReads <= 2) return Promise.resolve(cyclesListing([]));
+        return heldListing.then(() => cyclesListing([{ id: "landed-anyway" }]));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    renderForm(BLANK_STATE, QUICK_PACE);
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-waiting").getAttribute("data-mood")).toBe(
+        "recovering",
+      ),
+    );
+    expect(screen.getByTestId("plan-waiting").textContent).toContain(
+      "The connection gave up first",
+    );
+
+    releaseListing();
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith("/plan/landed-anyway"),
+    );
+    // The plan is there, so there is nothing to report and nothing to plan by hand.
+    expect(screen.queryByTestId("planning-error")).toBeNull();
+  });
+
+  it("reports the timeout once the list has stayed empty", async () => {
+    const user = userEvent.setup();
+    let cyclesReads = 0;
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/cycles/generate") return Promise.resolve(gatewayTimeout());
+      if (url === "/api/cycles") {
+        cyclesReads += 1;
+        return Promise.resolve(cyclesListing([]));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    renderForm(BLANK_STATE, QUICK_PACE);
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    const failure = await screen.findByTestId("planning-error");
+    expect(failure.textContent).toContain("Request failed (524)");
+    expect(failure.querySelector('a[href="/plan/new"]')).not.toBeNull();
+    // One read decided to generate; the pace's worth of reads looked for the plan.
+    expect(cyclesReads).toBe(1 + QUICK_PACE.attempts);
+    expect(router.push).not.toHaveBeenCalled();
+    // The form is back for another go, with the answers it was given.
+    expect(screen.queryByTestId("plan-waiting")).toBeNull();
+    expect(screen.getByTestId("save-onboarding")).toBeDefined();
+    expect((screen.getByTestId("onboarding-starts-on") as HTMLInputElement).value).toBe(
+      todayLocalDate(),
+    );
+  });
+
+  it("stops reading back and routes nowhere once the screen is gone", async () => {
+    const user = userEvent.setup();
+    let cyclesReads = 0;
+    let releaseListing = (): void => undefined;
+    const heldListing = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/cycles/generate") return Promise.resolve(gatewayTimeout());
+      if (url === "/api/cycles") {
+        cyclesReads += 1;
+        if (cyclesReads <= 2) return Promise.resolve(cyclesListing([]));
+        return heldListing.then(() => cyclesListing([{ id: "landed-later" }]));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    const view = renderForm(BLANK_STATE, QUICK_PACE);
+
+    await fillValidForm(user);
+    await submitForm(user);
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-waiting").getAttribute("data-mood")).toBe(
+        "recovering",
+      ),
+    );
+
+    // The user has left for another screen while the list was being read.
+    view.unmount();
+    releaseListing();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Whatever that read answered, nobody is routed away from where they went.
+    expect(router.push).not.toHaveBeenCalled();
+    expect(cyclesReads).toBeLessThanOrEqual(3);
+  });
+
+  it("does not read back after a refusal the server made itself", async () => {
+    const user = userEvent.setup();
+    let cyclesReads = 0;
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/cycles/generate") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: "You already have an active cycle." },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url === "/api/cycles") {
+        cyclesReads += 1;
+        return Promise.resolve(cyclesListing([]));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ onboardedAt: "2026-08-25T22:00:00.000Z" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    renderForm(BLANK_STATE, QUICK_PACE);
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    expect((await screen.findByTestId("planning-error")).textContent).toContain(
+      "You already have an active cycle.",
+    );
+    // The server answered; nothing is being written, so nothing is waited for.
+    expect(cyclesReads).toBe(1);
   });
 });

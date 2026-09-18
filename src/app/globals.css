@@ -2684,6 +2684,49 @@ body.resting .app-shell {
     flex: 1;
     min-width: 0;
   }
+  /* Waiting for the first plan: seven day columns of placeholder rows, the
+     shape of the week being written, over the copy that says what is
+     happening. The columns pulse in turn on opacity alone; the reduced-motion
+     rule above stops them and leaves the static shape. */
+  .planwait {
+    text-align: center;
+    padding: 40px 16px 8px;
+  }
+  .planwait-week {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 8px;
+    max-width: 320px;
+    margin: 0 auto 24px;
+    padding: 0;
+    list-style: none;
+  }
+  .planwait-day {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    animation: planpulse 1.6s ease-in-out infinite;
+    animation-delay: calc(var(--i) * 60ms);
+  }
+  .planwait-day i {
+    display: block;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--surface-3);
+  }
+  .planwait-day i:first-child {
+    height: 10px;
+    background: var(--acc-soft);
+  }
+  .planwait h2 {
+    margin: 0 0 6px;
+    text-wrap: balance;
+  }
+  .planwait p {
+    max-width: 34ch;
+    margin: 0 auto;
+    text-wrap: pretty;
+  }
   /* Detail page: tags under the header, the thumbnail slot beside the title. */
   .detail-tags {
     display: flex;
@@ -3436,6 +3479,15 @@ body.resting .app-shell {
   }
   to {
     transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes planpulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
     opacity: 1;
   }
 }

@@ -14,14 +14,20 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { Button } from "@/components/controls";
+import { PlanWaiting, type PlanWaitingMood } from "@/features/onboarding/plan-waiting";
 import { AboutYouStep } from "@/features/onboarding/steps/about-you-step";
 import { EquipmentStep } from "@/features/onboarding/steps/equipment-step";
 import { StartStep } from "@/features/onboarding/steps/start-step";
 import { YourWeekStep } from "@/features/onboarding/steps/your-week-step";
+import {
+  awaitWrittenCycle,
+  mayHaveLandedAnyway,
+  type PollPace,
+} from "@/lib/cycles/await-written-cycle";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
@@ -32,7 +38,7 @@ import {
 } from "@/lib/onboarding/profile";
 import { deviceTimeZone } from "@/lib/profile/timezone";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { onboardingKeys } from "@/lib/query/keys";
+import { cycleKeys, onboardingKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
 import type { EquipmentOption } from "@/server/repositories/taxonomy";
 
@@ -89,12 +95,32 @@ export type OnboardingCatalogs = {
   movementPatterns: { id: string; name: string; slug: string }[];
 };
 
+/**
+ * How the waiting screen keeps time.
+ *
+ * `slowAfterMs` is when its copy stops promising "under a minute": the quick
+ * planner answers in about half of it, so a wait that reaches it is a real
+ * one and is told so. The poll is what runs after a connection has given up on
+ * the generate call (`mayHaveLandedAnyway`): two minutes of reads, five
+ * seconds apart, which covers the planner's own request budget plus one
+ * repair. Tests hand in a faster pace; the screen is otherwise the same.
+ */
+export type WaitingPace = PollPace & { slowAfterMs: number };
+
+export const WAITING_PACE: WaitingPace = {
+  slowAfterMs: 30_000,
+  attempts: 24,
+  intervalMs: 5_000,
+};
+
 export function OnboardingForm({
   state,
   catalogs,
+  pace = WAITING_PACE,
 }: {
   state: OnboardingState;
   catalogs: OnboardingCatalogs;
+  pace?: WaitingPace;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -142,6 +168,27 @@ export function OnboardingForm({
   const [startsOn, setStartsOn] = useState(today);
   const [startsOnIssue, setStartsOnIssue] = useState<string | null>(null);
   const sending = useRef(false);
+  /**
+   * What the waiting screen says. `slow` flips after `pace.slowAfterMs` of one
+   * wait; `recovering` while the cycle list is being read back after the
+   * connection dropped the generate call. Both are reset when a wait starts.
+   */
+  const [slow, setSlow] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  /**
+   * Aborted when this screen unmounts. The landing is a mutation, and a
+   * mutation runs on after the component that started it has gone; without
+   * this it would keep reading the cycle list from wherever the user went
+   * next and then route them away from there.
+   */
+  const leaving = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    leaving.current = controller;
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   const generate = useGenerateFirstCycle();
 
@@ -157,6 +204,9 @@ export function OnboardingForm({
    * not sent.
    */
   async function landAfterSaving(opensOn: string): Promise<void> {
+    setSlow(false);
+    setRecovering(false);
+
     const { cycles } = await fetchJson<{ cycles: unknown[] }>("/api/cycles");
 
     if (cycles.length > 0) {
@@ -164,11 +214,43 @@ export function OnboardingForm({
       return;
     }
 
-    const generated = await generate.mutateAsync({ startsOn: opensOn });
-    router.push(`/plan/${generated.cycleId}`);
+    let cycleId: string;
+    try {
+      cycleId = (await generate.mutateAsync({ startsOn: opensOn })).cycleId;
+    } catch (error) {
+      // A proxy that gave up waiting answered before the server did, and the
+      // server is most likely still writing. Reporting now would send the user
+      // off to plan by hand a minute before their plan appears, so the list
+      // is read back first and the failure stands only if it stays empty.
+      if (!mayHaveLandedAnyway(error)) throw error;
+
+      setRecovering(true);
+      const written = await awaitWrittenCycle(pace, leaving.current?.signal);
+      if (leaving.current?.signal.aborted) return;
+      if (written === null) throw error;
+      // The generate hook's own success path did this; a plan found by reading
+      // it back needs the same, or the plan list opens stale.
+      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+      cycleId = written;
+    }
+
+    if (leaving.current?.signal.aborted) return;
+    router.push(`/plan/${cycleId}`);
   }
 
   const land = useMutation<void, Error, string>({ mutationFn: landAfterSaving });
+
+  useEffect(() => {
+    if (!land.isPending) return;
+    const timer = setTimeout(() => {
+      setSlow(true);
+    }, pace.slowAfterMs);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [land.isPending, pace.slowAfterMs]);
+
+  const mood: PlanWaitingMood = recovering ? "recovering" : slow ? "slow" : "writing";
 
   const save = useMutation({
     mutationFn: (input: Onboarding) =>
@@ -266,13 +348,22 @@ export function OnboardingForm({
       <div className="wprog">
         <i style={{ width: `${String(((step + 1) / STEPS.length) * 100)}%` }} />
       </div>
-      <p className="muted small" data-testid="onboarding-step">
-        Step {step + 1} of {STEPS.length} · {STEPS[step]!.title}
-      </p>
+      {land.isPending ? null : (
+        <p className="muted small" data-testid="onboarding-step">
+          Step {step + 1} of {STEPS.length} · {STEPS[step]!.title}
+        </p>
+      )}
 
+      {/*
+        While the plan is being written the form's last step gives way to the
+        waiting screen, but stays mounted underneath: the answers on it are
+        what a failure hands back, and its submit guard is what keeps a stray
+        Enter from starting a second generation.
+      */}
       <form
         noValidate
         data-testid="onboarding-form"
+        aria-busy={land.isPending}
         onKeyDown={(event) => {
           /*
            * Enter in a text field means Continue on the steps before the last.
@@ -294,12 +385,13 @@ export function OnboardingForm({
           void form.handleSubmit(submit)(event);
         }}
       >
+        {land.isPending ? <PlanWaiting mood={mood} /> : null}
         {step === 0 ? <AboutYouStep form={form} refused={refused} /> : null}
         {step === 1 ? <YourWeekStep form={form} refused={refused} /> : null}
         {step === 2 ? (
           <EquipmentStep form={form} refused={refused} catalogs={catalogs} />
         ) : null}
-        {step === 3 ? (
+        {step === 3 && !land.isPending ? (
           <StartStep
             form={form}
             refused={refused}
@@ -321,7 +413,7 @@ export function OnboardingForm({
 
         {land.isError ? (
           <p className="small err" role="alert" data-testid="planning-error">
-            {land.error.message} Your answers are saved —{" "}
+            {land.error.message} Your answers are saved. Try again, or{" "}
             <Link href="/plan/new">plan manually</Link> instead.
           </p>
         ) : null}
@@ -334,42 +426,40 @@ export function OnboardingForm({
           click did after the handlers have run, submits the form. Pressing
           Continue on the third step would save the profile.
         */}
-        <div className="wiznav">
-          {step > 0 ? (
-            <Button
-              key="back"
-              disabled={busy}
-              onClick={goBack}
-              data-testid="onboarding-back"
-            >
-              Back
-            </Button>
-          ) : null}
-          {step < last ? (
-            <Button
-              key="next"
-              variant="primary"
-              onClick={() => void goNext()}
-              data-testid="onboarding-next"
-            >
-              Continue
-            </Button>
-          ) : (
-            <Button
-              key="save"
-              variant="primary"
-              type="submit"
-              disabled={busy}
-              data-testid="save-onboarding"
-            >
-              {land.isPending
-                ? "Planning your first cycle…"
-                : save.isPending
-                  ? "Saving…"
-                  : "Generate my plan"}
-            </Button>
-          )}
-        </div>
+        {land.isPending ? null : (
+          <div className="wiznav">
+            {step > 0 ? (
+              <Button
+                key="back"
+                disabled={busy}
+                onClick={goBack}
+                data-testid="onboarding-back"
+              >
+                Back
+              </Button>
+            ) : null}
+            {step < last ? (
+              <Button
+                key="next"
+                variant="primary"
+                onClick={() => void goNext()}
+                data-testid="onboarding-next"
+              >
+                Continue
+              </Button>
+            ) : (
+              <Button
+                key="save"
+                variant="primary"
+                type="submit"
+                disabled={busy}
+                data-testid="save-onboarding"
+              >
+                {save.isPending ? "Saving…" : "Generate my plan"}
+              </Button>
+            )}
+          </div>
+        )}
       </form>
     </main>
   );
