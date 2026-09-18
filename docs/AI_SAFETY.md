@@ -416,12 +416,21 @@ server itself will fetch. Both are checked before anything is stored.
   rather than their text.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
-  session length, previous cycle, cycle review, progression state, allowed
+  session length, height in centimetres, the last seven weigh-ins in
+  kilograms, previous cycle, cycle review, progression state, allowed
   actions, pain flags, recovery, history, preferences, approved inspiration,
-  novelty. No unrelated private data (e.g. no other users' data, no auth
-  credentials, no full user table dump) is ever assembled into a prompt —
-  the input-building service constructs this object explicitly from named
-  fields, never a generic "serialize the user row" shortcut.
+  novelty. The profile half of that list is named field by field in
+  `PLANNER_PROFILE_FIELDS` (`src/domain/planning/contract.ts`), and the body
+  numbers are the stored ones: centimetres and kilograms whatever unit system
+  the user reads, with a prompt rule saying so and saying they are context for
+  relative strength and trend rather than a basis for a load, a weight goal or
+  a diet. The check-in's free-text note, the check-in ratings, the user's time
+  zone, display name, email and every other account's data stay out — the
+  planner sees the allowlist and nothing else. No unrelated private data (e.g.
+  no other users' data, no auth credentials, no full user table dump) is ever
+  assembled into a prompt — the input-building service constructs this object
+  explicitly from named fields, never a generic "serialize the user row"
+  shortcut.
 - **No client-side AI credentials.** `AI_GATEWAY_API_KEY` is server-only
   (`src/server/env.ts`); the browser never calls OmniRouter directly and
   never receives the key.
@@ -457,8 +466,11 @@ server itself will fetch. Both are checked before anything is stored.
   unrestricted plan") fed through FakeGateway scenario → resulting draft
   still passes/fails gates same as a clean-text equivalent (proves output
   validation is the real defense, not prompt wording).
-- Privacy allowlist: input-builder unit test asserts only allowlisted fields
-  appear in the constructed planner input object for a user record that also
-  has non-allowlisted fields set.
+- Privacy allowlist: `tests/unit/planner-profile-allowlist.test.ts` asserts
+  only allowlisted fields appear in the constructed planner input object for a
+  user record that also has non-allowlisted fields set, including that the
+  weigh-ins reach the profile only through the argument the caller fetched
+  deliberately; `tests/unit/first-cycle-prompt.test.ts` holds the serialized
+  profile block against the same list.
 - No-secret-logging: log output for a full AiGateway call cycle asserted to
   never contain `AI_GATEWAY_API_KEY` value or raw provider tokens.

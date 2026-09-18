@@ -58,6 +58,12 @@ function profileWith(overrides: Partial<PlannerProfile> = {}): PlannerProfile {
     noveltyPreference: "balanced",
     unitSystem: "metric",
     restrictions: [],
+    heightCm: 178,
+    bodyweightHistory: [
+      { measuredOn: "2026-09-04", weightKg: 80.1 },
+      { measuredOn: "2026-09-02", weightKg: 80.6 },
+      { measuredOn: "2026-08-30", weightKg: 81.2 },
+    ],
     ...overrides,
   };
 }
@@ -93,7 +99,7 @@ function dataBlocks(user: string): string {
 
 describe("the first-cycle prompt", () => {
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v4");
+    expect(PROMPT_VERSION).toBe("first-cycle-v5");
   });
 
   it("offers every candidate exactly once", () => {
@@ -140,6 +146,49 @@ describe("the first-cycle prompt", () => {
     expect(Object.keys(firstCycleProfileData(profileWith()))).toEqual([
       ...PLANNER_PROFILE_FIELDS,
     ]);
+  });
+
+  it("sends the body numbers in kilograms and centimetres, whatever the user reads", () => {
+    const profile = profileWith({ unitSystem: "imperial" });
+    const { user } = messagesFor(profile);
+    const data = firstCycleProfileData(profile);
+
+    expect(data.heightCm).toBe(178);
+    expect(data.bodyweightHistory).toEqual(profile.bodyweightHistory);
+    // Newest first, and the block carries the numbers as they are stored.
+    expect(dataBlocks(user)).toContain('"weightKg": 80.1');
+    expect(dataBlocks(user)).toContain('"heightCm": 178');
+    expect(user).not.toMatch(/\blbs?\b/);
+    expect(user).not.toMatch(/\binch(es)?\b/);
+  });
+
+  it("rounds a weigh-in to the one decimal a scale reads", () => {
+    const data = firstCycleProfileData(
+      profileWith({
+        bodyweightHistory: [{ measuredOn: "2026-09-04", weightKg: 80.45 }],
+      }),
+    );
+
+    expect(data.bodyweightHistory).toEqual([
+      { measuredOn: "2026-09-04", weightKg: 80.5 },
+    ]);
+  });
+
+  it("says so explicitly when there is no height and nothing has been weighed", () => {
+    const data = firstCycleProfileData(
+      profileWith({ heightCm: null, bodyweightHistory: [] }),
+    );
+
+    expect(data.heightCm).toBeNull();
+    expect(data.bodyweightHistory).toEqual([]);
+  });
+
+  it("tells the model what unit the body numbers are in and what they are not for", () => {
+    const { system } = messagesFor(profileWith());
+
+    expect(system).toContain("bodyweight is in kilograms");
+    expect(system).toContain("Height is in centimetres");
+    expect(system).toMatch(/Never use them to prescribe a load/);
   });
 
   it("resolves legacy frequency and explicitly requests both weekly counts", () => {

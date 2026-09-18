@@ -485,9 +485,13 @@ modified; AI cannot bypass progression limits.
 
 ## 18. AI planner contract
 
-Input: goal, experience, schedule, equipment, session length, previous cycle,
-cycle review, progression state, allowed actions, pain flags, recovery, history,
-preferences, approved inspiration, novelty. No unrelated private data.
+Input: goal, experience, schedule, equipment, session length, height in
+centimetres, recent bodyweight history (the last seven weigh-ins, newest first,
+in kilograms), previous cycle, cycle review, progression state, allowed actions,
+pain flags, recovery, history, preferences, approved inspiration, novelty. The
+body numbers are context for relative strength, bodyweight-movement choice and
+trend; the planner never prescribes a load, a weight goal or a diet from them.
+No unrelated private data.
 Output: strict Zod-validated PlanWeek (schemaVersion, 7 days at offsets 0-6,
 per-day exercises
 with sets/rep-range/targets/rest/sourceType established|progression|inspiration|refresh,

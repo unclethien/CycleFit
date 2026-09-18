@@ -7,6 +7,7 @@ import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
 import { db, pool as dbPool } from "@/server/db/client";
 import {
   aiRuns,
+  bodyweightEntries,
   equipment,
   exercises,
   planDrafts,
@@ -22,6 +23,7 @@ import { supersede } from "@/server/repositories/plan-drafts";
 import { findPreferences, savePreferences } from "@/server/repositories/profile";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
+import { loadPlanningContext } from "@/server/services/planning-context";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import {
   EQUIPMENT_ITEMS,
@@ -526,5 +528,51 @@ describe("the run and draft records", () => {
     expect(
       await db.select().from(trainingCycles).where(eq(trainingCycles.userId, userId)),
     ).toEqual([]);
+  });
+});
+
+/**
+ * What the planner is told about the person's body.
+ *
+ * Against real rows because the two claims worth proving are both the
+ * database's: that the seven newest weigh-ins come back newest first out of a
+ * longer log, and that a user who has never stepped on a scale reaches the
+ * prompt as an empty list rather than as a missing field.
+ */
+describe("the body history the planning context loads", () => {
+  /** Nine consecutive days, oldest first, so the read has to do the ordering. */
+  const WEIGH_INS = Array.from({ length: 9 }, (_, index) => ({
+    measuredOn: `2026-09-0${String(index + 1)}`,
+    weightKg: (80 + index / 10).toFixed(2),
+  }));
+
+  it("hands over the seven newest weigh-ins, newest first, with the height", async () => {
+    await db
+      .update(userProfiles)
+      .set({ heightCm: 178 })
+      .where(eq(userProfiles.userId, userId));
+    await db
+      .insert(bodyweightEntries)
+      .values(WEIGH_INS.map((entry) => ({ userId, ...entry })));
+
+    const context = await loadPlanningContext(userId);
+
+    expect(context?.profile.heightCm).toBe(178);
+    expect(context?.profile.bodyweightHistory).toEqual([
+      { measuredOn: "2026-09-09", weightKg: 80.8 },
+      { measuredOn: "2026-09-08", weightKg: 80.7 },
+      { measuredOn: "2026-09-07", weightKg: 80.6 },
+      { measuredOn: "2026-09-06", weightKg: 80.5 },
+      { measuredOn: "2026-09-05", weightKg: 80.4 },
+      { measuredOn: "2026-09-04", weightKg: 80.3 },
+      { measuredOn: "2026-09-03", weightKg: 80.2 },
+    ]);
+  });
+
+  it("gives a user who has never weighed in an empty list and no height", async () => {
+    const context = await loadPlanningContext(userId);
+
+    expect(context?.profile.heightCm).toBeNull();
+    expect(context?.profile.bodyweightHistory).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import type {
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import { firstCycleProfileData } from "@/server/ai/prompts/first-cycle-v1";
 import {
+  bodyRules,
   candidatesBlock,
   scheduleAndTargetRules,
   setAndBudgetRules,
@@ -40,6 +41,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version four shows the model the user's height and their last seven
+ * weigh-ins, the same block the first-cycle prompt carries and under the same
+ * rule: context for relative strength and a trend, never a basis for a load.
+ *
  * Version three asks for one seven-day week rather than a fortnight, and the
  * server repeats it onto offsets 7-13 before any gate runs. The previous cycle
  * travels as one week too: the server folds the fortnight's two weeks onto
@@ -52,7 +57,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v3";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v4";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;
@@ -84,6 +89,7 @@ function systemMessage(profile: PlannerProfile): string {
     "Where a refresh block is given, each of its entries offers to rotate one accessory that has gone stale. To take an offer, drop the entry's exerciseId from every day of the week and put ONE of that entry's candidates in its place: use the candidate's exerciseId, set that row's allowedActionId to the entry's actionId, set sourceType to \"refresh\", copy the sets and the rep range the candidate states, and give it no duration. Take the offer on every day the old exercise appeared, or leave the offer alone and keep the old exercise. Never mix candidates between entries, and never keep an entry's exercise while also planning one of its candidates.",
     'Set sourceType to "progression" when a target moved and "established" when nothing moved. Never state a load or a weight. Use each allowedActionId at most once per day.',
     ...strategyAndLanguageRules(),
+    ...bodyRules(),
     "",
     UNTRUSTED_DATA_NOTE,
     "",

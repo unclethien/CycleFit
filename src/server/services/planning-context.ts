@@ -7,7 +7,10 @@ import {
   findPlanningCandidates,
   type PlanningCandidatePool,
 } from "@/server/repositories/planning-candidates";
-import { findPlannerProfile } from "@/server/repositories/profile";
+import {
+  findPlannerProfile,
+  findRecentBodyweights,
+} from "@/server/repositories/profile";
 
 /**
  * Who the user is and what they may be given, assembled once.
@@ -43,8 +46,13 @@ export async function loadPlanningContext(
 
   if (!stored || stored.onboardedAt === null || !experience) return null;
 
-  const pool = await findPlanningCandidates(userId, experience, tx);
-  const profile = toPlannerProfile(stored, pool.restrictions);
+  // Two independent reads of the same transaction: what the user may be given,
+  // and what their body has been doing lately.
+  const [pool, bodyweightHistory] = await Promise.all([
+    findPlanningCandidates(userId, experience, tx),
+    findRecentBodyweights(userId, tx),
+  ]);
+  const profile = toPlannerProfile(stored, pool.restrictions, bodyweightHistory);
 
   if (profile === null) return null;
 
