@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { PlanCandidate, PlanGenerationInput } from "@/domain/planning/contract";
 import { PLAN_DRAFT_SCHEMA_VERSION } from "@/domain/planning/contract";
 import {
+  COACH_TRANSPORT_POLICY,
   MEDIA_OUTPUT_TOKEN_CAP,
   NotImplementedError,
   OmniRouterGateway,
+  PLANNER_TRANSPORT_POLICY,
   resolveOmniRouterConfig,
 } from "@/server/ai/gateway/omnirouter-gateway";
 import type { FetchLike } from "@/server/ai/gateway/structured-output";
@@ -513,6 +515,61 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     expect(requests()).toBe(2);
   });
 
+  it("stops the exchange once its own deadline is spent", async () => {
+    const recorded = recorder();
+    const answer = stubFetch([completion("not json at all"), completion(validDraft())]);
+    let elapsed = 0;
+    let requests = 0;
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: (url, init) => {
+        requests += 1;
+        elapsed += PLANNER_TRANSPORT_POLICY.totalDeadlineMs ?? 0;
+        return answer(url, init);
+      },
+      now: () => elapsed,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    // Three and a half minutes of server time is the whole window onboarding
+    // waits through — the tunnel's 100 seconds plus the client's two minutes of
+    // polling. A repair begun after it has passed answers into a closed screen.
+    expect(PLANNER_TRANSPORT_POLICY.totalDeadlineMs).toBe(210_000);
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repaired).toBe(false);
+    expect(requests).toBe(1);
+  });
+
+  it("hashes the body the plan was written for, weigh-in by weigh-in", async () => {
+    const forBody = (weightKg: number, heightCm: number): PlanGenerationInput => ({
+      ...INPUT,
+      profile: {
+        ...INPUT.profile,
+        heightCm,
+        bodyweightHistory: [{ measuredOn: "2026-09-04", weightKg }],
+      },
+    });
+
+    const a = gatewayWith([completion(validDraft())]);
+    const b = gatewayWith([completion(validDraft())]);
+    const c = gatewayWith([completion(validDraft())]);
+
+    await a.gateway.generateWorkoutPlan(forBody(82.4, 178));
+    await b.gateway.generateWorkoutPlan(forBody(81.9, 178));
+    await c.gateway.generateWorkoutPlan(forBody(82.4, 180));
+
+    // Two runs that saw different numbers are two different inputs: the hash is
+    // what a reader compares runs by, and a prompt that changed silently under
+    // the same hash is a comparison nobody can trust.
+    expect(a.started[0]?.inputHash).not.toBe(b.started[0]?.inputHash);
+    expect(a.started[0]?.inputHash).not.toBe(c.started[0]?.inputHash);
+    // And the weights themselves stay out of the row.
+    expect(JSON.stringify(a.started)).not.toContain("82.4");
+  });
+
   it("keeps the key out of the run row and out of the failure it reports", async () => {
     const echoed = () => {
       throw new Error(`request failed: Authorization: Bearer ${API_KEY}`);
@@ -762,6 +819,19 @@ describe("OmniRouterGateway.coachReply", () => {
     expect(result.outcome).toBe("failed_validation");
     expect(result.repaired).toBe(false);
     expect(requests()).toBe(1);
+  });
+
+  it("keeps the tighter budget now that the planner carries a longer one", async () => {
+    // The planner waits out a fortnight of generation; a chat reply the user is
+    // watching for does not, and the two policies must not drift together.
+    expect(COACH_TRANSPORT_POLICY).toMatchObject({
+      requestTimeoutMs: COACH_REQUEST_DEADLINE_MS,
+      totalDeadlineMs: COACH_REQUEST_DEADLINE_MS,
+      retryTransport: false,
+    });
+    expect(PLANNER_TRANSPORT_POLICY.totalDeadlineMs ?? 0).toBeGreaterThan(
+      COACH_REQUEST_DEADLINE_MS,
+    );
   });
 
   it("strips the schema version from the reply the service receives", async () => {
