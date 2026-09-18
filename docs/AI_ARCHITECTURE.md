@@ -325,7 +325,13 @@ later using real data, not guesses.
   per-request budget: the selected subscription planner takes about a minute
   with the full candidate pool. Generation remains synchronous. A schema repair
   gets its own deadline, so total generation may exceed two minutes; deployments
-  must allow enough request time through their reverse proxy too.
+  must allow enough request time through their reverse proxy too. Where a proxy
+  answers first anyway (Cloudflare's tunnel returns 524 after 100 s), the
+  server keeps writing, so the onboarding client treats a 502/504/524 or a lost
+  connection on the generate call as undecided: it reads `/api/cycles` back
+  every five seconds for up to two minutes and opens the cycle if one appears,
+  reporting the failure only when the list stays empty
+  (`src/lib/cycles/await-written-cycle.ts`).
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.
