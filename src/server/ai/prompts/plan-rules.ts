@@ -70,6 +70,23 @@ export function strategyAndLanguageRules(): string[] {
 }
 
 /**
+ * What the body numbers in the profile block are, and what they are not for.
+ *
+ * The unit is spelled out for the reason the coach prompt spells it out: a
+ * kilogram bodyweight sitting beside an imperial user's preferences is
+ * otherwise quoted back as a lift. The rest is a fence around the reading —
+ * height and a weight trend say something about relative strength and about
+ * which bodyweight movements are worth planning, and nothing at all about how
+ * heavy a barbell should be or what the person ought to weigh.
+ */
+export function bodyRules(): string[] {
+  return [
+    "Height is in centimetres and every bodyweight is in kilograms, whatever unit system the profile states. bodyweightHistory is the user's own weigh-ins, newest first, at most the last seven, and it may be empty.",
+    "Use these numbers only as context for relative strength, for whether bodyweight movements suit this person, and for the direction their weight is moving. Never use them to prescribe a load, and never write a body weight goal, a diet, or a comment on their weight.",
+  ];
+}
+
+/**
  * What a fenced block means, said in the message that carries the instructions
  * (docs/AI_SAFETY.md, "Prompt injection").
  */

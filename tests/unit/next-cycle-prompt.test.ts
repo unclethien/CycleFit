@@ -118,6 +118,12 @@ const PROFILE: PlannerProfile = {
   noveltyPreference: "balanced",
   unitSystem: "metric",
   restrictions: [],
+  heightCm: 178,
+  bodyweightHistory: [
+    { measuredOn: "2026-09-06", weightKg: 80.1 },
+    { measuredOn: "2026-09-04", weightKg: 80.6 },
+    { measuredOn: "2026-09-01", weightKg: 81.2 },
+  ],
 };
 
 /**
@@ -272,7 +278,37 @@ function untrustedBlock(prompt: string, label: string): string | null {
 
 describe("the next-cycle prompt", () => {
   it("is versioned, because a rejected draft is traced back through this string", () => {
-    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v3");
+    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v4");
+  });
+
+  it("carries the same body block the first cycle carried, in kilograms", () => {
+    const { system, user } = messagesFor({
+      profile: { ...PROFILE, unitSystem: "imperial" },
+    });
+    const block = untrustedBlock(user, "profile") ?? "";
+    const profile = JSON.parse(block) as {
+      heightCm: number;
+      bodyweightHistory: { measuredOn: string; weightKg: number }[];
+    };
+
+    expect(profile.heightCm).toBe(178);
+    expect(profile.bodyweightHistory).toEqual(PROFILE.bodyweightHistory);
+    expect(system).toContain("Height is in centimetres");
+    expect(system).toContain("bodyweight is in kilograms");
+    expect(system).toMatch(/Never use them to prescribe a load/);
+  });
+
+  it("says a user with no height and no weigh-ins has none", () => {
+    const { user } = messagesFor({
+      profile: { ...PROFILE, heightCm: null, bodyweightHistory: [] },
+    });
+    const profile = JSON.parse(untrustedBlock(user, "profile") ?? "") as {
+      heightCm: number | null;
+      bodyweightHistory: unknown[];
+    };
+
+    expect(profile.heightCm).toBeNull();
+    expect(profile.bodyweightHistory).toEqual([]);
   });
 
   it("carries every offered action once and no action the review blocked", () => {

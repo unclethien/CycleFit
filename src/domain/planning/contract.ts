@@ -91,6 +91,20 @@ export type PlannerRestriction = {
 };
 
 /**
+ * One weigh-in as the planner is shown it: the local day it was taken and the
+ * reading in kilograms, whatever unit the user reads elsewhere.
+ *
+ * Kilograms because that is how the weight is stored, and converting it for
+ * the prompt would only invite the model to quote a number back as a load. The
+ * prompt says which unit it is, exactly as the coach prompt does.
+ */
+export type BodyweightLog = {
+  /** An ISO local date, the way `bodyweight_entries.measured_on` stores it. */
+  measuredOn: string;
+  weightKg: number;
+};
+
+/**
  * The onboarding answers the planner actually plans from.
  *
  * Typed rather than the free-form record this used to be: every field here is
@@ -108,6 +122,20 @@ export type PlannerProfile = {
   noveltyPreference: (typeof NOVELTY_PREFERENCES)[number];
   unitSystem: (typeof UNIT_SYSTEMS)[number];
   restrictions: PlannerRestriction[];
+  /**
+   * Centimetres, or null for a profile that predates the question.
+   *
+   * Optional on the type and never optional in practice: `toPlannerProfile`
+   * always sets it, and the many fixtures that build a profile literal would
+   * otherwise all have to answer a question their case does not care about.
+   */
+  heightCm?: number | null | undefined;
+  /**
+   * The user's recent weigh-ins, newest first, at most seven, empty for
+   * someone who has never logged one. Optional for the same reason `heightCm`
+   * is.
+   */
+  bodyweightHistory?: BodyweightLog[] | undefined;
 };
 
 /**
@@ -130,6 +158,8 @@ export const PLANNER_PROFILE_FIELDS = [
   "noveltyPreference",
   "unitSystem",
   "restrictions",
+  "heightCm",
+  "bodyweightHistory",
 ] as const satisfies readonly (keyof PlannerProfile)[];
 
 /**
@@ -146,6 +176,8 @@ export type PlannerProfileColumns = {
   effortScale: PlannerProfile["effortScale"];
   noveltyPreference: PlannerProfile["noveltyPreference"];
   unitSystem: PlannerProfile["unitSystem"];
+  /** Nullable in the column and nullable here: an older profile never answered. */
+  heightCm: number | null;
 };
 
 /**
@@ -155,12 +187,18 @@ export type PlannerProfileColumns = {
  * then to ask the user to finish onboarding, not to plan around a guess.
  *
  * Written out longhand on purpose. A spread of the row would be shorter and
- * would send whatever the row happens to carry — bodyweight, email, the
- * timezone — to a third-party model the next time a column is added.
+ * would send whatever the row happens to carry — an email, the timezone — to a
+ * third-party model the next time a column is added.
+ *
+ * The weigh-ins arrive as their own argument rather than off the row, because
+ * they are rows of another table and the one thing this function must never do
+ * is read a weight the caller did not deliberately fetch. Default empty: a
+ * caller with no history to offer says so by saying nothing.
  */
 export function toPlannerProfile(
   columns: PlannerProfileColumns,
   restrictions: PlannerRestriction[],
+  bodyweightHistory: BodyweightLog[] = [],
 ): PlannerProfile | null {
   const { goal, experience, availableDays, maxWorkoutMinutes } = columns;
 
@@ -183,6 +221,8 @@ export function toPlannerProfile(
     noveltyPreference: columns.noveltyPreference,
     unitSystem: columns.unitSystem,
     restrictions,
+    heightCm: columns.heightCm,
+    bodyweightHistory,
   };
 }
 

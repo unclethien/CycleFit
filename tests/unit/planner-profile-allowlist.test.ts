@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   PLANNER_PROFILE_FIELDS,
   toPlannerProfile,
+  type BodyweightLog,
   type PlannerProfileColumns,
   type PlannerRestriction,
 } from "@/domain/planning/contract";
@@ -27,10 +28,16 @@ const COLUMNS: PlannerProfileColumns = {
   effortScale: "rir",
   noveltyPreference: "balanced",
   unitSystem: "metric",
+  heightCm: 178,
 };
 
 const RESTRICTIONS: PlannerRestriction[] = [
   { description: "No overhead pressing", movementPatternSlug: "vertical-push" },
+];
+
+const HISTORY: BodyweightLog[] = [
+  { measuredOn: "2026-09-17", weightKg: 80.1 },
+  { measuredOn: "2026-09-16", weightKg: 80.4 },
 ];
 
 /** The stored row as it really is: the allowlist plus everything else. */
@@ -44,7 +51,7 @@ const ROW_WITH_PRIVATE_FIELDS = {
 } as PlannerProfileColumns;
 
 describe("toPlannerProfile", () => {
-  it("adds the nullable workout count to the named privacy allowlist", () => {
+  it("names every field the planner may be shown, and only those", () => {
     expect([...PLANNER_PROFILE_FIELDS].sort()).toEqual(
       [
         "goal",
@@ -56,6 +63,8 @@ describe("toPlannerProfile", () => {
         "noveltyPreference",
         "unitSystem",
         "restrictions",
+        "heightCm",
+        "bodyweightHistory",
       ].sort(),
     );
   });
@@ -67,6 +76,7 @@ describe("toPlannerProfile", () => {
         ...COLUMNS,
         workoutsPerWeek: null,
         restrictions: RESTRICTIONS,
+        bodyweightHistory: [],
       });
     },
   );
@@ -95,7 +105,35 @@ describe("toPlannerProfile", () => {
   it("passes the answers and the restrictions through unchanged", () => {
     const profile = toPlannerProfile(COLUMNS, RESTRICTIONS);
 
-    expect(profile).toEqual({ ...COLUMNS, restrictions: RESTRICTIONS });
+    expect(profile).toEqual({
+      ...COLUMNS,
+      restrictions: RESTRICTIONS,
+      bodyweightHistory: [],
+    });
+  });
+
+  it("copies the weigh-ins it is handed, in the order it is handed them", () => {
+    const profile = toPlannerProfile(COLUMNS, RESTRICTIONS, HISTORY);
+
+    expect(profile?.bodyweightHistory).toEqual(HISTORY);
+    expect(profile?.heightCm).toBe(178);
+  });
+
+  it("does not shorten the history; the repository decides how many days travel", () => {
+    const nine: BodyweightLog[] = Array.from({ length: 9 }, (_, index) => ({
+      measuredOn: `2026-09-${String(17 - index).padStart(2, "0")}`,
+      weightKg: 80 + index / 10,
+    }));
+
+    expect(toPlannerProfile(COLUMNS, RESTRICTIONS, nine)?.bodyweightHistory).toEqual(
+      nine,
+    );
+  });
+
+  it("reads no weight off the row, only off its own argument", () => {
+    const profile = toPlannerProfile(ROW_WITH_PRIVATE_FIELDS, RESTRICTIONS);
+
+    expect(profile?.bodyweightHistory).toEqual([]);
   });
 
   it("refuses a profile whose onboarding answers are missing", () => {

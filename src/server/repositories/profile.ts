@@ -2,7 +2,7 @@ import "server-only";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
-import type { PlannerProfileColumns } from "@/domain/planning/contract";
+import type { BodyweightLog, PlannerProfileColumns } from "@/domain/planning/contract";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { Onboarding } from "@/lib/onboarding/profile";
 import type { Preferences } from "@/lib/settings/preferences";
@@ -131,12 +131,50 @@ export async function findPlannerProfile(
       effortScale: userProfiles.effortScale,
       noveltyPreference: userProfiles.noveltyPreference,
       unitSystem: userProfiles.unitSystem,
+      heightCm: userProfiles.heightCm,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
     .limit(1);
 
   return row;
+}
+
+/**
+ * The user's recent weigh-ins, newest first, for the planner's view of their
+ * trajectory.
+ *
+ * Newest measured day first and, within a day, the newest row — the same order
+ * the latest-weigh-in read uses, so a corrected reading wins. The unique
+ * `(user_id, measured_on)` index means the rows returned are distinct days,
+ * and the limit is therefore a number of weigh-ins and a number of days at
+ * once.
+ *
+ * Takes a transaction runner, unlike `findLatestBodyweight`: the planning
+ * context assembles itself inside the caller's transaction and must see the
+ * same instant as the profile read beside it.
+ */
+export async function findRecentBodyweights(
+  userId: string,
+  tx: TransactionRunner = db,
+  limit = 7,
+): Promise<BodyweightLog[]> {
+  const rows = await tx
+    .select({
+      measuredOn: bodyweightEntries.measuredOn,
+      weightKg: bodyweightEntries.weightKg,
+    })
+    .from(bodyweightEntries)
+    .where(eq(bodyweightEntries.userId, userId))
+    .orderBy(desc(bodyweightEntries.measuredOn), desc(bodyweightEntries.createdAt))
+    .limit(limit);
+
+  // `numeric` arrives as a string. One decimal is what a scale reads and what
+  // the check-in form accepts; two would only make the prompt look precise.
+  return rows.map((row) => ({
+    measuredOn: row.measuredOn,
+    weightKg: Math.round(Number(row.weightKg) * 10) / 10,
+  }));
 }
 
 /**

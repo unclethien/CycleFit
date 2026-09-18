@@ -7,6 +7,7 @@ import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import {
+  bodyRules,
   candidatesBlock,
   scheduleAndTargetRules,
   setAndBudgetRules,
@@ -19,6 +20,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version five shows the model the user's height and their last seven
+ * weigh-ins, with a rule saying the numbers are context for relative strength
+ * and a trend rather than a basis for a load.
  *
  * Version four asks for one seven-day week instead of a fortnight. The server
  * repeats it onto offsets 7-13 before any gate runs, so what rule 1 promises
@@ -38,7 +43,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v4";
+export const PROMPT_VERSION = "first-cycle-v5";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -70,6 +75,14 @@ export function firstCycleProfileData(
       description: sanitizeUserText(restriction.description),
       movementPatternSlug: restriction.movementPatternSlug,
     })),
+    // Last, and always present: a profile literal that never answered these
+    // reaches the model as a null height and an empty history rather than as
+    // two keys the prompt silently dropped.
+    heightCm: profile.heightCm ?? null,
+    bodyweightHistory: (profile.bodyweightHistory ?? []).map((entry) => ({
+      measuredOn: entry.measuredOn,
+      weightKg: Math.round(entry.weightKg * 10) / 10,
+    })),
   };
 }
 
@@ -84,6 +97,7 @@ function systemMessage(profile: PlannerProfile): string {
     ...setAndBudgetRules(),
     '8. Set allowedActionId to null and sourceType to "established" on every exercise.',
     ...strategyAndLanguageRules(),
+    ...bodyRules(),
     "",
     UNTRUSTED_DATA_NOTE,
     "",
