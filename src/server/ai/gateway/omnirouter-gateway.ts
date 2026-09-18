@@ -126,6 +126,23 @@ const MEDIA_TEMPERATURE = 0.2;
 export const MEDIA_OUTPUT_TOKEN_CAP = 4_000;
 
 /**
+ * The planner's whole exchange, bounded by what the client above it will wait.
+ *
+ * The tunnel in front of this app answers 524 at 100 seconds, so onboarding
+ * stops waiting on the response and polls the cycle list for two minutes
+ * instead (`src/lib/cycles/await-written-cycle.ts`). Three and a half minutes
+ * of server time is everything inside that window: a 150-second first request
+ * plus a repair, or a retry. A repair starts only while the clock still has
+ * something left on it, which is not the same as enough to finish.
+ * The per-request ceiling stays the transport's own default.
+ */
+export const PLANNER_TRANSPORT_POLICY: Omit<TransportPolicy, "signal"> = {
+  totalDeadlineMs: 210_000,
+  retryTransport: true,
+  repair: true,
+};
+
+/**
  * One request, no transport retry, one repair only if the 45 seconds allow it.
  *
  * An inference POST that failed is not replayed: the user sees the failure and
@@ -206,6 +223,7 @@ export class OmniRouterGateway implements AiGateway {
         fetch: this.deps.fetch ?? ((url, init) => fetch(url, init)),
         ...(this.deps.now ? { now: this.deps.now } : {}),
         ...(this.deps.sleep ? { sleep: this.deps.sleep } : {}),
+        policy: PLANNER_TRANSPORT_POLICY,
       },
     );
 

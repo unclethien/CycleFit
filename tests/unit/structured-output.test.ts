@@ -13,11 +13,11 @@ import {
 /**
  * The transport, one layer below anything that knows what a training plan is.
  *
- * Every case here is a way a real provider has been observed to answer badly:
- * streaming when told not to, returning prose where JSON was demanded, dying
- * mid-request, refusing the key. The pipeline's contract is that none of them
- * throw and each maps to exactly one outcome, because the whole fallback ladder
- * above it is written against those four values.
+ * Every case here is a way a real provider has been observed to answer:
+ * streamed in a thousand pieces, wrapped in a code fence, as prose where JSON
+ * was demanded, cut off mid-object, or not at all. The pipeline's contract is
+ * that none of them throw and each maps to exactly one outcome, because the
+ * whole fallback ladder above it is written against those four values.
  */
 
 const API_KEY = "sk-secret-key-value";
@@ -62,6 +62,109 @@ function completion(content: string, init: ResponseInit = {}): Response {
   );
 }
 
+/** One `data:` frame, terminated as the event-stream spec wants it. */
+function frame(payload: Record<string, unknown>): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** A content fragment, in the chunk shape the live capture holds. */
+function deltaFrame(content: string): string {
+  return frame({
+    id: "chatcmpl-1",
+    object: "chat.completion.chunk",
+    model: "claude-opus-5",
+    choices: [{ index: 0, delta: { content }, finish_reason: null }],
+  });
+}
+
+/** The opening chunk: a role and nothing else. */
+const ROLE_FRAME = frame({
+  id: "chatcmpl-1",
+  object: "chat.completion.chunk",
+  model: "claude-opus-5",
+  choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }],
+});
+
+/** What the router sends every 15 seconds while the model is still thinking. */
+const KEEPALIVE_FRAME = frame({
+  id: "chatcmpl-keepalive",
+  object: "chat.completion.chunk",
+  model: "keepalive",
+  choices: [{ index: 0, delta: {}, finish_reason: null }],
+});
+
+const DONE_FRAME = "data: [DONE]\n\n";
+
+/** The closing chunk: why it stopped, and what the whole answer cost. */
+function finalFrame(finishReason: string): string {
+  return frame({
+    id: "chatcmpl-1",
+    object: "chat.completion.chunk",
+    model: "claude-opus-5",
+    choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
+    usage: { prompt_tokens: 31_133, completion_tokens: 7_573, total_tokens: 38_706 },
+  });
+}
+
+function eventStream(...frames: string[]): Response {
+  return new Response(frames.join(""), {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+const ENCODER = new TextEncoder();
+
+function streamResponse(body: ReadableStream<Uint8Array>): Response {
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+/**
+ * A fetch whose body behaves like a real one: it belongs to the request.
+ *
+ * `fetch` errors the body it owns the moment the request signal aborts, so the
+ * pending read rejects rather than hanging — which is the path a ceiling or a
+ * caller's cancel actually takes through the transport. A fixture that only
+ * lets the timer fire proves nothing about it.
+ */
+function streamingFetch(
+  open: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+): {
+  fetch: FetchLike;
+  calls: RequestInit[];
+} {
+  const calls: RequestInit[] = [];
+
+  const fetch: FetchLike = (_url, init) => {
+    calls.push(init);
+
+    return Promise.resolve(
+      streamResponse(
+        new ReadableStream({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => {
+              controller.error(init.signal?.reason ?? new Error("aborted"));
+            });
+            open(controller);
+          },
+        }),
+      ),
+    );
+  };
+
+  return { fetch, calls };
+}
+
+/** Headers, one keepalive, then silence: a connection nobody closed. */
+function stalledFetch() {
+  return streamingFetch((controller) => {
+    controller.enqueue(ENCODER.encode(KEEPALIVE_FRAME));
+  });
+}
+
 /** Answers each call with the next response, and records what was sent. */
 function stubFetch(responses: (Response | (() => never))[]): {
   fetch: FetchLike;
@@ -100,7 +203,7 @@ function bodyOf(init: RequestInit): Record<string, unknown> {
 }
 
 describe("callForJson", () => {
-  it("returns the parsed object and asks for a non-streamed strict schema", async () => {
+  it("returns the parsed object and asks for a streamed strict schema", async () => {
     const { fetch, calls } = stubFetch([
       completion(JSON.stringify({ name: "ok", count: 2 })),
     ]);
@@ -116,28 +219,26 @@ describe("callForJson", () => {
 
     const sent = bodyOf(calls[0]?.init as RequestInit);
     expect(calls[0]?.url).toBe("https://router.example.test/v1/chat/completions");
-    // Both flags come from the live probe: without them the body arrives as an
-    // event stream and the schema is advisory.
-    expect(sent["stream"]).toBe(false);
+    // Both flags come from the live probe: without the strict schema the shape
+    // is advisory, and without the stream the relay kills the request at about
+    // two minutes on a full prompt.
+    expect(sent["stream"]).toBe(true);
     expect(sent["response_format"]).toMatchObject({
       type: "json_schema",
       json_schema: { name: "thing_v1", strict: true },
     });
   });
 
-  it("reports a streamed body rather than trying to parse one", async () => {
-    const sse = new Response('data: {"choices":[]}\n\ndata: [DONE]\n\n', {
-      status: 200,
-      headers: { "content-type": "text/event-stream" },
-    });
-    const { fetch } = stubFetch([sse]);
+  it("still parses a gateway that answers one JSON envelope anyway", async () => {
+    const { fetch } = stubFetch([
+      completion(JSON.stringify({ name: "enveloped", count: 4 })),
+    ]);
 
     const result = await callForJson(request, schema, deps(fetch));
 
-    expect(result.outcome).toBe("failed_validation");
-    expect(result.message).toMatch(/server-sent events/);
-    // Nothing to repair: the provider did not answer in the protocol.
-    expect(result.repairAttempted).toBe(false);
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "enveloped", count: 4 });
+    expect(result.attempts[0]?.usage).toEqual({ total_tokens: 12 });
   });
 
   it("repairs one malformed answer and keeps the corrected one", async () => {
@@ -325,6 +426,264 @@ describe("callForJson", () => {
 
     expect(result.outcome).toBe("failed_validation");
     expect(result.message).toMatch(/chat completion/);
+  });
+});
+
+/**
+ * The streamed answer, chunk for chunk as the 2026-09-18 capture recorded it.
+ *
+ * A stream is how the strongest planner model answers at all: the relay in
+ * front of it drops a quiet connection long before a full plan is written. So
+ * every one of these is the transport doing its only job — turning a thousand
+ * fragments back into the one object the pipeline was promised.
+ */
+describe("callForJson over an event stream", () => {
+  it("reassembles the answer from its deltas and reads the final chunk", async () => {
+    const { fetch, calls } = stubFetch([
+      eventStream(
+        ROLE_FRAME,
+        KEEPALIVE_FRAME,
+        deltaFrame('{"name": "st'),
+        deltaFrame('reamed", "co'),
+        deltaFrame('unt": 7}'),
+        finalFrame("stop"),
+        DONE_FRAME,
+      ),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "streamed", count: 7 });
+    expect(result.raw).toBe('{"name": "streamed", "count": 7}');
+    expect(result.repairAttempted).toBe(false);
+    expect(result.attempts).toHaveLength(1);
+    // Usage arrives in the last chunk, which is the only reason `ai_runs` can
+    // still report what a streamed generation cost.
+    expect(result.attempts[0]?.usage).toMatchObject({ total_tokens: 38_706 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("takes nothing from keepalives and the answer from what follows them", async () => {
+    const { fetch } = stubFetch([
+      eventStream(
+        KEEPALIVE_FRAME,
+        KEEPALIVE_FRAME,
+        KEEPALIVE_FRAME,
+        deltaFrame(JSON.stringify({ name: "patient", count: 1 })),
+        finalFrame("stop"),
+        DONE_FRAME,
+      ),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "patient", count: 1 });
+  });
+
+  it("accepts a stream that ends without the done marker", async () => {
+    const { fetch } = stubFetch([
+      eventStream(
+        ROLE_FRAME,
+        deltaFrame(JSON.stringify({ name: "unterminated", count: 2 })),
+        finalFrame("stop"),
+      ),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "unterminated", count: 2 });
+  });
+
+  it("unwraps a fenced answer instead of spending a repair on it", async () => {
+    const { fetch, calls } = stubFetch([
+      eventStream(
+        deltaFrame("```json\n"),
+        deltaFrame(JSON.stringify({ name: "fenced", count: 3 })),
+        deltaFrame("\n```"),
+        finalFrame("stop"),
+        DONE_FRAME,
+      ),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "fenced", count: 3 });
+    expect(result.repaired).toBe(false);
+    expect(result.repairAttempted).toBe(false);
+    expect(result.attempts).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rejects a stream the provider cut at its ceiling without repairing it", async () => {
+    const { fetch, calls } = stubFetch([
+      eventStream(deltaFrame('{"name":"ok","cou'), finalFrame("length"), DONE_FRAME),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.message).toMatch(/cut off/);
+    expect(result.repairAttempted).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reports an error chunk without the key and without a repair", async () => {
+    const { fetch, calls } = stubFetch([
+      eventStream(
+        ROLE_FRAME,
+        frame({
+          error: {
+            message: `upstream refused Bearer ${API_KEY}`,
+            type: "provider_error",
+          },
+        }),
+      ),
+    ]);
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    expect(result.outcome).toBe("failed_validation");
+    expect(result.repairAttempted).toBe(false);
+    expect(result.message).toMatch(/error mid-stream/);
+    expect(result.message).not.toContain(API_KEY);
+    expect(result.message).toContain("[redacted]");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps a stream alive across keepalives spaced over several idle windows", async () => {
+    const { fetch } = streamingFetch((controller) => {
+      let sent = 0;
+
+      const tick = () => {
+        if (sent < 10) {
+          controller.enqueue(ENCODER.encode(KEEPALIVE_FRAME));
+          sent += 1;
+          setTimeout(tick, 10);
+          return;
+        }
+
+        controller.enqueue(
+          ENCODER.encode(deltaFrame(JSON.stringify({ name: "patient", count: 1 }))),
+        );
+        controller.enqueue(ENCODER.encode(finalFrame("stop")));
+        controller.enqueue(ENCODER.encode(DONE_FRAME));
+        controller.close();
+      };
+
+      setTimeout(tick, 10);
+    });
+
+    const result = await callForJson(request, schema, {
+      fetch,
+      policy: {
+        requestTimeoutMs: 5_000,
+        totalDeadlineMs: 5_000,
+        streamIdleTimeoutMs: 50,
+      },
+    });
+
+    expect(result.outcome).toBe("ok");
+    expect(result.data).toEqual({ name: "patient", count: 1 });
+    // Longer than the idle window several times over: the clock was re-armed by
+    // chunks that carried nothing, which is the only thing a keepalive is for.
+    expect(result.measuredLatencyMs).toBeGreaterThanOrEqual(100);
+  });
+
+  it("times out a stream that stops sending between chunks", async () => {
+    const { fetch, calls } = stalledFetch();
+
+    const result = await callForJson(request, schema, {
+      fetch,
+      // A ceiling the idle clock reaches first, which is the point: a socket
+      // that went quiet is not worth the two and a half minutes above it.
+      policy: {
+        requestTimeoutMs: 30_000,
+        totalDeadlineMs: 30_000,
+        streamIdleTimeoutMs: 20,
+      },
+    });
+
+    expect(result.outcome).toBe("timeout");
+    // Which of the two clocks ran out, so a run row names the constant to
+    // change rather than the other one.
+    expect(result.message).toContain("stopped arriving for 0.02 seconds");
+    expect(result.attempts).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reports the request ceiling when it expires before the idle clock", async () => {
+    const { fetch } = stalledFetch();
+
+    const result = await callForJson(request, schema, {
+      fetch,
+      policy: {
+        requestTimeoutMs: 20,
+        totalDeadlineMs: 20,
+        streamIdleTimeoutMs: 30_000,
+      },
+    });
+
+    expect(result.outcome).toBe("timeout");
+    expect(result.message).toContain("did not answer within 0.02 seconds");
+  });
+
+  it("reports the caller's abort during a stream as a cancellation", async () => {
+    const controller = new AbortController();
+    const { fetch } = stalledFetch();
+
+    const pending = callForJson(request, schema, {
+      fetch,
+      policy: { signal: controller.signal, streamIdleTimeoutMs: 30_000 },
+    });
+    controller.abort();
+    const result = await pending;
+
+    expect(result.outcome).toBe("failed_error");
+    expect(result.cancelled).toBe(true);
+    expect(result.message).toMatch(/cancelled/);
+  });
+
+  it("reports a stream the connection dropped mid-answer", async () => {
+    const calls: RequestInit[] = [];
+    let delivered = false;
+    const fetch: FetchLike = (_url, init) => {
+      calls.push(init);
+
+      return Promise.resolve(
+        streamResponse(
+          new ReadableStream({
+            pull(controller) {
+              if (delivered) {
+                // What undici throws when the socket goes away mid-body, key and
+                // all: some failures quote the request that caused them.
+                controller.error(new TypeError(`terminated (Bearer ${API_KEY})`));
+                return;
+              }
+
+              delivered = true;
+              controller.enqueue(ENCODER.encode(deltaFrame('{"name":"half')));
+            },
+          }),
+        ),
+      );
+    };
+
+    const result = await callForJson(request, schema, deps(fetch));
+
+    // An outcome, not a throw: above this call sit a run row to close and a
+    // deterministic plan to fall back to, and neither happens through a stack.
+    expect(result.outcome).toBe("failed_error");
+    expect(result.cancelled).toBe(false);
+    expect(result.attempts).toHaveLength(0);
+    expect(result.message).toMatch(/broke off/);
+    expect(result.message).not.toContain(API_KEY);
+    expect(result.message).toContain("[redacted]");
+    // Half a generation is not replayed into a window it already half spent.
+    expect(calls).toHaveLength(1);
   });
 });
 

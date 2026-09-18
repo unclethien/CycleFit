@@ -197,7 +197,7 @@ sentence the plan screen shows the user.
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v3`; the filename is historical), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v4`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked
@@ -240,10 +240,14 @@ before any caller sees the result:
 
 ```
 1. Build request: system/user messages + JSON schema (or response_format)
-   describing the exact expected shape.
-2. Call OmniRouterGateway → raw JSON string.
-3. JSON.parse → Zod .safeParse against the domain schema (src/server/ai/schemas/).
-   Success → return.
+   describing the exact expected shape, sent with stream: true.
+2. Call OmniRouterGateway → the answer arrives as server-sent events and the
+   transport reassembles choices[0].delta.content into one raw JSON string
+   (a gateway that replies with a single JSON envelope instead is still read
+   that way; usage and finish_reason come from the stream's final chunk).
+3. Strip a Markdown code fence if the model wrapped the object in one →
+   JSON.parse → Zod .safeParse against the domain schema
+   (src/server/ai/schemas/). Success → return.
 4. Failure → ONE repair attempt: re-prompt the same model with the original
    output + the Zod error list, ask for a corrected JSON object only.
    Re-parse + re-validate.
@@ -281,8 +285,11 @@ keys, see below), `user_approved`, `cost_metadata`.
 `x-omniroute-*` response headers rather than the body (live probe 2026-08-25;
 header names are constants in `structured-output.ts`). The body carries only
 `usage`, whose `total_tokens` is not the sum of the other two and is therefore
-persisted as received, never derived. A run that needed a repair paid for two
-requests, so the earlier attempt is recorded beside the final one under
+persisted as received, never derived. On a streamed answer the router omits
+`x-omniroute-response-cost` (probe 2026-09-18), so `cost_metadata` for those
+runs carries `usage` and the request id with a null cost; the token counts
+still arrive, in the stream's final chunk. A run that needed a repair paid for
+two requests, so the earlier attempt is recorded beside the final one under
 `cost_metadata.priorAttempts`.
 
 Not built in MVP but the schema anticipates future model-evaluation queries
@@ -320,18 +327,36 @@ later using real data, not guesses.
 - Per-call timeout, role-specific default (video/media analysis allowed
   longer than fast/embedding): configurable via env, sane built-in defaults so
   omission doesn't hang a request indefinitely.
-- The planner's is a fixed 120 s (`REQUEST_TIMEOUT_MS` in
-  `src/server/ai/gateway/structured-output.ts`), not an env var. It is a
-  per-request budget: the selected subscription planner takes about a minute
-  with the full candidate pool. Generation remains synchronous. A schema repair
-  gets its own deadline, so total generation may exceed two minutes; deployments
-  must allow enough request time through their reverse proxy too. Where a proxy
-  answers first anyway (Cloudflare's tunnel returns 524 after 100 s), the
-  server keeps writing, so the onboarding client treats a 502/504/524 or a lost
-  connection on the generate call as undecided: it reads `/api/cycles` back
-  every five seconds for up to two minutes and opens the cycle if one appears,
-  reporting the failure only when the list stays empty
-  (`src/lib/cycles/await-written-cycle.ts`).
+- Three constants bound plan generation, all fixed in
+  `src/server/ai/gateway/structured-output.ts` and
+  `src/server/ai/gateway/omnirouter-gateway.ts`, none of them env vars:
+  - `REQUEST_TIMEOUT_MS`, 150 s: one request, headers and body together. The
+    selected subscription planner takes about a minute with the full candidate
+    pool and the strongest model took 82 s streamed on the 2026-09-18 probe.
+  - `STREAM_IDLE_TIMEOUT_MS`, 60 s: how long a streamed answer may deliver no
+    bytes at all. The router emits a keepalive chunk every 15 s while a model
+    thinks, so a silent minute is a dead connection rather than slow work. The
+    clock is reset by every chunk, keepalives included, and a request that
+    trips it reports a timeout naming the idle window, so a run row tells a
+    dead socket apart from a model that ran past the ceiling.
+  - `PLANNER_TRANSPORT_POLICY.totalDeadlineMs`, 210 s: the whole exchange,
+    transport retries and the one schema repair included. A repair is only
+    started while the exchange still has time on the clock — what is left is
+    not checked against what a repair needs, so a first answer that used
+    almost all of it leaves a repair that may itself time out.
+    The 210 s is sized to the client above it: the tunnel answers 524 at 100 s
+    and the onboarding screen then polls the cycle list for two minutes, so an
+    answer that lands after about three and a half minutes has nobody waiting for
+    it. The coach's 45 s deadline is unaffected — its requests stream too, but
+    the idle clock is longer than its whole budget, so its ceiling always wins.
+    Generation remains synchronous; deployments must allow enough request time
+    through their reverse proxy too. Where a proxy
+    answers first anyway (Cloudflare's tunnel returns 524 after 100 s), the
+    server keeps writing, so the onboarding client treats a 502/504/524 or a lost
+    connection on the generate call as undecided: it reads `/api/cycles` back
+    every five seconds for up to two minutes and opens the cycle if one appears,
+    reporting the failure only when the list stays empty
+    (`src/lib/cycles/await-written-cycle.ts`).
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.
@@ -351,9 +376,9 @@ later using real data, not guesses.
   OmniRouter and safe to retry); exhausting retries routes to the same
   deterministic fallback as a validation failure. 4xx is terminal — the request
   is what it objected to, and sending it again only spends the user's wait.
-- A timeout is terminal too, rather than retried: three attempts at a two-minute
-  deadline is six minutes in front of a spinner when the deterministic
-  plan was available the whole time.
+- A timeout is terminal too, rather than retried: three attempts at a 150-second
+  deadline is seven and a half minutes in front of a spinner when the
+  deterministic plan was available the whole time.
 - No retry loop ever blocks the primary product loop (today/logger) — AI calls
   are always off the critical path for logging a workout.
 

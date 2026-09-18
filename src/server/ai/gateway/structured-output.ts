@@ -16,6 +16,11 @@ import { z } from "zod";
  * answer to each is the same deterministic fallback, and a `catch` block that
  * also swallows programming errors is a poor place to keep it.
  *
+ * The one object can arrive two ways. The request asks for a stream, so the
+ * usual answer is server-sent events that this module reassembles; a gateway
+ * that ignores the flag and sends one JSON envelope is read as it always was.
+ * Everything above the transport sees the same content string either way.
+ *
  * It deliberately shares no helper with `@/server/ai/embeddings`, whose
  * `withEndpointDeadline` looks like what this needs and is not: that module
  * throws where this returns, never retries the same URL on purpose (it runs
@@ -42,11 +47,23 @@ export const OMNIROUTER_HEADERS = {
  *
  * A first cycle is generated inside the onboarding submit while the user
  * watches a spinner. The selected subscription planner takes about a minute
- * for the full candidate pool, so allow two minutes before using the template.
- * This applies to each request, including the optional schema repair; it is
- * not a deadline for the whole generation flow.
+ * for the full candidate pool and the strongest one took 82 seconds streamed
+ * on the 2026-09-18 probe, so allow two and a half minutes before using the
+ * template. This applies to each request, including the optional schema
+ * repair; it is not a deadline for the whole generation flow.
  */
-export const REQUEST_TIMEOUT_MS = 120_000;
+export const REQUEST_TIMEOUT_MS = 150_000;
+
+/**
+ * How long a streamed answer may go without delivering a byte.
+ *
+ * The router sends a keepalive chunk every 15 seconds while a model is still
+ * thinking, so a whole minute of silence is a connection that died rather than
+ * an answer still being written. Without this clock a half-open socket would
+ * hold the request until the ceiling above, which is most of the time the
+ * person waiting on an onboarding spinner has.
+ */
+export const STREAM_IDLE_TIMEOUT_MS = 60_000;
 
 /** Backoff before each retry. Two entries means three attempts at most. */
 export const TRANSPORT_RETRY_DELAYS_MS = [500, 1_500] as const;
@@ -106,8 +123,8 @@ export type StructuredRequest = {
 /**
  * How patient one exchange is allowed to be.
  *
- * Every field defaults to the planner's behaviour — a two-minute request, up to
- * two transport retries, one schema repair, no caller abort — so a call that
+ * Every field defaults to the planner's behaviour — a 150-second request, up
+ * to two transport retries, one schema repair, no caller abort — so a call that
  * passes no policy runs exactly as it did before the policy existed. The coach
  * passes a tighter one: one request, no retry, and a total deadline that the
  * optional repair and every body read must fit inside.
@@ -115,6 +132,11 @@ export type StructuredRequest = {
 export type TransportPolicy = {
   /** Deadline for one request, including reading its body. */
   requestTimeoutMs?: number | undefined;
+  /**
+   * How long a streamed body may stall before the request is called late.
+   * Defaults to `STREAM_IDLE_TIMEOUT_MS`; only a test has reason to shorten it.
+   */
+  streamIdleTimeoutMs?: number | undefined;
   /**
    * Wall clock for the whole exchange. Later requests get what is left of it,
    * never a fresh allowance, and an exchange with no time left for a repair
@@ -179,6 +201,28 @@ export type StructuredResult<T> = {
   cancelled: boolean;
 };
 
+/**
+ * One streamed chunk, read for the three things a chunk can carry.
+ *
+ * Deliberately forgiving: a keepalive is this shape with an empty delta, and a
+ * provider is free to add fields. Only `delta.content`, `finish_reason` and
+ * `usage` mean anything here, and every one of them is optional in some chunk.
+ */
+const chatCompletionChunkSchema = z.object({
+  choices: z
+    .array(
+      z.object({
+        delta: z
+          .object({ content: z.string().nullable().optional() })
+          .loose()
+          .optional(),
+        finish_reason: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
+  usage: z.unknown().optional(),
+});
+
 const chatCompletionSchema = z.object({
   choices: z
     .array(
@@ -204,6 +248,7 @@ type Budget = {
   repair: boolean;
   signal: AbortSignal | undefined;
   requestTimeoutMs: number;
+  streamIdleTimeoutMs: number;
 };
 
 function resolveBudget(
@@ -223,6 +268,7 @@ function resolveBudget(
     repair: policy?.repair ?? true,
     signal: policy?.signal,
     requestTimeoutMs,
+    streamIdleTimeoutMs: policy?.streamIdleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
   };
 }
 
@@ -410,8 +456,8 @@ type PostResult =
  * request. 4xx is terminal because it says everything about it, and sending a
  * malformed request three times only spends the user's patience. A timeout is
  * terminal for a reason the status codes do not cover: three attempts at a
- * two-minute deadline is six minutes of someone watching a spinner when a
- * deterministic plan was available the whole time.
+ * 150-second deadline is seven and a half minutes of someone watching a spinner
+ * when a deterministic plan was available the whole time.
  */
 async function post(
   request: StructuredRequest,
@@ -424,9 +470,12 @@ async function post(
 
   const body = JSON.stringify({
     model: request.model,
-    // Explicit and non-negotiable: the live probe returned an event stream
-    // without it, and a stream cannot be parsed as one JSON object.
-    stream: false,
+    // Streamed on purpose. The relay in front of the strongest planner model
+    // drops a non-streamed request at about two minutes, which the full
+    // 22k-token prompt always exceeds (11 of 11 on the 2026-09-18 probe); the
+    // identical request streams to completion because the router emits a
+    // keepalive chunk every 15 seconds. The pieces are put back together below.
+    stream: true,
     temperature: request.temperature,
     ...(request.maxOutputTokens === undefined
       ? {}
@@ -511,6 +560,47 @@ async function sendOnce(
     };
   }
 
+  /*
+   * A streamed answer never reaches `readBody`.
+   *
+   * The whole point of asking for one is that it arrives in pieces over
+   * minutes, and `response.text()` would wait for all of them with no clock of
+   * its own. A failed response is read as text either way: gateways explain a
+   * 4xx in one JSON body however they answer a successful request.
+   */
+  if (response.ok && isEventStream(response.headers)) {
+    const metadata = readMetadata(response.headers);
+    const streamed = await readEventStream(response, signal, budget, request.apiKey);
+
+    if (streamed.kind === "failed") {
+      return { retryable: false, result: streamed.result };
+    }
+
+    if (streamed.kind === "envelopeError") {
+      return {
+        retryable: false,
+        result: {
+          ok: true,
+          metadata,
+          content: null,
+          truncated: false,
+          envelopeError: streamed.message,
+        },
+      };
+    }
+
+    return {
+      retryable: false,
+      result: {
+        ok: true,
+        metadata: { ...metadata, usage: streamed.usage ?? null },
+        content: streamed.content,
+        truncated: streamed.finishReason === "length",
+        envelopeError: "",
+      },
+    };
+  }
+
   // The body read spends the same allowance as the request: a provider that
   // answers the headers promptly and then trickles the body is still late.
   const read = await readBody(response, signal, budget);
@@ -551,7 +641,7 @@ async function sendOnce(
         content: null,
         truncated: false,
         envelopeError: text.trimStart().startsWith("data:")
-          ? "The gateway streamed the response as server-sent events despite stream:false."
+          ? "The gateway sent server-sent events without announcing an event-stream content type."
           : "The gateway returned a body that is not JSON.",
       },
     };
@@ -585,6 +675,255 @@ async function sendOnce(
       envelopeError: "",
     },
   };
+}
+
+/** Which of the two ways the answer arrived. */
+function isEventStream(headers: Headers): boolean {
+  return (headers.get("content-type") ?? "")
+    .trimStart()
+    .toLowerCase()
+    .startsWith("text/event-stream");
+}
+
+type StreamRead =
+  | { kind: "content"; content: string; finishReason: string | null; usage: unknown }
+  | { kind: "envelopeError"; message: string }
+  | { kind: "failed"; result: PostResult };
+
+/**
+ * Reassembles a server-sent event stream into the single answer above it.
+ *
+ * Two clocks bound the read. The request's own signal is the ceiling it always
+ * was, and an idle timer, re-armed after every read that resolves, catches the
+ * case the ceiling is too generous for: a socket that goes quiet mid-answer
+ * while the caller upstream waits out a deadline measured in minutes. One
+ * `settled` flag decides between them, because both can expire in the same tick
+ * and only the first one there is worth reporting.
+ *
+ * Framing follows the event-stream spec: an event ends at a blank line, several
+ * `data:` lines in one event are joined with a newline, a line opening with `:`
+ * is a comment, and every other field name is ignored. Decoding is incremental
+ * so a multi-byte character split across two reads is not corrupted.
+ */
+async function readEventStream(
+  response: Response,
+  signal: AbortSignal,
+  budget: Budget,
+  apiKey: string,
+): Promise<StreamRead> {
+  const body = response.body;
+
+  if (body === null) {
+    return {
+      kind: "envelopeError",
+      message: "The gateway announced an event stream and sent no body.",
+    };
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  // Fragments, joined once: an answer is thousands of chunks and repeated
+  // string concatenation would copy the whole plan on every one of them.
+  const fragments: string[] = [];
+  let finishReason: string | null = null;
+  let usage: unknown = null;
+  let buffer = "";
+  let envelopeError: string | null = null;
+  let ended = false;
+
+  let settled = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (result: PostResult) => void = () => undefined;
+
+  const interrupted = new Promise<PostResult>((resolve) => {
+    stop = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+  });
+
+  // Exactly as `readBody` maps it: the caller's own signal is a cancellation,
+  // anything else on this signal is the deadline.
+  const onAbort = () => {
+    stop(
+      budget.signal?.aborted
+        ? cancelledResult()
+        : timeoutResult(budget.requestTimeoutMs),
+    );
+  };
+
+  signal.addEventListener("abort", onAbort, { once: true });
+  if (signal.aborted) onAbort();
+
+  try {
+    while (!ended) {
+      idleTimer = setTimeout(() => {
+        stop(stalledResult(budget.streamIdleTimeoutMs));
+      }, budget.streamIdleTimeoutMs);
+
+      const step = await Promise.race([
+        reader.read().then(
+          (read) => ({ read }) as const,
+          (error: unknown) => ({ broke: error }) as const,
+        ),
+        interrupted.then((result) => ({ stopped: result }) as const),
+      ]);
+
+      clearTimeout(idleTimer);
+
+      if ("stopped" in step) {
+        await reader.cancel().catch(() => undefined);
+        return { kind: "failed", result: step.stopped };
+      }
+
+      /*
+       * The read itself failed, which is how an abort usually reaches this loop:
+       * `fetch` errors the body it owns before this module's own abort listener
+       * runs, so the rejection wins the race above. Every branch here returns an
+       * outcome, because a `throw` from the transport reaches `generateWorkoutPlan`
+       * with no catch between, leaves the `ai_runs` row open and costs onboarding
+       * the deterministic plan the whole ladder exists to provide.
+       *
+       * Not retried, for the reason a broken body is not retried on the
+       * non-streamed path: the attempt that died may have been most of a
+       * two-minute generation, and replaying it spends a window the caller above
+       * has already half spent.
+       */
+      if ("broke" in step) {
+        await reader.cancel().catch(() => undefined);
+
+        if (budget.signal?.aborted)
+          return { kind: "failed", result: cancelledResult() };
+
+        if (signal.aborted) {
+          return { kind: "failed", result: timeoutResult(budget.requestTimeoutMs) };
+        }
+
+        return {
+          kind: "failed",
+          result: {
+            ok: false,
+            outcome: "failed_error",
+            message: `The gateway's event stream broke off: ${safeMessage(step.broke, apiKey)}`,
+            cancelled: false,
+          },
+        };
+      }
+
+      if (step.read.done) {
+        buffer += decoder.decode();
+        ended = true;
+      } else {
+        buffer += decoder.decode(step.read.value, { stream: true });
+      }
+
+      buffer = buffer.replace(/\r\n/g, "\n");
+
+      // An event is complete once its blank line has arrived. What is left over
+      // is the start of the next one — unless the stream just ended, in which
+      // case it is an event nobody terminated and worth reading anyway.
+      const events = buffer.split("\n\n");
+      buffer = ended ? "" : (events.pop() ?? "");
+
+      for (const event of events) {
+        const payload = eventData(event);
+
+        if (payload === null) continue;
+
+        if (payload === "[DONE]") {
+          ended = true;
+          break;
+        }
+
+        let chunk: unknown;
+
+        try {
+          chunk = JSON.parse(payload);
+        } catch {
+          // Not JSON, so not a chat chunk. Routers put notices on the wire that
+          // are none of this module's business.
+          continue;
+        }
+
+        const failure = errorMessage(chunk);
+
+        if (failure !== null) {
+          envelopeError = `The gateway reported an error mid-stream: ${redactKey(failure, apiKey)}`;
+          ended = true;
+          break;
+        }
+
+        const parsed = chatCompletionChunkSchema.safeParse(chunk);
+
+        if (!parsed.success) continue;
+
+        const choice = parsed.data.choices?.[0];
+        const delta = choice?.delta?.content;
+
+        if (typeof delta === "string" && delta !== "") fragments.push(delta);
+        if (choice?.finish_reason != null) finishReason = choice.finish_reason;
+        if (parsed.data.usage !== undefined && parsed.data.usage !== null) {
+          usage = parsed.data.usage;
+        }
+      }
+    }
+
+    await reader.cancel().catch(() => undefined);
+
+    if (envelopeError !== null) {
+      return { kind: "envelopeError", message: envelopeError };
+    }
+
+    // A stream that stopped without `[DONE]` still answered if content arrived:
+    // the marker is the router's courtesy, not the model's answer. Nothing at
+    // all is a protocol failure, and no repair can rewrite an answer nobody gave.
+    if (fragments.length === 0) {
+      return {
+        kind: "envelopeError",
+        message: "The gateway's event stream carried no answer.",
+      };
+    }
+
+    return { kind: "content", content: fragments.join(""), finishReason, usage };
+  } finally {
+    clearTimeout(idleTimer);
+    settled = true;
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** The `data:` payload of one event, or null when it carries none. */
+function eventData(event: string): string | null {
+  const data: string[] = [];
+
+  for (const line of event.split("\n")) {
+    // A comment, or a field this transport has no use for (`event:`, `id:`).
+    if (line.startsWith(":") || !line.startsWith("data:")) continue;
+    data.push(line.slice("data:".length).replace(/^ /, ""));
+  }
+
+  return data.length === 0 ? null : data.join("\n");
+}
+
+/** The message from a chunk that is an error report rather than an answer. */
+function errorMessage(chunk: unknown): string | null {
+  if (typeof chunk !== "object" || chunk === null || !("error" in chunk)) return null;
+
+  const error = (chunk as { error: unknown }).error;
+
+  // Some relays carry the key on every chunk and leave it null; that is a shape,
+  // not a report.
+  if (error === null || error === undefined) return null;
+
+  if (typeof error === "string") return error;
+
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = (error as { message: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+
+  return JSON.stringify(error);
 }
 
 /**
@@ -625,6 +964,22 @@ function timeoutResult(requestTimeoutMs: number): PostResult {
   };
 }
 
+/**
+ * The idle clock, reported apart from the ceiling.
+ *
+ * Both are `timeout`, and the answer to each is a different constant, so the
+ * `ai_runs` row has to say which one ran out or a reader cannot tell a dead
+ * socket from a model that was merely slow.
+ */
+function stalledResult(streamIdleTimeoutMs: number): PostResult {
+  return {
+    ok: false,
+    outcome: "timeout",
+    message: `The model's answer stopped arriving for ${String(streamIdleTimeoutMs / 1_000)} seconds.`,
+    cancelled: false,
+  };
+}
+
 function cancelledResult(): PostResult {
   return {
     ok: false,
@@ -655,7 +1010,7 @@ function parseContent<T>(
   let json: unknown;
 
   try {
-    json = JSON.parse(content);
+    json = JSON.parse(unfence(content));
   } catch {
     return { ok: false, issues: ["(root): the answer was not JSON."] };
   }
@@ -670,6 +1025,23 @@ function parseContent<T>(
       (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
     ),
   };
+}
+
+/**
+ * Takes one Markdown fence off an answer.
+ *
+ * A strict response format does not stop every model from presenting its object
+ * as a code block, and a fenced answer is the right shape wearing a coat:
+ * cheaper to take the coat off here than to spend a whole repair request on it.
+ */
+function unfence(text: string): string {
+  const trimmed = text.trim();
+
+  if (!trimmed.startsWith("```")) return text;
+
+  return trimmed
+    .replace(/^```[a-zA-Z]*[ \t]*\r?\n?/, "")
+    .replace(/\r?\n?[ \t]*```$/, "");
 }
 
 function repairInstruction(issues: string[]): string {
