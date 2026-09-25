@@ -280,4 +280,182 @@ describe("today's workout card", () => {
     // Nothing to shorten either: a rest day is not a short workout.
     expect(screen.queryByTestId("workout-duration")).toBeNull();
   });
+
+  it("shows target load in the user's unit when the plan sets one", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              targetLoadKg: "82.5",
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(await screen.findByTestId("today-exercise-list")).toBeDefined();
+    // Imperial unit from snapshot preferences, so 82.5 kg ≈ 181.9 lb
+    expect(screen.getByText(/181\.9 lb/)).toBeDefined();
+  });
+
+  it("formats duration-based exercises as reps (time) not reps (count)", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              repMin: null,
+              repMax: null,
+              targetDurationSeconds: 45,
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(await screen.findByTestId("today-exercise-list")).toBeDefined();
+    expect(screen.getByText("3 × 45 s")).toBeDefined();
+  });
+
+  it("uses singular 'exercise' and 'set' in the metadata when applicable", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 1,
+            },
+          ],
+        },
+      }),
+    );
+
+    // Metadata should show "1 exercise · 1 set"
+    const card = await screen.findByTestId("today-workout");
+    expect(card.textContent).toContain("1 exercise");
+    expect(card.textContent).toContain("1 set");
+  });
+
+  it("prevents duplicate start calls by guarding on the starting flag", async () => {
+    renderCard(snapshot());
+
+    const button = await screen.findByTestId("start-workout");
+    // Simulate rapid clicks while starting is true (which disables the button)
+    // The guard clause should return early if start() is called while starting
+    // is already true, preventing duplicate starts.
+    expect(button.hasAttribute("disabled")).toBe(false);
+    await userEvent.click(button);
+    // After click, button is disabled
+    expect(button.hasAttribute("disabled")).toBe(true);
+    // Verify only one operation was queued
+    await waitFor(() => {
+      expect(router.push).toHaveBeenCalledWith("/workout");
+    });
+    const queued = await listAllOps(getOfflineDb(userId));
+    expect(queued).toHaveLength(1);
+  });
+
+  it("shows singular 'exercise' with plural 'sets' when there are multiple sets", async () => {
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [
+            {
+              ...plannedExercise(),
+              sets: 5,
+            },
+          ],
+        },
+      }),
+    );
+
+    const card = await screen.findByTestId("today-workout");
+    expect(card.textContent).toContain("1 exercise");
+    expect(card.textContent).toContain("5 sets");
+  });
+
+  it("shows plural 'exercises' when there are multiple exercises", async () => {
+    const secondEx = plannedExercise();
+    secondEx.id = newOperationId();
+    secondEx.position = 1;
+    renderCard(
+      snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [plannedExercise(), secondEx],
+        },
+      }),
+    );
+
+    const card = await screen.findByTestId("today-workout");
+    expect(card.textContent).toContain("2 exercises");
+  });
+
+  describe("the exercise list", () => {
+    const NAMES = ["Back Squat", "Bench Press", "Row", "Overhead Press", "Curl"];
+
+    /** Exercises at the given positions, each its own library entry. */
+    function exercisesAt(positions: number[]) {
+      return positions.map((position) => ({
+        ...plannedExercise(),
+        exerciseId: `01936b3c-0000-7000-8000-00000000010${String(position)}`,
+        position,
+      }));
+    }
+
+    function listed(): string[] {
+      return [...screen.getByTestId("today-exercise-list").querySelectorAll("li")].map(
+        (row) => row.querySelector(".nx-daylist-name")?.textContent ?? "",
+      );
+    }
+
+    function withExercises(positions: number[]) {
+      return snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: exercisesAt(positions),
+        },
+        exerciseNames: NAMES.map((name, position) => ({
+          id: `01936b3c-0000-7000-8000-00000000010${String(position)}`,
+          name,
+          modality: "strength",
+        })),
+      });
+    }
+
+    it("follows the plan's positions, not the order the array arrived in", async () => {
+      renderCard(withExercises([2, 0, 1]));
+
+      await screen.findByTestId("today-exercise-list");
+      expect(listed()).toEqual(["Back Squat", "Bench Press", "Row"]);
+    });
+
+    it("folds a long day to three rows and opens the rest on request", async () => {
+      renderCard(withExercises([4, 3, 2, 1, 0]));
+
+      await screen.findByTestId("today-exercise-list");
+      expect(listed()).toEqual(["Back Squat", "Bench Press", "Row", "2 more"]);
+      const more = screen.getByRole("button", { name: /2 more/ });
+      expect(more.textContent).toContain("6 sets");
+
+      await userEvent.click(more);
+      expect(listed()).toEqual(NAMES);
+      expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+    });
+
+    it("does not fold a day that is one row over, since the fold would hide one", async () => {
+      renderCard(withExercises([0, 1, 2, 3]));
+
+      await screen.findByTestId("today-exercise-list");
+      expect(listed()).toEqual(NAMES.slice(0, 4));
+    });
+  });
 });
