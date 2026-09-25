@@ -20,6 +20,7 @@ import {
   capturedTargetFor,
   capturedTargetSummary,
   previousSummaryCopy,
+  targetLine,
 } from "@/lib/workouts/target-copy";
 import { KIND_CHIP, describeTarget, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
@@ -35,9 +36,9 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * One exercise of the workout as a box of the log: its name and progress in
- * the grey header, what changed since last time as a two-line diff with its
- * reason, then a line per set.
+ * One exercise of the workout as a box of the log: its name, target and
+ * progress in the grey header, what changed since last time as a two-line diff
+ * with its reason, then a line per set.
  *
  * The plan row behind the exercise carries both the targets and the previous
  * performance the snapshot embedded (§2), so it is resolved once here and
@@ -199,6 +200,19 @@ export function ExerciseCard({
       ? []
       : sets.filter((set) => set.setNumber === lastSet.setNumber).map((set) => set.id);
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
+
+  const headTarget = targetLine(log.targetSnapshot, unit);
+
+  /*
+   * The start froze the engine's reason into the target, so it is usually the
+   * why line's own words; said once, on the line that opens it in full. A
+   * reason of its own (a manual target, say) still follows the numbers.
+   */
+  const capturedReason = log.targetSnapshot?.reason ?? null;
+  const targetReason =
+    capturedReason === null || (chip !== null && capturedReason === why)
+      ? null
+      : capturedReason;
 
   const threshold = recordThresholdKg(log, planned);
   const setCount = sets.filter((set) => set.side !== "right").length;
@@ -366,7 +380,11 @@ export function ExerciseCard({
               )}
               {name}
             </h2>
-            <p className="nx-ex-sub tabular-nums">
+            <p
+              className="nx-ex-sub tabular-nums"
+              data-testid={`exercise-target-${log.id}`}
+            >
+              {headTarget === null ? null : `${headTarget} · `}
               {setsDone} of {setCount} {setCount === 1 ? "set" : "sets"}
               {sides.length === 2 ? " · each side" : ""}
             </p>
@@ -442,7 +460,7 @@ export function ExerciseCard({
               <i aria-hidden="true">{log.targetSnapshot ? "+" : ""}</i>
               <span>
                 {log.targetSnapshot
-                  ? `${log.targetSnapshot.exerciseId === log.exerciseId ? "Captured target" : "Inherited target from original exercise"}: ${capturedTargetSummary(log.targetSnapshot, unit)}. ${log.targetSnapshot.reason ?? ""}`
+                  ? `${log.targetSnapshot.exerciseId === log.exerciseId ? "Captured target" : "Inherited target from original exercise"}: ${capturedTargetSummary(log.targetSnapshot, unit)}.${targetReason === null ? "" : ` ${targetReason}`}`
                   : "Original target unknown; displayed suggestions use available plan/history."}
               </span>
             </div>
