@@ -259,9 +259,7 @@ describe("today screen", () => {
         `${phrase}, Planner`,
       ),
     );
-    expect(
-      screen.getByTestId("today-greeting").querySelector(".hdr-name")?.textContent,
-    ).toBe("Planner");
+    expect(screen.getByTestId("today-greeting-name").textContent).toBe("Planner");
     await waitFor(() =>
       expect(screen.getByTestId("today-greeting").parentElement?.textContent).toContain(
         new Date().toLocaleDateString(undefined, { weekday: "long" }),
@@ -304,7 +302,7 @@ describe("today screen", () => {
         greetingFor(new Date().getHours()),
       ),
     );
-    expect(screen.getByTestId("today-greeting").querySelector(".hdr-name")).toBeNull();
+    expect(screen.queryByTestId("today-greeting-name")).toBeNull();
   });
 
   it("offers the coach by the name the user gave it", async () => {

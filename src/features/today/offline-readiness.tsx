@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { Button } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { usePersistenceStatus } from "@/features/pwa/service-worker-registrar";
 import {
@@ -60,7 +61,7 @@ const STATUS_TONES: Partial<Record<WorkoutReadinessStatus, string>> = {
   partial: "warn",
   missing: "warn",
   stale: "warn",
-  error: "danger",
+  error: "failed",
 };
 
 /**
@@ -334,81 +335,85 @@ export function OfflineReadiness() {
   const tone = STATUS_TONES[status];
 
   return (
-    <section aria-label="Offline workout readiness" data-testid="offline-readiness">
-      <div className="syncline">
+    <section
+      className="nx-box"
+      aria-label="Offline workout readiness"
+      data-testid="offline-readiness"
+    >
+      <div className="nx-box-head nx-ready-head">
+        <h2>This device</h2>
         {/*
           The live region holds the short status and nothing that changes on
           every poll: re-announcing "checked at 14:33" to a screen reader once a
           minute is noise, and the time is beside it for anyone reading.
         */}
         <span
-          className={tone ? `tag ${tone}` : "tag"}
+          className="nx-label"
+          data-tone={tone}
           aria-live="polite"
           aria-atomic="true"
           data-testid="offline-readiness-status"
         >
+          <i />
           {STATUS_LABELS[status]}
         </span>
-        <span className="muted small" data-testid="offline-readiness-summary">
-          {summaryFor(readiness)}
-        </span>
-        <button
-          type="button"
-          className="tagbtn"
-          aria-expanded={detailsOpen}
-          aria-controls={DETAILS_ID}
-          onClick={() => setDetailsOpen((open) => !open)}
-          data-testid="offline-readiness-details-toggle"
-        >
-          <span className="tag">{detailsOpen ? "Hide details" : "Details"}</span>
-        </button>
-        <button
-          type="button"
-          className="tagbtn"
-          onClick={() => void onRefresh()}
-          disabled={busy}
-          data-testid="offline-readiness-refresh"
-        >
-          <span className="tag">{status === "error" ? "Retry" : "Refresh"}</span>
-        </button>
       </div>
+      <div className="nx-day-body">
+        <p data-testid="offline-readiness-summary">{summaryFor(readiness)}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            aria-expanded={detailsOpen}
+            aria-controls={DETAILS_ID}
+            onClick={() => setDetailsOpen((open) => !open)}
+            data-testid="offline-readiness-details-toggle"
+          >
+            {detailsOpen ? "Hide details" : "Details"}
+          </Button>
+          <Button
+            size="sm"
+            icon="reset"
+            onClick={() => void onRefresh()}
+            disabled={busy}
+            data-testid="offline-readiness-refresh"
+          >
+            {status === "error" ? "Retry" : "Refresh"}
+          </Button>
+        </div>
 
-      {notice ? (
-        <p className="muted small" data-testid="offline-readiness-notice">
-          {notice}
-        </p>
-      ) : null}
+        {notice ? <p data-testid="offline-readiness-notice">{notice}</p> : null}
 
-      {detailsOpen ? (
-        <ul
-          id={DETAILS_ID}
-          className="muted small"
-          data-testid="offline-readiness-details"
-        >
-          {(readiness?.reasons ?? []).map((reason) => (
-            <li key={reason.code}>{reason.message}</li>
-          ))}
-          {readiness?.snapshotDate ? (
-            <li>{`The saved plan is for ${readiness.snapshotDate}.`}</li>
-          ) : null}
-          {readiness?.profileTimeZone ? (
-            <li>{`Dates are read in ${readiness.profileTimeZone}.`}</li>
-          ) : null}
-          {readiness?.shellBuildId ? (
-            <li>{`App files: ${readiness.shellBuildId}.`}</li>
-          ) : null}
-          <li>{PERSISTENCE_DETAIL[persistence]}</li>
-          {/*
-            The honest limit on every status above: this describes what was on
-            the device at the moment of the check, not what will be there later
-            and not what the server holds.
-          */}
-          <li>
-            This describes what this device held at the time of the check. A browser can
-            still remove it, and it says nothing about changes made elsewhere.
-          </li>
-        </ul>
-      ) : null}
+        {detailsOpen ? (
+          <ul
+            id={DETAILS_ID}
+            className="nx-ready-details"
+            data-testid="offline-readiness-details"
+          >
+            {(readiness?.reasons ?? []).map((reason) => (
+              <li key={reason.code}>{reason.message}</li>
+            ))}
+            {readiness?.snapshotDate ? (
+              <li>{`The saved plan is for ${readiness.snapshotDate}.`}</li>
+            ) : null}
+            {readiness?.profileTimeZone ? (
+              <li>{`Dates are read in ${readiness.profileTimeZone}.`}</li>
+            ) : null}
+            {readiness?.shellBuildId ? (
+              <li>{`App files: ${readiness.shellBuildId}.`}</li>
+            ) : null}
+            <li>{PERSISTENCE_DETAIL[persistence]}</li>
+            {/*
+              The honest limit on every status above: this describes what was on
+              the device at the moment of the check, not what will be there later
+              and not what the server holds.
+            */}
+            <li>
+              This describes what this device held at the time of the check. A browser
+              can still remove it, and it says nothing about changes made elsewhere.
+            </li>
+          </ul>
+        ) : null}
+      </div>
     </section>
   );
 }

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
-import { Button, FieldError, NumberField } from "@/components/controls";
+import { Button, FieldError, NumberField } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
   startWorkout,
@@ -215,16 +215,16 @@ export function WorkoutDurationControl({
   }
 
   return (
-    <div data-testid="workout-duration" style={{ marginTop: 12 }}>
+    <div className="contents" data-testid="workout-duration">
       {/*
         The question stays on screen while its own panel is open, so the control
         that was used keeps the keyboard focus — and so the panel is a disclosure
         with something to disclose rather than a button that replaces itself.
       */}
       <Button
-        variant="ghost"
         size="sm"
         icon="clock"
+        className="w-full"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => (open ? close() : setOpen(true))}
@@ -234,21 +234,25 @@ export function WorkoutDurationControl({
       </Button>
 
       {!open ? null : (
-        <fieldset id={panelId} data-testid="workout-duration-panel">
-          <legend className="lbl2">A shorter version of today</legend>
+        <fieldset
+          id={panelId}
+          className="nx-alt-panel"
+          data-testid="workout-duration-panel"
+        >
+          <legend className="nx-alt-legend">A shorter version of today</legend>
 
           {proof === null ? (
-            <p className="muted small" data-testid="workout-duration-unavailable">
+            <p className="nx-alt-text" data-testid="workout-duration-unavailable">
               Refresh once online to enable a shorter version.
             </p>
           ) : !usable ? (
-            <p className="muted small" data-testid="workout-duration-mismatch">
+            <p className="nx-alt-text" data-testid="workout-duration-mismatch">
               This saved plan and its time-budget facts disagree; refresh online.
             </p>
           ) : (
             <>
-              <label className="q" style={{ display: "block" }}>
-                <span className="lbl">Minutes available</span>
+              <label className="grid gap-1">
+                <span className="nx-stepper-label">Minutes available</span>
                 {/*
                   The range is written out rather than set as `min`/`max`: the
                   field is a text input (comma decimals on iOS keypads), so the
@@ -257,7 +261,7 @@ export function WorkoutDurationControl({
                   the user the range before they ask it to.
                 */}
                 <span
-                  className="muted small"
+                  className="text-[13px] text-nx-muted"
                   id={hintId}
                   data-testid="workout-duration-range"
                 >
@@ -269,19 +273,19 @@ export function WorkoutDurationControl({
                   decimal={false}
                   nullable
                   autoFocus
+                  className="nx-input tabular-nums"
                   aria-describedby={`${hintId} ${errorId}`}
                   data-testid="workout-duration-minutes"
                 />
               </label>
-              <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                <Button
-                  size="sm"
-                  onClick={runPreview}
-                  data-testid="workout-duration-preview"
-                >
-                  Preview
-                </Button>
-              </div>
+              <Button
+                size="sm"
+                className="justify-self-start"
+                onClick={runPreview}
+                data-testid="workout-duration-preview"
+              >
+                Preview
+              </Button>
             </>
           )}
 
@@ -304,10 +308,10 @@ export function WorkoutDurationControl({
             <FieldError message={error ?? undefined} testId="workout-duration-error" />
           </div>
 
-          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <div className="nx-alt-acts">
             {preview?.selection.status === "variant" ? (
               <Button
-                variant="primary"
+                variant="tinted"
                 size="sm"
                 disabled={starting}
                 onClick={() => void accept()}
@@ -355,7 +359,7 @@ function PreviewResult({
 
   if (selection.status === "invalid-budget") {
     return (
-      <p className="small" data-testid="workout-duration-invalid">
+      <p className="nx-alt-text" data-testid="workout-duration-invalid">
         {`Enter a whole number of minutes between ${String(TIME_BUDGET_MIN_MINUTES)} and ${String(TIME_BUDGET_MAX_MINUTES)}.`}
       </p>
     );
@@ -363,7 +367,7 @@ function PreviewResult({
 
   if (selection.status === "unmeasurable") {
     return (
-      <p className="small" data-testid="workout-duration-unmeasurable">
+      <p className="nx-alt-text" data-testid="workout-duration-unmeasurable">
         {`These exercises have no sets or targets to measure, so a shorter version cannot be chosen: ${selection.slotIds
           .map(nameOf)
           .join(", ")}. Use Start.`}
@@ -373,7 +377,7 @@ function PreviewResult({
 
   if (selection.status === "full-fits") {
     return (
-      <p className="small" data-testid="workout-duration-fits">
+      <p className="nx-alt-text" data-testid="workout-duration-fits">
         {`Everything fits in ${String(selection.estimatedMinutes)} min — use Start.`}
       </p>
     );
@@ -381,7 +385,7 @@ function PreviewResult({
 
   if (selection.status === "infeasible") {
     return (
-      <p className="small" data-testid="workout-duration-infeasible">
+      <p className="nx-alt-text" data-testid="workout-duration-infeasible">
         {`The protected work alone takes about ${String(selection.minimumMinutes)} min. Allow more time, or use Start.`}
       </p>
     );
@@ -392,36 +396,44 @@ function PreviewResult({
     unitIds.flatMap((unitId) => unitsById.get(unitId)?.slotIds ?? []);
 
   return (
-    <div className="small" data-testid="workout-duration-variant">
+    <div className="nx-alt-variant" data-testid="workout-duration-variant">
       <p>
         {`About ${String(selection.acceptedEstimatedMinutes)} min instead of ${String(selection.baseEstimatedMinutes)} min, for a ${String(preview.budgetMinutes)}-minute budget.`}
       </p>
 
-      <p className="lbl2">You would do</p>
-      <ul className="plan-list" data-testid="workout-duration-kept">
-        {slotsOf(selection.retainedUnitIds).map((slotId) => (
-          <li key={slotId}>
-            <span>{nameOf(slotId)}</span>
-            <span className="ss">{setsAndReps(plan, slotId)}</span>
-          </li>
-        ))}
-      </ul>
+      <div className="nx-box">
+        <p className="nx-box-head">You would do</p>
+        <ul className="nx-daylist" data-testid="workout-duration-kept">
+          {slotsOf(selection.retainedUnitIds).map((slotId) => (
+            <li key={slotId}>
+              <span className="nx-daylist-name">{nameOf(slotId)}</span>
+              <span className="nx-daylist-what tabular-nums">
+                {setsAndReps(plan, slotId)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
-      <p className="lbl2">Left for another day</p>
-      <ul className="plan-list" data-testid="workout-duration-deferred">
-        {slotsOf(selection.deferredUnitIds).map((slotId) => (
-          <li key={slotId}>
-            <span>{nameOf(slotId)}</span>
-            <span className="ss">{setsAndReps(plan, slotId)}</span>
-          </li>
-        ))}
-      </ul>
+      <div className="nx-box">
+        <p className="nx-box-head">Left for another day</p>
+        <ul className="nx-daylist" data-testid="workout-duration-deferred">
+          {slotsOf(selection.deferredUnitIds).map((slotId) => (
+            <li key={slotId}>
+              <span className="nx-daylist-name">{nameOf(slotId)}</span>
+              <span className="nx-daylist-what tabular-nums">
+                {setsAndReps(plan, slotId)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       {/*
         The estimate counts work and rest and nothing else, which is the one
         thing a person reading a minute figure has to know about it.
       */}
-      <p className="muted" data-testid="workout-duration-uncertainty">
+      <p className="text-nx-muted" data-testid="workout-duration-uncertainty">
         Estimates cover sets and rest only — setup, changing plates and getting to the
         gym are not counted.
       </p>

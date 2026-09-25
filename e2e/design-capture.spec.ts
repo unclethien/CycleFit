@@ -246,3 +246,141 @@ test.describe("workout", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 });
+
+test.describe("today", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("today workout day", async () => {
+    await page.goto("/today");
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("today-graph")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "today", "workout-day");
+  });
+
+  test("today check-in prompt open", async () => {
+    await page.goto("/today");
+    await page.getByTestId("checkin-prompt-open").click();
+    await expect(page.getByTestId("checkin-form")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "today", "checkin-open");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("today offline badge", async () => {
+    await page.goto("/today");
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+    // Offline needs the worker to answer the reload from the precached shell.
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => null));
+    if (await page.evaluate(() => navigator.serviceWorker.controller === null)) {
+      await page.reload();
+    }
+    await expect
+      .poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null))
+      .toBe(true);
+    await page.context().setOffline(true);
+    await page.reload();
+    await expect(page.getByTestId("today-offline-notice")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "today", "offline");
+    await page.context().setOffline(false);
+  });
+});
+
+test.describe("today rest day", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    // One workout today and rest after it, so there is always a later rest
+    // day to bring forward, whichever weekday the captures run on.
+    await buildAndActivate(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("today rest day", async () => {
+    await page.goto("/today");
+    await expect(page.getByTestId("today-workout")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("rest-today-preview").click();
+    await expect(page.getByTestId("rest-today-review")).toBeVisible({
+      timeout: 20_000,
+    });
+    // The review opens under the workout; bring it up to where it is read.
+    await page
+      .getByTestId("rest-today-review")
+      .evaluate((review) => review.scrollIntoView({ block: "start" }));
+    await capture(page, "today", "rest-review");
+    await page.getByTestId("rest-today-confirm").click();
+    await expect(page.getByTestId("today-workout-rest")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("toast")).not.toHaveAttribute("data-shown", "true", {
+      timeout: 20_000,
+    });
+    await capture(page, "today", "rest-day");
+  });
+});
+
+test.describe("today before start", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("today before cycle start", async () => {
+    // The draft moved to start three days out, then activated as proposed.
+    const startsOn = page.getByTestId("starts-on-input");
+    const current = await startsOn.inputValue();
+    const later = new Date(`${current}T12:00:00Z`);
+    later.setUTCDate(later.getUTCDate() + 3);
+    await startsOn.fill(later.toISOString().slice(0, 10));
+    await page.getByTestId("save-cycle").click();
+    await expect(page.getByTestId("save-cycle")).toBeEnabled({ timeout: 20_000 });
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await expect(page.getByTestId("today-workout-upcoming")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "today", "before-start");
+  });
+});
