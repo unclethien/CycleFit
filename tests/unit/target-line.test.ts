@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+
+import type {
+  ExerciseTargetSnapshot,
+  TargetSet,
+} from "@/domain/workouts/exercise-target-snapshot";
+import { targetLine } from "@/lib/workouts/target-copy";
+
+/**
+ * The target an exercise's header states, read off the sets captured when the
+ * workout started. It names only what every working set shares, so a line is
+ * never true of one set and false of the next.
+ */
+
+type Values = TargetSet["values"];
+
+const EMPTY: Values = {
+  loadKg: null,
+  addedLoadKg: null,
+  assistedLoadKg: null,
+  reps: null,
+  durationSeconds: null,
+  distanceM: null,
+  speedKmh: null,
+  inclinePct: null,
+  rir: null,
+  rpe: null,
+};
+
+function set(
+  setNumber: number,
+  values: Partial<Values>,
+  extra: { side?: TargetSet["side"]; isWarmup?: boolean } = {},
+): TargetSet {
+  return {
+    setNumber,
+    side: extra.side ?? "both",
+    isWarmup: extra.isWarmup ?? false,
+    values: { ...EMPTY, ...values },
+    sources: {
+      loadKg: "plan",
+      addedLoadKg: "plan",
+      assistedLoadKg: "plan",
+      reps: "plan",
+      durationSeconds: "plan",
+      distanceM: "plan",
+      speedKmh: "plan",
+      inclinePct: "plan",
+      rir: "plan",
+      rpe: "plan",
+    },
+  };
+}
+
+function snapshot(sets: TargetSet[]): ExerciseTargetSnapshot {
+  return {
+    version: 1,
+    exerciseId: "00000000-0000-4000-8000-000000000001",
+    plannedExerciseId: null,
+    modality: null,
+    manual: false,
+    reason: null,
+    previousSessionId: null,
+    sets,
+  };
+}
+
+describe("targetLine", () => {
+  it("states sets, reps and effort", () => {
+    const sets = [1, 2, 3].map((n) => set(n, { reps: 6, rir: 2 }));
+    expect(targetLine(snapshot(sets), "kg")).toBe("3 × 6 · RIR 2");
+  });
+
+  it("adds the load in the user's unit", () => {
+    const sets = [1, 2, 3, 4].map((n) => set(n, { reps: 8, loadKg: 102.5 }));
+    expect(targetLine(snapshot(sets), "kg")).toBe("4 × 8 · 102.5 kg");
+  });
+
+  it("counts a left/right pair as one set and skips warm-ups", () => {
+    const sets = [
+      set(1, { reps: 5, loadKg: 20 }, { isWarmup: true }),
+      ...[2, 3].flatMap((n) => [
+        set(n, { reps: 12, rpe: 8 }, { side: "left" }),
+        set(n, { reps: 12, rpe: 8 }, { side: "right" }),
+      ]),
+    ];
+    expect(targetLine(snapshot(sets), "kg")).toBe("2 × 12 · RPE 8");
+  });
+
+  it("states a timed hold in seconds", () => {
+    const sets = [1, 2, 3].map((n) => set(n, { durationSeconds: 45 }));
+    expect(targetLine(snapshot(sets), "kg")).toBe("3 × 45 s");
+  });
+
+  it("leaves out a load the sets disagree on", () => {
+    const sets = [
+      set(1, { reps: 8, loadKg: 60 }),
+      set(2, { reps: 8, loadKg: 65 }),
+      set(3, { reps: 8, loadKg: 70 }),
+    ];
+    expect(targetLine(snapshot(sets), "kg")).toBe("3 × 8");
+  });
+
+  it("is null when nothing is captured or nothing is shared", () => {
+    expect(targetLine(null, "kg")).toBeNull();
+    expect(targetLine(snapshot([]), "kg")).toBeNull();
+    expect(
+      targetLine(snapshot([set(1, { reps: 8 }), set(2, { reps: 10 })]), "kg"),
+    ).toBeNull();
+  });
+});

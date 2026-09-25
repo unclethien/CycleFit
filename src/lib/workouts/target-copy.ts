@@ -45,6 +45,61 @@ export function capturedTargetSummary(
   return unique.length === 1 ? unique[0]! : unique.join("; ");
 }
 
+/**
+ * The exercise's target in one line for its header — "3 × 6 · RIR 2",
+ * "4 × 8 · 102.5 kg", "3 × 45 s". Read off the working sets captured at start,
+ * counting a left/right pair once. A measurement the sets disagree on (a
+ * pyramid's loads, say) is left out rather than shown for one set only, and
+ * null means there is nothing all the sets share.
+ */
+export function targetLine(
+  snapshot: ExerciseTargetSnapshot | null | undefined,
+  unit: EntryUnit,
+): string | null {
+  const working = (snapshot?.sets ?? []).filter(
+    (set) => !set.isWarmup && set.side !== "right",
+  );
+  if (working.length === 0) return null;
+
+  const shared = <K extends keyof TargetSet["values"]>(
+    field: K,
+  ): TargetSet["values"][K] | null => {
+    const first = working[0]!.values[field];
+    return working.every((set) => set.values[field] === first) ? first : null;
+  };
+  const load = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
+
+  const reps = shared("reps");
+  const seconds = shared("durationSeconds");
+  const metres = shared("distanceM");
+  const loadKg = shared("loadKg");
+  const addedKg = shared("addedLoadKg");
+  const assistedKg = shared("assistedLoadKg");
+  const rir = shared("rir");
+  const rpe = shared("rpe");
+
+  const each =
+    reps !== null
+      ? String(reps)
+      : seconds !== null
+        ? `${seconds} s`
+        : metres !== null
+          ? `${metres} m`
+          : null;
+
+  const parts = [
+    each === null ? null : `${working.length} × ${each}`,
+    loadKg === null || loadKg === 0 ? null : load(loadKg),
+    addedKg === null || addedKg === 0 || addedKg === loadKg
+      ? null
+      : `+${load(addedKg)}`,
+    assistedKg === null ? null : `${load(assistedKg)} assistance`,
+    rir !== null ? `RIR ${rir}` : rpe !== null ? `RPE ${rpe}` : null,
+  ].filter((part): part is string => part !== null);
+
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
 /** Aggregate display explicitly names counts/ranges; lookup rows are never presented as complete history. */
 export function previousSummaryCopy(
   summary: PreviousPerformanceSummary,
