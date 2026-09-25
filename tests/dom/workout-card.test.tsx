@@ -449,6 +449,9 @@ describe("today's workout card", () => {
       await userEvent.click(more);
       expect(listed()).toEqual(NAMES);
       expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+      // The button is gone, so focus carries on from the first row it revealed.
+      expect(document.activeElement?.tagName).toBe("LI");
+      expect(document.activeElement?.textContent).toContain(NAMES[3]);
     });
 
     it("does not fold a day that is one row over, since the fold would hide one", async () => {

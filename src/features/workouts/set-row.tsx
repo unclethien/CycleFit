@@ -446,6 +446,10 @@ export function SetRow({
     ? stepping
     : initialField(variant);
   const side = SIDE_MARKS[set.side];
+  // Every control on the line reads as "Reps", "Complete", "Load up"; the
+  // description says which exercise and which set, so a screen reader moving
+  // through a page of identical lines knows where it is.
+  const aboutId = `set-about-${set.id}`;
 
   return (
     <li
@@ -457,6 +461,10 @@ export function SetRow({
       data-side={set.side}
       onFocus={onOpen}
     >
+      <span id={aboutId} hidden>
+        {exerciseName}, set {set.setNumber}
+        {SIDE_WORDS[set.side]}
+      </span>
       <div className="nx-set-line" data-wrap={compact ? undefined : "true"}>
         <span className="nx-set-n">
           {set.setNumber}
@@ -485,6 +493,7 @@ export function SetRow({
                 type="text"
                 inputMode="decimal"
                 aria-label={labelFor(field)}
+                aria-describedby={aboutId}
                 placeholder="—"
                 data-testid={testIdFor(field)}
                 disabled={busy}
@@ -507,6 +516,7 @@ export function SetRow({
             className="nx-set-go"
             data-timing={timing ? "true" : "false"}
             data-testid={`work-toggle-${set.id}`}
+            aria-describedby={aboutId}
             onClick={() => (timing ? onStopWork() : onStartWork())}
           >
             <Icon name={timing ? "pause" : "play"} />
@@ -522,6 +532,7 @@ export function SetRow({
           className="nx-check nx-set-check"
           data-state={checkState}
           data-testid={`complete-set-${set.id}`}
+          aria-describedby={aboutId}
           disabled={busy || checkState === "done"}
           onClick={record}
         >
@@ -563,6 +574,7 @@ export function SetRow({
               type="button"
               aria-label={`${labelFor(field)} down`}
               data-testid={`${testIdFor(field)}-down`}
+              aria-describedby={aboutId}
               disabled={busy}
               onClick={() => move(field, -1)}
             >
@@ -577,6 +589,7 @@ export function SetRow({
               type="button"
               aria-label={`${labelFor(field)} up`}
               data-testid={`${testIdFor(field)}-up`}
+              aria-describedby={aboutId}
               disabled={busy}
               onClick={() => move(field, 1)}
             >

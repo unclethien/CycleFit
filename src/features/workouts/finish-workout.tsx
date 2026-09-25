@@ -178,7 +178,7 @@ export function FinishSheet({
         </p>
       </div>
 
-      <dl className="nx-box nx-tally tabular-nums">
+      <dl className="nx-box nx-tally">
         <div>
           <dt>Duration</dt>
           <dd data-testid="finish-duration">{formatRest(elapsed)}</dd>
@@ -212,7 +212,7 @@ export function FinishSheet({
               <Icon name="trophy" />
               <span className="min-w-0 flex-1">
                 New PR: {record.exerciseName} ·{" "}
-                <b className="tabular-nums">
+                <b>
                   {formatLoad(fromKilograms(record.loadKg, unit))} {unit}
                 </b>
               </span>

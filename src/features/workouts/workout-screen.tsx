@@ -659,11 +659,14 @@ function ActiveWorkout() {
           </button>
           <div className="nx-workhdr-title">
             <h1 data-testid="workout-title">{title}</h1>
-            <span
-              className="nx-count tabular-nums"
-              aria-label={`${String(doneSets)} of ${String(totalSets)} sets done`}
-            >
-              {doneSets} / {totalSets}
+            {/* A label on a bare span is not read; the words ride beside the figure. */}
+            <span className="nx-count tabular-nums">
+              <span aria-hidden="true">
+                {doneSets} / {totalSets}
+              </span>
+              <span className="sr-only">
+                {doneSets} of {totalSets} sets done
+              </span>
             </span>
           </div>
           <Elapsed startedAt={active.startedAt} />

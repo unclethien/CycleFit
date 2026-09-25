@@ -422,7 +422,7 @@ function summaryFor(readiness: WorkoutReadiness | null): string {
   if (readiness === null) return "Checking this device's saved workout…";
 
   const at = new Date(readiness.checkedAt).toLocaleTimeString(undefined, {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
   });
 

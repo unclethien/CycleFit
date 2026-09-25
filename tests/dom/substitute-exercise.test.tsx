@@ -323,7 +323,14 @@ describe("substituting an exercise", () => {
     await cache(snapshot());
     renderLogger();
 
-    const before = (await screen.findByTestId(`set-row-${setId}`)).innerHTML;
+    // The row's description names the exercise, so it follows the swap; the
+    // controls around it must not change at all.
+    const controls = (row: HTMLElement): string => {
+      const copy = row.cloneNode(true) as HTMLElement;
+      copy.querySelector(`#set-about-${setId}`)?.remove();
+      return copy.innerHTML;
+    };
+    const before = controls(await screen.findByTestId(`set-row-${setId}`));
 
     await openPicker();
     await userEvent.click(screen.getByTestId(`substitute-with-${CANDIDATE_A}`));
@@ -333,7 +340,10 @@ describe("substituting an exercise", () => {
       );
     });
 
-    expect(screen.getByTestId(`set-row-${setId}`).innerHTML).toBe(before);
+    expect(controls(screen.getByTestId(`set-row-${setId}`))).toBe(before);
+    expect(document.getElementById(`set-about-${setId}`)?.textContent).toContain(
+      "Band Pull-up",
+    );
   });
 
   it("carries a reason when the user gives one", async () => {
