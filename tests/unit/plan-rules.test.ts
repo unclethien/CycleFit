@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+
+import type {
+  PlanCandidate,
+  PlanGenerationInput,
+  PlannerProfile,
+} from "@/domain/planning/contract";
+import { buildFirstCycleMessages } from "@/server/ai/prompts/first-cycle-v1";
+import {
+  COMPACT_JSON_NOTE,
+  MAX_GROUP_LABEL_LENGTH,
+} from "@/server/ai/prompts/plan-rules";
+import { planWeekJsonSchema } from "@/server/ai/schemas/plan-draft";
+
+/**
+ * The parts of the shared rule set (`plan-rules.ts`) that a saved live probe
+ * caught wrong and that no gate would ever catch again, because they are about
+ * what the model is told rather than what a draft is checked against:
+ *
+ * - a candidate table whose header names fewer columns than a row carries,
+ *   which is why a model priced a Wednesday at 68 minutes of a 60-minute
+ *   budget without knowing which exercise on it was unilateral;
+ * - length ceilings the schema enforces silently, which is why a model's
+ *   8-character superset label repeatedly came back 13 to 31 characters long.
+ *
+ * Both are read straight off the JSON schema the model is actually handed
+ * (`planWeekJsonSchema`), not off the prompt's own imported constants, so a
+ * schema column widened without a matching prompt edit fails here rather than
+ * drifting quietly a second time.
+ */
+
+const STARTS_ON = "2026-09-05";
+
+function profile(): PlannerProfile {
+  return {
+    goal: "Get stronger",
+    experience: "beginner",
+    availableDays: [1, 3],
+    maxWorkoutMinutes: 45,
+    effortScale: "rir",
+    noveltyPreference: "balanced",
+    unitSystem: "metric",
+    restrictions: [],
+    heightCm: null,
+    bodyweightHistory: [],
+  };
+}
+
+function candidate(
+  index: number,
+  overrides: Partial<PlanCandidate> = {},
+): PlanCandidate {
+  const id = index.toString(16).padStart(8, "0");
+  return {
+    exerciseId: `${id}-1111-4111-8111-111111111111`,
+    name: `Exercise ${String(index)}`,
+    modality: index % 3 === 0 ? "isometric" : "strength",
+    laterality: index % 4 === 0 ? "unilateral" : "bilateral",
+    difficulty: index % 5 === 0 ? null : "intermediate",
+    patternSlug: "squat",
+    equipmentSlug: "barbell",
+    ...overrides,
+  };
+}
+
+function messagesFor(candidates: PlanCandidate[]): { system: string; user: string } {
+  const input: PlanGenerationInput = {
+    userId: "user-1",
+    cycleReviewId: null,
+    startsOn: STARTS_ON,
+    profile: profile(),
+    candidates,
+    allowedActions: [],
+  };
+  const [system, user] = buildFirstCycleMessages(input);
+  const text = (content: string | unknown[] | undefined): string =>
+    typeof content === "string" ? content : "";
+
+  return { system: text(system?.content), user: text(user?.content) };
+}
+
+/** Depth-first search for the one `maxLength` under a JSON schema subtree. */
+function maxLengthIn(node: unknown): number {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = maxLengthIn(child);
+      if (found !== -1) return found;
+    }
+    return -1;
+  }
+  if (typeof node !== "object" || node === null) return -1;
+
+  const record = node as Record<string, unknown>;
+  if (typeof record["maxLength"] === "number") return record["maxLength"];
+
+  for (const value of Object.values(record)) {
+    const found = maxLengthIn(value);
+    if (found !== -1) return found;
+  }
+  return -1;
+}
+
+/** The node at a `/`-separated path of `properties`/`items` steps. */
+function nodeAt(schema: Record<string, unknown>, path: string[]): unknown {
+  let node: unknown = schema;
+  for (const step of path) {
+    if (typeof node !== "object" || node === null) return undefined;
+    node = (node as Record<string, unknown>)[step];
+  }
+  return node;
+}
+
+describe("the candidate table", () => {
+  it("names every column a row actually carries, in order", () => {
+    const { user } = messagesFor([candidate(1), candidate(4)]);
+    const lines = user.split("\n");
+
+    const header = lines.find((line) => line.startsWith("Every exercise you may name"));
+    if (header === undefined) throw new Error("candidate header not found");
+    const columns = header
+      .slice(header.indexOf("Columns:") + "Columns:".length)
+      .split("|");
+
+    const row = lines.find(
+      (line) => line.startsWith("- ") && line.includes("Exercise 1"),
+    );
+    if (row === undefined) throw new Error("candidate row not found");
+    const fields = row.split("|");
+
+    expect(columns).toHaveLength(fields.length);
+    // Column 5 (1-indexed) is where laterality sits on the row; the header must
+    // name it there too, not read as "difficulty" one column early.
+    expect(columns[4]?.trim()).toBe("laterality");
+  });
+});
+
+describe("the output length limits", () => {
+  it("states every ceiling the schema enforces, read from the schema itself", () => {
+    const { system } = messagesFor([candidate(1)]);
+    const rule = system.split("\n").find((line) => line.startsWith("13. "));
+    if (rule === undefined) throw new Error("the length-limit rule was not found");
+
+    const cycleTitle = nodeAt(planWeekJsonSchema, ["properties", "cycleTitle"]);
+    const summary = nodeAt(planWeekJsonSchema, ["properties", "summary"]);
+    const warnings = nodeAt(planWeekJsonSchema, ["properties", "warnings"]) as
+      Record<string, unknown> | undefined;
+    const dayName = nodeAt(planWeekJsonSchema, [
+      "properties",
+      "days",
+      "items",
+      "properties",
+      "name",
+    ]);
+    const explanation = nodeAt(planWeekJsonSchema, [
+      "properties",
+      "days",
+      "items",
+      "properties",
+      "exercises",
+      "items",
+      "properties",
+      "explanation",
+    ]);
+    const groupLabel = nodeAt(planWeekJsonSchema, [
+      "properties",
+      "days",
+      "items",
+      "properties",
+      "groups",
+      "items",
+      "properties",
+      "label",
+    ]);
+
+    expect((cycleTitle as Record<string, unknown> | undefined)?.["maxLength"]).toBe(80);
+    expect((summary as Record<string, unknown> | undefined)?.["maxLength"]).toBe(1000);
+    expect(warnings?.["maxItems"]).toBe(20);
+    expect(maxLengthIn(warnings?.["items"])).toBe(200);
+    expect((dayName as Record<string, unknown> | undefined)?.["maxLength"]).toBe(80);
+    expect((explanation as Record<string, unknown> | undefined)?.["maxLength"]).toBe(
+      500,
+    );
+    expect(maxLengthIn(groupLabel)).toBe(MAX_GROUP_LABEL_LENGTH);
+
+    for (const limit of [
+      (cycleTitle as Record<string, unknown>)["maxLength"],
+      (summary as Record<string, unknown>)["maxLength"],
+      warnings?.["maxItems"],
+      maxLengthIn(warnings?.["items"]),
+      (dayName as Record<string, unknown>)["maxLength"],
+      (explanation as Record<string, unknown>)["maxLength"],
+      maxLengthIn(groupLabel),
+    ]) {
+      expect(rule).toContain(String(limit));
+    }
+  });
+});
+
+describe("the minute-budget rule", () => {
+  it("says a unilateral exercise doubles both its work and its rest", () => {
+    const { system } = messagesFor([candidate(1)]);
+
+    expect(system).toContain(
+      "For a unilateral exercise, both the work and the rest are counted twice, once for each side",
+    );
+    expect(system).toContain(
+      "a bilateral or unspecified-laterality exercise counts once",
+    );
+  });
+});
+
+describe("the first-cycle rule list", () => {
+  it("numbers its rules 1 to 15 once each and asks for a compact answer", () => {
+    const { system } = messagesFor([candidate(1)]);
+    const numbers = system
+      .split("\n")
+      .flatMap((line) => /^(\d+)\. /.exec(line)?.[1] ?? [])
+      .map(Number);
+
+    expect(numbers).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
+    expect(system).toContain(COMPACT_JSON_NOTE);
+  });
+});
+
+describe("prompt size", () => {
+  it("fits a full candidate pool with headroom", () => {
+    const candidates = Array.from({ length: 330 }, (_, index) => candidate(index));
+    const { system, user } = messagesFor(candidates);
+
+    // Measured on this fixture at write time: system+user well under 65,000
+    // characters. The margin is headroom against ordinary rule growth, not
+    // license for the prompt to grow silently — a jump past this budget should
+    // be a deliberate, reviewed change.
+    expect(system.length + user.length).toBeLessThanOrEqual(65_000);
+  });
+});
