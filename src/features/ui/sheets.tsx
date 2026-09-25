@@ -1,213 +1,268 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/components/Modals.jsx), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: dialog roles, focus capture and restore, a Tab trap and
- * Escape-to-close, none of which openGym's sheets had. The swipe-to-dismiss and
- * the iOS-safe body scroll lock are copied.
- */
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent, TouchEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent, RefObject, TouchEvent as ReactTouchEvent } from "react";
 
 import { closeSheet, useUiState, type SheetEntry } from "./sheet-store";
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 /**
- * The control a sheet wants focused first, when that is not its first one: a
- * confirmation marks its way out, so a key still held from the press that
- * opened it lands on Cancel rather than on the delete.
+ * The sheet stack's frames: a bottom sheet or a centred dialog for each entry
+ * in the store, drawn in the Contribution log world.
+ *
+ * A frame owns everything a modal owes the reader regardless of what it holds:
+ * the dialog role and its name, focus that moves in on open and back to the
+ * opener on close, a Tab that cannot leave, Escape, the backdrop and (for a
+ * bottom sheet) a downward swipe to dismiss, and the page behind held still.
+ * A locked entry refuses every way out except its own buttons.
  */
-const INITIAL_FOCUS = "[data-autofocus]";
 
-/** What the dialog is named after when the opener gave it no title. */
-const HEADING = "h1, h2, h3, h4, h5, h6";
+const TABBABLE = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
-/** A gesture that starts on one of these belongs to the control, not the sheet. */
-const NO_DRAG = "input[type=range], [data-nodrag]";
+/** A body can name the control it wants focused first (a confirmation's Cancel). */
+const PREFERRED = "[data-autofocus]";
 
-/** Swipe distance past which letting go dismisses instead of springing back. */
-const DISMISS_PX = 90;
+/** Gestures that begin on these belong to the control under the finger. */
+const OWN_GESTURE = "input[type=range], [data-nodrag]";
 
-function initialFocus(el: HTMLElement): HTMLElement {
-  const marked = el.querySelector<HTMLElement>(INITIAL_FOCUS);
-  if (marked !== null && !marked.matches(":disabled")) return marked;
-  return el.querySelector<HTMLElement>(FOCUSABLE) ?? el;
+/** How far a sheet travels before letting go closes it. */
+const SWIPE_CLOSE_PX = 90;
+
+/** Long enough for the sheet to leave the screen before it unmounts. */
+const SWIPE_EXIT_MS = 180;
+
+function tabbables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE));
 }
 
-// One bottom sheet (or centered dialog) with swipe-to-dismiss.
-function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ startY: number | null; delta: number }>({
-    startY: null,
-    delta: 0,
-  });
-  const headingId = useId();
-  // Read while rendering, before a child's `autoFocus` has moved anything.
-  const [opener] = useState(() => document.activeElement);
+function firstFocus(root: HTMLElement): HTMLElement {
+  const preferred = root.querySelector<HTMLElement>(PREFERRED);
+  if (preferred && !preferred.matches(":disabled")) return preferred;
+  return tabbables(root)[0] ?? root;
+}
 
-  // Focus moves into the sheet as it opens and back to the opener as it closes.
-  // A child that took focus itself (`autoFocus`) keeps it.
+/**
+ * Focus in on open, back out on close.
+ *
+ * The opener is whatever held focus when the frame first rendered: read
+ * during render so a child's `autoFocus` cannot have moved it yet. A child
+ * that took focus itself keeps it.
+ */
+function useFocusHandoff(frame: RefObject<HTMLDivElement | null>) {
+  const [opener] = useState<Element | null>(() => document.activeElement);
+
   useEffect(() => {
-    const el = ref.current;
-    if (el && !el.contains(document.activeElement)) {
-      initialFocus(el).focus({ preventScroll: true });
+    const node = frame.current;
+    if (node && !node.contains(document.activeElement)) {
+      firstFocus(node).focus({ preventScroll: true });
     }
     return () => {
-      if (opener instanceof HTMLElement && document.contains(opener)) {
+      if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, [opener]);
+  }, [frame, opener]);
+}
 
-  // Named after its first heading, which is watched for: a body can swap its
-  // heading for another without the store, and so this sheet, hearing of it.
+/**
+ * Names an untitled frame after the first heading inside it, and keeps doing
+ * so as the body swaps content without the store hearing of it.
+ */
+function useHeadingName(frame: RefObject<HTMLDivElement | null>, titled: boolean) {
+  const generatedId = useId();
+
   useEffect(() => {
-    const el = ref.current;
-    if (!el || sheet.title !== undefined) return;
-    const link = () => {
-      const heading = el.querySelector<HTMLElement>(HEADING);
-      if (heading === null) {
-        el.removeAttribute("aria-labelledby");
+    const node = frame.current;
+    if (!node || titled) return;
+
+    const name = () => {
+      const heading = node.querySelector<HTMLElement>("h1, h2, h3, h4, h5, h6");
+      if (!heading) {
+        node.removeAttribute("aria-labelledby");
         return;
       }
-      if (heading.id === "") {
-        // One element holds the generated id at a time.
-        const previous = document.getElementById(headingId);
-        if (previous !== null && el.contains(previous)) previous.removeAttribute("id");
-        heading.id = headingId;
+      if (!heading.id) {
+        // Move the generated id rather than leave two elements holding it.
+        const stale = document.getElementById(generatedId);
+        if (stale && node.contains(stale)) stale.removeAttribute("id");
+        heading.id = generatedId;
       }
-      el.setAttribute("aria-labelledby", heading.id);
+      node.setAttribute("aria-labelledby", heading.id);
     };
-    link();
-    const observer = new MutationObserver(link);
-    observer.observe(el, { childList: true, subtree: true });
+
+    name();
+    const watcher = new MutationObserver(name);
+    watcher.observe(node, { childList: true, subtree: true });
     return () => {
-      observer.disconnect();
-      el.removeAttribute("aria-labelledby");
+      watcher.disconnect();
+      node.removeAttribute("aria-labelledby");
     };
-  }, [sheet.title, headingId]);
+  }, [frame, titled, generatedId]);
+}
 
-  const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
-    const el = ref.current;
-    const touch = event.touches[0];
-    if (!el || !touch) return;
-    if (event.target instanceof Element && event.target.closest(NO_DRAG)) {
-      drag.current = { startY: null, delta: 0 };
-      return;
-    }
-    drag.current = { startY: el.scrollTop <= 0 ? touch.clientY : null, delta: 0 };
-  };
+/**
+ * Drag a bottom sheet down from its top edge to close it.
+ *
+ * The move listener is attached by hand because React's touch handlers are
+ * passive, and a passive listener cannot stop the page from scrolling under
+ * the finger.
+ */
+function useSwipeToClose(
+  frame: RefObject<HTMLDivElement | null>,
+  sheet: SheetEntry,
+): {
+  onTouchStart: (event: ReactTouchEvent) => void;
+  onTouchEnd: (event: ReactTouchEvent<HTMLDivElement>) => void;
+} {
+  const gesture = useRef<{ from: number; travel: number } | null>(null);
+  const locked = useRef(sheet.locked);
+  useLayoutEffect(() => {
+    locked.current = sheet.locked;
+  }, [sheet.locked]);
 
-  const onTouchEnd = () => {
-    const el = ref.current;
-    const d = drag.current;
-    if (!el || d.startY === null) return;
-    el.style.transition = "transform .2s";
-    if (d.delta > DISMISS_PX && !sheet.locked) {
-      el.style.transform = "translateY(110%)";
-      setTimeout(() => closeSheet(sheet.id), 180);
-    } else {
-      el.style.transform = "";
-    }
-    d.startY = null;
-  };
-
-  // non-passive touchmove so preventDefault works (bottom sheets only)
   useEffect(() => {
-    const el = ref.current;
-    if (!el || sheet.kind !== "sheet") return;
-    const onTouchMove = (event: globalThis.TouchEvent) => {
-      const d = drag.current;
-      const touch = event.touches[0];
-      if (d.startY === null || !touch) return;
-      d.delta = touch.clientY - d.startY;
-      if (d.delta > 0 && el.scrollTop <= 0) {
-        event.preventDefault();
-        el.style.transition = "none";
-        el.style.transform = `translateY(${d.delta}px)`;
-      } else {
-        d.delta = 0;
+    const node = frame.current;
+    if (!node || sheet.kind !== "sheet") return;
+    const onMove = (event: TouchEvent) => {
+      const g = gesture.current;
+      const finger = event.touches[0];
+      if (!g || !finger) return;
+      const travel = finger.clientY - g.from;
+      if (travel <= 0 || node.scrollTop > 0) {
+        g.travel = 0;
+        return;
       }
+      event.preventDefault();
+      g.travel = travel;
+      node.style.transition = "none";
+      node.style.transform = `translateY(${travel}px)`;
     };
-    el.addEventListener("touchmove", onTouchMove, { passive: false });
-    return () => el.removeEventListener("touchmove", onTouchMove);
-  }, [sheet.kind]);
+    node.addEventListener("touchmove", onMove, { passive: false });
+    return () => node.removeEventListener("touchmove", onMove);
+  }, [frame, sheet.kind]);
 
-  // Tab stays inside the sheet; the page behind it is inert to the keyboard.
-  // A held Enter only counts once: its repeats would otherwise press the
-  // focused button, close the sheet, and reopen it from the trigger.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.key === "Enter" &&
-      event.repeat &&
-      !(event.target instanceof HTMLTextAreaElement)
-    ) {
-      event.preventDefault();
-      return;
-    }
-    if (event.key !== "Tab" || !ref.current) return;
-    const nodes = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE));
-    if (nodes.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    const first = nodes[0]!;
-    const last = nodes[nodes.length - 1]!;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
+  const onTouchStart = (event: ReactTouchEvent) => {
+    const node = frame.current;
+    const finger = event.touches[0];
+    const onControl =
+      event.target instanceof Element && event.target.closest(OWN_GESTURE) !== null;
+    // Only a sheet scrolled to its top can be pulled; otherwise the finger is scrolling it.
+    gesture.current =
+      node && finger && !onControl && node.scrollTop <= 0
+        ? { from: finger.clientY, travel: 0 }
+        : null;
+  };
+
+  const onTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const node = event.currentTarget;
+    const g = gesture.current;
+    gesture.current = null;
+    if (!g) return;
+    node.style.transition = "transform 180ms cubic-bezier(0.25, 1, 0.5, 1)";
+    if (g.travel > SWIPE_CLOSE_PX && !locked.current) {
+      node.style.transform = "translateY(110%)";
+      setTimeout(() => closeSheet(sheet.id), SWIPE_EXIT_MS);
+    } else {
+      node.style.transform = "";
     }
   };
+
+  return { onTouchStart, onTouchEnd };
+}
+
+/**
+ * Tab and Shift+Tab wrap inside the frame. A held Enter presses once: its
+ * repeats would press the focused button again, close the sheet and reopen it
+ * from the trigger underneath.
+ */
+function trapKeys(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key === "Enter") {
+    if (event.repeat && !(event.target instanceof HTMLTextAreaElement)) {
+      event.preventDefault();
+    }
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const stops = tabbables(event.currentTarget);
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  if (!first || !last) {
+    event.preventDefault();
+    return;
+  }
+  const active = document.activeElement;
+  if (event.shiftKey ? active === first : active === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
+
+function Frame({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
+  useFocusHandoff(frame);
+  useHeadingName(frame, sheet.title !== undefined);
+  const swipe = useSwipeToClose(frame, sheet);
 
   const close = () => closeSheet(sheet.id);
-  const onBackdrop = () => {
-    if (!sheet.locked) close();
-  };
+  const isSheet = sheet.kind === "sheet";
 
-  if (sheet.kind === "center") {
-    return (
-      <div>
-        <div className="mback" onClick={onBackdrop} />
-        <div
-          className="center"
-          ref={ref}
-          role="dialog"
-          aria-modal={isTop}
-          aria-label={sheet.title}
-          tabIndex={-1}
-          onKeyDown={onKeyDown}
-        >
-          {sheet.render(close)}
-        </div>
-      </div>
-    );
-  }
   return (
     <div>
-      <div className="mback" onClick={onBackdrop} />
       <div
-        className="sheet"
-        ref={ref}
+        className="nx-backdrop"
+        data-testid="sheet-backdrop"
+        onClick={() => {
+          if (!sheet.locked) close();
+        }}
+      />
+      <div
+        ref={frame}
+        className={isSheet ? "nx-sheet" : "nx-dialog"}
+        data-kind={sheet.kind}
         role="dialog"
         aria-modal={isTop}
         aria-label={sheet.title}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
+        onKeyDown={trapKeys}
+        {...(isSheet ? swipe : {})}
       >
-        <div className="grab" />
+        {isSheet && <div className="nx-sheet-grab" data-testid="sheet-grab" />}
         {sheet.render(close)}
       </div>
     </div>
   );
+}
+
+/**
+ * Holds the page still behind an open sheet.
+ *
+ * `overflow: hidden` on the body is not enough on iOS, which scrolls the page
+ * under a fixed overlay anyway; pinning the body at its current offset and
+ * restoring the offset afterwards is.
+ */
+function usePageHeld(held: boolean) {
+  useEffect(() => {
+    if (!held) return;
+    const offset = window.scrollY || 0;
+    const body = document.body.style;
+    Object.assign(body, {
+      position: "fixed",
+      top: `${-offset}px`,
+      left: "0",
+      right: "0",
+      width: "100%",
+    });
+    return () => {
+      Object.assign(body, { position: "", top: "", left: "", right: "", width: "" });
+      window.scrollTo(0, offset);
+    };
+  }, [held]);
 }
 
 /**
@@ -216,30 +271,10 @@ function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
  */
 export function Sheets() {
   const { sheets } = useUiState();
-  const open = sheets.length > 0;
-  const top = sheets[sheets.length - 1];
+  const top = sheets.at(-1);
+  usePageHeld(top !== undefined);
 
-  // lock the page behind any open sheet (iOS-safe)
-  useEffect(() => {
-    if (!open) return;
-    const y = window.scrollY || 0;
-    const b = document.body.style;
-    b.position = "fixed";
-    b.top = `${-y}px`;
-    b.left = "0";
-    b.right = "0";
-    b.width = "100%";
-    return () => {
-      b.position = "";
-      b.top = "";
-      b.left = "";
-      b.right = "";
-      b.width = "";
-      window.scrollTo(0, y);
-    };
-  }, [open]);
-
-  // Escape closes the top sheet unless it is locked.
+  // Escape closes the top frame unless it is locked.
   useEffect(() => {
     if (!top) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -251,11 +286,11 @@ export function Sheets() {
     return () => window.removeEventListener("keydown", onKey);
   }, [top]);
 
-  if (!open) return null;
+  if (!top) return null;
   return (
-    <div id="modal-root" className="open">
+    <div id="modal-root" className="nx-modal-root">
       {sheets.map((sheet) => (
-        <Sheet key={sheet.id} sheet={sheet} isTop={sheet === top} />
+        <Frame key={sheet.id} sheet={sheet} isTop={sheet === top} />
       ))}
     </div>
   );

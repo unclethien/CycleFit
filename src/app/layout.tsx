@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Mona_Sans } from "next/font/google";
 import type { ReactNode } from "react";
 
 import { ServiceWorkerRegistrar } from "@/features/pwa/service-worker-registrar";
@@ -6,6 +7,18 @@ import { Prepaint } from "@/features/ui/prepaint";
 import { DEFAULT_ACCENT, DEFAULT_THEME, THEME_COLORS } from "@/lib/settings/appearance";
 import { Providers } from "./providers";
 import "./globals.css";
+
+/**
+ * The world's typeface, self-hosted by next/font: fetched once at build time,
+ * served from this origin and precached with the app shell, so an offline cold
+ * start draws the same letters. `swap` keeps text visible on the system stack
+ * until it loads. Exposed as a variable the world's `--nx-font` reads.
+ */
+const monaSans = Mona_Sans({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-mona-sans",
+});
 
 export const metadata: Metadata = {
   title: {
@@ -46,6 +59,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     // the server's defaults and the client's first render legitimately differ.
     <html
       lang="en"
+      className={monaSans.variable}
       data-theme={DEFAULT_THEME}
       data-accent={DEFAULT_ACCENT}
       suppressHydrationWarning

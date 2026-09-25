@@ -1197,7 +1197,7 @@ describe("discarding an import", () => {
 
     await user.click(trigger);
     confirmation();
-    const backdrop = document.querySelector(".mback");
+    const backdrop = document.querySelector('[data-testid="sheet-backdrop"]');
     if (backdrop === null) throw new Error("the confirmation has no backdrop");
     fireEvent.click(backdrop);
     expect(screen.queryByTestId("import-discard-confirm")).toBeNull();
@@ -1471,7 +1471,7 @@ describe("discarding an import", () => {
       (screen.getByTestId("import-discard-cancel") as HTMLButtonElement).disabled,
     ).toBe(true);
     await user.keyboard("{Escape}");
-    const backdrop = document.querySelector(".mback");
+    const backdrop = document.querySelector('[data-testid="sheet-backdrop"]');
     if (backdrop === null) throw new Error("the confirmation has no backdrop");
     fireEvent.click(backdrop);
     await settle();
