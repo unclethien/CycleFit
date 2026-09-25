@@ -12,7 +12,7 @@ import {
   Segmented,
   TextField,
   type SegmentedOption,
-} from "@/components/controls";
+} from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { queueCheckin } from "@/features/today/checkin-operation";
 import { useCheckinDay } from "@/features/today/checkin-local-state";
@@ -142,7 +142,6 @@ export function CheckinSection({
     <Section title="Check-in" testId="checkin-section">
       <Row
         icon="heart"
-        iconTint="var(--pink)"
         title="How are you today?"
         subtitle={
           done ? "Tap to update your answers" : "Energy, soreness, sleep, bodyweight"
@@ -181,7 +180,7 @@ function queuedLabel(
 function FieldState({ testId, text }: { testId: string; text: string | null }) {
   if (text === null) return null;
   return (
-    <div className="muted small" id={testId} data-testid={testId}>
+    <div className="text-[13px] text-nx-muted" id={testId} data-testid={testId}>
       {text}
     </div>
   );
@@ -396,24 +395,29 @@ export function CheckinForm({
   return (
     <form
       noValidate
+      className="grid gap-4"
       data-testid="checkin-form"
       onSubmit={(event) => {
         void submit(event);
       }}
     >
-      <h3>How are you today?</h3>
-      <div className="muted small" style={{ marginBottom: 16 }}>
-        {formatDate(date)} · answer what you like and skip the rest.
+      <div>
+        <h3>How are you today?</h3>
+        <p className="text-[14px] leading-snug text-nx-muted">
+          {formatDate(date)} · answer what you like and skip the rest.
+        </p>
       </div>
 
       {anyUnknown && baseline === "loading" ? (
-        <p className="muted small" data-testid="checkin-loading">
+        <p className="text-[13px] text-nx-muted" data-testid="checkin-loading">
           {CHECKIN_COPY.loading}
         </p>
       ) : null}
       {anyUnknown && baseline !== "loading" ? (
-        <div data-testid="checkin-partial" style={{ marginBottom: 12 }}>
-          <p className="muted small">{CHECKIN_COPY.unavailable}</p>
+        <div className="grid justify-items-start gap-1" data-testid="checkin-partial">
+          <p className="text-[13px] leading-snug text-nx-muted">
+            {CHECKIN_COPY.unavailable}
+          </p>
           <Button
             variant="ghost"
             size="xs"
@@ -426,7 +430,7 @@ export function CheckinForm({
         </div>
       ) : null}
       {blocked ? (
-        <p className="small err" data-testid="checkin-blocked">
+        <p className="nx-field-error" data-testid="checkin-blocked">
           {CHECKIN_COPY.blocked}
         </p>
       ) : null}
@@ -436,7 +440,7 @@ export function CheckinForm({
         const stateId = `checkin-${scale.name}-state`;
         const stateText = stateFor(scale.name);
         return (
-          <div key={scale.name}>
+          <div key={scale.name} className="grid gap-1">
             <FivePointScaleField
               label={scale.label}
               testId={`checkin-${scale.name}`}
@@ -461,13 +465,12 @@ export function CheckinForm({
         );
       })}
 
-      <div className="q">
-        <span className="lbl" id="checkin-bodyweight-label">
+      <div className="grid gap-1">
+        <span className="nx-stepper-label" id="checkin-bodyweight-label">
           Bodyweight (optional)
         </span>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="flex items-center gap-2">
           <NumberField
-            className="field"
             aria-labelledby="checkin-bodyweight-label"
             nullable
             value={shownWeight}
@@ -480,11 +483,11 @@ export function CheckinForm({
               ["checkin-bodyweight-state", weightState],
               ["checkin-bodyweight-kept", weightKept],
             ])}
-            style={{ flex: 1 }}
+            className="nx-input min-w-0 flex-1 tabular-nums"
             data-testid="checkin-bodyweight"
           />
           <Segmented
-            className="seg-inline"
+            className="w-[112px] flex-none"
             aria-label="Bodyweight unit"
             testId="checkin-bodyweight-unit"
             options={UNIT_OPTIONS}
@@ -497,8 +500,8 @@ export function CheckinForm({
       </div>
       <FieldError message={errors.bodyweight} testId="checkin-bodyweight-error" />
 
-      <label className="q" style={{ display: "block" }}>
-        <span className="lbl">Notes</span>
+      <label className="grid gap-1">
+        <span className="nx-stepper-label">Notes</span>
         <TextField
           type="text"
           maxLength={MAX_CHECKIN_NOTE_LENGTH}
@@ -526,10 +529,11 @@ export function CheckinForm({
 
       <FieldError message={errors.root} testId="checkin-error" />
 
-      <div className="actions">
+      <div className="grid">
         <Button
           type="submit"
           variant="primary"
+          className="w-full"
           disabled={patch === null || saving}
           data-testid="save-checkin"
         >

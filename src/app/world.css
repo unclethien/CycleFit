@@ -1946,6 +1946,425 @@
     margin: 20px 0 40px;
   }
 
+  /* -------------------------------------------------------------- today -- */
+  .nx-todayhdr {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 8px 0 16px;
+  }
+  /* The text shrinks and a long one-word name breaks inside the word, so the
+     gear beside it never leaves the screen. */
+  .nx-todayhdr > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-todayhdr h1 {
+    overflow-wrap: anywhere;
+    font-size: 26px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .nx-todayhdr-date {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-todayhdr > .nx-iconbtn {
+    margin: -4px -10px 0 0;
+  }
+  .nx-today {
+    display: grid;
+    gap: 16px;
+  }
+  .nx-today-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--nx-fg);
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-today-note .icn {
+    flex: none;
+    font-size: 16px;
+    color: var(--nx-now);
+  }
+  .nx-todaylabels {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: -8px;
+  }
+  .nx-label[data-tone="warn"] {
+    color: var(--nx-fg);
+  }
+  .nx-label[data-tone="failed"] {
+    color: var(--nx-danger);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-danger) 50%, transparent);
+  }
+  .nx-label[data-tone="failed"] > i {
+    background: currentColor;
+    box-shadow: none;
+  }
+  .nx-labelbtn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  /* The graph: a square a day, a column a week, oldest on the left. The
+     squares share the column so the whole half year fits any phone. */
+  .nx-graph {
+    display: grid;
+    gap: 8px;
+  }
+  .nx-graph-title {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-graph-title > span {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-graph-box {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-graph-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: auto repeat(26, minmax(0, 1fr));
+    grid-template-rows: auto repeat(7, auto);
+    gap: 2px;
+  }
+  .nx-graph-grid > i {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-graph-grid > i[data-level="1"] {
+    background: var(--nx-c1);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="2"] {
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="3"] {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-level="4"] {
+    background: var(--nx-c4);
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-cycle="true"] {
+    box-shadow: inset 0 0 0 1px var(--nx-muted);
+  }
+  .nx-graph-grid > i[data-future="true"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  .nx-graph-grid > i[data-future="true"][data-cycle="true"] {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-muted) 60%, transparent);
+  }
+  .nx-graph-grid > i[data-today="true"] {
+    box-shadow:
+      0 0 0 1px var(--nx-bg),
+      0 0 0 2px var(--nx-now);
+  }
+  .nx-graph-month,
+  .nx-graph-day {
+    font-size: 10px;
+    line-height: 1;
+    color: var(--nx-muted);
+    white-space: nowrap;
+  }
+  .nx-graph-month {
+    padding-bottom: 3px;
+  }
+  .nx-graph-day {
+    display: flex;
+    align-items: center;
+    padding-right: 4px;
+  }
+  .nx-graph-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--nx-muted);
+  }
+  .nx-graph-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .nx-graph-legend > i {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-graph-legend > i:first-child {
+    margin-left: 3px;
+  }
+  .nx-graph-legend > i:last-of-type {
+    margin-right: 3px;
+  }
+  .nx-graph-legend > i[data-level="1"] {
+    background: var(--nx-c1);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="2"] {
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="3"] {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-graph-legend > i[data-level="4"] {
+    background: var(--nx-c4);
+    box-shadow: none;
+  }
+
+  /* The day's box: its name and size as the header, exercises as rows. */
+  .nx-day-head {
+    display: grid;
+    gap: 2px;
+  }
+  .nx-day-name {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .nx-day-meta {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-day-body {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-day-body > * {
+    max-width: 65ch;
+  }
+  .nx-day-body .nx-link {
+    margin: -8px 0 -10px;
+  }
+  .nx-daylist > li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    font-size: 15px;
+    line-height: 1.3;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-daylist > li:last-child {
+    border-bottom: 0;
+  }
+  .nx-daylist-name {
+    min-width: 0;
+    font-weight: 500;
+  }
+  .nx-daylist-what {
+    flex: none;
+    font-size: 14px;
+    color: var(--nx-muted);
+  }
+  .nx-daylist > li:has(> .nx-daylist-more) {
+    padding: 0;
+  }
+  .nx-daylist-more {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 12px;
+    font: inherit;
+    color: var(--nx-muted);
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .nx-daylist-more > .nx-daylist-name {
+    color: var(--nx-now);
+  }
+  .nx-day-note {
+    padding: 9px 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-btn.nx-go {
+    width: 100%;
+    min-height: 48px;
+    font-size: 16px;
+  }
+  /* Short on time? and Take rest today side by side; either one's panel opens
+     across both, under them. */
+  .nx-day-alt {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row dense;
+    gap: 8px;
+  }
+  .nx-alt-panel,
+  .nx-alt-wide {
+    grid-column: 1 / -1;
+  }
+  /* An open panel takes the row, and so does the trigger left beside it. */
+  .nx-day-alt:has(.nx-alt-panel) > .contents > * {
+    grid-column: 1 / -1;
+  }
+  .nx-alt-panel {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+    padding: 0 12px 12px;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  /* The same header band as every box; a legend, so the fieldset keeps its name. */
+  .nx-alt-legend {
+    float: left;
+    box-sizing: border-box;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 10px 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-alt-text {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-alt-variant {
+    display: grid;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .nx-alt-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .nx-checkin {
+    display: grid;
+    gap: 6px;
+    padding: 8px 12px 12px;
+  }
+  /* One row at any width: the title wraps before a button leaves the row. */
+  .nx-checkin-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .nx-checkin-row > .nx-btn {
+    flex: none;
+  }
+  .nx-checkin-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-checkin-why {
+    max-width: 65ch;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+
+  .nx-cycleline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .nx-cycleline > div {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .nx-cycleline dt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--nx-muted);
+  }
+  .nx-cycleline dd {
+    margin: 0;
+    font-weight: 600;
+  }
+  .nx-cycleline dt > .icn {
+    font-size: 14px;
+    color: var(--nx-faint);
+  }
+  .nx-cycleline > [data-active] dt > .icn {
+    color: var(--nx-ok-fg);
+  }
+
+  .nx-ready-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .nx-ready-head > h2 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nx-ready-details {
+    display: grid;
+    gap: 4px;
+    padding-left: 18px;
+    font-size: 13px;
+    list-style: disc;
+  }
+
   /* -------------------------------------------------------------- hover -- */
   /* Only where there is a pointer; a finger gets the :active press instead. */
   @media (hover: hover) {

@@ -76,8 +76,6 @@ const DERIVED_FILES = [
   "src/features/stats/overview-segment.tsx",
   "src/features/stats/stats-screen.tsx",
   "src/features/stats/summary-tiles.tsx",
-  "src/features/today/today-screen.tsx",
-  "src/features/today/workout-card.tsx",
   "src/features/ui/sheet-store.ts",
   "src/features/ui/theme.ts",
   "src/lib/stats/heatmap-grid.ts",
