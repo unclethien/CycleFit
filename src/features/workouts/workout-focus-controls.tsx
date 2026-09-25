@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { Segmented } from "@/components/controls";
+import { Segmented } from "@/components/nx";
 import { Icon } from "@/components/icon";
 
 /**
@@ -64,7 +64,7 @@ export function WorkoutFocusControls({
   return (
     <div
       ref={bar}
-      className="wfocus-bar"
+      className="nx-focusbar"
       role="group"
       aria-label="Workout position"
       tabIndex={-1}
@@ -72,7 +72,7 @@ export function WorkoutFocusControls({
     >
       <button
         type="button"
-        className="iconbtn"
+        className="nx-iconbtn"
         aria-label="Previous exercise"
         disabled={!hasPrevious}
         onClick={onPrevious}
@@ -81,17 +81,17 @@ export function WorkoutFocusControls({
         <Icon name="chevronLeft" />
       </button>
 
-      <div className="wfocus-mid">
-        <div className="wfocus-t" data-testid="focus-position">
+      <div className="nx-focusbar-mid">
+        <div className="nx-focusbar-title" data-testid="focus-position">
           {position}
         </div>
-        <div className="small dim" data-testid="focus-progress">
+        <div className="nx-focusbar-sub tabular-nums" data-testid="focus-progress">
           {progress}
         </div>
       </div>
 
       <Segmented
-        className="seg-inline"
+        className="nx-focusbar-seg"
         aria-label="Workout view"
         testId="workout-view"
         value={view}
@@ -101,7 +101,7 @@ export function WorkoutFocusControls({
 
       <button
         type="button"
-        className="iconbtn"
+        className="nx-iconbtn"
         aria-label="Next exercise"
         disabled={!hasNext}
         onClick={onNext}

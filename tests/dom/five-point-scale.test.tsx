@@ -114,8 +114,8 @@ describe("five-point scale", () => {
 
     await user.click(screen.getByTestId("scale-4"));
 
-    expect(screen.getByTestId("scale-4").className).toBe("on");
-    expect(screen.getByTestId("scale-3").className).toBe("");
+    expect(screen.getByTestId("scale-4").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("scale-3").getAttribute("aria-pressed")).toBe("false");
   });
 
   it("maps every score to a distinct step under both polarities", () => {

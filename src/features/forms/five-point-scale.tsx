@@ -17,10 +17,12 @@
  * end of a workout from erasing the answer given at the start of it. Zero would
  * mean "not sore at all" in both places.
  *
- * Colour runs along each scale's own polarity — a high soreness is bad where a
- * high energy is good — and the end labels carry the meaning without it. The
- * step is a data attribute the stylesheet reads (`.scale button[data-scale-step]`),
- * so the five colours live in one place and no class name is built at runtime.
+ * Each cell carries its step along the scale's own polarity — a high soreness
+ * is bad where a high energy is good — as a data attribute the stylesheet reads
+ * (`.nx-scale button[data-scale-step]`): a tick under each number runs the
+ * ramp from its faintest level at the bad end to its fullest at the good end,
+ * the contribution graph's own "less … more" legend. The end labels carry the
+ * meaning without it.
  *
  * The buttons are toggles (`aria-pressed`), not radios. A radio group promises
  * arrow-key movement and a checked option that stays checked when activated
@@ -99,10 +101,10 @@ export function FivePointScaleField({
       aria-label={label}
       aria-describedby={describedBy}
       data-testid={testId}
-      className="q"
+      className="nx-scale"
     >
-      <legend className="lbl">{label}</legend>
-      <div className="scale">
+      <legend className="nx-stepper-label">{label}</legend>
+      <div className="nx-scale-cells">
         {FIVE_POINT_SCORES.map((score) => {
           const selected = value === score;
 
@@ -113,7 +115,7 @@ export function FivePointScaleField({
               aria-pressed={selected}
               data-testid={`${testId}-${score}`}
               data-scale-step={scaleStep(score, polarity)}
-              className={selected ? "on" : ""}
+              className="tabular-nums"
               onClick={() => onChange(selected ? null : score)}
             >
               {score}
@@ -121,7 +123,7 @@ export function FivePointScaleField({
           );
         })}
       </div>
-      <div className="scale-ends">
+      <div className="nx-scale-ends">
         <span>{lowLabel}</span>
         <span>{highLabel}</span>
       </div>

@@ -206,7 +206,7 @@ test.describe("the top safe-area inset", () => {
     await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
     await override.reapply(page);
 
-    const header = page.locator(".workhdr");
+    const header = page.getByTestId("workout-header");
     const title = page.getByTestId("workout-title");
     await expect(title).toBeVisible({ timeout: 20_000 });
 

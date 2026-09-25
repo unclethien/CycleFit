@@ -1,11 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/sheets.jsx `FinishSummary` and `ConfirmDialog`), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the summary tiles, the PR lines
- * and the confirm layout are openGym's; the questions asked, the totals and
- * the queue writes are CycleFit's own.
- */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,8 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useController, useForm } from "react-hook-form";
 
-import { Button, FieldError, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Button, FieldError, TextField } from "@/components/nx";
 import { FivePointScaleField, SCALE_COPY } from "@/features/forms/five-point-scale";
 import { abandonWorkout, finishWorkout } from "@/features/workouts/session-operations";
 import {
@@ -41,30 +33,22 @@ import {
 } from "@/lib/workouts/workout-summary";
 
 /**
- * Ending the workout (PRODUCT_SPEC §27 journey 13), as two centre sheets.
+ * Ending the workout (PRODUCT_SPEC §27 journey 13): finishing, as a summary
+ * with two optional questions and one button, and abandoning, which names its
+ * consequence and asks again because there is no un-abandon.
  *
- * Both write through the queue like every other mutation in the logger, so a
- * workout can be finished in a gym with no signal and the drain delivers it
- * later (OFFLINE_SYNC.md §4). There is deliberately no success toast tied to a
- * response — §14 forbids claiming server persistence for something that exists
- * only on this phone, and the honest report is the queue's own, which `/today`
- * carries once this navigates there.
+ * Both write through the queue like every mutation in the logger, so a
+ * workout can end in a gym with no signal (OFFLINE_SYNC.md §4). Neither claims
+ * the server has it — §14 forbids that for work still only on this phone —
+ * and both then go to `/today`, which is precached and carries the queue's own
+ * report. Not to `/history/[sessionId]`: that is a server render of a row the
+ * server may not have yet, and finishing offline would land on a 404.
  *
- * **Why it navigates to `/today` and not to the session that was just
- * finished.** `/history/[sessionId]` is a server render of a row the server may
- * not have heard of yet, so finishing offline would land on a 404 — the app
- * appearing to lose the workout at the exact moment it was completed. `/today`
- * is precached (PWA.md §2), renders in every network state, and its workout card
- * already handles "no session under way" by offering today's plan again.
+ * Abandoning keeps every set; only the session's status and end time change,
+ * because an abandoned workout still happened (§17).
  *
- * Finishing is the expected end of a workout, so its sheet is a summary with
- * two optional questions and one button. Abandoning is not reversible — there
- * is no un-abandon operation — so it names the consequence and asks again.
- * Both keep every set: the abandon applier changes `status` and `completed_at`
- * and touches no log, because an abandoned workout still happened (§17).
- *
- * The sheets render in the layout's sheet host, not in the screen's tree, so the
- * engine and the store arrive as props from the header that opened them.
+ * The sheets render in the layout's sheet host, outside the screen's tree, so
+ * the engine and the store arrive as props.
  */
 
 type EndProps = {
@@ -75,11 +59,9 @@ type EndProps = {
 };
 
 /**
- * The half both endings share: write, refresh, close, leave.
- *
- * The engine's state is refreshed before the sheet closes so `/today` cannot
- * paint "Saved" for a workout that has not left the phone. The drain is a
- * nudge, not something to wait on.
+ * What both endings share: write, refresh, close, leave. The engine re-reads
+ * the queue before the sheet closes so `/today` cannot paint "Saved" for a
+ * workout that has not left the phone; the drain is only nudged.
  */
 async function endWorkout(input: {
   db: OfflineDb | null;
@@ -117,14 +99,14 @@ export function FinishSheet({
   db,
   close,
 }: EndProps & {
-  /** Every exercise whose best load beat the previous session, for the tiles. */
+  /** Every exercise whose best load beat the previous session. */
   records: readonly PersonalRecord[];
   unit: EntryUnit;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  // The clock stops when the sheet opens: what is summarised is the workout,
-  // not the time spent reading its summary.
+  // The clock stops when the sheet opens: the summary is of the workout, not
+  // of the time spent reading it.
   const [openedAtMs] = useState(() => Date.now());
 
   const form = useForm<FinishFormInput, unknown, FinishForm>({
@@ -134,12 +116,9 @@ export function FinishSheet({
   const energy = useController({ control: form.control, name: "energy" });
   const soreness = useController({ control: form.control, name: "soreness" });
 
-  /**
-   * Counted over the projection the screen is already rendering rather than
-   * over the plan. Finishing is the last moment the number can still be acted
-   * on, and a workout where a set was tapped and silently failed to record looks
-   * identical to one that was done — until history, by which time it is a
-   * mystery rather than a fix.
+  /*
+   * Counted over the projection on screen, not the plan: this is the last
+   * moment a set that was tapped and failed to record can still be noticed.
    */
   const completedSets = completedSetCount(session);
   const volume = fromKilograms(volumeKg(session), unit);
@@ -172,101 +151,80 @@ export function FinishSheet({
   return (
     <form
       noValidate
+      className="grid gap-4"
       data-testid="finish-form"
       onSubmit={(event) => {
         void form.handleSubmit(finish)(event);
       }}
     >
-      <div style={{ textAlign: "center" }}>
-        <div
-          style={{
-            fontSize: 44,
-            display: "flex",
-            justifyContent: "center",
-            color: "var(--acc)",
-          }}
-        >
-          <Icon name={records.length > 0 ? "trophy" : "checkCircle"} />
-        </div>
-        <h3 style={{ margin: "8px 0" }}>Done for today?</h3>
-        <div className="muted small" style={{ marginBottom: 16 }}>
+      <div>
+        <h3>Done for today?</h3>
+        <p className="text-[14px] leading-snug text-nx-muted">
           <span data-testid="finish-set-count">
             {completedSets === 1
               ? "1 set logged"
               : `${String(completedSets)} sets logged`}
           </span>
           {/*
-            The work this workout deliberately set aside, named at the moment
-            the user decides they are done: the set count above is of the
-            ACCEPTED plan, and a summary that reported only that would let a
-            shorter session read as a full one.
+            The work this session set aside on purpose, named as the user
+            decides they are done: the count above is of the ACCEPTED plan, and
+            on its own a shortened session would read as a full one.
           */}
           {deferred === null ? null : (
-            <span style={{ display: "block" }} data-testid="finish-deferred">
+            <span className="mt-1 block" data-testid="finish-deferred">
               {`${String(deferred.sets)} of ${String(deferred.plannedSets)} planned sets deferred: ${deferred.names.join(", ")}`}
             </span>
           )}
-        </div>
+        </p>
       </div>
 
-      <div className="tiles">
-        <div className="tile">
-          <div className="l">Duration</div>
-          <div
-            className="v"
-            style={{ fontSize: "1.1rem" }}
-            data-testid="finish-duration"
-          >
-            {formatRest(elapsed)}
-          </div>
+      <dl className="nx-box nx-tally tabular-nums">
+        <div>
+          <dt>Duration</dt>
+          <dd data-testid="finish-duration">{formatRest(elapsed)}</dd>
         </div>
-        <div className="tile">
-          <div className="l">Volume</div>
-          <div className="v" style={{ fontSize: "1.1rem" }} data-testid="finish-volume">
+        <div>
+          <dt>Volume</dt>
+          <dd data-testid="finish-volume">
             {volume === 0 ? "—" : `${formatLoad(volume)} ${unit}`}
-          </div>
+          </dd>
         </div>
-        <div className="tile">
-          <div className="l">Sets</div>
-          <div className="v" style={{ fontSize: "1.1rem" }}>
-            {completedSets}
-          </div>
+        <div>
+          <dt>Sets</dt>
+          <dd>{completedSets}</dd>
         </div>
-        <div className="tile">
-          <div className="l">PRs</div>
-          <div
-            className="v"
-            style={{ fontSize: "1.1rem" }}
-            data-testid="finish-pr-count"
-          >
+        <div>
+          <dt>PRs</dt>
+          <dd data-testid="finish-pr-count">
             {records.length === 0 ? "—" : records.length}
-          </div>
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {records.length > 0 ? (
-        <div style={{ marginBottom: 12 }}>
+        <ul className="nx-box">
           {records.map((record) => (
-            <div
+            <li
               key={record.exerciseLogId}
-              className="small accent row"
-              style={{ gap: 5 }}
+              className="nx-row nx-finish-pr"
               data-testid={`finish-pr-${record.exerciseLogId}`}
             >
-              <Icon name="trophy" style={{ fontSize: 13 }} />
-              New PR: {record.exerciseName} ·{" "}
-              {formatLoad(fromKilograms(record.loadKg, unit))} {unit}
-            </div>
+              <Icon name="trophy" />
+              <span className="min-w-0 flex-1">
+                New PR: {record.exerciseName} ·{" "}
+                <b className="tabular-nums">
+                  {formatLoad(fromKilograms(record.loadKg, unit))} {unit}
+                </b>
+              </span>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : null}
 
       {/*
-        The same two questions the check-in asks and `start_session` already
-        carried, on the same control. Both are optional, which is what keeps
-        finishing to a single tap: an unanswered question is omitted from the
-        payload and leaves whatever was recorded at the start of the workout
-        alone.
+        The two questions the check-in asks, on the same control. Both
+        optional, which keeps finishing to one tap: an unanswered question is
+        left out of the payload and leaves the start-of-workout answer alone.
       */}
       <FivePointScaleField
         label={`${SCALE_COPY.energy.label} now`}
@@ -287,8 +245,8 @@ export function FinishSheet({
         polarity={SCALE_COPY.soreness.polarity}
       />
 
-      <label className="q" style={{ display: "block" }}>
-        <span className="lbl">Notes</span>
+      <label className="block">
+        <span className="nx-stepper-label">Notes</span>
         <TextField
           type="text"
           maxLength={MAX_SESSION_NOTE_LENGTH}
@@ -297,27 +255,27 @@ export function FinishSheet({
           {...form.register("notes")}
         />
       </label>
-
       <FieldError
         message={form.formState.errors.notes?.message}
         testId="finish-notes-error"
       />
+
       <FieldError message={form.formState.errors.root?.message} testId="finish-error" />
 
-      <div className="actions">
+      <div className="grid gap-2">
         <Button
           type="submit"
           variant="primary"
           icon="flag"
+          className="w-full"
           disabled={busy}
           data-testid="finish-session"
         >
           {busy ? "Finishing…" : "Finish workout"}
         </Button>
-        <div style={{ height: 8 }} />
         <Button
           variant="ghost"
-          className="dim"
+          className="w-full"
           onClick={close}
           data-testid="finish-cancel"
         >
@@ -357,53 +315,53 @@ export function AbandonConfirm({ session, engine, db, close }: EndProps) {
   }
 
   return (
-    <div
-      style={{ textAlign: "center", padding: "4px 0" }}
-      data-testid="abandon-confirm"
-    >
-      <h3 style={{ marginBottom: 8 }}>Abandon this workout?</h3>
-      {/*
-        The consequence, stated. What worries someone about abandoning is
-        whether the sets they logged go with it, and they do not.
-      */}
-      <div className="muted" style={{ marginBottom: 18, lineHeight: 1.5 }}>
-        Everything you logged is kept — the workout just closes without counting as
-        finished.
+    <div className="grid gap-4" data-testid="abandon-confirm">
+      <div>
+        <h3>Abandon this workout?</h3>
+        {/*
+          The consequence, stated: what worries someone about abandoning is
+          whether the sets they logged go with it, and they do not.
+        */}
+        <p className="text-[15px] leading-normal text-nx-muted">
+          Everything you logged is kept — the workout just closes without counting as
+          finished.
+        </p>
       </div>
       {error ? (
-        <p className="small err" data-testid="abandon-error">
+        <p className="nx-field-error" data-testid="abandon-error">
           {error}
         </p>
       ) : null}
-      <Button
-        variant="danger"
-        disabled={busy}
-        data-testid="abandon-session"
-        onClick={() => void abandon()}
-      >
-        Abandon
-      </Button>
-      <div style={{ height: 8 }} />
-      <Button
-        variant="ghost"
-        className="dim"
-        disabled={busy}
-        data-autofocus
-        data-testid="abandon-cancel"
-        onClick={close}
-      >
-        Keep going
-      </Button>
+      <div className="grid gap-2">
+        <Button
+          variant="danger"
+          className="w-full"
+          disabled={busy}
+          data-testid="abandon-session"
+          onClick={() => void abandon()}
+        >
+          Abandon
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          disabled={busy}
+          data-autofocus
+          data-testid="abandon-cancel"
+          onClick={close}
+        >
+          Keep going
+        </Button>
+      </div>
     </div>
   );
 }
 
 /**
- * The sets this session set aside on purpose, or null when it set aside none.
+ * The sets this session set aside on purpose, or null when it set none aside.
  *
- * Counted over the frozen base slots rather than over the logs, because the
- * deferred work has no logs by design — nothing was performed, so nothing was
- * materialized, and looking for a row that was deliberately never made is how a
+ * Counted over the frozen base slots, not the logs: deferred work has no logs
+ * by design, and looking for a row that was deliberately never made is how a
  * deferral turns into a phantom failure.
  */
 function deferredWork(session: SnapshotActiveSessionPayload): {

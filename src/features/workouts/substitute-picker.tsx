@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Button, Row, SearchField, Section, TextField } from "@/components/controls";
+import { Button, Row, SearchField, Section, TextField } from "@/components/nx";
 import { substituteExercise } from "@/features/workouts/exercise-operations";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
@@ -117,7 +117,7 @@ export function SubstitutePicker({
   }
 
   return (
-    <div data-testid={`substitute-picker-${log.id}`}>
+    <div className="grid gap-3" data-testid={`substitute-picker-${log.id}`}>
       <h3>Instead of {name}</h3>
 
       {/*
@@ -130,11 +130,14 @@ export function SubstitutePicker({
         than to prevent it.
       */}
       {recordedSets === 0 ? null : (
-        <div className="muted small" data-testid={`substitute-history-${log.id}`}>
+        <p
+          className="text-[14px] leading-snug text-nx-muted"
+          data-testid={`substitute-history-${log.id}`}
+        >
           {recordedSets === 1
             ? "1 set already recorded here will count for whatever you pick."
             : `${String(recordedSets)} sets already recorded here will count for whatever you pick.`}
-        </div>
+        </p>
       )}
 
       {/*
@@ -144,10 +147,11 @@ export function SubstitutePicker({
         one-way.
       */}
       {revertTo === null ? null : (
-        <div style={{ margin: "12px 0 0" }}>
+        <div>
           <Button
             variant="tinted"
             icon="reset"
+            className="w-full"
             disabled={busy}
             data-testid={`substitute-revert-${log.id}`}
             onClick={() => void choose(revertTo.id)}
@@ -164,13 +168,16 @@ export function SubstitutePicker({
           and not an error — a snapshot cached before this feature existed has no
           candidates at all until one online refresh.
         */
-        <p className="muted small" data-testid={`substitute-none-${log.id}`}>
+        <p
+          className="text-[14px] leading-snug text-nx-muted"
+          data-testid={`substitute-none-${log.id}`}
+        >
           No other substitutes for this exercise are stored on this device.
         </p>
       ) : (
         <>
           {candidates.length > FILTER_THRESHOLD ? (
-            <div style={{ margin: "12px 0 0" }}>
+            <div>
               <SearchField
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
@@ -182,7 +189,7 @@ export function SubstitutePicker({
             </div>
           ) : null}
 
-          <div style={{ margin: "12px 0 0" }}>
+          <div>
             <TextField
               type="text"
               value={reason}
@@ -207,21 +214,23 @@ export function SubstitutePicker({
           </Section>
 
           {shown.length === 0 ? (
-            <p className="muted small">Nothing stored here matches that.</p>
+            <p className="text-[14px] leading-snug text-nx-muted">
+              Nothing stored here matches that.
+            </p>
           ) : null}
         </>
       )}
 
       {error ? (
-        <p className="small err" data-testid={`substitute-error-${log.id}`}>
+        <p className="nx-field-error" data-testid={`substitute-error-${log.id}`}>
           {error}
         </p>
       ) : null}
 
-      <div style={{ marginTop: 8 }}>
+      <div>
         <Button
           variant="ghost"
-          className="dim"
+          className="w-full"
           data-testid={`substitute-cancel-${log.id}`}
           onClick={onDone}
         >

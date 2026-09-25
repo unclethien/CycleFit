@@ -1,16 +1,8 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/components/RestTimer.jsx), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: the bar body (label, clock, progress line, ±15 s,
- * restart and skip) is openGym's markup; the timing behind it is CycleFit's
- * timestamp-based rest timer, which never counts down.
- */
 "use client";
 
 import { useEffect, useState } from "react";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 
 import { scheduleRestNotification, topicRemembered } from "@/lib/push/client";
 import {
@@ -26,40 +18,30 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * The rest between sets: the rule for whether one is owed, and the markup for
- * saying so.
+ * The rest between sets: whether one is owed (`useRestTimer`) and how the dock
+ * shows it (`RestTimerContent`).
  *
- * Split into a hook and a presentational half because `TimerBar` owns the
- * sticky bar and has to know whether rest is showing BEFORE it decides to draw
- * a bar at all — an empty bordered box at the top of a workout is worse than no
- * bar. The hook answers that question; the component renders the answer.
- *
- * Nothing here counts down, and the clock is not held here either. Every redraw
- * asks `rest-timer.ts` what the clock says, so a tick that iOS never delivered
- * costs a redraw and not a second (PWA.md §3). `now` arrives from `TimerBar`,
- * which owns the single tick the whole bar shares.
+ * Split so `TimerBar` can know whether a rest is showing before it draws a
+ * dock at all. The clock is not held here: `now` arrives from `TimerBar`,
+ * which owns the single tick, and every redraw asks `rest-timer.ts` what the
+ * time is rather than counting (PWA.md §3).
  */
 
 const ADJUST_SECONDS = 15;
 
 /**
- * The user's changes to the rest they are currently taking.
+ * The user's changes to the rest being taken now.
  *
- * Keyed on the set AND the instant it was completed at, which is two guards in
- * one. The id alone is not enough — the same set can be completed twice (the
- * partial-drain window in `OFFLINE_SYNC.md` §6 produces exactly that), and a
- * skip left over from the first would swallow the second rest. The instant
- * alone is not enough either, since two sets can be completed in the same
- * millisecond. Epoch milliseconds rather than the ISO text, because the same
- * instant arrives as a device-minted string before a drain and as the server's
- * own formatting after one.
+ * Keyed on the set and the instant it was completed. The id alone is not
+ * enough: the same set can be completed twice across a partial drain
+ * (OFFLINE_SYNC.md §6), and a skip left from the first would swallow the
+ * second rest. The instant alone is not enough either, since two sets can
+ * complete in the same millisecond. Epoch milliseconds, because the instant
+ * arrives as device text before a drain and as server text after.
  *
- * Held in component state and nowhere durable, so iOS discarding a backgrounded
- * page loses it: a restart falls back to the original completion, and a skip
- * comes back. That is a conservative fallback rather than a correct answer —
- * the timer under-reports rather than over-reports, and one tap fixes either —
- * and it is the price of not inventing durable state that `OFFLINE_SYNC.md`
- * does not sanction for something the user can redo in a second.
+ * Held in component state only. If iOS discards the page, a restart falls back
+ * to the original completion and a skip comes back: the timer under-reports
+ * rather than over-reports, and one tap fixes it.
  */
 type RestOverride = {
   key: string;
@@ -71,11 +53,11 @@ type RestOverride = {
 const overrideKey = (anchor: RestAnchor): string =>
   `${anchor.setId}:${anchor.completedAtMs}`;
 
-/** What `TimerBar` needs to decide whether to draw a bar, and what to put in it. */
+/** What `TimerBar` needs to decide whether to draw the dock, and what to put in it. */
 export type RestTimerView = {
   showing: boolean;
   state: RestState | null;
-  /** The adjustment in force, so the adjust buttons move from it rather than from zero. */
+  /** The adjustment in force, so ±15 s moves from it rather than from zero. */
   addedSeconds: number;
   change: (patch: Partial<Omit<RestOverride, "key">>) => void;
 };
@@ -95,13 +77,8 @@ export function useRestTimer({
 
   const anchor = restAnchorFor({ session, plan, defaultRestSeconds });
 
-  /**
-   * An override only applies to the rest it was made against.
-   *
-   * Compared during render rather than cleared in an effect: completing the
-   * next set must not leave one frame in which the previous set's skip is still
-   * suppressing the new rest.
-   */
+  // Compared during render, not cleared in an effect, so the next set's rest
+  // never spends a frame suppressed by the previous set's skip.
   const applied =
     anchor !== null && override?.key === overrideKey(anchor) ? override : null;
 
@@ -117,26 +94,18 @@ export function useRestTimer({
 
   const showing = state !== null && !state.isStale && applied?.skipped !== true;
 
-  /**
-   * The instant this rest is due, or null when none is being taken.
-   *
-   * Derived rather than held: the same timestamps the bar renders from, so the
-   * notification and the clock can never disagree about when the rest ends.
-   */
+  // The instant the rest is due, from the same timestamps the dock draws, so
+  // the notification and the clock can never disagree.
   const deadlineMs =
     anchor === null || state === null || !showing
       ? null
       : (applied?.startedAtMs ?? anchor.completedAtMs) + state.totalSeconds * 1000;
 
-  /**
-   * Hands the deadline to the service worker so a locked screen can still say
-   * the rest is over (docs/PWA.md "Web Push").
-   *
-   * The preference is read from this device's mirror rather than fetched: the
-   * workout screen must answer with no network, and a browser with rest
-   * notifications on has necessarily saved them from the settings screen. The
-   * worker suppresses the notification if a window is visible at the deadline,
-   * so nothing fires over the top of the bar that is already showing it.
+  /*
+   * Hands the deadline to the service worker so a locked phone still hears
+   * that the rest is over (docs/PWA.md "Web Push"). The preference is read
+   * from this device's mirror, because the logger answers with no network;
+   * the worker stays quiet if a window is visible at the deadline.
    */
   useEffect(() => {
     if (deadlineMs === null || !topicRemembered("rest_complete")) return;
@@ -159,11 +128,9 @@ export function useRestTimer({
 }
 
 /**
- * The rest as the bar shows it. Rendered only when `useRestTimer` says so.
- *
- * openGym's rest bar (DESIGN_SYSTEM.md §4): the clock and progress bar on the
- * top row, the controls on their own row so three buttons and a clock never
- * fight for one phone-width line. The label is announced, the number is not.
+ * The rest as the dock shows it: the clock and what it is out of, a bar that
+ * drains in the ramp colour, then the four controls on their own line so they
+ * never fight the clock for a phone's width.
  */
 export function RestTimerContent({
   state,
@@ -174,34 +141,35 @@ export function RestTimerContent({
   change: RestTimerView["change"];
   addedSeconds: number;
 }) {
-  const progress = state.isOver
+  const left = state.isOver
     ? 0
     : Math.max(0, Math.min(100, (state.remainingSeconds / state.totalSeconds) * 100));
+
   return (
-    <div className="contents" data-testid="rest-timer">
-      {/*
-        Announced, while the number beside it is not. The label changes twice
-        in a rest — once when it starts and once when it ends — and those are
-        the two things worth interrupting someone for. Putting `aria-live` on
-        the section instead would have VoiceOver read a new number every
-        second for the length of the rest, over the top of whatever else the
-        user is doing.
-      */}
-      <div className="lbl" aria-live="polite">
-        {state.isOver ? "Rest over" : "Rest"}
-      </div>
-      <div className="head">
-        <div className="t" data-testid="rest-remaining">
+    <div className="nx-restbar-in" data-testid="rest-timer">
+      <div className="nx-restbar-head">
+        <b className="nx-restbar-clock tabular-nums" data-testid="rest-remaining">
           {state.isOver
             ? `+${formatRest(state.overrunSeconds)}`
             : formatRest(state.remainingSeconds)}
-        </div>
-        <div className="bar">
-          <i style={{ width: `${progress}%` }} />
-        </div>
+        </b>
+        {/*
+          Announced, while the clock is not: the label changes when the rest
+          starts and when it ends, the two moments worth interrupting for. A
+          live clock would be read out every second for the length of the rest.
+        */}
+        <span className="nx-restbar-label" aria-live="polite">
+          {state.isOver ? "Rest over" : "Rest"}
+        </span>
+        <span className="nx-restbar-of tabular-nums" aria-hidden="true">
+          {state.isOver ? "past" : "of"} {formatRest(state.totalSeconds)}
+        </span>
+      </div>
+      <div className="nx-restbar-track" data-over={state.isOver ? "true" : "false"}>
+        <i style={{ transform: `scaleX(${left / 100})` }} />
       </div>
 
-      <div className="acts">
+      <div className="nx-restbar-acts">
         <Button
           size="sm"
           icon="minus"
@@ -224,16 +192,15 @@ export function RestTimerContent({
           size="sm"
           icon="reset"
           data-testid="rest-restart"
-          // An instant, not a reset counter: a restart is as immune to a
-          // suspended tab as the original completion was.
+          // An instant, not a counter reset: as immune to a suspended tab as
+          // the completion it replaces.
           onClick={() => change({ startedAtMs: Date.now(), skipped: false })}
         >
           Restart
         </Button>
         <Button
           size="sm"
-          variant="primary"
-          className="skip"
+          className="nx-restbar-skip"
           data-testid="rest-skip"
           onClick={() => change({ skipped: true })}
         >

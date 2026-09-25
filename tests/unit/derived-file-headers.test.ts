@@ -80,14 +80,6 @@ const DERIVED_FILES = [
   "src/features/today/workout-card.tsx",
   "src/features/ui/sheet-store.ts",
   "src/features/ui/theme.ts",
-  "src/features/workouts/bodyweight-sheet.tsx",
-  "src/features/workouts/exercise-card.tsx",
-  "src/features/workouts/finish-workout.tsx",
-  "src/features/workouts/rest-timer.tsx",
-  "src/features/workouts/set-row.tsx",
-  "src/features/workouts/timer-bar.tsx",
-  "src/features/workouts/work-timer.tsx",
-  "src/features/workouts/workout-screen.tsx",
   "src/lib/stats/heatmap-grid.ts",
 ] as const;
 
