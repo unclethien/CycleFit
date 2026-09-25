@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import { retryFailedOperations, toOperation } from "@/lib/offline/queue";
@@ -166,7 +166,7 @@ export function WorkoutRecovery({
   }
 
   return (
-    <div data-testid={`recovery-${op.opId}`}>
+    <div className="grid gap-3" data-testid={`recovery-${op.opId}`}>
       <Button
         size="sm"
         disabled={disabled || !queueOwnerId || !db}
@@ -175,18 +175,14 @@ export function WorkoutRecovery({
         Review original schedule
       </Button>
       {review ? (
-        <fieldset disabled={disabled} style={{ marginTop: 12 }}>
-          <legend>Original workout</legend>
-          <p className="muted small">
+        <fieldset disabled={disabled} className="nx-recovery">
+          <legend className="nx-stepper-label">Original workout</legend>
+          <p className="text-[14px] leading-snug text-nx-muted">
             Your pending sets will keep their original IDs. Recovery does not change
             your current plan or finish another active workout.
           </p>
           {review.candidates.map((candidate) => (
-            <label
-              key={candidate.token}
-              className="row"
-              style={{ gap: 8, marginTop: 8 }}
-            >
+            <label key={candidate.token} className="nx-recovery-pick">
               <input
                 type="radio"
                 name={`recovery-schedule-${op.opId}`}
@@ -195,18 +191,20 @@ export function WorkoutRecovery({
               />
               <span>
                 {candidate.plannedFor} · {candidate.dayName ?? "Workout"}{" "}
-                <span className="muted small">(version {candidate.revision})</span>
+                <span className="text-[13px] text-nx-muted">
+                  (version {candidate.revision})
+                </span>
               </span>
             </label>
           ))}
           {!review.alreadyApplied && review.candidates.length === 0 ? (
-            <p role="status">
+            <p role="status" className="text-[14px] leading-snug">
               No preserved schedule matches. Keep this workout queued; nothing has been
               discarded.
             </p>
           ) : null}
           {review.alreadyApplied ? (
-            <p role="status">
+            <p role="status" className="text-[14px] leading-snug">
               This start is already saved. Retry its remaining queued changes.
             </p>
           ) : null}
@@ -220,11 +218,15 @@ export function WorkoutRecovery({
         </fieldset>
       ) : null}
       {error ? (
-        <p className="small err" role="alert">
+        <p className="nx-field-error" role="alert">
           {error} Your queued changes are retained.
         </p>
       ) : null}
-      {reauth ? <Link href="/login">Sign in to this workout’s account</Link> : null}
+      {reauth ? (
+        <Link className="nx-link" href="/login">
+          Sign in to this workout’s account
+        </Link>
+      ) : null}
     </div>
   );
 }

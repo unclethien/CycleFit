@@ -190,7 +190,11 @@ function snapshot(prescription: Prescription | null): WorkoutSnapshotPayload {
 }
 
 async function renderWith(prescription: Prescription | null): Promise<QueryClient> {
-  await writeSnapshot(getOfflineDb(userId), snapshot(prescription));
+  return renderSnapshot(snapshot(prescription));
+}
+
+async function renderSnapshot(payload: WorkoutSnapshotPayload): Promise<QueryClient> {
+  await writeSnapshot(getOfflineDb(userId), payload);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -351,5 +355,45 @@ describe("a prescribed exercise", () => {
     )) as HTMLInputElement;
     // The decimal format depends on the row's own formatter; check it rounds to ~61.
     expect(parseFloat(loadInput.value)).toBeCloseTo(61.23, 1);
+  });
+});
+
+describe("a started exercise's header", () => {
+  /** The session as starting it builds one, with the targets captured into each log. */
+  async function started(): Promise<{ payload: WorkoutSnapshotPayload; id: string }> {
+    const { materializeSession, sessionSnapshotFrom } =
+      await import("@/lib/workouts/materialize-session");
+    const base = snapshot(UP);
+    const active = sessionSnapshotFrom(
+      materializeSession(base.todayPlan!, {
+        now: new Date("2026-09-01T15:00:00Z"),
+        timezone: "America/Chicago",
+        exerciseNames: base.exerciseNames,
+      }),
+    );
+    return {
+      payload: { ...base, activeSession: active },
+      id: active.exerciseLogs[0]!.id,
+    };
+  }
+
+  it("states the captured target ahead of the progress", async () => {
+    const { payload, id } = await started();
+    await renderSnapshot(payload);
+
+    expect((await screen.findByTestId(`exercise-target-${id}`)).textContent).toBe(
+      "3 × 8 · 65 kg · 0 of 3 sets",
+    );
+  });
+
+  it("gives the engine's reason once, on the line that opens it", async () => {
+    const { payload, id } = await started();
+    await renderSnapshot(payload);
+
+    const reason = "Top of the rep range in every set — 5 kg more, back to 8 reps.";
+    expect((await screen.findByTestId(`why-${id}`)).textContent).toContain(reason);
+    expect(screen.getByTestId(`captured-target-${id}`).textContent).not.toContain(
+      reason,
+    );
   });
 });

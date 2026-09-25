@@ -508,8 +508,8 @@ describe("the rest between sets", () => {
   });
 
   it("floats in the fixed bar above the tab bar and pads the page while it is up", async () => {
-    // The stylesheet finds the bar by `#timer.rest` and pads the page through
-    // `body.resting`; both names are load-bearing for the layout, not decoration.
+    // The stylesheet docks the bar by `#timer.nx-restbar` and pads the page
+    // through `body.resting`; both names are load-bearing for the layout.
     await cache(snapshot());
     renderLogger();
     expect(screen.queryByTestId("timer-bar")).toBeNull();
@@ -521,7 +521,7 @@ describe("the rest between sets", () => {
     const bar = screen.getByTestId("timer-bar");
     expect(bar.tagName).toBe("SECTION");
     expect(bar.id).toBe("timer");
-    expect(bar.className).toBe("rest");
+    expect(bar.className).toBe("nx-restbar");
     expect(document.body.classList.contains("resting")).toBe(true);
 
     await userEvent.click(screen.getByTestId("rest-skip"));

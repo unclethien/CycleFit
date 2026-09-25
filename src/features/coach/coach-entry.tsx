@@ -1,6 +1,6 @@
 "use client";
 
-import { Icon } from "@/components/icon";
+import { Row } from "@/components/nx";
 import { openCoach } from "@/features/coach/coach-panel-store";
 
 /**
@@ -30,22 +30,16 @@ export function CoachEntry({
   cycleId?: string;
 }) {
   return (
-    <div className="list" style={{ marginBottom: 12 }}>
-      <button
-        type="button"
-        className="item"
-        data-testid={testId}
+    <div className="nx-box">
+      <Row
+        icon="sparkles"
+        iconTint="var(--nx-now)"
+        title={`Ask ${coachName}`}
+        subtitle={subtitle}
+        accessory="chevron"
         onClick={() => openCoach(cycleId)}
-      >
-        <span className="lrow-i">
-          <Icon name="sparkles" />
-        </span>
-        <div className="grow">
-          <div className="tt">Ask {coachName}</div>
-          <div className="ss">{subtitle}</div>
-        </div>
-        <Icon name="chevronRight" className="chev" />
-      </button>
+        testId={testId}
+      />
     </div>
   );
 }

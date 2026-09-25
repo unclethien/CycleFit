@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./world.css";
+@import "./bridge.css";
 
 /*
  * Derived from openGym
@@ -17,29 +19,10 @@
 
 /* ---------------------------------------------------------------- tokens -- */
 :root {
-  /* surfaces — dark is the default */
-  --bg: #000000;
-  --bg-el: #0e0e10; /* elevated backdrop (sheets, bars) */
-  --surface: #1c1c1e; /* card / grouped-list fill */
-  --surface-2: #2c2c2e; /* pressed + nested fill */
-  --surface-3: #3a3a3c; /* controls (segmented track, switch off) */
-
-  /* text */
-  --label: #ffffff;
-  /* openGym's alphas were 0.6 and 0.32. A translucent label is seen as its
-     colour composited over the surface behind it, and at 0.32 that is a
-     142-grey on `--surface` — 2.65:1, well under the 4.5:1 body-text floor.
-     Raised until the darkest surface each tier actually lands on clears 4.5:1
-     (`--surface-2` for both), with the gap between the tiers kept wide enough
-     to still read as two levels. `--label-4` is untouched: it draws a hairline
-     and a track, never text. */
-  --label-2: rgba(235, 235, 245, 0.72);
-  --label-3: rgba(235, 235, 245, 0.55);
-  --label-4: rgba(235, 235, 245, 0.18);
+  /* Surfaces, labels, lines, accent and radii are mapped onto the world's
+     tokens in bridge.css; what is left here is not. */
 
   /* lines */
-  --sep: rgba(84, 84, 88, 0.6);
-  --sep-op: rgba(84, 84, 88, 0.34); /* for edges sitting over blur */
   --hair: 0.5px;
 
   /* system palette (iOS dark values) */
@@ -65,19 +48,7 @@
   --scale-4: oklch(0.72 0.15 120);
   --scale-5: oklch(0.72 0.16 145);
 
-  /* accent (per-account, synced) */
-  --acc: var(--green);
-  --acc-2: #248a3d;
-  --on-acc: #000000;
-  --acc-soft: color-mix(in srgb, var(--acc) 16%, transparent);
-  --acc-line: color-mix(in srgb, var(--acc) 38%, transparent);
-
   /* geometry */
-  --r-sm: 8px;
-  --r: 12px;
-  --r-lg: 16px;
-  --r-xl: 22px;
-  --r-card: 14px;
   --pad: 16px;
   --icon-stroke: 1.7;
 
@@ -91,23 +62,6 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #f2f2f7;
-  --bg-el: #f7f7fa;
-  --surface: #ffffff;
-  --surface-2: #ececef;
-  --surface-3: #e3e3e8;
-
-  --label: #000000;
-  /* Light needs more than dark did: at openGym's 0.6 the second tier is only
-     3.44:1 on white, so fixing the third without this one would have put the
-     quieter label above the louder one. */
-  --label-2: rgba(60, 60, 67, 0.88);
-  --label-3: rgba(60, 60, 67, 0.75);
-  --label-4: rgba(60, 60, 67, 0.16);
-
-  --sep: rgba(60, 60, 67, 0.29);
-  --sep-op: rgba(60, 60, 67, 0.2);
-
   --blue: #007aff;
   --green: #34c759;
   --red: #ff3b30;
@@ -120,66 +74,6 @@
   --mint: #00c7be;
   --brown: #a2845e;
   --grey: #8e8e93;
-  --acc-2: #248a3d;
-  --on-acc: #ffffff;
-}
-
-/* accents — Apple's system colours, so a recolour never looks off-system */
-:root[data-accent="lime"] {
-  --acc: var(--green);
-  --acc-2: #248a3d;
-  --on-acc: #000;
-}
-:root[data-accent="sky"] {
-  --acc: var(--blue);
-  --acc-2: #0060df;
-  --on-acc: #fff;
-}
-:root[data-accent="orange"] {
-  --acc: var(--orange);
-  --acc-2: #c76b00;
-  --on-acc: #000;
-}
-:root[data-accent="violet"] {
-  --acc: var(--purple);
-  --acc-2: #8944ab;
-  --on-acc: #fff;
-}
-:root[data-accent="pink"] {
-  --acc: var(--pink);
-  --acc-2: #d70036;
-  --on-acc: #fff;
-}
-:root[data-accent="red"] {
-  --acc: var(--red);
-  --acc-2: #d70015;
-  --on-acc: #fff;
-}
-:root[data-accent="teal"] {
-  --acc: var(--teal);
-  --acc-2: #0071a4;
-  --on-acc: #000;
-}
-:root[data-accent="gold"] {
-  --acc: var(--yellow);
-  --acc-2: #b25000;
-  --on-acc: #000;
-}
-/* Label colour on a filled accent button is picked per accent by measured contrast,
-   not by taste. Button text is 17px/600, so the AA bar is 3:1 (large text). White on
-   the light-theme green is 2.22:1 and on teal 2.57:1 — both fail, and green is the
-   DEFAULT accent, so every primary button in light mode was failing. Black scores
-   9.46 / 8.16 there. Blue, purple, pink and red keep white (3.5–4.1:1), which both
-   passes and matches the platform convention. */
-:root[data-theme="light"][data-accent="lime"],
-:root[data-theme="light"][data-accent="teal"] {
-  --on-acc: #000;
-}
-:root[data-theme="light"][data-accent="sky"],
-:root[data-theme="light"][data-accent="violet"],
-:root[data-theme="light"][data-accent="pink"],
-:root[data-theme="light"][data-accent="red"] {
-  --on-acc: #fff;
 }
 
 /* ------------------------------------------------- Tailwind token aliases -- */
@@ -196,16 +90,6 @@
   --color-accent: var(--acc);
   --color-accent-ink: var(--on-acc);
   --color-danger: var(--red);
-}
-
-:root {
-  color-scheme: dark;
-  /* The (app) layout pads content by this so the fixed bar hides nothing. The
-     bar adds the bottom safe-area inset itself; body already pads for it. */
-  --bottom-nav-height: 3.5rem;
-}
-:root[data-theme="light"] {
-  color-scheme: light;
 }
 
 /* ----------------------------------------------------------------- reset -- */
@@ -394,11 +278,6 @@
    utility that set the full height. */
 .app-shell > main {
   min-height: calc(100dvh - var(--bottom-nav-height));
-}
-/* While the timer bar floats above the tab bar, the page can scroll clear of it
-   (openGym: `body.resting #app`). Unlayered for the same reason as above. */
-body.resting .app-shell {
-  padding-bottom: calc(var(--bottom-nav-height) + 150px + var(--sab));
 }
 
 /* ============================ COMPONENTS ================================== */
@@ -699,112 +578,7 @@ body.resting .app-shell {
     pointer-events: none;
   }
 
-  /* ----------------------------------------------------------- tab bar ----- */
-  /* openGym's tabs are <button>s that navigate; CycleFit's are <a>s from
-     next/link, so every `#tabbar button` rule below reads `#tabbar > a,
-     #tabbar > button`. Nothing else changed. */
-  #tabbar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 50;
-    display: flex;
-    justify-content: space-around;
-    align-items: flex-end;
-    padding: 7px 6px calc(6px + var(--sab));
-    background: color-mix(in srgb, var(--bg-el) 72%, transparent);
-    backdrop-filter: saturate(180%) blur(24px);
-    -webkit-backdrop-filter: saturate(180%) blur(24px);
-    border-top: var(--hair) solid var(--sep-op);
-  }
-  :root[data-theme="light"] #tabbar {
-    background: rgba(249, 249, 251, 0.78);
-  }
-  #tabbar > a,
-  #tabbar > button {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    color: var(--label-3);
-    font-size: 10px;
-    font-weight: 500;
-    letter-spacing: 0.005em;
-    padding-top: 3px;
-    transition: color var(--fast);
-  }
-  /* The inactive tint is semi-transparent, so wherever two strokes cross inside an
-     icon the alpha doubled up and the icon read as a stack of loose layers. Carrying
-     the fade on the <svg> instead of in the stroke colour flattens the icon first and
-     fades it as one shape — and it does that for every icon, not just this one. */
-  #tabbar > a .icn,
-  #tabbar > button .icn {
-    font-size: 25px;
-    --icon-stroke: 1.65;
-    color: var(--label);
-  }
-  #tabbar > .on {
-    color: var(--acc);
-  }
-  #tabbar > .on .icn {
-    --icon-stroke: 2;
-    color: inherit;
-    opacity: 1;
-  }
-  #tabbar > .start {
-    margin-top: -24px;
-  }
-  #tabbar > .start .cir {
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
-    background: var(--acc);
-    color: var(--on-acc);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--acc) 55%, transparent);
-    transition: transform var(--fast) var(--ease);
-  }
-  #tabbar > .start:active .cir {
-    transform: scale(0.93);
-  }
-  #tabbar > .start .cir .icn {
-    font-size: 26px;
-    --icon-stroke: 2;
-    color: inherit;
-    opacity: 1;
-  }
-  #tabbar > .start span {
-    color: var(--acc);
-    font-weight: 600;
-  }
-  /* `.cir` is itself a <span>, so the label rules above and below reach it too and
-     outrank the `.cir` block — which is how the running state ended up painting an
-     orange play glyph onto an orange disc. Both states restate their own colour.
-     The disc is orange in either theme, so its glyph is black, not `--on-acc`. */
-  #tabbar > .start .cir {
-    color: var(--on-acc);
-  }
-  #tabbar > .start.rec .cir {
-    background: var(--orange);
-    color: #000;
-    box-shadow: 0 6px 18px -4px color-mix(in srgb, var(--orange) 55%, transparent);
-  }
-  #tabbar > .start.rec span {
-    color: var(--orange);
-  }
-  #tabbar > .start.rec .cir::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    border: 2px solid var(--orange);
-    animation: ping 1.9s var(--ease) infinite;
-  }
+  /* The tab bar is the world's (world.css, `nx-tabbar`). */
 
   /* ----------------------------------------------------------------- list -- */
   .list {
@@ -1983,86 +1757,6 @@ body.resting .app-shell {
     margin: 4px 0 8px;
   }
 
-  /* --- rest timer --- */
-  /* openGym fixes the bar 88px up, above its own tab bar; here it sits 12px
-     above `--bottom-nav-height`. The label rule is shared by both variants
-     (openGym had it on `.working` only) because CycleFit's rest bar announces
-     "Rest" / "Rest over" for screen readers. */
-  #timer {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: calc(var(--bottom-nav-height) + 12px + var(--sab));
-    z-index: 60;
-    /* nearly opaque: the set rows underneath were reading through the old 82% and
-       made the clock hard to pick out mid-set. The blur stays, so it still sits
-       above the page. */
-    background: color-mix(in srgb, var(--surface) 97%, transparent);
-    backdrop-filter: saturate(180%) blur(24px);
-    -webkit-backdrop-filter: saturate(180%) blur(24px);
-    border-radius: var(--r-lg);
-    padding: 12px 14px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    box-shadow: 0 12px 34px -8px rgba(0, 0, 0, 0.55);
-    animation: slideup var(--med) var(--ease);
-  }
-  #timer .t {
-    font-size: 26px;
-    font-weight: 600;
-    letter-spacing: -0.026em;
-    font-variant-numeric: tabular-nums;
-    min-width: 66px;
-  }
-  #timer .bar {
-    flex: 1;
-    height: 4px;
-    background: var(--surface-3);
-    border-radius: 99px;
-    overflow: hidden;
-  }
-  #timer .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-    transition: width 1s linear;
-  }
-  #timer .lbl {
-    font-size: 12px;
-    color: var(--label-2);
-    margin-bottom: 5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* rest variant: −15/+15/Skip and the clock won't share one line on a phone, so
-     the clock and bar take the top row and the controls take their own. The work
-     timer keeps a single row — it only ever has two buttons. */
-  #timer.rest {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-  #timer.rest .head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  #timer.rest .acts {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  #timer.rest .acts .btn {
-    padding-top: 11px;
-    padding-bottom: 11px;
-  } /* sweaty hands, mid-set */
-  #timer.rest .acts .skip {
-    margin-left: auto;
-    min-width: 84px;
-  }
-
   /* ------------------------------------------------- coach bubble/panel --- */
   /* The one non-modal floating layer: above the tab bar (50), below the rest
      timer (60), the sheet stack (100) and the toast (200) — so a sheet or a
@@ -2081,11 +1775,12 @@ body.resting .app-shell {
     align-items: center;
     justify-content: center;
     font-size: 22px;
-    background: var(--acc);
-    /* The accent's own readable ink, so a yellow or teal accent is not white
-       on white — the same pair `.btn.primary` uses. */
-    color: var(--on-acc);
-    box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+    /* A raised neutral, not an accent fill: beside the green Start and Resume
+       the coach is a way in, never the loudest thing on the screen. */
+    background: var(--nx-raised);
+    color: var(--nx-fg);
+    border: 1px solid var(--nx-border);
+    box-shadow: var(--nx-shadow);
     transition:
       opacity var(--fast),
       transform var(--fast);
@@ -2106,7 +1801,8 @@ body.resting .app-shell {
     display: none;
   }
   /* A review waiting to be settled is the one thing the bubble has to say
-     without its label being read out. */
+     without its label being read out. It is something to do now, so it takes
+     the world's "now" blue; red stays with the old value in a diff. */
   #coach-bubble.waiting::after {
     content: "";
     position: absolute;
@@ -2115,8 +1811,8 @@ body.resting .app-shell {
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    background: var(--red);
-    border: 2px solid var(--bg);
+    background: var(--nx-now);
+    border: 2px solid var(--nx-bg);
   }
 
   /* Above the tab bar at rest, and on top of the keyboard while one is up: the
@@ -2309,100 +2005,8 @@ body.resting .app-shell {
     }
   }
 
-  /* ---------------------------------------------------------------- modal -- */
-  #modal-root {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: none;
-  }
-  #modal-root.open {
-    display: block;
-  }
-  .mback {
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(2px);
-    -webkit-backdrop-filter: blur(2px);
-    touch-action: none;
-    overscroll-behavior: none;
-  }
-  .sheet {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: var(--bg-el);
-    border-radius: var(--r-xl) var(--r-xl) 0 0;
-    padding: 8px 18px calc(20px + var(--sab));
-    max-height: 90vh;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    animation: sheetup 0.34s var(--ease);
-    overscroll-behavior: contain;
-    touch-action: pan-y;
-    will-change: transform;
-  }
-  :root[data-theme="light"] .sheet {
-    background: var(--bg);
-  }
-  .sheet .grab {
-    width: 36px;
-    height: 5px;
-    border-radius: 99px;
-    background: var(--label-4);
-    margin: 6px auto 14px;
-  }
-  .sheet h3 {
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -0.021em;
-    margin-bottom: 14px;
-  }
-  .center {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: min(84vw, 300px);
-    background: var(--bg-el);
-    border-radius: var(--r-lg);
-    padding: 20px;
-    box-shadow: 0 20px 60px -12px rgba(0, 0, 0, 0.5);
-    animation: pop 0.28s var(--ease);
-  }
-  :root[data-theme="light"] .center {
-    background: #fff;
-  }
-
-  /* --- toast --- */
-  #toast {
-    position: fixed;
-    left: 50%;
-    transform: translateX(-50%) translateY(6px);
-    bottom: calc(96px + var(--sab));
-    z-index: 200;
-    background: color-mix(in srgb, var(--surface-2) 88%, transparent);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    border-radius: 99px;
-    padding: 11px 20px;
-    font-size: 15px;
-    font-weight: 500;
-    box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.5);
-    opacity: 0;
-    pointer-events: none;
-    transition:
-      opacity var(--med),
-      transform var(--med) var(--ease);
-    max-width: 88vw;
-    text-align: center;
-  }
-  #toast.show {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
+  /* The modal root, backdrop, sheet and dialog frames are the world's
+     (world.css, `nx-sheet`, `nx-dialog`). */
 
   /* ---------------------------------------------------------------- misc --- */
   .empty {
@@ -2802,35 +2406,6 @@ body.resting .app-shell {
   }
   .auth .foot a {
     color: var(--acc);
-  }
-
-  /* --- parked-queue recovery (CycleFit) --- */
-  /* A card, ringed in red rather than filled with it: the queue is safe, and
-     the screen is asking for a sign-in, not reporting a loss. */
-  .reauth {
-    box-shadow: inset 0 0 0 1.5px var(--red);
-  }
-  .reauth h2 {
-    margin-bottom: 2px;
-  }
-  .reauth form {
-    display: flex;
-    flex-direction: column;
-    margin-top: 14px;
-  }
-  .reauth .q {
-    margin-bottom: 12px;
-  }
-  .reauth .btn {
-    margin-top: 2px;
-  }
-  .reauth-or {
-    text-align: center;
-    margin: 10px 0;
-  }
-  .reauth .err {
-    display: block;
-    margin-top: 12px;
   }
 
   /* --- onboarding (CycleFit) --- */
@@ -3324,37 +2899,6 @@ body.resting .app-shell {
 
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
-    #tabbar {
-      left: 50%;
-      right: auto;
-      bottom: 16px;
-      transform: translateX(-50%);
-      width: 520px;
-      border: var(--hair) solid var(--sep-op);
-      border-radius: var(--r-xl);
-      padding: 7px 10px 9px;
-      box-shadow: 0 12px 40px -10px rgba(0, 0, 0, 0.5);
-    }
-    #tabbar > .start {
-      margin-top: -26px;
-    }
-    .sheet {
-      left: 50%;
-      right: auto;
-      margin-left: -320px;
-      width: 640px;
-      border-radius: var(--r-xl) var(--r-xl) 0 0;
-    }
-    .center {
-      width: 340px;
-    }
-    #timer {
-      left: 50%;
-      right: auto;
-      margin-left: -260px;
-      width: 520px;
-      bottom: calc(var(--bottom-nav-height) + 36px);
-    }
     .cols {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -3373,16 +2917,6 @@ body.resting .app-shell {
       display: flex;
       flex-direction: column;
       align-items: center;
-    }
-    /* 520px fits the clock, the bar and all three controls on one line again */
-    #timer.rest {
-      flex-direction: row;
-      align-items: center;
-      gap: 14px;
-    }
-    #timer.rest .head {
-      flex: 1;
-      min-width: 0;
     }
     /* Room for the animation to be worth looking at on a desktop. */
     .exmedia img {
@@ -3450,16 +2984,6 @@ body.resting .app-shell {
   position: relative;
 }
 
-@keyframes ping {
-  0% {
-    transform: scale(1);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(1.45);
-    opacity: 0;
-  }
-}
 @keyframes slideup {
   from {
     transform: translateY(16px);
@@ -3467,24 +2991,6 @@ body.resting .app-shell {
   }
   to {
     transform: none;
-    opacity: 1;
-  }
-}
-@keyframes sheetup {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: none;
-  }
-}
-@keyframes pop {
-  from {
-    transform: translate(-50%, -50%) scale(0.94);
-    opacity: 0;
-  }
-  to {
-    transform: translate(-50%, -50%) scale(1);
     opacity: 1;
   }
 }

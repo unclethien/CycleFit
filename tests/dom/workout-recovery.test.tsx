@@ -368,7 +368,7 @@ describe("explicit original-workout recovery", () => {
     expect(screen.getByRole("radio").closest("fieldset")?.disabled).toBe(true);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByTestId("failed-operations-sheet")).toBeDefined();
-    fireEvent.click(document.querySelector(".mback")!);
+    fireEvent.click(document.querySelector('[data-testid="sheet-backdrop"]')!);
     expect(screen.getByTestId("failed-operations-sheet")).toBeDefined();
     expect(await listAllOps(db)).toEqual(originalRows);
     await act(async () =>

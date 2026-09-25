@@ -64,7 +64,7 @@ describe("applyAppearance", () => {
 
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.dataset.accent).toBe("sky");
-    expect(meta().content).toBe("#f2f2f7");
+    expect(meta().content).toBe("#fcfcfd");
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
     expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBe("sky");
     expect(localStorage.getItem(APPEARANCE_OWNER_STORAGE_KEY)).toBe("user-a");
@@ -115,7 +115,7 @@ describe("the pre-paint script", () => {
 
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.dataset.accent).toBe("violet");
-    expect(meta().content).toBe("#f2f2f7");
+    expect(meta().content).toBe("#fcfcfd");
   });
 
   it("paints the defaults when the signed-in account is not the one that saved the mirror", () => {
@@ -125,7 +125,7 @@ describe("the pre-paint script", () => {
     runPrepaint();
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.dataset.accent).toBe("lime");
-    expect(meta().content).toBe("#000000");
+    expect(meta().content).toBe("#0d1117");
 
     // Signed out: the sign-in page is nobody's, so it is not A's either.
     applyAppearance({ theme: "light", accent: "violet" });
@@ -171,7 +171,7 @@ describe("the pre-paint script", () => {
     runPrepaint();
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.dataset.accent).toBe("lime");
-    expect(meta().content).toBe("#000000");
+    expect(meta().content).toBe("#0d1117");
   });
 
   it("stays small enough to sit inline in every page's head", () => {

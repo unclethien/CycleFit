@@ -127,7 +127,9 @@ describe("bottom nav", () => {
     renderNav();
 
     expect(activeLabels()).toEqual(["Start"]);
-    expect(screen.getByTestId("nav-start").className).toBe("start");
+    expect(screen.getByTestId("nav-start").getAttribute("data-recording")).toBe(
+      "false",
+    );
   });
 
   it("does not light a tab from a route that merely shares its spelling", () => {
@@ -145,7 +147,7 @@ describe("bottom nav", () => {
     await waitFor(() =>
       expect(screen.getByTestId("nav-start").textContent).toBe("Resume"),
     );
-    expect(screen.getByTestId("nav-start").className).toBe("start rec");
+    expect(screen.getByTestId("nav-start").getAttribute("data-recording")).toBe("true");
   });
 
   it("says Start when nobody is signed in on this device", () => {
@@ -153,6 +155,8 @@ describe("bottom nav", () => {
     renderNav();
 
     expect(screen.getByTestId("nav-start").textContent).toBe("Start");
-    expect(screen.getByTestId("nav-start").className).toBe("start");
+    expect(screen.getByTestId("nav-start").getAttribute("data-recording")).toBe(
+      "false",
+    );
   });
 });

@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, Check } from "@/components/controls";
+import { Button, Check } from "@/components/nx";
 import { SkipPreviewDetails } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
@@ -134,13 +134,13 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
   }
 
   return (
-    <div data-testid="rest-today" style={{ marginTop: 12 }}>
+    <div className="contents" data-testid="rest-today">
       {review === null ? (
         <>
           <Button
-            variant="ghost"
             size="sm"
             icon="moon"
+            className="w-full"
             disabled={!ready || busy}
             onClick={() => void preview()}
             data-testid="rest-today-preview"
@@ -148,32 +148,36 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
             {busy ? "Checking…" : "Take rest today"}
           </Button>
           {availability !== "ready" ? (
-            <p className="muted small" data-testid="rest-today-gate">
+            <p className="nx-alt-text nx-alt-wide" data-testid="rest-today-gate">
               {PLAN_CONTROL_UNAVAILABLE[availability]}
             </p>
           ) : null}
         </>
       ) : (
-        <fieldset disabled={busy} data-testid="rest-today-review">
-          <legend>Rest today</legend>
+        <fieldset
+          disabled={busy}
+          className="nx-alt-panel"
+          data-testid="rest-today-review"
+        >
+          <legend className="nx-alt-legend">Rest today</legend>
           <SkipPreviewDetails preview={review} testId="rest-today-moves" />
           {review.requiresAvailabilityConfirmation ? (
-            <label className="row" style={{ gap: 8, marginTop: 8 }}>
+            <label className="flex items-start gap-2">
               <Check
                 checked={acknowledged}
                 onChange={setAcknowledged}
                 aria-label="Train on a day I usually do not"
                 data-testid="rest-today-acknowledge"
               />
-              <span className="small">
+              <span className="pt-[11px] text-[14px] leading-snug">
                 A workout lands on {review.unavailableDates.join(", ")}, a day you
                 usually do not train. Move it anyway.
               </span>
             </label>
           ) : null}
-          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <div className="nx-alt-acts">
             <Button
-              variant="primary"
+              variant="tinted"
               size="sm"
               disabled={
                 busy || (review.requiresAvailabilityConfirmation && !acknowledged)
@@ -194,12 +198,20 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
         </fieldset>
       )}
       {done ? (
-        <p role="status" className="small" data-testid="rest-today-done">
+        <p
+          role="status"
+          className="nx-alt-text nx-alt-wide"
+          data-testid="rest-today-done"
+        >
           {done}
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="small err" data-testid="rest-today-error">
+        <p
+          role="alert"
+          className="nx-field-error nx-alt-wide"
+          data-testid="rest-today-error"
+        >
           {error}
         </p>
       ) : null}

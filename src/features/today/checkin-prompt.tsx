@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 
 /**
  * The check-in, recommended rather than demanded.
@@ -20,26 +20,27 @@ export function CheckinPrompt({
   onSkip: () => void;
 }) {
   return (
-    <section className="card" aria-label="Daily check-in" data-testid="checkin-prompt">
-      <h2>Check in for today</h2>
-      <p className="small" style={{ marginBottom: 12 }}>
-        Energy, soreness, sleep and bodyweight. It is what your coach reads before it
-        answers, and what the cycle review measures soreness from — answer what you like
-        and skip the rest.
-      </p>
-      <div className="row" style={{ gap: 8 }}>
+    <section
+      className="nx-box nx-checkin"
+      aria-label="Daily check-in"
+      data-testid="checkin-prompt"
+    >
+      <div className="nx-checkin-row">
+        <h2 className="nx-checkin-title">Check in for today</h2>
         <Button
-          variant="primary"
+          variant="tinted"
+          size="sm"
           icon="heart"
           onClick={onOpen}
           data-testid="checkin-prompt-open"
         >
           Check in
         </Button>
-        <Button onClick={onSkip} data-testid="checkin-prompt-skip">
+        <Button size="sm" onClick={onSkip} data-testid="checkin-prompt-skip">
           Not today
         </Button>
       </div>
+      <p className="nx-checkin-why">Your coach and cycle review read your answers.</p>
     </section>
   );
 }

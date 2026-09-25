@@ -1,7 +1,7 @@
 // @ts-check
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { serwist } from "@serwist/next/config";
 
@@ -77,6 +77,36 @@ function shellDocumentSize(url) {
   }
 }
 
+/**
+ * The interface font's files, which the shell documents reference through the
+ * stylesheet.
+ *
+ * `next/font` emits them under `/_next/static/media`, which the manifest Next
+ * hands over does not include, and without them an offline cold start draws
+ * the shell in the fallback face. Their names are content hashes, so the URL
+ * is the revision. A build with no media directory precaches no fonts.
+ *
+ * @returns {{ url: string, revision: null, size: number }[]}
+ */
+function fontEntries() {
+  const dir = join(import.meta.dirname, ".next", "static", "media");
+  /** @type {string[]} */
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith(".woff2"))
+    .sort()
+    .map((name) => ({
+      url: `/_next/static/media/${name}`,
+      revision: null,
+      size: statSync(join(dir, name)).size,
+    }));
+}
+
 export default serwist({
   swSrc: "src/app/sw.ts",
   swDest: "public/sw.js",
@@ -122,7 +152,11 @@ export default serwist({
    */
   manifestTransforms: [
     async (entries) => {
-      const assets = entries.filter((entry) => !SHELL_ROUTES.includes(entry.url));
+      const listed = new Set(entries.map((entry) => entry.url));
+      const assets = [
+        ...entries.filter((entry) => !SHELL_ROUTES.includes(entry.url)),
+        ...fontEntries().filter((entry) => !listed.has(entry.url)),
+      ];
 
       const digest = createHash("sha256")
         .update(

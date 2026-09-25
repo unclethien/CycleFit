@@ -1,12 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Workout.jsx `ExerciseBlock` set rows), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the `.setrow` grammar — number
- * disc, `.stp` steppers, play disc for timed sets, `Check` — is openGym's; the
- * fields a row poses, the text drafts, the effort scale and every write through
- * the offline queue are CycleFit's own.
- */
 "use client";
 
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
@@ -50,46 +41,35 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * One set: whichever measurements its modality actually poses, and a tap that
- * says it was performed.
+ * One set as a line of the exercise's log: its number, a cell for every
+ * measurement its modality poses, and the check that records it.
  *
- * The controls are not hardcoded. `modality.ts` decides which fields a row
- * shows and this renders that list, because PRODUCT_SPEC §9 is explicit that
- * irrelevant fields are never shown — and six near-identical row components
- * would be six places for the write path to drift apart.
+ * `modality.ts` decides which cells a line has; this renders that list, so a
+ * plank never shows a load and a row machine never shows reps (PRODUCT_SPEC
+ * §9), and there is one write path rather than one per modality.
  *
- * Every control writes through the queue (OFFLINE_SYNC.md §4) on the pattern
- * `checkin-form.tsx` established — await the durable write, refresh the engine's
- * view of the queue, then nudge the drain — and nothing here reports success
- * from a response. What the row claims about a set is `deriveSyncStatus` over
- * the operations that name it, which is the same function the Today badge uses
- * (§8), so the two cannot tell different stories about the same work.
+ * The set the user is on is "open": outlined in the now colour, with a large
+ * −/+ stepper directly under it for whichever of its cells was last touched.
+ * Every line keeps its cells as typed boxes, so any set can be corrected in
+ * place and a value the stepper cannot reach is still one tap away.
  *
- * Logging stays on the row, openGym's way: a stepper per measurement and one
- * check, so a set is recorded in the tap that confirms it rather than through a
- * sheet that has to be opened first. Sheets are kept for what interrupts the
- * workout — the bodyweight prompt, the work timer, a substitution, the finish.
+ * Every write goes through the queue (OFFLINE_SYNC.md §4): await the durable
+ * write, refresh the engine's view of the queue, then nudge the drain. What the
+ * line says about a set's sync is `deriveSyncStatus` over the operations that
+ * name it — the same function the Today badge uses (§8) — so the two can never
+ * disagree about the same work.
  */
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
+type MeasuredField = Exclude<SetField, "effort">;
 
 /**
- * What each stepper is called and how far its buttons move.
- *
- * The steps are the smallest change worth a button on a phone rather than the
- * finest the column stores: five seconds on a plank, ten metres on a row, half
- * a unit on speed and incline. Every field stays directly editable, so anything
- * the buttons cannot reach is still one tap away.
- *
- * Loads carry the user's unit in the label; distance, speed and incline carry
- * the column's own, because `load-units.ts` crosses kilograms and pounds only
- * and there is no decided imperial counterpart for the rest.
+ * Each cell's accessible name. Loads carry the user's unit; distance, speed
+ * and incline carry the column's own, since `load-units.ts` converts kilograms
+ * and pounds only.
  */
-export const FIELD_LABELS: Record<
-  Exclude<SetField, "effort">,
-  (unit: EntryUnit) => string
-> = {
+export const FIELD_LABELS: Record<MeasuredField, (unit: EntryUnit) => string> = {
   load: (unit) => `Load (${unit})`,
   addedLoad: (unit) => `Added (${unit})`,
   assistedLoad: (unit) => `Assist (${unit})`,
@@ -100,11 +80,8 @@ export const FIELD_LABELS: Record<
   incline: () => "Incline (%)",
 };
 
-/** The column heading over each stepper, short enough to fit three abreast. */
-export const FIELD_HEADINGS: Record<
-  Exclude<SetField, "effort">,
-  (unit: EntryUnit) => string
-> = {
+/** The short column heading over each cell, narrow enough for three abreast. */
+export const FIELD_HEADINGS: Record<MeasuredField, (unit: EntryUnit) => string> = {
   load: (unit) => unit,
   addedLoad: (unit) => `+${unit}`,
   assistedLoad: (unit) => `−${unit}`,
@@ -115,13 +92,14 @@ export const FIELD_HEADINGS: Record<
   incline: () => "%",
 };
 
-const FIELD_STEPS: Record<
-  Exclude<SetField, "effort">,
-  (increment: number) => number
-> = {
-  load: (increment) => increment,
-  addedLoad: (increment) => increment,
-  assistedLoad: (increment) => increment,
+/**
+ * How far one press of the stepper moves each measurement: the smallest change
+ * worth a press on a phone, not the finest the column stores.
+ */
+const STEP_SIZES: Record<MeasuredField, (loadStep: number) => number> = {
+  load: (loadStep) => loadStep,
+  addedLoad: (loadStep) => loadStep,
+  assistedLoad: (loadStep) => loadStep,
   reps: () => 1,
   duration: () => 5,
   distance: () => 10,
@@ -130,8 +108,9 @@ const FIELD_STEPS: Record<
 };
 
 /**
- * Which openGym column a field takes: loads are the wide `w` column, everything
- * else the `r` column, effort its own narrow `eff`.
+ * The width class a field's cell takes: `w` for the loads, `r` for the other
+ * measurements, `eff` for the narrow effort cell. The card's column heading
+ * uses the same classes, so the two stay aligned.
  */
 export function columnFor(field: SetField): "w" | "r" | "eff" {
   if (field === "effort") return "eff";
@@ -140,13 +119,13 @@ export function columnFor(field: SetField): "w" | "r" | "eff" {
 }
 
 /**
- * RIR beyond five is not a number anyone estimates; RPE runs 6 to 10 by
- * halves. From an empty box the first press, either way, lands on a typical
- * working effort rather than on an end of the scale: the two scales run in
- * opposite directions, so "up from nothing" would be the easiest RPE and the
- * hardest RIR — and RIR 0 says the set went to failure.
+ * The two effort scales. RIR stops at five because nobody estimates further
+ * from failure than that; RPE runs 6 to 10 by halves. Stepping an empty cell
+ * lands on a typical working effort in either direction, because the scales
+ * run opposite ways and "up from nothing" would otherwise mean the easiest RPE
+ * or a set taken to failure.
  */
-const EFFORT_RANGES: Record<
+const EFFORT_SCALES: Record<
   EffortScale,
   { min: number; max: number; step: number; typical: number }
 > = {
@@ -154,24 +133,22 @@ const EFFORT_RANGES: Record<
   rpe: { min: 6, max: 10, step: 0.5, typical: 8 },
 };
 
-/** Whether a typed effort is on its scale; a blank box is not an effort at all. */
-function effortInRange(value: number | null, scale: EffortScale): boolean {
+/** An empty effort cell is no claim at all, so only a typed value can be off the scale. */
+function onScale(value: number | null, scale: EffortScale): boolean {
   if (value === null) return true;
-  const range = EFFORT_RANGES[scale];
-  return value >= range.min && value <= range.max;
+  const { min, max } = EFFORT_SCALES[scale];
+  return value >= min && value <= max;
 }
 
-/** How a side reads on the row that records it. */
-const SIDE_LABELS = { both: "", left: "L", right: "R" } as const;
+const SIDE_MARKS = { both: "", left: "L", right: "R" } as const;
+const SIDE_WORDS = { both: "", left: " left", right: " right" } as const;
 
 /**
- * The duration a Stop produced, for the row that was being timed.
+ * The duration a Stop on the work timer produced, for the set it was timing.
  *
- * `stoppedAtMs` is part of the identity and not decoration: the same set can be
- * timed twice — a hold restarted because the first attempt was fumbled — and
- * without the instant the second stop would look like the first and the row
- * would decline to re-seed. The same two-guard reasoning the rest override's
- * key follows.
+ * `stoppedAtMs` belongs to the identity: a hold restarted after a fumbled first
+ * attempt is timed twice, and without the instant the second stop would look
+ * like the first and the duration cell would not update.
  */
 export type StoppedWork = {
   setId: string;
@@ -179,33 +156,54 @@ export type StoppedWork = {
   durationSeconds: number;
 };
 
-/** What is in the boxes, exactly as typed — see the note in `SetRow`. */
-type SetDraft = Record<SetField, string>;
+/** The cells' text exactly as typed; numbers are parsed only when a write is built. */
+type Draft = Record<SetField, string>;
 
-function draftFrom(entry: SetEntry): SetDraft {
-  return Object.fromEntries(
-    SET_FIELDS.map((field) => {
-      const value = entry[field];
-      return [field, value === null ? "" : formatLoad(value)];
-    }),
-  ) as SetDraft;
+function toDraft(entry: SetEntry): Draft {
+  const draft = {} as Draft;
+  for (const field of SET_FIELDS) {
+    const value = entry[field];
+    draft[field] = value === null ? "" : formatLoad(value);
+  }
+  return draft;
 }
 
 /**
- * The typed text as numbers, at the moment an operation is built.
- *
- * A half-typed number parses to nothing rather than to a wrong value:
- * `nullableNumber` is the same guard every other optional number in the app
- * goes through, and it answers null for both an empty box and `135.`.
+ * The typed text as an entry. `nullableNumber` answers null for an empty cell
+ * and for a half-typed number such as `135.`, so neither can be recorded as a
+ * value the user did not mean.
  */
-function entryFrom(draft: SetDraft): SetEntry {
+function toEntry(draft: Draft): SetEntry {
   const entry = emptyEntry();
-
   for (const field of SET_FIELDS) {
     entry[field] = nullableNumber(draft[field]);
   }
-
   return entry;
+}
+
+/** A measurement one step up or down, from zero when the cell is empty, never below zero. */
+function stepped(text: string, size: number, direction: 1 | -1): string {
+  const from = nullableNumber(text) ?? 0;
+  return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
+}
+
+/** An effort one step along its scale, clamped to it; an empty cell starts at the typical effort. */
+function steppedEffort(text: string, scale: EffortScale, direction: 1 | -1): string {
+  const { min, max, step, typical } = EFFORT_SCALES[scale];
+  const from = nullableNumber(text);
+  const next =
+    from === null ? typical : Math.min(max, Math.max(min, from + direction * step));
+  return formatLoad(next);
+}
+
+/** `addedLoad` reads as `added-load` in a test id, as it does across the app. */
+function fieldTestId(field: SetField): string {
+  return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
+/** The stepper starts on reps when the set has them: the load usually arrives prescribed. */
+function initialField(variant: SetVariant): SetField {
+  return variantHasField(variant, "reps") ? "reps" : (variant.fields[0] ?? "reps");
 }
 
 export function SetRow({
@@ -226,21 +224,24 @@ export function SetRow({
   stoppedWork,
   onStartWork,
   onStopWork,
+  open = false,
+  onOpen,
+  onRecorded,
 }: {
   set: SetLog;
   target?: TargetSet | null | undefined;
   planned: PlannedExercise | null;
-  /** Which controls this modality poses — see `modality.ts`. */
+  /** Which cells this modality poses — see `modality.ts`. */
   variant: SetVariant;
   /**
-   * Whether the steppers sit on one line under a shared heading (openGym's
-   * rows, up to three measurements) or wrap with a label over each.
+   * Whether the cells sit on one line under the card's shared heading (up to
+   * three measurements) or wrap, each with its own label.
    */
   compact: boolean;
   sessionId: string;
-  /** Named in the PR toast, which fires while the user is looking at the bar. */
+  /** Named in the PR toast. */
   exerciseName: string;
-  /** Every queued operation; the row picks out the ones naming this set. */
+  /** Every queued operation; the line picks out the ones naming this set. */
   ops: PendingOp[];
   unitSystem: UnitSystem;
   unit: EntryUnit;
@@ -254,43 +255,38 @@ export function SetRow({
   stoppedWork: StoppedWork | null;
   onStartWork: () => void;
   onStopWork: () => void;
+  /** Whether this is the set the user is on, which shows the stepper under it. */
+  open?: boolean;
+  /** Called when the user moves into this line, to make it the open one. */
+  onOpen?: () => void;
+  /** Called once a completion or a correction of this set is stored. */
+  onRecorded?: () => void;
 }) {
   const { engine, db, state } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stepping, setStepping] = useState<SetField>(() => initialField(variant));
 
   const prefilled = setEntryFor({ set, planned, unit, effortScale, target });
-  const individual = plannedSetFor(planned?.plannedSets, set.setNumber);
+  const plannedSet = plannedSetFor(planned?.plannedSets, set.setNumber);
 
-  /**
-   * The row holds what is TYPED, as text, not as a number.
-   *
-   * `input[type="number"]` reports an empty value for anything that is not yet
-   * a valid float — `135.` is empty until the digit after the point arrives —
-   * so a numeric state driven from it goes null while the box still visibly
-   * reads `135.`, and React, seeing the DOM already agree, leaves the text
-   * alone. Tapping the check there records a set with NO LOAD while the screen
-   * shows one. Text state and a parse at the point of enqueue is what makes
-   * that unrepresentable; it also stops a re-render rewriting `135.10` to
-   * `135.1` under the cursor mid-keystroke.
+  /*
+   * Text, not numbers: a number input reports nothing for `135.` while it
+   * still shows `135.`, so a numeric state could record a set with no load
+   * under a screen that shows one. It also keeps a re-render from rewriting
+   * `135.10` to `135.1` under the cursor.
    */
-  const [draft, setDraft] = useState<SetDraft>(() => draftFrom(prefilled));
-  const entry = entryFrom(draft);
+  const [draft, setDraft] = useState<Draft>(() => toDraft(prefilled));
+  const entry = toEntry(draft);
 
-  /**
-   * Re-seed when the stored set, or what it seeds from, changes underneath the row.
-   *
-   * The row owns what the user is typing, but not what the set actually holds:
-   * a drain replacing the projection with server truth, or a completion landing
-   * through the queue, both change the answer. Keyed on the stored values so
-   * that an ordinary re-render — a sibling row's operation bumping the pending
-   * count — does not throw away a number half-entered.
-   *
-   * The variant is part of the key: a substitution can change an exercise's
-   * modality mid-session, and the boxes then in front of the user are different
-   * boxes.
+  /*
+   * Re-seed the cells when what the set holds, or what it is seeded from,
+   * changes underneath: a drain replacing the projection with server truth, a
+   * completion landing, a refreshed prescription, a substitution that changed
+   * the modality. Keyed on the values, so an unrelated re-render never throws
+   * away a number half-typed.
    */
-  const stored = [
+  const storedKey = [
     set.loadKg,
     set.addedLoadKg,
     set.assistedLoadKg,
@@ -306,50 +302,28 @@ export function SetRow({
     effortScale,
     variant.kind,
   ].join("|");
-  /*
-   * The prefill is part of the key too. The prescription rides in the snapshot,
-   * and a refresh after mount — the queue draining, say — replaces it under rows
-   * already on screen; keyed on the stored set alone the row would keep showing
-   * last time with the engine's answer sitting unread. `prefilled` is rebuilt
-   * every render; `prefillKey` is its value identity.
-   */
-  const prefillKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
-  const seedKey = `${stored}||${prefillKey}`;
-  const seen = useRef(seedKey);
+  const prefilledKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
+  const seedKey = `${storedKey}||${prefilledKey}`;
+  const seeded = useRef(seedKey);
 
   useEffect(() => {
-    if (seen.current === seedKey) return;
-    seen.current = seedKey;
-    setDraft(draftFrom(prefilled));
+    if (seeded.current === seedKey) return;
+    seeded.current = seedKey;
+    setDraft(toDraft(prefilled));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedKey]);
 
-  /**
-   * Seed the duration box from a Stop that timed this row.
-   *
-   * The timer sheet carries a Stop of its own — a minute-long hold is long
-   * enough to scroll, and a timer whose only stop is on a row that has gone off
-   * screen is one the user has to go looking for while performing — so the stop
-   * arrives as a value rather than as a call into this row's state.
-   *
-   * Adjusted DURING RENDER rather than in an effect, which is React's own
-   * prescription for state that has to follow a prop: an effect would commit a
-   * render showing the old duration and then immediately replace it, so the
-   * user would see the box change twice for one tap. It is also the pattern the
-   * rest timer's override comparison already follows in this codebase.
-   *
-   * Only the duration is touched. A cardio set records distance, speed and
-   * incline beside it, and a stop that cleared what the user had already
-   * entered for those would be taking work away in the act of recording some.
-   *
-   * Keyed on the instant so a set timed twice re-seeds on the second stop.
+  /*
+   * A Stop on the work timer fills this set's duration. Adjusted during render,
+   * as React prescribes for state that follows a prop, so the cell changes once
+   * rather than showing the old value for a frame. Only the duration moves: a
+   * cardio set's distance and speed are the user's own entries.
    */
   const stopKey = stoppedWork === null ? "" : String(stoppedWork.stoppedAtMs);
-  const [seenStopKey, setSeenStopKey] = useState(stopKey);
+  const [appliedStopKey, setAppliedStopKey] = useState(stopKey);
 
-  if (stopKey !== seenStopKey) {
-    setSeenStopKey(stopKey);
-
+  if (stopKey !== appliedStopKey) {
+    setAppliedStopKey(stopKey);
     if (stoppedWork !== null) {
       const seconds = formatLoad(stoppedWork.durationSeconds);
       setDraft((current) => ({ ...current, duration: seconds }));
@@ -360,19 +334,14 @@ export function SetRow({
   const status = deriveSyncStatus({ ops: setOps, reachable: state.reachable });
 
   /**
-   * One write, guarded against a second tap while the first is still landing.
-   *
-   * The disable window is a Dexie write long, but §11 asks for exactly this:
-   * two taps producing two operations with different ids is work the ledger
-   * cannot recognise as one act.
+   * One durable write. The `busy` check is a re-entry guard as well as the
+   * disabled state: two taps in one tick both read the old `busy`, and each
+   * would file its own operation with its own id (§11).
    */
   async function write(
     action: (database: NonNullable<typeof db>) => Promise<unknown>,
-    onDurable?: () => void,
+    onStored?: () => void,
   ): Promise<void> {
-    // Re-entry guard, not just a disabled attribute: two taps landing in one
-    // tick both read the pre-render `busy`, and each would file its own
-    // operation with its own id — work the ledger cannot recognise as one act.
     if (busy) return;
 
     if (db === null) {
@@ -380,32 +349,23 @@ export function SetRow({
       return;
     }
 
-    /*
-     * Typed, not stepped, so the stepper's clamp never saw it. The operation
-     * schema is looser than either scale (it admits any RPE up to 10 and RIR up
-     * to 30), so this is where "there is no RPE 12" is said.
-     */
-    if (!effortInRange(entry.effort, effortScale)) {
-      const range = EFFORT_RANGES[effortScale];
+    // A typed effort never went through the stepper's clamp, and the operation
+    // schema is looser than either scale.
+    if (!onScale(entry.effort, effortScale)) {
+      const { min, max } = EFFORT_SCALES[effortScale];
       setError(
-        `${effortScale.toUpperCase()} runs ${formatLoad(range.min)} to ${formatLoad(range.max)}.`,
+        `${effortScale.toUpperCase()} runs ${formatLoad(min)} to ${formatLoad(max)}.`,
       );
       return;
     }
 
-    // The set lands in its owner's queue regardless; the announcement after it
-    // is for that account only.
     const account = activeAccount();
     setBusy(true);
     setError(null);
 
     try {
-      /**
-       * `editSet` answers false when the row holds nothing to say, which the
-       * operation schema would otherwise reject: an edit naming no field is not
-       * a statement. Reported rather than swallowed, because the tap that got
-       * here was deliberate and a button that does nothing reads as a fault.
-       */
+      // `editSet` answers false for an edit naming no field, which the schema
+      // would reject. Said out loud: the tap was deliberate.
       if ((await action(db)) === false) {
         setError("A set can be corrected, but not cleared.");
         setBusy(false);
@@ -417,344 +377,243 @@ export function SetRow({
       return;
     }
 
-    // Refresh before releasing the control, so the status the row shows next is
-    // derived from a queue the engine has actually re-read.
+    // Re-read the queue before releasing the check, so the status shown next
+    // comes from what the engine actually holds.
     await engine?.refreshState();
     setBusy(false);
     if (!accountStillCurrent(account)) return;
-    onDurable?.();
+    onStored?.();
 
     void engine?.triggerDrain();
   }
 
-  /**
-   * Whether the row holds a correction that has not been made yet.
-   *
-   * Compared over the variant's own fields only, so a value left behind in a
-   * field this modality does not show cannot make a row look dirty forever.
-   *
-   * Adjusting a completed set does NOT enqueue on every keystroke or press.
-   * Partly because typing `135` would file three operations, but mainly because
-   * the server applier is explicit that history is never silently modified — an
-   * edit is a deliberate, ledgered act, so it takes a deliberate tap.
+  /*
+   * A completed set with cells that differ from what it holds is a correction
+   * waiting for its tap. Nothing is filed per keystroke: history is never
+   * silently modified, so an edit is a deliberate, ledgered act. Compared over
+   * this modality's own fields only.
    */
   const dirty = set.completed && entryDiffers(entry, prefilled, variant);
-
-  const increment = loadIncrement({ unitSystem });
-  const side = SIDE_LABELS[set.side];
+  const loadStep = loadIncrement({ unitSystem });
   const timeable = variantHasField(variant, "duration");
-  const eff3 = compact && variant.fields.length === 3;
+  const checkState = set.completed ? (dirty ? "edit" : "done") : "todo";
 
-  /**
-   * Said once, when a set is recorded: the load beat every earlier set of this
-   * exercise, last session's included. Read off the entry that was just
-   * enqueued rather than off the projection, which has not re-read yet.
-   */
+  /** A PR is said once, from the entry just stored rather than the stale projection. */
   function announceRecord(): void {
     if (recordThresholdKg === null || entry.load === null) return;
     if (toKilograms(entry.load, unit) <= recordThresholdKg) return;
-
     toast(`New PR: ${exerciseName} · ${formatLoad(entry.load)} ${unit}`);
   }
 
-  const setPayload = {
-    sessionId,
-    setLogId: set.id,
-    entry,
-    unit,
-    effortScale,
-    variant,
-    bodyweightKg,
-  };
+  function record(): void {
+    const payload = {
+      sessionId,
+      setLogId: set.id,
+      entry,
+      unit,
+      effortScale,
+      variant,
+      bodyweightKg,
+    };
+    void write(
+      (database) =>
+        set.completed ? editSet(database, payload) : completeSet(database, payload),
+      () => {
+        if (!set.completed) announceRecord();
+        onRecorded?.();
+      },
+    );
+  }
+
+  // Always read the current draft: a load and reps are entered in succession,
+  // and a captured draft would let the second entry revert the first.
+  const update = (field: SetField, value: string): void =>
+    setDraft((current) => ({ ...current, [field]: value }));
+
+  const labelFor = (field: SetField): string =>
+    field === "effort" ? effortScale.toUpperCase() : FIELD_LABELS[field](unit);
+  const testIdFor = (field: SetField): string =>
+    field === "effort" ? `set-effort-${set.id}` : `set-${fieldTestId(field)}-${set.id}`;
+  const move = (field: SetField, direction: 1 | -1): void =>
+    update(
+      field,
+      field === "effort"
+        ? steppedEffort(draft.effort, effortScale, direction)
+        : stepped(draft[field], STEP_SIZES[field](loadStep), direction),
+    );
+
+  const shownField = variantHasField(variant, stepping)
+    ? stepping
+    : initialField(variant);
+  const side = SIDE_MARKS[set.side];
+  // Every control on the line reads as "Reps", "Complete", "Load up"; the
+  // description says which exercise and which set, so a screen reader moving
+  // through a page of identical lines knows where it is.
+  const aboutId = `set-about-${set.id}`;
 
   return (
     <li
-      className={`setrow${set.completed ? " done" : ""}${eff3 ? " eff3" : ""}${
-        compact ? "" : " wrap"
-      }`}
+      className="nx-set"
+      data-open={open ? "true" : "false"}
       data-testid={`set-row-${set.id}`}
       data-completed={set.completed ? "true" : "false"}
       data-variant={variant.kind}
       data-side={set.side}
+      onFocus={onOpen}
     >
-      <span className="n">
-        {set.setNumber}
-        {side ? (
-          <span className="side" data-testid={`set-side-${set.id}`}>
-            {side}
-          </span>
-        ) : null}
+      <span id={aboutId} hidden>
+        {exerciseName}, set {set.setNumber}
+        {SIDE_WORDS[set.side]}
       </span>
+      <div className="nx-set-line" data-wrap={compact ? undefined : "true"}>
+        <span className="nx-set-n">
+          {set.setNumber}
+          {side ? (
+            <span className="nx-set-side" data-testid={`set-side-${set.id}`}>
+              {side}
+            </span>
+          ) : null}
+        </span>
 
-      {individual &&
-      variantHasField(variant, individual.reps === null ? "duration" : "reps") ? (
-        <p className="rowline small dim" data-testid={`planned-set-${set.id}`}>
-          Planned {individual.role === "warmup" ? "warm-up" : "working set"}:{" "}
-          {individual.reps === null
-            ? `${individual.durationSeconds} seconds`
-            : `${individual.reps} reps`}
-          {individual.tempo
-            ? ` · Tempo ${individual.tempo} (lower / pause / lift / pause)`
+        <span className="nx-set-cells">
+          {variant.fields.map((field) => (
+            <span
+              key={field}
+              className="nx-set-cell"
+              data-col={columnFor(field)}
+              data-stepping={open && field === shownField ? "true" : undefined}
+            >
+              {compact ? null : (
+                <span className="nx-set-cell-label" aria-hidden="true">
+                  {labelFor(field)}
+                </span>
+              )}
+              <input
+                className="nx-set-input tabular-nums"
+                type="text"
+                inputMode="decimal"
+                aria-label={labelFor(field)}
+                aria-describedby={aboutId}
+                placeholder="—"
+                data-testid={testIdFor(field)}
+                disabled={busy}
+                value={draft[field]}
+                onFocus={() => setStepping(field)}
+                onChange={(event) => update(field, event.target.value)}
+              />
+            </span>
+          ))}
+        </span>
+
+        {/*
+          Only where the modality measures time, and only while the set is still
+          ahead: on a recorded set a started timer would be derived straight
+          back to nothing. A spacer keeps a done line's check in its column.
+        */}
+        {timeable && !set.completed ? (
+          <button
+            type="button"
+            className="nx-set-go"
+            data-timing={timing ? "true" : "false"}
+            data-testid={`work-toggle-${set.id}`}
+            aria-describedby={aboutId}
+            onClick={() => (timing ? onStopWork() : onStartWork())}
+          >
+            <Icon name={timing ? "pause" : "play"} />
+            <span className="sr-only">{timing ? "Stop" : "Start"}</span>
+          </button>
+        ) : timeable ? (
+          <span className="nx-set-go" aria-hidden="true" />
+        ) : null}
+
+        {/* One check, three states: record the set, save a correction, or done. */}
+        <button
+          type="button"
+          className="nx-check nx-set-check"
+          data-state={checkState}
+          data-testid={`complete-set-${set.id}`}
+          aria-describedby={aboutId}
+          disabled={busy || checkState === "done"}
+          onClick={record}
+        >
+          <span className="nx-check-box" aria-hidden="true">
+            <Icon name={dirty ? "pencil" : "check"} />
+          </span>
+          <span className="sr-only">
+            {checkState === "todo"
+              ? "Complete"
+              : checkState === "edit"
+                ? "Update"
+                : "Done"}
+          </span>
+        </button>
+      </div>
+
+      {plannedSet &&
+      variantHasField(variant, plannedSet.reps === null ? "duration" : "reps") ? (
+        <p className="nx-set-note" data-testid={`planned-set-${set.id}`}>
+          Planned {plannedSet.role === "warmup" ? "warm-up" : "working set"}:{" "}
+          {plannedSet.reps === null
+            ? `${plannedSet.durationSeconds} seconds`
+            : `${plannedSet.reps} reps`}
+          {plannedSet.tempo
+            ? ` · Tempo ${plannedSet.tempo} (lower / pause / lift / pause)`
             : ""}
         </p>
       ) : null}
-      <div className="cells">
-        {variant.fields.map((field) => {
-          const cell =
-            field === "effort" ? (
-              <EffortCell
-                key={field}
-                setId={set.id}
-                scale={effortScale}
-                value={draft.effort}
-                disabled={busy}
-                onChange={(value) =>
-                  setDraft((current) => ({ ...current, effort: value }))
-                }
-              />
-            ) : (
-              <NumberCell
-                key={field}
-                column={field === "reps" ? "r" : "w"}
-                label={FIELD_LABELS[field](unit)}
-                testId={`set-${fieldTestId(field)}-${set.id}`}
-                value={draft[field]}
-                step={FIELD_STEPS[field](increment)}
-                /*
-                 * Updated from the CURRENT draft, never from the one this render
-                 * closed over. A strength set records a load AND reps (§13), so
-                 * two boxes are always filled in succession, and reading a
-                 * captured snapshot means the second entry can revert the first.
-                 */
-                onChange={(value) =>
-                  setDraft((current) => ({ ...current, [field]: value }))
-                }
-                disabled={busy}
-              />
-            );
 
-          return compact ? (
-            cell
-          ) : (
-            <div key={field} className="stp-w">
-              <span className="stp-l">
-                {field === "effort"
-                  ? effortScale.toUpperCase()
-                  : FIELD_LABELS[field](unit)}
-              </span>
-              {cell}
-            </div>
-          );
-        })}
+      {/*
+        The stepper for the cell last touched, under the open line only. Every
+        cell's buttons stay mounted so a closed line keeps its controls in the
+        tree; `hidden` takes the others out of sight and out of the tab order.
+      */}
+      <div className="nx-set-drawer" hidden={!open}>
+        {variant.fields.map((field) => (
+          <div key={field} className="nx-stepper" hidden={field !== shownField}>
+            <button
+              type="button"
+              aria-label={`${labelFor(field)} down`}
+              data-testid={`${testIdFor(field)}-down`}
+              aria-describedby={aboutId}
+              disabled={busy}
+              onClick={() => move(field, -1)}
+            >
+              <Icon name="minus" />
+            </button>
+            <span className="nx-set-what" aria-hidden="true">
+              {labelFor(field)} · set {set.setNumber}
+              {SIDE_WORDS[set.side]}
+              <b className="tabular-nums">{draft[field] || "—"}</b>
+            </span>
+            <button
+              type="button"
+              aria-label={`${labelFor(field)} up`}
+              data-testid={`${testIdFor(field)}-up`}
+              aria-describedby={aboutId}
+              disabled={busy}
+              onClick={() => move(field, 1)}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+        ))}
       </div>
 
-      {/*
-        Offered only where the modality actually measures duration — a plank,
-        a hold, an interval, a machine row. PRODUCT_SPEC §9 asks that a row
-        never pose a question its exercise does not, and a Start button on a
-        set of squats is exactly that.
-
-        And only while the set is still ahead of the user: on a recorded set the
-        tap would set a timer the screen derives straight back to null. A spacer
-        keeps the steppers of a done row lined up under the heading.
-      */}
-      {timeable && !set.completed ? (
-        <button
-          type="button"
-          className="setgo"
-          data-testid={`work-toggle-${set.id}`}
-          onClick={() => (timing ? onStopWork() : onStartWork())}
-        >
-          <Icon name={timing ? "pause" : "play"} />
-          <span className="sr-only">{timing ? "Stop" : "Start"}</span>
-        </button>
-      ) : timeable ? (
-        <span className="setgo-sp" aria-hidden="true" />
-      ) : null}
-
-      {/*
-        One check in three states: complete a set that has not been done, save a
-        correction to one that has (the pencil), and otherwise say it is done and
-        stay out of the way.
-      */}
-      <button
-        type="button"
-        className={`chk${set.completed && !dirty ? " on" : dirty ? " edit" : ""}`}
-        data-testid={`complete-set-${set.id}`}
-        disabled={busy || (set.completed && !dirty)}
-        onClick={() =>
-          void write(
-            (database) =>
-              set.completed
-                ? editSet(database, setPayload)
-                : completeSet(database, setPayload),
-            set.completed ? undefined : announceRecord,
-          )
-        }
-      >
-        <Icon name={dirty ? "pencil" : "check"} />
-        <span className="sr-only">
-          {set.completed ? (dirty ? "Update" : "Done") : "Complete"}
-        </span>
-      </button>
-
       {setOps.length > 0 ? (
-        <span className="rowline" data-testid={`set-sync-${set.id}`}>
+        <span className="nx-set-note" data-testid={`set-sync-${set.id}`}>
           {SYNC_STATUS_LABELS[status]}
         </span>
       ) : null}
 
       {error ? (
-        <p role="alert" className="rowline err" data-testid={`set-error-${set.id}`}>
+        <p
+          role="alert"
+          className="nx-set-note nx-set-error"
+          data-testid={`set-error-${set.id}`}
+        >
           {error}
         </p>
       ) : null}
     </li>
-  );
-}
-
-/** `addedLoad` reads as `added-load` in a test id, matching the rest of the app. */
-function fieldTestId(field: SetField): string {
-  return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
-
-/**
- * A number between two buttons, in openGym's `.stp` box.
- *
- * A load's value is always in the unit the user sees, never the kilograms the
- * column stores — `load-units.ts` explains why that direction matters. The field
- * stays directly editable so a value the steppers cannot reach is still one tap
- * away.
- *
- * `type="text"` with a decimal keypad rather than `type="number"`: a number
- * input reports an empty value for anything half-typed, which is how a set can
- * end up recorded with no load while the box still shows one. The keyboard is
- * the same on a phone; only the value semantics differ. That is also why this
- * is not the shared `Stepper` control, whose value is a number.
- */
-function NumberCell({
-  column,
-  label,
-  testId,
-  value,
-  step,
-  onChange,
-  disabled,
-}: {
-  column: "w" | "r";
-  label: string;
-  testId: string;
-  value: string;
-  step: number;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  // A blank or half-typed field steps from zero rather than refusing to move.
-  const move = (direction: 1 | -1): void => {
-    const from = nullableNumber(value) ?? 0;
-    onChange(
-      formatLoad(Math.max(0, Math.round((from + direction * step) * 100) / 100)),
-    );
-  };
-
-  return (
-    <div className={`stp ${column}`}>
-      <button
-        type="button"
-        aria-label={`${label} down`}
-        data-testid={`${testId}-down`}
-        disabled={disabled}
-        onClick={() => move(-1)}
-      >
-        <Icon name="minus" />
-      </button>
-      <span className="val">
-        <input
-          className="num"
-          type="text"
-          inputMode="decimal"
-          aria-label={label}
-          data-testid={testId}
-          disabled={disabled}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </span>
-      <button
-        type="button"
-        aria-label={`${label} up`}
-        data-testid={`${testId}-up`}
-        disabled={disabled}
-        onClick={() => move(1)}
-      >
-        <Icon name="plus" />
-      </button>
-    </div>
-  );
-}
-
-/**
- * The effort stepper: RIR by ones or RPE by halves, clamped to its scale, so
- * the profile's own scale is the only one a row can record on.
- */
-function EffortCell({
-  setId,
-  scale,
-  value,
-  onChange,
-  disabled,
-}: {
-  setId: string;
-  scale: EffortScale;
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  const range = EFFORT_RANGES[scale];
-  const label = scale.toUpperCase();
-
-  const move = (direction: 1 | -1): void => {
-    const from = nullableNumber(value);
-    const next =
-      from === null
-        ? range.typical
-        : Math.min(range.max, Math.max(range.min, from + direction * range.step));
-    onChange(formatLoad(next));
-  };
-
-  return (
-    <div className="stp eff">
-      <button
-        type="button"
-        aria-label={`${label} down`}
-        data-testid={`set-effort-${setId}-down`}
-        disabled={disabled}
-        onClick={() => move(-1)}
-      >
-        <Icon name="minus" />
-      </button>
-      <span className="val">
-        <input
-          className="num"
-          type="text"
-          inputMode="decimal"
-          aria-label={label}
-          placeholder="—"
-          data-testid={`set-effort-${setId}`}
-          disabled={disabled}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      </span>
-      <button
-        type="button"
-        aria-label={`${label} up`}
-        data-testid={`set-effort-${setId}-up`}
-        disabled={disabled}
-        onClick={() => move(1)}
-      >
-        <Icon name="plus" />
-      </button>
-    </div>
   );
 }

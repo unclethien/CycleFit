@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Button, TextField } from "@/components/controls";
+import { Button, TextField } from "@/components/nx";
 import { useAccount, useAccountCoordinator } from "@/features/auth/account-provider";
 import { PasswordField } from "@/features/auth/password-field";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
@@ -216,79 +216,93 @@ function RequiredReauthenticationPrompt({
   return (
     <section
       aria-labelledby="sync-reauthentication-title"
-      className="card reauth"
+      className="nx-box"
       data-testid="reauthentication-prompt"
     >
-      <h2 id="sync-reauthentication-title">Sign in to sync changes</h2>
-      <p className="muted small">
-        {pendingCount} {pendingCount === 1 ? "change is" : "changes are"} safe on this
-        device. Sign in with the same account to sync{" "}
-        {pendingCount === 1 ? "it" : "them"}.
-      </p>
+      <div className="nx-box-head">
+        <h2 id="sync-reauthentication-title" className="text-[15px] font-semibold">
+          Sign in to sync changes
+        </h2>
+        <p className="mt-0.5 text-[13px] font-normal text-nx-muted">
+          {pendingCount} {pendingCount === 1 ? "change is" : "changes are"} safe on this
+          device. Sign in with the same account to sync{" "}
+          {pendingCount === 1 ? "it" : "them"}.
+        </p>
+      </div>
 
-      <form onSubmit={onPasswordSubmit} data-testid="reauthenticate-password-form">
-        <div className="q">
-          <label className="lbl" htmlFor="reauth-username">
-            Username
-          </label>
-          <TextField
-            id="reauth-username"
-            type="text"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="username"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={32}
-            data-testid="reauth-username-input"
-          />
-        </div>
+      <div className="grid gap-3 p-3">
+        <form
+          onSubmit={onPasswordSubmit}
+          className="grid gap-3"
+          data-testid="reauthenticate-password-form"
+        >
+          <div className="grid gap-1.5">
+            <label className="text-[13px] font-semibold" htmlFor="reauth-username">
+              Username
+            </label>
+            <TextField
+              id="reauth-username"
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={32}
+              data-testid="reauth-username-input"
+            />
+          </div>
 
-        <div className="q">
-          <label className="lbl" htmlFor="reauth-password">
-            Password
-          </label>
-          <PasswordField
-            id="reauth-password"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-            testId="reauth-password-input"
-          />
-        </div>
+          <div className="grid gap-1.5">
+            <label className="text-[13px] font-semibold" htmlFor="reauth-password">
+              Password
+            </label>
+            <PasswordField
+              id="reauth-password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+              testId="reauth-password-input"
+            />
+          </div>
+
+          <Button
+            variant="primary"
+            icon="person"
+            type="submit"
+            disabled={busy}
+            data-testid="reauthenticate-password"
+          >
+            {signingIn ? "Signing in…" : checking ? "Checking account…" : "Sign in"}
+          </Button>
+        </form>
+
+        <p className="text-center text-[13px] text-nx-muted">or</p>
 
         <Button
-          variant="primary"
-          icon="person"
-          type="submit"
+          icon="key"
+          onClick={() => void attempt("passkey", ceremony.authenticate)}
           disabled={busy}
-          data-testid="reauthenticate-password"
+          data-testid="reauthenticate-sync"
         >
-          {signingIn ? "Signing in…" : checking ? "Checking account…" : "Sign in"}
+          {ceremony.pending
+            ? "Waiting for passkey…"
+            : identityMismatch
+              ? "Try another passkey"
+              : "Sign in with passkey"}
         </Button>
-      </form>
 
-      <p className="dim small reauth-or">or</p>
-
-      <Button
-        icon="key"
-        onClick={() => void attempt("passkey", ceremony.authenticate)}
-        disabled={busy}
-        data-testid="reauthenticate-sync"
-      >
-        {ceremony.pending
-          ? "Waiting for passkey…"
-          : identityMismatch
-            ? "Try another passkey"
-            : "Sign in with passkey"}
-      </Button>
-
-      {ceremony.error || error ? (
-        <p className="small err" role="alert" data-testid="reauthentication-error">
-          {error ?? ceremony.error}
-        </p>
-      ) : null}
+        {ceremony.error || error ? (
+          <p
+            className="nx-field-error"
+            role="alert"
+            data-testid="reauthentication-error"
+          >
+            {error ?? ceremony.error}
+          </p>
+        ) : null}
+      </div>
     </section>
   );
 }
