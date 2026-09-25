@@ -33,6 +33,13 @@ export type GroupSettingsSheetProps = {
   groupIndex: number;
   onRemove: () => void;
   close: () => void;
+  /**
+   * Passed on to the kind selector, which opens a sheet of its own.
+   *
+   * Closing this sheet removes this sheet only, so an owner that has to be
+   * sure nothing can still write into the plan needs that handle too.
+   */
+  onOpenSheet?: ((handle: SheetHandle) => void) | undefined;
 };
 
 export function GroupSettingsSheet({
@@ -41,6 +48,7 @@ export function GroupSettingsSheet({
   groupIndex,
   onRemove,
   close,
+  onOpenSheet,
 }: GroupSettingsSheetProps) {
   const base = `days.${dayIndex}.groups.${groupIndex}` as const;
   const group = useWatch({ control: form.control, name: base });
@@ -64,6 +72,7 @@ export function GroupSettingsSheet({
           value={group.kind ?? "normal"}
           options={KIND_OPTIONS}
           onChange={(value) => form.setValue(`${base}.kind`, value, write)}
+          onOpenSheet={onOpenSheet}
         />
       </div>
 

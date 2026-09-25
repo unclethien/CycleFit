@@ -20,8 +20,9 @@ exemptions in §4). Minimum fields:
   openGym's dark `--bg`; the `theme-color` meta is then kept in step with the
   user's theme (`#f2f2f7` in light) by the inline pre-paint script in
   `src/app/layout.tsx` and by `applyAppearance` in `src/features/ui/theme.ts`
-  (DESIGN_SYSTEM.md §1.2). The script reads only `localStorage`, so `/today`
-  and `/workout` stay static shells.
+  (DESIGN_SYSTEM.md §1.2). The script reads only `localStorage` and the
+  `cyclefit_user` cookie (to check the mirror is the signed-in account's), so
+  `/today` and `/workout` stay static shells.
 - `icons`: standard maskable set (192, 512 minimum; add 180 apple-touch-icon
   separately — iOS does not fully honor the manifest icons array the same
   way Chrome does, a plain `<link rel="apple-touch-icon">` is still needed)
@@ -127,12 +128,13 @@ matcher({request}) { return request.destination === 'document' } }] }`
 pattern; it is a static page, not a functional replacement for the logger.
 
 The `fallbacks` entry alone is not sufficient. It attaches to the handler of
-whichever runtime route matched the request, and `defaultCache` does not hand
-it one for a document navigation, so an uncached route requested offline failed
-with a browser network error instead of `/~offline`. CycleFit therefore
-registers an explicit `NetworkOnly` route for same-origin navigations ahead of
-`defaultCache`. That route is load-bearing, not a hardening: disable its matcher
-and the uncached-route e2e test fails with `net::ERR_FAILED`. `NetworkOnly`
+whichever runtime route matched the request, and Serwist's `defaultCache` (which
+this worker once spread into its routes) did not hand it one for a document
+navigation, so an uncached route requested offline failed with a browser network
+error instead of `/~offline`. CycleFit therefore registers an explicit
+`NetworkOnly` route for same-origin navigations ahead of every caching rule.
+That route is load-bearing, not a hardening: disable its matcher and the
+uncached-route e2e test fails with `net::ERR_FAILED`. `NetworkOnly`
 rather than a caching strategy keeps the precached shell as the only offline
 document source (see "What is NOT cached").
 
@@ -164,7 +166,7 @@ workout and allow logging (Phase 3 success criterion).
 
 ### Exercise media — `CacheFirst`
 
-`/media/` GETs are cached first, bounded to 400 entries and 30 days
+`/media/exercises/` GETs are cached first, bounded to 400 entries and 30 days
 (`cyclefit-media`). Cache-first is normally the wrong strategy and is right
 here for one reason: these bytes never change. Exercise media file names carry
 the dataset commit (docs/DATA_SOURCES.md), so a re-fetch at a newer commit
@@ -191,15 +193,90 @@ path prefix matched ahead of this entry, `NetworkOnly` or at most
 `NetworkFirst`, and no `immutable`.
 
 That feature arrived. `/media/inspirations/` is one person's own upload, served
-with an ownership check and `Cache-Control: private`
-(docs/INSPIRATION_PIPELINE.md), so the worker matches that prefix ahead of both
-the media entry above and `defaultCache`'s own opinion about images and video,
-and answers it `NetworkOnly`. Nothing under it is ever stored in a cache: the
-check has to run on every view, and it cannot run against a cache hit. The cost
-is that inspiration media does not display offline, which is right — reviewing
-a clip is an online action anyway.
+with an ownership check and `Cache-Control: private, no-store`
+(docs/INSPIRATION_PIPELINE.md). The worker therefore allowlists the public
+prefix instead of naming the private one: only `/media/exercises/` reaches the
+media cache, and every other `/media/` path is `NetworkOnly`, matched ahead of
+both the media entry above and the static image rule. An allowlist because the
+route decides privacy on the percent-decoded first segment while the worker sees
+the raw path — `/media/%69nspirations/…` is an upload to the server, and a
+denylist tested against the raw string would have cached it. Behind the
+matchers, every caching rule (media and static) carries a `cacheWillUpdate`
+guard that refuses to store any response that is not a 200 or whose
+`Cache-Control` contains `private` or `no-store`. Nothing private is ever stored
+in a cache: the check has to run on every view, and it cannot run against a
+cache hit. The cost is that inspiration media does not display offline, which
+is right — reviewing a clip is an online action anyway.
+
+The worker is not the only cache. The browser's own HTTP cache sits below it —
+the worker's `NetworkOnly` fetch goes through it exactly as the page's does —
+and it belongs to the browser profile, not to the account, answering a fresh
+entry by URL without asking the server. So the route answers every private
+upload, and every refusal on any `/media/` path, `private, no-store`: nothing
+below the page may keep them, and the ownership check runs on every view with
+the worker active or not. The refusals share one status, body and header set,
+so someone else's entry, a missing one and a path outside the volume cannot be
+told apart. Public dataset media is unchanged, `public, max-age=31536000,
+immutable`, and still plays offline from `cyclefit-media`.
+
+The route applies the worker's allowlist too: it serves exactly two first
+segments, `exercises` (public) and `inspirations` (private, owner-checked), and
+refuses every other spelling with that same 404 before any lookup. Privacy is
+decided on the string but the file is opened on a filesystem that may fold
+case or drop a trailing dot, so on a case-insensitive volume (macOS, a Docker
+Desktop bind mount, an SMB-preset TrueNAS dataset) `/media/Inspirations/…`
+would otherwise open the upload itself as public media.
+
+On activation the worker also empties `cyclefit-media` of every entry outside
+`/media/exercises/`. The worker before the allowlist excluded the private
+prefix by a raw string test, so an oddly spelled upload could have been stored
+there; each refused delete is logged and the rest still run.
+
+**Release limitation (accepted 2026-09-23).** Until this release a private
+upload was answered `private, max-age=86400`, so a browser that showed one may
+still hold it in its HTTP cache, fresh for up to 24 hours after it was fetched,
+and on that browser would hand it to anyone who asks by the same URL, the next
+account included, without the route running. Nothing in the release can reach
+into that cache: the route is never asked, and no `Clear-Site-Data` or other
+site-storage wipe is sent. What the release does is move the upgraded screen
+off those cache keys: the inbox emits private media URLs with a fixed `?v=2`
+query (`PRIVATE_MEDIA_URL_VERSION` in `src/server/services/inspirations.ts`),
+and an HTTP cache is keyed by the whole URL, so an upgraded page never matches
+an entry stored under the bare one. The route ignores the query and still
+serves the bare URL, because stored paths, pages rendered before the upgrade
+and saved links carry none, and every such answer is now `no-store` too. An old
+client — a tab still showing a page rendered before the release — keeps asking
+for the bare URL and can be served an old cached copy until that entry's 24
+hours run out; once it is past that window, or once the page is reloaded onto
+the upgraded screen, every request reaches the ownership check. Previously
+downloaded media is therefore not erased immediately: it stops being served
+from the HTTP cache within a day of when it was last fetched, though the bytes
+can sit on disk until the browser evicts them.
+
+One older exposure is wider. Before the route allowlisted its two first
+segments, a case variant of the private prefix (`/media/Inspirations/…`) on a
+case-insensitive media volume skipped the owner check and was answered
+`public, max-age=31536000, immutable`. The app never emitted such a URL, so
+only a hand-built request could have fetched one, but any copy that was
+fetched may be held by that browser, or by a shared cache in front of the
+server, for up to a year, and this release cannot reach it either.
+
+### Static assets
+
+`src/app/sw.ts` lists its runtime rules explicitly rather than spreading
+Serwist's `defaultCache`. Beyond the precache and the media cache above, it keeps
+only the identity-free static rules, under their old cache names: content-hashed
+`/_next/static/*.js` cache-first (`next-static-js-assets`), and same-origin
+fonts, images, scripts and stylesheets stale-while-revalidate
+(`static-font-assets`, `static-image-assets`, `static-js-assets`,
+`static-style-assets`). Each matches by path on this origin only, and each
+refuses a response marked `private` or `no-store` (see above).
 
 ### What is NOT cached
+
+Cache Storage belongs to the origin, not to the account: anything stored there
+can be read, and offline served, while someone else is signed in on the same
+browser. So:
 
 - API/Route Handler responses beyond the explicit Dexie snapshot in
   OFFLINE_SYNC.md (§2 there: `activeSession`, `todayPlan`,
@@ -207,7 +284,23 @@ a clip is an online action anyway.
   offline reads come from Dexie, not from a SW response cache, so there is
   one offline data source to reason about, not two.
 - Auth endpoints/responses — never cached, never served stale.
+- Page payloads. Same-origin React Server Components requests — prefetch or
+  full, recognised by the `RSC` header or the `_rsc` parameter — are
+  `NetworkOnly`, ahead of every caching rule. Offline, the router's fetch fails
+  and Next falls back to loading the page as a document, which the navigation
+  route answers: from the precache for `/today` and `/workout`, with
+  `/~offline` for anything else. That is how the tab bar still moves between
+  Today and Workout with no network (`e2e/sw-private-cache.spec.ts`).
+- HTML outside the three precached shells, and every other same-origin GET no
+  static rule matches (a catch-all `NetworkOnly` route).
+- Anything cross-origin: no route matches another origin.
 - Any response containing user PII beyond what's already in the snapshot.
+
+Caches earlier workers wrote through `defaultCache` (`pages-rsc-prefetch`,
+`pages-rsc`, `pages`, `others`, `apis` and the other names in
+`RETIRED_CACHE_NAMES`) are deleted when the new worker activates. The precache,
+`cyclefit-media` and the static caches above are left alone, and nothing outside
+Cache Storage is touched.
 
 ## 3. iOS installed-PWA behavior
 
@@ -327,6 +420,31 @@ re-subscribe of the same browser updates the row it already has — the unique
 key is on the endpoint, so a browser signing in as someone else moves the row
 rather than leaving one that would deliver the previous user's notifications.
 
+**Endpoints are held to the browser push services.** The server POSTs to
+whatever endpoint is stored, so the subscribe route stores only HTTPS on the
+default port, without userinfo, on `fcm.googleapis.com` (Chrome, Android), a
+subdomain of `push.apple.com` (Safari), `updates.push.services.mozilla.com`
+(Firefox) or a subdomain of `notify.windows.com` (Edge); anything else is a
+400, and that browser cannot turn notifications on. The settings screen shows
+only the generic "Request body failed validation.", and the browser stays
+subscribed with its push service, so the switch can read "on" after a reload. The host is judged after WHATWG
+parsing, and a trailing dot or empty label is refused. The sender checks again
+before every send, because a row may predate the check: a stored endpoint that
+fails is deleted like a 404/410 and never sent to, and each send goes to the
+normalised URL rather than the stored text (`pushServiceEndpoint`,
+`src/lib/push/contract.ts`).
+
+**Sent through the pinned transport.** `web-push` only builds the request —
+`generateRequestDetails` for the normalised URL: VAPID signature, aes128gcm
+payload, the default four-week TTL — and never sends it. The POST goes through
+`requestPublicHttp` (INSPIRATION_PIPELINE.md "Resolvers"), which resolves the
+push host once, refuses the send if any answer is not public, and connects only
+to what it checked, so a rebinding or private answer for a push host cannot
+reach the network behind the server. Ten seconds per exchange; the answer is
+discarded unread. A 2xx is delivered, a 404 or 410 is the sweep above, and
+anything else — another status, a refusal, a timeout — fails the delivery and
+keeps the row.
+
 The worker's listeners are appended after the caching routes in
 `src/app/sw.ts`: `push` always calls `showNotification` (there is no silent
 push to fall back on), `notificationclick` focuses an existing same-origin
@@ -336,7 +454,9 @@ re-posts the result, and `message` schedules the rest notification. The worker
 imports nothing from the app graph, because it is a separate compilation unit.
 
 Automated coverage stops at the push service: the browser journey stubs
-`pushManager.subscribe` and the unit tests inject a `web-push`-shaped double,
+`pushManager.subscribe`, most sender tests double the request builder and the
+transport, and one set builds real requests with `web-push`, posts them over
+TLS to a loopback server through the pinned transport and decrypts them there,
 so **nothing here has been verified against a real device** — that check stays
 open and is done by hand on an installed iPhone PWA.
 
@@ -415,6 +535,10 @@ behavior beyond standard manifest/SW install. Not the primary dogfood target
 - API responses NOT cached: assert `/api/*` requests are not served from the
   SW cache when offline (they should fail/be handled by the app's Dexie
   fallback, not by a stale SW-cached JSON body).
+- Private pages NOT cached: after a signed-in visit to Settings, Cache Storage
+  holds no flight payload, no page under `/settings` and no HTML outside the
+  precache; offline after a cold start, the tab bar moves Today → Workout →
+  Today. A worker activating over caches an earlier one wrote deletes them.
 - Timer correctness across simulated background: fake-timer test that jumps
   `Date.now()` forward without firing intermediate ticks; assert recomputed
   remaining time is correct (regression test against tick-counting).

@@ -1,4 +1,4 @@
-import type { LookupFn } from "./types.ts";
+import { BlockList, isIP } from "node:net";
 
 /**
  * What a URL has to be before this server will fetch it.
@@ -9,69 +9,118 @@ import type { LookupFn } from "./types.ts";
  * all of which are one hostname away. So the rules are a whitelist and they run
  * in two places — lexically before anything is fetched, and again on the
  * resolved address of every hop, because a public name is free to point at
- * 192.168.1.1 and a redirect is free to point anywhere.
+ * 192.168.1.1 and a redirect is free to point anywhere. The second place is the
+ * pinned transport in `../public-http.ts`: it runs `checkAnswers` on every
+ * request and connects only to the addresses that passed, so the answer
+ * checked is the answer used.
  *
- * Both functions return a reason instead of throwing: refusing a link is an
- * ordinary answer the screen shows a sentence for, not an exception.
+ * `parsePublicHttpUrl` and `checkAnswers` return a reason instead of throwing:
+ * refusing a link is an ordinary answer the screen shows a sentence for, not
+ * an exception.
  */
 
 export type UrlCheck =
   { ok: true; url: URL } | { ok: false; reason: "not_http" | "private_host" };
 
-export type AddressCheck =
-  { ok: true } | { ok: false; reason: "private_host" | "unreachable" };
-
-/** Hostnames that only ever mean "this machine" or "this network". */
-const PRIVATE_SUFFIXES = [".local", ".internal", ".localdomain", ".home", ".lan"];
-
-const IPV4_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-
-function parseIpv4(address: string): number[] | null {
-  if (!IPV4_PATTERN.test(address)) return null;
-
-  const octets = address.split(".").map((part) => Number.parseInt(part, 10));
-  return octets.every((octet) => octet >= 0 && octet <= 255) ? octets : null;
-}
+/**
+ * Hostnames that only ever mean "this machine" or "this network". `home.arpa`
+ * is the special-use domain for home networks (RFC 8375).
+ */
+const PRIVATE_SUFFIXES = [
+  ".local",
+  ".internal",
+  ".localdomain",
+  ".home",
+  ".lan",
+  ".home.arpa",
+];
 
 /**
- * Loopback, the private ranges, link-local, carrier NAT and the unspecified
- * address. Anything in here is refused whether the user typed it or DNS
- * returned it.
+ * The address policy.
+ *
+ * Judged by Node's own parser (`net.isIP`) and CIDR matcher (`net.BlockList`)
+ * rather than by patterns, so the check and the socket that later connects read
+ * a string the same way — a checker and a connector that disagree about what
+ * an address means is the classic way past a rule like this. `isIP` is strict:
+ * `127.1`, `0x7f.1`, octal and integer spellings are not addresses to it, and
+ * so they are refused rather than guessed at.
+ *
+ * IPv4 is a denylist of the special-use blocks. IPv6 is an allowlist: global
+ * unicast `2000::/3` only, minus the special-use blocks inside it. Everything
+ * outside it — loopback, unique-local, link-local, multicast, the NAT64
+ * prefixes, the IPv4-compatible and IPv4-mapped forms, and space not yet
+ * allocated — is refused without being unwrapped, including a mapped address
+ * whose IPv4 half is public. A resolver has no reason to answer in that shape.
+ *
+ * One list per family, and each address is only checked against its own: a
+ * BlockList matches IPv4 rules against IPv4-mapped IPv6 addresses, and an IPv6
+ * rule covering `::ffff:0:0/96` would match every IPv4 address.
  */
-function isPrivateIpv4(address: string): boolean {
-  const octets = parseIpv4(address);
-  if (octets === null) return false;
-
-  const [a = 0, b = 0] = octets;
-
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a >= 224) return true;
-
-  return false;
+function blockList(family: "ipv4" | "ipv6", subnets: readonly string[]): BlockList {
+  const list = new BlockList();
+  for (const subnet of subnets) {
+    const [network = "", prefix = ""] = subnet.split("/");
+    list.addSubnet(network, Number(prefix), family);
+  }
+  return list;
 }
 
-function isPrivateIpv6(address: string): boolean {
-  const lower = address.toLowerCase().replace(/%.*$/, "");
+const IPV4_DENIED = blockList("ipv4", [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.0.0.0/24",
+  "192.0.2.0/24",
+  "192.88.99.0/24",
+  "192.168.0.0/16",
+  "198.18.0.0/15",
+  "198.51.100.0/24",
+  "203.0.113.0/24",
+  "224.0.0.0/4",
+  // Also holds the limited broadcast address, 255.255.255.255.
+  "240.0.0.0/4",
+]);
 
-  // `::ffff:192.168.0.1` and `::192.168.0.1` are the same targets wearing an
-  // IPv6 hat, so they are judged as the IPv4 address they carry.
-  const mapped = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower);
-  if (mapped?.[1] !== undefined) return isPrivateIpv4(mapped[1]);
+const IPV6_GLOBAL_UNICAST = blockList("ipv6", ["2000::/3"]);
 
-  if (lower === "::" || lower === "::1") return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(lower)) return true;
-  if (/^fe[89ab][0-9a-f]:/.test(lower)) return true;
-  if (/^ff[0-9a-f]{2}:/.test(lower)) return true;
+const IPV6_DENIED = blockList("ipv6", [
+  // Teredo, benchmarking, ORCHID and the other IETF protocol assignments.
+  "2001::/23",
+  "2001:db8::/32",
+  // 6to4, which carries an IPv4 address inside it.
+  "2002::/16",
+  "3fff::/20",
+  "5f00::/16",
+]);
 
-  return false;
+/**
+ * Whether this server may open a connection to `address`.
+ *
+ * `family` is the family the resolver claimed, when there is one; an answer
+ * whose claim does not match its address is refused, not corrected. So is
+ * anything with a zone (`%eth0`), which `isIP` accepts and BlockList ignores,
+ * and anything `isIP` does not accept at all — an address this cannot classify
+ * is never "public" by default.
+ */
+export function isPublicAddress(address: string, family?: number): boolean {
+  if (address.includes("%")) return false;
+
+  const parsed = isIP(address);
+  if (parsed === 0) return false;
+  if (family !== undefined && family !== parsed) return false;
+
+  if (parsed === 4) return !IPV4_DENIED.check(address, "ipv4");
+
+  return (
+    IPV6_GLOBAL_UNICAST.check(address, "ipv6") && !IPV6_DENIED.check(address, "ipv6")
+  );
 }
 
 export function isPrivateAddress(address: string): boolean {
-  return address.includes(":") ? isPrivateIpv6(address) : isPrivateIpv4(address);
+  return !isPublicAddress(address);
 }
 
 /**
@@ -98,14 +147,19 @@ export function parsePublicHttpUrl(text: string): UrlCheck {
   if (url.username !== "" || url.password !== "")
     return { ok: false, reason: "not_http" };
 
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  // Every trailing dot, so `localhost..` is judged as `localhost`.
+  const hostname = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (hostname === "") return { ok: false, reason: "not_http" };
 
   if (hostname === "localhost" || hostname.endsWith(".localhost")) {
     return { ok: false, reason: "private_host" };
   }
 
-  if (PRIVATE_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
+  if (
+    PRIVATE_SUFFIXES.some(
+      (suffix) => hostname.endsWith(suffix) || hostname === suffix.slice(1),
+    )
+  ) {
     return { ok: false, reason: "private_host" };
   }
 
@@ -113,36 +167,67 @@ export function parsePublicHttpUrl(text: string): UrlCheck {
   // container name or a router alias.
   if (!hostname.includes(".")) return { ok: false, reason: "private_host" };
 
-  if (IPV4_PATTERN.test(hostname) || hostname.includes(":")) {
+  // The URL parser has already rewritten `0x7f.1` and `2130706433` to dotted
+  // decimal, so one `isIP` covers every spelling of a literal.
+  if (isIP(hostname) !== 0 || hostname.includes(":")) {
     return { ok: false, reason: "private_host" };
   }
 
   return { ok: true, url };
 }
 
+export type CheckedAnswers =
+  | { ok: true; addresses: readonly { address: string; family: 4 | 6 }[] }
+  | { ok: false; reason: "private_host" | "unreachable" };
+
 /**
- * The second half: every address the hostname resolves to has to be public.
+ * A resolver's answer, read once into plain values and judged by `policy`.
  *
  * Every address, not the first one — a name that returns one public and one
- * private address is exactly how this check gets bypassed. A lookup that fails
- * is `unreachable`, which is a different sentence on screen from a refusal.
+ * private address is exactly how this check gets bypassed. And each property
+ * is read exactly once, from its own data descriptor: an injected resolver can
+ * hand back a getter or a proxy that answers "public" to the check and
+ * something else to whoever reads it next, so the value checked has to be the
+ * value used, and an entry that is not plain data is not one this can
+ * classify. Anything but a non-empty list is `unreachable`, the same as a
+ * lookup that failed.
  */
-export async function assertPublicAddress(
-  hostname: string,
-  lookup: LookupFn,
-): Promise<AddressCheck> {
-  let addresses: readonly { address: string; family: number }[];
+export function checkAnswers(
+  answers: unknown,
+  policy: (address: string, family: number) => boolean = isPublicAddress,
+): CheckedAnswers {
+  if (!Array.isArray(answers)) return { ok: false, reason: "unreachable" };
+
+  const addresses: { address: string; family: 4 | 6 }[] = [];
 
   try {
-    addresses = await lookup(hostname);
-  } catch {
-    return { ok: false, reason: "unreachable" };
-  }
+    for (const entry of answers as unknown[]) {
+      if (typeof entry !== "object" || entry === null) {
+        return { ok: false, reason: "private_host" };
+      }
 
-  if (addresses.length === 0) return { ok: false, reason: "unreachable" };
-  if (addresses.some((entry) => isPrivateAddress(entry.address))) {
+      const address = dataValue(entry, "address");
+      const family = dataValue(entry, "family");
+      if (typeof address !== "string" || typeof family !== "number") {
+        return { ok: false, reason: "private_host" };
+      }
+      if (!policy(address, family)) return { ok: false, reason: "private_host" };
+
+      addresses.push({ address, family: isIP(address) === 6 ? 6 : 4 });
+    }
+  } catch {
+    // A getter or proxy trap that throws is an answer nobody can classify.
     return { ok: false, reason: "private_host" };
   }
 
-  return { ok: true };
+  if (addresses.length === 0) return { ok: false, reason: "unreachable" };
+  return { ok: true, addresses };
+}
+
+/** An own data property's value, read once; undefined for anything else. */
+function dataValue(entry: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(entry, key);
+  return descriptor !== undefined && "value" in descriptor
+    ? (descriptor.value as unknown)
+    : undefined;
 }

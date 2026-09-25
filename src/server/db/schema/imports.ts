@@ -172,6 +172,8 @@ export const workoutImportRecords = pgTable(
     /** Serves the run summary, which counts and lists rows by outcome. */
     index("workout_import_records_run_status_idx").on(table.importRunId, table.status),
     index("workout_import_records_session_id_idx").on(table.sessionId),
+    /** Serves the `set null` of every deleted set, which otherwise scans the table. */
+    index("workout_import_records_set_log_id_idx").on(table.setLogId),
   ],
 );
 

@@ -15,6 +15,7 @@ import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * One unit at a time, with the whole session one tap away.
@@ -201,6 +202,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

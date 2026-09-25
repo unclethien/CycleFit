@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import { z } from "zod";
@@ -27,54 +28,129 @@ import { findInspirationOwner } from "@/server/repositories/inspirations";
  * Everything under `inspirations/` is one person's own upload. docs/PWA.md
  * calls that out directly: cache-first stops being acceptable the moment
  * private per-user media is served, because a cache hit skips the session check
- * below. So these answer `private, max-age=86400`, the worker is told not to
- * cache them at all (src/app/sw.ts), and the session alone is not enough —
- * the entry's owner has to be the person asking.
+ * below. The service worker is told not to cache them at all (src/app/sw.ts),
+ * but the worker is not the only cache: the browser's own HTTP cache sits under
+ * it, belongs to the browser profile rather than the account, and answers a
+ * fresh entry without asking this route. So a private answer is
+ * `private, no-store` — nothing below the page may keep it — and the session
+ * alone is not enough: the entry's owner has to be the person asking.
+ *
+ * The inbox asks for these with a `?v=` query (`PRIVATE_MEDIA_URL_VERSION` in
+ * src/server/services/inspirations.ts). The route reads nothing from it and
+ * does not require it: the query only moves an upgraded page's requests off the
+ * cache keys an older answer was stored under, and a stored path, an old page
+ * or a saved link without it must keep reaching the same check.
  */
 
 export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ path: string[] }> };
 
-/** The prefix `writeInspirationMedia` stores private uploads under. */
+/**
+ * The only two first segments this route serves, compared exactly.
+ *
+ * `storagePathFor` (src/server/imports/exercise-media/fetch.ts) writes dataset
+ * animations under `exercises/`, and `writeInspirationMedia`
+ * (src/server/media/store.ts) writes uploads under `inspirations/`; nothing
+ * else writes to the volume. Every other first segment is refused.
+ *
+ * An allowlist because privacy is decided on this string while the file is
+ * opened on a filesystem that may disagree about what the string names. A
+ * case-insensitive volume — macOS, a Docker Desktop bind mount, an SMB-preset
+ * TrueNAS dataset — opens `Inspirations/<id>/<file>` as the upload itself, and
+ * some filesystems drop a trailing dot or space from a name. A rule that said
+ * "private if it equals `inspirations`, public otherwise" served those
+ * spellings as public, immutable and owner-unchecked. Refusing everything that
+ * is not one of two exact names holds whatever the filesystem folds, because
+ * no spelling reaches the disk without first being one of them. It is the same
+ * rule, for the same reason, as `PUBLIC_MEDIA_PREFIX` in src/app/sw.ts.
+ */
+const PUBLIC_PREFIX = "exercises";
 const PRIVATE_PREFIX = "inspirations";
+
+/**
+ * What every private answer and every refusal says about caching.
+ *
+ * `no-store` keeps the bytes out of the browser's HTTP cache, which the service
+ * worker's own fetch goes through too, so a later account on the same browser
+ * cannot be handed them without this route running. `no-store` alone already
+ * forbids every cache; `private` adds nothing for a browser and says, to any
+ * proxy in between, whose answer this is.
+ */
+const NO_STORE = "private, no-store";
+
+/**
+ * The one refusal this route gives, whatever was refused.
+ *
+ * A path outside the volume, a type it does not serve, a file that is not
+ * there, someone else's entry: a caller probing the volume must learn nothing
+ * from the difference, so they share status, body and headers. And none of them
+ * may be stored — a kept 404 would go on answering after the file arrived, and
+ * a refusal with a different cache header from its neighbours would be the
+ * difference a probe looks for. Public paths get the same one for that reason.
+ */
+function notFound(): Response {
+  return new Response("Not found", {
+    status: 404,
+    headers: { "Cache-Control": NO_STORE, "X-Content-Type-Options": "nosniff" },
+  });
+}
 
 export async function GET(_request: Request, context: Context): Promise<Response> {
   const auth = await requireApiUser();
-  if (!auth.ok) return auth.response;
+  if (!auth.ok) {
+    // A fresh response per call, so setting a header on it touches nothing
+    // shared. Nothing in a sign-in refusal is worth a browser keeping.
+    auth.response.headers.set("Cache-Control", NO_STORE);
+    return auth.response;
+  }
 
   const { path } = await context.params;
+
+  // Before anything is resolved or looked up: a name outside the allowlist is
+  // the same refusal as a file that is not there. See `PUBLIC_PREFIX`.
+  const area = path[0];
+  if (area !== PUBLIC_PREFIX && area !== PRIVATE_PREFIX) return notFound();
+
   const resolved = resolveMediaPath(env.MEDIA_STORAGE_PATH, path);
 
   // One answer for every refusal, including a path that does not exist. A
   // caller probing the volume learns nothing from the difference between
   // "outside the root" and "not there".
-  if (!resolved.ok) return new Response("Not found", { status: 404 });
+  if (!resolved.ok) return notFound();
 
-  const isPrivate = path[0] === PRIVATE_PREFIX;
+  const isPrivate = area === PRIVATE_PREFIX;
 
   if (isPrivate && !(await ownsInspiration(path[1], auth.user.id))) {
     // Same 404 as a missing file: someone else's entry id must not be
     // distinguishable from one that does not exist.
-    return new Response("Not found", { status: 404 });
+    return notFound();
   }
 
-  // The name is inside the volume; this asks whether the file is. A symlink
-  // would pass the first check and fail this one.
+  // The name is inside the volume; this asks whether the file is, and inside
+  // the part of it the check above was about. A symlink would pass the first
+  // check and fail this one — including one that stays in the volume but
+  // crosses over: from the public animations into someone's uploads, which
+  // would serve them with no owner check at all, or from one entry into
+  // another, which would serve someone else's upload under an entry the
+  // caller does own. So the bound is the entry's own directory for a private
+  // file and the public area for an animation, not the whole volume.
   const filePath = await realPathWithinRoot(
-    env.MEDIA_STORAGE_PATH,
+    isPrivate
+      ? join(env.MEDIA_STORAGE_PATH, PRIVATE_PREFIX, path[1]!)
+      : join(env.MEDIA_STORAGE_PATH, PUBLIC_PREFIX),
     resolved.absolutePath,
   );
-  if (filePath === null) return new Response("Not found", { status: 404 });
+  if (filePath === null) return notFound();
 
   let size: number;
 
   try {
     const info = await stat(filePath);
-    if (!info.isFile()) return new Response("Not found", { status: 404 });
+    if (!info.isFile()) return notFound();
     size = info.size;
   } catch {
-    return new Response("Not found", { status: 404 });
+    return notFound();
   }
 
   // Streamed rather than read into memory: an animation is around 120 KB but
@@ -95,12 +171,13 @@ export async function GET(_request: Request, context: Context): Promise<Response
       // browser has already seen (docs/PWA.md "Exercise media"). Fine for
       // dataset animations, which are the same bytes for everyone.
       //
-      // A private upload gets a day in the browser's own cache and nothing in
-      // any shared one, which is the longest a per-user file can be held while
-      // the ownership check above still means something.
-      "Cache-Control": isPrivate
-        ? "private, max-age=86400"
-        : "public, max-age=31536000, immutable",
+      // A private upload is kept by nothing. It used to get a day in the
+      // browser's own cache, and a day is exactly how long the next account on
+      // the same browser could be served it without the ownership check above
+      // running at all: the HTTP cache answers a fresh entry by URL alone, for
+      // the page and for the service worker's network fetch alike. See
+      // `NO_STORE` above and docs/PWA.md "Exercise media".
+      "Cache-Control": isPrivate ? NO_STORE : "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     },
   });

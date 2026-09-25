@@ -263,6 +263,23 @@ export type CoachActionOffer =
   | { kind: "rest_today"; available: boolean; reason: string | null }
   | { kind: "reset_plan"; available: boolean; reason: string | null }
   | {
+      kind: "swap_days";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The dates a swap may name, not the pairs it could make.
+       *
+       * Fourteen dates make ninety-one pairs, and listing them would spend the
+       * whole input budget saying what two short rules already say: any two of
+       * these, and not two rest days. The model names a pair and the server
+       * validates that exact pair against this same list before anything is
+       * recorded, so nothing is trusted to the enumeration either way.
+       */
+      eligibleDates: { date: string; name: string | null; isRest: boolean }[];
+      /** Dates a session already exists on, with why they cannot be named. */
+      startedDates: string[];
+    }
+  | {
       kind: "target_option";
       optionId: string;
       plannedExerciseId: string;

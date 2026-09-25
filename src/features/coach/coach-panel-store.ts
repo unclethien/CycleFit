@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { readUserIdCookie } from "@/lib/auth/user-cookie";
+
 /**
  * Whether the coach's panel is open, and what it was opened about.
  *
@@ -56,6 +58,11 @@ const CLOSED: CoachPanelState = {
  * conversation state that a reload really does lose (the server carries the
  * request, not its preview), and claiming otherwise on the bubble would promise
  * a card that is no longer there.
+ *
+ * A tab outlives its accounts, so what is stored is the account the panel was
+ * left open for, and a reload reopens it only when the companion cookie — the
+ * owner the account provider starts the next document from — still names that
+ * account. A value written before this recorded an account restores nothing.
  */
 const STORAGE_KEY = "cyclefit.coach-panel";
 
@@ -165,9 +172,34 @@ export function resetCoachContext(): void {
   }
 }
 
+/**
+ * Everything back to a fresh tab's, for an account change: closed, about no
+ * cycle, nothing pending, nothing stored — and no route registration.
+ *
+ * Unlike `resetCoachContext`, this runs the moment the account changes rather
+ * than when the host next renders, and it takes the route too. The `/coach`
+ * page that registered it belongs to the departing account's tree; the host
+ * of the next tree renders before that page's cleanup runs, and must not
+ * start from the departing account's id. A `/coach` page mounted for the next
+ * account registers itself again.
+ */
+export function resetCoachForAccountChange(): void {
+  restored = true;
+  writeStoredOpen(false);
+  if (
+    state.open ||
+    state.cycleId !== null ||
+    state.pendingProposal ||
+    state.route !== null
+  ) {
+    setState(CLOSED);
+  }
+}
+
 function readStoredOpen(): boolean {
   try {
-    return sessionStorage.getItem(STORAGE_KEY) === "open";
+    const owner = readUserIdCookie();
+    return owner !== null && sessionStorage.getItem(STORAGE_KEY) === owner;
   } catch {
     // Private-mode Safari and storage-blocked embeddings throw on access; the
     // panel is simply minimized, which is the safe answer.
@@ -177,7 +209,8 @@ function readStoredOpen(): boolean {
 
 function writeStoredOpen(open: boolean): void {
   try {
-    if (open) sessionStorage.setItem(STORAGE_KEY, "open");
+    const owner = open ? readUserIdCookie() : null;
+    if (owner !== null) sessionStorage.setItem(STORAGE_KEY, owner);
     else sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     // Not being able to remember this is not worth failing a click over.

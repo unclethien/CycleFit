@@ -797,6 +797,59 @@ describe("discarding a run", () => {
     expect(await listRecentSessions(userId)).toEqual([]);
   });
 
+  it("removes the run when the given counts match what it would delete", async () => {
+    const runId = await importComma();
+
+    expect(await deleteWorkoutImport(userId, runId, { workouts: 2, sets: 5 })).toEqual({
+      ok: true,
+    });
+
+    expect(await db.select().from(importRuns)).toEqual([]);
+  });
+
+  it("deletes nothing when another tab's answer changed what a discard would remove", async () => {
+    const runId = await importComma();
+    // Read as the sheet would, before the other tab answers the waiting name.
+    const stale = { workouts: 2, sets: 5 };
+
+    const answered = await resolveMapping(userId, runId, {
+      sourceName: UNKNOWN_NAME,
+      exerciseId: exactId,
+    });
+    if (!answered.ok) throw new Error("the mapping was refused");
+    expect(answered.run.sessions).toHaveLength(3);
+
+    expect(await deleteWorkoutImport(userId, runId, stale)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+
+    expect(await db.select().from(importRuns)).toHaveLength(1);
+    expect(await recordsOf(runId)).toHaveLength(13);
+    expect(
+      await db
+        .select({ id: workoutSessions.id })
+        .from(workoutSessions)
+        .where(eq(workoutSessions.userId, userId)),
+    ).toHaveLength(3);
+  });
+
+  it("deletes nothing when only the workouts, or only the sets, differ", async () => {
+    const runId = await importComma();
+
+    for (const expected of [
+      { workouts: 2, sets: 6 },
+      { workouts: 3, sets: 5 },
+    ]) {
+      expect(await deleteWorkoutImport(userId, runId, expected)).toEqual({
+        ok: false,
+        reason: "changed",
+      });
+    }
+
+    expect(await db.select().from(importRuns)).toHaveLength(1);
+  });
+
   it("leaves the remembered names alone", async () => {
     // The answer outlives the run: it was the person's, not the file's.
     const runId = await importComma();
@@ -829,6 +882,27 @@ describe("discarding a run", () => {
       ok: false,
       reason: "not_found",
     });
+    expect(await db.select().from(importRuns)).toHaveLength(1);
+  });
+
+  it("refuses another user's run as not found whatever the expectation says", async () => {
+    const runId = await importComma();
+
+    const otherId = uuidv7();
+    await db.insert(users).values({
+      id: otherId,
+      username: "workout-import-6",
+      displayName: "Someone else again",
+    });
+
+    // A count that matches the owner's own run, and one that never could —
+    // neither reaches the comparison, because the run is not this user's.
+    expect(await deleteWorkoutImport(otherId, runId, { workouts: 2, sets: 5 })).toEqual(
+      { ok: false, reason: "not_found" },
+    );
+    expect(await deleteWorkoutImport(otherId, runId, { workouts: 0, sets: 0 })).toEqual(
+      { ok: false, reason: "not_found" },
+    );
     expect(await db.select().from(importRuns)).toHaveLength(1);
   });
 });

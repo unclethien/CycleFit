@@ -102,6 +102,60 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 };
 
 /**
+ * The push services a subscription may point at.
+ *
+ * The server POSTs to whatever endpoint is stored, so an endpoint is a URL a
+ * signed-in user gets this server to request; left open, that is a request to
+ * any internal host, with the 404/410 cleanup reporting what answered. Every
+ * browser hands out an endpoint on its vendor's service, so these four cover
+ * every browser that can subscribe: Chrome and Android on FCM, Edge on WNS,
+ * Safari on Apple's, Firefox on Mozilla's. A host dropped from here is a
+ * browser refused and its stored rows deleted at the next send.
+ */
+const PUSH_SERVICE_HOSTS: readonly string[] = [
+  "fcm.googleapis.com",
+  "updates.push.services.mozilla.com",
+];
+/** Matched as a proper suffix: any subdomain, never the bare domain. */
+const PUSH_SERVICE_DOMAINS: readonly string[] = [
+  ".push.apple.com",
+  ".notify.windows.com",
+];
+
+export const PUSH_ENDPOINT_REFUSAL =
+  "This browser's push service is not one notifications can be sent through.";
+
+/**
+ * The endpoint as a URL when it is HTTPS on one of the push services, or null.
+ *
+ * Judged on the WHATWG parse, which has already lowercased the host, decoded
+ * and IDNA-mapped it and dropped a default `:443`; anything else in the port,
+ * any userinfo, and a trailing dot or empty label are refused rather than
+ * tidied, since no push service spells its endpoints that way. The sender
+ * sends to the returned URL rather than the stored text, so a transport with
+ * its own parser cannot read a different host out of the same string.
+ */
+export function pushServiceEndpoint(endpoint: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== "https:" || url.port !== "") return null;
+  if (url.username !== "" || url.password !== "") return null;
+
+  const host = url.hostname;
+  if (host.split(".").includes("")) return null;
+
+  const known =
+    PUSH_SERVICE_HOSTS.includes(host) ||
+    PUSH_SERVICE_DOMAINS.some((domain) => host.endsWith(domain));
+  return known ? url : null;
+}
+
+/**
  * A browser's subscription, as `PushSubscription.toJSON()` produces it.
  *
  * `expirationTime` is epoch milliseconds when the browser reports one at all,
@@ -109,7 +163,14 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
  * it and reporting `null` mean the same thing and both arrive in practice.
  */
 export const pushSubscriptionSchema = z.object({
-  endpoint: z.string().url("A subscription endpoint must be an absolute URL").max(2048),
+  endpoint: z
+    .string()
+    .url("A subscription endpoint must be an absolute URL")
+    .max(2048)
+    .refine(
+      (endpoint) => pushServiceEndpoint(endpoint) !== null,
+      PUSH_ENDPOINT_REFUSAL,
+    ),
   keys: z.object({
     p256dh: z.string().min(1).max(255),
     auth: z.string().min(1).max(255),
@@ -119,7 +180,11 @@ export const pushSubscriptionSchema = z.object({
 
 export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
 
-/** Identifies which endpoint to forget; the only thing a removal needs. */
+/**
+ * Identifies which endpoint to forget; the only thing a removal needs. Not
+ * held to the push services, so a row stored before they were checked can
+ * still be removed by its owner.
+ */
 export const pushUnsubscribeSchema = z.object({
   endpoint: z.string().url().max(2048),
 });

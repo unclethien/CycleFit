@@ -1,20 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { LoginForm } from "@/features/auth/login-form";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
+import {
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+  signedInAs,
+  TestAccountProvider,
+  testAccountCoordinator,
+} from "../fixtures/account-provider";
 
 /**
  * Sign-in has two doors to the same destination: the password form and the
- * discoverable passkey ceremony. Both have to land on `/today` with the server
- * re-rendered, and every password failure has to read as the one generic
- * message the route returns.
+ * discoverable passkey ceremony. Both are one account transition — begun before
+ * the credentials leave, verified with the server, ended by a fresh `/today`
+ * document — and every password failure has to read as the one generic message
+ * the route returns, on a form that is still there to try again.
  */
 
-const router = { push: vi.fn(), refresh: vi.fn() };
 const ceremony = {
   pending: false,
   error: null as string | null,
@@ -22,7 +31,7 @@ const ceremony = {
   authenticate: vi.fn(async () => true),
 };
 
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/login" }));
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -47,6 +56,7 @@ function renderForm() {
     <QueryClientProvider client={queryClient}>
       <LoginForm />
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 
@@ -55,14 +65,26 @@ async function fillCredentials(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByTestId("password-input"), "correct horse battery");
 }
 
+/** What the server does with a sign-in it accepts: the session is now sam's. */
+async function acceptSignIn(): Promise<{ ok: true }> {
+  answerSession(signedInAs("sam"));
+  return { ok: true };
+}
+
 beforeEach(() => {
-  router.push.mockClear();
-  router.refresh.mockClear();
-  ceremony.authenticate.mockClear();
-  ceremony.authenticate.mockResolvedValue(true);
+  allowDocumentReplacement();
+  ceremony.authenticate.mockReset();
+  ceremony.authenticate.mockImplementation(async () => {
+    answerSession(signedInAs("sam"));
+    return true;
+  });
   ceremony.error = null;
   request.mockReset();
-  request.mockResolvedValue({ ok: true });
+  request.mockImplementation(acceptSignIn);
+});
+
+afterEach(() => {
+  resetTestAccount();
 });
 
 describe("login form", () => {
@@ -73,7 +95,7 @@ describe("login form", () => {
     await fillCredentials(user);
     await user.click(screen.getByTestId("signin-button"));
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
     const [url, init] = request.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/auth/password/login");
     expect(init.method).toBe("POST");
@@ -81,7 +103,6 @@ describe("login form", () => {
       username: "sam",
       password: "correct horse battery",
     });
-    expect(router.refresh).toHaveBeenCalled();
   });
 
   it("shows the route's one generic failure", async () => {
@@ -95,7 +116,7 @@ describe("login form", () => {
     expect((await screen.findByTestId("auth-error")).textContent).toBe(
       "Sign-in failed.",
     );
-    expect(router.push).not.toHaveBeenCalled();
+    expect(documentReplacements()).toEqual([]);
   });
 
   it("signs in with a passkey without touching the password route", async () => {
@@ -104,10 +125,9 @@ describe("login form", () => {
 
     await user.click(screen.getByTestId("passkey-signin-button"));
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
     expect(ceremony.authenticate).toHaveBeenCalledTimes(1);
     expect(request).not.toHaveBeenCalled();
-    expect(router.refresh).toHaveBeenCalled();
   });
 
   it("stays put when the passkey ceremony fails", async () => {
@@ -118,7 +138,7 @@ describe("login form", () => {
     await user.click(screen.getByTestId("passkey-signin-button"));
 
     await waitFor(() => expect(ceremony.authenticate).toHaveBeenCalled());
-    expect(router.push).not.toHaveBeenCalled();
+    expect(documentReplacements()).toEqual([]);
   });
 
   it("signs in once when Enter is pressed in the password field", async () => {
@@ -128,7 +148,7 @@ describe("login form", () => {
     await fillCredentials(user);
     await user.type(screen.getByTestId("password-input"), "{Enter}");
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -139,7 +159,7 @@ describe("login form", () => {
     await fillCredentials(user);
     await user.type(screen.getByTestId("username-input"), "{Enter}");
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -162,7 +182,7 @@ describe("login form", () => {
     request.mockImplementation(
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ ok: true });
+          release = () => resolve(acceptSignIn());
         }),
     );
     renderForm();
@@ -176,6 +196,59 @@ describe("login form", () => {
     expect(request).toHaveBeenCalledTimes(1);
 
     release();
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
+  });
+
+  it("begins the account transition before the credentials leave", async () => {
+    const user = userEvent.setup();
+    const seen: unknown[] = [];
+    request.mockImplementation(async () => {
+      seen.push(testAccountCoordinator().getState());
+      return acceptSignIn();
+    });
+    renderForm();
+
+    await fillCredentials(user);
+    await user.click(screen.getByTestId("signin-button"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
+    // A new epoch with nobody in it: whatever this document held is out of
+    // reach before any session can change.
+    expect(seen).toEqual([{ ownerId: null, epoch: 1, status: "checking" }]);
+    expect(testAccountCoordinator().getState()).toMatchObject({ ownerId: "sam" });
+  });
+
+  it("keeps the form usable after a refused sign-in", async () => {
+    const user = userEvent.setup();
+    request.mockRejectedValueOnce(new HttpError(401, "Sign-in failed."));
+    renderForm();
+
+    await fillCredentials(user);
+    await user.click(screen.getByTestId("signin-button"));
+    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+      "Sign-in failed.",
+    );
+    expect(testAccountCoordinator().isBlocked()).toBe(false);
+
+    await user.click(screen.getByTestId("signin-button"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("begins the transition for a passkey too, and lands on today", async () => {
+    const user = userEvent.setup();
+    const seen: unknown[] = [];
+    ceremony.authenticate.mockImplementation(async () => {
+      seen.push(testAccountCoordinator().getState().status);
+      answerSession(signedInAs("sam"));
+      return true;
+    });
+    renderForm();
+
+    await user.click(screen.getByTestId("passkey-signin-button"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/today"]));
+    expect(seen).toEqual(["checking"]);
   });
 });

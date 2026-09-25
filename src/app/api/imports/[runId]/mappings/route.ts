@@ -3,7 +3,12 @@ import { NextResponse } from "next/server";
 import { mappingDecisionSchema } from "@/lib/imports/contract";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
-import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import {
+  apiError,
+  enforceRateLimit,
+  isPayloadTooLarge,
+  parseJsonBody,
+} from "@/server/http/request";
 import { resolveMapping } from "@/server/services/workout-import";
 
 import { importRefusal } from "../../refusals";
@@ -32,6 +37,7 @@ export async function POST(
 
   const body = await parseJsonBody(request, mappingDecisionSchema);
   if (!body.ok) {
+    if (isPayloadTooLarge(body.response)) return body.response;
     return apiError("bad_request", "That is not a mapping this endpoint accepts.");
   }
 

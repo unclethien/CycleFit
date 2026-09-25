@@ -1,24 +1,33 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { RegisterForm } from "@/features/auth/register-form";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
+import {
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+  signedInAs,
+  TestAccountProvider,
+  testAccountCoordinator,
+} from "../fixtures/account-provider";
 
 /**
  * Registration creates the account from a username, a name and a password.
  *
  * The contract worth pinning is which requests leave the screen: a password
  * the shared schema already refuses must not reach the route at all, and the
- * one success path lands on the install walkthrough.
+ * one success path is an account transition — begun before the account is
+ * created, verified with the server — ending in a fresh install walkthrough
+ * document.
  */
 
-const router = { push: vi.fn(), refresh: vi.fn() };
-
 vi.mock("next/navigation", () => ({
-  useRouter: () => router,
+  usePathname: () => "/register",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -44,9 +53,9 @@ function renderForm(bootstrap: boolean, onRegister?: () => Promise<unknown>) {
   request.mockImplementation((url: string) => {
     if (url === "/api/auth/registration-mode") return Promise.resolve({ bootstrap });
     if (url === REGISTER_URL) {
-      return onRegister
-        ? onRegister()
-        : Promise.resolve({ ok: true, isFirstUser: bootstrap });
+      if (onRegister) return onRegister();
+      answerSession(signedInAs("sam"));
+      return Promise.resolve({ ok: true, isFirstUser: bootstrap });
     }
     return Promise.reject(new Error(`unexpected request: ${url}`));
   });
@@ -59,6 +68,7 @@ function renderForm(bootstrap: boolean, onRegister?: () => Promise<unknown>) {
     <QueryClientProvider client={queryClient}>
       <RegisterForm />
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 
@@ -72,9 +82,12 @@ async function fillAccount(
 }
 
 beforeEach(() => {
-  router.push.mockClear();
-  router.refresh.mockClear();
+  allowDocumentReplacement();
   request.mockReset();
+});
+
+afterEach(() => {
+  resetTestAccount();
 });
 
 describe("register form", () => {
@@ -157,7 +170,7 @@ describe("register form", () => {
     expect((await screen.findByTestId("auth-error")).textContent).toBe(
       "That username is taken.",
     );
-    expect(router.push).not.toHaveBeenCalled();
+    expect(documentReplacements()).toEqual([]);
   });
 
   it("sends the trimmed account and continues to the install walkthrough", async () => {
@@ -172,7 +185,7 @@ describe("register form", () => {
     });
     await user.click(screen.getByTestId("register-button"));
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/install"]));
     expect(registrations()).toEqual([
       {
         username: "sam",
@@ -180,7 +193,6 @@ describe("register form", () => {
         password: "correct horse battery",
       },
     ]);
-    expect(router.refresh).toHaveBeenCalled();
   });
 
   it("creates the account once when Enter is pressed in a field", async () => {
@@ -195,7 +207,7 @@ describe("register form", () => {
     });
     await user.type(screen.getByTestId("password-input"), "{Enter}");
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/install"]));
     expect(registrations()).toHaveLength(1);
   });
 
@@ -212,7 +224,7 @@ describe("register form", () => {
     await user.click(screen.getByTestId("password-input-toggle"));
 
     expect(registrations()).toEqual([]);
-    expect(router.push).not.toHaveBeenCalled();
+    expect(documentReplacements()).toEqual([]);
   });
 
   it("points the refused field at the message explaining it", async () => {
@@ -245,7 +257,10 @@ describe("register form", () => {
       true,
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ ok: true, isFirstUser: true });
+          release = () => {
+            answerSession(signedInAs("sam"));
+            resolve({ ok: true, isFirstUser: true });
+          };
         }),
     );
     await screen.findByText("Set up CycleFit");
@@ -263,6 +278,53 @@ describe("register form", () => {
     expect(registrations()).toHaveLength(1);
 
     release();
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/install"));
+    await waitFor(() => expect(documentReplacements()).toEqual(["/install"]));
+  });
+
+  it("begins the account transition before the account is created", async () => {
+    const user = userEvent.setup();
+    const seen: unknown[] = [];
+    renderForm(true, async () => {
+      seen.push(testAccountCoordinator().getState());
+      answerSession(signedInAs("sam"));
+      return { ok: true, isFirstUser: true };
+    });
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/install"]));
+    expect(seen).toEqual([{ ownerId: null, epoch: 1, status: "checking" }]);
+  });
+
+  it("stays usable after the server refuses the account", async () => {
+    const user = userEvent.setup();
+    let refuse = true;
+    renderForm(true, async () => {
+      if (refuse) throw new HttpError(409, "That username is taken.");
+      answerSession(signedInAs("sam"));
+      return { ok: true, isFirstUser: true };
+    });
+    await screen.findByText("Set up CycleFit");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+    await screen.findByTestId("auth-error");
+    expect(testAccountCoordinator().isBlocked()).toBe(false);
+
+    refuse = false;
+    await user.click(screen.getByTestId("register-button"));
+
+    await waitFor(() => expect(documentReplacements()).toEqual(["/install"]));
+    expect(registrations()).toHaveLength(2);
   });
 });

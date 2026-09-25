@@ -66,7 +66,25 @@ export const MAX_SET_LOGS_PER_EXERCISE = 40;
 
 const uuid = z.uuid();
 const instant = z.iso.datetime({ offset: true });
-const localDate = z.iso.date();
+/**
+ * A real calendar day, spelled exactly `YYYY-MM-DD`, that Postgres can store.
+ *
+ * `z.iso.date()` already refuses 2026-02-30 and a missing zero; the floor is
+ * Postgres's, not the calendar's. Its `date` type has no year zero, so
+ * `0000-01-01` would parse here and then fail in the database as a 500 — the
+ * same retry-forever trap as an overflowing number above, and worse for a
+ * check-in, whose one shared queue group would stall behind it. Refused here,
+ * the operation is never queued, a row an older build queued is parked when
+ * the drain reads it, and the server answers 400. String comparison is exact
+ * for this one fixed-width spelling.
+ *
+ * Exported because the check-in read route validates its path with the same
+ * rule (src/lib/checkins/contract.ts).
+ */
+export const localDateSchema = z.iso
+  .date()
+  .refine((date) => date >= "0001-01-01", { message: "That is not a date." });
+const localDate = localDateSchema;
 const noteText = z.string().trim().max(2000);
 const shortNote = z.string().trim().max(500);
 /** Energy, soreness and sleep quality are all recorded on the same 1-5 scale. */
@@ -242,12 +260,29 @@ const abandonSessionPayload = z.object({
   completedAt: instant,
 });
 
+/**
+ * A day's check-in, as a patch rather than a whole form.
+ *
+ * The recovery fields distinguish three things, because a check-in is edited
+ * from more than one place and a weigh-in answers none of its questions:
+ *
+ * - **Absent** — not asked. The stored answer stands. The bodyweight sheet
+ *   sends a date and a weight and nothing else, and it must not erase the
+ *   morning's energy, soreness, sleep and note.
+ * - **Null** — deliberately cleared. "Actually I'm not sore." Reaches exactly
+ *   the field that carried it.
+ * - **A value** — replaces that field.
+ *
+ * Old queued payloads only ever express the first and third, so they parse to
+ * the same canonical shape and hash they always did; they simply no longer
+ * erase what they did not mention.
+ */
 const checkinPayload = z.object({
   /** The user's local date; one check-in per calendar day. */
   date: localDate,
-  energy: fivePointScale.optional(),
-  soreness: fivePointScale.optional(),
-  sleepQuality: fivePointScale.optional(),
+  energy: fivePointScale.nullish(),
+  soreness: fivePointScale.nullish(),
+  sleepQuality: fivePointScale.nullish(),
   /**
    * Optional bodyweight, in kilograms, recorded alongside the check-in.
    *
@@ -256,9 +291,13 @@ const checkinPayload = z.object({
    * could be accepted while the check-in beside it was parked. It lands in
    * `bodyweight_entries`, not `daily_checkins` — the two have different
    * lifetimes and the weight series is read on its own.
+   *
+   * Optional but never nullable: absent means "not weighed today", and there is
+   * no way to say "weighed as nothing". Deleting a reading is not something any
+   * client can currently ask for, so the wire format does not pretend it is.
    */
   bodyweightKg: nonNegative(MAX_NUMERIC_5_2).optional(),
-  notes: noteText.optional(),
+  notes: noteText.nullish(),
 });
 
 const flagPainPayload = z.object({

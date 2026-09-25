@@ -93,6 +93,17 @@ export const coachOffers: CoachActionOffer[] = [
   { kind: "rest_today", available: true, reason: null },
   { kind: "reset_plan", available: true, reason: null },
   {
+    kind: "swap_days",
+    available: true,
+    reason: null,
+    // The dates a swap may name, matching the two-day plan above.
+    eligibleDates: [
+      { date: "2026-09-07", name: "Full body A", isRest: false },
+      { date: "2026-09-08", name: "Rest", isRest: true },
+    ],
+    startedDates: [],
+  },
+  {
     kind: "target_option",
     optionId: COACH_OPTION_ID,
     plannedExerciseId: COACH_PLANNED_EXERCISE_ID,

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { Button, SearchField } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { ExerciseItem } from "./exercise-list";
@@ -84,7 +85,7 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
 
       {/* Reached only for a genuine fault, since 503 unmounts the whole
           mode — so it says the search is broken rather than absent. */}
-      {search.isError && !retired ? (
+      {search.isError && !retired && !isStaleAccountError(search.error) ? (
         <p className="small err" role="alert" data-testid="semantic-error">
           Semantic search failed. {search.error.message}
         </p>

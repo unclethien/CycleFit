@@ -203,11 +203,20 @@ DB (plan, log, profile, restrictions, equipment)
 
 What the model may and may not do:
 
-- **It may pick, never author.** A rest-day move, a reset, a target bundle and
-  a substitution are all offered by the server first; the reply may name one by
-  its exact id. It cannot write a weight, a rep count, a set count or a date as
-  a change. A proposal naming anything else fails the turn, the assistant
-  message is stored as `failed`, and no request row is written.
+- **It may pick, never author.** A rest-day move, a reset, a target bundle, a
+  substitution and a two-date swap are all offered by the server first; the
+  reply may name one by its exact id. It cannot write a weight, a rep count or
+  a set count as a change. A swap is the one proposal that names dates, and it
+  may name only two of the dates the server listed for this turn: the pair is
+  re-checked against that list before anything is recorded, so a date the model
+  invented, repeated or read off the plan elsewhere is refused. A proposal
+  naming anything else fails the turn, the assistant message is stored as
+  `failed`, and no request row is written.
+- **An ambiguous date is a question, not a guess.** A weekday names two dates
+  in a fourteen-day plan. The prompt requires the reply to ask which one is
+  meant and propose nothing that turn, because picking one silently would
+  exchange a day the user did not choose. Several swaps asked for at once are
+  handled one pair per reply, naming which pair this one is.
 - **It never applies anything.** A surviving proposal is a pending request the
   user reviews. Approval re-derives the change inside a transaction that locks
   the cycle, so an answer the user liked yesterday cannot move today's plan.
@@ -216,9 +225,12 @@ What the model may and may not do:
   lift or a strength level that is not in it is the failure this feature guards
   hardest against.
 - **Boundaries are said out loud.** Anything the user asks for that no offer
-  covers — weekly frequency, a day outside the plan week, editing a started
-  workout, new equipment — comes back in `unsupportedRequest` with what is
-  possible instead, rather than a change that quietly does not happen.
+  covers — weekly frequency, a date outside the plan's fourteen, repeating a
+  change every week, editing a started workout, new equipment — comes back in
+  `unsupportedRequest` with what is possible instead, rather than a change that
+  quietly does not happen. Exchanging two exact dates inside the plan is not
+  such a boundary when the swap action is offered, including a pair with one
+  date in each plan week; it remains a one-time swap of those two dates.
 - **Not a clinician.** The reply states that it is an AI coach. Pain and injury
   are referred to a qualified professional, and the app offers to work around
   the movement; the deterministic pain rules below still bind regardless of
@@ -354,10 +366,17 @@ Defense layers:
    quoting data, and so a human reviewing a prompt/log can tell which field
    produced which output.
    The coach's prompt fences every string a person typed — the message, the
-   conversation so far, the goal, a restriction, the coach's own name, an
-   exercise or candidate name inside an offer or limit line — in a labeled
-   `<user-data …>` block and strips the closing marker rather than escaping it,
-   so a break-out attempt loses its terminator.
+   conversation so far, the goal, a restriction, the coach's own name, and
+   every exercise and candidate name the offered actions point at — in a
+   labeled `<user-data …>` block and strips the closing marker rather than
+   escaping it, so a break-out attempt loses its terminator. The offer data
+   names no exercise directly: it carries keys into one `exercise-names`
+   block, so the server's instructions stay outside every block and user text
+   stays inside one, and a name is a JSON value that cannot forge a second
+   entry or pass for an id. The offers' own `text` dictionary is the other
+   side of that line — it holds only sentences the server wrote about its own
+   options, so it stays outside the fences, and nothing a user typed is ever
+   interned into it.
 3. **Output is validated regardless of prompt content.** Even if an injection
    attempt partially succeeds in shaping the model's text, the structured-
    output pipeline (Zod → domain validation, AI_ARCHITECTURE) still enforces
@@ -396,8 +415,11 @@ server itself will fetch. Both are checked before anything is stored.
   a cache hit can never answer in place of that check (PWA.md).
 - **ffmpeg is called, never a shell.** `execFile` with a fixed argument list,
   and the only path in it is the one the store derived from the file's hash —
-  never the name the browser sent. Frames go to a temporary directory that is
-  removed whether the analysis succeeded or threw.
+  never the name the browser sent. Both binaries get `-protocol_whitelist file`
+  ahead of their input, and every nested open inherits it, so neither a URL in
+  place of the path nor a playlist or concat list inside the file can make
+  them open anything but a local file. Frames go to a temporary directory that
+  is removed whether the analysis succeeded or threw.
 
 ## Privacy
 

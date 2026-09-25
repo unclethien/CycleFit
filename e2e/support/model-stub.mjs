@@ -14,9 +14,12 @@
  * journey needs from a model is not a plausible reply but a specific one: an
  * answer with no proposal, a proposal naming an offer that was made, a proposal
  * naming one that was not, an outage, an answer that is not JSON at all. The
- * "propose" scenarios read the option id back out of the prompt they were sent,
- * so the stub proposes what the server actually offered rather than a literal a
- * test would have to keep in step with the fixture.
+ * "propose" scenarios read the option id back out of the prompt they were sent
+ * (e2e/support/coach-offers.mjs), so the stub proposes what the server actually
+ * offered rather than a literal a test would have to keep in step with the
+ * fixture. A prompt it cannot read an option from is answered with a 500 and a
+ * line on stderr, never with an ordinary reply: the journey must fail on the
+ * stub, not wait for a proposal that was never going to come.
  *
  * `next_cycle_plan` does the same for a plan: it reads the `previous-cycle`
  * block out of the prompt — the JSON on one line between
@@ -59,6 +62,8 @@
  */
 
 import { createServer } from "node:http";
+
+import { offeredTargetOptionId } from "./coach-offers.mjs";
 
 const PORT = Number(process.env.MODEL_STUB_PORT ?? 3199);
 
@@ -162,11 +167,6 @@ function schemaNameOf(body) {
   } catch {
     return null;
   }
-}
-
-/** The first target-option id the server offered in this prompt. */
-function offeredOptionId(prompt) {
-  return /- target option ([^:]+):/.exec(prompt)?.[1]?.trim() ?? null;
 }
 
 /**
@@ -444,14 +444,8 @@ function answerFor(prompt, schemaName) {
     case "answer":
       return { status: 200, body: completion(reply({ reply: scenario.reply })) };
     case "propose_option": {
-      const optionId = offeredOptionId(prompt);
-      if (optionId === null)
-        return {
-          status: 200,
-          body: completion(
-            reply({ reply: "There is no target option to offer on this plan." }),
-          ),
-        };
+      // Throws when the prompt offers none or the format moved; see the handler.
+      const optionId = offeredTargetOptionId(prompt);
       return {
         status: 200,
         body: completion(
@@ -555,8 +549,20 @@ const server = createServer((request, response) => {
     void readBody(request).then((body) => {
       const prompt = promptText(body);
       const schemaName = schemaNameOf(body);
-      requests.push({ at: new Date().toISOString(), prompt, schemaName });
-      const answer = answerFor(prompt, schemaName);
+      const recorded = { at: new Date().toISOString(), prompt, schemaName };
+      requests.push(recorded);
+      let answer;
+      try {
+        answer = answerFor(prompt, schemaName);
+      } catch (error) {
+        // The scenario could not be answered from this prompt. Loud on both
+        // sides: the app sees an upstream failure, the run log says why, and
+        // `__requests` carries it for a test that wants to assert it.
+        const message = `model stub: ${scenario.kind}: ${error instanceof Error ? error.message : String(error)}`;
+        process.stderr.write(`${message}\n`);
+        recorded.error = message;
+        answer = { status: 500, body: { error: { message } } };
+      }
       json(response, answer.status, answer.body, {
         ...ROUTER_HEADERS,
         "x-omniroute-request-id": `stub_${String(requests.length)}`,

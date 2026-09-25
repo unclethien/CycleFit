@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +16,7 @@ import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * Ending a workout with no network (PRODUCT_SPEC §27 journey 13).
@@ -189,6 +190,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 
@@ -414,6 +416,35 @@ describe("abandoning a workout", () => {
     expect(screen.queryByTestId("abandon-confirm")).toBeNull();
     expect(await endOperations()).toHaveLength(0);
     // Still on the workout, still able to log.
+    expect(screen.getByTestId("workout-exercise-list")).toBeDefined();
+  });
+
+  it("opens named, Abandon on top and focus on Keep going", async () => {
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+
+    const dialog = screen.getByRole("dialog", { name: "Abandon this workout?" });
+    const abandon = within(dialog).getByTestId("abandon-session");
+    const keep = within(dialog).getByTestId("abandon-cancel");
+    expect(
+      abandon.compareDocumentPosition(keep) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("abandons nothing when Enter is held on the button that opened it", async () => {
+    const user = userEvent.setup();
+    await cache(snapshot({ completedSets: 2 }));
+    renderLogger();
+    (await screen.findByTestId("abandon-workout")).focus();
+
+    // The press that opens the confirmation keeps repeating inside it.
+    await user.keyboard("{Enter>15/}");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await endOperations()).toHaveLength(0);
     expect(screen.getByTestId("workout-exercise-list")).toBeDefined();
   });
 

@@ -6,6 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SecurityScreen } from "@/features/settings/security-screen";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
+import {
+  accountWrapper,
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+} from "../fixtures/account-provider";
 
 /**
  * The passkey rows used to rename through `window.prompt`; now a sheet does it,
@@ -23,6 +30,7 @@ const ceremony = {
 
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
+  usePathname: () => "/settings/security",
 }));
 
 vi.mock("next/link", () => ({
@@ -127,6 +135,7 @@ function renderScreen(isAdmin = true, hasPassword = true) {
       />
       <Sheets />
     </QueryClientProvider>,
+    { wrapper: accountWrapper("user-sam") },
   );
 }
 
@@ -138,6 +147,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -193,6 +203,36 @@ describe("security screen", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("opens the removal confirmation named, Remove on top and focus on Cancel", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click((await screen.findAllByTestId("passkey-row"))[0]!);
+    await user.click(await screen.findByTestId("remove-passkey"));
+
+    const dialog = screen.getByRole("dialog", { name: "Remove this passkey?" });
+    const remove = within(dialog).getByTestId("confirm-remove-passkey");
+    const cancel = within(dialog).getByTestId("cancel-remove-passkey");
+    expect(
+      remove.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(cancel);
+  });
+
+  it("removes nothing when Enter is held on the button that opened the confirmation", async () => {
+    const user = userEvent.setup();
+    renderScreen();
+
+    await user.click((await screen.findAllByTestId("passkey-row"))[0]!);
+    (await screen.findByTestId("remove-passkey")).focus();
+
+    // The press that opens the confirmation keeps repeating inside it.
+    await user.keyboard("{Enter>15/}");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.some((request) => request.method === "DELETE")).toBe(false);
+  });
+
   it("shows a fresh invite once and hides the invite rows from non-admins", async () => {
     const user = userEvent.setup();
     renderScreen();
@@ -228,12 +268,17 @@ describe("security screen", () => {
 
   it("signs out through the shared helper", async () => {
     const user = userEvent.setup();
+    allowDocumentReplacement();
     renderScreen(false);
+    const button = await screen.findByRole("button", { name: "Sign out" });
 
-    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    // What the session endpoint says once the logout has landed.
+    answerSession({ kind: "session", user: null });
+    await user.click(button);
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/login"));
+    // A fresh document, not a soft navigation: nothing rendered for this
+    // account survives it.
+    await waitFor(() => expect(documentReplacements()).toEqual(["/login"]));
     expect(sent[0]).toMatchObject({ method: "POST", url: "/api/auth/logout" });
-    expect(router.refresh).toHaveBeenCalled();
   });
 });

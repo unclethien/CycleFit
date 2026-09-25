@@ -6,6 +6,12 @@ import {
   type RestDayRotation,
 } from "@/domain/planning/rotate-rest-day";
 import {
+  previewWorkoutDaySwap,
+  swapDayOptions,
+  type SwapDayOption,
+  type WorkoutDaySwap,
+} from "@/domain/planning/swap-workout-days";
+import {
   planControlPreviewSchema,
   type PlanChangeApproval,
   type PlanControlPreviewInput,
@@ -58,7 +64,9 @@ export type PlanControlPreview =
       requiresReplacementApproval: true;
     })
   | (PreviewBase &
-      RestDayRotation & { kind: "skip"; requiresAvailabilityConfirmation: boolean });
+      RestDayRotation & { kind: "skip"; requiresAvailabilityConfirmation: boolean })
+  | (PreviewBase &
+      WorkoutDaySwap & { kind: "swap"; requiresAvailabilityConfirmation: boolean });
 
 type PlanControlFailure =
   | "not_found"
@@ -70,7 +78,9 @@ type PlanControlFailure =
   | "invalid_schedule"
   | "outside_cycle"
   | "already_rest"
-  | "no_future_rest";
+  | "no_future_rest"
+  | "same_date"
+  | "rest_to_rest";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -88,6 +98,8 @@ const MESSAGES = {
   outside_cycle: "Today is outside this plan's dates.",
   already_rest: "Today is already a rest day.",
   no_future_rest: "There is no later rest day in this plan week to bring forward.",
+  same_date: "A swap needs two different dates.",
+  rest_to_rest: "Both of those days are rest days, so swapping them changes nothing.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -164,6 +176,20 @@ export async function previewPlanControl(
             requiresReplacementApproval: true,
           },
         };
+      if (request.kind === "swap") {
+        if (request.requestedDates === undefined) return fail("invalid_request");
+        const swap = swapFor(context, request.requestedDates);
+        if (!swap.ok) return fail(swap.reason);
+        return {
+          ok: true,
+          preview: {
+            ...base,
+            ...swap.preview,
+            kind: "swap",
+            requiresAvailabilityConfirmation: swap.preview.unavailableDates.length > 0,
+          },
+        };
+      }
       const rotation = rotationFor(context);
       if (!rotation.ok) return fail(rotation.reason);
       return {
@@ -195,6 +221,30 @@ function rotationFor(
   });
 }
 
+/**
+ * The two dates a swap exchanges, computed from state read under the lock.
+ *
+ * A separate predicate from the rotation's because the two answer different
+ * questions. A rotation asks what today implies; a swap is told which two dates
+ * to exchange and asks only whether it may. Sharing a function would mean one
+ * of them deciding the other's dates.
+ */
+function swapFor(
+  context: PlanControlContext,
+  dates: readonly [string, string],
+): { ok: true; preview: WorkoutDaySwap } | { ok: false; reason: PlanControlFailure } {
+  if (!context.profile?.availableDays?.length)
+    return { ok: false, reason: "profile_required" };
+  return previewWorkoutDaySwap({
+    startsOn: context.cycle.startsOn,
+    today: context.today,
+    days: context.days,
+    availableWeekdays: context.profile.availableDays,
+    startedDayIds: startedDayIds(context),
+    dates,
+  });
+}
+
 export type RestDayRotationResult = {
   kind: "skip";
   cycleId: string;
@@ -205,8 +255,25 @@ export type RestDayRotationResult = {
   unavailableDates: string[];
 };
 
+export type WorkoutDaySwapResult = {
+  kind: "swap";
+  cycleId: string;
+  appliedAt: string;
+  revision: number;
+  today: string;
+  /** The exact pair that was exchanged, in calendar order. */
+  dates: [string, string];
+  moves: {
+    workoutDayId: string;
+    fromDate: string;
+    toDate: string;
+    landsInPast: boolean;
+  }[];
+  unavailableDates: string[];
+};
+
 export type PlanChangeResult =
-  RestDayRotationResult | PlanReplacementResult | PlanEditResult;
+  RestDayRotationResult | WorkoutDaySwapResult | PlanReplacementResult | PlanEditResult;
 
 export type PlanControlApplyOutcome =
   | { ok: true; result: PlanChangeResult; replayed: boolean }
@@ -251,12 +318,19 @@ export async function applyPlanChange(
           replayed: true,
         };
       const { recorded } = resolved;
+      /*
+       * Every kind is named. A swap that fell through to the edit handler would
+       * be approved as something the user never reviewed, so the dispatch is
+       * exhaustive rather than an else.
+       */
       const outcome =
         recorded.kind === "reset"
           ? await approveReplacementWithin(tx, userId, recorded, approval, now)
           : recorded.kind === "skip"
             ? await applyRotationWithin(tx, userId, recorded, approval, now)
-            : await applyEditWithin(tx, userId, recorded, approval, now);
+            : recorded.kind === "swap"
+              ? await applySwapWithin(tx, userId, recorded, approval, now)
+              : await applyEditWithin(tx, userId, recorded, approval, now);
       if (!outcome.ok) return fail(outcome.reason);
       await markOthersStale(tx, userId, cycleId, recorded.id, now);
       return { ok: true, result: outcome.result, replayed: false };
@@ -328,6 +402,135 @@ async function applyRotationWithin(
   };
   await markApplied(tx, recorded.id, result, now);
   return { ok: true, result, replayed: false };
+}
+
+/**
+ * Exchanges two exact dates under the cycle's row lock.
+ *
+ * The dates come from the recorded request, never from the approval: the pair
+ * the user reviewed is part of the intent, and re-deriving it here would let an
+ * approval sent tonight exchange whichever dates tomorrow's reasoning picked.
+ * Everything else — whether a session has since started on either day, whether
+ * the profile or the plan moved — is recomputed from state read inside the lock
+ * and compared against the fingerprint that was approved.
+ */
+async function applySwapWithin(
+  tx: TransactionRunner,
+  userId: string,
+  recorded: RecordedPlanChange,
+  approval: PlanChangeApproval,
+  now: Date,
+): Promise<PlanControlApplyOutcome> {
+  const loaded = await loadPlanControlContext(tx, {
+    userId,
+    cycleId: recorded.cycleId,
+    kind: "swap",
+    expectedRevision: recorded.baseRevision,
+    now,
+    lock: true,
+  });
+  if (!loaded.ok) {
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
+    return fail(loaded.reason);
+  }
+  const context = loaded.context;
+  if (context.contextHash !== recorded.contextHash) {
+    await markStale(tx, recorded, now);
+    return fail("context_changed");
+  }
+  const dates = recorded.payload.requestedDates;
+  // A recorded swap always carries its pair; a row without one is broken, and
+  // refusing beats exchanging a pair nobody named.
+  if (dates === undefined) {
+    await markStale(tx, recorded, now);
+    return fail("invalid_request");
+  }
+  const swap = swapFor(context, dates);
+  if (!swap.ok) {
+    await markStale(tx, recorded, now);
+    return fail(swap.reason);
+  }
+  if (
+    swap.preview.unavailableDates.length > 0 &&
+    !approval.acknowledgeAvailabilityException
+  )
+    return fail("availability_unconfirmed");
+
+  await captureCycleRevision(tx, userId, recorded.cycleId);
+  await moveDayOffsets(tx, recorded.cycleId, swap.preview.moves);
+  await advanceCycleRevision(tx, userId, recorded.cycleId);
+
+  const result: WorkoutDaySwapResult = {
+    kind: "swap",
+    cycleId: recorded.cycleId,
+    appliedAt: now.toISOString(),
+    revision: context.cycle.revision + 1,
+    today: context.today,
+    dates: swap.preview.dates,
+    moves: swap.preview.moves.map((move) => ({
+      workoutDayId: move.workoutDayId,
+      fromDate: move.fromDate,
+      toDate: move.toDate,
+      landsInPast: move.landsInPast,
+    })),
+    unavailableDates: swap.preview.unavailableDates,
+  };
+  await markApplied(tx, recorded.id, result, now);
+  return { ok: true, result, replayed: false };
+}
+
+/**
+ * The fourteen dates a swap could name, and why some of them cannot be chosen.
+ *
+ * Read by the manual picker and by the coach's capability alike, so both offer
+ * exactly what the server would accept. Read-only and unlocked, like every
+ * other preview: approval recomputes all of it under the lock.
+ */
+export type SwapDayOptionsOutcome =
+  | {
+      ok: true;
+      today: string;
+      expectedRevision: number;
+      contextHash: string;
+      options: SwapDayOption[];
+    }
+  | { ok: false; reason: PlanControlFailure; message: string };
+
+export async function readSwapDayOptions(
+  userId: string,
+  cycleId: string,
+  expectedRevision: number,
+  now = new Date(),
+): Promise<SwapDayOptionsOutcome> {
+  if (!z.uuid().safeParse(cycleId).success) return fail("not_found");
+  return db.transaction(
+    async (tx) => {
+      const loaded = await loadPlanControlContext(tx, {
+        userId,
+        cycleId,
+        kind: "swap",
+        expectedRevision,
+        now,
+        lock: false,
+      });
+      if (!loaded.ok) return fail(loaded.reason);
+      const context = loaded.context;
+      if (!context.profile?.availableDays?.length) return fail("profile_required");
+      return {
+        ok: true as const,
+        today: context.today,
+        expectedRevision: context.cycle.revision,
+        contextHash: context.contextHash,
+        options: swapDayOptions({
+          startsOn: context.cycle.startsOn,
+          today: context.today,
+          days: context.days,
+          startedDayIds: startedDayIds(context),
+        }),
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
 }
 
 /**

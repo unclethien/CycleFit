@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/controls";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 
 /**
  * "Generate my first cycle", for the plan screen with nothing on it.
@@ -20,7 +21,7 @@ export function GenerateFirstCycleButton() {
 
   return (
     <>
-      {generate.isError ? (
+      {generate.isError && !isStaleAccountError(generate.error) ? (
         <p className="small err" role="alert" data-testid="generate-error">
           {generate.error.message}
         </p>

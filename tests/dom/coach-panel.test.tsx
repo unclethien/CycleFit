@@ -15,6 +15,14 @@ import {
 } from "@/features/coach/coach-panel-store";
 import { CoachScreen } from "@/features/coach/coach-screen";
 import { coachKeys } from "@/lib/query/keys";
+import {
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+  signedInAs,
+  TestAccountProvider,
+} from "../fixtures/account-provider";
 
 /**
  * The coach's one conversation and the two ways it is shown.
@@ -25,7 +33,8 @@ import { coachKeys } from "@/lib/query/keys";
  * one subtree surviving both, about exactly one sender and one approval
  * existing for it, and about who is offered a coach at all. A deployment with
  * no model, a signed-out device and the logger get nothing. An account change
- * gets a conversation of its own, and none of the last one.
+ * takes the last conversation away at once and replaces the document, so the
+ * next account's coach starts in a document of its own.
  */
 
 const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
@@ -234,7 +243,7 @@ function renderHost({
       <CoachHost />
     </QueryClientProvider>
   );
-  const view = render(tree());
+  const view = render(tree(), { wrapper: TestAccountProvider });
 
   return {
     user: userEvent.setup(),
@@ -244,10 +253,15 @@ function renderHost({
       nav.pathname = to;
       view.rerender(tree());
     },
-    /** Someone else signs in on this browser, without the layout unmounting. */
+    /**
+     * Someone else signs in on this browser — in another tab — and this tab is
+     * focused again.
+     */
     switchAccount: (to: string) => {
+      allowDocumentReplacement();
       document.cookie = `cyclefit_user=${to}`;
-      view.rerender(tree());
+      answerSession(signedInAs(to));
+      window.dispatchEvent(new Event("focus"));
     },
   };
 }
@@ -267,6 +281,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   document.cookie = "cyclefit_user=; max-age=0";
   vi.unstubAllGlobals();
 });
@@ -431,12 +446,14 @@ describe("CoachHost", () => {
     const queryClient = new QueryClient();
 
     const html = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <CoachHost />
-      </QueryClientProvider>,
+      <TestAccountProvider>
+        <QueryClientProvider client={queryClient}>
+          <CoachHost />
+        </QueryClientProvider>
+      </TestAccountProvider>,
     );
 
-    // No cookie on the server, and none read during hydration either: the host
+    // No owner on the server, and none during hydration either: the host
     // fills in after it, which is why there is nothing to mismatch.
     expect(html).toBe("");
   });
@@ -583,20 +600,18 @@ describe("another account on the same browser", () => {
 
     act(() => switchAccount(OTHER_USER));
 
-    // The panel is closed and the conversation is gone, not merely hidden: a
-    // draft is the most personal thing on this screen. The next account has to
-    // ask for a coach of its own, exactly as a fresh device would.
+    // The conversation is gone at once, not merely hidden: a draft is the most
+    // personal thing on this screen. The document is replaced for the next
+    // account, which asks for a coach of its own, exactly as a fresh device
+    // would.
     expect(screen.queryByTestId("coach-input")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain(
+      "Checking which account is signed in",
+    );
+    expect(documentReplacements()).toHaveLength(1);
     expect(getCoachPanel().open).toBe(false);
     expect(queryClient.getQueryData(coachKeys.lists(USER))).toBeUndefined();
-
-    // And when it does, it gets its own, under its own key.
-    await user.click(bubble());
-    expect(input().value).toBe("");
-    await waitFor(() => {
-      expect(queryClient.getQueryData(coachKeys.lists(OTHER_USER))).toBeDefined();
-    });
-    expect(queryClient.getQueryData(coachKeys.lists(USER))).toBeUndefined();
+    expect(queryClient.getQueryData(coachKeys.lists(OTHER_USER))).toBeUndefined();
   });
 
   it("lets no reply from the previous account reach the new one", async () => {

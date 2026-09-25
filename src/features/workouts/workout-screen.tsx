@@ -11,12 +11,10 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/controls";
 import { Icon } from "@/components/icon";
-import { fetchJson } from "@/lib/query/fetch-json";
-import { authKeys } from "@/lib/query/keys";
+import { useAccount } from "@/features/auth/account-provider";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
   openSheet,
@@ -40,7 +38,6 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
-import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
@@ -65,7 +62,6 @@ import {
   volumeKg,
 } from "@/lib/workouts/workout-summary";
 import type { StoppedWork } from "@/features/workouts/set-row";
-import type { SessionUser } from "@/server/auth/session";
 
 /**
  * The logger.
@@ -85,35 +81,28 @@ import type { SessionUser } from "@/server/auth/session";
  */
 
 export function WorkoutScreen() {
-  const session = useQuery({
-    queryKey: authKeys.session(),
-    queryFn: () => fetchJson<{ user: SessionUser | null }>("/api/auth/session"),
-    // Offline this rejects, and the shell must still render — the workout lives
-    // in Dexie, not behind this request.
-    retry: false,
-  });
-
   /**
-   * Offline, the cookie is the only answer available.
+   * Whose workout, from the document's account — the owner every screen
+   * follows (src/lib/auth/account-state.ts).
    *
-   * The session endpoint is never SW-cached (src/app/sw.ts) and the token is
-   * httpOnly, so a force-quit into airplane mode cannot verify who is signed in
-   * — and the queue is one database per user, so without an id there is nothing
-   * to open. The accepted trade is that offline, "signed in" means "this device
-   * was last used by this person"; anything reaching the server still carries
-   * the real session cookie, and a stale one lands on the reauth-required path.
+   * Offline it is the owner this device knows. The session endpoint is never
+   * SW-cached (src/app/sw.ts) and the token is httpOnly, so a force-quit into
+   * airplane mode cannot verify who is signed in — and the queue is one
+   * database per user, so without an id there is nothing to open. The accepted
+   * trade is that offline, "signed in" means "this device was last used by
+   * this person"; anything reaching the server still carries the real session
+   * cookie, and a stale one lands on the reauth-required path.
    *
-   * Read during render rather than in an effect so the first paint of a cold
-   * start already has it. `document.cookie` is a synchronous read of state the
-   * browser already holds.
+   * The account has that owner from its first client render, before any
+   * answer, so a cold start's first paint already opens the workout.
    */
-  const userId = session.data?.user?.id ?? readUserIdCookie();
+  const account = useAccount();
 
-  if (userId === null) {
+  if (account.ownerId === null) {
     return (
       <Shell>
         <p className="muted">
-          {session.isPending ? "Loading…" : "Sign in to see your workout."}
+          {account.status === "checking" ? "Loading…" : "Sign in to see your workout."}
         </p>
       </Shell>
     );
@@ -333,7 +322,8 @@ function ActiveWorkout() {
           onStop={() => stopWorkRef.current()}
         />
       ),
-      { kind: "center", locked: true },
+      // No heading to be named after: the label it opens with names it.
+      { kind: "center", locked: true, title: `Working — ${work.exerciseName}` },
     );
     // `workKey` is the value identity of `work`, which is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps

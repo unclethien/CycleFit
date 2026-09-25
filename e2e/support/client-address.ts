@@ -19,8 +19,10 @@
  * routable. Keep them distinct — a duplicate silently re-shares a bucket.
  */
 export const CLIENT_ADDRESS = {
+  accountSwitch: "192.0.2.18",
   aiNextCycle: "192.0.2.11",
   auth: "192.0.2.1",
+  checkinEditor: "192.0.2.23",
   coachConversation: "192.0.2.8",
   coachPreferences: "192.0.2.2",
   cycleReview: "192.0.2.10",
@@ -31,9 +33,11 @@ export const CLIENT_ADDRESS = {
   planControls: "192.0.2.5",
   planning: "192.0.2.6",
   previousPerformance: "192.0.2.9",
+  privateMedia: "192.0.2.22",
   push: "192.0.2.15",
   safeArea: "192.0.2.17",
   stats: "192.0.2.14",
+  swPrivateCache: "192.0.2.19",
   timeBudget: "192.0.2.16",
   workoutRecovery: "192.0.2.7",
 } as const;

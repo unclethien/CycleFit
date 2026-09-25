@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, Response, Route } from "@playwright/test";
 import { Pool } from "pg";
 
 import { register } from "./support/auth";
@@ -25,12 +25,14 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * question answered, a proposal approved — needs a gateway in the server
  * process and is not covered by this file.
  *
- * Serial, and each test registers its own user: registration is invite-only
- * after the first user, so the identity reset has to run before EACH test and
- * a journey spanning several screens has to live in one test.
+ * One at a time (`workers: 1`, not fully parallel), and each test registers its
+ * own user: registration is invite-only after the first user, so the identity
+ * reset has to run before EACH test and a journey spanning several screens has
+ * to live in one test. Not serial mode: the journeys are independent, so one
+ * failing must not stop the rest from running and reporting.
  */
 
-test.describe.configure({ mode: "serial", timeout: 180_000 });
+test.describe.configure({ timeout: 180_000 });
 
 /** Cycles start on "today" in the profile's zone; pin the browser to it. */
 test.use({
@@ -41,6 +43,13 @@ test.use({
 const WEEKDAY_COUNT = 7;
 const CYCLE_DAYS = 14;
 const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+
+/** The civil date `offset` days after a plan's start, as the swap picker names it. */
+function planDate(startsOn: string, offset: number): string {
+  const date = new Date(`${startsOn}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
 
 test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
@@ -438,15 +447,89 @@ test.describe("plan controls in a browser", () => {
           timeout: 20_000,
         });
 
-        // --- the first one wins ---------------------------------------------
-        await page.getByTestId("rest-today-confirm").click();
-        await expect(page.getByTestId("today-workout-rest")).toBeVisible({
-          timeout: 20_000,
+        /*
+         * The stale window, held open. The first tab's approval refreshes the
+         * snapshot, and that commit is broadcast to every tab sharing the
+         * device's IndexedDB — so the second tab learns today is now a rest
+         * day and takes its review down before it can be confirmed. That is
+         * the app converging, not a bug, but it closes the window this journey
+         * is about: a tab that approves before the broadcast lands.
+         *
+         * The snapshot read is answered through the service worker, which
+         * `page.route` never sees, and the worker's request belongs to no tab;
+         * so the hold is on the context, covers only that GET, and lasts only
+         * until the second tab has been refused. Both approvals still go to
+         * the real server.
+         */
+        const heldSnapshots: Promise<void>[] = [];
+        let releaseSnapshots!: () => void;
+        const snapshotGate = new Promise<void>((resolve) => {
+          releaseSnapshots = resolve;
         });
+        let firstHeld!: () => void;
+        const snapshotHeld = new Promise<void>((resolve) => {
+          firstHeld = resolve;
+        });
+        const isSnapshotRead = (url: URL): boolean =>
+          url.pathname === "/api/workouts/snapshot";
+        const holdSnapshotRead = (route: Route): Promise<void> => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const continued = snapshotGate.then(() => route.continue());
+          heldSnapshots.push(continued);
+          firstHeld();
+          return continued;
+        };
+        const isApply = (response: Response): boolean =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === `/api/cycles/${cycleId}/changes/apply`;
+        const isRefusedPlanChange = (response: Response): boolean =>
+          response.request().method() === "POST" &&
+          new RegExp(`^/api/cycles/${cycleId}/changes(/apply)?$`).test(
+            new URL(response.url()).pathname,
+          ) &&
+          !response.ok();
 
-        // --- and the second is refused rather than applied again ------------
-        await second.getByTestId("rest-today-confirm").click();
-        await expect(second.getByTestId("rest-today-error")).toBeVisible({
+        await context.route(isSnapshotRead, holdSnapshotRead);
+        try {
+          // --- the first one wins -------------------------------------------
+          const firstApplied = page.waitForResponse(isApply, { timeout: 20_000 });
+          await page.getByTestId("rest-today-confirm").click();
+          expect((await firstApplied).status()).toBe(200);
+          // A snapshot read has been held, and every later one is too, so no
+          // refresh can commit and broadcast the move to the second tab;
+          // without a held read the window was never proven open. The second
+          // tab's confirm reads only its local queue before posting, so nothing
+          // it needs waits behind this hold.
+          let noneHeld: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            snapshotHeld,
+            new Promise<never>((_, reject) => {
+              noneHeld = setTimeout(() => {
+                reject(new Error("the first tab's snapshot refresh was never held"));
+              }, 20_000);
+            }),
+          ]).finally(() => {
+            clearTimeout(noneHeld);
+          });
+
+          // --- and the second is refused rather than applied again ----------
+          const secondRefused = second.waitForResponse(isRefusedPlanChange, {
+            timeout: 20_000,
+          });
+          await second.getByTestId("rest-today-confirm").click();
+          // Refused as stale, not rate-limited or malformed.
+          expect((await secondRefused).status()).toBe(409);
+          await expect(second.getByTestId("rest-today-error")).toBeVisible({
+            timeout: 20_000,
+          });
+        } finally {
+          releaseSnapshots();
+          await Promise.allSettled(heldSnapshots);
+          await context.unroute(isSnapshotRead, holdSnapshotRead);
+        }
+
+        // Released, the first tab's refresh lands and shows the move.
+        await expect(page.getByTestId("today-workout-rest")).toBeVisible({
           timeout: 20_000,
         });
       } finally {
@@ -459,6 +542,220 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("day-name-1")).toHaveValue("Full body A");
       await expect(page.getByTestId("day-name-2")).toHaveValue("Full body B");
       await expect(page.getByTestId("day-card-3")).toContainText("Rest day");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("swapping two exact dates exchanges those two days and no others", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Swapper");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId, startsOn } = await buildAndActivate(page, [
+        "Full body A",
+        "Full body B",
+      ]);
+
+      // Day 1's workout and day 8's rest day: a cross-week pair, which is the
+      // case the rest-day rotation cannot express at all.
+      const first = planDate(startsOn, 1);
+      const second = planDate(startsOn, 8);
+
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
+
+      // --- nothing to preview until both dates are named -------------------
+      await expect(page.getByTestId("swap-days-preview")).toBeDisabled();
+
+      await page.getByTestId("swap-first").click();
+      await page.getByTestId(`pick-swap-first-${first}`).click();
+      await page.getByTestId("swap-second").click();
+      await page.getByTestId(`pick-swap-second-${second}`).click();
+
+      await page.getByTestId("swap-days-preview").click();
+
+      // --- the preview states both directions, not just the one asked for --
+      await expect(page.getByTestId("swap-days-review")).toBeVisible({
+        timeout: 20_000,
+      });
+      const moves = page.getByTestId("swap-days-moves");
+      await expect(moves).toContainText(`Full body B: ${first} → ${second}`);
+      await expect(moves).toContainText(`Rest day: ${second} → ${first}`);
+      // Every weekday is available and neither date has passed, so there is no
+      // exception to confirm and no workout sent backwards.
+      await expect(page.getByTestId("swap-days-acknowledge")).toHaveCount(0);
+      await expect(page.getByTestId("swap-lands-in-past")).toHaveCount(0);
+
+      await page.getByTestId("swap-days-confirm").click();
+      await expect(page.getByTestId("swap-days-done")).toContainText(
+        "Nothing else moved.",
+        { timeout: 20_000 },
+      );
+
+      // --- the two days traded dates and the other twelve did not ----------
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("day-name-0")).toHaveValue("Full body A");
+      await expect(page.getByTestId("day-card-1")).toContainText("Rest day");
+      await expect(page.getByTestId("day-name-8")).toHaveValue("Full body B");
+      await expect(page.getByTestId("day-card-7")).toContainText("Rest day");
+      // The plan's own dates are untouched: a swap moves days, not the cycle.
+      expect(await page.getByTestId("starts-on-input").inputValue()).toBe(startsOn);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  /**
+   * The whole point of the offline persistence work, end to end.
+   *
+   * The Plan screen mounts no snapshot query — that lives on Today and Workout
+   * — so an approval here used to invalidate a query nobody had mounted, fetch
+   * nothing and write nothing. The device then kept its pre-swap copy, and the
+   * only way to see that is to take the network away and open Today.
+   *
+   * Today is swapped into a rest day deliberately: the two cards are different
+   * elements, so "the offline copy did not update" fails visibly instead of
+   * hiding behind a plan that looks similar either way.
+   */
+  test("a swap approved from the plan screen is on the device when it goes offline", async ({
+    page,
+    context,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Swapoffline");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId, startsOn } = await buildAndActivate(page, [
+        "Full body A",
+        "Full body B",
+      ]);
+
+      // The worker has to be in control BEFORE the network goes away, or the
+      // offline navigation later has no shell to render at all.
+      await page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        if (registration.active === null) throw new Error("no active service worker");
+      });
+
+      // Today is a workout, and the device is caught up.
+      await expect(page.getByTestId("today-workout")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("today-sync-badge")).toContainText(
+        "Saved · 0 pending",
+        { timeout: 30_000 },
+      );
+
+      // --- swap today with a later rest day, from the plan screen ----------
+      const today = planDate(startsOn, 0);
+      const restDay = planDate(startsOn, 8);
+
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("swap-first").click();
+      await page.getByTestId(`pick-swap-first-${today}`).click();
+      await page.getByTestId("swap-second").click();
+      await page.getByTestId(`pick-swap-second-${restDay}`).click();
+      await page.getByTestId("swap-days-preview").click();
+      await expect(page.getByTestId("swap-days-review")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("swap-days-confirm").click();
+      await expect(page.getByTestId("swap-days-done")).toContainText(
+        "Nothing else moved.",
+        { timeout: 20_000 },
+      );
+
+      /*
+       * "Done" is not "downloaded".
+       *
+       * The control says it is done as soon as the server has applied the swap,
+       * and only then awaits the download — so asserting on that text, or on a
+       * warning that has not been written yet, would both pass while the plan
+       * was still on the wire. The picker is the honest signal: it is disabled
+       * for as long as the guard is running, and the guard does not finish
+       * until the device either holds the swapped plan or has said it does not.
+       */
+      await expect(page.getByTestId("swap-days-picker")).toBeEnabled({
+        timeout: 30_000,
+      });
+      // Now the absence of a warning means something: the attempt is over.
+      await expect(page.getByTestId("swap-days-offline-stale")).toHaveCount(0);
+
+      // --- airplane mode, then a cold start on Today -----------------------
+      await context.setOffline(true);
+      await page.close();
+      const reopened = await context.newPage();
+      await reopened.goto("/today");
+
+      /*
+       * Rendered from IndexedDB through the precached shell: no request in this
+       * navigation could have succeeded. Before the swap was persisted this was
+       * the workout card, because the device still held the plan from before
+       * the approval.
+       */
+      await expect(reopened.getByTestId("today-workout-rest")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(reopened.getByTestId("today-workout")).toHaveCount(0);
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a started day is never offered for a swap, and the screen says why", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Swapstarted");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId, startsOn } = await buildAndActivate(page, [
+        "Full body A",
+        "Full body B",
+      ]);
+
+      // Today's workout is started, so day 0 can never be exchanged again.
+      await expect(page.getByTestId("today-workout")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      /*
+       * The start is queued on the device before it is sent, and the plan page
+       * is rendered on the server. Waiting for the queue to drain is what makes
+       * the two agree: without it this asserts on whichever of the two won a
+       * race, and the swap control would be read before the session it is
+       * supposed to have seen ever reached the database.
+       */
+      await page.goto("/today");
+      await expect(page.getByTestId("today-sync-badge")).toContainText(
+        "Saved · 0 pending",
+        { timeout: 30_000 },
+      );
+
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
+      // Explained rather than silently missing from the list.
+      await expect(page.getByTestId("swap-days-started")).toContainText(
+        "already been started",
+      );
+
+      await page.getByTestId("swap-first").click();
+      await expect(
+        page.getByTestId(`pick-swap-first-${planDate(startsOn, 0)}`),
+      ).toHaveCount(0);
+      // The rest of the fortnight is still on offer.
+      await expect(
+        page.getByTestId(`pick-swap-first-${planDate(startsOn, 1)}`),
+      ).toBeVisible();
     } finally {
       await authenticator.dispose();
     }

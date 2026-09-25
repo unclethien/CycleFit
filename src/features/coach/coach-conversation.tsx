@@ -191,6 +191,28 @@ export function CoachConversation({
     }
   }
 
+  /**
+   * Takes a settled review off screen — and only the one that settled.
+   *
+   * Settling a swap is asynchronous now: the review waits for this device to
+   * hold the changed plan before it says it is done, and its retry can be
+   * pressed long after. The composer stays usable throughout, deliberately, so
+   * by the time a late settlement arrives the conversation may already be
+   * holding a newer proposal from a newer turn. Clearing whatever is current
+   * would take that newer review off screen unapproved, and the user would
+   * never see the change the coach had just offered them.
+   *
+   * So the settlement names the proposal it belongs to, and is ignored unless
+   * that is still the one on screen. `proposalId` is the server's own identity
+   * for the offer, unique per recorded proposal, so this also covers a reply
+   * that arrived on a different thread.
+   */
+  function settle(settledProposalId: string): void {
+    setProposal((current) =>
+      current?.proposalId === settledProposalId ? null : current,
+    );
+  }
+
   async function stop(): Promise<void> {
     if (pending === null || threadId === null) return;
     try {
@@ -346,7 +368,7 @@ export function CoachConversation({
           <CoachProposalReview
             proposal={proposal}
             coachName={coachName}
-            onSettled={() => setProposal(null)}
+            onSettled={() => settle(proposal.proposalId)}
           />
         ) : null}
 

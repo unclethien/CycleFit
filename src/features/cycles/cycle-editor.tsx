@@ -12,13 +12,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { FormProvider, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/controls";
-import { openSheet } from "@/features/ui/sheet-store";
+import { getUiState, openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";
 import {
@@ -184,7 +184,12 @@ function DiscardConfirm({
         {busy ? "Discarding…" : "Discard"}
       </Button>
       <div style={{ height: 8 }} />
-      <Button variant="ghost" onClick={close} data-testid="delete-cycle-cancel">
+      <Button
+        variant="ghost"
+        onClick={close}
+        data-autofocus
+        data-testid="delete-cycle-cancel"
+      >
         Keep it
       </Button>
     </div>
@@ -196,6 +201,7 @@ export function CycleEditor({
   aiEnabled = false,
   unitSystem = "imperial",
   resetControl = null,
+  swapControl = null,
   coachEntry = null,
 }: {
   cycle?: EditableCycle;
@@ -211,6 +217,11 @@ export function CycleEditor({
    * the offline queue's provider and the editor itself does not.
    */
   resetControl?: ReactNode;
+  /**
+   * The swap control for an active cycle, mounted by the page for the same
+   * reason the reset one is: it needs the offline queue's provider.
+   */
+  swapControl?: ReactNode;
   /** The coach entry point, when this deployment has a coach to enter. */
   coachEntry?: ReactNode;
 }) {
@@ -283,8 +294,18 @@ export function CycleEditor({
    */
   const [cycleId, setCycleId] = useState<string | null>(cycle?.id ?? null);
 
+  /**
+   * Why a save was asked for, which decides what happens after it lands.
+   *
+   * A save on its own is the end of the action, so it returns to the saved
+   * cycle's own screen. A save on the way to starting is a step, and
+   * navigating there would unmount the editor mid-flight and strand the
+   * activation that was the point of the tap.
+   */
+  type SaveIntent = "save" | "start";
+
   const save = useMutation({
-    mutationFn: (plan: CyclePlan) =>
+    mutationFn: ({ plan }: { plan: CyclePlan; intent: SaveIntent }) =>
       cycleId === null
         ? fetchJson<{ cycleId: string }>("/api/cycles", {
             method: "POST",
@@ -302,19 +323,23 @@ export function CycleEditor({
        * A save is a baseline for the values it SENT, and for nothing else.
        *
        * Typing continues while the request is in flight, and those edits are
-       * newer than the server's copy. Marking the form clean would then let
-       * "Start this cycle" activate a plan the user has already changed —
-       * silently, since the screen still shows the newer one — and navigating
-       * or resetting would discard the edits outright. So when the values have
-       * moved on, this does neither: the edits stay, the form stays dirty, and
-       * activation stays closed until they are saved too.
+       * newer than the server's copy. Marking the form clean would then let a
+       * start activate a plan the user has already changed — silently, since
+       * the screen still shows the newer one — and navigating or resetting
+       * would discard the edits outright. So when the values have moved on,
+       * this does neither: the edits stay and the form stays dirty. The start
+       * path checks the same fingerprint again before it activates anything.
        */
-      if (planFingerprint(form.getValues()) !== planFingerprint(submitted)) return;
+      if (planFingerprint(form.getValues()) !== planFingerprint(submitted.plan)) return;
 
       // Re-baselined on the values themselves rather than on the submitted
       // payload: they are equal here, and the form's own shape is what its
       // dirty comparison is made against.
       form.reset(form.getValues());
+
+      // The start path navigates to /today once the cycle is actually live.
+      if (submitted.intent === "start") return;
+
       router.push(`/plan/${saved.cycleId}`);
       router.refresh();
     },
@@ -327,8 +352,13 @@ export function CycleEditor({
    * that keeps finish-workout and plan approval off the optimistic path.
    */
   const activate = useMutation({
-    mutationFn: () =>
-      fetchJson<{ activatedAt: string }>(`/api/cycles/${cycle?.id}/activate`, {
+    /**
+     * The id comes from the caller rather than from the prop: a draft saved
+     * for the first time on the way to starting exists only as the id its
+     * POST handed back, and the prop is still undefined.
+     */
+    mutationFn: (id: string) =>
+      fetchJson<{ activatedAt: string }>(`/api/cycles/${id}/activate`, {
         method: "POST",
       }),
     onSuccess: () => {
@@ -376,16 +406,154 @@ export function CycleEditor({
 
   const endsOn = startsOn ? cycleEndDate(startsOn) : null;
 
+  /** Whether the screen is showing something the server has not been told about. */
+  const unsaved = form.formState.isDirty;
+
   /**
-   * Whether the screen is showing something the server has not been told about.
+   * A start that stopped because the plan moved while it was being saved.
    *
-   * The whole reason activation is gated. Activation reads the persisted cycle,
-   * so starting one while edits are on screen would begin a fortnight of the
-   * plan the user can see they have changed — and the two mutations touch the
-   * same row, so letting them overlap would race besides.
+   * The edits are kept and nothing is activated: the alternative is to begin a
+   * fortnight of a plan the user can see they have already changed.
    */
-  const unsaved = isDraft && form.formState.isDirty;
-  const activationBlocked = unsaved || save.isPending || activate.isPending;
+  const [staleStart, setStaleStart] = useState(false);
+
+  /**
+   * One operation on this cycle at a time, decided synchronously.
+   *
+   * Every action below writes the same row — a save edits it, a start saves
+   * and then activates it, regenerating and the deterministic swap replace it,
+   * and a discard deletes it. `busy` disables their controls, but only from
+   * the render that follows the first tap: two taps dispatched before React
+   * re-renders both read an enabled button, and on a new draft that is two
+   * validations and two POSTs, leaving a second cycle behind. A ref is the
+   * only thing already true by the time the second handler runs.
+   *
+   * Held by whichever action took it until that action is finished — for a
+   * start, across both its save and its activation, because they are one
+   * operation and a save landing between them is exactly what must not happen.
+   */
+  const operationInFlight = useRef(false);
+
+  function beginOperation(): boolean {
+    if (operationInFlight.current) return false;
+    operationInFlight.current = true;
+    return true;
+  }
+
+  function endOperation(): void {
+    operationInFlight.current = false;
+  }
+
+  /**
+   * The sheets this editor opened, so a start can take them off the screen.
+   *
+   * Sheets render outside the form, so the fieldset that locks the editor
+   * cannot reach them: one left open writes into the plan through `setValue`
+   * for as long as it is up, including while the activation it would
+   * invalidate is in flight. Tracked by handle rather than closed with
+   * `closeAll()` so this only ever dismisses its own sheets, never something
+   * another feature put on the stack.
+   */
+  const editorSheets = useRef(new Set<SheetHandle>());
+
+  function trackSheet(handle: SheetHandle): void {
+    // Sheets closed by their own button, the backdrop or Escape never come
+    // back through the handle, so stale ones are pruned as new ones arrive.
+    const open = new Set(getUiState().sheets.map((sheet) => sheet.id));
+    for (const tracked of editorSheets.current) {
+      if (!open.has(tracked.id)) editorSheets.current.delete(tracked);
+    }
+    editorSheets.current.add(handle);
+  }
+
+  function dismissEditorSheets(): void {
+    for (const handle of editorSheets.current) handle.close();
+    editorSheets.current.clear();
+  }
+
+  const [starting, setStarting] = useState(false);
+
+  /**
+   * Starting the plan that is on screen: validate, save what is not saved, and
+   * activate the cycle that was actually persisted.
+   *
+   * The save and the activation touch the same row, and the replacement
+   * actions below delete it outright, so the whole thing runs as one busy
+   * lifetime with the editor locked. A draft the server already holds is
+   * activated as it stands — there is nothing to send, and re-validating a
+   * plan the user has not touched could only refuse a cycle they were
+   * previously able to start.
+   */
+  async function startPlan(): Promise<void> {
+    if (!beginOperation()) return;
+    setStarting(true);
+    setStaleStart(false);
+
+    /**
+     * Taken off the screen before anything is sent, and for the whole
+     * operation rather than for the save alone.
+     *
+     * The fingerprint check below catches a plan that moved while it was
+     * being stored, but nothing catches one that moves after that check and
+     * before the activation lands — and an open settings sheet can still
+     * write during exactly that window. Removing the sheets is what closes
+     * it; the check stays as the second line.
+     */
+    dismissEditorSheets();
+
+    try {
+      if (cycleId !== null && !unsaved) {
+        await activate.mutateAsync(cycleId);
+        return;
+      }
+
+      let target: string | undefined;
+
+      // `handleSubmit` is what runs the resolver, so an invalid plan never
+      // reaches the save — and therefore never reaches activation either.
+      await form.handleSubmit(async (values) => {
+        const saved = await save.mutateAsync({ plan: values, intent: "start" });
+
+        /**
+         * The plan as it stands NOW, against the plan that was just stored.
+         *
+         * The editor is locked while this runs, but a sheet opened before the
+         * tap renders outside it and writes through `setValue` regardless. If
+         * one did, the saved cycle is no longer what the screen shows, and
+         * activating it would start the wrong fortnight.
+         */
+        if (planFingerprint(form.getValues()) !== planFingerprint(values)) {
+          setStaleStart(true);
+          return;
+        }
+
+        target = saved.cycleId;
+      })();
+
+      if (target === undefined) return;
+
+      await activate.mutateAsync(target);
+    } catch {
+      // Both mutations carry their own error, and both are reported below.
+    } finally {
+      endOperation();
+      setStarting(false);
+    }
+  }
+
+  /**
+   * Whether anything is already touching this cycle.
+   *
+   * The visible half of the guard above: the ref refuses a second action, and
+   * this dims the controls so one is not invited in the first place.
+   */
+  const busy =
+    starting ||
+    save.isPending ||
+    activate.isPending ||
+    regenerate.isPending ||
+    useDeterministic.isPending ||
+    discard.isPending;
 
   /**
    * The cycle this draft was planned to follow, and how it differs from it.
@@ -410,6 +578,13 @@ export function CycleEditor({
           <div className="sub">
             {startsOn && endsOn ? formatDateRange(startsOn, endsOn) : "Fourteen days"}
           </div>
+          {/* Said on the draft itself, so "start" reads as the thing that has
+              not happened yet rather than as one of two ways to save. */}
+          {isDraft ? (
+            <span className="tag draftstatus" data-testid="draft-status">
+              Not started yet
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -419,9 +594,13 @@ export function CycleEditor({
           draft={cycle.draft}
           aiEnabled={aiEnabled}
           regenerating={regenerate.isPending}
+          // Replacing the draft while it is being saved or started would race
+          // the request already in flight against the row it deletes.
+          disabled={busy}
           error={regenerate.isError ? regenerate.error.message : null}
           showWarnings={previousCycleId === null || diff === null}
           onRegenerate={() => {
+            if (!beginOperation()) return;
             regenerate
               // A draft that follows a cycle is planned again from that
               // cycle's review, which is where its allowed actions live.
@@ -430,7 +609,8 @@ export function CycleEditor({
                 router.push(`/plan/${generated.cycleId}`);
                 router.refresh();
               })
-              .catch(() => undefined);
+              .catch(() => undefined)
+              .finally(endOperation);
           }}
         />
       )}
@@ -458,19 +638,42 @@ export function CycleEditor({
 
       {cycle?.status === "active" ? resetControl : null}
 
+      {cycle?.status === "active" ? swapControl : null}
+
       <FormProvider {...form}>
         <form
           noValidate
           data-testid="cycle-form"
           onSubmit={(event) => {
+            setStaleStart(false);
+
+            // A save started while a start is mid-flight would land between
+            // that start's own save and its activation.
+            if (!beginOperation()) {
+              event.preventDefault();
+              return;
+            }
+
             // The `.catch` discards the rejection at this call site only; the
             // mutation's own isError/error still drive the message below.
-            void form.handleSubmit((values) =>
-              save.mutateAsync(values).catch(() => undefined),
-            )(event);
+            void form
+              .handleSubmit((values) =>
+                save
+                  .mutateAsync({ plan: values, intent: "save" })
+                  .catch(() => undefined),
+              )(event)
+              // Released on a refused validation too, where no request was
+              // ever made and the user is expected to fix it and try again.
+              .finally(endOperation);
           }}
         >
-          <fieldset disabled={!isDraft} className="cyclefields">
+          {/*
+            Locked while a start runs, and not while an ordinary save does: a
+            save leaves the user typing and keeps whatever they type, but a
+            start is about to make this plan live and must not have the plan
+            change underneath it.
+          */}
+          <fieldset disabled={!isDraft || starting} className="cyclefields">
             <section className="card">
               <div className="q">
                 <label className="lbl" htmlFor="starts-on-input">
@@ -511,6 +714,7 @@ export function CycleEditor({
                 exerciseNames={exerciseNames}
                 lateralities={lateralities}
                 modalities={modalities}
+                onOpenSheet={trackSheet}
                 onNameExercise={(exercise) => {
                   setExerciseNames((current) =>
                     new Map(current).set(exercise.id, exercise.name),
@@ -538,102 +742,126 @@ export function CycleEditor({
           ) : null}
 
           {isDraft ? (
-            <Button
-              type="submit"
-              variant="primary"
-              icon="check"
-              disabled={save.isPending || activate.isPending}
-              data-testid="save-cycle"
-            >
-              {save.isPending ? "Saving…" : "Save cycle"}
-            </Button>
+            <section className="cycleactions">
+              {activate.isError ? (
+                <p className="small err" role="alert" data-testid="activate-error">
+                  {activate.error.message}
+                </p>
+              ) : null}
+
+              {staleStart ? (
+                <p className="small err" role="alert" data-testid="start-stale-edits">
+                  The plan changed while it was being saved, so it was not started. Your
+                  changes are saved on screen — start it again to begin this version.
+                </p>
+              ) : null}
+
+              {/*
+                The one thing to do next (DESIGN_SYSTEM §6): starting is what
+                the draft is for, and saving it is how it waits. Starting saves
+                first, so the secondary action is never a prerequisite.
+              */}
+              <Button
+                variant="primary"
+                icon="play"
+                disabled={busy}
+                onClick={() => void startPlan()}
+                data-testid="activate-cycle"
+              >
+                {starting ? "Starting…" : "Start this plan"}
+              </Button>
+
+              <Button
+                type="submit"
+                variant="tinted"
+                icon="check"
+                disabled={busy}
+                data-testid="save-cycle"
+              >
+                {save.isPending && !starting ? "Saving…" : "Save draft"}
+              </Button>
+
+              {cycle !== undefined && cycle.status === "draft" ? (
+                <>
+                  {/* Only a model's plan has a deterministic alternative to
+                      fall back to: the engine's own draft already is one. */}
+                  {reviewDraft && cycle.source === "ai" && previousCycleId !== null ? (
+                    <>
+                      {useDeterministic.isError ? (
+                        <p
+                          className="small err"
+                          role="alert"
+                          data-testid="use-deterministic-instead-error"
+                        >
+                          {useDeterministic.error.message}
+                        </p>
+                      ) : null}
+                      <Button
+                        variant="tinted"
+                        icon="clipboard"
+                        disabled={busy}
+                        onClick={() => {
+                          if (!beginOperation()) return;
+                          void useDeterministic
+                            .mutateAsync(previousCycleId)
+                            .catch(() => undefined)
+                            .finally(endOperation);
+                        }}
+                        data-testid="use-deterministic-instead"
+                      >
+                        {useDeterministic.isPending
+                          ? "Planning…"
+                          : "Use the deterministic plan instead"}
+                      </Button>
+                    </>
+                  ) : null}
+
+                  <Button
+                    variant="ghost"
+                    icon="trash"
+                    disabled={busy}
+                    data-testid="delete-cycle"
+                    onClick={() =>
+                      trackSheet(
+                        openSheet(
+                          (close) => (
+                            <DiscardConfirm
+                              onConfirm={async () => {
+                                /**
+                                 * Checked here rather than on the button that
+                                 * opened this: a confirmation already on
+                                 * screen when something else begins is outside
+                                 * the editor, and none of the dimming below
+                                 * reaches it.
+                                 */
+                                if (!beginOperation()) {
+                                  throw new Error(
+                                    "Something else is changing this plan just now. Try again in a moment.",
+                                  );
+                                }
+                                try {
+                                  return await discard.mutateAsync();
+                                } finally {
+                                  endOperation();
+                                }
+                              }}
+                              close={close}
+                              reviewDraft={reviewDraft}
+                            />
+                          ),
+                          { kind: "center" },
+                        ),
+                      )
+                    }
+                  >
+                    {reviewDraft ? "Reject this plan" : "Discard this draft"}
+                  </Button>
+                </>
+              ) : null}
+            </section>
           ) : null}
         </form>
       </FormProvider>
-
-      {cycle !== undefined && cycle.status === "draft" ? (
-        <section className="cycleactions">
-          {activate.isError ? (
-            <p className="small err" role="alert" data-testid="activate-error">
-              {activate.error.message}
-            </p>
-          ) : null}
-
-          {/*
-            Said beside the button rather than behind a tooltip or a toast the
-            tap would have to produce: the reason a disabled control is disabled
-            belongs where the control is, and this one is an instruction.
-          */}
-          {activationBlocked && !activate.isPending ? (
-            <p className="small dim" data-testid="activate-needs-save">
-              {save.isPending
-                ? "Saving your changes. Starting will be available once they are stored."
-                : "Save your changes first. Starting now would use the last plan you saved, not the one on screen."}
-            </p>
-          ) : null}
-
-          <Button
-            variant="tinted"
-            icon="play"
-            disabled={activationBlocked}
-            onClick={() => void activate.mutateAsync().catch(() => undefined)}
-            data-testid="activate-cycle"
-          >
-            {activate.isPending ? "Starting…" : "Start this cycle"}
-          </Button>
-
-          {/* Only a model's plan has a deterministic alternative to fall back
-              to: the engine's own draft already is one. */}
-          {reviewDraft && cycle.source === "ai" && previousCycleId !== null ? (
-            <>
-              {useDeterministic.isError ? (
-                <p
-                  className="small err"
-                  role="alert"
-                  data-testid="use-deterministic-instead-error"
-                >
-                  {useDeterministic.error.message}
-                </p>
-              ) : null}
-              <Button
-                variant="tinted"
-                icon="clipboard"
-                disabled={useDeterministic.isPending}
-                onClick={() =>
-                  void useDeterministic
-                    .mutateAsync(previousCycleId)
-                    .catch(() => undefined)
-                }
-                data-testid="use-deterministic-instead"
-              >
-                {useDeterministic.isPending
-                  ? "Planning…"
-                  : "Use the deterministic plan instead"}
-              </Button>
-            </>
-          ) : null}
-
-          <Button
-            variant="ghost"
-            icon="trash"
-            data-testid="delete-cycle"
-            onClick={() =>
-              openSheet(
-                (close) => (
-                  <DiscardConfirm
-                    onConfirm={() => discard.mutateAsync()}
-                    close={close}
-                    reviewDraft={reviewDraft}
-                  />
-                ),
-                { kind: "center" },
-              )
-            }
-          >
-            {reviewDraft ? "Reject this plan" : "Discard this draft"}
-          </Button>
-        </section>
-      ) : null}
     </main>
   );
 }

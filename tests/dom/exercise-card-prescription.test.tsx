@@ -13,6 +13,7 @@ import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * The engine's prescription on the card: the row seeds from it ahead of last
@@ -200,6 +201,7 @@ async function renderWith(prescription: Prescription | null): Promise<QueryClien
         <Sheets />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
   return queryClient;
 }

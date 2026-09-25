@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CycleEditor } from "@/features/cycles/cycle-editor";
-import { resetUi } from "@/features/ui/sheet-store";
+import { openSheet, resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { CYCLE_DAY_COUNT, cyclePlanSchema } from "@/lib/cycles/plan-input";
 import type { EditableCycle } from "@/server/repositories/cycle-editor";
@@ -196,6 +196,19 @@ beforeEach(() => {
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           ),
+        );
+      }
+
+      // A PUT edits the cycle in its own URL and answers with that id; only a
+      // POST mints a new one. Answering both with the same literal would hide
+      // an activation that started the wrong cycle.
+      const edited = /^\/api\/cycles\/([^/]+)$/.exec(url);
+      if (init?.method === "PUT" && edited) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ cycleId: edited[1] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
         );
       }
 
@@ -463,6 +476,33 @@ describe("cycle editor", () => {
     expect(router.push).not.toHaveBeenCalledWith("/plan");
   });
 
+  it("opens the discard confirmation named, Discard on top and focus on Keep it", async () => {
+    const user = userEvent.setup();
+    renderEditor({ ...activeCycle(), status: "draft" });
+
+    await user.click(screen.getByTestId("delete-cycle"));
+
+    const dialog = screen.getByRole("dialog", { name: "Discard this draft?" });
+    const discard = within(dialog).getByTestId("delete-cycle-confirmed");
+    const keep = within(dialog).getByTestId("delete-cycle-cancel");
+    expect(
+      discard.compareDocumentPosition(keep) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("discards nothing when Enter is held on the button that opened the confirmation", async () => {
+    const user = userEvent.setup();
+    renderEditor({ ...activeCycle(), status: "draft" });
+    screen.getByTestId("delete-cycle").focus();
+
+    // The press that opens the confirmation keeps repeating inside it.
+    await user.keyboard("{Enter>15/}");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.some((request) => request.method === "DELETE")).toBe(false);
+  });
+
   it("offers activation on a draft and does not pretend it succeeded", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", () =>
@@ -712,9 +752,10 @@ describe("cycle editor", () => {
  * Starting a cycle activates what the SERVER holds, not what is on screen.
  *
  * The two are the same only right after a save, and the plan screen has no
- * autosave: every other moment the user can see one fortnight and begin a
- * different one. Nothing here weakens the server's own refusal — the 409 test
- * above still stands — it closes the door before the request is made.
+ * autosave. Starting therefore saves first and activates the cycle that save
+ * resolved to — never the one that happened to be on the prop, and never a
+ * plan the screen has since moved on from. Nothing here weakens the server's
+ * own refusal; the 409 test above still stands.
  */
 describe("starting a draft cycle", () => {
   /** A saved draft, exactly as the server handed it over. */
@@ -722,38 +763,761 @@ describe("starting a draft cycle", () => {
     return { ...activeCycle(), status: "draft" };
   }
 
-  it("offers to start a draft nobody has touched", () => {
+  /** Every request this editor made, in the order it made them. */
+  function requestLog(): string[] {
+    return sent.map((request) => `${request.method ?? "GET"} ${request.url}`);
+  }
+
+  it("makes starting the primary action and saving the secondary one", () => {
+    renderEditor(savedDraft());
+
+    const start = screen.getByTestId("activate-cycle");
+    const save = screen.getByTestId("save-cycle");
+
+    // The one thing to do next is painted as such, and it is what the draft is
+    // for; saving it is how it waits (docs/DESIGN_SYSTEM.md §6).
+    expect(start.className).toContain("primary");
+    expect(start.textContent).toContain("Start this plan");
+    expect(save.className).toContain("tinted");
+    expect(save.className).not.toContain("primary");
+    expect(save.textContent).toContain("Save draft");
+
+    // Reading order matches that hierarchy.
+    expect(start.compareDocumentPosition(save)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("says a draft has not started, and says nothing of the sort once it has", () => {
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={savedDraft()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("draft-status").textContent).toContain("Not started yet");
+    unmount();
+
+    // A cycle being trained on is not waiting to be started.
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={activeCycle()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("draft-status")).toBeNull();
+  });
+
+  it("starts a draft nobody has touched without saving it again", async () => {
+    const user = userEvent.setup();
     renderEditor(savedDraft());
 
     expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false);
-    expect(screen.queryByTestId("activate-needs-save")).toBeNull();
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    // Nothing changed, so there is nothing to write: a save here would be a
+    // pointless round trip and a second chance to fail.
+    expect(requestLog()).toEqual([`POST /api/cycles/${savedDraft().id}/activate`]);
   });
 
-  it("closes starting while an edit is unsaved, and says why", async () => {
+  it("saves the plan on screen before starting it", async () => {
     const user = userEvent.setup();
     renderEditor(savedDraft());
 
     await user.type(screen.getByTestId("cycle-goal-input"), " harder");
-
-    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByTestId("activate-needs-save")).toBeDefined();
-
-    // Disabled rather than merely discouraged: the tap must not reach the route.
     await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    // Saved first, then started, in that order — the other way round would
+    // begin a fortnight of the plan the user had already changed.
+    expect(requestLog()).toEqual([
+      `PUT /api/cycles/${savedDraft().id}`,
+      `POST /api/cycles/${savedDraft().id}/activate`,
+    ]);
+    expect((sent[0]?.body as { goal: string }).goal).toBe("Peak harder");
+    // The save was a step, not the destination: it must not have navigated
+    // away mid-flight and stranded the activation.
+    expect(router.push).not.toHaveBeenCalledWith(`/plan/${savedDraft().id}`);
+  });
+
+  it("starts the cycle a first save created, not the one on the prop", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    // There was no cycle to activate until the POST answered with one.
+    expect(requestLog().filter((entry) => entry.includes("/api/cycles"))).toEqual([
+      "POST /api/cycles",
+      "POST /api/cycles/new-cycle-id/activate",
+    ]);
+    expect(router.push).not.toHaveBeenCalledWith("/plan/new-cycle-id");
+  });
+
+  it("does not start a plan that does not validate", async () => {
+    const user = userEvent.setup();
+    renderEditor(savedDraft());
+
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("rest-toggle-0"));
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    await waitFor(() => expect(screen.getByTestId("day-error-0")).toBeDefined());
+    // Neither half of the operation ran: an invalid plan is not saved, and a
+    // plan that was not saved is certainly not activated.
+    expect(sent.some((request) => request.url.includes("/api/cycles"))).toBe(false);
+    expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+
+  it("does not start anything when the save it needs is refused", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ error: { code: "conflict", message: "Already active." } }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
+    );
+
+    renderEditor(savedDraft());
+
+    await user.clear(screen.getByTestId("cycle-goal-input"));
+    await user.type(screen.getByTestId("cycle-goal-input"), "Unsaved");
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    expect(await screen.findByTestId("save-error")).toBeDefined();
+    // The edits survive the refusal, and the cycle is untouched.
+    expect((screen.getByTestId("cycle-goal-input") as HTMLInputElement).value).toBe(
+      "Unsaved",
+    );
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
+    expect(router.push).not.toHaveBeenCalledWith("/today");
+  });
+
+  it("keeps the draft it saved and retries when activation is refused", async () => {
+    const user = userEvent.setup();
+    let refusals = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        // Refused once, then allowed: the retry has to be able to succeed, or
+        // "keeps the saved draft" would only mean "fails forever against it".
+        if (url.endsWith("/activate")) {
+          refusals += 1;
+          if (refusals === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  error: {
+                    code: "conflict",
+                    message: "You already have an active cycle.",
+                  },
+                }),
+                { status: 409, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(JSON.stringify({ cycleId: "new-cycle-id" }), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+
+    renderEditor();
+
+    await user.click(screen.getByTestId("activate-cycle"));
+    expect(await screen.findByTestId("activate-error")).toBeDefined();
+    expect(router.push).not.toHaveBeenCalledWith("/today");
+
+    // The draft the first attempt created is still the draft being started;
+    // the retry edits it rather than leaving a second one behind.
+    await user.type(screen.getByTestId("cycle-goal-input"), "Second go");
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    // And the retry gets all the way through: activated, and on /today.
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    expect(
+      sent.filter((request) => request.url === "/api/cycles/new-cycle-id"),
+    ).toHaveLength(1);
+    expect(sent.filter((request) => request.url === "/api/cycles")).toHaveLength(1);
+    expect(
+      sent.find((request) => request.url === "/api/cycles/new-cycle-id")?.method,
+    ).toBe("PUT");
+    expect(sent.filter((request) => request.url.endsWith("/activate"))).toHaveLength(2);
+  });
+
+  it("starts once when the button is tapped twice", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor(savedDraft());
+
+    // Dispatched back to back, with no render in between: a guard held in
+    // state would still read "idle" on the second tap and start twice.
+    const start = screen.getByTestId("activate-cycle");
+    start.click();
+    start.click();
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    expect(sent.filter((request) => request.url.endsWith("/activate"))).toHaveLength(1);
+  });
+
+  /**
+   * The sheets render outside the editor's tree, so the fieldset that locks
+   * the form while a start runs cannot reach them: one opened before the tap
+   * still writes through `setValue`. Caught before activation rather than
+   * prevented, because the edit is legitimate — it is the activation that is
+   * no longer about the plan on screen.
+   */
+  it("takes its own sheets off the screen before it starts anything", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    renderEditor(savedDraft());
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(screen.getByTestId("exercise-settings")).toBeDefined();
+
+    // The picker's own lookups are not part of what starting sends.
+    sent = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    await user.click(screen.getByTestId("activate-cycle"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(
+      (sent[0]?.body as { days: { exercises: { sets: number }[] }[] }).days[0]
+        ?.exercises[0]?.sets,
+    ).toBe(3);
+
+    /**
+     * The sheet is gone, so the write it offered is gone with it.
+     *
+     * The fieldset cannot reach a sheet — it renders outside the form — so the
+     * only way to stop one editing a plan that is being made live is to take
+     * it off the screen. Three sets is what was sent, and three sets is what
+     * there is no longer any control to change.
+     */
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("sets-0-0")).toBeNull();
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    // Saved, then activated: the plan that went live is the one that was sent.
+    expect(sent.map((request) => `${request.method ?? "GET"} ${request.url}`)).toEqual([
+      `PUT /api/cycles/${savedDraft().id}`,
+      `POST /api/cycles/${savedDraft().id}/activate`,
+    ]);
+    expect(screen.queryByTestId("start-stale-edits")).toBeNull();
+  });
+
+  /**
+   * The window the fingerprint check alone does not cover.
+   *
+   * That check compares the plan against what was stored, so it closes the
+   * save interval. It says nothing about the interval AFTER it — between the
+   * check and the activation landing — and a sheet left open writes through
+   * `setValue` for the whole of it. An edit made there would be invisibly
+   * abandoned: the activation starts the values already persisted and
+   * navigates away from the newer ones.
+   */
+  it("leaves nothing open to edit through while the activation is in flight", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const heldActivation = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    renderEditor(savedDraft());
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(screen.getByTestId("exercise-settings")).toBeDefined();
+
+    sent = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        // The save lands at once; only the activation is held open.
+        if (url.endsWith("/activate")) {
+          return heldActivation.then(
+            () =>
+              new Response(
+                JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    // Saved, and now waiting on the activation.
+    await waitFor(() =>
+      expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(true),
+    );
+    expect(screen.getByTestId("activate-cycle").textContent).toContain("Starting…");
+
+    // Mid-activation, there is no sheet and no stepper to write through.
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("sets-0-0")).toBeNull();
+    // Nor does the row re-open one: the editor is locked while a start runs.
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    const activation = sent.find((request) => request.url.endsWith("/activate"));
+    expect(activation?.url).toBe(`/api/cycles/${savedDraft().id}/activate`);
+  });
+
+  /**
+   * A sheet the editor never opened itself.
+   *
+   * `SelectRow` opens its option list from inside whichever settings sheet is
+   * up, so the editor's own `openSheet` call is not what put it on the stack
+   * and the handle it would be dismissed by is not one the editor holds.
+   * Closing the settings sheet removes that id alone, and the selector stays —
+   * still holding a callback that writes straight into the plan.
+   */
+  it("takes a selector opened inside its own sheet off the screen too", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const heldActivation = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    renderEditor(savedDraft());
+    await addExercise(user, 0, SQUAT);
+
+    // A group, and its kind selector open on top of the group's own sheet.
+    await user.click(screen.getByTestId("add-group-0"));
+    expect(screen.getByTestId("group-settings-0-0")).toBeDefined();
+    await user.click(screen.getByTestId("group-kind-0-0"));
+    expect(screen.getByTestId("pick-group-kind-0-0-circuit")).toBeDefined();
+
+    sent = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        // The save lands at once; only the activation is held open.
+        if (url.endsWith("/activate")) {
+          return heldActivation.then(
+            () =>
+              new Response(
+                JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }),
+    );
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    // Saved, and now waiting on the activation: the exposed window.
+    await waitFor(() =>
+      expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(true),
+    );
+
+    // Both are gone — dismissing the parent is not enough on its own.
+    expect(screen.queryByTestId("group-settings-0-0")).toBeNull();
+    expect(screen.queryByTestId("pick-group-kind-0-0-circuit")).toBeNull();
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    // Nothing wrote a kind after the plan was stored, so the plan that was
+    // saved and the plan that went live are the same one.
+    expect(screen.queryByTestId("start-stale-edits")).toBeNull();
+    expect(requestLog()).toEqual([
+      `PUT /api/cycles/${savedDraft().id}`,
+      `POST /api/cycles/${savedDraft().id}/activate`,
+    ]);
+  });
+
+  /**
+   * The same gap reached through the exercise sheet rather than the group's,
+   * and held at the save rather than the activation.
+   *
+   * Exercise settings open selectors of their own for the progression rule and
+   * for the group, each an independent sheet holding a `setValue` callback.
+   */
+  it("takes a progression selector off the screen while the save is in flight", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const heldSave = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    renderEditor(savedDraft());
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("progression-0-0"));
+    expect(screen.getByTestId("pick-progression-0-0-linear")).toBeDefined();
+
+    sent = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return heldSave.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    await user.click(screen.getByTestId("activate-cycle"));
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    // The rule the plan was saved with has no control left to change it.
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("pick-progression-0-0-linear")).toBeNull();
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(screen.queryByTestId("start-stale-edits")).toBeNull();
+  });
+
+  /**
+   * Dismissal is the editor's own business, and stops there.
+   *
+   * The cheap fix for all of the above is `closeAll()`, which would also wipe
+   * whatever another feature had on the stack — a coach reply, an install
+   * prompt — for a start that has nothing to do with it.
+   */
+  it("leaves a sheet it did not open alone", async () => {
+    const user = userEvent.setup();
+
+    renderEditor(savedDraft());
+    await addExercise(user, 0, SQUAT);
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    await user.click(screen.getByTestId("progression-0-0"));
+
+    // Something else entirely, on top of the editor's own stack.
+    openSheet(() => <div data-testid="unrelated-sheet">Elsewhere</div>);
+    expect(await screen.findByTestId("unrelated-sheet")).toBeDefined();
+
+    await user.click(screen.getByTestId("activate-cycle"));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    expect(screen.queryByTestId("exercise-settings")).toBeNull();
+    expect(screen.queryByTestId("pick-progression-0-0-linear")).toBeNull();
+    expect(screen.getByTestId("unrelated-sheet")).toBeDefined();
+  });
+
+  /**
+   * Two different actions, dispatched before React can dim either control.
+   *
+   * `busy` only disables a button from the render after the first tap, so a
+   * guard that lives in rendering is no guard at all here. On a new draft both
+   * handlers would validate and both would POST, leaving a second cycle behind
+   * and racing a save into the middle of the start's own save and activation.
+   */
+  it("creates one cycle when start and save are both tapped at once", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: "new-cycle-id" }), {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor();
+
+    screen.getByTestId("activate-cycle").click();
+    screen.getByTestId("save-cycle").click();
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+
+    // One create, and the start's own navigation — not the save's.
+    expect(sent.filter((request) => request.url === "/api/cycles")).toHaveLength(1);
+    expect(router.push).not.toHaveBeenCalledWith("/plan/new-cycle-id");
+    expect(sent.filter((request) => request.url.endsWith("/activate"))).toHaveLength(1);
+  });
+
+  it("refuses a start while a save it did not ask for is still in flight", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: "new-cycle-id" }), {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor();
+
+    // The other order: the save takes the guard, so the start stands down.
+    screen.getByTestId("save-cycle").click();
+    screen.getByTestId("activate-cycle").click();
+
+    await waitFor(() =>
+      expect(sent.some((request) => request.url === "/api/cycles")).toBe(true),
+    );
+    release();
+
+    // The save finishes as a save: back to the cycle it created, not /today.
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/plan/new-cycle-id"));
+    expect(sent.filter((request) => request.url === "/api/cycles")).toHaveLength(1);
     expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
   });
 
-  it("opens starting again once the edit has been saved", async () => {
+  /**
+   * A confirmation already on screen is outside the editor.
+   *
+   * It is the editor's own sheet, so a start takes it off the screen with the
+   * rest of them: a confirm left up could delete the very row the activation
+   * behind it is making live.
+   */
+  it("takes an open discard confirmation off the screen when a start begins", async () => {
     const user = userEvent.setup();
+
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ activatedAt: "2026-09-21T00:00:00.000Z" }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
     renderEditor(savedDraft());
 
-    await user.type(screen.getByTestId("cycle-goal-input"), " harder");
-    await user.click(screen.getByTestId("save-cycle"));
+    await user.click(screen.getByTestId("delete-cycle"));
+    expect(screen.getByTestId("delete-cycle-confirm")).toBeDefined();
+
+    await user.click(screen.getByTestId("activate-cycle"));
+
+    // Gone, so there is no Discard button left to press against a cycle that
+    // is on its way to being active.
+    expect(screen.queryByTestId("delete-cycle-confirm")).toBeNull();
+    expect(screen.queryByTestId("delete-cycle-confirmed")).toBeNull();
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/today"));
+    expect(sent.some((request) => request.method === "DELETE")).toBe(false);
+  });
+
+  /**
+   * The guard taken from inside a sheet, and honoured outside it.
+   *
+   * Both clicks land before React re-renders, so `activate-cycle` is still
+   * enabled in the DOM when the second one arrives: only the ref is already
+   * true. Without it, a start would activate a row a DELETE is in flight
+   * against.
+   */
+  it("refuses a start while a discard the user confirmed is still in flight", async () => {
+    const user = userEvent.setup();
+
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+
+        return held.then(
+          () =>
+            new Response(JSON.stringify({ cycleId: savedDraft().id }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+      }),
+    );
+
+    renderEditor(savedDraft());
+
+    await user.click(screen.getByTestId("delete-cycle"));
+
+    // Same tick: the confirm's own button takes the guard from inside the
+    // sheet, and the start that follows it has to stand down.
+    screen.getByTestId("delete-cycle-confirmed").click();
+    screen.getByTestId("activate-cycle").click();
 
     await waitFor(() =>
-      expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(false),
+      expect(sent.some((request) => request.method === "DELETE")).toBe(true),
     );
-    expect(screen.queryByTestId("activate-needs-save")).toBeNull();
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
+
+    release();
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/plan"));
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
   });
 
   /**
@@ -804,28 +1568,45 @@ describe("starting a draft cycle", () => {
 
     release();
     await waitFor(() =>
-      expect(screen.getByTestId("save-cycle").textContent).toBe("Save cycle"),
+      expect(screen.getByTestId("save-cycle").textContent).toBe("Save draft"),
     );
 
-    // B is what the user last typed, so B is what stays on screen, stays
-    // unsaved, and keeps the cycle from starting on A.
+    // B is what the user last typed, so B is what stays on screen and stays
+    // unsaved; nothing navigated away from it, and A was never made live.
     expect((screen.getByTestId("cycle-goal-input") as HTMLInputElement).value).toBe(
       "B",
     );
-    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByTestId("activate-needs-save")).toBeDefined();
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
     expect(router.push).not.toHaveBeenCalled();
+
+    // And starting now sends B, because B is what has not been saved.
+    await user.click(screen.getByTestId("activate-cycle"));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect((sent[1]?.body as { goal: string }).goal).toBe("B");
+    expect(sent[2]?.url).toBe(`/api/cycles/${savedDraft().id}/activate`);
   });
 
-  it("keeps the edits and stays closed when the save is refused", async () => {
+  it("keeps the edits and sends no activation when the save is refused", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({ error: { code: "conflict", message: "Already active." } }),
-          { status: 409, headers: { "content-type": "application/json" } },
-        ),
-      ),
+    // Recorded, so the "no activation" assertion below is about requests that
+    // were actually observed rather than about an array nothing writes to.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        sent.push({
+          url,
+          method: init?.method,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        });
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { code: "conflict", message: "Already active." },
+            }),
+            { status: 409, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }),
     );
 
     renderEditor(savedDraft());
@@ -838,7 +1619,8 @@ describe("starting a draft cycle", () => {
     expect((screen.getByTestId("cycle-goal-input") as HTMLInputElement).value).toBe(
       "Unsaved",
     );
-    expect(screen.getByTestId("activate-cycle").hasAttribute("disabled")).toBe(true);
+    // An ordinary save is not an activation, and a failed one is not either.
+    expect(sent.some((request) => request.url.endsWith("/activate"))).toBe(false);
   });
 
   it("edits the cycle a first save created rather than creating a second", async () => {

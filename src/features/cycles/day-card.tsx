@@ -14,6 +14,7 @@ import { uuidv7 } from "uuidv7";
 
 import { Icon } from "@/components/icon";
 import { Button, FieldError, Switch, TextField } from "@/components/controls";
+import type { SheetHandle } from "@/features/ui/sheet-store";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
@@ -74,6 +75,7 @@ export function DayCard({
   exerciseNames,
   lateralities,
   modalities,
+  onOpenSheet,
   onNameExercise,
 }: {
   dayIndex: number;
@@ -86,6 +88,16 @@ export function DayCard({
    * has not been read for yet, which the sheet reads as "no restriction".
    */
   modalities?: Map<string, string | null>;
+  /**
+   * Tells the editor which sheets this day put on the screen.
+   *
+   * They write into the plan through `setValue` and render outside the form,
+   * so the editor has to be able to take them off the screen before it starts
+   * the cycle — a sheet left open would keep editing a plan that is already
+   * being made live. Reported rather than closed globally so only the editor's
+   * own sheets are ever dismissed.
+   */
+  onOpenSheet?: (handle: SheetHandle) => void;
   onNameExercise: (exercise: {
     id: string;
     name: string;
@@ -134,12 +146,17 @@ export function DayCard({
   }
 
   function openGroup(groupIndex: number): void {
-    openGroupSettings({
-      form,
-      dayIndex,
-      groupIndex,
-      onRemove: () => removeGroup(groupIndex),
-    });
+    onOpenSheet?.(
+      openGroupSettings({
+        form,
+        dayIndex,
+        groupIndex,
+        onRemove: () => removeGroup(groupIndex),
+        // The kind selector opens a sheet of its own on top of this one, and
+        // closing this one would leave it standing.
+        onOpenSheet,
+      }),
+    );
   }
 
   function addGroup(): void {
@@ -159,28 +176,35 @@ export function DayCard({
     name: string,
     modality: string | null | undefined,
   ): void {
-    openExerciseSettings({
-      form,
-      dayIndex,
-      exerciseIndex,
-      name,
-      modality,
-      onRemove: () => exercises.remove(exerciseIndex),
-    });
+    onOpenSheet?.(
+      openExerciseSettings({
+        form,
+        dayIndex,
+        exerciseIndex,
+        name,
+        modality,
+        onRemove: () => exercises.remove(exerciseIndex),
+        // Its rule, group and share selectors each open a sheet of their own
+        // on top of this one, and closing this one would leave them standing.
+        onOpenSheet,
+      }),
+    );
   }
 
   function addExercise(): void {
-    openExercisePicker((exercise) => {
-      onNameExercise(exercise);
-      exercises.append({
-        id: uuidv7(),
-        exerciseId: exercise.id,
-        groupId: null,
-        sets: 3,
-        repMin: 8,
-        repMax: 12,
-      });
-    });
+    onOpenSheet?.(
+      openExercisePicker((exercise) => {
+        onNameExercise(exercise);
+        exercises.append({
+          id: uuidv7(),
+          exerciseId: exercise.id,
+          groupId: null,
+          sets: 3,
+          repMin: 8,
+          repMax: 12,
+        });
+      }),
+    );
   }
 
   const date = dayDate(startsOn, dayIndex);

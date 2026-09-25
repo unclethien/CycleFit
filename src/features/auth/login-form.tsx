@@ -11,15 +11,19 @@
 
 import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
 
+import { useAccountCoordinator } from "./account-provider";
+import { signInThenReplace } from "./account-transition";
 import { PasswordField } from "./password-field";
 import { usePasskeyCeremony } from "./use-passkey-ceremony";
+
+/** Where a successful sign-in lands; Today sends a new account on to onboarding. */
+const SIGNED_IN_DESTINATION = "/today";
 
 /**
  * Sign-in.
@@ -39,33 +43,41 @@ import { usePasskeyCeremony } from "./use-passkey-ceremony";
  * toggle inside `PasswordField` is `type="button"` for the same reason.
  */
 export function LoginForm() {
-  const router = useRouter();
+  const coordinator = useAccountCoordinator();
   const ceremony = usePasskeyCeremony();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [passkeyTransition, setPasskeyTransition] = useState(false);
 
-  // `refresh()` as well as `push()`: the server needs to re-render with the new
-  // session cookie, or the destination still sees a signed-out request.
-  function onSignedIn(): void {
-    router.push("/today");
-    router.refresh();
-  }
-
+  // Each door is one account transition ending in a fresh document, never a
+  // soft navigation: the router cache and anything rendered before the sign-in
+  // belong to the session that was here before it.
   const signIn = useMutation({
     mutationFn: (input: { username: string; password: string }) =>
-      fetchJson<{ ok: true }>("/api/auth/password/login", {
-        method: "POST",
-        body: JSON.stringify(input),
+      signInThenReplace(coordinator, SIGNED_IN_DESTINATION, async () => {
+        await fetchJson<{ ok: true }>("/api/auth/password/login", {
+          method: "POST",
+          body: JSON.stringify(input),
+        });
+        return true;
       }),
-    onSuccess: onSignedIn,
   });
 
   async function handlePasskeySignIn(): Promise<void> {
-    if (await ceremony.authenticate()) onSignedIn();
+    setPasskeyTransition(true);
+    try {
+      await signInThenReplace(
+        coordinator,
+        SIGNED_IN_DESTINATION,
+        ceremony.authenticate,
+      );
+    } finally {
+      setPasskeyTransition(false);
+    }
   }
 
-  const busy = signIn.isPending || ceremony.pending;
+  const busy = signIn.isPending || ceremony.pending || passkeyTransition;
 
   /**
    * Guarded here and not only by the disabled button: a disabled submit button

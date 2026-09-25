@@ -171,7 +171,12 @@ export type InspirationMediaKind = (typeof INSPIRATION_MEDIA_KINDS)[number];
 
 export const inspirationMediaViewSchema = z.strictObject({
   kind: z.enum(INSPIRATION_MEDIA_KINDS),
-  /** `/media/inspirations/<inspirationId>/<file>`, served with an owner check. */
+  /**
+   * `/media/inspirations/<inspirationId>/<file>?v=2`, served with an owner
+   * check and `private, no-store`. The query is a cache namespace, not part of
+   * the stored path; see `PRIVATE_MEDIA_URL_VERSION` in
+   * src/server/services/inspirations.ts.
+   */
   url: z.string().min(1),
   durationSeconds: z.number().nullable(),
   width: z.number().nullable(),

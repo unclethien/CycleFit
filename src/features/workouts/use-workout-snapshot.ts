@@ -11,6 +11,7 @@ import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import {
   refreshSnapshot,
   subscribeToSnapshotCommits,
+  type SnapshotRefreshResult,
 } from "@/lib/offline/snapshot-refresh";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 
@@ -46,20 +47,28 @@ export type WorkoutSnapshotResult = {
 };
 
 /**
- * The live read, through the fence every refresh origin shares.
+ * One live read, owner-fenced, for whoever has a reason to ask for one.
  *
  * The response is validated and written by `snapshot-refresh.ts` rather than
  * here, so that a drain's refresh and this one cannot overwrite each other: the
  * slower of two overlapping requests is discarded instead of replacing newer
- * rows with older ones. When that happens this query resolves to the committed
- * copy on disk — what the device actually holds — and never to the response
- * that lost the race.
+ * rows with older ones. `owner` is the account the refresh was started for, and
+ * it is checked again at commit time — a user switching accounts mid-request
+ * must not have the previous account's plan written into the new one's database.
+ *
+ * Exported because a plan change applied from a screen that is not Today has
+ * the same need and no query of its own to ride on: the snapshot hook is
+ * mounted on Today and Workout, so invalidating its query from the Plan screen
+ * reaches nothing, and the device keeps its pre-change copy until something
+ * else happens to refresh it. The whole result is returned rather than the
+ * snapshot alone, because those callers have to tell "persisted" from "could
+ * not persist" — see `SwapDaysControl`.
  */
-async function fetchLiveSnapshot(
+export function refreshWorkoutSnapshot(
   db: OfflineDb,
   queueOwnerId: string,
-): Promise<WorkoutSnapshotPayload | null> {
-  const result = await refreshSnapshot({
+): Promise<SnapshotRefreshResult> {
+  return refreshSnapshot({
     db,
     owner: queueOwnerId,
     fetchSnapshot: () =>
@@ -67,6 +76,20 @@ async function fetchLiveSnapshot(
         headers: { [QUEUE_OWNER_HEADER]: queueOwnerId },
       }),
   });
+}
+
+/**
+ * The live query's use of it: a refusal the cached query can fall back to.
+ *
+ * When the fence discards this response the query resolves to the committed
+ * copy on disk — what the device actually holds — and never to the response
+ * that lost the race.
+ */
+async function fetchLiveSnapshot(
+  db: OfflineDb,
+  queueOwnerId: string,
+): Promise<WorkoutSnapshotPayload | null> {
+  const result = await refreshWorkoutSnapshot(db, queueOwnerId);
 
   if (result.status === "invalid") {
     // An error rather than a null result, so the cached query below is what the

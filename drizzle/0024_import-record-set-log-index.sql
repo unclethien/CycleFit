@@ -1,0 +1,1 @@
+CREATE INDEX "workout_import_records_set_log_id_idx" ON "workout_import_records" USING btree ("set_log_id");

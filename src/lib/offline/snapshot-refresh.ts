@@ -46,8 +46,25 @@ export type SnapshotRefreshResult =
    *
    * `snapshot` is the committed state on disk, never this response: publishing
    * an overtaken response is precisely the regression the fence exists to stop.
+   *
+   * `reason` is the difference between "this account's disk was not written by
+   * me" and "this is not this account's disk at all", and a caller that has
+   * just changed the plan has to act on them differently. It is stated rather
+   * than inferred from `snapshot` being null, because `overtaken` resolves to
+   * null too whenever the device holds no committed copy yet — a first run, or
+   * a database cleared since. Reading nullability as an owner change would call
+   * the commonest starting state an account switch.
+   *
+   * Neither reason means this request's rows reached the disk. `overtaken` in
+   * particular says only that a newer request holds the turn: that request may
+   * still be in flight, may have failed, and may have asked the server BEFORE
+   * the change this caller just made. Only `committed` is proof of persistence.
    */
-  | { status: "superseded"; snapshot: WorkoutSnapshotPayload | null }
+  | {
+      status: "superseded";
+      reason: "overtaken" | "owner_changed";
+      snapshot: WorkoutSnapshotPayload | null;
+    }
   /** The server answered with something this build cannot use. */
   | { status: "invalid"; snapshot: WorkoutSnapshotPayload | null };
 
@@ -123,7 +140,7 @@ export async function refreshSnapshot(
     // The account changed while the response was in flight. The rows would land
     // in the previous user's database, and nothing about them describes the
     // person now signed in.
-    return { status: "superseded", snapshot: null };
+    return { status: "superseded", reason: "owner_changed", snapshot: null };
   }
 
   try {
@@ -136,7 +153,11 @@ export async function refreshSnapshot(
       ) {
         // Overtaken. The fence row is left alone: it describes the request that
         // holds the turn now, and an older response has nothing to say about it.
-        return { status: "superseded", snapshot: await readSnapshot(db) };
+        return {
+          status: "superseded",
+          reason: "overtaken",
+          snapshot: await readSnapshot(db),
+        };
       }
 
       await putSnapshotRows(db, parsed.data);

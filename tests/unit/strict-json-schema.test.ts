@@ -83,15 +83,15 @@ describe.each(SCHEMAS)("%s", (_name, schema) => {
 });
 
 describe("coachResponseJsonSchema.proposal", () => {
-  it("offers the four proposal variants and null as one flat list", () => {
+  it("offers the five proposal variants and null as one flat list", () => {
     const properties = coachResponseJsonSchema["properties"] as JsonSchemaNode;
     const proposal = properties["proposal"] as JsonSchemaNode;
     const alternatives = proposal["anyOf"] as JsonSchemaNode[];
 
-    // Nullability is the fifth alternative, not a wrapper around the other
-    // four: `z.discriminatedUnion(...).nullable()` is what produced the nested
+    // Nullability is the last alternative, not a wrapper around the other
+    // five: `z.discriminatedUnion(...).nullable()` is what produced the nested
     // `oneOf` the provider refused.
-    expect(alternatives).toHaveLength(5);
+    expect(alternatives).toHaveLength(6);
 
     const kinds = alternatives
       .filter((alternative) => alternative["type"] === "object")
@@ -105,6 +105,7 @@ describe("coachResponseJsonSchema.proposal", () => {
       "reset_plan",
       "apply_target_option",
       "substitute_exercise",
+      "swap_days",
     ]);
     expect(alternatives.at(-1)).toEqual({ type: "null" });
   });

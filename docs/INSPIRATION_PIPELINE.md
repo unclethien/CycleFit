@@ -29,7 +29,7 @@ Two things are deliberately **not** in the pipeline:
 
 ## Resolvers
 
-`resolveInspirationUrl(url, { fetch, lookup })` in
+`resolveInspirationUrl(url, { http, lookup })` in
 `src/server/media/resolvers/index.ts` returns one of three things:
 
 | Kind            | Meaning                                                     |
@@ -40,28 +40,100 @@ Two things are deliberately **not** in the pipeline:
 
 `parsePublicHttpUrl` runs **before** any resolver is chosen, so a refusal costs
 no request and not even a DNS lookup: http/https only, no credentials in the
-URL, no IP literal, no `localhost`/`.local`/`.internal`. Then
-`assertPublicAddress` resolves every address behind the name and refuses
-loopback, 10/8, 172.16/12, 192.168/16, 169.254/16, ULA `fc00::/7`, `::1` and
-IPv4-mapped forms — a split-horizon answer cannot slip past because `lookup`
-is called with `{ all: true }`.
+URL, no IP literal, no `localhost`/`.local`/`.internal`/`.home.arpa` (every
+trailing dot stripped before those checks). Then every request — the first,
+each redirect hop, the HEAD and the GET, and the oEmbed calls — goes through
+the pinned transport below, which resolves every address behind the name and
+refuses the whole answer if any one address is not public: a split-horizon
+answer cannot slip past because the lookup (`resolveAllAddresses`, the only
+default) is called with `{ all: true }`.
+
+"Public" is `isPublicAddress` in `src/server/media/resolvers/public-url.ts`,
+judged by Node's own parser (`net.isIP`) and CIDR matcher (`net.BlockList`),
+one list per family, so the check and the socket read an address the same way:
+
+- IPv4 is refused in 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12,
+  192.0.0/24, 192.0.2/24, 192.88.99/24, 192.168/16, 198.18/15, 198.51.100/24,
+  203.0.113/24, 224/4 and 240/4 (which holds 255.255.255.255).
+- IPv6 is allowed only in global unicast `2000::/3`, minus 2001::/23 (Teredo
+  and the protocol assignments), 2001:db8::/32, 2002::/16 (6to4), 3fff::/20 and
+  5f00::/16. That refuses `::`, `::1`, ULA, link-local, multicast, NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`) and the IPv4-compatible and IPv4-mapped
+  forms as classes — a mapped address is never unwrapped, even when its IPv4
+  half is public.
+- Anything the parser does not accept is refused: legacy spellings (`127.1`,
+  `0x7f.1`, octal, integer), a zone ID (`%eth0`), and an answer whose family
+  does not match its address. Nothing is public by default. Each answer is
+  read once, from plain data, so the address checked is the address used.
+
+`src/server/media/public-http.ts` is the pinned transport for the fetch
+itself. `requestPublicHttp` resolves the name once, applies the same policy to
+every answer, and connects through a socket `lookup` that can only return
+those checked answers, so a second DNS answer (rebinding) has no lookup to win.
+The URL keeps its hostname: `Host`, TLS SNI and certificate verification all
+use the name, never the number (SNI without a trailing dot, per RFC 6066;
+`Host` as the URL spells it). Verification is pinned on in the request, so
+`NODE_TLS_REJECT_UNAUTHORIZED=0` cannot switch it off; the process trust store
+(`NODE_EXTRA_CA_CERTS`) still applies. Each request has its own agent, so neither
+`NODE_USE_ENV_PROXY` nor a replaced global agent can route it through a
+proxy — this deployment has no outbound proxy, and one would move the lookup
+out of reach. Redirects are returned, not followed, one deadline covers the
+whole exchange, and the body is read with a byte cap that destroys the socket
+at the first chunk past it; a framed response (a `Content-Length` or chunked
+body) that breaks after its headers — even on junk past the end of a complete
+body — reads as `unreachable`, never as a short body. A body with neither ends
+where the server closes the connection, so a truncated one of those cannot be
+told from a complete one. Malformed input (a header Node would not send, a limit that is not
+a whole number, a resolver answer that is not a list, a body on HEAD or GET)
+is a refusal, not a throw. It also carries the push sender's POST (PWA.md "Web
+Push"): the body is copied once, sent with its own `Content-Length`, and a
+caller's `Content-Length` or `Transfer-Encoding` is dropped. Its production entry point takes no policy; tests
+reach loopback fixtures only through `createTestOnlyPublicHttp`, which admits
+exactly `127.0.0.1`/`::1` and throws outside `NODE_ENV=test`. The resolvers
+always get `requestPublicHttp` in production. Under `src/` (except
+`public-http.ts`, which declares it), an ESLint `no-restricted-syntax` rule
+refuses `createTestOnlyPublicHttp` written as an identifier — an import, a
+re-export, a member, a destructured key — or as a string or template literal,
+such as a string-named import or a computed key, and refuses `export *` from
+the module. A name assembled at run time is beyond a lint rule; the
+`NODE_ENV=test` guard is the backstop for that.
+
+The resolvers send `user-agent: node` (what Node's `fetch` sent before them,
+measured on Node 24), the `accept` they always sent, and no `accept-encoding`;
+fetch's other request headers are not copied. There is no decompression step
+to bound, so a response that comes back with any `Content-Encoding` other
+than `identity` anyway is discarded unread: `unreachable` for a media GET, no
+title for oEmbed.
+Redirects are followed by hand — at most three, on 301, 302, 303, 307 and
+308, each hop a new transport call — and every redirect, HEAD and refused
+response is discarded rather than read, which closes its connection at once.
+The HEAD is never read at all: a declared length past the cap would read as
+`too_large` even on a HEAD the server refused. A body with no `Content-Length`
+and no chunking, ended by the server's close, is accepted as `fetch` accepted
+it; see the transport's limit on those above.
 
 Resolvers are tried in order, and `generic` claims everything, so it is last:
 
-| Resolver    | Behaviour                                                                                                                               |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `instagram` | `upload_needed` with no network call at all.                                                                                            |
-| `tiktok`    | Fetches the public oEmbed JSON for a title (5 s timeout), then `upload_needed`.                                                         |
-| `youtube`   | The same, against `https://www.youtube.com/oembed`.                                                                                     |
-| `generic`   | HEAD then GET, up to 3 redirects with every hop re-checked; `Content-Type` must be in the mime allowlist; body capped and 20 s timeout. |
-| `upload`    | Not URL-based. What a file attached by hand is recorded as, including after one of the above asked for one.                             |
+| Resolver    | Behaviour                                                                                                                              |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `instagram` | `upload_needed` with no network call at all.                                                                                           |
+| `tiktok`    | Fetches the public oEmbed JSON for a title (5 s for every hop together, at most 64 KiB, up to 3 redirects), then `upload_needed`.      |
+| `youtube`   | The same, against `https://www.youtube.com/oembed`.                                                                                    |
+| `generic`   | HEAD then GET, up to 3 redirects with every hop re-checked; `Content-Type` must be in the mime allowlist; body capped; 20 s a request. |
+| `upload`    | Not URL-based. What a file attached by hand is recorded as, including after one of the above asked for one.                            |
 
 Downloading platform video from Instagram, TikTok or YouTube is a non-goal: it
 needs a scraper binary or an app token. Refusal reasons (`not_http`,
 `private_host`, `unsupported_type`, `too_large`, `unreachable`) are answered to
 the client with the reason and never stored — the entry is not created.
 
-Unit tests inject `fetch` and `lookup`, so no test in the suite opens a socket.
+The resolver tests (`tests/unit/inspiration-resolvers.test.ts`) and the
+transport's (`tests/unit/public-http.test.ts`) open real sockets to fixture
+servers on loopback only (`tests/support/loopback-http.ts`), through
+`createTestOnlyPublicHttp` with an injected resolver; lookup and connection
+are never stubbed apart, and `fetch` is a trap in the resolver tests. Their
+CA and certificates are minted in memory on every run
+(`tests/support/test-certificates.ts`); no key is committed.
 
 ## Storage
 
@@ -70,11 +142,17 @@ Bytes live under `MEDIA_STORAGE_PATH`, never in Postgres.
 sha256>.<ext>` — extension from the mime allowlist, so a type that is not on
 the list has nowhere to be written and nothing to be served as — to a `.tmp`
 name and then renames it. Caps: 60 MB video, 12 MB image on upload, 40 MB for
-a URL fetch (`src/lib/inspiration/contract.ts`).
+a URL fetch (`src/lib/inspiration/contract.ts`). The upload route enforces its
+caps while the form streams (ARCHITECTURE.md "Auth"). The declared type picks
+the cap before a byte is kept, the first chunk past it gets a 413, and the rest
+of the body is never read, so a client still uploading may see the connection
+reset instead. The form carries only `file`, `inspirationId`, `title` and
+`notes`, each at most once; the text fields are capped at 64 B, 1 KiB and 8 KiB
+as they arrive, before the character limits apply.
 
 Inspiration media is **private**. `GET /media/inspirations/<id>/<file>` requires
 a session, looks the entry's owner up and 404s unless it is the person asking,
-and answers `Cache-Control: private, max-age=86400` rather than the
+and answers `Cache-Control: private, no-store` (docs/PWA.md "Exercise media") rather than the
 `public, immutable` dataset animations get. The service worker is told not to
 cache that prefix at all (`src/app/sw.ts`), because a cache hit would answer
 without a request and the ownership check would stop running — PWA.md
@@ -89,8 +167,11 @@ per timestamp, at most eight. An image is sent as-is when it is 6 MB or less
 and downscaled through the same ffmpeg path otherwise.
 
 `run(binary, args)` wraps `execFile` and is injected, so the unit tests cover
-every branch without a binary; the one test that really runs ffmpeg
-synthesises its own clip and skips itself when ffmpeg is not on PATH. A missing
+every branch without a binary. Both binaries are held to local files by
+`-protocol_whitelist file` ahead of the input (AI_SAFETY.md). The tests that
+really run ffmpeg — one synthesises its own clip, one points a URL, a
+`concat:` input and crafted HLS and concat files at a loopback listener and
+expects no connection — skip themselves when ffmpeg is not on PATH. A missing
 binary raises `FfmpegUnavailableError`, an unreadable file `MediaProbeError`,
 and the service turns those into the two `failed` reasons below.
 
@@ -292,7 +373,8 @@ engine treats it as one. The traceable difference is the offer:
   by guessing from the prompt — and answers the `media_analysis` scenario. Any
   other scenario answers a media request with prose, so a misrouted call fails
   loudly.
-- CI makes no provider call, opens no socket from a resolver, and needs no
-  ffmpeg on PATH: the tests that would need any of the three inject a gateway, a
-  `fetch`/`lookup` pair or a command runner instead, and the one real-ffmpeg
-  test skips itself when the binary is missing.
+- CI makes no provider call, opens no resolver socket beyond loopback, and
+  needs no ffmpeg on PATH: the tests that would need any of the three inject a
+  gateway, the test-only transport with a `lookup`, or a command runner
+  instead, and the real-ffmpeg tests skip themselves when the binary is
+  missing.

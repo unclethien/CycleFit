@@ -30,12 +30,14 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * these journeys cannot show is that a real provider answers in this shape;
  * that is what an authorized live smoke is for, and it has not been run.
  *
- * Serial, and each test registers its own user: registration is invite-only
- * after the first, so the identity reset runs before EACH test and a journey
- * spanning several screens lives in one test.
+ * One at a time (`workers: 1`, not fully parallel), and each test registers its
+ * own user: registration is invite-only after the first, so the identity reset
+ * and the stub's scenario reset run before EACH test and a journey spanning
+ * several screens lives in one test. Not serial mode: the journeys are
+ * independent, so one failing must not stop the rest from running and reporting.
  */
 
-test.describe.configure({ mode: "serial", timeout: 180_000 });
+test.describe.configure({ timeout: 180_000 });
 
 test.use({
   timezoneId: "America/Chicago",

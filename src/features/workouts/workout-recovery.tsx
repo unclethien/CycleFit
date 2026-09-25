@@ -3,10 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/controls";
+import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import { retryFailedOperations, toOperation } from "@/lib/offline/queue";
 import { QUEUE_OWNER_HEADER } from "@/lib/offline/queue-owner";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 import {
@@ -69,6 +71,15 @@ export function WorkoutRecovery({
   }
 
   async function perform(action: "preview" | "recover") {
+    /*
+     * These requests are bound by the queue owner's header, which the recovery
+     * route checks against the session — so the transport leaves them alone,
+     * and this sheet checks the account itself after every wait. The queue it
+     * reads and retries belongs to `queueOwnerId` whoever is signed in; what it
+     * must not do is show a result, or announce one, to the account that took
+     * over while it waited.
+     */
+    const account = activeAccount();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 30_000);
     onBusyChange(true);
@@ -80,6 +91,7 @@ export function WorkoutRecovery({
     }
     try {
       const operation = await currentOperation();
+      assertAccountCurrent(account);
       if (action === "preview") {
         const response = workoutRecoveryPreviewSchema.parse(
           await fetchJson<unknown>("/api/workouts/recovery", {
@@ -89,6 +101,7 @@ export function WorkoutRecovery({
             body: JSON.stringify({ action, operation }),
           }),
         );
+        assertAccountCurrent(account);
         if (
           response.alreadyApplied &&
           response.alreadyApplied.entityId !== operation.entityId
@@ -128,12 +141,16 @@ export function WorkoutRecovery({
         }
         // Server success is durable. Retrying uses the original ledger key, even
         // if the response was lost; subsequent sets drain without being rebuilt.
+        // Done even when the account has changed meanwhile: it is the queue
+        // owner's own row, and leaving it failed would only ask them again.
         await retryFailedOperations(db!, op.queueGroup);
         await engine?.refreshState();
+        assertAccountCurrent(account);
         onRecovered();
         void engine?.triggerDrain().catch(() => undefined);
       }
     } catch (caught) {
+      if (isStaleAccountError(caught)) return;
       setReauth(
         caught instanceof HttpError && (caught.status === 401 || caught.status === 403),
       );

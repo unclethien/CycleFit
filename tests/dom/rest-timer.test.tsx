@@ -15,6 +15,7 @@ import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * The rest timer and Wake Lock in the logger (phase 3 step 6; PWA.md §3).
@@ -276,6 +277,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

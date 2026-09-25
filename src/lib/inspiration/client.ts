@@ -6,6 +6,7 @@ import {
   type InspirationDetail,
   type InspirationListItem,
 } from "@/lib/inspiration/contract";
+import { accountFetch } from "@/lib/query/account-fetch";
 
 /**
  * The client half of the inspiration inbox.
@@ -131,7 +132,7 @@ async function request<T>(
   url: string,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await accountFetch(url, init);
   if (!response.ok) throw await refusal(response);
 
   return schema.parse(await response.json());
@@ -237,6 +238,6 @@ export async function postCandidateDecision(
 }
 
 export async function deleteInspiration(id: string): Promise<void> {
-  const response = await fetch(inspirations(`/${id}`), { method: "DELETE" });
+  const response = await accountFetch(inspirations(`/${id}`), { method: "DELETE" });
   if (!response.ok) throw await refusal(response);
 }

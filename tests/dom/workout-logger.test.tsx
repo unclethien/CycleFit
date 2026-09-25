@@ -15,6 +15,7 @@ import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { enqueueOperation, listAllOps, markFailed } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * Logging a strength set with no network (phase 3 step 6).
@@ -237,6 +238,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

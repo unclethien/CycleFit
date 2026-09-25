@@ -14,6 +14,14 @@ import {
  * they cannot use the Server Component guard and ask here instead. Returns 200
  * with `user: null` rather than 401 when signed out — "nobody is signed in" is
  * the answer to this question, not a failure to answer it.
+ *
+ * This is the question the client's account lifecycle asks
+ * (src/lib/auth/account-state.ts), so two things follow. The answer is never
+ * stored — `private, no-store` keeps it out of the browser's HTTP cache and any
+ * proxy, where a remembered answer would be exactly the stale identity the
+ * lifecycle exists to catch. And it deliberately does not go through
+ * `requireApiUser`, so an expected-owner header cannot turn it into a 403: when
+ * the caller expected someone else, who is actually signed in is the answer.
  */
 export const dynamic = "force-dynamic";
 
@@ -33,5 +41,8 @@ export async function GET(): Promise<NextResponse> {
     await refreshUserCookie(user.id);
   }
 
-  return NextResponse.json({ user });
+  return NextResponse.json(
+    { user },
+    { headers: { "cache-control": "private, no-store" } },
+  );
 }

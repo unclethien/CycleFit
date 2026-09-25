@@ -2,13 +2,32 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as InspirationService from "@/server/services/inspirations";
 
+import { apiError } from "@/server/http/request";
+import {
+  MUTATION_RATE_LIMIT,
+  checkRateLimit,
+  clientKey,
+  resetRateLimits,
+} from "@/server/http/rate-limit";
+
+import { countingStream, settle, streamedRequest } from "../fixtures/counting-stream";
+import {
+  MULTIPART_TYPE,
+  filledChunks,
+  formDataBody,
+  multipartChunks,
+  silentParserBodies,
+  type PartSpec,
+} from "../fixtures/multipart-body";
+
 /**
  * The inbox endpoints' status codes.
  *
  * The service is stubbed and its schemas are the real ones, so what is under
- * test is the boundary: which refusal becomes which status, that the size check
- * happens before a byte is read, and that another user's entry is a 404 rather
- * than a 403. What the service decides is proved against a real database in
+ * test is the boundary: which refusal becomes which status, that an upload is
+ * refused while it streams rather than after it was buffered, and that another
+ * user's entry is a 404 rather than a 403. Uploads are real multipart bytes on
+ * a stream that counts its pulls. What the service decides is proved against a real database in
  * `tests/integration/inspirations.test.ts`.
  */
 
@@ -21,6 +40,7 @@ const stubs = vi.hoisted(() => ({
   remove: vi.fn(),
   name: vi.fn(),
   decide: vi.fn(),
+  auth: vi.fn(),
 }));
 
 vi.mock("@/server/services/inspirations", async (importOriginal) => ({
@@ -35,9 +55,7 @@ vi.mock("@/server/services/inspirations", async (importOriginal) => ({
   decideCandidate: stubs.decide,
 }));
 
-vi.mock("@/server/auth/middleware", () => ({
-  requireApiUser: async () => ({ ok: true, user: { id: "user-id" } }),
-}));
+vi.mock("@/server/auth/middleware", () => ({ requireApiUser: stubs.auth }));
 vi.mock("@/server/env", () => ({
   env: { TRUSTED_PROXY_HOPS: 0, MEDIA_STORAGE_PATH: "/tmp/cyclefit-media" },
 }));
@@ -82,39 +100,31 @@ function jsonRequest(path: string, body?: unknown): Request {
   });
 }
 
-/**
- * A part whose size is declared, not allocated: the point of the check is that
- * a 61 MB upload is refused from its metadata, and a test that really held
- * 61 MB would prove the opposite of what it asserts.
- */
-class DeclaredPart extends Blob {
-  readonly read = vi.fn(() => Promise.resolve(new ArrayBuffer(8)));
+const UPLOAD_URL = "https://cyclefit.test/api/inspirations/upload";
+const MIB = 1024 * 1024;
 
-  constructor(
-    type: string,
-    private readonly declaredSize: number,
-  ) {
-    super([], { type });
-  }
-
-  override get size(): number {
-    return this.declaredSize;
-  }
-
-  override arrayBuffer(): Promise<ArrayBuffer> {
-    return this.read();
-  }
+/** A multipart upload on a counting stream, with the boundary's Content-Type. */
+function uploadRequest(chunks: Uint8Array[], headers: Record<string, string> = {}) {
+  const counted = countingStream(chunks);
+  const request = streamedRequest(
+    counted.stream,
+    { "content-type": MULTIPART_TYPE, ...headers },
+    UPLOAD_URL,
+  );
+  return { request, state: counted.state };
 }
 
-/** The upload route reads only `formData()` and the headers. */
-function uploadRequest(part: DeclaredPart, fields: Record<string, string> = {}) {
-  const form = new Map<string, unknown>([["file", part], ...Object.entries(fields)]);
-
+function imagePart(bytes: number, type = "image/png"): PartSpec {
   return {
-    headers: new Headers(),
-    url: "https://cyclefit.test/api/inspirations/upload",
-    formData: () => Promise.resolve({ get: (key: string) => form.get(key) ?? null }),
-  } as unknown as Request;
+    name: "file",
+    filename: "frame.png",
+    contentType: type,
+    body: filledChunks(bytes),
+  };
+}
+
+function textPart(name: string, value: string): PartSpec {
+  return { name, body: value };
 }
 
 function entryRequest(method = "GET"): Request {
@@ -129,7 +139,10 @@ function candidateParams() {
   return { params: Promise.resolve({ candidateId: CANDIDATE_ID }) };
 }
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  stubs.auth.mockResolvedValue({ ok: true, user: { id: "user-id" } });
+});
 
 describe("the inbox list and submit endpoints", () => {
   it("answers the inbox as a list", async () => {
@@ -179,45 +192,149 @@ describe("the inbox list and submit endpoints", () => {
 });
 
 describe("the upload endpoint", () => {
-  it("stores the file and answers with the new card", async () => {
+  it("stores the file a browser form sent and answers with the new card", async () => {
     stubs.upload.mockResolvedValue({ ok: true, inspiration: LIST_ITEM });
-    const part = new DeclaredPart("image/png", 1024);
+    const form = new FormData();
+    form.set(
+      "file",
+      new File([new Uint8Array(1024).fill(9)], "frame.png", { type: "image/png" }),
+    );
+    form.set("inspirationId", ID);
+    form.set("title", "Air squat");
+    const { chunks, contentType } = await formDataBody(form);
+
+    const { request } = uploadRequest(chunks, { "content-type": contentType });
+    const response = await uploadRoute(request);
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ inspiration: LIST_ITEM });
+    expect(stubs.upload).toHaveBeenCalledWith("user-id", {
+      inspirationId: ID,
+      bytes: new Uint8Array(1024).fill(9),
+      mime: "image/png",
+      title: "Air squat",
+      notes: null,
+    });
+  });
+
+  it("reads the fields whether they come before the file or after it", async () => {
+    stubs.upload.mockResolvedValue({ ok: true, inspiration: LIST_ITEM });
+    const fields = [textPart("title", " Air squat "), textPart("notes", "slow")];
+
+    await uploadRoute(
+      uploadRequest(multipartChunks([imagePart(10), ...fields])).request,
+    );
+    await uploadRoute(
+      uploadRequest(multipartChunks([...fields, imagePart(10)])).request,
+    );
+
+    expect(stubs.upload).toHaveBeenCalledTimes(2);
+    expect(stubs.upload.mock.calls[0]).toEqual(stubs.upload.mock.calls[1]);
+    expect(stubs.upload.mock.calls[0]?.[1]).toMatchObject({
+      title: "Air squat",
+      notes: "slow",
+    });
+  });
+
+  it("accepts an image of exactly its cap", async () => {
+    stubs.upload.mockResolvedValue({ ok: true, inspiration: LIST_ITEM });
 
     const response = await uploadRoute(
-      uploadRequest(part, { title: "Air squat", inspirationId: ID }),
+      uploadRequest(multipartChunks([imagePart(12 * MIB)])).request,
     );
 
     expect(response.status).toBe(201);
-    expect(part.read).toHaveBeenCalled();
-    expect(stubs.upload).toHaveBeenCalledWith(
-      "user-id",
-      expect.objectContaining({
-        inspirationId: ID,
-        mime: "image/png",
-        title: "Air squat",
-        notes: null,
-      }),
-    );
+    expect(stubs.upload.mock.calls[0]?.[1].bytes.byteLength).toBe(12 * MIB);
   });
 
-  it("refuses a file over the cap without reading it", async () => {
-    const part = new DeclaredPart("video/mp4", 61 * 1024 * 1024);
+  it("refuses an image one byte over its cap while it streams, under the video cap", async () => {
+    const chunks = multipartChunks([imagePart(12 * MIB + 1)]);
+    const { request, state } = uploadRequest(chunks);
 
-    const response = await uploadRoute(uploadRequest(part));
+    const response = await uploadRoute(request);
+    await settle();
 
     expect(response.status).toBe(413);
-    expect(await response.json()).toMatchObject({ reason: "too_large" });
-    expect(part.read).not.toHaveBeenCalled();
+    expect(await response.json()).toMatchObject({
+      reason: "too_large",
+      error: { code: "payload_too_large" },
+    });
+    // Stopped partway, so the rest of the body is still on the connection.
+    expect(response.headers.get("connection")).toBe("close");
+    // The header chunk and 192 full 64 KiB chunks fit; the one-byte chunk
+    // after them is the crossing one, and the close delimiter is never pulled.
+    expect(state.pulls).toBe(chunks.length - 1);
+    expect(state.cancelled).toBe(true);
     expect(stubs.upload).not.toHaveBeenCalled();
   });
 
-  it("refuses a type the store has no extension for", async () => {
-    const response = await uploadRoute(
-      uploadRequest(new DeclaredPart("application/pdf", 10)),
+  it("refuses a declared oversize without reading it and keeps the connection", async () => {
+    const { request, state } = uploadRequest(multipartChunks([imagePart(10)]), {
+      "content-length": String(61 * MIB),
+    });
+
+    const response = await uploadRoute(request);
+    await settle();
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ reason: "too_large" });
+    expect(response.headers.get("connection")).toBeNull();
+    expect(state.pulls).toBe(0);
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses a type the store has no extension for before reading its bytes", async () => {
+    const { request, state } = uploadRequest(
+      multipartChunks([imagePart(4 * MIB, "application/pdf")]),
     );
+
+    const response = await uploadRoute(request);
+    await settle();
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ reason: "unsupported_type" });
+    // The part's headers, completed by its first body chunk; none of it kept.
+    expect(state.pulls).toBe(2);
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses a part it does not know, and a second file", async () => {
+    const unknown = await uploadRoute(
+      uploadRequest(multipartChunks([imagePart(10), textPart("extra", "x")])).request,
+    );
+    const twice = await uploadRoute(
+      uploadRequest(multipartChunks([imagePart(10), imagePart(10)])).request,
+    );
+
+    expect(unknown.status).toBe(400);
+    expect(twice.status).toBe(400);
+    expect(await twice.json()).toMatchObject({ error: { code: "bad_request" } });
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses notes past their byte cap before reading the rest of them", async () => {
+    const notes: PartSpec = { name: "notes", body: filledChunks(4 * MIB, 1024) };
+    const { request, state } = uploadRequest(multipartChunks([notes, imagePart(10)]));
+
+    const response = await uploadRoute(request);
+    await settle();
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "bad_request" } });
+    expect(response.headers.get("connection")).toBe("close");
+    // The header chunk, then nine 1 KiB chunks: the ninth crosses 8 KiB.
+    expect(state.pulls).toBe(10);
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("still holds notes inside the byte cap to the character limit", async () => {
+    const response = await uploadRoute(
+      uploadRequest(
+        multipartChunks([textPart("notes", "n".repeat(2001)), imagePart(10)]),
+      ).request,
+    );
+
+    expect(response.status).toBe(400);
     expect(stubs.upload).not.toHaveBeenCalled();
   });
 
@@ -225,16 +342,36 @@ describe("the upload endpoint", () => {
     stubs.upload.mockResolvedValue({ ok: false, reason: "not_found" });
 
     const response = await uploadRoute(
-      uploadRequest(new DeclaredPart("image/png", 10), { inspirationId: ID }),
+      uploadRequest(multipartChunks([textPart("inspirationId", ID), imagePart(10)]))
+        .request,
     );
 
     expect(response.status).toBe(404);
   });
 
   it("refuses a request that carries no file", async () => {
-    const response = await uploadRoute(
-      new Request("https://cyclefit.test/api/inspirations/upload", { method: "POST" }),
+    const empty = await uploadRoute(new Request(UPLOAD_URL, { method: "POST" }));
+    const fieldsOnly = await uploadRoute(
+      uploadRequest(multipartChunks([textPart("title", "x")])).request,
     );
+
+    expect(empty.status).toBe(400);
+    expect(fieldsOnly.status).toBe(400);
+    expect(await fieldsOnly.json()).toMatchObject({
+      error: { message: "The upload is missing its file." },
+    });
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses an upload whose client went away and stores nothing", async () => {
+    const counted = countingStream(multipartChunks([imagePart(MIB)]), { failAt: 3 });
+    const request = streamedRequest(
+      counted.stream,
+      { "content-type": MULTIPART_TYPE },
+      UPLOAD_URL,
+    );
+
+    const response = await uploadRoute(request);
 
     expect(response.status).toBe(400);
     expect(stubs.upload).not.toHaveBeenCalled();
@@ -409,4 +546,55 @@ describe("the candidate endpoints", () => {
       ),
     ).rejects.toBe(failure);
   });
+});
+
+describe("the upload endpoint before and around the parser", () => {
+  it("refuses a caller who is not signed in before reading a byte", async () => {
+    stubs.auth.mockResolvedValue({
+      ok: false,
+      response: apiError("unauthorized", "Sign in required."),
+    });
+    const { request, state } = uploadRequest(multipartChunks([imagePart(64 * MIB)]));
+
+    const response = await uploadRoute(request);
+    await settle();
+
+    expect(response.status).toBe(401);
+    expect(state.pulls).toBe(0);
+    expect(stubs.upload).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller over the rate limit before asking who they are", async () => {
+    const { request, state } = uploadRequest(multipartChunks([imagePart(64 * MIB)]));
+    const key = clientKey(request, "inspiration-upload", 0);
+    for (let spent = 0; spent < MUTATION_RATE_LIMIT.limit; spent += 1) {
+      checkRateLimit(key, MUTATION_RATE_LIMIT);
+    }
+
+    try {
+      const response = await uploadRoute(request);
+      await settle();
+
+      expect(response.status).toBe(429);
+      expect(state.pulls).toBe(0);
+      expect(stubs.auth).not.toHaveBeenCalled();
+      expect(stubs.upload).not.toHaveBeenCalled();
+    } finally {
+      resetRateLimits();
+    }
+  });
+
+  it.each(Object.entries(silentParserBodies(imagePart(10))))(
+    "answers %s with a 400 and never stores it",
+    async (_label, chunks) => {
+      const { request } = uploadRequest(chunks);
+
+      const response = await uploadRoute(request);
+
+      expect(response.status).toBe(400);
+      expect(stubs.upload).not.toHaveBeenCalled();
+    },
+    // Settling at all is under test: a hung parser shows as this timeout.
+    2000,
+  );
 });

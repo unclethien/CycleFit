@@ -29,6 +29,17 @@ export type SheetEntry = {
   kind: SheetKind;
   /** A locked sheet ignores the backdrop, Escape and swipe; only its own buttons close it. */
   locked: boolean;
+  /**
+   * The dialog's accessible name, for a body with no heading. Without it the
+   * host names the dialog after the first heading inside it.
+   */
+  title?: string;
+};
+
+export type SheetOptions = {
+  kind?: SheetKind;
+  locked?: boolean;
+  title?: string;
 };
 
 export type SheetHandle = {
@@ -89,10 +100,13 @@ export function getUiState(): UiState {
 
 export function openSheet(
   render: SheetRender,
-  { kind = "sheet", locked = false }: { kind?: SheetKind; locked?: boolean } = {},
+  { kind = "sheet", locked = false, title }: SheetOptions = {},
 ): SheetHandle {
   const id = nextId++;
-  setState({ sheets: [...state.sheets, { id, render, kind, locked }] });
+  const entry: SheetEntry = { id, render, kind, locked };
+  // A blank title names nothing, so the heading is looked for instead.
+  if (title !== undefined && title.trim() !== "") entry.title = title;
+  setState({ sheets: [...state.sheets, entry] });
   return {
     id,
     close: () => closeSheet(id),
@@ -134,6 +148,23 @@ export function toast(message: string): void {
     toastTimer = null;
     setState({ toastMessage: "" });
   }, TOAST_MS);
+}
+
+/**
+ * Nothing open and nothing said, for an account change.
+ *
+ * Every sheet holds a closure its opener rendered for the departing account —
+ * that account's values, its query client, its handlers — and the toast is a
+ * line some continuation wrote for it. The screens that opened them are
+ * remounted for the next account; these would not be, so they go here. Ids
+ * keep counting, so a handle the departing screens still hold closes nothing
+ * the next account opens.
+ */
+export function clearAccountUi(): void {
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = null;
+  if (state.sheets.length === 0 && state.toastMessage === "") return;
+  setState({ sheets: [], toastMessage: "" });
 }
 
 /** Test seam: back to the empty store between cases. */

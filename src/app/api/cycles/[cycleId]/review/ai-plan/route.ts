@@ -7,6 +7,7 @@ import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
   apiError,
   enforceRateLimit,
+  isPayloadTooLarge,
   parseJsonBody,
   type ApiErrorCode,
 } from "@/server/http/request";
@@ -69,6 +70,7 @@ export async function POST(
 
   const body = await parseJsonBody(request, requestSchema);
   if (!body.ok) {
+    if (isPayloadTooLarge(body.response)) return body.response;
     return refusal("invalid", "That is not a request this endpoint accepts.");
   }
 

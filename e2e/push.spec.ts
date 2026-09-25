@@ -41,8 +41,14 @@ test.use({
   permissions: ["notifications"],
 });
 
-/** The endpoint the stub hands out, which is what should land in the table. */
-const STUB_ENDPOINT = "https://push.e2e.invalid/subscription/e2e-notifications";
+/**
+ * The endpoint the stub hands out, which is what should land in the table.
+ *
+ * On Google's push service because the route stores nothing else, and never
+ * sent to: this journey enables two topics and triggers neither — the fresh
+ * cycle is nowhere near its end and the instance has no AI to finish a plan.
+ */
+const STUB_ENDPOINT = "https://fcm.googleapis.com/fcm/send/e2e-notifications";
 
 /**
  * Where the stub remembers that this browser is subscribed.

@@ -162,10 +162,13 @@ test.describe("onboarding and planning", () => {
       await page.getByTestId("exercise-settings-done-0-0").click();
       await expect(page.getByTestId("exercise-row-0-0")).toContainText("5 ×");
 
-      await page.getByTestId("save-cycle").click();
-      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
-
-      // --- and only then does it become the plan they are training on ------
+      // --- and starting it is one action, not two --------------------------
+      // Started straight from the edit, with no save first: the draft says
+      // "Not started yet" and offers one primary action, which saves what is
+      // on screen and then activates what it saved. Every other spec here
+      // saves explicitly before activating, so this is the one place the
+      // combined path is exercised against a real server and a real database.
+      await expect(page.getByTestId("draft-status")).toContainText("Not started yet");
       await page.getByTestId("activate-cycle").click();
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
       await expect(page.getByTestId("today-greeting")).toContainText("Planner");
@@ -177,6 +180,13 @@ test.describe("onboarding and planning", () => {
       const card = page.getByTestId(/^cycle-card-/).first();
       await expect(card).toContainText("Active");
       await expect(card).toContainText("Starter template");
+
+      // --- and the edit made just before starting is what went live --------
+      // The whole point of saving before activating: five sets is what the
+      // user last asked for, so five sets is what the fortnight begins on.
+      await card.click();
+      await expect(page.getByTestId("cycle-locked-notice")).toBeVisible();
+      await expect(page.getByTestId("exercise-row-0-0")).toContainText("5 ×");
 
       // --- the name Today greets by is the user's to change ----------------
       await page.goto("/settings");

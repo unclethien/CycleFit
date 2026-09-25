@@ -834,6 +834,55 @@ describe("FakeGateway.coachReply", () => {
     expect(never.proposal).toBeNull();
   });
 
+  it("proposes a swap only for two dates the offer listed", async () => {
+    const gateway = new FakeGateway();
+
+    const named = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({ message: "Swap 2026-09-07 and 2026-09-08 please" }),
+      ),
+    );
+    expect(named.proposal).toEqual({
+      kind: "swap_days",
+      firstDate: "2026-09-07",
+      secondDate: "2026-09-08",
+    });
+
+    // A weekday names two dates in a fortnight, so the fake asks instead of
+    // choosing one — the behaviour the prompt requires of a real model.
+    const vague = dataOf(
+      await gateway.coachReply(coachReplyInput({ message: "Swap Monday for Friday" })),
+    );
+    expect(vague.proposal).toBeNull();
+    expect(vague.unsupportedRequest).toMatch(/two exact dates/);
+
+    const closed = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({
+          message: "Swap 2026-09-07 and 2026-09-08 please",
+          offers: [
+            {
+              kind: "swap_days",
+              available: false,
+              reason: "There are not two days left in this plan.",
+              eligibleDates: [],
+              startedDates: ["2026-09-07"],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(closed.proposal).toBeNull();
+    expect(closed.unsupportedRequest).toBe("There are not two days left in this plan.");
+
+    const never = dataOf(
+      await gateway.coachReply(
+        coachReplyInput({ message: "Swap 2026-09-07 and 2026-09-08", offers: [] }),
+      ),
+    );
+    expect(never.proposal).toBeNull();
+  });
+
   it("picks an offered target option by id and refuses one that was not offered", async () => {
     const gateway = new FakeGateway();
 

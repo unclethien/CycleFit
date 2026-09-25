@@ -23,8 +23,14 @@ import {
   type CreateCustomExerciseInput,
 } from "@/lib/exercises/custom-exercise";
 import { EXERCISE_MODALITIES } from "@/lib/exercises/list-params";
+import {
+  importReturnHref,
+  importRunHref,
+  type ImportReturnContext,
+} from "@/lib/imports/client";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { exerciseKeys } from "@/lib/query/keys";
+import { exerciseKeys, importKeys } from "@/lib/query/keys";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 /**
@@ -39,6 +45,14 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  * Route Handler validates with (FRONTEND_DATA_ARCHITECTURE.md §6). The client
  * copy is a courtesy to the person typing; the server's is the one that counts,
  * and they cannot drift because there is only one.
+ *
+ * Opened from a workout import for a name the library has never heard of, the
+ * page hands over `importReturn`, which it only does once the server has
+ * confirmed the run is the reader's. The form is otherwise the same form: the
+ * name starts as the file spelled it, and back, cancel and a created exercise
+ * all lead to that run. Every one of those addresses is built from the run id
+ * and the name, never taken from the link, and creating the exercise answers
+ * nothing — the import screen offers it, and the person chooses.
  */
 
 const MODALITY_LABELS: Record<(typeof EXERCISE_MODALITIES)[number], string> = {
@@ -55,14 +69,26 @@ const MODALITY_OPTIONS = EXERCISE_MODALITIES.map((modality) => ({
   label: MODALITY_LABELS[modality],
 }));
 
-export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy }) {
+export function CustomExerciseForm({
+  taxonomy,
+  importReturn = null,
+}: {
+  taxonomy: ExerciseTaxonomy;
+  importReturn?: ImportReturnContext | null;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
+
+  const backHref =
+    importReturn === null ? "/library" : importRunHref(importReturn.runId);
 
   const form = useForm<CreateCustomExerciseInput, unknown, CreateCustomExercise>({
     resolver: zodResolver(createCustomExerciseSchema),
     defaultValues: {
-      name: "",
+      name:
+        importReturn === null
+          ? ""
+          : importReturn.sourceName.slice(0, MAX_CUSTOM_EXERCISE_NAME_LENGTH),
       modality: "strength",
       muscleSlugs: [],
       equipmentSlugs: [],
@@ -89,7 +115,18 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
       // A new row can appear on any page of any filter, so the lists go as a
       // group (§3). Details are untouched — none of them changed.
       void queryClient.invalidateQueries({ queryKey: exerciseKeys.lists() });
-      router.push(`/library/${created.slug}`);
+
+      if (importReturn === null) {
+        router.push(`/library/${created.slug}`);
+        return;
+      }
+
+      // The run's suggestions may now include this exercise. Replaced, not
+      // pushed: back from the run should not reopen a form already submitted.
+      void queryClient.invalidateQueries({
+        queryKey: importKeys.run(importReturn.runId),
+      });
+      router.replace(importReturnHref(importReturn, created.id));
     },
   });
 
@@ -115,12 +152,23 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
   return (
     <main className="page">
       <div className="hdr back">
-        <Link href="/library" className="iconbtn" aria-label="Back to library">
+        <Link
+          href={backHref}
+          className="iconbtn"
+          aria-label={importReturn === null ? "Back to library" : "Back to the import"}
+          data-testid="new-exercise-back"
+        >
           <Icon name="chevronLeft" />
         </Link>
         <div className="grow">
           <h1>New exercise</h1>
-          <div className="sub">Something the catalog does not have</div>
+          {importReturn === null ? (
+            <div className="sub">Something the catalog does not have</div>
+          ) : (
+            <div className="sub" data-testid="new-exercise-import-note">
+              For &ldquo;{importReturn.sourceName}&rdquo; from your import
+            </div>
+          )}
         </div>
       </div>
 
@@ -228,7 +276,7 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
           </p>
         ) : null}
 
-        {create.isError ? (
+        {create.isError && !isStaleAccountError(create.error) ? (
           <p className="small err" role="alert" data-testid="submit-error">
             {create.error.message}
           </p>
@@ -243,6 +291,16 @@ export function CustomExerciseForm({ taxonomy }: { taxonomy: ExerciseTaxonomy })
         >
           {create.isPending ? "Creating…" : "Create exercise"}
         </Button>
+
+        {importReturn === null ? null : (
+          <Link
+            href={backHref}
+            className="btn ghost formsubmit"
+            data-testid="new-exercise-cancel"
+          >
+            Cancel
+          </Link>
+        )}
       </form>
     </main>
   );

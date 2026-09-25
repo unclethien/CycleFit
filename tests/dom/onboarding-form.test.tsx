@@ -14,6 +14,7 @@ import { Sheets } from "@/features/ui/sheets";
 import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { onboardingSchema } from "@/lib/onboarding/profile";
+import { settingsKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
 
 /**
@@ -85,11 +86,10 @@ let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 function renderForm(
   state: OnboardingState = BLANK_STATE,
   pace: WaitingPace = WAITING_PACE,
-): ReturnType<typeof render> {
-  const queryClient = new QueryClient({
+  queryClient: QueryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-
+  }),
+): ReturnType<typeof render> {
   return render(
     <QueryClientProvider client={queryClient}>
       <OnboardingForm state={state} catalogs={CATALOGS} pace={pace} />
@@ -494,6 +494,25 @@ describe("onboarding form", () => {
       "/api/cycles/generate",
     ]);
     expect(sent[2]?.body).toMatchObject({ startsOn: todayLocalDate() });
+  });
+
+  it("marks the Settings read stale once the answers are saved", async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    // What the app layout fetched before the answers existed.
+    queryClient.setQueryData(settingsKeys.preferences(), { primaryGoal: null });
+    renderForm(BLANK_STATE, WAITING_PACE, queryClient);
+
+    await fillValidForm(user);
+    await submitForm(user);
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(settingsKeys.preferences())?.isInvalidated).toBe(
+        true,
+      ),
+    );
   });
 
   it("opens the cycle on the day the user picked", async () => {

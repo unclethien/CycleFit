@@ -23,6 +23,7 @@ const STATUS: Record<string, ApiErrorCode> = {
   too_many_rows: "conflict",
   not_found: "not_found",
   too_large: "payload_too_large",
+  changed: "conflict",
 };
 
 const MESSAGES: Record<string, string> = {
@@ -36,6 +37,8 @@ const MESSAGES: Record<string, string> = {
   too_many_rows: "That file has more rows than an import accepts.",
   not_found: "That import does not exist.",
   too_large: "That file is larger than an import accepts.",
+  changed:
+    "This import changed since you opened it. Check the numbers and confirm again.",
 };
 
 /** A refusal response: the reason, the code and a sentence about it. */

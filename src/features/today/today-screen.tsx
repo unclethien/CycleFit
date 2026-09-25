@@ -15,7 +15,8 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/icon";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { authKeys, onboardingKeys } from "@/lib/query/keys";
+import { onboardingKeys } from "@/lib/query/keys";
+import { useAccount, useAccountSession } from "@/features/auth/account-provider";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { EndedCycleCard } from "@/features/reviews/ended-cycle-card";
@@ -26,10 +27,8 @@ import { TodayPushTriggers } from "@/features/today/push-triggers";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { InstallGuidance } from "@/features/pwa/install-guidance";
-import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { greetingFor, greetingParts } from "@/lib/today/greeting";
-import type { SessionUser } from "@/server/auth/session";
 
 /**
  * Today — what to do now, and a glance at where the cycle stands.
@@ -49,7 +48,7 @@ import type { SessionUser } from "@/server/auth/session";
  * into HTML that every device hydrates at some other hour, and React discards
  * the tree as a hydration mismatch. So the server snapshot is no hour at all,
  * and the heading says "Today" until the client's first render — the same
- * reason the date line waits for the session query.
+ * reason the date line waits for the account to be checked.
  */
 const subscribeToNothing = () => () => {};
 function useDeviceHour(): number | null {
@@ -72,26 +71,31 @@ function formatToday(): string {
 export function TodayScreen() {
   const router = useRouter();
 
-  const session = useQuery({
-    queryKey: authKeys.session(),
-    queryFn: () => fetchJson<{ user: SessionUser | null }>("/api/auth/session"),
-    // Offline this rejects, and that is expected rather than an error state to
-    // shout about — the shell must still render.
-    retry: false,
-  });
-
-  const signedIn = session.data?.user != null;
-
   /**
-   * Who this device belongs to, even with no network.
+   * Who this device belongs to, even with no network, from the document's
+   * account — the owner every screen follows (src/lib/auth/account-state.ts).
    *
    * The cards below read the offline queue, which is one database per user, so
-   * the cold start this route exists for needs an id the session endpoint
-   * cannot supply in airplane mode. The queue itself is opened by the `(app)`
-   * layout from the same cookie; this decides only whether there is anyone to
-   * show cards to. See the same read in the logger for the trade it accepts.
+   * the cold start this route exists for needs an owner the session endpoint
+   * cannot supply in airplane mode; the account carries the one this device
+   * knows. The queue itself is opened by the `(app)` layout from the same
+   * account; this decides only whether there is anyone to show cards to. See
+   * the logger for the trade it accepts.
    */
-  const userId = session.data?.user?.id ?? readUserIdCookie();
+  const account = useAccount();
+  const userId = account.ownerId;
+  const pending = account.status === "checking";
+
+  /**
+   * What the server last said about that owner: their name for the greeting,
+   * or that nobody is signed in any more. Null when it has not answered for
+   * this owner — offline, which is expected rather than an error to shout
+   * about: the shell must still render.
+   */
+  const answer = useAccountSession();
+  const user = answer?.user ?? null;
+  const signedIn = user !== null;
+  const offline = account.status === "offline" && answer?.user !== null;
 
   /**
    * A signed-in user who has not onboarded has no cycle and nothing to log, so
@@ -124,7 +128,6 @@ export function TodayScreen() {
     if (needsOnboarding) router.replace("/onboarding");
   }, [needsOnboarding, router]);
 
-  const offline = session.isError;
   const hour = useDeviceHour();
 
   /**
@@ -150,7 +153,6 @@ export function TodayScreen() {
     );
   }
 
-  const user = session.data?.user ?? null;
   // Null until the client's first render, where the heading is still "Today".
   const greeting =
     hour === null ? null : greetingParts(greetingFor(hour), user?.displayName ?? null);
@@ -186,11 +188,11 @@ export function TodayScreen() {
             )}
           </h1>
           {/*
-            The date waits for the session query to settle. Rendering it on the
+            The date waits for the account to be checked. Rendering it on the
             server would stamp the build's date into a static shell that is
             hydrated on another day.
           */}
-          {session.isPending ? null : <div className="sub">{formatToday()}</div>}
+          {pending ? null : <div className="sub">{formatToday()}</div>}
         </div>
         {/* Settings stays separate from the bottom bar (PRODUCT_SPEC §13). */}
         <Link
@@ -213,9 +215,9 @@ export function TodayScreen() {
         </p>
       ) : null}
 
-      {session.isPending ? <p className="muted small">Loading…</p> : null}
+      {pending ? <p className="muted small">Loading…</p> : null}
 
-      {!session.isPending && !offline && !user ? (
+      {!pending && !offline && !user ? (
         <section className="card">
           <p className="muted small" style={{ marginBottom: 12 }}>
             Sign in to see today’s workout and log your check-in.

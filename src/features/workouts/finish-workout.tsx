@@ -388,6 +388,7 @@ export function AbandonConfirm({ session, engine, db, close }: EndProps) {
         variant="ghost"
         className="dim"
         disabled={busy}
+        data-autofocus
         data-testid="abandon-cancel"
         onClick={close}
       >

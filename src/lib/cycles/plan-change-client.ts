@@ -45,6 +45,34 @@ export const restDayPreviewSchema = z.object({
 });
 export type RestDayPreview = z.infer<typeof restDayPreviewSchema>;
 
+/**
+ * Exchanging two exact dates.
+ *
+ * `landsInPast` is carried per move rather than derived here from `today`: the
+ * server decided it in the owner's own zone, and a screen that recomputed it
+ * from the device clock could show a different answer than the one approved.
+ */
+export const swapPreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("swap"),
+  dates: z.tuple([localDate, localDate]),
+  moves: z.array(
+    z.object({
+      workoutDayId: z.uuid(),
+      name: z.string().nullable(),
+      isRest: z.boolean(),
+      fromOffset: z.int().min(0),
+      toOffset: z.int().min(0),
+      fromDate: localDate,
+      toDate: localDate,
+      landsInPast: z.boolean(),
+    }),
+  ),
+  unavailableDates: z.array(localDate),
+  requiresAvailabilityConfirmation: z.boolean(),
+});
+export type SwapPreview = z.infer<typeof swapPreviewSchema>;
+
 export const resetPreviewSchema = z.object({
   ...previewBase,
   kind: z.literal("reset"),
@@ -104,14 +132,18 @@ export const editPreviewSchema = z.object({
 export type EditPreview = z.infer<typeof editPreviewSchema>;
 
 const previewResponseSchema = z.object({
-  preview: z.discriminatedUnion("kind", [restDayPreviewSchema, resetPreviewSchema]),
+  preview: z.discriminatedUnion("kind", [
+    restDayPreviewSchema,
+    resetPreviewSchema,
+    swapPreviewSchema,
+  ]),
 });
 
 const recordResponseSchema = z.object({
   replayed: z.boolean(),
   request: z.object({
     requestId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit"]),
+    kind: z.enum(["reset", "skip", "edit", "swap"]),
     status: z.string(),
   }),
 });
@@ -124,6 +156,23 @@ export const restDayResultSchema = z.object({
   today: localDate,
   moves: z.array(
     z.object({ workoutDayId: z.uuid(), fromDate: localDate, toDate: localDate }),
+  ),
+  unavailableDates: z.array(localDate),
+});
+export const swapResultSchema = z.object({
+  kind: z.literal("swap"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  today: localDate,
+  dates: z.tuple([localDate, localDate]),
+  moves: z.array(
+    z.object({
+      workoutDayId: z.uuid(),
+      fromDate: localDate,
+      toDate: localDate,
+      landsInPast: z.boolean(),
+    }),
   ),
   unavailableDates: z.array(localDate),
 });
@@ -150,6 +199,7 @@ const applyResponseSchema = z.object({
     restDayResultSchema,
     resetResultSchema,
     editResultSchema,
+    swapResultSchema,
   ]),
 });
 export type PlanChangeResult = z.infer<typeof applyResponseSchema>["result"];
@@ -189,6 +239,26 @@ export async function previewRestDay(
     await post(changes(cycleId, "/preview"), { kind: "skip", ...input }, signal),
   );
   if (preview.kind !== "skip")
+    throw new Error("The server previewed a different change.");
+  return preview;
+}
+
+/**
+ * Previews exchanging two exact dates.
+ *
+ * The pair goes to the server in the order the user picked it and comes back in
+ * calendar order, because which of the two is "first" is a fact about the
+ * calendar rather than about the tap order.
+ */
+export async function previewSwapDays(
+  cycleId: string,
+  input: { expectedRevision: number; requestedDates: [string, string] },
+  signal?: AbortSignal,
+): Promise<SwapPreview> {
+  const { preview } = previewResponseSchema.parse(
+    await post(changes(cycleId, "/preview"), { kind: "swap", ...input }, signal),
+  );
+  if (preview.kind !== "swap")
     throw new Error("The server previewed a different change.");
   return preview;
 }

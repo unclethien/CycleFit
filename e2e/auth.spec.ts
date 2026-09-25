@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
 
 import {
   registerWithPassword,
@@ -7,6 +8,13 @@ import {
   TEST_PASSWORD,
 } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import {
+  fillAboutYou,
+  fillEquipment,
+  fillYourWeek,
+  submitOnboarding,
+} from "./support/onboarding";
+import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
@@ -24,6 +32,20 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  */
 test.describe.configure({ mode: "serial" });
 test.use({ extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.auth) });
+
+/**
+ * The first test needs an instance nobody has registered on yet. Global setup
+ * is not enough: spec files share one worker, and any file that runs earlier
+ * leaves its own users behind.
+ */
+test.beforeAll(async () => {
+  const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  try {
+    await resetIdentity(pool);
+  } finally {
+    await pool.end();
+  }
+});
 
 const FIRST_USER = { username: "dogfood", displayName: "Dogfood User" };
 
@@ -170,6 +192,49 @@ test.describe("password and passkey authentication", () => {
       ...(inviteToken === null ? {} : { invite: inviteToken }),
     });
     await expect(page).toHaveURL(/\/install/, { timeout: 20_000 });
+  });
+
+  test("signing in reaches Today by name, and signing out leaves before the next account", async ({
+    page,
+  }) => {
+    // Sign-in and sign-out each end in the app replacing the document itself;
+    // the screens between them are in-app navigations. The account a screen
+    // shows has to follow the session across both.
+    await signInWithPassword(page, { username: FIRST_USER.username });
+
+    // Today saw the session: it sends an account with no profile on to make one.
+    await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+    await expect(page.getByTestId("onboarding-form")).toBeVisible();
+
+    await fillAboutYou(page);
+    const today = await page.evaluate(() => new Date().getDay());
+    await fillYourWeek(page, { weekdays: new Set([1, 3, 5, today]), minutes: "90" });
+    await fillEquipment(page);
+    await submitOnboarding(page);
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 30_000 });
+
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await expect(page.getByTestId("today-greeting")).toContainText(
+      FIRST_USER.displayName,
+    );
+
+    // --- sign out from Settings, reached from Today ------------------------
+    await page.getByTestId("settings-link").click();
+    await page.getByTestId("sign-out").click();
+    await expect(page).toHaveURL(/\/login/, { timeout: 20_000 });
+
+    // --- and straight back in as the invited account -----------------------
+    // The form on the screen sign-out left, not a fresh page. The invited
+    // account has no profile, so a Today that still believed the first user
+    // was signed in would greet them instead of sending this one to onboard.
+    await page.getByTestId("username-input").fill("invited");
+    await page.getByTestId("password-input").fill(TEST_PASSWORD);
+    await page.getByTestId("signin-button").click();
+
+    await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+    await expect(page.getByTestId("onboarding-form")).toBeVisible();
+    await expect(page.getByText(FIRST_USER.displayName)).toHaveCount(0);
   });
 
   test("a wrong password is refused without saying which half was wrong", async ({

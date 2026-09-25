@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import {
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
+} from "@/lib/inspiration/contract";
 import { requireApiUser } from "@/server/auth/middleware";
+import {
+  readMultipartUpload,
+  uploadRefusalResponse,
+  type MultipartUploadSpec,
+} from "@/server/http/multipart-upload";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit } from "@/server/http/request";
 import {
@@ -20,9 +29,12 @@ import { inspirationRefusal } from "../refusals";
  * optionally, the `inspirationId` of an entry a resolver already created plus a
  * `title` and `notes`.
  *
- * The type and the size are decided from the part's own metadata before a
- * single byte is read into memory, so an oversized upload costs a 413 rather
- * than the whole file.
+ * The body is read as a stream (`readMultipartUpload`): the file's declared
+ * type is checked against the whitelist the store writes extensions from, and
+ * picks its cap, before a byte of the file is kept, and the bytes are counted
+ * against that cap as they arrive — so an oversized upload costs a 413 at the
+ * chunk that crosses, not the whole file. Only the four parts below may appear,
+ * each at most once.
  */
 
 export const dynamic = "force-dynamic";
@@ -33,11 +45,28 @@ const fieldsSchema = z.strictObject({
   notes: z.string().trim().min(1).max(2000).nullable(),
 });
 
-function textField(form: FormData, name: string): string | null {
-  const value = form.get(name);
-  if (typeof value !== "string") return null;
+/**
+ * Each text part's cap in UTF-8 bytes, applied while it streams. Generous over
+ * the schema's character limits (a UTF-16 unit is at most three UTF-8 bytes, so
+ * 2000 characters of notes are at most 6000 bytes), so every value the schema
+ * accepts fits, and the schema still has the last word.
+ */
+const FIELD_BYTES = { inspirationId: 64, title: 1024, notes: 8 * 1024 } as const;
 
-  const trimmed = value.trim();
+const UPLOAD_FORM: MultipartUploadSpec<keyof typeof FIELD_BYTES> = {
+  fileField: "file",
+  textFields: FIELD_BYTES,
+  maxParts: 4,
+  maxFileBytes: Math.max(MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES),
+  // The declared type, checked against the whitelist the store writes
+  // extensions from: a type with nowhere to be written has nowhere to be
+  // served from either.
+  fileCapFor: ({ mimeType }) =>
+    isInspirationMime(mimeType) ? uploadCapFor(mimeType) : null,
+};
+
+function textField(value: string | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
   return trimmed === "" ? null : trimmed;
 }
 
@@ -48,40 +77,29 @@ export async function POST(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
 
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return apiError("bad_request", "That request is not a file upload.");
-  }
-
-  const file = form.get("file");
-  if (!(file instanceof Blob)) {
-    return apiError("bad_request", "The upload is missing its file.");
+  const upload = await readMultipartUpload(request, UPLOAD_FORM);
+  if (!upload.ok) {
+    return uploadRefusalResponse(upload, (reason) => {
+      if (reason === "too_large" || reason === "unsupported_type") {
+        return inspirationRefusal(reason);
+      }
+      if (reason === "field_too_large") return fieldsRefusal();
+      return undefined;
+    });
   }
 
   const fields = fieldsSchema.safeParse({
-    inspirationId: textField(form, "inspirationId"),
-    title: textField(form, "title"),
-    notes: textField(form, "notes"),
+    inspirationId: textField(upload.fields.inspirationId),
+    title: textField(upload.fields.title),
+    notes: textField(upload.fields.notes),
   });
+  if (!fields.success) return fieldsRefusal();
 
-  if (!fields.success) {
-    return apiError("bad_request", "The upload's fields are not what this accepts.");
-  }
-
-  // The browser's own type, checked against the whitelist the store writes
-  // extensions from: a type with nowhere to be written has nowhere to be
-  // served from either.
-  if (!isInspirationMime(file.type)) return inspirationRefusal("unsupported_type");
-  if (file.size > uploadCapFor(file.type)) return inspirationRefusal("too_large");
-
-  const bytes = new Uint8Array(await file.arrayBuffer());
-
+  const { file } = upload;
   const outcome = await uploadInspirationMedia(auth.user.id, {
     inspirationId: fields.data.inspirationId,
-    bytes,
-    mime: file.type,
+    bytes: file.bytes,
+    mime: file.mimeType,
     title: fields.data.title,
     notes: fields.data.notes,
   });
@@ -89,4 +107,8 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!outcome.ok) return inspirationRefusal(outcome.reason);
 
   return NextResponse.json({ inspiration: outcome.inspiration }, { status: 201 });
+}
+
+function fieldsRefusal(): NextResponse {
+  return apiError("bad_request", "The upload's fields are not what this accepts.");
 }

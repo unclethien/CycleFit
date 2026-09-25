@@ -2,16 +2,15 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
+import { useAccount } from "@/features/auth/account-provider";
 import { CoachConversation } from "@/features/coach/coach-conversation";
 import { CoachDock, type CoachView } from "@/features/coach/coach-dock";
 import { resetCoachContext, useCoachPanel } from "@/features/coach/coach-panel-store";
-import { readUserIdCookie } from "@/lib/auth/user-cookie";
 import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { authKeys, coachKeys, onboardingKeys } from "@/lib/query/keys";
-import type { SessionUser } from "@/server/auth/session";
+import { coachKeys, onboardingKeys } from "@/lib/query/keys";
 
 /**
  * The one coach conversation this tab has, and the two ways it is presented.
@@ -44,13 +43,14 @@ import type { SessionUser } from "@/server/auth/session";
 /** Routes that own their own coach surface, or their own bottom corner. */
 const EXCLUDED = ["/coach", "/workout"] as const;
 
-const subscribeToNothing = () => () => {};
-const noUser = () => null;
-
 function ownsItsCorner(pathname: string): boolean {
   return EXCLUDED.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`),
   );
+}
+
+function onCoachRoute(pathname: string): boolean {
+  return pathname === "/coach" || pathname.startsWith("/coach/");
 }
 
 /** The deployment's answer about the coach, once it has given one. */
@@ -58,44 +58,26 @@ type CoachFacts = { coachName: string; aiEnabled: boolean };
 
 export function CoachHost() {
   const pathname = usePathname();
-  const { open, cycleId, pendingProposal, route } = useCoachPanel();
+  const { open, cycleId, pendingProposal, route: registered } = useCoachPanel();
   const queryClient = useQueryClient();
 
   /*
-   * The cookie, not the session query: this is the read the tab bar makes, and
-   * the server render has no cookie at all. A null first snapshot means the
-   * host renders nothing during hydration and fills in after it, which is what
-   * keeps the prerendered shells free of a mismatch.
+   * Identity is the document's account, subscribed: the one owner every screen
+   * follows (src/lib/auth/account-state.ts). The server render and hydration
+   * have no owner, so the host renders nothing then and fills in after it,
+   * which is what keeps the prerendered shells free of a mismatch.
    */
-  const cookieUserId = useSyncExternalStore(
-    subscribeToNothing,
-    readUserIdCookie,
-    noUser,
-  );
+  const identity = useAccount().ownerId;
 
   /*
-   * Identity is watched, not sampled.
-   *
-   * The cookie read above has no subscription of its own, so on its own it
-   * notices an account change only when something else happens to re-render
-   * this component — which is exactly the window in which the wrong person's
-   * conversation is on screen. The two things that actually announce a change
-   * are observed instead: this query entry, which reauthentication writes the
-   * verified session into and every session read refreshes, and the `/coach`
-   * page's own registration below, which carries an id the server checked.
-   *
-   * Disabled because it observes rather than asks. The screens that need the
-   * session fetch it; a dock that fetched it too would be a second request per
-   * navigation for an answer it does not need on its own.
+   * The `/coach` page's registration carries what the server rendered for it,
+   * and is trusted only for the account it was rendered for. A payload built
+   * for someone else — a restored or cached page from before an account
+   * change — is not this owner's coach, so its name and route are ignored
+   * while the account lifecycle replaces the document.
    */
-  const session = useQuery({
-    queryKey: authKeys.session(),
-    queryFn: () => fetchJson<{ user: SessionUser | null }>("/api/auth/session"),
-    enabled: false,
-    retry: false,
-  });
-
-  const identity = route?.userId ?? session.data?.user?.id ?? cookieUserId;
+  const route =
+    registered !== null && registered.userId === identity ? registered : null;
 
   const status = useQuery({
     queryKey: onboardingKeys.status(),
@@ -106,10 +88,11 @@ export function CoachHost() {
         coachName?: string;
         aiEnabled?: boolean;
       }>("/api/onboarding/status"),
-    // `/coach` already carries a server's answer to both of these, so the route
-    // stops asking as soon as it has registered. Leaving it does not flicker
-    // back to the default: the answer below is remembered, not re-read.
-    enabled: identity !== null && route === null,
+    // `/coach` already carries a server's answer to both of these and hands it
+    // over in its first effect, so the host does not ask there at all — not
+    // even in the commit before the registration lands. Leaving it does not
+    // flicker back to the default: the answer below is remembered, not re-read.
+    enabled: identity !== null && route === null && !onCoachRoute(pathname),
     retry: false,
   });
 

@@ -8,6 +8,11 @@ import { useState } from "react";
 import { Button } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
+import {
+  activeAccount,
+  assertAccountCurrent,
+  type AccountSnapshot,
+} from "@/lib/auth/active-account";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import {
   approvePlanChange,
@@ -21,6 +26,7 @@ import {
   type ResetPreview,
 } from "@/lib/cycles/plan-change-client";
 import { newOperationId } from "@/lib/offline/uuid";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 
 /**
@@ -53,12 +59,21 @@ export function ResetPlanControl({
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
 
-  async function guarded(action: () => Promise<void>): Promise<void> {
+  /**
+   * One step of the reset, for the account signed in when it was pressed. A
+   * step abandoned because that account left says nothing: whatever it would
+   * have said was about somebody else's plan.
+   */
+  async function guarded(
+    action: (account: AccountSnapshot | null) => Promise<void>,
+  ): Promise<void> {
+    const account = activeAccount();
     setBusy(true);
     setError(null);
     try {
-      await action();
+      await action(account);
     } catch (caught) {
+      if (isStaleAccountError(caught)) return;
       setError(
         caught instanceof Error ? caught.message : "The plan could not be changed.",
       );
@@ -67,8 +82,10 @@ export function ResetPlanControl({
     }
   }
 
-  async function requireDrained(): Promise<void> {
+  async function requireDrained(account: AccountSnapshot | null): Promise<void> {
     const fresh = await engine!.refreshState();
+    // A local read: the request after it must still be for the same account.
+    assertAccountCurrent(account);
     const now = planControlAvailability(fresh);
     if (now !== "ready") throw new Error(PLAN_CONTROL_UNAVAILABLE[now]);
   }
@@ -81,9 +98,9 @@ export function ResetPlanControl({
     });
 
   const draft = (regenerate: boolean) =>
-    guarded(async () => {
+    guarded(async (account) => {
       if (!preview || !requestId) return;
-      await requireDrained();
+      await requireDrained(account);
       await recordPlanChange({
         schemaVersion: 1,
         requestId,
@@ -97,9 +114,9 @@ export function ResetPlanControl({
     });
 
   const approve = () =>
-    guarded(async () => {
+    guarded(async (account) => {
       if (!preview || !requestId || !replacement) return;
-      await requireDrained();
+      await requireDrained(account);
       const applied = await approvePlanChange(cycleId, {
         requestId,
         expectedRevision: preview.expectedRevision,
@@ -121,7 +138,10 @@ export function ResetPlanControl({
   const keep = () =>
     guarded(async () => {
       if (requestId && (replacement || preview))
-        await cancelPlanChange(cycleId, requestId).catch(() => undefined);
+        await cancelPlanChange(cycleId, requestId).catch((caught: unknown) => {
+          // A failed cancel still keeps the plan; an abandoned one says nothing.
+          if (isStaleAccountError(caught)) throw caught;
+        });
       setPreview(null);
       setReplacement(null);
       setRequestId(null);

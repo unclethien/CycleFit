@@ -8,7 +8,7 @@
 "use client";
 
 import { Icon, type IconName } from "@/components/icon";
-import { openSheet } from "@/features/ui/sheet-store";
+import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 
 import { Row } from "./list";
 
@@ -27,6 +27,17 @@ export type SelectRowProps<V extends string> = {
   onChange: (value: V) => void;
   sheetTitle?: string;
   testId?: string;
+  /**
+   * Tells the opener which sheet this row put on the screen.
+   *
+   * The option list is a sheet of its own, opened from inside whichever sheet
+   * this row renders in, and it holds `onChange` for as long as it is up.
+   * Closing the sheet around it removes that one id and leaves this one
+   * standing, so an owner that has to be sure nothing can still write — the
+   * cycle editor, while it makes a plan live — needs the handle for this one
+   * too. Optional: a row nobody owns behaves exactly as before.
+   */
+  onOpenSheet?: ((handle: SheetHandle) => void) | undefined;
 };
 
 // Replaces <select>. A native select opens a system list that ignores the app's
@@ -42,10 +53,11 @@ export function SelectRow<V extends string>({
   onChange,
   sheetTitle,
   testId,
+  onOpenSheet,
 }: SelectRowProps<V>) {
   const current = options.find((o) => o.value === value);
-  const open = () =>
-    openSheet((close) => (
+  const open = () => {
+    const handle = openSheet((close) => (
       <>
         <h3>{sheetTitle || title}</h3>
         <div className="sect-b">
@@ -72,6 +84,8 @@ export function SelectRow<V extends string>({
         <div style={{ height: 8 }} />
       </>
     ));
+    onOpenSheet?.(handle);
+  };
   return (
     <Row
       icon={icon}

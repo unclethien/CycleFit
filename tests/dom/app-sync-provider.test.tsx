@@ -10,14 +10,17 @@ import {
   useSyncEngine,
 } from "@/features/offline/sync-engine-provider";
 import { newOperationId } from "@/lib/offline/uuid";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * The `(app)` layout's single sync mount.
  *
- * It decides from the companion cookie alone, because the layout must stay
- * free of `cookies()` and `headers()` — `/today` and `/workout` are prerendered
- * shells the service worker precaches. That makes the cookie's absence, and the
- * server render that never has one, the two cases worth pinning down.
+ * It opens the queue of the document's account and nobody else's. That owner
+ * comes from the companion cookie before the server answers, because the
+ * layout must stay free of `cookies()` and `headers()` — `/today` and
+ * `/workout` are prerendered shells the service worker precaches. That makes
+ * the cookie's absence, and the server render that never has an owner, the two
+ * cases worth pinning down.
  */
 
 let userId: string;
@@ -55,6 +58,7 @@ describe("AppSyncProvider", () => {
       <AppSyncProvider>
         <Probe />
       </AppSyncProvider>,
+      { wrapper: TestAccountProvider },
     );
 
     // Signed out there is no per-user queue to open, and the screens see the
@@ -69,6 +73,7 @@ describe("AppSyncProvider", () => {
       <AppSyncProvider>
         <Probe />
       </AppSyncProvider>,
+      { wrapper: TestAccountProvider },
     );
 
     expect(screen.getByTestId("probe").textContent).toBe(`${userId} · engine`);
@@ -78,12 +83,14 @@ describe("AppSyncProvider", () => {
     document.cookie = `cyclefit_user=${userId}`;
 
     const html = renderToStaticMarkup(
-      <AppSyncProvider>
-        <Probe />
-      </AppSyncProvider>,
+      <TestAccountProvider>
+        <AppSyncProvider>
+          <Probe />
+        </AppSyncProvider>
+      </TestAccountProvider>,
     );
 
-    // The server snapshot is null even with a cookie in the document, so the
+    // The server snapshot has no owner even with a cookie in the document, so the
     // prerendered shell is the children alone — no provider markup to mismatch
     // against, and no IndexedDB touched where there is none.
     expect(html).toBe(

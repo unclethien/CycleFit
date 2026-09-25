@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +32,13 @@ import {
  *
  * Everything else runs through an injected runner, because a developer without
  * ffmpeg still has to be able to run the suite — which is the same reason the
- * one test that shells out to the real binary skips itself when it is absent.
+ * tests that shell out to the real binary skip themselves when it is absent.
+ *
+ * Both binaries are handed a path the server chose, and both will happily
+ * follow a URL instead — as the input itself, through a `concat:` input, or
+ * from inside a playlist the file turns out to be. The protocol allowlist is
+ * what confines them to the local file, and it is asserted on every argument
+ * list and against the real binary with a listener counting connections.
  */
 
 const execFileAsync = promisify(execFile);
@@ -131,6 +138,16 @@ describe("ffprobeArgs and parseFfprobe", () => {
     expect(args.at(-1)).toBe("/media/inspirations/a/b.mp4");
   });
 
+  it("may only open local files, and says so before it names the input", () => {
+    const args = ffprobeArgs("/media/inspirations/a/b.mp4");
+    const flag = args.indexOf("-protocol_whitelist");
+
+    expect(flag).toBeGreaterThanOrEqual(0);
+    expect(args[flag + 1]).toBe("file");
+    expect(args.filter((arg) => arg === "-protocol_whitelist")).toHaveLength(1);
+    expect(flag).toBeLessThan(args.length - 1);
+  });
+
   it("reads duration and dimensions", () => {
     expect(parseFfprobe(PROBE_OUTPUT)).toEqual({
       durationSeconds: 12.5,
@@ -204,6 +221,22 @@ describe("ffmpegFrameArgs", () => {
     expect(args[args.indexOf("-vf") + 1]).toBe("scale='min(320,iw)':-2");
     expect(args[args.indexOf("-ss") + 1]).toBe("0");
   });
+
+  it("may only open local files, and says so before the input it governs", () => {
+    const args = ffmpegFrameArgs({
+      input: "/media/clip.mp4",
+      atSeconds: 1,
+      output: "/tmp/frame-0.jpg",
+    });
+    const flag = args.indexOf("-protocol_whitelist");
+
+    // An input option applies to the next `-i` only; after it, ffmpeg would
+    // read it as an option for the output and the input would be unguarded.
+    expect(flag).toBeGreaterThanOrEqual(0);
+    expect(args[flag + 1]).toBe("file");
+    expect(flag).toBeLessThan(args.indexOf("-i"));
+    expect(args.filter((arg) => arg === "-i")).toHaveLength(1);
+  });
 });
 
 describe("probeMedia", () => {
@@ -217,7 +250,8 @@ describe("probeMedia", () => {
 
     expect(result.durationSeconds).toBe(12.5);
     expect(calls[0]?.binary).toBe("ffprobe");
-    expect(calls[0]?.args.at(-1)).toBe("/media/clip.mp4");
+    expect(calls[0]?.args).toEqual(ffprobeArgs("/media/clip.mp4"));
+    expect(calls[0]?.args).toContain("-protocol_whitelist");
   });
 
   it("reports a missing binary as unavailable rather than as bad media", async () => {
@@ -387,4 +421,57 @@ describe.skipIf(!ffmpegAvailable)("extractFrames against the real ffmpeg", () =>
     const written = await readFile(clip);
     expect(written.byteLength).toBeGreaterThan(0);
   });
+});
+
+describe.skipIf(!ffmpegAvailable)("ffmpeg and ffprobe against a URL", () => {
+  it("never connects anywhere, however the URL is reached", async () => {
+    let connections = 0;
+    const listener = createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((listening) => {
+      listener.listen(0, "127.0.0.1", listening);
+    });
+    const origin = `http://127.0.0.1:${String((listener.address() as AddressInfo).port)}`;
+
+    try {
+      const playlist = [
+        "#EXTM3U",
+        "#EXT-X-TARGETDURATION:1",
+        "#EXTINF:1,",
+        `${origin}/segment.ts`,
+        "#EXT-X-ENDLIST",
+        "",
+      ].join("\n");
+      const concatList = `ffconcat version 1.0\nfile '${origin}/clip.mp4'\n`;
+
+      await writeFile(join(workDir, "playlist.m3u8"), playlist);
+      await writeFile(join(workDir, "playlist.mp4"), playlist);
+      await writeFile(join(workDir, "list.ffconcat"), concatList);
+      await writeFile(join(workDir, "list.mp4"), concatList);
+
+      const inputs = [
+        `${origin}/clip.mp4`,
+        `concat:${origin}/clip.mp4`,
+        `tcp://127.0.0.1:${new URL(origin).port}`,
+        join(workDir, "playlist.m3u8"),
+        join(workDir, "playlist.mp4"),
+        join(workDir, "list.ffconcat"),
+        join(workDir, "list.mp4"),
+      ];
+
+      for (const input of inputs) {
+        await expect(probeMedia(input), input).rejects.toThrow();
+        await expect(
+          extractFrames({ path: input, durationSeconds: 1, tmpDir: workDir, count: 1 }),
+          input,
+        ).rejects.toThrow();
+      }
+
+      expect(connections).toBe(0);
+    } finally {
+      await new Promise((closed) => listener.close(closed));
+    }
+  }, 60_000);
 });

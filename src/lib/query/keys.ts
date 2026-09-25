@@ -1,4 +1,5 @@
 import type { ExerciseListParams } from "@/lib/exercises/list-params";
+import type { WorkoutImportFilter } from "@/lib/imports/contract";
 
 /**
  * Query-key factories (FRONTEND_DATA_ARCHITECTURE.md §2).
@@ -86,6 +87,31 @@ export const workoutKeys = {
    */
   pendingOps: (queueOwnerId: string) =>
     [...workoutKeys.all, queueOwnerId, "pending-ops"] as const,
+};
+
+/**
+ * One day's check-in as the server stores it (OFFLINE_SYNC.md §2).
+ *
+ * Every key carries the owner as well as the date. The query client is already
+ * one per account epoch, so the owner is not what keeps two people apart here;
+ * it is what keeps a late answer honest. An answer can only ever land on the key
+ * it was asked under, and a key naming the owner and the day means a read begun
+ * for yesterday, or for the account before a switch, has nowhere to land that
+ * the editor for today is reading.
+ *
+ * `queue` is the device's own queue read beside it, stamped so the projection
+ * can tell whether a baseline was asked for before or after a queued check-in
+ * left. Its own key rather than `workoutKeys.pendingOps`, because the stamp is
+ * part of the answer and the other readers of that key neither need nor produce
+ * one.
+ */
+export const checkinKeys = {
+  all: ["checkins"] as const,
+  owner: (ownerId: string) => [...checkinKeys.all, ownerId] as const,
+  details: (ownerId: string) => [...checkinKeys.owner(ownerId), "detail"] as const,
+  detail: (ownerId: string, date: string) =>
+    [...checkinKeys.details(ownerId), date] as const,
+  queue: (ownerId: string) => [...checkinKeys.owner(ownerId), "queue"] as const,
 };
 
 /**
@@ -191,15 +217,22 @@ export const statsKeys = {
 };
 
 /**
- * Workout-history imports. Keyed on the RUN, because a run is what the screen
- * is looking at: an upload answers with one, and every later read — the counts,
- * the names still waiting, the sessions it produced — is a fresh read of that
- * same run. There is no list key, because there is no screen that lists runs.
+ * Workout-history imports. `run` is keyed on the RUN, because a run is what the
+ * screen is looking at: an upload answers with one, and every later read — the
+ * counts, the names still waiting, the sessions it produced — is a fresh read
+ * of that same run. Its data is null when the server has no such run of this
+ * user's, so "not here" is a cached answer like any other.
+ *
+ * `list` takes the filter, which is the whole of the list's question: the
+ * cursor is the infinite query's page parameter, not part of the key, because
+ * every page of one filter is one list read in one order.
  */
 export const importKeys = {
   all: ["imports"] as const,
   runs: () => [...importKeys.all, "run"] as const,
   run: (runId: string) => [...importKeys.runs(), runId] as const,
+  lists: () => [...importKeys.all, "list"] as const,
+  list: (filter: WorkoutImportFilter) => [...importKeys.lists(), filter] as const,
 };
 
 /**

@@ -22,6 +22,7 @@ export function GeneratedDraftBanner({
   aiEnabled,
   onRegenerate,
   regenerating = false,
+  disabled = false,
   error = null,
   showWarnings = true,
 }: {
@@ -31,6 +32,12 @@ export function GeneratedDraftBanner({
   aiEnabled: boolean;
   onRegenerate: () => void;
   regenerating?: boolean;
+  /**
+   * True while something else is already working on this draft. Regenerating
+   * replaces the row a save or an activation is in the middle of, so the offer
+   * is withdrawn rather than left to race.
+   */
+  disabled?: boolean;
   error?: string | null;
   /**
    * False where the change panel below already lists them: the same sentence
@@ -85,7 +92,7 @@ export function GeneratedDraftBanner({
         <Button
           variant="ghost"
           icon="reset"
-          disabled={regenerating}
+          disabled={regenerating || disabled}
           onClick={onRegenerate}
           data-testid="regenerate-cycle"
         >

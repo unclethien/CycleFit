@@ -14,6 +14,7 @@ import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * The Start tab with no workout under way.
@@ -129,6 +130,7 @@ function renderLogger(body: unknown): void {
         <Sheets />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

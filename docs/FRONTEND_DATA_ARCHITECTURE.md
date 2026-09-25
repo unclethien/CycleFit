@@ -81,6 +81,38 @@ arithmetic. The Records tile counts the records inside the heatmap's own
 window, from the timeline the card below it renders — one read, so the tile and
 the list cannot disagree.
 
+### Account scope
+
+Keys do not carry the account; the client does. `AccountProvider`
+(`src/features/auth/account-provider.tsx`, mounted by `src/app/providers.tsx`)
+renders its own `QueryClientProvider` with one `QueryClient` per
+(owner, epoch) from `createQueryScopes` (`src/lib/query/client.ts`). Nobody
+signed in is one public scope whatever the epoch, so beginning a sign-in on
+`/login` does not remount the form. A new owner, or a new epoch for the same
+owner, is a new client: nothing cached for one account can be read under
+another, and a late response lands in a client nobody renders. While a
+confirmed owner is leaving, the provider shows a "Checking which account is
+signed in…" notice in place of every screen and replaces the document once the
+server has answered.
+
+Identity has one source. Screens read the owner from `useAccount()` and what
+the server said about them (the greeting's name) from `useAccountSession()`;
+neither the companion cookie nor an `authKeys.session()` query of a screen's
+own. The coordinator (`src/lib/auth/account-state.ts`) asks
+`/api/auth/session` outside the query cache and seeds `authKeys.session()`
+with the answer it accepted. A screen that changes what that answer holds
+invalidates `authKeys.all`; the provider takes that as a request to ask the
+server again and reseed.
+
+Sign-in, registration, passkey sign-in and sign-out begin a transition before
+their credential request, verify with the server after it, and end in a
+full-document navigation (`src/features/auth/account-transition.ts`,
+`src/features/auth/sign-out.ts`). Reauthentication as the same owner only
+verifies; as someone else it replaces the document. Account-bound requests go
+through `src/lib/query/account-fetch.ts`, which sends the expected owner and
+drops a response that arrives after the account changed. The durable queue's
+side of the same lifecycle is OFFLINE_SYNC.md §6.
+
 ## 3. Invalidation
 
 Prefer targeted invalidation over broad:
@@ -217,7 +249,8 @@ validation alone). Forms:
   - The display name saves beside it through `PUT /api/settings/account`: it
     lives on `users`, not on the profile that PUT replaces, and it shares
     `displayNameSchema` with the two WebAuthn registration routes. On success
-    the sheet invalidates `authKeys.all` (the session read `/today` greets from)
+    the sheet invalidates `authKeys.all`, which has the account provider ask
+    the server again for the session `/today` greets from (§2, Account scope),
     and calls `router.refresh()` for the Server Component that passed the name
     down.
 - Exercise editing (user-created/edited exercises)

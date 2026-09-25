@@ -1,3 +1,4 @@
+import { accountFetch } from "./account-fetch";
 import { HttpError } from "./client";
 
 /**
@@ -6,9 +7,13 @@ import { HttpError } from "./client";
  * Turns a non-2xx into `HttpError` carrying the status, which is what the
  * retry policy and the Phase 3 sync engine branch on — particularly 401, which
  * means "reauthenticate", not "retry later".
+ *
+ * Private endpoints are called for the signed-in account (`accountFetch`): a
+ * response that lands after the account changed throws `StaleAccountError`
+ * rather than resolving.
  */
 export async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, {
+  const response = await accountFetch(input, {
     ...init,
     headers: {
       "content-type": "application/json",

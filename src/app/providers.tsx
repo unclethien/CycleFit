@@ -1,19 +1,28 @@
 "use client";
 
-import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { getQueryClient } from "@/lib/query/client";
+import { AccountLocalStateReset } from "@/features/auth/account-local-state-reset";
+import { AccountProvider } from "@/features/auth/account-provider";
 
 /**
  * Client providers mounted once in the root layout.
  *
- * `getQueryClient()` (not `new QueryClient()`) so a browser render reuses the
- * one cache while every server render gets its own — sharing a cache across
- * server requests would leak one user's data into another's render.
+ * The query cache lives inside the account provider rather than beside it: the
+ * browser has one QueryClient per (account, authentication epoch), never one
+ * for the whole document, and every server render builds its own. Sharing a
+ * cache across accounts, or across server requests, is how one user's data
+ * reaches another's screen.
+ *
+ * The module stores beside the cache — sheets, the toast, the coach panel, the
+ * painted theme — are emptied by `AccountLocalStateReset` whenever the owner
+ * changes, for the same reason.
  */
 export function Providers({ children }: { children: ReactNode }) {
-  const queryClient = getQueryClient();
-
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <AccountProvider>
+      <AccountLocalStateReset />
+      {children}
+    </AccountProvider>
+  );
 }

@@ -7,6 +7,12 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser";
 
+import {
+  accountTransitionPending,
+  activeAccount,
+  assertAccountCurrent,
+  StaleAccountError,
+} from "@/lib/auth/active-account";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 /**
@@ -51,11 +57,22 @@ export function usePasskeyCeremony() {
    *
    * Takes no identity: accounts are created with a username and password, so
    * both routes read the account from the session and answer 401 without one.
+   *
+   * Which session that is, is whoever is signed in when the request lands, and
+   * the WebAuthn routes carry no expected owner. The authenticator prompt can
+   * sit open for a minute, long enough for another tab to sign someone else
+   * in, and a passkey created for this account must not be attached to theirs.
+   * So the ceremony is bound to the account it started for: it does not start
+   * during an account transition, and it stops before the verify request if the
+   * document's account has changed since the options were asked for.
    */
   const register = useCallback(
     async (params: { credentialLabel?: string } = {}): Promise<boolean> => {
       setState({ pending: true, error: null });
       try {
+        if (accountTransitionPending()) throw new StaleAccountError();
+        const account = activeAccount();
+
         const options = await fetchJson<PublicKeyCredentialCreationOptionsJSON>(
           "/api/auth/webauthn/options",
           {
@@ -66,6 +83,7 @@ export function usePasskeyCeremony() {
 
         const attestation = await startRegistration({ optionsJSON: options });
 
+        assertAccountCurrent(account);
         await fetchJson<{ ok: true }>("/api/auth/webauthn/verify", {
           method: "POST",
           body: JSON.stringify({
@@ -80,7 +98,10 @@ export function usePasskeyCeremony() {
         setState({ pending: false, error: null });
         return true;
       } catch (error) {
-        setState({ pending: false, error: describeError(error) });
+        // The document is being replaced for the new account; there is
+        // nothing to tell the old one.
+        const stale = error instanceof StaleAccountError;
+        setState({ pending: false, error: stale ? null : describeError(error) });
         return false;
       }
     },

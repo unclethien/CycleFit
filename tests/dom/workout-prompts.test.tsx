@@ -16,6 +16,7 @@ import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { CHECKIN_QUEUE_GROUP, enqueueOperation, listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * What interrupts a set: the weigh-in a bodyweight workout asks for on a day
@@ -208,6 +209,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

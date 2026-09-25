@@ -17,6 +17,7 @@ import { MUTATION_RATE_LIMIT, resetRateLimits } from "@/server/http/rate-limit";
  */
 
 const cookieJar = new Map<string, string>();
+const requestHeaders = new Map<string, string>();
 
 vi.mock("next/headers", () => ({
   cookies: () =>
@@ -28,11 +29,13 @@ vi.mock("next/headers", () => ({
       set: (name: string, value: string) => cookieJar.set(name, value),
       delete: (name: string) => cookieJar.delete(name),
     }),
+  headers: () => Promise.resolve(new Headers([...requestHeaders])),
 }));
 
 const { PUT } = await import("@/app/api/settings/account/route");
 const { createSession, getSessionUser } = await import("@/server/auth/session");
 const { renameUser, UnknownUserError } = await import("@/server/repositories/account");
+const { EXPECTED_OWNER_HEADER } = await import("@/lib/auth/expected-owner");
 
 function put(body: unknown): Request {
   return new Request("http://localhost/api/settings/account", {
@@ -56,6 +59,7 @@ beforeEach(async () => {
   await db.delete(sessions);
   await db.delete(users);
   cookieJar.clear();
+  requestHeaders.clear();
   resetRateLimits();
 
   const [row] = await db
@@ -133,6 +137,23 @@ describe("PUT /api/settings/account", () => {
 
     expect(response.status).toBe(401);
     expect(await storedName(userId)).toBe("Lifter");
+  });
+
+  it("refuses a rename built for a different account than the session's", async () => {
+    // Another tab signed in as someone else after this request was built.
+    requestHeaders.set(EXPECTED_OWNER_HEADER, uuidv7());
+
+    const response = await PUT(put({ displayName: "Thien" }));
+
+    expect(response.status).toBe(403);
+    expect(await storedName(userId)).toBe("Lifter");
+  });
+
+  it("renames when the expected owner is the session's user", async () => {
+    requestHeaders.set(EXPECTED_OWNER_HEADER, userId);
+
+    expect((await PUT(put({ displayName: "Thien" }))).status).toBe(200);
+    expect(await storedName(userId)).toBe("Thien");
   });
 
   it("does not report success for an account that no longer exists", async () => {

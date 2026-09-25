@@ -1378,8 +1378,9 @@ describe("checkin", () => {
       payload: { date: "2026-08-25", energy: 4 },
     });
 
-    // The check-in replaces its own row wholesale, but an omitted weight is a
-    // question not answered — it must not erase the morning's reading.
+    // A recovery-only check-in patches only the fields it carries, and an
+    // omitted weight is a question not answered — it must not erase the
+    // morning's reading.
     const weights = await db
       .select({ weightKg: bodyweightEntries.weightKg })
       .from(bodyweightEntries)
@@ -1407,6 +1408,168 @@ describe("checkin", () => {
     expect(weight?.weightKg).toBe("999.99");
   });
 
+  it("keeps recovery answers when a weigh-in carries only a weight", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: {
+        date: "2026-08-25",
+        energy: 4,
+        soreness: 2,
+        sleepQuality: 5,
+        notes: "Slept well",
+      },
+    });
+
+    // What the bodyweight sheet sends: a weight and the date, nothing else.
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", bodyweightKg: 82.5 },
+    });
+
+    const [row] = await db
+      .select({
+        energy: dailyCheckins.energy,
+        soreness: dailyCheckins.soreness,
+        sleepQuality: dailyCheckins.sleepQuality,
+        notes: dailyCheckins.notes,
+      })
+      .from(dailyCheckins)
+      .where(eq(dailyCheckins.userId, userId));
+
+    // Recording a weight answers no recovery question, so it must not erase
+    // the morning's answers.
+    expect(row?.energy).toBe(4);
+    expect(row?.soreness).toBe(2);
+    expect(row?.sleepQuality).toBe(5);
+    expect(row?.notes).toBe("Slept well");
+  });
+
+  it("updates only the named field on a sparse recovery correction", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: {
+        date: "2026-08-25",
+        energy: 4,
+        soreness: 2,
+        sleepQuality: 5,
+        notes: "Slept well",
+      },
+    });
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 2 },
+    });
+
+    const [row] = await db
+      .select({
+        energy: dailyCheckins.energy,
+        soreness: dailyCheckins.soreness,
+        sleepQuality: dailyCheckins.sleepQuality,
+        notes: dailyCheckins.notes,
+      })
+      .from(dailyCheckins)
+      .where(eq(dailyCheckins.userId, userId));
+
+    expect(row?.energy).toBe(2);
+    expect(row?.soreness).toBe(2);
+    expect(row?.sleepQuality).toBe(5);
+    expect(row?.notes).toBe("Slept well");
+  });
+
+  it("clears only the field an explicit null names", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: {
+        date: "2026-08-25",
+        energy: 4,
+        soreness: 2,
+        sleepQuality: 5,
+        notes: "Slept well",
+      },
+    });
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", notes: null },
+    });
+
+    const [row] = await db
+      .select({
+        energy: dailyCheckins.energy,
+        soreness: dailyCheckins.soreness,
+        sleepQuality: dailyCheckins.sleepQuality,
+        notes: dailyCheckins.notes,
+      })
+      .from(dailyCheckins)
+      .where(eq(dailyCheckins.userId, userId));
+
+    // Null is the deliberate erase — "actually I have nothing to note" — and
+    // it reaches exactly the field that carried it.
+    expect(row?.notes).toBeNull();
+    expect(row?.energy).toBe(4);
+    expect(row?.soreness).toBe(2);
+    expect(row?.sleepQuality).toBe(5);
+  });
+
+  it("records nulls on a first check-in that clears fields it never held", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 3, notes: null },
+    });
+
+    const [row] = await db
+      .select({
+        energy: dailyCheckins.energy,
+        soreness: dailyCheckins.soreness,
+        notes: dailyCheckins.notes,
+      })
+      .from(dailyCheckins)
+      .where(eq(dailyCheckins.userId, userId));
+
+    expect(row?.energy).toBe(3);
+    expect(row?.soreness).toBeNull();
+    expect(row?.notes).toBeNull();
+  });
+
+  it("keeps the day's weight through a recovery-only edit", async () => {
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 3, bodyweightKg: 82.5 },
+    });
+
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", soreness: 4 },
+    });
+
+    const weights = await db
+      .select({ weightKg: bodyweightEntries.weightKg })
+      .from(bodyweightEntries)
+      .where(eq(bodyweightEntries.userId, userId));
+
+    expect(weights).toHaveLength(1);
+    expect(weights[0]?.weightKg).toBe("82.50");
+  });
+
   it("keeps one user's weight out of another's day", async () => {
     await apply({
       operationId: uuidv7(),
@@ -1421,6 +1584,43 @@ describe("checkin", () => {
         .from(bodyweightEntries)
         .where(eq(bodyweightEntries.userId, otherUserId)),
     ).toEqual([]);
+  });
+
+  it("answers a redelivered check-in from the ledger without patching again", async () => {
+    const queued: WorkoutOperation = {
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 4, notes: "Slept well" },
+    };
+
+    const first = await applyWorkoutOperation({ userId, operation: queued });
+
+    // Between the two deliveries the row moves on, as a later weigh-in or a
+    // correction would move it.
+    await apply({
+      operationId: uuidv7(),
+      kind: "checkin",
+      entityId: uuidv7(),
+      payload: { date: "2026-08-25", energy: 2 },
+    });
+
+    const second = await applyWorkoutOperation({ userId, operation: queued });
+
+    expect(first.status).toBe("applied");
+    expect(second.status).toBe("replayed");
+    if (first.status === "rejected" || second.status === "rejected") return;
+    expect(second.result).toEqual(first.result);
+
+    const [row] = await db
+      .select({ energy: dailyCheckins.energy, notes: dailyCheckins.notes })
+      .from(dailyCheckins)
+      .where(eq(dailyCheckins.userId, userId));
+
+    // A replay is an answer, never a second write — the redelivered payload's
+    // energy of 4 must not overwrite the correction that followed it.
+    expect(row?.energy).toBe(2);
+    expect(row?.notes).toBe("Slept well");
   });
 });
 
@@ -1673,7 +1873,7 @@ describe("the numeric bounds", () => {
 });
 
 describe("what a second write replaces", () => {
-  it("clears a check-in field the new submission left blank", async () => {
+  it("clears a check-in field only when the new submission names it null", async () => {
     await apply({
       operationId: uuidv7(),
       kind: "checkin",
@@ -1685,7 +1885,7 @@ describe("what a second write replaces", () => {
       operationId: uuidv7(),
       kind: "checkin",
       entityId: uuidv7(),
-      payload: { date: "2026-08-25", energy: 5 },
+      payload: { date: "2026-08-25", energy: 5, soreness: null },
     });
 
     const [row] = await db
@@ -1697,12 +1897,13 @@ describe("what a second write replaces", () => {
       .from(dailyCheckins)
       .where(eq(dailyCheckins.userId, userId));
 
-    // A check-in is a whole form, so the second submission REPLACES the first
-    // rather than merging into it. Merging would make clearing a value
-    // impossible: there would be no way to say "actually I'm not sore".
+    // A check-in is not one form submitted whole — a weigh-in and the Today
+    // card both write this row. So a field REPLACES only when the submission
+    // carries it: a value overwrites, an explicit null clears ("actually I'm
+    // not sore"), and a field nobody asked about keeps its answer.
     expect(row?.energy).toBe(5);
     expect(row?.soreness).toBeNull();
-    expect(row?.notes).toBeNull();
+    expect(row?.notes).toBe("Stiff");
   });
 
   it("replaces an earlier pain note with a later one", async () => {
@@ -2100,9 +2301,10 @@ describe("a shorter workout", () => {
     if (body === undefined || signature === undefined)
       throw new Error("the proof is not a two-part token");
 
-    context.timeBudget.proof = `${body}.${signature.slice(0, -1)}${
-      signature.endsWith("A") ? "B" : "A"
-    }`;
+    // The first character, not the last: a 32-byte signature's last base64url
+    // character carries two unused bits, so swapping it can leave the decoded
+    // bytes, and the proof, unchanged.
+    context.timeBudget.proof = `${body}.${signature.startsWith("A") ? "B" : "A"}${signature.slice(1)}`;
 
     const outcome = await applyWorkoutOperation({ userId, operation });
 

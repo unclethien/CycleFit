@@ -1,11 +1,16 @@
 import { z } from "zod";
 
-import { COACH_MESSAGE_STATUSES } from "@/lib/coach/contracts";
+import {
+  COACH_CLIENT_CAPABILITIES,
+  COACH_MESSAGE_STATUSES,
+} from "@/lib/coach/contracts";
 import {
   editPreviewSchema,
   resetPreviewSchema,
   restDayPreviewSchema,
+  swapPreviewSchema,
 } from "@/lib/cycles/plan-change-client";
+import { accountFetch } from "@/lib/query/account-fetch";
 
 /**
  * The client half of a coach conversation.
@@ -104,7 +109,7 @@ export type CoachMessage = z.infer<typeof coachMessageSchema>;
 export const coachProposalSchema = z.object({
   proposalId: z.uuid(),
   requestId: z.uuid(),
-  kind: z.enum(["skip", "reset", "edit"]),
+  kind: z.enum(["skip", "reset", "edit", "swap"]),
   cycleId: z.uuid(),
   expectedRevision: z.int().min(0),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -119,6 +124,7 @@ export const coachProposalSchema = z.object({
       restDayPreviewSchema,
       resetPreviewSchema,
       editPreviewSchema,
+      swapPreviewSchema,
     ])
     .nullable(),
 });
@@ -165,7 +171,7 @@ async function request<T>(
   url: string,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(url, {
+  const response = await accountFetch(url, {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
@@ -195,6 +201,12 @@ export async function readCoachThread(threadId: string): Promise<CoachConversati
  * The request id is the client's, minted once per attempt: sending the same id
  * again returns the saved reply instead of asking a second time, and a
  * deliberate retry after a failure mints a new one.
+ *
+ * `capabilities` is what THIS build can render. `coachProposalSchema` above
+ * rejects the whole response on a kind it does not know, so a server that has
+ * shipped a new proposal kind must be told what the installed app understands
+ * before it offers one. Sent on every turn rather than negotiated once: an app
+ * updates between turns, and there is nowhere durable to record the answer.
  */
 export async function sendCoachMessage(
   threadId: string,
@@ -203,7 +215,7 @@ export async function sendCoachMessage(
 ): Promise<CoachSendResponse> {
   return request(sendResponseSchema, threads(`/${threadId}/messages`), {
     method: "POST",
-    body: JSON.stringify(send),
+    body: JSON.stringify({ ...send, capabilities: [...COACH_CLIENT_CAPABILITIES] }),
     ...(signal ? { signal } : {}),
   });
 }
@@ -223,6 +235,6 @@ export async function cancelCoachReply(
 
 /** Deletes the conversation and every message in it. */
 export async function deleteCoachThread(threadId: string): Promise<void> {
-  const response = await fetch(threads(`/${threadId}`), { method: "DELETE" });
+  const response = await accountFetch(threads(`/${threadId}`), { method: "DELETE" });
   if (!response.ok) throw await refusal(response);
 }

@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 
 import { Row, Section, Switch, TextField } from "@/components/controls";
 import {
+  activeAccount,
+  assertAccountCurrent,
+  StaleAccountError,
+} from "@/lib/auth/active-account";
+import {
   applicationServerKeyOf,
   deletePushSubscription,
   fetchNotificationPreferences,
@@ -149,13 +154,21 @@ export function NotificationsSection() {
    *
    * The rest stay off — consent is per topic, and turning all five on from one
    * tap would be consent nobody gave.
+   *
+   * Every step after an await first checks that the account which tapped is
+   * still the one signed in. The permission prompt stays up for as long as the
+   * person likes, and a subscription posted after another account took over
+   * would address that account's notifications to this browser, with the
+   * departing account's topic choices written over theirs.
    */
   async function enable(): Promise<void> {
+    const account = activeAccount();
     setState("working");
     setMessage(null);
 
     try {
       const permission = await Notification.requestPermission();
+      assertAccountCurrent(account);
       if (permission !== "granted") {
         setState("denied");
         return;
@@ -165,6 +178,7 @@ export function NotificationsSection() {
       const key = await fetchVapidKey();
 
       const existing = await registration.pushManager.getSubscription();
+      assertAccountCurrent(account);
       const subscription =
         existing ??
         (await registration.pushManager.subscribe({
@@ -174,7 +188,9 @@ export function NotificationsSection() {
           applicationServerKey: applicationServerKeyOf(key),
         }));
 
+      assertAccountCurrent(account);
       await postPushSubscription(subscriptionInputOf(subscription));
+      assertAccountCurrent(account);
       setSubscribed(true);
 
       await save.mutateAsync({
@@ -184,6 +200,9 @@ export function NotificationsSection() {
 
       setState("idle");
     } catch (error) {
+      // The screen is going away with the account it was acting for; there is
+      // nobody left to tell.
+      if (error instanceof StaleAccountError) return;
       setState("error");
       setMessage(
         error instanceof Error
@@ -200,12 +219,16 @@ export function NotificationsSection() {
    * what the person who tapped it meant.
    */
   async function disable(): Promise<void> {
+    const account = activeAccount();
     setState("working");
     setMessage(null);
 
     try {
       const registration = await pushRegistration();
       const subscription = await registration.pushManager.getSubscription();
+      // The next account may rely on this browser's subscription; only the
+      // account that asked may take it away.
+      assertAccountCurrent(account);
 
       if (subscription) {
         // Locally first: if the server call then fails, this browser is
@@ -213,6 +236,7 @@ export function NotificationsSection() {
         // meets its dead endpoint.
         await subscription.unsubscribe().catch(() => undefined);
         await deletePushSubscription(subscription.endpoint);
+        assertAccountCurrent(account);
       }
 
       setSubscribed(false);
@@ -226,6 +250,7 @@ export function NotificationsSection() {
 
       setState("idle");
     } catch (error) {
+      if (error instanceof StaleAccountError) return;
       setState("error");
       setMessage(
         error instanceof Error

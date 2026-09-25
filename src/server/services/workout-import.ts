@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
@@ -9,13 +9,19 @@ import type { CatalogExercise } from "@/domain/exercises/matching";
 import {
   countsBalance,
   MAX_IMPORT_ROWS,
+  WORKOUT_IMPORT_PAGE_SIZE,
+  workoutImportFilterSchema,
+  type DiscardWorkoutImportExpectation,
   type ImportMatch,
   type MappingDecision,
   type PendingName,
+  type WorkoutImportFilter,
   type WorkoutImportRun,
+  type WorkoutImportRunPage,
   type WorkoutImportUnit,
 } from "@/lib/imports/contract";
 import { db, type TransactionRunner } from "@/server/db/client";
+import { env } from "@/server/env";
 import { normalizeAlias } from "@/server/imports/exercise-database/normalize";
 import {
   dataProblems,
@@ -43,16 +49,23 @@ import {
   listFailedRecords,
   listPendingRecords,
   listRunSessions,
+  listRunSummaries,
+  lockOwnedRun,
   markRecordsImported,
   markRecordsSkipped,
   rememberNameMapping,
   sessionKey,
   writeImportedSession,
+  type FailedRecordRow,
   type ImportedExerciseInput,
+  type ImportRunRow,
+  type PendingRecordRow,
+  type RunPosition,
+  type RunSessionRow,
   type StatusCounts,
   type WorkoutRecordInsert,
 } from "@/server/repositories/workout-imports";
-import { refreshSessionRecords } from "@/server/services/records";
+import { lockOwnerRecords, refreshRecordsForSessions } from "@/server/services/records";
 
 /**
  * A Strong export becoming this user's history (docs/WORKOUT_IMPORT.md,
@@ -68,8 +81,8 @@ import { refreshSessionRecords } from "@/server/services/records";
  * ONE transaction per upload, not one per session. The plan asked for a
  * transaction per session; a single one is strictly stronger and the recovery
  * story is better: a file that fails half way through leaves no half-imported
- * fortnight to reconcile by hand, and `refreshSessionRecords` still runs inside
- * it for each session, which is what the requirement was protecting.
+ * fortnight to reconcile by hand, and the records refresh still runs inside it
+ * over every session written, which is what the requirement was protecting.
  *
  * Names are matched, never guessed. The exact and alias rungs of the same
  * ladder the inspiration inbox uses auto-map at 0.95 and above; anything less
@@ -519,10 +532,11 @@ async function writeResolvedSessions(
     setLogId: string;
   }[] = [];
   const duplicated: string[] = [];
+  const sessionIds: string[] = [];
 
   for (const session of input.sessions) {
     if (input.duplicateKeys.has(session.key)) {
-      duplicated.push(...session.sets.map((staged) => staged.recordId));
+      for (const staged of session.sets) duplicated.push(staged.recordId);
       continue;
     }
 
@@ -539,10 +553,7 @@ async function writeResolvedSessions(
       notes: session.notes,
       exercises,
     });
-
-    // In the same transaction as the sets, exactly as finishing a workout does:
-    // an imported personal record and the set that set it commit together.
-    await refreshSessionRecords(tx, input.userId, result.sessionId);
+    sessionIds.push(result.sessionId);
 
     for (const exercise of exercises) {
       for (const set of exercise.sets) {
@@ -558,6 +569,13 @@ async function writeResolvedSessions(
       }
     }
   }
+
+  // In the same transaction as the sets, exactly as finishing a workout does:
+  // an imported personal record and the set that set it commit together. Once
+  // for every workout written, in the order they were written, which leaves
+  // the rows a refresh after each workout would, without re-reading the
+  // history thousands of times while the owner's finish waits on the lock.
+  await refreshRecordsForSessions(tx, input.userId, sessionIds);
 
   return { written, duplicated };
 }
@@ -627,6 +645,12 @@ export async function startWorkoutImport(
         })),
       },
     });
+
+    // Before any session or record is written: a second upload, an answer or a
+    // discard by the same person, or a workout finishing, queues here rather
+    // than meeting this one on the same record rows in another order. The new
+    // run row is this transaction's own insert, so nothing can be waiting on it.
+    await lockOwnerRecords(tx, userId);
 
     const duplicateKeys = await findImportedSessionKeys(tx, userId, id);
 
@@ -721,6 +745,56 @@ export async function startWorkoutImport(
 }
 
 /**
+ * A run id as a route received it: anything else is the run that does not
+ * exist, answered before the database sees it rather than as a driver error.
+ */
+function isRunId(runId: string): boolean {
+  return z.uuid().safeParse(runId).success;
+}
+
+/** Everything a run's screen needs from its stored rows, read in one place. */
+type RunState = {
+  run: ImportRunRow;
+  counts: StatusCounts;
+  pending: PendingRecordRow[];
+  failed: FailedRecordRow[];
+  sessions: RunSessionRow[];
+};
+
+/**
+ * The run's rows as the given handle sees them.
+ *
+ * On the pool the four reads run in parallel, each on its own connection. In a
+ * transaction they run one after another: its one connection must not be handed
+ * a query while another is in flight, which `pg` deprecates. A mutation reads
+ * its own result back that way before it commits, so it answers with the state
+ * it wrote rather than whatever came after.
+ */
+async function loadRunState(
+  handle: TransactionRunner,
+  run: ImportRunRow,
+  mode: "pool" | "transaction",
+): Promise<RunState> {
+  if (mode === "pool") {
+    const [counts, pending, failed, sessions] = await Promise.all([
+      countRecordsByStatus(handle, run.id),
+      listPendingRecords(handle, run.id),
+      listFailedRecords(handle, run.id),
+      listRunSessions(handle, run.id),
+    ]);
+
+    return { run, counts, pending, failed, sessions };
+  }
+
+  const counts = await countRecordsByStatus(handle, run.id);
+  const pending = await listPendingRecords(handle, run.id);
+  const failed = await listFailedRecords(handle, run.id);
+  const sessions = await listRunSessions(handle, run.id);
+
+  return { run, counts, pending, failed, sessions };
+}
+
+/**
  * A run as its screen reads it.
  *
  * Null for a run that is not this user's, which is the same answer a missing
@@ -730,16 +804,16 @@ export async function readWorkoutImport(
   userId: string,
   runId: string,
 ): Promise<WorkoutImportRun | null> {
+  if (!isRunId(runId)) return null;
+
   const run = await findOwnedRun(userId, runId);
   if (run === undefined) return null;
 
-  const [counts, pending, failed, sessions] = await Promise.all([
-    countRecordsByStatus(db, runId),
-    listPendingRecords(db, runId),
-    listFailedRecords(db, runId),
-    listRunSessions(db, runId),
-  ]);
+  return presentRun(userId, await loadRunState(db, run, "pool"));
+}
 
+async function presentRun(userId: string, state: RunState): Promise<WorkoutImportRun> {
+  const { run, counts, pending, failed, sessions } = state;
   const rowsByName = new Map<string, { sourceName: string; rows: number }>();
 
   for (const record of pending) {
@@ -766,13 +840,7 @@ export async function readWorkoutImport(
     fileName: report.fileName,
     status: run.status,
     startedAt: run.startedAt.toISOString(),
-    counts: {
-      rowsSeen: run.rowsSeen,
-      imported: counts.imported,
-      pending: counts.pending_mapping,
-      skipped: counts.skipped_duplicate,
-      failed: counts.failed,
-    },
+    counts: countsOf(run, counts),
     pendingNames,
     problems: failed.map((row) => ({
       row: row.rowNumber,
@@ -785,6 +853,17 @@ export async function readWorkoutImport(
       startedAt: session.startedAt.toISOString(),
       setCount: session.setCount,
     })),
+  };
+}
+
+/** The wire counts: the rows read, and what the stored records say became of them. */
+function countsOf(run: { rowsSeen: number }, counts: StatusCounts) {
+  return {
+    rowsSeen: run.rowsSeen,
+    imported: counts.imported,
+    pending: counts.pending_mapping,
+    skipped: counts.skipped_duplicate,
+    failed: counts.failed,
   };
 }
 
@@ -852,17 +931,30 @@ async function describePendingNames(
  * the same export never asks again — the mapping outlives the run it came
  * from. Then every session that was only waiting on this name is written, in
  * the same transaction.
+ *
+ * The transaction locks the run first (`lockOwnedRun`), then the owner's
+ * records (`lockOwnerRecords`), and reads the waiting records only after it
+ * holds both, so a replay of the same answer, a different answer for the same
+ * run and a deletion of it are serialised: the second of two finds the first
+ * one's sessions already written, and a mapping that queued behind a deletion
+ * finds no run and answers not-found with nothing of it applied — not even the
+ * remembered name. The answer it returns is read inside that transaction, so it
+ * is the state this mapping committed.
  */
 export async function resolveMapping(
   userId: string,
   runId: string,
   decision: MappingDecision,
 ): Promise<ResolveMappingResult> {
-  const run = await findOwnedRun(userId, runId);
-  if (run === undefined) return { ok: false, reason: "not_found" };
+  if (!isRunId(runId)) return { ok: false, reason: "not_found" };
 
-  const report = reportOf(run.report);
-  const timeZone = timeZoneOf(run.report);
+  // Checked before an exercise can be created for it: a foreign or missing run
+  // must not leave a new library entry behind. The lock below re-checks it.
+  const known = await findOwnedRun(userId, runId);
+  if (known === undefined) return { ok: false, reason: "not_found" };
+
+  const normalized = normalizeAlias(decision.sourceName);
+  if (normalized === "") return { ok: false, reason: "unknown_exercise" };
 
   let exerciseId: string;
 
@@ -879,7 +971,9 @@ export async function resolveMapping(
     if (unknown !== null) return { ok: false, reason: "unknown_taxonomy" };
 
     // The custom-exercise writer, unchanged: one path by which an exercise a
-    // person authored comes into being.
+    // person authored comes into being. It commits on its own, so an exercise
+    // created here stays in the library even if the run is deleted before the
+    // lock below is taken; it is the person's exercise either way.
     const created = await createCustomExercise({
       name: decision.createNew.name,
       modality: decision.createNew.modality,
@@ -892,12 +986,17 @@ export async function resolveMapping(
     exerciseId = created.id;
   }
 
-  const normalized = normalizeAlias(decision.sourceName);
-  if (normalized === "") return { ok: false, reason: "unknown_exercise" };
-
   const catalog = await findMatchingCatalog();
 
-  await db.transaction(async (tx) => {
+  const state = await db.transaction(async (tx) => {
+    const run = await lockOwnedRun(tx, userId, runId);
+    if (run === undefined) return null;
+
+    // Second, after the run row and before anything it writes, so an answer on
+    // another run of this person, an upload, a discard or a finish cannot
+    // reach the same records in the opposite order.
+    await lockOwnerRecords(tx, userId);
+
     await rememberNameMapping(tx, userId, normalized, exerciseId);
 
     const pending = await listPendingRecords(tx, runId);
@@ -915,7 +1014,7 @@ export async function resolveMapping(
     const { written, duplicated } = await writeResolvedSessions(tx, {
       userId,
       runId,
-      timeZone,
+      timeZone: timeZoneOf(run.report),
       sessions,
       resolutions,
       duplicateKeys,
@@ -927,17 +1026,26 @@ export async function resolveMapping(
     const counts = await countRecordsByStatus(tx, runId);
     assertBalanced(runId, run.rowsSeen, counts);
     await completeWorkoutImportRun(tx, runId, { counts, completedAt: new Date() });
+
+    // Read back under the lock it still holds, so the answer carries the
+    // counts and status this transaction just wrote onto the run.
+    const updated = await findOwnedRun(userId, runId, tx);
+    if (updated === undefined)
+      throw new Error(`Import ${runId} vanished under its lock.`);
+
+    return loadRunState(tx, updated, "transaction");
   });
 
-  const refreshed = await readWorkoutImport(userId, runId);
-  if (refreshed === null) return { ok: false, reason: "not_found" };
+  if (state === null) return { ok: false, reason: "not_found" };
+
+  const refreshed = await presentRun(userId, state);
 
   // The identity is a promise about stored rows, so it is checked against them
   // rather than trusted: a resolution that lost a row is a bug that must not
   // reach the screen as a plausible-looking summary.
   if (!countsBalance(refreshed.counts)) {
     throw new Error(
-      `Import ${runId} no longer accounts for its rows (${report.fileName ?? "upload"}).`,
+      `Import ${runId} no longer accounts for its rows (${refreshed.fileName ?? "upload"}).`,
     );
   }
 
@@ -985,19 +1093,235 @@ function timeZoneOf(report: unknown): string {
 }
 
 export type DeleteWorkoutImportResult =
-  { ok: true } | { ok: false; reason: "not_found" };
+  { ok: true } | { ok: false; reason: "not_found" | "changed" };
 
-/** Discards a run: the sessions it created, its records and the run row. */
+/** The workouts and sets a run has written — the same pair the screen shows. */
+async function writtenCounts(
+  tx: TransactionRunner,
+  runId: string,
+): Promise<DiscardWorkoutImportExpectation> {
+  const sessions = await listRunSessions(tx, runId);
+  return {
+    workouts: sessions.length,
+    sets: sessions.reduce((total, session) => total + session.setCount, 0),
+  };
+}
+
+/**
+ * Discards a run: the sessions it created, its records and the run row, and
+ * gives any personal record an imported set held back to the best set that
+ * remains.
+ *
+ * Under the run's lock, taken first and re-checked for ownership, so it waits
+ * for a mapping of the same run already in progress and then deletes the
+ * sessions that mapping committed along with everything else. Then under the
+ * owner's records lock, so a finish or another import of the same person is
+ * either committed before the rebuild reads the history or waits for it.
+ *
+ * `expected` is what a discard confirmation showed before it was pressed —
+ * the same workouts-and-sets pair `presentRun` gives the screen. Given, it is
+ * checked against what this delete would actually remove, counted under both
+ * locks so nothing committed between the read and this transaction is missed:
+ * a mismatch means another tab answered a name or discarded the run first and
+ * this delete would remove more, or less, than the person was told, so it
+ * deletes nothing and answers `"changed"` instead. Omitted, the delete is
+ * unconditional, exactly as it was before this check existed.
+ */
 export async function deleteWorkoutImport(
   userId: string,
   runId: string,
+  expected: DiscardWorkoutImportExpectation | null = null,
 ): Promise<DeleteWorkoutImportResult> {
-  const run = await findOwnedRun(userId, runId);
-  if (run === undefined) return { ok: false, reason: "not_found" };
+  if (!isRunId(runId)) return { ok: false, reason: "not_found" };
 
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx): Promise<DeleteWorkoutImportResult> => {
+    const run = await lockOwnedRun(tx, userId, runId);
+    if (run === undefined) return { ok: false, reason: "not_found" };
+
+    await lockOwnerRecords(tx, userId);
+
+    if (expected !== null) {
+      const actual = await writtenCounts(tx, runId);
+      if (actual.workouts !== expected.workouts || actual.sets !== expected.sets) {
+        return { ok: false, reason: "changed" };
+      }
+    }
+
     await deleteImportRun(tx, userId, runId);
+    return { ok: true };
   });
+}
 
-  return { ok: true };
+export type ListWorkoutImportsResult =
+  { ok: true; page: WorkoutImportRunPage } | { ok: false; reason: "invalid_cursor" };
+
+/**
+ * One page of the owner's runs, for finding an import again.
+ *
+ * This is import recovery rather than history paging: its purpose is that a
+ * run left waiting on a name is still reachable however many uploads came
+ * after it, which is why the cursor is a keyset position rather than an offset
+ * a newer upload would shift. Read in one snapshot, so a page's counts and its
+ * workouts describe the same moment.
+ */
+export async function listWorkoutImports(
+  userId: string,
+  input: { filter: WorkoutImportFilter; cursor?: string },
+): Promise<ListWorkoutImportsResult> {
+  let after: RunPosition | null = null;
+
+  if (input.cursor !== undefined) {
+    after = readCursor(userId, input.filter, input.cursor);
+    if (after === null) return { ok: false, reason: "invalid_cursor" };
+  }
+
+  const rows = await db.transaction(
+    (tx) =>
+      listRunSummaries(tx, userId, {
+        pendingOnly: input.filter === "pending",
+        after,
+        // One past the page says whether there is another, without a count.
+        limit: WORKOUT_IMPORT_PAGE_SIZE + 1,
+      }),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+
+  const page = rows.slice(0, WORKOUT_IMPORT_PAGE_SIZE);
+  const last = page.at(-1);
+
+  return {
+    ok: true,
+    page: {
+      runs: page.map((row) => ({
+        id: row.id,
+        fileName: row.fileName,
+        startedAt: row.startedAt.toISOString(),
+        status: row.status,
+        counts: countsOf(row, row.counts),
+        workouts: row.workouts,
+        sets: row.sets,
+      })),
+      nextCursor:
+        rows.length > WORKOUT_IMPORT_PAGE_SIZE && last !== undefined
+          ? writeCursor(userId, input.filter, last.position)
+          : null,
+    },
+  };
+}
+
+/**
+ * The discovery cursor: `base64url(json).base64url(hmac)`.
+ *
+ * The JSON is `{ f, t, i }` — the filter, the last run's `started_at` as
+ * Postgres' microsecond UTC text, and its id. The HMAC is keyed with
+ * `AUTH_SECRET` over a fixed label, the owner's id and the body, so a cursor
+ * edited by hand, minted for another account or carried to the other filter
+ * fails verification and is refused before anything reaches SQL. It is opaque
+ * to the client and is not a credential: it names a position in the caller's
+ * own list and the query is filtered by owner regardless. A cursor issued
+ * before `AUTH_SECRET` is rotated is refused, and the list starts again.
+ */
+const CURSOR_LABEL = "cyclefit/workout-import-cursor/v1\n";
+const MAX_CURSOR_LENGTH = 512;
+const CURSOR_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+const CURSOR_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{6}Z$/;
+
+const cursorBodySchema = z.strictObject({
+  f: workoutImportFilterSchema,
+  t: z.string().regex(CURSOR_INSTANT),
+  i: z.uuid(),
+});
+
+/**
+ * Whether a cursor's instant names a real UTC calendar moment.
+ *
+ * The shape alone admits the 30th of February, hour 24 and year 0, and
+ * `Date.parse` accepts some of those too, while `timestamptz` refuses most of
+ * them with a driver error and quietly rolls the rest forward. So the fields
+ * are rebuilt as a date and must read back unchanged: anything that rolls over
+ * into another day, month or year was not a position the server signed. Years run from 1, which is where the proleptic calendar Postgres
+ * reads without an era starts.
+ */
+function isCalendarInstant(value: string): boolean {
+  const match = CURSOR_INSTANT.exec(value);
+  if (match === null) return false;
+
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (year < 1) return false;
+
+  const rebuilt = new Date(0);
+  // `setUTCFullYear`, not `Date.UTC`: the latter reads years 0-99 as 1900-1999.
+  rebuilt.setUTCFullYear(year, month - 1, day);
+  rebuilt.setUTCHours(hour, minute, second, 0);
+
+  return (
+    rebuilt.getUTCFullYear() === year &&
+    rebuilt.getUTCMonth() === month - 1 &&
+    rebuilt.getUTCDate() === day &&
+    rebuilt.getUTCHours() === hour &&
+    rebuilt.getUTCMinutes() === minute &&
+    rebuilt.getUTCSeconds() === second
+  );
+}
+
+function cursorSignature(userId: string, body: string): Buffer {
+  return createHmac("sha256", env.AUTH_SECRET)
+    .update(CURSOR_LABEL)
+    .update(`${userId}\n`)
+    .update(body)
+    .digest();
+}
+
+function writeCursor(
+  userId: string,
+  filter: WorkoutImportFilter,
+  position: RunPosition,
+): string {
+  const body = Buffer.from(
+    JSON.stringify({ f: filter, t: position.startedAt, i: position.id }),
+  ).toString("base64url");
+
+  return `${body}.${cursorSignature(userId, body).toString("base64url")}`;
+}
+
+function readCursor(
+  userId: string,
+  filter: WorkoutImportFilter,
+  cursor: string,
+): RunPosition | null {
+  if (cursor.length > MAX_CURSOR_LENGTH || !CURSOR_SHAPE.test(cursor)) return null;
+
+  const [body, signature] = cursor.split(".");
+  if (body === undefined || signature === undefined) return null;
+
+  const received = Buffer.from(signature, "base64url");
+  const expected = cursorSignature(userId, body);
+  if (received.length !== expected.length || !timingSafeEqual(received, expected)) {
+    return null;
+  }
+
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+
+  const parsed = cursorBodySchema.safeParse(decoded);
+  if (!parsed.success || parsed.data.f !== filter) return null;
+
+  // A cursor the server minted always holds a real instant, since Postgres
+  // printed it; one that verifies and still does not is refused here rather
+  // than handed to SQL.
+  if (!isCalendarInstant(parsed.data.t)) return null;
+
+  return { startedAt: parsed.data.t, id: parsed.data.i };
 }

@@ -2,7 +2,12 @@
 
 import { useEffect, useRef } from "react";
 
-import { anyTopicRemembered, checkTodayTriggers } from "@/lib/push/client";
+import {
+  anyTopicRemembered,
+  checkTodayTriggers,
+  fetchNotificationPreferences,
+  topicMirrorKnown,
+} from "@/lib/push/client";
 
 /**
  * Today asking the server whether a notification is due (docs/PWA.md "Web Push").
@@ -13,10 +18,14 @@ import { anyTopicRemembered, checkTodayTriggers } from "@/lib/push/client";
  * consent, the clock and the deduplication key, so this component is a nudge
  * with no authority of its own.
  *
- * It fires only when this browser has already saved notification preferences,
- * which is the one thing it can know locally without a request. A user who
- * never enabled push therefore pays nothing for it, and the check costs one
- * request per Today mount for everyone else.
+ * It fires only when this browser's mirror of the account's notification
+ * preferences has a topic on, which is the one thing it can know locally
+ * without a request. A browser with no mirror for this account yet reads the
+ * preferences once first, which writes the mirror — so someone who enabled
+ * push before the mirror was kept per account keeps their notifications, and
+ * the workout screen's rest-end one, without having to reopen Settings. After
+ * that, a user who never enabled push pays nothing for it, and the check costs
+ * one request per Today mount for everyone else.
  *
  * Renders nothing.
  */
@@ -30,13 +39,17 @@ export function TodayPushTriggers() {
     if (asked.current) return;
     asked.current = true;
 
-    if (!anyTopicRemembered()) return;
+    const mirrored = topicMirrorKnown()
+      ? Promise.resolve()
+      : fetchNotificationPreferences().then(() => undefined);
 
-    void checkTodayTriggers().catch(() => {
-      // Offline, signed out, or push switched off since this browser last
-      // saved: none of them is worth telling the user about on the screen
-      // they opened to see today's workout.
-    });
+    void mirrored
+      .then(() => (anyTopicRemembered() ? checkTodayTriggers() : undefined))
+      .catch(() => {
+        // Offline, signed out, or push switched off since this browser last
+        // saved: none of them is worth telling the user about on the screen
+        // they opened to see today's workout.
+      });
   }, []);
 
   return null;

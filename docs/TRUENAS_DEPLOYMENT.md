@@ -252,12 +252,13 @@ Traefik, or a Cloudflare Tunnel:
 - Set `TRUSTED_PROXY_HOPS` to the number of proxies that **append** to
   `X-Forwarded-For` between the internet and the app. See below — the default
   of `1` is correct for a single proxy.
-- Raise the proxy's request body limit to at least **60 MB**. The inspiration
-  inbox accepts a 60 MB video or a 12 MB image, and a proxy default below that
-  refuses the upload before it reaches the app: nginx and Nginx Proxy Manager
-  default to 1 MB (`client_max_body_size 60m;`), Traefik and Caddy do not cap
-  it. Without this, an uploaded clip fails with the proxy's own 413 and the
-  screen can only report what it was told.
+- Raise the proxy's request body limit to at least **61 MB**. The inspiration
+  inbox accepts a 60 MB video or a 12 MB image, and the form around the file
+  may add up to 64 KiB, so a limit of exactly 60 MB refuses the largest clips.
+  A proxy default below that refuses the upload before it reaches the app:
+  nginx and Nginx Proxy Manager default to 1 MB (`client_max_body_size 61m;`),
+  Traefik and Caddy do not cap it. Without this, an uploaded clip fails with the
+  proxy's own 413 and the screen can only report what it was told.
 
 ### Cloudflare Tunnel variant (no inbound port)
 
@@ -274,7 +275,7 @@ require when you do not want a port forward.
 - `TRUSTED_PROXY_HOPS=1`. Cloudflare is the single hop appending to
   `X-Forwarded-For`; use `2` only if you also run your own proxy behind the
   tunnel.
-- The 60 MB body-limit note above applies to any proxy you add behind the
+- The 61 MB body-limit note above applies to any proxy you add behind the
   tunnel; the tunnel itself does not need that setting.
 
 ### `X-Forwarded-For` and the rate limiter
