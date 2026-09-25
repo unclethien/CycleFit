@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { coachSendSchema } from "@/lib/coach/contracts";
+import { coachClientCapabilitySchema, coachSendSchema } from "@/lib/coach/contracts";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
@@ -16,8 +16,20 @@ import {
 
 export const dynamic = "force-dynamic";
 
-/** The body names the request; the thread comes from the path. */
-const sendBodySchema = coachSendSchema.omit({ threadId: true });
+/**
+ * The body names the request; the thread comes from the path.
+ *
+ * `capabilities` sits beside the request rather than inside it: the request is
+ * hashed to recognise a replay, and what this build can display is not part of
+ * what the user asked. An installed PWA that updates between a failed send and
+ * its retry must still replay, not collide.
+ *
+ * Absent means a build from before the capability existed — the oldest client
+ * is the one that cannot say anything, so silence has to read as "nothing new".
+ */
+const sendBodySchema = coachSendSchema.omit({ threadId: true }).extend({
+  capabilities: z.array(coachClientCapabilitySchema).optional(),
+});
 
 const ERROR_CODES: Record<CoachSendFailure, ApiErrorCode> = {
   ai_disabled: "unavailable",
@@ -50,7 +62,10 @@ export async function POST(
   if (!z.uuid().safeParse(threadId).success)
     return apiError("not_found", "That conversation does not exist.");
 
-  const outcome = await sendCoachMessage(auth.user.id, threadId, body.data);
+  const { capabilities = [], ...send } = body.data;
+  const outcome = await sendCoachMessage(auth.user.id, threadId, send, {
+    capabilities,
+  });
   if (!outcome.ok) {
     return apiError(ERROR_CODES[outcome.reason], outcome.message, {
       details: { reason: outcome.reason, messageId: outcome.messageId },

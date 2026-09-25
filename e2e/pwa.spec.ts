@@ -375,6 +375,82 @@ test.describe("progressive web app shell", () => {
     await expect(page.getByTestId("nav-today")).toBeVisible();
   });
 
+  test("deletes the caches earlier workers wrote when it activates", async ({
+    page,
+  }) => {
+    /**
+     * Earlier workers kept page payloads and catch-all responses in runtime
+     * caches of their own, and a cache outlives the worker that wrote it: left
+     * alone, those entries stay readable on the origin for whoever signs in
+     * next. The source of truth is `RETIRED_CACHE_NAMES` in src/app/sw.ts; the
+     * names are restated rather than imported because the worker is its own
+     * compilation unit, and tests/unit/service-worker-routes.test.ts reads that
+     * list out of the source and pins it against every `defaultCache` name.
+     *
+     * The caches are written in the page before the worker is registered, which
+     * is the state a returning browser is in when a new deploy's worker
+     * installs over an old one. `register` is held until the writes land, so
+     * the activation cannot race them.
+     */
+    const retired = [
+      "pages-rsc-prefetch",
+      "pages-rsc",
+      "pages",
+      "others",
+      "apis",
+      "next-data",
+      "static-data-assets",
+      "next-image",
+      "static-audio-assets",
+      "static-video-assets",
+      "google-fonts-webfonts",
+      "google-fonts-stylesheets",
+      "cross-origin",
+    ];
+    const kept = ["cyclefit-media", "static-image-assets"];
+
+    await page.addInitScript(
+      ({ names }) => {
+        // Only the first, uncontrolled load seeds; later loads must not
+        // recreate what the worker deleted.
+        if (navigator.serviceWorker.controller !== null) return;
+
+        const seeded = (async () => {
+          for (const name of names) {
+            const cache = await caches.open(name);
+            await cache.put(`/__seed/${name}`, new Response(`seeded ${name}`));
+          }
+        })();
+
+        const container = ServiceWorkerContainer.prototype;
+        const register = container.register;
+        container.register = async function (
+          this: ServiceWorkerContainer,
+          ...args: Parameters<ServiceWorkerContainer["register"]>
+        ) {
+          await seeded;
+          return register.apply(this, args);
+        };
+      },
+      { names: [...retired, ...kept] },
+    );
+
+    await page.goto("/today");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    // `ready` resolves as activation begins, not when its cleanup settles.
+    await expect
+      .poll(async () => {
+        const names = await page.evaluate(() => caches.keys());
+        return names.filter((name) => retired.includes(name));
+      })
+      .toEqual([]);
+
+    const names = await page.evaluate(() => caches.keys());
+    for (const name of kept) expect(names).toContain(name);
+    expect(names.some((name) => name.includes("precache"))).toBe(true);
+  });
+
   test("shows install guidance when not running standalone", async ({ page }) => {
     await page.goto("/today");
 

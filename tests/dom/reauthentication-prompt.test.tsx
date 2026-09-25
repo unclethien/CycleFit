@@ -1,11 +1,19 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ReauthenticationPrompt } from "@/features/offline/reauthentication-prompt";
+import type { SessionOutcome } from "@/lib/auth/account-state";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
-import { authKeys } from "@/lib/query/keys";
+import {
+  accountWrapper,
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+  signedInAs,
+  testAccountCoordinator,
+} from "../fixtures/account-provider";
 
 const ceremony = vi.hoisted(() => ({
   authenticate: vi.fn<() => Promise<boolean>>(),
@@ -20,59 +28,79 @@ vi.mock("@/features/auth/use-passkey-ceremony", () => ({
 const OWNER_ID = "01936b3c-0000-7000-8000-0000000000d1";
 const OTHER_ID = "01936b3c-0000-7000-8000-0000000000d2";
 
-function sessionResponse(userId: string | null): Response {
-  return new Response(
-    JSON.stringify({
-      user:
-        userId === null ? null : { id: userId, displayName: "Lifter", isAdmin: false },
-    }),
-    { status: 200, headers: { "content-type": "application/json" } },
-  );
-}
+const SIGNED_OUT: SessionOutcome = { kind: "session", user: null };
 
 /**
- * A fetch that answers the two endpoints this screen uses.
+ * Who the server says is signed in, before and after the user authenticates.
  *
- * `login` decides whether the credentials are accepted; `session` decides who
- * the server then says is signed in. Keeping them separate is the point: a
- * refused password must never reach the ownership check, and an accepted one
- * must never be taken as proof of ownership by itself.
+ * The prompt is on screen because the queue owner's session ended: the device
+ * still names their queue, the server names nobody, so the account is the
+ * owner, offline. Authenticating is what changes the answer, to `after` — the
+ * same person, somebody else, nobody, a lookup that fails, or one held open.
+ * Keeping the credentials and the answer apart is the point: a refused
+ * password must never reach the ownership check, and an accepted one must
+ * never be taken as proof of ownership by itself.
  */
-function stubEndpoints(options: {
-  login?: "ok" | "refused";
-  session?: string | null | "error";
-}) {
+type After = string | null | "error" | Promise<SessionOutcome>;
+
+function serverSession(after: After) {
+  let authenticated = false;
+  const asked: string[] = [];
+
+  answerSession(async () => {
+    if (!authenticated) return SIGNED_OUT;
+    asked.push("/api/auth/session");
+    if (after === "error") throw new TypeError("Failed to fetch");
+    if (after === null) return SIGNED_OUT;
+    if (typeof after === "string") return signedInAs(after);
+    return after;
+  });
+
+  return {
+    asked,
+    authenticate: () => {
+      authenticated = true;
+    },
+  };
+}
+
+/** A passkey ceremony that the authenticator completes. */
+function passkeySucceeds(session: ReturnType<typeof serverSession>) {
+  ceremony.authenticate.mockImplementation(async () => {
+    session.authenticate();
+    return true;
+  });
+}
+
+/** The password route: `ok` signs in, `refused` answers the generic 401. */
+function stubPasswordLogin(
+  session: ReturnType<typeof serverSession>,
+  login: "ok" | "refused",
+): string[] {
   const calls: string[] = [];
 
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) => {
       calls.push(url);
-
-      if (url === "/api/auth/password/login") {
-        return options.login === "refused"
-          ? Promise.resolve(
-              new Response(JSON.stringify({ error: { message: "Sign-in failed." } }), {
-                status: 401,
-                headers: { "content-type": "application/json" },
-              }),
-            )
-          : Promise.resolve(
-              new Response(JSON.stringify({ ok: true }), {
-                status: 200,
-                headers: { "content-type": "application/json" },
-              }),
-            );
+      if (url !== "/api/auth/password/login") {
+        return Promise.reject(new Error(`unexpected request: ${url}`));
       }
-
-      if (url === "/api/auth/session") {
-        if (options.session === "error") {
-          return Promise.reject(new TypeError("Failed to fetch"));
-        }
-        return Promise.resolve(sessionResponse(options.session ?? null));
+      if (login === "refused") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: { message: "Sign-in failed." } }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          }),
+        );
       }
-
-      return Promise.reject(new Error(`unexpected request: ${url}`));
+      session.authenticate();
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
     }),
   );
 
@@ -85,11 +113,7 @@ async function signInWithPassword(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByTestId("reauthenticate-password"));
 }
 
-function renderPrompt() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  queryClient.setQueryData(authKeys.session(), { user: null });
+async function renderPrompt() {
   const engine = {
     markReauthenticated: vi.fn(() =>
       Promise.resolve({
@@ -104,27 +128,27 @@ function renderPrompt() {
   const onIdentityConfirmed = vi.fn();
 
   const tree = (owner: string) => (
-    <QueryClientProvider client={queryClient}>
-      <ReauthenticationPrompt
-        queueOwnerId={owner}
-        engine={engine}
-        required
-        pendingCount={1}
-        onIdentityMismatch={onIdentityMismatch}
-        onIdentityConfirmed={onIdentityConfirmed}
-      />
-    </QueryClientProvider>
+    <ReauthenticationPrompt
+      queueOwnerId={owner}
+      engine={engine}
+      required
+      pendingCount={1}
+      onIdentityMismatch={onIdentityMismatch}
+      onIdentityConfirmed={onIdentityConfirmed}
+    />
   );
 
-  const view = render(tree(OWNER_ID));
+  const view = render(tree(OWNER_ID), { wrapper: accountWrapper(OWNER_ID) });
+  await waitFor(() =>
+    expect(testAccountCoordinator().getState().status).toBe("offline"),
+  );
 
   return {
     engine,
     onIdentityMismatch,
     onIdentityConfirmed,
-    queryClient,
     unmount: view.unmount,
-    /** A different account signs in on this browser mid-attempt. */
+    /** Someone else's queue is the one on screen now. */
     setOwner: (owner: string) => {
       view.rerender(tree(owner));
     },
@@ -138,10 +162,15 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+afterEach(() => {
+  resetTestAccount();
+});
+
 describe("offline queue reauthentication", () => {
   it("leaves the queue parked when the passkey ceremony is cancelled or fails", async () => {
+    serverSession(OWNER_ID);
     ceremony.authenticate.mockResolvedValue(false);
-    const controls = renderPrompt();
+    const controls = await renderPrompt();
 
     fireEvent.click(screen.getByTestId("reauthenticate-sync"));
 
@@ -151,13 +180,11 @@ describe("offline queue reauthentication", () => {
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
   });
 
-  it("resumes only after the session endpoint confirms the queue owner", async () => {
-    ceremony.authenticate.mockResolvedValue(true);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(sessionResponse(OWNER_ID))),
-    );
-    const controls = renderPrompt();
+  it("resumes in place only after the server confirms the queue owner", async () => {
+    const session = serverSession(OWNER_ID);
+    passkeySucceeds(session);
+    const controls = await renderPrompt();
+    const before = testAccountCoordinator().getState();
 
     fireEvent.click(screen.getByTestId("reauthenticate-sync"));
 
@@ -166,37 +193,38 @@ describe("offline queue reauthentication", () => {
     );
     expect(controls.onIdentityConfirmed).toHaveBeenCalledTimes(1);
     expect(controls.onIdentityMismatch).not.toHaveBeenCalled();
-    expect(controls.queryClient.getQueryData(authKeys.session())).toEqual({
-      user: { id: OWNER_ID, displayName: "Lifter", isAdmin: false },
+    // The same person keeps their account and its epoch; nothing is replaced.
+    expect(testAccountCoordinator().getState()).toEqual({
+      ownerId: OWNER_ID,
+      epoch: before.epoch,
+      status: "verified",
     });
+    expect(testAccountCoordinator().getAcceptedSession()?.user?.id).toBe(OWNER_ID);
+    expect(documentReplacements()).toEqual([]);
   });
 
-  it("halts the old engine when a discoverable passkey selects another user", async () => {
-    ceremony.authenticate.mockResolvedValue(true);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(sessionResponse(OTHER_ID))),
-    );
-    const controls = renderPrompt();
+  it("replaces the document, resuming nothing, when a passkey selects another user", async () => {
+    allowDocumentReplacement();
+    const session = serverSession(OTHER_ID);
+    passkeySucceeds(session);
+    const controls = await renderPrompt();
 
     fireEvent.click(screen.getByTestId("reauthenticate-sync"));
 
-    expect(await screen.findByText(/belongs to a different account/i)).toBeDefined();
-    expect(screen.getByTestId("reauthenticate-sync").textContent).toBe(
-      "Try another passkey",
+    await waitFor(() => expect(documentReplacements()).toHaveLength(1));
+    // Every screen is blocked at once, the prompt included.
+    expect(screen.getByRole("status").textContent).toContain(
+      "Checking which account is signed in",
     );
-    expect(controls.onIdentityMismatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("reauthentication-prompt")).toBeNull();
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
   });
 
   it("keeps the queue parked when the renewed session cannot be verified", async () => {
-    ceremony.authenticate.mockResolvedValue(true);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
-    );
-    const controls = renderPrompt();
+    const session = serverSession("error");
+    passkeySucceeds(session);
+    const controls = await renderPrompt();
 
     fireEvent.click(screen.getByTestId("reauthenticate-sync"));
 
@@ -209,12 +237,9 @@ describe("offline queue reauthentication", () => {
   });
 
   it("keeps the queue parked when authentication returns no session user", async () => {
-    ceremony.authenticate.mockResolvedValue(true);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(sessionResponse(null))),
-    );
-    const controls = renderPrompt();
+    const session = serverSession(null);
+    passkeySucceeds(session);
+    const controls = await renderPrompt();
 
     fireEvent.click(screen.getByTestId("reauthenticate-sync"));
 
@@ -226,10 +251,11 @@ describe("offline queue reauthentication", () => {
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
   });
 
-  it("resumes a password-only account after the session confirms the owner", async () => {
+  it("resumes a password-only account after the server confirms the owner", async () => {
     const user = userEvent.setup();
-    const calls = stubEndpoints({ login: "ok", session: OWNER_ID });
-    const controls = renderPrompt();
+    const session = serverSession(OWNER_ID);
+    const calls = stubPasswordLogin(session, "ok");
+    const controls = await renderPrompt();
 
     await signInWithPassword(user);
 
@@ -239,13 +265,16 @@ describe("offline queue reauthentication", () => {
     expect(controls.onIdentityConfirmed).toHaveBeenCalledTimes(1);
     expect(controls.onIdentityMismatch).not.toHaveBeenCalled();
     expect(ceremony.authenticate).not.toHaveBeenCalled();
-    expect(calls).toEqual(["/api/auth/password/login", "/api/auth/session"]);
+    expect([...calls, ...session.asked]).toEqual([
+      "/api/auth/password/login",
+      "/api/auth/session",
+    ]);
   });
 
   it("submits the password form from the keyboard", async () => {
     const user = userEvent.setup();
-    stubEndpoints({ login: "ok", session: OWNER_ID });
-    const controls = renderPrompt();
+    stubPasswordLogin(serverSession(OWNER_ID), "ok");
+    const controls = await renderPrompt();
 
     await user.type(screen.getByTestId("reauth-username-input"), "sam");
     await user.type(
@@ -260,13 +289,15 @@ describe("offline queue reauthentication", () => {
 
   it("leaves the queue parked when the password is refused", async () => {
     const user = userEvent.setup();
-    const calls = stubEndpoints({ login: "refused" });
-    const controls = renderPrompt();
+    const session = serverSession(OWNER_ID);
+    const calls = stubPasswordLogin(session, "refused");
+    const controls = await renderPrompt();
 
     await signInWithPassword(user);
 
     expect(await screen.findByText("Sign-in failed.")).toBeDefined();
     expect(calls).toEqual(["/api/auth/password/login"]);
+    expect(session.asked).toEqual([]);
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
     expect(controls.onIdentityMismatch).not.toHaveBeenCalled();
@@ -274,21 +305,22 @@ describe("offline queue reauthentication", () => {
 
   it("never treats the typed username as proof of ownership", async () => {
     const user = userEvent.setup();
-    stubEndpoints({ login: "ok", session: OTHER_ID });
-    const controls = renderPrompt();
+    allowDocumentReplacement();
+    stubPasswordLogin(serverSession(OTHER_ID), "ok");
+    const controls = await renderPrompt();
 
     await signInWithPassword(user);
 
-    expect(await screen.findByText(/that account is different/i)).toBeDefined();
-    expect(controls.onIdentityMismatch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(documentReplacements()).toHaveLength(1));
+    expect(screen.queryByTestId("reauthentication-prompt")).toBeNull();
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
   });
 
   it("keeps the queue parked when the session lookup fails after a password sign-in", async () => {
     const user = userEvent.setup();
-    stubEndpoints({ login: "ok", session: "error" });
-    const controls = renderPrompt();
+    stubPasswordLogin(serverSession("error"), "ok");
+    const controls = await renderPrompt();
 
     await signInWithPassword(user);
 
@@ -302,27 +334,15 @@ describe("offline queue reauthentication", () => {
   it("ignores a session lookup that resolves after the prompt has gone", async () => {
     const user = userEvent.setup();
     let releaseSession = (): void => {};
+    const held = new Promise<SessionOutcome>((resolve) => {
+      releaseSession = () => resolve(signedInAs(OWNER_ID));
+    });
+    const session = serverSession(held);
+    stubPasswordLogin(session, "ok");
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string) => {
-        if (url === "/api/auth/password/login") {
-          return Promise.resolve(
-            new Response(JSON.stringify({ ok: true }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return new Promise<Response>((resolve) => {
-          releaseSession = () => resolve(sessionResponse(OWNER_ID));
-        });
-      }),
-    );
-
-    const controls = renderPrompt();
+    const controls = await renderPrompt();
     await signInWithPassword(user);
-    await waitFor(() => expect(releaseSession).toBeTruthy());
+    await waitFor(() => expect(session.asked).toHaveLength(1));
 
     controls.unmount();
     releaseSession();
@@ -330,34 +350,18 @@ describe("offline queue reauthentication", () => {
 
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
-    expect(controls.queryClient.getQueryData(authKeys.session())).toEqual({
-      user: null,
-    });
   });
 
   it("disables the other door while an attempt is being verified", async () => {
     const user = userEvent.setup();
     let releaseSession = (): void => {};
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string) => {
-        if (url === "/api/auth/password/login") {
-          return Promise.resolve(
-            new Response(JSON.stringify({ ok: true }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return new Promise<Response>((resolve) => {
-          releaseSession = () => resolve(sessionResponse(OWNER_ID));
-        });
-      }),
-    );
-
+    const held = new Promise<SessionOutcome>((resolve) => {
+      releaseSession = () => resolve(signedInAs(OWNER_ID));
+    });
+    const session = serverSession(held);
+    stubPasswordLogin(session, "ok");
     ceremony.authenticate.mockResolvedValue(true);
-    const controls = renderPrompt();
+    const controls = await renderPrompt();
 
     await signInWithPassword(user);
 
@@ -378,25 +382,13 @@ describe("offline queue reauthentication", () => {
   it("ignores a session lookup that resolves after the queue owner changed", async () => {
     const user = userEvent.setup();
     let releaseSession = (): void => {};
+    const held = new Promise<SessionOutcome>((resolve) => {
+      releaseSession = () => resolve(signedInAs(OWNER_ID));
+    });
+    const session = serverSession(held);
+    stubPasswordLogin(session, "ok");
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string) => {
-        if (url === "/api/auth/password/login") {
-          return Promise.resolve(
-            new Response(JSON.stringify({ ok: true }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return new Promise<Response>((resolve) => {
-          releaseSession = () => resolve(sessionResponse(OWNER_ID));
-        });
-      }),
-    );
-
-    const controls = renderPrompt();
+    const controls = await renderPrompt();
     await signInWithPassword(user);
     await waitFor(() =>
       expect(
@@ -413,8 +405,5 @@ describe("offline queue reauthentication", () => {
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
     expect(controls.onIdentityConfirmed).not.toHaveBeenCalled();
     expect(controls.onIdentityMismatch).not.toHaveBeenCalled();
-    expect(controls.queryClient.getQueryData(authKeys.session())).toEqual({
-      user: null,
-    });
   });
 });

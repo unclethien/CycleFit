@@ -162,6 +162,20 @@
       "when": 1789571966572,
       "tag": "0022_profile-height",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1790088737952,
+      "tag": "0023_swap-plan-change-kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1790268465407,
+      "tag": "0024_import-record-set-log-index",
+      "breakpoints": true
     }
   ]
 }

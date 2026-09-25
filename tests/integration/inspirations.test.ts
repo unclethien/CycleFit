@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
 import { db, pool } from "@/server/db/client";
@@ -25,7 +25,8 @@ import {
   users,
 } from "@/server/db/schema";
 import type { RunCommand } from "@/server/media/processing/ffmpeg";
-import type { FetchFn, LookupFn } from "@/server/media/resolvers/types";
+import { createTestOnlyPublicHttp } from "@/server/media/public-http";
+import type { LookupFn, PublicHttp } from "@/server/media/resolvers/types";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { findPlanningCandidatesByIds } from "@/server/repositories/planning-candidates";
 import {
@@ -46,16 +47,19 @@ import {
   seedCatalog,
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
+import { closeFixtures, startFixture, V4 } from "../support/loopback-http";
 
 /**
  * The inspiration inbox end to end, against real Postgres.
  *
- * Nothing here reaches the network, a model or a subprocess: `fetch`, the DNS
- * lookup, the ffmpeg runner and the gateway are all injected, and the media
- * root is a temporary directory. What is left is exactly what cannot be checked
- * without a database and a filesystem — that a clip becomes candidates,
- * that a candidate becomes a library row a person chose, and that every way the
- * pipeline can go wrong leaves the entry in a state the screen can explain.
+ * Nothing here reaches the network, a model or a subprocess: the transport, the
+ * DNS lookup, the ffmpeg runner and the gateway are all injected — a link that
+ * downloads is served from a loopback fixture through the transport's
+ * test-only entry point — and the media root is a temporary directory. What is
+ * left is exactly what cannot be checked without a database and a filesystem —
+ * that a clip becomes candidates, that a candidate becomes a library row a
+ * person chose, and that every way the pipeline can go wrong leaves the entry
+ * in a state the screen can explain.
  *
  * The one rule worth stating twice: `resolved_exercise_id` is only ever written
  * by a decision. The ladder below scores an exact hit and still leaves the
@@ -73,7 +77,7 @@ const missingFfmpeg: RunCommand = () => {
   return Promise.reject(error);
 };
 
-const neverFetched: FetchFn = () => {
+const neverRequested: PublicHttp = () => {
   throw new Error("the resolver must not fetch this link");
 };
 
@@ -81,27 +85,33 @@ const neverLookedUp: LookupFn = () => {
   throw new Error("the resolver must not resolve this host");
 };
 
-const publicLookup: LookupFn = () =>
-  Promise.resolve([{ address: "93.184.216.34", family: 4 }]);
+/** Admits the fixture's address and nothing else, not even a public one. */
+const loopback = createTestOnlyPublicHttp({ loopback: ["127.0.0.1"] });
 
-/** A HEAD then a GET, which is the order the generic resolver asks in. */
-function headThenBody(bytes: Uint8Array<ArrayBuffer>, mime: string): FetchFn {
-  const responses = [
-    new Response(null, {
-      status: 200,
-      headers: { "content-type": mime, "content-length": String(bytes.byteLength) },
-    }),
-    new Response(bytes, {
-      status: 200,
-      headers: { "content-type": mime, "content-length": String(bytes.byteLength) },
-    }),
-  ];
+/**
+ * The volume-relative path behind a media URL the service emitted.
+ *
+ * The URL carries a cache-namespace query the file on disk knows nothing
+ * about, so the path is read off the parsed URL rather than the string.
+ */
+function storedPathOf(url: string | undefined): string {
+  if (url === undefined) throw new Error("the entry stored no file");
+  return decodeURIComponent(new URL(url, "http://localhost").pathname).replace(
+    /^\/media\//,
+    "",
+  );
+}
 
-  return () => {
-    const next = responses.shift();
-    if (next === undefined) throw new Error("the resolver made an extra request");
-    return Promise.resolve(next);
-  };
+/** A media file on loopback, answering the HEAD and the GET the generic resolver sends. */
+async function servesMedia(bytes: Uint8Array, mime: string): Promise<string> {
+  const fixture = await startFixture("127.0.0.1", (req, res) => {
+    res.writeHead(200, {
+      "content-type": mime,
+      "content-length": String(bytes.byteLength),
+    });
+    res.end(req.method === "HEAD" ? undefined : bytes);
+  });
+  return `http://media.example.test:${String(fixture.port)}/clip.mp4`;
 }
 
 /** The media volume for this file, thrown away when it finishes. */
@@ -163,7 +173,7 @@ async function uploadPhotoAnswering(url: string): Promise<string> {
   const submitted = await submitInspirationUrl(
     userId,
     url,
-    deps({ fetch: neverFetched, lookup: neverLookedUp }),
+    deps({ http: neverRequested, lookup: neverLookedUp }),
   );
   if (!submitted.ok) throw new Error(`submit refused: ${submitted.reason}`);
 
@@ -255,6 +265,8 @@ beforeEach(async () => {
   ]);
 });
 
+afterEach(closeFixtures);
+
 afterAll(async () => {
   await db.delete(users);
   await resetCatalog();
@@ -272,10 +284,10 @@ describe("a photo the person attached", () => {
     expect(stored.needsUpload).toBe(false);
     // Named from the digest of its own bytes, under the entry it belongs to.
     expect(stored.media?.url).toMatch(
-      new RegExp(`^/media/inspirations/${inspirationId}/[0-9a-f]{16}\\.png$`),
+      new RegExp(`^/media/inspirations/${inspirationId}/[0-9a-f]{16}\\.png\\?v=2$`),
     );
 
-    const relative = stored.media?.url.replace("/media/", "") ?? "";
+    const relative = storedPathOf(stored.media?.url);
     await expect(stat(join(root, relative))).resolves.toMatchObject({
       size: IMAGE_BYTES.byteLength,
     });
@@ -339,7 +351,7 @@ describe("a link the person pasted", () => {
     const submitted = await submitInspirationUrl(
       userId,
       "https://www.instagram.com/reel/abc123/",
-      deps({ fetch: neverFetched, lookup: neverLookedUp }),
+      deps({ http: neverRequested, lookup: neverLookedUp }),
     );
     if (!submitted.ok) throw new Error(`submit refused: ${submitted.reason}`);
 
@@ -375,8 +387,8 @@ describe("a link the person pasted", () => {
   it("stores the bytes a fetchable link served", async () => {
     const submitted = await submitInspirationUrl(
       userId,
-      "https://example.test/clip.mp4",
-      deps({ fetch: headThenBody(VIDEO_BYTES, "video/mp4"), lookup: publicLookup }),
+      await servesMedia(VIDEO_BYTES, "video/mp4"),
+      deps({ http: loopback, lookup: () => Promise.resolve(V4) }),
     );
     if (!submitted.ok) throw new Error(`submit refused: ${submitted.reason}`);
 
@@ -384,7 +396,9 @@ describe("a link the person pasted", () => {
     expect(submitted.inspiration.needsUpload).toBe(false);
     expect(submitted.inspiration.media?.kind).toBe("video");
 
-    const relative = submitted.inspiration.media?.url.replace("/media/", "") ?? "";
+    // The card the write endpoint answers with emits the namespace too.
+    expect(submitted.inspiration.media?.url).toMatch(/\?v=2$/);
+    const relative = storedPathOf(submitted.inspiration.media?.url);
     await expect(stat(join(root, relative))).resolves.toMatchObject({
       size: VIDEO_BYTES.byteLength,
     });
@@ -401,7 +415,7 @@ describe("a link the person pasted", () => {
       await submitInspirationUrl(
         userId,
         "http://192.168.1.1/clip.mp4",
-        deps({ fetch: neverFetched, lookup: neverLookedUp }),
+        deps({ http: neverRequested, lookup: neverLookedUp }),
       ),
     ).toEqual({ ok: false, reason: "private_host" });
 
@@ -807,8 +821,7 @@ describe("deleting an entry", () => {
     const inspirationId = await uploadPhoto(seeded().name);
     await drainInspirations(userId, {}, deps());
 
-    const relative = (await detailOf(inspirationId)).media?.url.replace("/media/", "");
-    if (relative === undefined) throw new Error("the entry stored no file");
+    const relative = storedPathOf((await detailOf(inspirationId)).media?.url);
     await expect(stat(join(root, relative))).resolves.toBeDefined();
 
     expect(await deleteInspiration(userId, inspirationId, deps())).toEqual({

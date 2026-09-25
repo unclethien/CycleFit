@@ -812,7 +812,19 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
 
   const restOffer = offers.find((offer) => offer.kind === "rest_today");
   const resetOffer = offers.find((offer) => offer.kind === "reset_plan");
+  const swapOffer = offers.find((offer) => offer.kind === "swap_days");
   const optionMatch = /option ([a-z0-9-]+)/i.exec(input.message);
+  /*
+   * A swap is asked for by naming its two dates.
+   *
+   * The dates are read off the message and then looked up in the offer, rather
+   * than picked from the offer directly: the property under test is that a pair
+   * the server never offered is refused, and a fake that could only ever name
+   * offered dates could not produce that case at all.
+   */
+  const askedDates = [...input.message.matchAll(/\d{4}-\d{2}-\d{2}/g)].map(
+    (match) => match[0],
+  );
 
   let proposal: CoachProposal | null = null;
   let proposalReason: string | null = null;
@@ -848,6 +860,19 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
       proposalReason = "A reset keeps your history and plans a fresh fortnight.";
     } else {
       unsupportedRequest = resetOffer.reason ?? "This plan cannot be reset.";
+    }
+  } else if (/\bswap\b/.test(asked) && swapOffer?.kind === "swap_days") {
+    const [firstDate, secondDate] = askedDates;
+    if (!swapOffer.available) {
+      unsupportedRequest = swapOffer.reason ?? "These days cannot be exchanged.";
+    } else if (firstDate === undefined || secondDate === undefined) {
+      // A weekday names two dates in a fortnight; the coach asks rather than
+      // guessing which one was meant.
+      unsupportedRequest =
+        "Name the two exact dates you want to exchange, and I will propose that swap.";
+    } else {
+      proposal = { kind: "swap_days", firstDate, secondDate };
+      proposalReason = `Exchanging ${firstDate} and ${secondDate}. Those two dates trade places and nothing else moves.`;
     }
   } else if (/\b(days? a week|days? per week|frequency)\b/.test(asked)) {
     unsupportedRequest =

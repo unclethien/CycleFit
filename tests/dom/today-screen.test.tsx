@@ -14,6 +14,12 @@ import { TodayScreen } from "@/features/today/today-screen";
 import { resetUi } from "@/features/ui/sheet-store";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { greetingFor } from "@/lib/today/greeting";
+import {
+  accountWrapper,
+  answerSession,
+  resetTestAccount,
+  TestAccountProvider,
+} from "../fixtures/account-provider";
 import { clearCheckinFlags, seedCheckinDone } from "../fixtures/checkin-local-state";
 
 /**
@@ -63,16 +69,8 @@ function respond(
   url: string,
   onboarded: boolean | "error",
   coach: CoachStatus | null,
-  user: typeof USER | null,
   cycles: ListedCycle[],
 ): Response {
-  if (url.startsWith("/api/auth/session")) {
-    return new Response(JSON.stringify({ user }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
   if (url.startsWith("/api/workouts/snapshot")) {
     // Nothing planned: this suite is about what /today does before there is a
     // cycle. The workout card's own states are covered in workout-card.test.tsx.
@@ -110,10 +108,16 @@ function renderScreen(
 ): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) =>
-      Promise.resolve(respond(url, onboarded, coach, user, cycles)),
-    ),
+    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach, cycles))),
   );
+
+  // The session endpoint's answer reaches the screen through the account, as
+  // it does in the app: the device names this user, and the server either
+  // confirms them or says nobody is signed in.
+  answerSession({
+    kind: "session",
+    user: user === null ? null : { username: "planner", ...user },
+  });
 
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -129,6 +133,7 @@ function renderScreen(
         <TodayScreen />
       </SyncEngineProvider>
     </QueryClientProvider>,
+    { wrapper: accountWrapper(USER.id) },
   );
 }
 
@@ -159,6 +164,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   resetSyncEngine();
   resetUi();
   vi.unstubAllGlobals();
@@ -275,9 +281,11 @@ describe("today screen", () => {
     const queryClient = new QueryClient();
 
     const html = renderToStaticMarkup(
-      <QueryClientProvider client={queryClient}>
-        <TodayScreen />
-      </QueryClientProvider>,
+      <TestAccountProvider>
+        <QueryClientProvider client={queryClient}>
+          <TodayScreen />
+        </QueryClientProvider>
+      </TestAccountProvider>,
     );
 
     expect(html).toContain('data-testid="today-greeting">Today</h1>');

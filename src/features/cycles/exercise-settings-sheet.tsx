@@ -121,6 +121,13 @@ export type ExerciseSettingsSheetProps = {
   modality?: string | null | undefined;
   onRemove: () => void;
   close: () => void;
+  /**
+   * Passed on to the selectors below, which each open a sheet of their own.
+   *
+   * Closing this sheet removes this sheet only, so an owner that has to be
+   * sure nothing can still write into the plan needs the nested handles too.
+   */
+  onOpenSheet?: ((handle: SheetHandle) => void) | undefined;
 };
 
 export function ExerciseSettingsSheet({
@@ -131,6 +138,7 @@ export function ExerciseSettingsSheet({
   modality,
   onRemove,
   close,
+  onOpenSheet,
 }: ExerciseSettingsSheetProps) {
   const base = `days.${dayIndex}.exercises.${exerciseIndex}` as const;
   const exercise = useWatch({ control: form.control, name: base });
@@ -340,6 +348,7 @@ export function ExerciseSettingsSheet({
           value={strategy}
           options={ruleOptions}
           onChange={setStrategy}
+          onOpenSheet={onOpenSheet}
         />
         {groupOptions.length > 1 ? (
           <SelectRow
@@ -352,6 +361,7 @@ export function ExerciseSettingsSheet({
             onChange={(value) =>
               form.setValue(`${base}.groupId`, value === NO_GROUP ? null : value, write)
             }
+            onOpenSheet={onOpenSheet}
           />
         ) : null}
       </div>
@@ -391,6 +401,7 @@ export function ExerciseSettingsSheet({
               onChange={(value) =>
                 form.setValue(`${base}.percentOfMax`, Number(value) / 100, write)
               }
+              onOpenSheet={onOpenSheet}
             />
           </div>
           <p className="small dim sect-note">{PERCENT_OF_MAX_NOTE}</p>

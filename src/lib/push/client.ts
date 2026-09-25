@@ -1,5 +1,6 @@
 "use client";
 
+import { activeAccount } from "@/lib/auth/active-account";
 import {
   PUSH_TOPICS,
   REST_NOTIFICATION_MESSAGE,
@@ -173,16 +174,31 @@ export function subscriptionInputOf(
  *
  * It cannot be stale in a way that matters. Push permission is per browser, so
  * a browser receiving notifications has necessarily saved them from the
- * settings screen here, and every read and every write of the real preferences
- * refreshes this. The database stays authoritative: nothing is decided from
+ * settings screen here, every read and every write of the real preferences
+ * refreshes this, and Today reads them once for an account this browser has
+ * no mirror of yet. The database stays authoritative: nothing is decided from
  * this mirror except whether to bother asking.
+ *
+ * One mirror per account, under `topicMirrorStorageKey(ownerId)`, and only the
+ * signed-in account's is read: two people sharing a phone have separate
+ * switches, and A's rest-timer choice must not make B's workout screen
+ * announce anything. While nobody is signed in there is no mirror to read or
+ * write. The unscoped key an older build wrote could be anyone's, so it is
+ * never read and is removed on the next write.
  */
 export const TOPIC_MIRROR_STORAGE_KEY = "cyclefit.push.topics";
 
+export function topicMirrorStorageKey(ownerId: string): string {
+  return `${TOPIC_MIRROR_STORAGE_KEY}:${ownerId}`;
+}
+
 export function rememberTopics(topics: TopicSwitches): void {
+  const account = activeAccount();
   const enabled = PUSH_TOPICS.filter((topic) => topics[topic]);
   try {
-    localStorage.setItem(TOPIC_MIRROR_STORAGE_KEY, enabled.join(","));
+    localStorage.removeItem(TOPIC_MIRROR_STORAGE_KEY);
+    if (account === null) return;
+    localStorage.setItem(topicMirrorStorageKey(account.ownerId), enabled.join(","));
   } catch {
     // Private-mode Safari refuses writes. Notifications still arrive; the two
     // locally-decided features (the rest timer's and Today's) go quiet.
@@ -190,11 +206,31 @@ export function rememberTopics(topics: TopicSwitches): void {
 }
 
 function mirroredTopics(): string[] {
+  const account = activeAccount();
+  if (account === null) return [];
   try {
-    const stored = localStorage.getItem(TOPIC_MIRROR_STORAGE_KEY);
+    const stored = localStorage.getItem(topicMirrorStorageKey(account.ownerId));
     return stored === null || stored === "" ? [] : stored.split(",");
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether the signed-in account has a mirror here at all, including an empty
+ * one. A browser that has never read this account's preferences — every
+ * browser that ran an older build, which kept one unscoped mirror — has none,
+ * and must ask the server once before it can answer without a request.
+ */
+export function topicMirrorKnown(): boolean {
+  const account = activeAccount();
+  // Nobody to ask for, or a transition under way: nothing to learn yet.
+  if (account === null) return true;
+  try {
+    return localStorage.getItem(topicMirrorStorageKey(account.ownerId)) !== null;
+  } catch {
+    // Storage refused: asking would never write anything, so never ask.
+    return true;
   }
 }
 

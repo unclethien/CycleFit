@@ -144,7 +144,39 @@ invite-only after the first user (admin-generated invite links,
 `user_invites`). **Deployment is public-domain** (validation decision
 2026-08-24, e.g. behind Cloudflare Tunnel): rate limiting and request-size
 limits are IN MVP (Phase 1) — auth + mutation endpoints rate-limited
-(in-process limiter, no Redis), body-size caps on all Route Handlers. Password
+(in-process limiter, no Redis), body-size caps on Route Handlers. JSON bodies
+go through `parseJsonBody`
+([bounded reader](../src/server/http/bounded-body.ts)): `Content-Length` only
+refuses early and is never trusted, the stream is counted chunk by chunk, and
+the first chunk that would cross the cap cancels it and the handler answers 413
+before anything is decoded or parsed. Routes that word their own 400 for a bad
+body still pass that 413 through. The bound is on what the app retains, copies
+and asks for; the crossing chunk was already allocated by the runtime, so only
+a cap in front of the app bounds that. How the 413 travels depends on where it
+was found. A declared oversize is answered before reading and arrives intact,
+but Node then reads and discards the declared body to keep the connection
+alive (bandwidth, not memory). A mid-stream overflow leaves the rest unread, so
+its 413 carries `Connection: close`; a client still uploading may see a reset
+instead of the 413. `/api/workouts/ops` reads to the start allowance for every
+kind, since the kind is inside the JSON, and applies the 64 KiB ordinary limit
+to the same bytes after parsing. The two multipart upload routes
+(`/api/imports/workouts`, `/api/inspirations/upload`) are bounded the same way
+by `src/server/http/multipart-upload.ts`, on busboy. A declared oversize is
+refused before reading. The wire bytes are counted per chunk against the
+largest file cap plus a 64 KiB envelope, tightened to the file's own cap plus
+64 KiB once its declared type is known. Each part is admitted by name from its
+headers, before its body: a fixed list, each name once, at most 4 parts for an
+inspiration and 2 for an import. The file's type-specific cap (12 MiB image,
+60 MiB video, 5 MiB CSV) and each text field's byte cap are counted before a
+chunk is kept, and the character limits are still checked after. Part headers
+are capped at 4 KiB; busboy truncates past that silently, so an oversized
+header surfaces as an unknown or missing part rather than as its own error.
+Busboy can go silent on malformed framing (no finish, no error), so every wait
+on it is bounded to the next event-loop turn and silence is refused as a 400.
+The Content-Type must follow RFC 2045's parameter grammar with one RFC 2046
+boundary, quoted if it holds a space or a tspecial, so the boundary read is the
+one busboy splits on. A refusal mid-body cancels the stream and answers with
+`Connection: close`, and a client still uploading may see a reset. Password
 sign-in is limited on two axes: the per-address auth window, and ten FAILED
 attempts per username per 15 minutes, checked before any hashing so a locked
 name costs no CPU and successes never spend the budget. The accepted trade-off
@@ -181,7 +213,7 @@ cache-first instead.
 Everything under `inspirations/` is one person's own upload, so the route
 narrows twice there: the entry's owner has to be the person asking (a session
 alone is not enough, and anyone else gets a 404), and the answer is
-`private, max-age=86400` rather than public and immutable. The service worker
+`private, no-store` rather than public and immutable (docs/PWA.md "Exercise media"). The service worker
 excludes that prefix entirely — a cache hit answers without a request, which
 would stop the ownership check from running for any file this browser had
 already seen, including after a sign-out.

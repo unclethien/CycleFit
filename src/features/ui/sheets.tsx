@@ -8,7 +8,7 @@
  */
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, TouchEvent } from "react";
 
 import { closeSheet, useUiState, type SheetEntry } from "./sheet-store";
@@ -16,11 +16,27 @@ import { closeSheet, useUiState, type SheetEntry } from "./sheet-store";
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/**
+ * The control a sheet wants focused first, when that is not its first one: a
+ * confirmation marks its way out, so a key still held from the press that
+ * opened it lands on Cancel rather than on the delete.
+ */
+const INITIAL_FOCUS = "[data-autofocus]";
+
+/** What the dialog is named after when the opener gave it no title. */
+const HEADING = "h1, h2, h3, h4, h5, h6";
+
 /** A gesture that starts on one of these belongs to the control, not the sheet. */
 const NO_DRAG = "input[type=range], [data-nodrag]";
 
 /** Swipe distance past which letting go dismisses instead of springing back. */
 const DISMISS_PX = 90;
+
+function initialFocus(el: HTMLElement): HTMLElement {
+  const marked = el.querySelector<HTMLElement>(INITIAL_FOCUS);
+  if (marked !== null && !marked.matches(":disabled")) return marked;
+  return el.querySelector<HTMLElement>(FOCUSABLE) ?? el;
+}
 
 // One bottom sheet (or centered dialog) with swipe-to-dismiss.
 function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
@@ -29,21 +45,51 @@ function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
     startY: null,
     delta: 0,
   });
+  const headingId = useId();
+  // Read while rendering, before a child's `autoFocus` has moved anything.
+  const [opener] = useState(() => document.activeElement);
 
   // Focus moves into the sheet as it opens and back to the opener as it closes.
+  // A child that took focus itself (`autoFocus`) keeps it.
   useEffect(() => {
-    const opener = document.activeElement;
     const el = ref.current;
-    if (el) {
-      const first = el.querySelector<HTMLElement>(FOCUSABLE);
-      (first ?? el).focus({ preventScroll: true });
+    if (el && !el.contains(document.activeElement)) {
+      initialFocus(el).focus({ preventScroll: true });
     }
     return () => {
       if (opener instanceof HTMLElement && document.contains(opener)) {
         opener.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [opener]);
+
+  // Named after its first heading, which is watched for: a body can swap its
+  // heading for another without the store, and so this sheet, hearing of it.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || sheet.title !== undefined) return;
+    const link = () => {
+      const heading = el.querySelector<HTMLElement>(HEADING);
+      if (heading === null) {
+        el.removeAttribute("aria-labelledby");
+        return;
+      }
+      if (heading.id === "") {
+        // One element holds the generated id at a time.
+        const previous = document.getElementById(headingId);
+        if (previous !== null && el.contains(previous)) previous.removeAttribute("id");
+        heading.id = headingId;
+      }
+      el.setAttribute("aria-labelledby", heading.id);
+    };
+    link();
+    const observer = new MutationObserver(link);
+    observer.observe(el, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      el.removeAttribute("aria-labelledby");
+    };
+  }, [sheet.title, headingId]);
 
   const onTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     const el = ref.current;
@@ -92,7 +138,17 @@ function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
   }, [sheet.kind]);
 
   // Tab stays inside the sheet; the page behind it is inert to the keyboard.
+  // A held Enter only counts once: its repeats would otherwise press the
+  // focused button, close the sheet, and reopen it from the trigger.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key === "Enter" &&
+      event.repeat &&
+      !(event.target instanceof HTMLTextAreaElement)
+    ) {
+      event.preventDefault();
+      return;
+    }
     if (event.key !== "Tab" || !ref.current) return;
     const nodes = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE));
     if (nodes.length === 0) {
@@ -124,6 +180,7 @@ function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
           ref={ref}
           role="dialog"
           aria-modal={isTop}
+          aria-label={sheet.title}
           tabIndex={-1}
           onKeyDown={onKeyDown}
         >
@@ -140,6 +197,7 @@ function Sheet({ sheet, isTop }: { sheet: SheetEntry; isTop: boolean }) {
         ref={ref}
         role="dialog"
         aria-modal={isTop}
+        aria-label={sheet.title}
         tabIndex={-1}
         onKeyDown={onKeyDown}
         onTouchStart={onTouchStart}

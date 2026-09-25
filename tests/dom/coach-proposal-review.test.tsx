@@ -1,10 +1,21 @@
+import "fake-indexeddb/auto";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
 import type { CoachProposal } from "@/lib/coach/coach-client";
+import {
+  createOfflineDb,
+  offlineDatabaseName,
+  readSnapshot,
+  writeSnapshot,
+  type OfflineDb,
+} from "@/lib/offline/db";
+import { refreshSnapshot } from "@/lib/offline/snapshot-refresh";
+import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 
 /**
  * Reviewing a coach proposal. What is worth pinning: the diff shows the values
@@ -13,6 +24,10 @@ import type { CoachProposal } from "@/lib/coach/coach-client";
  * unchanged, a rest-day exception has to be acknowledged in so many words, a
  * device with anything queued cannot approve at all, and a proposal with no
  * preview offers no approval — only a way to look at the plan.
+ *
+ * An approved swap also has to reach this device's offline copy. The panel
+ * floats over every screen, so the approval can land where no snapshot query is
+ * mounted and an invalidation would reach nothing.
  */
 
 const router = { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() };
@@ -25,9 +40,11 @@ type QueueState = {
   reauthRequired: boolean;
   reachable: boolean;
 };
+const OWNER = "01936b3c-0000-7000-8000-0000000000f1";
+
 const sync = vi.hoisted(() => ({
-  db: null,
-  queueOwnerId: "coach-owner" as string | null,
+  db: null as unknown,
+  queueOwnerId: "01936b3c-0000-7000-8000-0000000000f1" as string | null,
   state: {
     initialized: true,
     status: "saved",
@@ -153,6 +170,112 @@ function resetProposal(): CoachProposal {
 type Call = { path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
 let applied: unknown;
+let opened: OfflineDb[] = [];
+
+/** A swap the coach proposed, as the send response carries it. */
+function swapProposal(): CoachProposal {
+  return {
+    ...base,
+    kind: "swap",
+    reason: "You missed Monday and Thursday is clear.",
+    preview: {
+      kind: "swap",
+      cycleId: CYCLE,
+      expectedRevision: 3,
+      contextHash: HASH,
+      today: "2026-09-07",
+      previewOnly: true,
+      dates: ["2026-09-08", "2026-09-11"],
+      moves: [
+        {
+          workoutDayId: DAY,
+          name: "Upper",
+          isRest: false,
+          fromOffset: 1,
+          toOffset: 4,
+          fromDate: "2026-09-08",
+          toDate: "2026-09-11",
+          landsInPast: false,
+        },
+        {
+          workoutDayId: "01936b3c-0000-7000-8000-0000000000d2",
+          name: "Lower",
+          isRest: false,
+          fromOffset: 4,
+          toOffset: 1,
+          fromDate: "2026-09-11",
+          toDate: "2026-09-08",
+          landsInPast: false,
+        },
+      ],
+      unavailableDates: [],
+      requiresAvailabilityConfirmation: false,
+    },
+  } as CoachProposal;
+}
+
+/** The applied swap the server answers an approval with. */
+const appliedSwap = {
+  kind: "swap",
+  cycleId: CYCLE,
+  appliedAt: "2026-09-07T15:00:00.000Z",
+  revision: 4,
+  today: "2026-09-07",
+  dates: ["2026-09-08", "2026-09-11"],
+  moves: [
+    {
+      workoutDayId: DAY,
+      fromDate: "2026-09-08",
+      toDate: "2026-09-11",
+      landsInPast: false,
+    },
+    {
+      workoutDayId: "01936b3c-0000-7000-8000-0000000000d2",
+      fromDate: "2026-09-11",
+      toDate: "2026-09-08",
+      landsInPast: false,
+    },
+  ],
+  unavailableDates: [],
+};
+
+/** A snapshot whose plan name says which copy of the plan it is. */
+function snapshotNamed(name: string) {
+  return workoutSnapshotSchema.parse({
+    activeSession: null,
+    todayPlan: {
+      cycleId: CYCLE,
+      planRevision: 4,
+      cycleStartsOn: "2026-09-07",
+      date: "2026-09-08",
+      dayOffset: 1,
+      workoutDayId: DAY,
+      name,
+      isRest: false,
+      estimatedMinutes: 45,
+      notes: null,
+      groups: [],
+      plannedExercises: [],
+    },
+    exerciseNames: [],
+    preferences: {
+      unitSystem: "metric",
+      effortScale: "rir",
+      bodyweightKg: null,
+      bodyweightRecordedOn: null,
+      restTimerDefaultSeconds: 120,
+      wakeLockEnabled: true,
+      timezone: "UTC",
+    },
+  });
+}
+
+/** This device's queue, named after the owner exactly as the app names it. */
+function ownerDb(owner = OWNER): OfflineDb {
+  const db = createOfflineDb(offlineDatabaseName(owner));
+  opened.push(db);
+  return db;
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -161,8 +284,70 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function stubNetwork(overrides: Record<string, () => Response> = {}) {
-  const responses: Record<string, () => Response> = {
+/**
+ * A download this test releases by hand, so a competitor can overtake it.
+ *
+ * The first call is held open; everything after it answers at once, which is
+ * what lets the same stub serve the retry that follows.
+ */
+function heldSnapshot(name: string) {
+  let release: () => void = () => {};
+  let began: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    began = resolve;
+  });
+  let calls = 0;
+
+  return {
+    started,
+    respond: (): Response | Promise<Response> => {
+      calls += 1;
+      if (calls > 1) return json(snapshotNamed(name));
+      began();
+      return new Promise<Response>((resolve) => {
+        release = () => resolve(json(snapshotNamed(name)));
+      });
+    },
+    release: () => release(),
+  };
+}
+
+/**
+ * A second refresh for the same account, reserving the next turn.
+ *
+ * Resolves once the competitor holds the fence — its reservation is taken
+ * before its request goes out, so a started fetch means the turn is already
+ * its. `outcome` decides whether it then fails or simply never answers.
+ */
+async function overtakingRefresh(
+  db: OfflineDb,
+  outcome: "pending" | "failed",
+): Promise<void> {
+  let began: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    began = resolve;
+  });
+
+  void refreshSnapshot({
+    db,
+    owner: OWNER,
+    fetchSnapshot: () =>
+      new Promise<unknown>((_resolve, reject) => {
+        began();
+        if (outcome === "failed") reject(new TypeError("Failed to fetch"));
+      }),
+  }).catch(() => undefined);
+
+  await started;
+  // Let the failure path record itself before the held response is released.
+  await Promise.resolve();
+}
+
+function stubNetwork(
+  overrides: Record<string, () => Response | Promise<Response>> = {},
+) {
+  const responses: Record<string, () => Response | Promise<Response>> = {
+    snapshot: () => json(snapshotNamed("Plan after the swap")),
     "/apply": () => json({ replayed: false, result: applied }),
     "/cancel": () => json({ ok: true, status: "cancelled", discardedCycleId: null }),
     "/replacement": () =>
@@ -181,7 +366,9 @@ function stubNetwork(overrides: Record<string, () => Response> = {}) {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
-      const path = url.replace(`/api/cycles/${CYCLE}/changes`, "");
+      const path = url.startsWith("/api/workouts/snapshot")
+        ? "snapshot"
+        : url.replace(`/api/cycles/${CYCLE}/changes`, "");
       calls.push({
         path,
         body:
@@ -206,10 +393,20 @@ function renderReview(proposal: CoachProposal) {
   return userEvent.setup();
 }
 
+afterEach(async () => {
+  for (const db of opened) {
+    db.close();
+    await db.delete();
+  }
+  opened = [];
+});
+
 beforeEach(() => {
   calls = [];
   router.refresh.mockClear();
   router.push.mockClear();
+  sync.db = null;
+  sync.queueOwnerId = OWNER;
   sync.state = {
     initialized: true,
     status: "saved",
@@ -410,5 +607,179 @@ describe("CoachProposalReview", () => {
     expect(diff.textContent).toContain("Back Squat → Goblet Squat");
     expect(diff.textContent).toContain("Exercise swap");
     expect(screen.getByTestId("plan-edit-after-load").textContent).toBe("—");
+  });
+});
+
+/**
+ * An approved swap and this device's offline copy.
+ *
+ * The panel floats over every screen, so the approval can land on one that
+ * mounts no snapshot query — the Plan screen, or the coach opened from
+ * anywhere. An invalidation there reaches nothing, fetches nothing and writes
+ * nothing, so these read the rows straight off disk instead.
+ */
+describe("CoachProposalReview and this device's offline copy", () => {
+  beforeEach(() => {
+    applied = appliedSwap;
+    stubNetwork();
+  });
+
+  it("downloads the swapped plan even though no screen is watching the snapshot", async () => {
+    const db = ownerDb();
+    // A copy saved before the swap: an empty database would be refreshed by
+    // anything at all, and would prove nothing about this path.
+    await writeSnapshot(db, snapshotNamed("Plan before the swap"));
+    sync.db = db;
+
+    const user = renderReview(swapProposal());
+    expect(screen.getByTestId("coach-proposal-swap").textContent).toContain(
+      "2026-09-11",
+    );
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(async () =>
+      expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan after the swap"),
+    );
+    expect(calls.some((call) => call.path === "snapshot")).toBe(true);
+    expect(screen.queryByTestId("coach-proposal-offline-stale")).toBeNull();
+  });
+
+  it("keeps the swap applied when the download fails, and offers to retry it", async () => {
+    const db = ownerDb();
+    await writeSnapshot(db, snapshotNamed("Plan before the swap"));
+    sync.db = db;
+    let attempts = 0;
+    stubNetwork({
+      snapshot: () => {
+        attempts += 1;
+        // Lost signal between the approval and the download, then regained.
+        if (attempts === 1) return json({ error: { message: "offline" } }, 503);
+        return json(snapshotNamed("Plan after the swap"));
+      },
+    });
+
+    const user = renderReview(swapProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    // Applied, and it says so. A failed download must never read as a failed
+    // approval: the change is committed, and approving again is not the fix.
+    const settled = await screen.findByTestId("coach-proposal-settled");
+    expect(settled.textContent).toContain("Applied");
+    expect(screen.queryByTestId("coach-proposal-error")).toBeNull();
+
+    await screen.findByTestId("coach-proposal-offline-stale");
+    // The previous copy survives the failure rather than being cleared.
+    expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan before the swap");
+
+    await user.click(screen.getByTestId("coach-proposal-offline-retry"));
+    await waitFor(async () =>
+      expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan after the swap"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("coach-proposal-offline-stale")).toBeNull(),
+    );
+  });
+
+  /*
+   * A newer refresh holding the turn is not a downloaded plan.
+   *
+   * The fence hands the turn to the newest request and answers an overtaken one
+   * with whatever is committed at that instant. That request may still be in
+   * flight, may fail, and may have asked the server BEFORE this swap — so
+   * "somebody newer has the turn" says nothing about whether the swapped days
+   * are on this phone.
+   */
+  it.each([
+    ["is still in flight", "pending"],
+    ["has already failed", "failed"],
+  ] as const)(
+    "still says the download is unconfirmed when the refresh that overtook it %s",
+    async (_label, outcome) => {
+      const db = ownerDb();
+      await writeSnapshot(db, snapshotNamed("Plan before the swap"));
+      sync.db = db;
+      const held = heldSnapshot("Plan after the swap");
+      stubNetwork({ snapshot: held.respond });
+
+      const user = renderReview(swapProposal());
+      await user.click(screen.getByTestId("coach-proposal-approve"));
+      await held.started;
+
+      // A drain, another tab, or a focus refresh takes the next turn and then
+      // either stalls or fails — either way it writes nothing.
+      await overtakingRefresh(db, outcome);
+      await act(async () => {
+        held.release();
+        await Promise.resolve();
+      });
+
+      const settled = await screen.findByTestId("coach-proposal-settled");
+      expect(settled.textContent).toContain("Applied");
+      expect(screen.queryByTestId("coach-proposal-error")).toBeNull();
+      await screen.findByTestId("coach-proposal-offline-stale");
+      // The proof: disk still holds the plan from before the swap.
+      expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan before the swap");
+
+      await user.click(screen.getByTestId("coach-proposal-offline-retry"));
+      await waitFor(async () =>
+        expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan after the swap"),
+      );
+      await waitFor(() =>
+        expect(screen.queryByTestId("coach-proposal-offline-stale")).toBeNull(),
+      );
+    },
+  );
+
+  /*
+   * The `owner_changed` branch, where a caller can really reach it.
+   *
+   * A faithful sign-in mid-download does NOT produce this: the request captured
+   * its database and its owner together, so the two still agree when it lands
+   * (that case is covered end to end in swap-owner-transition.test.tsx, through
+   * the real provider). The fence is for a caller holding a pair that disagrees
+   * — a database named for one account and a queue owner naming another — and
+   * this is that caller.
+   */
+  it("writes nothing when the queue owner no longer matches this device's database", async () => {
+    const previous = ownerDb();
+    await writeSnapshot(previous, snapshotNamed("Plan before the swap"));
+    const NEXT_OWNER = "01936b3c-0000-7000-8000-0000000000f2";
+    const next = ownerDb(NEXT_OWNER);
+
+    // The disagreeing pair: this device's database still belongs to the
+    // previous account, while the queue now says somebody else is signed in.
+    sync.db = previous;
+    sync.queueOwnerId = NEXT_OWNER;
+    stubNetwork({ snapshot: () => json(snapshotNamed("Plan after the swap")) });
+
+    const user = renderReview(swapProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+    await screen.findByTestId("coach-proposal-settled");
+
+    // Neither database is written. The rows describe a plan belonging to an
+    // account that is no longer signed in, and the fence refuses to commit them
+    // into a database that does not answer to the owner they were fetched for.
+    await waitFor(async () =>
+      expect((await readSnapshot(previous))?.todayPlan?.name).toBe(
+        "Plan before the swap",
+      ),
+    );
+    expect(await readSnapshot(next)).toBeNull();
+    // And nobody is warned about a plan that is not theirs to download.
+    expect(screen.queryByTestId("coach-proposal-offline-stale")).toBeNull();
+    expect(screen.queryByTestId("coach-proposal-error")).toBeNull();
+  });
+
+  it("keeps the previous copy when the server answers with an unreadable shape", async () => {
+    const db = ownerDb();
+    await writeSnapshot(db, snapshotNamed("Plan before the swap"));
+    sync.db = db;
+    stubNetwork({ snapshot: () => json({ todayPlan: "not a plan" }) });
+
+    const user = renderReview(swapProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await screen.findByTestId("coach-proposal-offline-stale");
+    expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan before the swap");
   });
 });

@@ -1,7 +1,8 @@
 import "server-only";
-import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import { bindBatches, insertBatches } from "@/server/db/bind-batches";
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
   exerciseLogs,
@@ -12,6 +13,11 @@ import {
   workoutImportRecords,
   workoutSessions,
 } from "@/server/db/schema";
+import {
+  lockOwnerRecords,
+  rebuildVacatedRecords,
+  recordsHeldByRun,
+} from "@/server/services/records";
 
 /**
  * Every write and read a workout-history import needs
@@ -99,6 +105,26 @@ export async function findRunByHash(
   return row;
 }
 
+const OWNED_RUN_COLUMNS = {
+  id: importRuns.id,
+  status: importRuns.status,
+  sourceName: importRuns.sourceName,
+  startedAt: importRuns.startedAt,
+  rowsSeen: importRuns.rowsSeen,
+  rowsCreated: importRuns.rowsCreated,
+  rowsSkipped: importRuns.rowsSkipped,
+  rowsFailed: importRuns.rowsFailed,
+  report: importRuns.report,
+};
+
+function ownedRun(userId: string, runId: string) {
+  return and(
+    eq(importRuns.id, runId),
+    eq(importRuns.userId, userId),
+    eq(importRuns.kind, "workout_history"),
+  );
+}
+
 /** One run of this user's, or undefined — which is what another user's is. */
 export async function findOwnedRun(
   userId: string,
@@ -106,28 +132,172 @@ export async function findOwnedRun(
   tx: TransactionRunner = db,
 ): Promise<ImportRunRow | undefined> {
   const [row] = await tx
+    .select(OWNED_RUN_COLUMNS)
+    .from(importRuns)
+    .where(ownedRun(userId, runId))
+    .limit(1);
+
+  return row;
+}
+
+/**
+ * The same run, locked `FOR UPDATE` for the rest of the transaction.
+ *
+ * Every mutation of an existing run takes this lock FIRST, before it reads a
+ * record or writes a session, so two mutations of one run are serialised on
+ * this row and each sees what the other committed. The ownership predicate is
+ * part of the locking read: a caller that waited behind a deletion gets
+ * undefined back, the same answer another user's run gives.
+ *
+ * Lock order, documented in docs/WORKOUT_IMPORT.md "Concurrency": this row,
+ * then the owner's records lock (`lockOwnerRecords`), the remembered name, the
+ * sessions with their logs and sets, the personal records and estimates a
+ * session refresh or a discard touches, and last the run's import records.
+ * Nothing may take this lock while holding any of those. The records lock is
+ * what orders two runs of one person, and a run against a workout finish.
+ */
+export async function lockOwnedRun(
+  tx: TransactionRunner,
+  userId: string,
+  runId: string,
+): Promise<ImportRunRow | undefined> {
+  const [row] = await tx
+    .select(OWNED_RUN_COLUMNS)
+    .from(importRuns)
+    .where(ownedRun(userId, runId))
+    .for("update")
+    .limit(1);
+
+  return row;
+}
+
+/** Where a discovery page resumes: strictly after this run in list order. */
+export type RunPosition = {
+  /** `started_at` at full microsecond precision, as Postgres prints it in UTC. */
+  startedAt: string;
+  id: string;
+};
+
+export type RunSummaryRow = {
+  id: string;
+  status: ImportRunRow["status"];
+  fileName: string | null;
+  startedAt: Date;
+  position: RunPosition;
+  rowsSeen: number;
+  counts: StatusCounts;
+  workouts: number;
+  sets: number;
+};
+
+/**
+ * One page of the owner's workout-history runs, newest first.
+ *
+ * Keyset-paged on (`started_at`, `id`), both descending: `id` breaks ties
+ * between runs started in the same instant, so a page boundary inside a tie
+ * neither repeats nor skips a run. The position is carried as Postgres' own
+ * microsecond text rather than a JavaScript `Date`, which would round to the
+ * millisecond and misplace a run whose start was not written from one.
+ *
+ * `pendingOnly` keeps runs with a record still waiting on a name, whatever the
+ * run's status: that is what makes a run resumable. Only the file name is read
+ * out of `report`, and nothing out of the records but their counts.
+ */
+export async function listRunSummaries(
+  tx: TransactionRunner,
+  userId: string,
+  input: { pendingOnly: boolean; after: RunPosition | null; limit: number },
+): Promise<RunSummaryRow[]> {
+  const runs = await tx
     .select({
       id: importRuns.id,
       status: importRuns.status,
-      sourceName: importRuns.sourceName,
-      startedAt: importRuns.startedAt,
       rowsSeen: importRuns.rowsSeen,
-      rowsCreated: importRuns.rowsCreated,
-      rowsSkipped: importRuns.rowsSkipped,
-      rowsFailed: importRuns.rowsFailed,
-      report: importRuns.report,
+      startedAt: importRuns.startedAt,
+      fileName: sql<string | null>`case
+        when jsonb_typeof(${importRuns.report} -> 'fileName') = 'string'
+        then ${importRuns.report} ->> 'fileName'
+      end`,
+      position: sql<string>`to_char(
+        ${importRuns.startedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+      )`,
     })
     .from(importRuns)
     .where(
       and(
-        eq(importRuns.id, runId),
         eq(importRuns.userId, userId),
         eq(importRuns.kind, "workout_history"),
+        input.pendingOnly
+          ? sql`exists (
+              select 1 from "workout_import_records" r
+              where r."import_run_id" = ${importRuns.id}
+                and r."status" = 'pending_mapping'
+            )`
+          : undefined,
+        input.after === null
+          ? undefined
+          : sql`(${importRuns.startedAt}, ${importRuns.id}) <
+              (${input.after.startedAt}::timestamptz, ${input.after.id}::uuid)`,
       ),
     )
-    .limit(1);
+    .orderBy(desc(importRuns.startedAt), desc(importRuns.id))
+    .limit(input.limit);
 
-  return row;
+  if (runs.length === 0) return [];
+
+  const runIds = runs.map((run) => run.id);
+
+  // One after the other rather than together: a transaction is one
+  // connection, and the caller reads the page inside one snapshot.
+  const statusRows = await tx
+    .select({
+      runId: workoutImportRecords.importRunId,
+      status: workoutImportRecords.status,
+      total: sql<number>`count(*)::int`,
+    })
+    .from(workoutImportRecords)
+    .where(inArray(workoutImportRecords.importRunId, runIds))
+    .groupBy(workoutImportRecords.importRunId, workoutImportRecords.status);
+
+  const sessionRows = await tx
+    .select({
+      runId: workoutSessions.importRunId,
+      workouts: sql<number>`count(distinct ${workoutSessions.id})::int`,
+      sets: sql<number>`count(${setLogs.id})::int`,
+    })
+    .from(workoutSessions)
+    .leftJoin(exerciseLogs, eq(exerciseLogs.sessionId, workoutSessions.id))
+    .leftJoin(setLogs, eq(setLogs.exerciseLogId, exerciseLogs.id))
+    .where(
+      and(
+        inArray(workoutSessions.importRunId, runIds),
+        eq(workoutSessions.userId, userId),
+      ),
+    )
+    .groupBy(workoutSessions.importRunId);
+
+  const countsByRun = new Map<string, StatusCounts>();
+  for (const row of statusRows) {
+    const counts = countsByRun.get(row.runId) ?? emptyStatusCounts();
+    counts[row.status] = row.total;
+    countsByRun.set(row.runId, counts);
+  }
+
+  const writtenByRun = new Map(
+    sessionRows.map((row) => [row.runId, { workouts: row.workouts, sets: row.sets }]),
+  );
+
+  return runs.map((run) => ({
+    id: run.id,
+    status: run.status,
+    fileName: run.fileName,
+    startedAt: run.startedAt,
+    position: { startedAt: run.position, id: run.id },
+    rowsSeen: run.rowsSeen,
+    counts: countsByRun.get(run.id) ?? emptyStatusCounts(),
+    workouts: writtenByRun.get(run.id)?.workouts ?? 0,
+    sets: writtenByRun.get(run.id)?.sets ?? 0,
+  }));
 }
 
 export async function createWorkoutImportRun(
@@ -184,22 +354,24 @@ export async function insertWorkoutRecords(
   runId: string,
   rows: readonly WorkoutRecordInsert[],
 ): Promise<void> {
-  if (rows.length === 0) return;
-
-  await tx.insert(workoutImportRecords).values(
-    rows.map((row) => ({
-      id: row.id,
-      importRunId: runId,
-      rowNumber: row.rowNumber,
-      rawData: row.rawData,
-      status: row.status,
-      exerciseNameRaw: row.exerciseNameRaw,
-      exerciseId: row.exerciseId,
-      sessionId: row.sessionId,
-      setLogId: row.setLogId,
-      error: row.error,
-    })),
-  );
+  // In batches, in file order: a large upload has more rows than one
+  // statement can bind, and the caller's transaction still commits all or none.
+  for (const batch of insertBatches(workoutImportRecords, rows)) {
+    await tx.insert(workoutImportRecords).values(
+      batch.map((row) => ({
+        id: row.id,
+        importRunId: runId,
+        rowNumber: row.rowNumber,
+        rawData: row.rawData,
+        status: row.status,
+        exerciseNameRaw: row.exerciseNameRaw,
+        exerciseId: row.exerciseId,
+        sessionId: row.sessionId,
+        setLogId: row.setLogId,
+        error: row.error,
+      })),
+    );
+  }
 }
 
 /** Rows counted by outcome, which is where the run's counts come from. */
@@ -289,7 +461,14 @@ export async function listFailedRecords(
     .orderBy(asc(workoutImportRecords.rowNumber));
 }
 
-/** Moves a set of records onto their session and set logs. */
+/**
+ * Moves a set of records onto their session and set logs.
+ *
+ * One UPDATE per batch, joined to the answers as a VALUES list, because an
+ * answered name can release tens of thousands of rows and this runs while the
+ * owner's records lock is held. A record named twice takes its last answer, as
+ * it did when every answer was a statement of its own.
+ */
 export async function markRecordsImported(
   tx: TransactionRunner,
   updates: readonly {
@@ -299,17 +478,33 @@ export async function markRecordsImported(
     setLogId: string;
   }[],
 ): Promise<void> {
-  for (const update of updates) {
+  const latest = [
+    ...new Map(updates.map((update) => [update.recordId, update])).values(),
+  ];
+
+  // Four parameters per record, and two for the status and the cleared error.
+  for (const batch of bindBatches(latest, 4, 2)) {
+    const answers = sql.join(
+      batch.map(
+        (update) =>
+          sql`(${update.recordId}::uuid, ${update.exerciseId}::uuid, ${update.sessionId}::uuid, ${update.setLogId}::uuid)`,
+      ),
+      sql`, `,
+    );
+
     await tx
       .update(workoutImportRecords)
       .set({
         status: "imported",
-        exerciseId: update.exerciseId,
-        sessionId: update.sessionId,
-        setLogId: update.setLogId,
+        exerciseId: sql`answer.exercise_id`,
+        sessionId: sql`answer.session_id`,
+        setLogId: sql`answer.set_log_id`,
         error: null,
       })
-      .where(eq(workoutImportRecords.id, update.recordId));
+      .from(
+        sql`(values ${answers}) as answer(record_id, exercise_id, session_id, set_log_id)`,
+      )
+      .where(eq(workoutImportRecords.id, sql`answer.record_id`));
   }
 }
 
@@ -326,12 +521,13 @@ export async function markRecordsSkipped(
   recordIds: readonly string[],
   error: string,
 ): Promise<void> {
-  if (recordIds.length === 0) return;
-
-  await tx
-    .update(workoutImportRecords)
-    .set({ status: "skipped_duplicate", error })
-    .where(inArray(workoutImportRecords.id, [...recordIds]));
+  // Two parameters for the SET, one per id.
+  for (const batch of bindBatches(recordIds, 1, 2)) {
+    await tx
+      .update(workoutImportRecords)
+      .set({ status: "skipped_duplicate", error })
+      .where(inArray(workoutImportRecords.id, batch));
+  }
 }
 
 /** Records a name the person answered, so the next upload never asks again. */
@@ -450,7 +646,7 @@ export type WrittenSession = {
  *
  * Every set is `completed`: the file records what was done, and a set that was
  * not done is not in it. That is also what makes the sets visible to
- * `refreshSessionRecords`, which counts completed working sets only.
+ * `refreshRecordsForSessions`, which counts completed working sets only.
  *
  * The exercise snapshots are read here, in the transaction, rather than carried
  * in by the caller. They are what history shows after a custom exercise is
@@ -477,7 +673,7 @@ export async function writeImportedSession(
             laterality: exercises.laterality,
           })
           .from(exercises)
-          .where(inArray(exercises.id, exerciseIds));
+          .where(inArray(exercises.id, [...new Set(exerciseIds)]));
 
   const snapshots = new Map(snapshotRows.map((row) => [row.id, row] as const));
 
@@ -530,33 +726,35 @@ export async function writeImportedSession(
       exerciseLateralitySnapshot: snapshot.laterality ?? "none",
     });
 
-    if (exercise.sets.length === 0) continue;
+    const rows = exercise.sets.map((set) => {
+      const setLogId = uuidv7();
+      setLogByRecord.set(set.recordId, setLogId);
 
-    await tx.insert(setLogs).values(
-      exercise.sets.map((set) => {
-        const setLogId = uuidv7();
-        setLogByRecord.set(set.recordId, setLogId);
+      return {
+        id: setLogId,
+        exerciseLogId,
+        setNumber: set.setNumber,
+        isWarmup: set.isWarmup,
+        completed: true,
+        side: "both" as const,
+        loadKg: set.loadKg,
+        reps: set.reps,
+        durationSeconds: set.durationSeconds,
+        distanceM: set.distanceM,
+        rpe: set.rpe,
+        // Only ever RPE: the export has no notion of reps in reserve, and
+        // storing a value under the wrong scale would misread the effort.
+        effortScale: set.rpe === null ? null : ("rpe" as const),
+        entryUnit: set.entryUnit,
+        completedAt: input.completedAt,
+      };
+    });
 
-        return {
-          id: setLogId,
-          exerciseLogId,
-          setNumber: set.setNumber,
-          isWarmup: set.isWarmup,
-          completed: true,
-          side: "both" as const,
-          loadKg: set.loadKg,
-          reps: set.reps,
-          durationSeconds: set.durationSeconds,
-          distanceM: set.distanceM,
-          rpe: set.rpe,
-          // Only ever RPE: the export has no notion of reps in reserve, and
-          // storing a value under the wrong scale would misread the effort.
-          effortScale: set.rpe === null ? null : ("rpe" as const),
-          entryUnit: set.entryUnit,
-          completedAt: input.completedAt,
-        };
-      }),
-    );
+    // Batched: one exercise of one workout can hold more sets than a statement
+    // can bind.
+    for (const batch of insertBatches(setLogs, rows)) {
+      await tx.insert(setLogs).values(batch);
+    }
   }
 
   return { sessionId, setLogByRecord };
@@ -591,38 +789,48 @@ export async function listRunSessions(
 }
 
 /**
- * Deletes a run: its sessions, then the run itself.
+ * Deletes a run: its sessions, then the run itself, and puts back the records
+ * its sets held.
+ *
+ * The caller holds the run's lock (`lockOwnedRun`), so no mapping of this run
+ * can be between reading its records and writing a session while this deletes
+ * the sessions. Then this takes the owner's records lock itself, second in the
+ * order and a no-op when the caller already holds it, so no finish or other
+ * import of the same person can write a record between the capture and the
+ * rebuild below.
  *
  * The sessions go explicitly rather than by cascade — `workout_sessions
  * .import_run_id` is `set null`, so dropping the run alone would leave the
  * workouts behind, unattributed, in the history. Deleting the sessions cascades
- * to their logs, sets and estimates, and the records go with the run.
+ * to their logs, sets, estimates and the personal records those sets held, and
+ * the import records go with the run.
  *
- * Personal records are left alone. They are the current best per category, and
- * recomputing the whole history to unwind one is a different operation from
- * discarding an import; a record whose set is gone reads as a record from a
- * session the user removed, which is what actually happened.
+ * A record an imported set held is not simply lost with it. The slots are read
+ * before the delete, and once the sessions are gone each one is filled again
+ * from the person's remaining completed history of that exercise
+ * (`rebuildVacatedRecords`), so discarding a heavier imported set gives the
+ * title back to the best set that is left, or to nobody when none is. Records
+ * the import never held, and every surviving estimate, are not touched. It all
+ * commits with the delete or not at all.
  */
 export async function deleteImportRun(
   tx: TransactionRunner,
   userId: string,
   runId: string,
 ): Promise<void> {
-  const sessions = await tx
-    .select({ id: workoutSessions.id })
-    .from(workoutSessions)
+  await lockOwnerRecords(tx, userId);
+
+  const vacated = await recordsHeldByRun(tx, userId, runId);
+
+  // By the run rather than by a list of its session ids, so a run of any size
+  // is one statement with two parameters.
+  await tx
+    .delete(workoutSessions)
     .where(
       and(eq(workoutSessions.importRunId, runId), eq(workoutSessions.userId, userId)),
     );
 
-  if (sessions.length > 0) {
-    await tx.delete(workoutSessions).where(
-      inArray(
-        workoutSessions.id,
-        sessions.map((session) => session.id),
-      ),
-    );
-  }
+  await rebuildVacatedRecords(tx, userId, vacated);
 
   await tx
     .delete(importRuns)

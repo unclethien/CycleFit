@@ -80,8 +80,61 @@ queue's work.
 session, and IndexedDB does not index `undefined` — a check-in keyed on a session
 would be invisible to the drain's `where(...)` and would never be sent at all.
 Every check-in shares one group instead, which also gives them an order they
-need: `upsertCheckin` resolves a repeat for the same date by replacing it, so the
+need: `upsertCheckin` resolves a repeat for the same date by patching it, so the
 last one sent has to be the last one made.
+
+**A `checkin` payload is a patch, not a whole form.** The same `(user, date)` row
+is written from more than one place — the Today card asks the recovery questions,
+the Stats sheet and the logger record a bodyweight — so each recovery field
+(`energy`, `soreness`, `sleepQuality`, `notes`) carries one of three things:
+
+| Field state   | Meaning                     | What `upsertCheckin` writes       |
+| ------------- | --------------------------- | --------------------------------- |
+| Absent        | This submission did not ask | Nothing; the stored answer stands |
+| `null`        | Deliberately cleared        | `NULL`, for that field only       |
+| A valid value | Answered                    | That value, for that field only   |
+
+`bodyweightKg` is optional but never nullable: absent means "not weighed", and no
+client can ask for a reading to be deleted. Its own `(user, measured_on)` row is
+written in the same transaction as the check-in.
+
+Operations queued before this contract existed only ever expressed "absent" and
+"a value", so they parse to the same canonical payload and the same
+`payload_hash` they always did — they simply no longer erase the fields they
+never mentioned. An old client cannot express the `null` clear; it goes on
+sending values and omissions. Replay is unaffected either way: a duplicate `opId`
+is answered from the stored `result` without reapplying anything (§7).
+
+### Reading a day's check-in back
+
+`GET /api/checkins/YYYY-MM-DD` answers what the server stores for the signed-in
+user on that date: `{ date, checkin: null | { energy, soreness, sleepQuality,
+notes }, bodyweightKg: number | null }`. It is authenticated like every private
+route (401 signed out, 403 `account_mismatch` for a request built for another
+account), refuses anything but a real `YYYY-MM-DD` date from year one on with a 400
+before touching a row (the same rule a queued operation's dates are held to —
+Postgres has no year zero, and a date it cannot store would otherwise be a 500
+retried forever), reads both tables by owner and date only, and sends
+`Cache-Control: private, no-store`. Another owner's day reads as the empty day.
+The date is the check-in's own local date as stored; the route applies no
+timezone. Contract: `src/lib/checkins/contract.ts`.
+
+The client never shows that answer alone. `projectCheckin`
+(`src/lib/checkins/projection.ts`) lays the same date's queued `checkin`
+operations over it in `seq` order with the patch semantics above, and reports
+each field as `value`, `empty` (known blank) or `unknown` (nothing loaded and
+nothing queued says). A queued value is projected but never _confirmed_; each
+field carries the most urgent status of the operations touching it
+(`failed` > `sending` > `pending`), and work queued behind a parked check-in is
+marked blocked, whatever that check-in's date. `useCheckinProjection`
+(`src/features/today/use-checkin-projection.ts`) keys the read by owner and date,
+keeps it in memory only while an editor is mounted (no durable answer cache), and
+treats a baseline requested before a queued check-in left the queue as `unknown`
+for that operation's fields until a fresh read lands — asked for once per
+departure, so a refused re-read waits for focus or remount instead of repeating. Editors merge it with
+`mergeCheckinDraft`, which never replaces a field the person edited and refuses a
+projection for another owner or date. Offline with no read, only queued fields
+are known, so an editor can offer a partial edit and nothing more.
 
 `++seq` (auto-increment PK) is the **drain sort key** — immune to device-clock
 jumps (an NTP correction mid-session could misorder uuidv7 timestamps). `opId`
@@ -528,10 +581,24 @@ reject the request unless it matches the authenticated user. This closes the
 cross-tab windows where another tab changes the shared session cookie after
 verification but before delivery or reconciliation.
 
-The in-memory TanStack Query keys for cached snapshots, live snapshots, and
-pending operations include that same owner id. Per-user IndexedDB names prevent
-disk crossover; owner-scoped query keys prevent a shared QueryClient from
-briefly serving the previous account's workout after an account switch.
+Who "the signed-in user" is comes from the document's account lifecycle
+(`src/lib/auth/account-state.ts`, mounted by `src/features/auth/account-provider.tsx`),
+not from a screen's own session read. The engine's owner is that account's owner:
+the provider remounts every screen when the owner or its epoch changes, and
+`getSyncEngine` is the one place the engine is swapped. Reauthentication asks the
+lifecycle to verify; the same user keeps the account and its epoch, and only then
+does the prompt call `markReauthenticated()`. Anyone else — the passkey or password
+belonged to another account — is a departure: every screen is blocked at once, the
+old engine stops as its provider unmounts, and the document is replaced for the
+account now signed in. Sign-out is the same transition begun on purpose: it stops
+the engine and forgets its database handle before asking the server to end the
+session, then leaves for a fresh `/login` document only once the server confirms
+nobody is signed in. None of these paths deletes an IndexedDB database or clears
+site storage; the departing user's rows stay byte-for-byte as they were, and drain
+the next time that user signs in. In memory, the per-account query clients
+(`src/lib/query/client.ts`) and the owner-scoped keys for cached snapshots, live
+snapshots and pending operations keep one account's workout out of another's
+screens; per-user IndexedDB names keep them apart on disk.
 
 ## 7. Idempotent Route Handler contract
 

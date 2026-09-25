@@ -3,6 +3,7 @@ import type {
   PlanEditChange,
   ResetPreview,
   RestDayPreview,
+  SwapPreview,
 } from "@/lib/cycles/plan-change-client";
 
 /**
@@ -52,6 +53,48 @@ export function SkipPreviewDetails({
           This makes {consecutive.days} workouts in a row from {consecutive.startsOn}.
         </p>
       ) : null}
+    </>
+  );
+}
+
+/**
+ * What a swap would do, said in both directions.
+ *
+ * Both moves are listed rather than one: "Tuesday's workout moves to Friday"
+ * describes half of an exchange, and the half it leaves out is the one that
+ * surprises people. When a workout is sent onto a date that has already passed
+ * — which pairing a missed day with a later one does — that is called out on
+ * its own line, because it is the consequence a user is least likely to have
+ * pictured and the one they agreed to be told about.
+ */
+export function SwapPreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: SwapPreview;
+  testId?: string;
+}) {
+  const intoPast = preview.moves.filter((move) => move.landsInPast);
+  return (
+    <>
+      <ul className="small" data-testid={testId}>
+        {preview.moves.map((move) => (
+          <li key={move.workoutDayId}>
+            {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
+            {move.toDate}
+          </li>
+        ))}
+      </ul>
+      {intoPast.map((move) => (
+        <p
+          key={move.workoutDayId}
+          className="small err"
+          data-testid="swap-lands-in-past"
+        >
+          {move.name ?? "Workout"} moves back to {move.toDate}, a date that has already
+          passed. You cannot train it on that day — this is a swap, not a shift.
+        </p>
+      ))}
     </>
   );
 }

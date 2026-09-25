@@ -81,6 +81,7 @@ export function FivePointScaleField({
   lowLabel,
   highLabel,
   polarity,
+  describedBy,
 }: {
   label: string;
   testId: string;
@@ -89,9 +90,17 @@ export function FivePointScaleField({
   lowLabel: string;
   highLabel: string;
   polarity: ScalePolarity;
+  /** Ids of lines outside the control that describe the answer, if any. */
+  describedBy?: string | undefined;
 }) {
   return (
-    <fieldset role="group" aria-label={label} data-testid={testId} className="q">
+    <fieldset
+      role="group"
+      aria-label={label}
+      aria-describedby={describedBy}
+      data-testid={testId}
+      className="q"
+    >
       <legend className="lbl">{label}</legend>
       <div className="scale">
         {FIVE_POINT_SCORES.map((score) => {

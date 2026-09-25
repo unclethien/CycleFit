@@ -12,6 +12,8 @@ import {
   type CoachPreferences,
 } from "@/lib/coach/preferences";
 
+import { bindFakeAccount, type FakeAccount } from "../fixtures/fake-account";
+
 /**
  * The client half of the settings contract; the server half is
  * tests/integration/preferences-route.test.ts.
@@ -164,7 +166,11 @@ function renderScreen(
   return queryClient;
 }
 
+/** The account the appearance mirror is written for. */
+let account: FakeAccount;
+
 beforeEach(() => {
+  account = bindFakeAccount("u1");
   resetUi();
 
   // jsdom has no matchMedia, and the install-help sheet asks whether this
@@ -188,6 +194,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  account.unbind();
   vi.unstubAllGlobals();
 });
 

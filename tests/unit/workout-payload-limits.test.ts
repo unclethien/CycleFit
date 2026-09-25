@@ -8,6 +8,7 @@ import {
   serializedJsonBytes,
   workoutOperationByteLimit,
 } from "@/lib/workouts/payload-limits";
+import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { workoutRecoveryRequestSchema } from "@/lib/workouts/recovery";
 import { MAX_PREPARATION_TOKEN_LENGTH } from "@/lib/workouts/workout-preparation";
 import { hashPayload } from "@/server/workouts/payload-hash";
@@ -15,6 +16,12 @@ import {
   maximumTimeBudgetWorkoutStart,
   maximumWorkoutStart,
 } from "../fixtures/maximum-workout-start";
+import {
+  countingStream,
+  settle,
+  streamedRequest,
+  utf8Chunks,
+} from "../fixtures/counting-stream";
 
 vi.mock("@/server/env", () => ({ env: { TRUSTED_PROXY_HOPS: 0 } }));
 import { parseJsonBody } from "@/server/http/request";
@@ -110,4 +117,81 @@ describe("workout wire budgets", () => {
       if (!oversized.ok) expect(oversized.response.status).toBe(413);
     },
   );
+
+  /**
+   * The largest legitimate bodies, delivered the way a socket delivers them.
+   *
+   * 64 KiB chunks rather than one string, so the reader has to reassemble a
+   * 20-odd MiB body — and the multi-byte text in these fixtures lands across
+   * chunk boundaries — before the schema sees a single field.
+   */
+  it("accepts the largest captured-target start and its recovery as a chunked stream", async () => {
+    const operation = maximumWorkoutStart();
+    const start = countingStream(utf8Chunks(JSON.stringify(operation), 64 * 1024));
+    const parsedStart = await parseJsonBody(
+      streamedRequest(start.stream, {}, "http://localhost/api/workouts/ops"),
+      workoutOperationSchema,
+      MAX_START_OPERATION_BYTES,
+      workoutOperationByteLimit,
+    );
+    expect(parsedStart.ok).toBe(true);
+    if (parsedStart.ok) expect(parsedStart.data).toEqual(operation);
+    expect(start.state.cancelled).toBe(false);
+
+    const timed = maximumTimeBudgetWorkoutStart();
+    const timedStart = countingStream(utf8Chunks(JSON.stringify(timed), 64 * 1024));
+    const parsedTimed = await parseJsonBody(
+      streamedRequest(timedStart.stream),
+      workoutOperationSchema,
+      MAX_START_OPERATION_BYTES,
+      workoutOperationByteLimit,
+    );
+    expect(parsedTimed.ok).toBe(true);
+
+    const recovery = { action: "recover", operation, token: "界".repeat(4096) };
+    const recover = countingStream(utf8Chunks(JSON.stringify(recovery), 64 * 1024));
+    const parsedRecovery = await parseJsonBody(
+      streamedRequest(recover.stream, {}, "http://localhost/api/workouts/recovery"),
+      workoutRecoveryRequestSchema,
+      MAX_WORKOUT_RECOVERY_BYTES,
+    );
+    expect(parsedRecovery.ok).toBe(true);
+    if (parsedRecovery.ok) expect(parsedRecovery.data.operation).toEqual(operation);
+  });
+
+  /**
+   * What the mixed endpoint can and cannot promise an ordinary operation.
+   *
+   * The kind that decides between 64 KiB and the start allowance is a field
+   * inside the JSON, and a key can appear anywhere in an object, so nothing
+   * short of parsing the whole body says which limit applies. The stream is
+   * therefore cut at the start allowance for every kind; the 64 KiB limit is
+   * applied to the same wire bytes once the body parses. An oversized edit is
+   * still refused — but only after up to the start allowance has been read.
+   */
+  it("cuts every kind off at the start allowance and ordinary kinds at 64 KiB after parsing", async () => {
+    const chunk = 1024 * 1024;
+    const chunkCount = MAX_START_OPERATION_BYTES / chunk + 16;
+    const prefix = new TextEncoder().encode('{"kind":"edit_set","padding":"');
+    const { stream, state } = countingStream([
+      prefix,
+      ...Array.from({ length: chunkCount }, () => new Uint8Array(chunk).fill(0x61)),
+    ]);
+
+    const refused = await parseJsonBody(
+      streamedRequest(stream),
+      z.unknown(),
+      MAX_START_OPERATION_BYTES,
+      workoutOperationByteLimit,
+    );
+
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.response.status).toBe(413);
+    await settle();
+    expect(state.cancelled).toBe(true);
+    // The prefix, the 23 whole chunks that fit beside it, and the 24th, which
+    // crosses. The 16 after it are never asked for.
+    expect(state.pulls).toBe(1 + MAX_START_OPERATION_BYTES / chunk);
+    expect(state.pulls).toBeLessThan(chunkCount);
+  });
 });

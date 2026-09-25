@@ -58,7 +58,7 @@ export async function loadPlanControlContext(
   input: {
     userId: string;
     cycleId: string;
-    kind: "reset" | "skip" | "edit";
+    kind: "reset" | "skip" | "edit" | "swap";
     expectedRevision: number;
     now: Date;
     /** Apply takes the same row lock as session start; preview never does. */

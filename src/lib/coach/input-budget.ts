@@ -14,7 +14,32 @@
  * and the fixed parts (system rules, schema, repair reserve) are about ten
  * kilobytes before a single day is listed. At this rate the budget is
  * 72 kB of counted bytes, roughly 18k real tokens — small for every model the
- * gateway routes to, large enough that a real plan never trips it.
+ * gateway routes to.
+ *
+ * It is not a promise that every legal plan fits, and it was once written here
+ * as one. What grows fastest is not the plan but what the server offers on it:
+ * an active fortnight is around sixty planned rows, each with its target
+ * options and up to six substitutes, so ninety option ids, three hundred and
+ * sixty candidate ids and the sentences describing them cost more than the
+ * days themselves. None of those are small — an option id is a 64-character
+ * digest binding the whole bundle, and the engine's reason for having no next
+ * target is a hundred-byte sentence. Written out per offer that was about
+ * 64 kB of this budget on its own, and an ordinary turn was refused before the
+ * model was called.
+ *
+ * `coach-v1.ts` states the semantics once and points repeated candidate lists,
+ * names and server-written sentences at shared entries instead. Measured
+ * against offers built by the real `editPermissionsFor`, a fortnight of sixty
+ * rows and three hundred and sixty candidates is 54,315 bytes where the slots
+ * repeat week to week, and 70,015 where the exercise and its weight change
+ * every week — the varied shape did not fit at all until the sentences were
+ * factored out. Both leave less room for the conversation than the plan does,
+ * so a long one is trimmed from the oldest end.
+ *
+ * A plan whose every row is a different exercise still will not fit — 90,557
+ * bytes, with nothing left to factor — and `fitHistoryToBudget` refuses it
+ * rather than sending a truncated one: a coach reasoning from half a plan is
+ * worse than one that says it cannot answer this turn.
  */
 
 export const COACH_INPUT_TOKEN_BUDGET = 24_000;

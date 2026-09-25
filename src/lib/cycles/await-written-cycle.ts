@@ -1,3 +1,5 @@
+import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
 
@@ -60,20 +62,30 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  *
  * An aborted `signal` ends the wait with null: the screen that asked has gone,
  * and nothing should be read or routed on its behalf.
+ *
+ * The wait belongs to the account that was signed in when it began. If another
+ * account takes over during it, the wait ends with `StaleAccountError` before
+ * the next read: that account's list would name that account's cycle, and the
+ * screen would route there.
  */
 export async function awaitWrittenCycle(
   pace: PollPace,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  const account = activeAccount();
+
   for (let attempt = 0; attempt < pace.attempts; attempt += 1) {
     if (attempt > 0) await sleep(pace.intervalMs, signal);
     if (signal?.aborted) return null;
+    assertAccountCurrent(account);
 
     try {
       const { cycles } = await fetchJson<{ cycles: { id: string }[] }>("/api/cycles");
       const written = cycles[0];
       if (written !== undefined) return written.id;
-    } catch {
+    } catch (error) {
+      // Not a failed read to try again: the account it was for has gone.
+      if (isStaleAccountError(error)) throw error;
       // The list could not be read this time; the next attempt may do better.
     }
   }

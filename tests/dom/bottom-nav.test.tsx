@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BottomNav } from "@/features/navigation/bottom-nav";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * The bar is presentation over the current path plus one fact from the offline
@@ -61,6 +62,7 @@ function renderNav() {
     <QueryClientProvider client={queryClient}>
       <BottomNav />
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 

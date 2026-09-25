@@ -20,6 +20,8 @@ import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
 import { openPasswordSheet } from "@/features/settings/password-sheet";
 import { openSheet } from "@/features/ui/sheet-store";
+import { activeAccount } from "@/lib/auth/active-account";
+import { accountStillCurrent, isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { inviteKeys, passkeyKeys } from "@/lib/query/keys";
 
@@ -79,6 +81,11 @@ export function SecurityScreen({
   const [freshInviteUrl, setFreshInviteUrl] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  /** A refusal for an account that has since left is not this account's to read. */
+  function showActionError(error: Error): void {
+    if (!isStaleAccountError(error)) setActionError(error.message);
+  }
+
   const passkeys = useQuery({
     queryKey: passkeyKeys.lists(),
     queryFn: () => fetchJson<{ passkeys: PasskeyRow[] }>("/api/settings/passkeys"),
@@ -100,7 +107,7 @@ export function SecurityScreen({
       setActionError(null);
       return queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() });
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: showActionError,
   });
 
   const remove = useMutation({
@@ -110,7 +117,7 @@ export function SecurityScreen({
       setActionError(null);
       return queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() });
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: showActionError,
   });
 
   const createInvite = useMutation({
@@ -124,7 +131,7 @@ export function SecurityScreen({
       setFreshInviteUrl(data.inviteUrl);
       void queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: showActionError,
   });
 
   const revokeInvite = useMutation({
@@ -134,14 +141,16 @@ export function SecurityScreen({
       setActionError(null);
       return queryClient.invalidateQueries({ queryKey: inviteKeys.lists() });
     },
-    onError: (error: Error) => setActionError(error.message),
+    onError: showActionError,
   });
 
   async function handleAddPasskey() {
     if (ceremony.pending) return;
+    const account = activeAccount();
     setActionError(null);
     const added = await ceremony.register();
-    if (added) {
+    // The ceremony waits on the person; the list it refreshes is theirs only.
+    if (added && accountStillCurrent(account)) {
       await queryClient.invalidateQueries({ queryKey: passkeyKeys.lists() });
     }
   }
@@ -350,7 +359,12 @@ function PasskeySheet({
             >
               Remove
             </Button>
-            <Button variant="ghost" onClick={closeConfirm}>
+            <Button
+              variant="ghost"
+              onClick={closeConfirm}
+              data-autofocus
+              data-testid="cancel-remove-passkey"
+            >
               Cancel
             </Button>
           </div>

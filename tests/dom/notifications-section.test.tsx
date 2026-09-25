@@ -1,15 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NotificationsSection } from "@/features/settings/notifications-section";
 import { PreferencesScreen } from "@/features/settings/preferences-screen";
-import { TOPIC_MIRROR_STORAGE_KEY } from "@/lib/push/client";
+import { topicMirrorStorageKey } from "@/lib/push/client";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type NotificationPreferences,
 } from "@/lib/push/contract";
+
+import { bindFakeAccount, type FakeAccount } from "../fixtures/fake-account";
 
 /**
  * The client half of the notification contract; the server half is
@@ -168,7 +170,11 @@ function preferences(
   return { ...DEFAULT_NOTIFICATION_PREFERENCES, ...overrides };
 }
 
+/** The topic mirror belongs to an account; nothing is mirrored while none is bound. */
+let account: FakeAccount;
+
 beforeEach(() => {
+  account = bindFakeAccount("user-1");
   sent = [];
   stored = DEFAULT_NOTIFICATION_PREFERENCES;
   localStorage.clear();
@@ -178,6 +184,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  account.unbind();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   Reflect.deleteProperty(navigator, "serviceWorker");
@@ -297,7 +304,42 @@ describe("the enable flow", () => {
       screen.getByTestId("push-topic-rest_complete").getAttribute("aria-checked"),
     ).toBe("true");
     // …and the device mirror the rest timer reads is written with it.
-    expect(localStorage.getItem(TOPIC_MIRROR_STORAGE_KEY)).toBe("rest_complete");
+    expect(localStorage.getItem(topicMirrorStorageKey("user-1"))).toBe("rest_complete");
+  });
+
+  it("subscribes nobody and saves nothing when the account changed while permission was asked", async () => {
+    const push = stubPushBrowser();
+    let grant: (permission: NotificationPermission) => void = () => undefined;
+    push.requestPermission.mockImplementation(
+      () =>
+        new Promise<NotificationPermission>((resolve) => {
+          grant = resolve;
+        }),
+    );
+    renderSection();
+
+    const master = await screen.findByTestId("push-enable");
+    await waitFor(() => {
+      expect(master.getAttribute("disabled")).toBeNull();
+    });
+    await userEvent.click(master);
+    expect(push.requestPermission).toHaveBeenCalled();
+
+    // The prompt can stay up for as long as the person likes; another tab
+    // signs in as someone else meanwhile.
+    account.switchTo("user-2");
+    await act(async () => {
+      grant("granted");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(push.subscribe).not.toHaveBeenCalled();
+    // It stops at the first check after the prompt, before asking for anything
+    // on the next account's behalf.
+    expect(sent.some((call) => call.url === "/api/push/vapid-key")).toBe(false);
+    expect(sent.some((call) => call.url === "/api/push/subscriptions")).toBe(false);
+    expect(sent.some((call) => call.method === "PUT")).toBe(false);
+    expect(screen.queryByTestId("push-error")).toBeNull();
   });
 
   it("says so plainly when the browser refuses permission", async () => {
@@ -411,7 +453,7 @@ describe("turning notifications off", () => {
     // The reminder time is a setting rather than consent, so it survives and
     // turning notifications back on does not lose it.
     expect(stored.reminderLocalTime).toBe("18:30");
-    expect(localStorage.getItem(TOPIC_MIRROR_STORAGE_KEY)).toBe("");
+    expect(localStorage.getItem(topicMirrorStorageKey("user-1"))).toBe("");
     expect(screen.queryByTestId("push-topic-rest_complete")).toBeNull();
   });
 });

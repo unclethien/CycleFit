@@ -1,6 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  accountWrapper,
+  allowDocumentReplacement,
+  answerSession,
+  documentReplacements,
+  resetTestAccount,
+  signedInAs,
+} from "../fixtures/account-provider";
 
 const OWNER_ID = "01936b3c-0000-7000-8000-0000000000d1";
 const OTHER_ID = "01936b3c-0000-7000-8000-0000000000d2";
@@ -58,34 +66,33 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+afterEach(() => {
+  resetTestAccount();
+});
+
 describe("the sync provider's reauthentication boundary", () => {
-  it("stops the old user's engine and preserves its database on identity mismatch", async () => {
-    controls.authenticate.mockResolvedValue(true);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify({
-              user: { id: OTHER_ID, displayName: "Other", isAdmin: false },
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        ),
-      ),
-    );
+  it("stops the old user's engine and preserves its database when someone else signs in", async () => {
+    allowDocumentReplacement();
+    // The owner's session ended; the device still names their queue.
+    answerSession({ kind: "session", user: null });
+    controls.authenticate.mockImplementation(async () => {
+      answerSession(signedInAs(OTHER_ID));
+      return true;
+    });
 
     render(
-      <QueryClientProvider client={new QueryClient()}>
-        <SyncEngineProvider userId={OWNER_ID}>
-          <p>Workout</p>
-        </SyncEngineProvider>
-      </QueryClientProvider>,
+      <SyncEngineProvider userId={OWNER_ID}>
+        <p>Workout</p>
+      </SyncEngineProvider>,
+      { wrapper: accountWrapper(OWNER_ID) },
     );
 
     fireEvent.click(await screen.findByTestId("reauthenticate-sync"));
 
-    await screen.findByText(/belongs to a different account/i);
+    // A departure: every screen blocks, the engine goes with them, and the
+    // document is replaced for the account that signed in.
+    await waitFor(() => expect(documentReplacements()).toHaveLength(1));
+    expect(screen.queryByText("Workout")).toBeNull();
     await waitFor(() => expect(controls.engine.stop).toHaveBeenCalled());
     expect(controls.engine.markReauthenticated).not.toHaveBeenCalled();
     expect(controls.forgetOfflineDb).not.toHaveBeenCalled();

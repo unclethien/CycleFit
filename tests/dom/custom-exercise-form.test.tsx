@@ -7,6 +7,7 @@ import { CustomExerciseForm } from "@/features/exercises/custom-exercise-form";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { createCustomExerciseSchema } from "@/lib/exercises/custom-exercise";
+import { importReturnHref, type ImportReturnContext } from "@/lib/imports/client";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 /**
@@ -19,6 +20,11 @@ import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
  * The parity claim is only worth something if both sides really are the same
  * object, so the last test asserts the schema itself rejects what the form
  * refused — a second, drifting client copy would pass every test above it.
+ *
+ * Opened from an import, the form is the same form with a different way out:
+ * back, cancel and a created exercise all lead to the run it came from, built
+ * from the run id and the name alone. Creating is still only creating — the
+ * import is answered on the import screen, by the person, afterwards.
  */
 
 const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
@@ -29,10 +35,22 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) => (
-    <a href={href}>{children}</a>
+  default: ({
+    href,
+    children,
+    ...rest
+  }: {
+    href: string;
+    children: React.ReactNode;
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
   ),
 }));
+
+const RUN_ID = "01936b3c-0000-7000-8000-0000000e0001";
+const CREATED_ID = "01936b3c-0000-7000-8000-0000000e0005";
 
 const TAXONOMY: ExerciseTaxonomy = {
   muscles: [
@@ -58,14 +76,14 @@ let respondWith: () => Response = () =>
     headers: { "content-type": "application/json" },
   });
 
-function renderForm(): void {
+function renderForm(importReturn: ImportReturnContext | null = null): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
   render(
     <QueryClientProvider client={queryClient}>
-      <CustomExerciseForm taxonomy={TAXONOMY} />
+      <CustomExerciseForm taxonomy={TAXONOMY} importReturn={importReturn} />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -74,6 +92,7 @@ function renderForm(): void {
 beforeEach(() => {
   posted = [];
   router.push.mockClear();
+  router.replace.mockClear();
   resetUi();
 
   vi.stubGlobal(
@@ -232,5 +251,123 @@ describe("custom exercise form", () => {
       equipmentSlugs: [],
     });
     expect(badModality.success).toBe(false);
+  });
+});
+
+describe("opened from an import", () => {
+  const context: ImportReturnContext = {
+    runId: RUN_ID,
+    sourceName: "Cable Woodchopper Pro",
+  };
+
+  it("keeps the library's own way out when it was not", () => {
+    renderForm();
+
+    expect(screen.getByTestId("new-exercise-back").getAttribute("href")).toBe(
+      "/library",
+    );
+    expect(screen.queryByTestId("new-exercise-cancel")).toBeNull();
+    expect(screen.queryByTestId("new-exercise-import-note")).toBeNull();
+    expect((screen.getByTestId("exercise-name-input") as HTMLInputElement).value).toBe(
+      "",
+    );
+  });
+
+  it("says which name it is for, and starts from that name", () => {
+    renderForm(context);
+
+    expect(screen.getByTestId("new-exercise-import-note").textContent).toBe(
+      "For \u201cCable Woodchopper Pro\u201d from your import",
+    );
+    expect((screen.getByTestId("exercise-name-input") as HTMLInputElement).value).toBe(
+      "Cable Woodchopper Pro",
+    );
+  });
+
+  it("goes back and cancels to the run it came from", () => {
+    renderForm(context);
+
+    const run = `/history/import?run=${RUN_ID}`;
+    expect(screen.getByTestId("new-exercise-back").getAttribute("href")).toBe(run);
+    expect(screen.getByTestId("new-exercise-cancel").getAttribute("href")).toBe(run);
+  });
+
+  it("returns to the run with the new exercise, and answers nothing itself", async () => {
+    respondWith = () =>
+      new Response(JSON.stringify({ slug: "cable-woodchopper-pro", id: CREATED_ID }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    const user = userEvent.setup();
+    renderForm(context);
+
+    await user.click(screen.getByTestId("pick-muscle-chest"));
+    await user.click(screen.getByTestId("create-exercise"));
+
+    await waitFor(() => {
+      expect(router.replace).toHaveBeenCalledTimes(1);
+    });
+
+    const [href] = router.replace.mock.calls[0] as [string];
+    const url = new URL(href, "http://localhost");
+    expect(url.origin).toBe("http://localhost");
+    expect(url.pathname).toBe("/history/import");
+    expect(url.searchParams.get("run")).toBe(RUN_ID);
+    expect(url.searchParams.get("sourceName")).toBe("Cable Woodchopper Pro");
+    expect(url.searchParams.get("created")).toBe(CREATED_ID);
+    expect(router.push).not.toHaveBeenCalled();
+
+    // One request: the exercise. The mapping is the person's choice, made on
+    // the import screen with the new exercise offered, never made here.
+    expect(posted.map((request) => request.url)).toEqual(["/api/exercises"]);
+  });
+
+  it("returns to the run even when its own address names somewhere else", async () => {
+    // What the page was opened with, return URLs and all. The form reads none
+    // of it: its way out is built from the context the server checked.
+    window.history.replaceState(
+      null,
+      "",
+      `/library/new?importRun=${RUN_ID}&sourceName=Cable+Woodchopper+Pro` +
+        "&returnTo=https%3A%2F%2Fevil.example%2F&next=%2F%2Fevil.example",
+    );
+    respondWith = () =>
+      new Response(JSON.stringify({ slug: "cable-woodchopper-pro", id: CREATED_ID }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    const user = userEvent.setup();
+
+    try {
+      renderForm(context);
+
+      await user.click(screen.getByTestId("pick-muscle-chest"));
+      await user.click(screen.getByTestId("create-exercise"));
+
+      await waitFor(() => {
+        expect(router.replace).toHaveBeenCalledTimes(1);
+      });
+      expect(router.replace).toHaveBeenCalledWith(
+        importReturnHref(context, CREATED_ID),
+      );
+      const [href] = router.replace.mock.calls[0] as [string];
+      expect(href.startsWith("/history/import?")).toBe(true);
+      expect([...new URL(href, "http://localhost").searchParams.keys()]).toEqual([
+        "run",
+        "sourceName",
+        "created",
+      ]);
+      expect(router.push).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("cuts a long name down to what an exercise name may be", () => {
+    renderForm({ runId: RUN_ID, sourceName: "x".repeat(200) });
+
+    expect(
+      (screen.getByTestId("exercise-name-input") as HTMLInputElement).value,
+    ).toHaveLength(120);
   });
 });

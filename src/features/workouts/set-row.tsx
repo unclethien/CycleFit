@@ -19,8 +19,10 @@ import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
 import { completeSet, editSet } from "@/features/workouts/set-operations";
+import { activeAccount } from "@/lib/auth/active-account";
 import { nullableNumber } from "@/lib/forms/numbers";
 import { deriveSyncStatus, SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
+import { accountStillCurrent } from "@/lib/query/account-fetch";
 import {
   formatLoad,
   loadIncrement,
@@ -391,6 +393,9 @@ export function SetRow({
       return;
     }
 
+    // The set lands in its owner's queue regardless; the announcement after it
+    // is for that account only.
+    const account = activeAccount();
     setBusy(true);
     setError(null);
 
@@ -416,6 +421,7 @@ export function SetRow({
     // derived from a queue the engine has actually re-read.
     await engine?.refreshState();
     setBusy(false);
+    if (!accountStillCurrent(account)) return;
     onDurable?.();
 
     void engine?.triggerDrain();

@@ -29,6 +29,7 @@ import {
   type SnapshotTodayPlanPayload,
 } from "@/lib/workouts/snapshot";
 import type { SessionDetail } from "@/server/repositories/session-history";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * Choosing a shorter version of today's workout, and living with the choice.
@@ -639,6 +640,7 @@ describe("an accepted shorter workout, while it is being performed", () => {
           <Sheets />
         </AppSyncProvider>
       </QueryClientProvider>,
+      { wrapper: TestAccountProvider },
     );
   }
 

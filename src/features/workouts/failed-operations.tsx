@@ -6,6 +6,7 @@ import { Button, Row, Section } from "@/components/controls";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
+import { activeAccount } from "@/lib/auth/active-account";
 import type { OfflineDb, PendingOp } from "@/lib/offline/db";
 import {
   discardOperation,
@@ -13,6 +14,7 @@ import {
   retryFailedOperations,
 } from "@/lib/offline/queue";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
+import { accountStillCurrent } from "@/lib/query/account-fetch";
 import { isRecoverablePlannedStart, WorkoutRecovery } from "./workout-recovery";
 
 /**
@@ -213,12 +215,16 @@ function FailedOperationsSheet({
    * to explain why. The list is refreshed either way so it stays true.
    */
   async function run(action: (store: OfflineDb) => Promise<unknown>): Promise<void> {
+    // The queue is its owner's whoever is signed in, so the write itself always
+    // lands; what follows it is this sheet speaking, and only to that account.
+    const account = activeAccount();
     setError(null);
 
     try {
       if (db === null) throw new Error("no offline store");
       await action(db);
     } catch {
+      if (!accountStillCurrent(account)) return;
       setError(
         "This device could not change the queue. Nothing was discarded or retried.",
       );
@@ -227,6 +233,7 @@ function FailedOperationsSheet({
     }
 
     await engine?.refreshState();
+    if (!accountStillCurrent(account)) return;
     close();
 
     void engine?.triggerDrain();

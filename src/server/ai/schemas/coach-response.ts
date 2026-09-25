@@ -47,6 +47,18 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
     /** One of the candidates the offer for that planned exercise listed. */
     replacementExerciseId: z.uuid(),
   }),
+  z.strictObject({
+    kind: z.literal("swap_days"),
+    /**
+     * Two exact dates from the `swap_days` offer's eligible list.
+     *
+     * Dates, not weekdays: "Tuesday" names two days of an active fortnight, and
+     * a proposal that resolved one of them here would be the server guessing
+     * which the user meant. The prompt tells the coach to ask instead.
+     */
+    firstDate: z.iso.date(),
+    secondDate: z.iso.date(),
+  }),
 ]);
 
 export const coachResponseSchema = z.strictObject({

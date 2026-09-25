@@ -51,6 +51,31 @@ const config = [
       ],
     },
   },
+  {
+    // The transport's test-only entry point admits loopback fixtures; nothing
+    // the app ships may name it — as an identifier (an import, a re-export, a
+    // member, a destructured key) or as a string (a string-named import, a
+    // computed key) — or re-export the module wholesale. public-http.ts
+    // declares it, so it is the one file exempt. A name built at run time is
+    // past what a lint rule can see; the NODE_ENV=test guard catches that.
+    files: ["src/**"],
+    ignores: ["src/server/media/public-http.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "Identifier[name='createTestOnlyPublicHttp']",
+          "Literal[value='createTestOnlyPublicHttp']",
+          "TemplateElement[value.cooked='createTestOnlyPublicHttp']",
+          "ExportAllDeclaration[source.value=/public-http(\\.[cm]?[jt]s)?$/]",
+        ].map((selector) => ({
+          selector,
+          message:
+            "createTestOnlyPublicHttp is for tests only; production resolvers use requestPublicHttp.",
+        })),
+      ],
+    },
+  },
   prettierConfig,
 ];
 

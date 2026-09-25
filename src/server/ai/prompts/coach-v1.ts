@@ -26,11 +26,11 @@ import type {
  * may propose only the actions the server already offered, by id; anything
  * else it must describe as a boundary. And every string a person typed — the
  * message, the conversation so far, the goal, a restriction, the coach's own
- * name, an exercise name inside an offer or limit line — is fenced as data
+ * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  */
 
-export const COACH_PROMPT_VERSION = "coach-v2";
+export const COACH_PROMPT_VERSION = "coach-v4";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -77,7 +77,7 @@ function systemMessage(preferences: CoachPreferences): string {
     "3. The plan block is the user's actual current plan. Explain what is there; do not describe exercises, days or targets that are not in it.",
     "4. You may propose exactly one action per reply, and only from the offered actions, by their exact ids and only when marked available. You cannot change a plan yourself; a proposal is reviewed and approved by the user in the app before anything happens. Never say a change has been made.",
     "5. Never choose numbers. Target changes exist only as offered options the app computed from the log; you may pick an option id, never write a weight, rep or set count as a change. If the user names an exact target they want, tell them the app will show it for confirmation and set no proposal for it.",
-    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving days outside this plan week, editing a workout already started, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it.",
+    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's fourteen dates, repeating a change every week, editing a workout already started, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change.",
     '7. A statement about preferences ("I want to train four days") is information, not a setting. Do not treat it as saved.',
     "8. You have no reviewed training knowledge base and no citations. Give general, widely agreed guidance in plain words and say when something is general rather than specific to this user's data. Never cite a source.",
     "9. Write plain text. No markdown, no links, no HTML.",
@@ -89,7 +89,7 @@ function systemMessage(preferences: CoachPreferences): string {
 }
 
 function userMessage(input: CoachReplyInput): string {
-  const { context, offers, history, message } = input;
+  const { context, history, message } = input;
 
   return [
     `Today is ${context.today}. Loads are in ${context.unit}.`,
@@ -124,16 +124,7 @@ function userMessage(input: CoachReplyInput): string {
       : compact(context.history),
     BLOCK.close,
     "",
-    "Offered actions (propose only these, by id, only when available):",
-    offers.length === 0 ? "- none" : offers.map(offerLine).join("\n"),
-    "",
-    ...(input.editLimits.length === 0
-      ? []
-      : [
-          "Why some exercises have no target option (relay these reasons; do not invent another):",
-          input.editLimits.map(limitLine).join("\n"),
-          "",
-        ]),
+    ...offerSection(input),
     `${BLOCK.open} label="conversation">`,
     input.historyTrimmed
       ? "(Older messages were left out to fit the budget.)"
@@ -217,39 +208,349 @@ function planData(context: CoachContext): Record<string, unknown> {
 }
 
 /**
- * A user-authored exercise name, fenced where it stands.
+ * The offered actions, as one object with the semantics stated once.
  *
- * The offer and limit lines are the server's own instructions — "propose only
- * these, by id" — so they cannot go inside a data block without contradicting
- * the rule that says everything in such a block is data. The name alone is
- * fenced instead, the same inline form the coach's chosen name uses, so a name
- * someone typed is still marked as text rather than as part of the sentence
- * around it. `sanitize` is what makes the inline block safe: with the markers
- * stripped, a name cannot close the block it was placed in.
+ * A sentence per offer is what a reader would want and what a real plan cannot
+ * afford. An active fortnight is sixty planned rows, and the server offers
+ * something on nearly all of them: a keep option, the engine's computed next
+ * targets where the log supports them, and up to six substitutes from the
+ * movement pattern's pool — around ninety options and three hundred and sixty
+ * candidates. Written as prose, each one repeated the exercise name, the day
+ * and the whole "proposal kind …" instruction, and the offers alone came to
+ * about 64 kB of a 72 kB budget: an ordinary turn was refused before the model
+ * was ever called. The instructions are the same instructions every time, so
+ * they are said once above the data instead of once per candidate.
+ *
+ * Nothing is dropped to achieve it. Every option id, candidate exercise id,
+ * day, mode, summary and server-written reason is still here, and grouping by
+ * planned row is what makes each association explicit rather than implied.
+ * What a row may take is what its own entry names — its target options, and
+ * the pool its `s` points at — and the legend says so, because the compact
+ * form is the first one in which one candidate list stands beside more than
+ * one row.
+ *
+ * Three kinds of repetition are pointed at shared entries rather than written
+ * out: an identical candidate list (`pools`), a user-authored exercise name
+ * (the fenced `exercise-names` block) and a sentence the server wrote about
+ * its own option (`text`). Ids are never among them. An `optionId` and a
+ * candidate `exerciseId` are what a proposal has to name, so they stay written
+ * out in full wherever they appear.
  */
-function fencedName(name: string): string {
-  return `${BLOCK.open} label="exercise-name">${sanitize(name)}${BLOCK.close}`;
+type OfferRow = {
+  /** plannedExerciseId. The row a proposal names. */
+  p: string;
+  /** dayOffset. */
+  d: number;
+  /** Key into the exercise-names block. Display text, never an id. */
+  n: string;
+  /** Target options: [optionId, mode, key into `text` for what it sets]. */
+  t?: [string, TargetMode, string][];
+  /** Key into `pools`: this row's own substitutes, and the only ones it may take. */
+  s?: string;
+  /** Key into `text`: the server's reason this row has no numeric option. */
+  w?: string;
+};
+
+type TargetMode = Extract<CoachActionOffer, { kind: "target_option" }>["mode"];
+
+/** [kind, available] — with the server's reason appended when it is not. */
+type ControlOffer = [string, boolean] | [string, boolean, string];
+
+/** The candidates one row was offered: [exerciseId, name key]. */
+type CandidatePool = [string, string][];
+
+/**
+ * The dates a swap may name, and the dates it may not.
+ *
+ * Dates, not pairs. Fourteen eligible dates make ninety-one pairs, and writing
+ * them out would cost more than the whole plan block to say what two short
+ * rules in the legend already say — any two of these, and not two rest days.
+ * Each date's name and whether it is a rest day are in the plan block above,
+ * keyed by the same date, so nothing is repeated here either.
+ *
+ * `blocked` is listed rather than omitted for the same reason an unavailable
+ * control keeps its reason: a coach asked about Tuesday should be able to say
+ * the session was already started, not act as though the date does not exist.
+ */
+type SwapOffer = {
+  available: boolean;
+  dates: string[];
+  blocked?: string[];
+  why?: string;
+};
+
+type OfferedActions = {
+  controls: ControlOffer[];
+  rows: OfferRow[];
+  swap?: SwapOffer;
+  pools?: Record<string, CandidatePool>;
+  text?: Record<string, string>;
+};
+
+/**
+ * The exercise names the offers point at, collected once and referred to by key.
+ *
+ * A name is user-authored text, so it belongs in a fenced data block
+ * (docs/AI_SAFETY.md, "Prompt injection") rather than inline in the server's
+ * own sentences — which is also why the offers can no longer carry it. The
+ * same name recurs on every day it is planned and behind every row that shares
+ * its movement pattern, so one entry per distinct name is both smaller and the
+ * only form in which the block can be read as a list of names. `sanitize`
+ * strips the fence markers, and JSON quoting is what keeps a name from forging
+ * a second entry.
+ */
+function nameKeys() {
+  const keys = new Map<string, string>();
+  return {
+    keyFor(name: string): string {
+      const text = sanitize(name);
+      const existing = keys.get(text);
+      if (existing !== undefined) return existing;
+      const key = `n${String(keys.size)}`;
+      keys.set(text, key);
+      return key;
+    },
+    entries(): Record<string, string> {
+      return Object.fromEntries([...keys].map(([name, key]) => [key, name]));
+    },
+  };
 }
 
-function limitLine(limit: CoachEditLimit): string {
-  return `- day ${String(limit.dayOffset)}, ${fencedName(limit.exerciseName)}: ${limit.reason}`;
+/**
+ * A row's candidate list, written once and pointed at by every row offered the
+ * same one.
+ *
+ * The pool the server computes for a row is a function of its movement pattern
+ * and its current exercise, so every row that shares those shares the list
+ * exactly — ten Mondays of the same squat slot are ten copies of six
+ * candidates. Sixty rows of six candidates is three hundred and sixty exercise
+ * ids written out in full, and at 36 bytes an id that alone is most of what put
+ * an ordinary fortnight over the budget.
+ *
+ * What is factored is identity, never authority. A pool is shared only between
+ * rows whose offered candidates were already identical, so pointing at one says
+ * exactly what listing it inline said. The exercise ids stay written out inside
+ * the pool rather than behind a key of their own, because those are what a
+ * proposal must name, and a key the model could mistake for an id is a repair
+ * pass at best. Being in a pool is not permission: permission is a row whose
+ * `s` names that pool, and the legend says so.
+ */
+function candidatePools() {
+  const keys = new Map<string, string>();
+  const pools: Record<string, CandidatePool> = {};
+  return {
+    keyFor(candidates: CandidatePool): string {
+      const identity = JSON.stringify(candidates);
+      const existing = keys.get(identity);
+      if (existing !== undefined) return existing;
+      const key = `s${String(keys.size)}`;
+      keys.set(identity, key);
+      pools[key] = candidates;
+      return key;
+    },
+    entries(): Record<string, CandidatePool> {
+      return pools;
+    },
+  };
 }
 
-function offerLine(offer: CoachActionOffer): string {
-  switch (offer.kind) {
-    case "rest_today":
-      return offer.available
-        ? "- rest_today: make today a rest day by bringing the next rest day in this plan week forward (proposal kind rest_today)."
-        : `- rest_today: not available${offer.reason ? ` — ${offer.reason}` : ""}.`;
-    case "reset_plan":
-      return offer.available
-        ? "- reset_plan: archive this plan and plan a fresh one from the current profile (proposal kind reset_plan)."
-        : `- reset_plan: not available${offer.reason ? ` — ${offer.reason}` : ""}.`;
-    case "target_option":
-      return `- target option ${offer.optionId}: day ${String(offer.dayOffset)}, ${fencedName(offer.exerciseName)}, ${offer.mode === "keep" ? "keep current targets" : "apply the app's computed next targets"}: ${offer.summary} (proposal kind apply_target_option with this optionId).`;
-    case "substitute":
-      return `- substitute ${offer.plannedExerciseId}: day ${String(offer.dayOffset)}, ${fencedName(offer.exerciseName)}, may be replaced by one of: ${offer.candidates
-        .map((candidate) => `${fencedName(candidate.name)} [${candidate.exerciseId}]`)
-        .join(", ")} (proposal kind substitute_exercise).`;
+/**
+ * The sentences the server wrote about its own options, each kept once.
+ *
+ * An option's summary and a row's reason are `describe()` and the engine's
+ * refusals (`@/domain/planning/edit-permissions`) — the server's words, not the
+ * user's, which is why they sit out here rather than inside a fenced block.
+ * They repeat hard. A fortnight of ninety target options is written from a
+ * handful of distinct bundles, because the same slot at the same weight recurs
+ * on every day it is planned; and every row waiting on a first working set
+ * carries the identical hundred-byte sentence saying so. Measured on a
+ * production-shaped fortnight: ninety options held twenty-eight distinct
+ * summaries, and thirty limits held one distinct reason.
+ *
+ * Only exact repeats are folded, so a key resolves to the one string the server
+ * wrote for that option or row and to nothing else. Ids are never interned —
+ * those are what a proposal must name, and are written out in full.
+ */
+function serverText() {
+  const keys = new Map<string, string>();
+  return {
+    keyFor(text: string): string {
+      const existing = keys.get(text);
+      if (existing !== undefined) return existing;
+      const key = `x${String(keys.size)}`;
+      keys.set(text, key);
+      return key;
+    },
+    entries(): Record<string, string> {
+      return Object.fromEntries([...keys].map(([text, key]) => [key, text]));
+    },
+  };
+}
+
+function offeredActions(
+  offers: readonly CoachActionOffer[],
+  editLimits: readonly CoachEditLimit[],
+  names: ReturnType<typeof nameKeys>,
+  pools: ReturnType<typeof candidatePools>,
+  text: ReturnType<typeof serverText>,
+): OfferedActions {
+  const controls: ControlOffer[] = [];
+  const rows = new Map<string, OfferRow>();
+  const candidatesByRow = new Map<string, CandidatePool>();
+  let swap: SwapOffer | undefined;
+
+  /*
+   * Keyed by everything the row states, not by the id alone: two entries that
+   * disagreed about the day or the exercise are two rows rather than one that
+   * silently keeps whichever arrived first.
+   */
+  const rowKey = (entry: {
+    plannedExerciseId: string;
+    dayOffset: number;
+    exerciseName: string;
+  }): string =>
+    `${entry.plannedExerciseId}\u0000${String(entry.dayOffset)}\u0000${entry.exerciseName}`;
+
+  const rowFor = (entry: {
+    plannedExerciseId: string;
+    dayOffset: number;
+    exerciseName: string;
+  }): OfferRow => {
+    const key = rowKey(entry);
+    const existing = rows.get(key);
+    if (existing) return existing;
+    const row: OfferRow = {
+      p: entry.plannedExerciseId,
+      d: entry.dayOffset,
+      n: names.keyFor(entry.exerciseName),
+    };
+    rows.set(key, row);
+    return row;
+  };
+
+  for (const offer of offers) {
+    switch (offer.kind) {
+      case "rest_today":
+      case "reset_plan":
+        controls.push(
+          offer.reason === null
+            ? [offer.kind, offer.available]
+            : [offer.kind, offer.available, offer.reason],
+        );
+        break;
+      case "target_option": {
+        const row = rowFor(offer);
+        (row.t ??= []).push([offer.optionId, offer.mode, text.keyFor(offer.summary)]);
+        break;
+      }
+      case "swap_days":
+        swap = {
+          available: offer.available,
+          dates: offer.eligibleDates.map((entry) => entry.date),
+          ...(offer.startedDates.length === 0 ? {} : { blocked: offer.startedDates }),
+          ...(offer.reason === null ? {} : { why: offer.reason }),
+        };
+        break;
+      case "substitute": {
+        rowFor(offer);
+        const key = rowKey(offer);
+        const candidates = candidatesByRow.get(key) ?? [];
+        for (const candidate of offer.candidates)
+          candidates.push([candidate.exerciseId, names.keyFor(candidate.name)]);
+        candidatesByRow.set(key, candidates);
+        break;
+      }
+    }
   }
+
+  // A row the engine refused outright has no offer to hang the reason on, so
+  // the limit list is what creates it.
+  for (const limit of editLimits) rowFor(limit).w = text.keyFor(limit.reason);
+
+  // Interned once the whole list is known, so a row offered its candidates
+  // across two entries is one pool rather than two halves of one.
+  for (const [key, row] of rows) {
+    const candidates = candidatesByRow.get(key);
+    if (candidates !== undefined) row.s = pools.keyFor(candidates);
+  }
+
+  const poolEntries = pools.entries();
+  const textEntries = text.entries();
+  return {
+    controls,
+    rows: [...rows.values()],
+    ...(swap === undefined ? {} : { swap }),
+    ...(Object.keys(poolEntries).length === 0 ? {} : { pools: poolEntries }),
+    ...(Object.keys(textEntries).length === 0 ? {} : { text: textEntries }),
+  };
+}
+
+/** What the fields mean, stated once, outside the data they describe. */
+function offerLegend(hasLimits: boolean, hasSwap: boolean): string[] {
+  return [
+    "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
+    "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile. An unavailable one is a boundary to explain, never a proposal.",
+    `rows: one per planned exercise — p is its plannedExerciseId, d its day offset, n a key into the exercise-names block, t its target options, s its substitute pool${hasLimits ? ", w why it has no target option" : ""}.`,
+    "t: [optionId, mode, text key for what it sets]. Propose one with kind apply_target_option and that optionId. Mode keep leaves the targets as they are; prescribed applies the app's computed next targets. The third field is a key in text, holding the app's own description of that option — read it as this option's description, not a number for you to alter or restate as your own.",
+    "s: the key in pools of the exercises that row may be replaced by; pools maps that key to [exerciseId, name key] entries. Propose one with kind substitute_exercise naming that row's own p and that exerciseId. Rows offered an identical list share one pool entry to save space, and sharing means nothing more: a candidate is offered only to a row whose s names its pool, and to no other row. An exerciseId from another pool, or an exercise named anywhere else in this prompt, is not offered here.",
+    /*
+     * Every operative rule, in a third fewer bytes.
+     *
+     * The long-form wording cost 1077 bytes and pushed a maximally varied plan
+     * 314 bytes past the input budget — `fitHistoryToBudget` then refused the
+     * turn outright, with zero history, so the coach answered nothing at all on
+     * exactly the plans with the most to talk about. This says the same eight
+     * things in 613: what each field means, how to propose, one-time whole-
+     * contents exchange, cross-week and past dates allowed, rest/rest refused,
+     * both moves explained (the past-landing one especially), approval
+     * required, ambiguous weekdays asked about, one pair per reply.
+     *
+     * Compressed, not trimmed. Dropping a rule to save bytes would be buying
+     * headroom with the model's instructions, and the eligible and blocked
+     * dates stay explicit for the same reason: the model must be told which
+     * dates it may name, never left to work it out.
+     */
+    ...(hasSwap
+      ? [
+          "swap: available permits a proposal; dates lists eligible dates; blocked lists started-workout dates that cannot move; why explains unavailability. Propose kind swap_days with two distinct eligible dates as firstDate/secondDate. Exchange their complete contents once; leave every other date unchanged. Cross-week and untouched past dates are allowed; rest/rest is not. Explain both moves, especially a future workout moving into the past. User approval is required. For ambiguous weekdays, ask for exact dates and propose nothing. For multiple swaps, propose one named pair per reply; never imply others were done.",
+        ]
+      : []),
+    ...(hasLimits
+      ? [
+          "w: a key in text holding Why some exercises have no target option, in the app's own words — relay these reasons; do not invent another.",
+        ]
+      : []),
+    "text: the app's own sentences, each written once and pointed at by every option or row it belongs to. A key stands for exactly the sentence it maps to; two rows sharing one key were given the same sentence and nothing more follows from that.",
+    "A name key and a text key are display text only. Neither is ever an id, and neither ever appears in a proposal.",
+  ];
+}
+
+function offerSection(input: CoachReplyInput): string[] {
+  const names = nameKeys();
+  const actions = offeredActions(
+    input.offers,
+    input.editLimits,
+    names,
+    candidatePools(),
+    serverText(),
+  );
+  if (
+    actions.controls.length === 0 &&
+    actions.rows.length === 0 &&
+    actions.swap === undefined
+  )
+    return ["Offered actions: none.", ""];
+
+  return [
+    ...offerLegend(
+      actions.rows.some((row) => row.w !== undefined),
+      actions.swap !== undefined,
+    ),
+    compact(actions),
+    "",
+    `${BLOCK.open} label="exercise-names">`,
+    compact(names.entries()),
+    BLOCK.close,
+    "",
+  ];
 }

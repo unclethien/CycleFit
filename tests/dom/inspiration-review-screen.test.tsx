@@ -517,4 +517,31 @@ describe("inspiration review screen", () => {
     });
     expect(router.push).toHaveBeenCalledWith("/inspiration");
   });
+
+  it("opens the delete confirmation named, Delete on top and focus on Keep it", async () => {
+    const user = userEvent.setup();
+    renderScreen(detail());
+
+    await user.click(await screen.findByTestId("inspiration-delete"));
+
+    const dialog = screen.getByRole("dialog", { name: "Delete this inspiration?" });
+    const remove = within(dialog).getByTestId("inspiration-delete-confirmed");
+    const keep = within(dialog).getByTestId("inspiration-delete-cancel");
+    expect(
+      remove.compareDocumentPosition(keep) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("deletes nothing when Enter is held on the button that opened the confirmation", async () => {
+    const user = userEvent.setup();
+    renderScreen(detail());
+    (await screen.findByTestId("inspiration-delete")).focus();
+
+    // The press that opens the confirmation keeps repeating inside it.
+    await user.keyboard("{Enter>15/}");
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.deleteInspiration).not.toHaveBeenCalled();
+  });
 });

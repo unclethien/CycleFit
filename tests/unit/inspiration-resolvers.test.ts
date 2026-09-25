@@ -1,90 +1,293 @@
-import { describe, expect, it } from "vitest";
+import { once } from "node:events";
+import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
+import net, { type AddressInfo } from "node:net";
 
-import { MAX_URL_MEDIA_BYTES } from "@/lib/inspiration/contract";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import {
+  INSPIRATION_MIME_TYPES,
+  MAX_URL_MEDIA_BYTES,
+} from "@/lib/inspiration/contract";
+import {
+  createTestOnlyPublicHttp,
+  type PublicHttpRequest,
+  type PublicHttpResult,
+} from "@/server/media/public-http";
 import { resolveInspirationUrl } from "@/server/media/resolvers";
 import {
   isPrivateAddress,
   parsePublicHttpUrl,
 } from "@/server/media/resolvers/public-url";
-import type { FetchFn, LookupFn } from "@/server/media/resolvers/types";
+import {
+  fetchOembedTitle,
+  type LookupFn,
+  type PublicHttp,
+} from "@/server/media/resolvers/types";
+
+import {
+  closeFixtures,
+  scriptedResolver,
+  startFixture,
+  V4,
+  V6,
+  type Fixture,
+  type Handler,
+} from "../support/loopback-http";
+import { createTestCertificates } from "../support/test-certificates";
 
 /**
- * URL resolution, with the network injected.
+ * URL resolution over real sockets.
  *
- * No test here opens a socket: `fetch` and `lookup` are both stubs, which is
- * the point of injecting them. Two rules are worth more than the rest and most
- * of the cases below exist to hold them.
+ * Every request a resolver makes goes through the pinned transport, so these
+ * tests give the resolvers the transport's test-only entry point — whose policy
+ * admits exactly the loopback addresses it is handed and never a public one —
+ * plus a scripted resolver, and serve the far side from fixture servers on
+ * loopback that count every connection they accept and every one that closes.
+ * Lookup and connection are never stubbed apart: the resolver's answer is the
+ * only way a hostname reaches an address, and `fetch` is a trap that fails the
+ * test if anything calls it.
  *
- * A link that cannot be fetched is never a failure — Instagram, TikTok and
- * YouTube all answer `upload_needed`, because a platform blocking a scrape must
- * degrade to "attach the file" rather than to a stuck entry.
- *
- * And a host that resolves inside the network is refused before a request is
- * made. On a home server the reachable targets are the router, the NAS and the
- * container network, so the check runs lexically on the URL and again on the
- * resolved address of every redirect hop.
+ * Two rules are worth more than the rest. A link that cannot be fetched is
+ * never a failure — Instagram, TikTok and YouTube all answer `upload_needed`.
+ * And a host that resolves inside the network gets no connection at all, on
+ * the first hop, on any redirect, and on the GET after an allowed HEAD.
  */
 
-const PUBLIC_ADDRESS = [{ address: "93.184.216.34", family: 4 }];
+type Answer = readonly { address: string; family: number }[];
 
-const publicLookup: LookupFn = () => Promise.resolve(PUBLIC_ADDRESS);
+const fetchTrap = vi.fn(() => {
+  throw new Error("fetch must not be called on a resolver path");
+});
+
+beforeAll(async () => {
+  vi.stubGlobal("fetch", fetchTrap);
+
+  // A dual-stack loopback is a precondition of the IPv6 cases, and saying so
+  // loudly beats skipping them.
+  const probe = net.createServer();
+  probe.listen(0, "::1");
+  await once(probe, "listening").catch(() => {
+    throw new Error("::1 is not available here; the IPv6 resolver cases cannot run");
+  });
+  probe.close();
+});
+
+afterEach(async () => {
+  await closeFixtures();
+  const calls = fetchTrap.mock.calls.length;
+  fetchTrap.mockClear();
+  expect(calls, "fetch was called on a resolver path").toBe(0);
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+const loopback = createTestOnlyPublicHttp({ loopback: ["127.0.0.1", "::1"] });
+
+/**
+ * Admits 127.0.0.1 only, so a fixture listening on ::1 stands in for a
+ * forbidden endpoint that is up and would answer if anything reached it.
+ */
+const v4Only = createTestOnlyPublicHttp({ loopback: ["127.0.0.1"] });
+
+/** Minted for this run and never written anywhere; see tests/support. */
+const certs = createTestCertificates();
+const withCa = createTestOnlyPublicHttp({
+  loopback: ["127.0.0.1", "::1"],
+  ca: certs.ca,
+});
+
+const MEDIA_ACCEPT = Object.keys(INSPIRATION_MIME_TYPES).join(", ");
+const CLIP = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]);
+
+/** Every answer per hostname, in order; the last one repeats. */
+function resolverByHost(
+  script: Record<string, Answer[]>,
+): LookupFn & { calls: string[] } {
+  const calls: string[] = [];
+  const seen = new Map<string, number>();
+  const resolve = (hostname: string) => {
+    calls.push(hostname);
+    const answers = script[hostname] ?? [];
+    const index = seen.get(hostname) ?? 0;
+    seen.set(hostname, index + 1);
+    const answer = answers[Math.min(index, answers.length - 1)];
+    return answer === undefined
+      ? Promise.reject(new Error(`no answer scripted for ${hostname}`))
+      : Promise.resolve(answer);
+  };
+  return Object.assign(resolve, { calls });
+}
+
+/** A transport that records the deadline it was asked for and uses a short one. */
+function withDeadline(
+  transport: PublicHttp,
+  timeoutMs: number,
+): PublicHttp & { asked: number[] } {
+  const asked: number[] = [];
+  const send: PublicHttp = (url, request) => {
+    asked.push(request.timeoutMs);
+    return transport(url, { ...request, timeoutMs });
+  };
+  return Object.assign(send, { asked });
+}
+
+const media =
+  (mime = "video/mp4", bytes: Buffer = CLIP): Handler =>
+  (req, res) => {
+    res.writeHead(200, {
+      "content-type": mime,
+      "content-length": String(bytes.byteLength),
+    });
+    res.end(req.method === "HEAD" ? undefined : bytes);
+  };
+
+/**
+ * A response whose body never ends, so only a discard frees its connection.
+ * Flushed, because a HEAD answer has no body to carry the headers out.
+ */
+const heldOpen = (
+  res: ServerResponse,
+  status: number,
+  headers: OutgoingHttpHeaders,
+) => {
+  res.writeHead(status, headers);
+  res.flushHeaders();
+  res.write("moved");
+};
+
+const redirectTo =
+  (location: string, status = 302): Handler =>
+  (_req, res) => {
+    heldOpen(res, status, { location });
+  };
+
+/** Answers each path from its own handler; anything else is a 404. */
+const routes =
+  (table: Record<string, Handler>): Handler =>
+  (req, res) => {
+    const handler = table[new URL(req.url ?? "/", "http://fixture").pathname];
+    if (handler !== undefined) {
+      handler(req, res);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  };
+
+/** `/0` redirects to `/1` and so on, `hops` times; the last path serves `last`. */
+const chain =
+  (hops: number, last: Handler = media()): Handler =>
+  (req, res) => {
+    const step = Number(new URL(req.url ?? "/", "http://fixture").pathname.slice(1));
+    if (step < hops) {
+      redirectTo(`/${String(step + 1)}`)(req, res);
+      return;
+    }
+    last(req, res);
+  };
+
+/** Headers for a GET, then chunks for as long as the client keeps reading. */
+const endless =
+  (mime: string): Handler =>
+  (req, res) => {
+    res.writeHead(200, { "content-type": mime });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    const chunk = Buffer.alloc(64 * 1024, 1);
+    const pump = () => {
+      while (!res.destroyed && res.write(chunk));
+      if (!res.destroyed) res.once("drain", pump);
+    };
+    pump();
+  };
+
+/** Headers and a first chunk for a GET, then silence. */
+const stalls =
+  (mime: string, length = 1_000): Handler =>
+  (req, res) => {
+    res.writeHead(200, { "content-type": mime, "content-length": String(length) });
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+    res.write("first");
+  };
+
+/** Every connection the fixture accepted has closed, as the server saw it. */
+async function expectAllClosed(fixture: Fixture): Promise<void> {
+  await fixture.allClosed();
+  expect(fixture.closes).toBe(fixture.accepts);
+}
+
+/**
+ * A second fixture at the same port on the other loopback address: where a
+ * connection would land if it followed an answer other than the one checked.
+ */
+async function besides(
+  handler: Handler,
+  trapHandler: Handler = media(),
+): Promise<{ fixture: Fixture; trap: Fixture }> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const fixture = await startFixture("127.0.0.1", handler);
+    try {
+      const trap = await startFixture("::1", trapHandler, undefined, fixture.port);
+      return { fixture, trap };
+    } catch {
+      // Taken on ::1; this fixture is closed with the rest after the test.
+    }
+  }
+  throw new Error("no port was free on both loopback addresses");
+}
+
+/** A port nothing listens on. */
+async function closedPort(): Promise<number> {
+  const server = net.createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = (server.address() as AddressInfo).port;
+  server.close();
+  await once(server, "close");
+  return port;
+}
 
 const neverCalled = (what: string) => () => {
   throw new Error(`${what} must not be called`);
 };
 
-type Call = { url: string; method: string; redirect: string | undefined };
-
-function recordingFetch(responses: (Response | Error)[]): {
-  fetch: FetchFn;
-  calls: Call[];
-} {
-  const calls: Call[] = [];
-  let index = 0;
-
-  const fetch: FetchFn = (input, init) => {
-    calls.push({
-      url: input.toString(),
-      method: init?.method ?? "GET",
-      redirect: init?.redirect,
-    });
-
-    const next = responses[index];
-    index += 1;
-
-    if (next === undefined)
-      throw new Error(`unexpected request to ${input.toString()}`);
-    if (next instanceof Error) return Promise.reject(next);
-
+/**
+ * A transport double for the routing cases only, where the question is which
+ * resolver runs and what it asks for. The oEmbed boundary itself is proven on
+ * sockets further down, through `fetchOembedTitle`.
+ */
+function scriptedTransport(
+  ...results: PublicHttpResult[]
+): PublicHttp & { calls: { url: string; request: PublicHttpRequest }[] } {
+  const calls: { url: string; request: PublicHttpRequest }[] = [];
+  const send: PublicHttp = (url, request) => {
+    calls.push({ url: url.toString(), request });
+    const next = results[calls.length - 1];
+    if (next === undefined) throw new Error(`unexpected request to ${url.toString()}`);
     return Promise.resolve(next);
   };
-
-  return { fetch, calls };
+  return Object.assign(send, { calls });
 }
 
-const mediaResponse = (bytes: Uint8Array<ArrayBuffer>, mime: string, length?: number) =>
-  new Response(bytes, {
-    status: 200,
-    headers: {
-      "content-type": mime,
-      "content-length": String(length ?? bytes.byteLength),
-    },
-  });
-
-const headResponse = (mime: string, length: number) =>
-  new Response(null, {
-    status: 200,
-    headers: { "content-type": mime, "content-length": String(length) },
-  });
-
-const redirectResponse = (location: string) =>
-  new Response(null, { status: 302, headers: { location } });
-
-const oembedResponse = (title: string) =>
-  new Response(JSON.stringify({ title, author_name: "someone" }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
+const jsonResponse = (status: number, value: unknown): PublicHttpResult => ({
+  ok: true,
+  status,
+  headers: new Headers({ "content-type": "application/json" }),
+  remoteAddress: "93.184.216.34",
+  readBody: () =>
+    Promise.resolve({
+      ok: true,
+      bytes: new TextEncoder().encode(JSON.stringify(value)),
+    }),
+  discard: () => {},
+});
 
 describe("parsePublicHttpUrl", () => {
   it("accepts an ordinary https URL", () => {
@@ -146,10 +349,7 @@ describe("resolveInspirationUrl routing", () => {
   it("asks for an upload on an Instagram link without touching the network", async () => {
     const result = await resolveInspirationUrl(
       "https://www.instagram.com/reel/abc123/",
-      {
-        fetch: neverCalled("fetch"),
-        lookup: neverCalled("lookup"),
-      },
+      { http: neverCalled("the transport"), lookup: neverCalled("lookup") },
     );
 
     expect(result).toEqual({
@@ -159,12 +359,15 @@ describe("resolveInspirationUrl routing", () => {
     });
   });
 
-  it("reads a YouTube title from oEmbed and then asks for an upload", async () => {
-    const { fetch, calls } = recordingFetch([oembedResponse("Air Squat Variation 01")]);
+  it("reads a YouTube title from oEmbed through the transport, then asks for an upload", async () => {
+    const http = scriptedTransport(
+      jsonResponse(200, { title: "Air Squat Variation 01", author_name: "someone" }),
+    );
+    const lookup = scriptedResolver(V4);
 
     const result = await resolveInspirationUrl("https://youtu.be/dQw4w9WgXcQ", {
-      fetch,
-      lookup: neverCalled("lookup"),
+      http,
+      lookup,
     });
 
     expect(result).toEqual({
@@ -172,38 +375,29 @@ describe("resolveInspirationUrl routing", () => {
       resolver: "youtube",
       title: "Air Squat Variation 01",
     });
-    expect(calls[0]?.url).toContain("https://www.youtube.com/oembed");
-    expect(calls[0]?.url).toContain("youtu.be");
-  });
-
-  it("still asks for an upload when the oEmbed endpoint refuses", async () => {
-    const { fetch } = recordingFetch([new Response("no", { status: 401 })]);
-
-    const result = await resolveInspirationUrl(
-      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-      { fetch, lookup: neverCalled("lookup") },
+    const [call] = http.calls;
+    expect(call?.url).toMatch(/^https:\/\/www\.youtube\.com\/oembed\?/);
+    expect(new URL(call?.url ?? "").searchParams.get("url")).toBe(
+      "https://youtu.be/dQw4w9WgXcQ",
     );
-
-    expect(result).toEqual({ kind: "upload_needed", resolver: "youtube", title: null });
-  });
-
-  it("asks for an upload when the oEmbed request throws", async () => {
-    const { fetch } = recordingFetch([new Error("socket hang up")]);
-
-    const result = await resolveInspirationUrl("https://www.tiktok.com/@a/video/7", {
-      fetch,
-      lookup: neverCalled("lookup"),
+    // The injected resolver travels with the request, so the endpoint's name
+    // is checked like any other.
+    expect(call?.request).toMatchObject({
+      method: "GET",
+      timeoutMs: 5_000,
+      maxBodyBytes: 64 * 1024,
+      resolve: lookup,
     });
-
-    expect(result).toEqual({ kind: "upload_needed", resolver: "tiktok", title: null });
   });
 
   it("reads a TikTok title from oEmbed", async () => {
-    const { fetch } = recordingFetch([oembedResponse("  Deep goblet squat  ")]);
+    const http = scriptedTransport(
+      jsonResponse(200, { title: "  Deep goblet squat  " }),
+    );
 
     const result = await resolveInspirationUrl("https://vm.tiktok.com/ZMabc/", {
-      fetch,
-      lookup: neverCalled("lookup"),
+      http,
+      lookup: scriptedResolver(V4),
     });
 
     expect(result).toEqual({
@@ -211,250 +405,1014 @@ describe("resolveInspirationUrl routing", () => {
       resolver: "tiktok",
       title: "Deep goblet squat",
     });
+    expect(http.calls[0]?.url).toMatch(/^https:\/\/www\.tiktok\.com\/oembed\?/);
   });
-});
 
-describe("resolveInspirationUrl refusals", () => {
-  it("refuses a private host before any lookup or request", async () => {
+  it.each([
+    ["refused", { ok: false, reason: "private_host" } as const],
+    ["unreachable", { ok: false, reason: "unreachable" } as const],
+  ])(
+    "still asks for an upload when the oEmbed request is %s",
+    async (_label, refusal) => {
+      const result = await resolveInspirationUrl(
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        { http: scriptedTransport(refusal), lookup: scriptedResolver(V4) },
+      );
+
+      expect(result).toEqual({
+        kind: "upload_needed",
+        resolver: "youtube",
+        title: null,
+      });
+    },
+  );
+
+  it("refuses a literal private host before any lookup or request", async () => {
     const result = await resolveInspirationUrl("http://192.168.1.1/clip.mp4", {
-      fetch: neverCalled("fetch"),
+      http: neverCalled("the transport"),
       lookup: neverCalled("lookup"),
     });
 
     expect(result).toEqual({ kind: "refused", reason: "private_host" });
   });
+});
 
-  it("refuses a public name that resolves inside the network, before fetching", async () => {
-    const result = await resolveInspirationUrl("https://nas.example.com/clip.mp4", {
-      fetch: neverCalled("fetch"),
-      lookup: () => Promise.resolve([{ address: "10.0.0.5", family: 4 }]),
-    });
+describe("generic media over real sockets", () => {
+  it.each([
+    ["127.0.0.1", V4],
+    ["::1", V6],
+  ] as const)(
+    "downloads from %s, connecting only to the address it checked",
+    async (host, answer) => {
+      const fixture = await startFixture(host, media("video/mp4; charset=binary"));
+      const lookup = scriptedResolver(answer);
 
-    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${String(fixture.port)}/clips/Air_Squat-01.mp4`,
+        { http: loopback, lookup },
+      );
+
+      expect(result).toMatchObject({
+        kind: "media",
+        resolver: "generic",
+        mime: "video/mp4",
+        title: "Air Squat 01",
+      });
+      expect(result.kind === "media" ? [...result.bytes] : []).toEqual([...CLIP]);
+
+      // One lookup per connection, and each connection on its answer.
+      expect(lookup.calls).toEqual(["media.example.com", "media.example.com"]);
+      expect(fixture.requests).toEqual([
+        {
+          method: "HEAD",
+          url: "/clips/Air_Squat-01.mp4",
+          host: `media.example.com:${String(fixture.port)}`,
+          remoteAddress: host,
+          servername: undefined,
+        },
+        {
+          method: "GET",
+          url: "/clips/Air_Squat-01.mp4",
+          host: `media.example.com:${String(fixture.port)}`,
+          remoteAddress: host,
+          servername: undefined,
+        },
+      ]);
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it("sends the user agent fetch sent, the media Accept list, and no Accept-Encoding", async () => {
+    const fixture = await startFixture("127.0.0.1", media());
+
+    await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/a.mp4`,
+      {
+        http: loopback,
+        lookup: scriptedResolver(V4),
+      },
+    );
+
+    expect(fixture.headers).toHaveLength(2);
+    for (const headers of fixture.headers) {
+      expect(headers["user-agent"]).toBe("node");
+      expect(headers.accept).toBe(MEDIA_ACCEPT);
+      expect(headers["accept-encoding"]).toBeUndefined();
+    }
   });
 
-  it("refuses when one of several answers is private", async () => {
-    const result = await resolveInspirationUrl("https://split.example.com/clip.mp4", {
-      fetch: neverCalled("fetch"),
-      lookup: () =>
-        Promise.resolve([
-          { address: "93.184.216.34", family: 4 },
-          { address: "127.0.0.1", family: 4 },
-        ]),
+  it.each([
+    ["127.0.0.1", V4],
+    ["::1", V6],
+  ] as const)(
+    "verifies the certificate for the hostname over %s, and keeps it in SNI and Host",
+    async (host, answer) => {
+      const fixture = await startFixture(host, media("image/png"), certs.media);
+
+      const result = await resolveInspirationUrl(
+        `https://media.example.com:${String(fixture.port)}/goblet.png`,
+        { http: withCa, lookup: scriptedResolver(answer) },
+      );
+
+      expect(result).toMatchObject({ kind: "media", mime: "image/png" });
+      expect(fixture.requests.map((entry) => entry.servername)).toEqual([
+        "media.example.com",
+        "media.example.com",
+      ]);
+      expect(fixture.requests.map((entry) => entry.host)).toEqual([
+        `media.example.com:${String(fixture.port)}`,
+        `media.example.com:${String(fixture.port)}`,
+      ]);
+      expect(fixture.requests.map((entry) => entry.remoteAddress)).toEqual([
+        host,
+        host,
+      ]);
+    },
+  );
+
+  it.each([
+    ["valid only for the address it connected to", certs.ipOnly],
+    ["for a different name", certs.other],
+    ["past its validity", certs.expired],
+    ["signed by nobody it trusts", certs.selfSigned],
+  ])("refuses a certificate %s", async (_label, certificate) => {
+    const fixture = await startFixture("127.0.0.1", media(), certificate);
+
+    const result = await resolveInspirationUrl(
+      `https://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: withCa, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+    expect(fixture.requests).toHaveLength(0);
+  });
+
+  it("closes a download refused for its type on the GET", async () => {
+    // The HEAD says video, the GET says HTML: each response is judged on its
+    // own, and the refused one is closed rather than left to its deadline.
+    let calls = 0;
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      calls += 1;
+      if (req.method === "HEAD") media()(req, res);
+      else stalls("text/html")(req, res);
     });
 
-    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unsupported_type" });
+    expect(calls).toBe(2);
+    await expectAllClosed(fixture);
+  });
+
+  it("refuses on the HEAD without sending the GET, and closes it", async () => {
+    const fixture = await startFixture("127.0.0.1", (_req, res) => {
+      heldOpen(res, 200, { "content-type": "text/html" });
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/page`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unsupported_type" });
+    expect(fixture.requests.map((entry) => entry.method)).toEqual(["HEAD"]);
+    await expectAllClosed(fixture);
+  });
+
+  it("refuses a declared length over the cap on the HEAD without sending the GET, and closes it", async () => {
+    const fixture = await startFixture("127.0.0.1", (_req, res) => {
+      heldOpen(res, 200, {
+        "content-type": "video/mp4",
+        "content-length": String(MAX_URL_MEDIA_BYTES + 1),
+      });
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/huge.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "too_large" });
+    expect(fixture.requests.map((entry) => entry.method)).toEqual(["HEAD"]);
+    await expectAllClosed(fixture);
+  });
+
+  it.each([
+    "gzip",
+    "br",
+    "deflate",
+    "gzip, identity",
+    "identity, br",
+    "GZIP",
+    "X-Gzip",
+  ])(
+    "refuses a GET body sent with content-encoding %s, unread and closed",
+    async (encoding) => {
+      // No accept-encoding was sent, so this is an answer nobody asked for, and
+      // there is no bounded decompressor to hand it to.
+      const fixture = await startFixture("127.0.0.1", (req, res) => {
+        if (req.method === "HEAD") {
+          media()(req, res);
+          return;
+        }
+        heldOpen(res, 200, {
+          "content-type": "video/mp4",
+          "content-encoding": encoding,
+        });
+      });
+
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+        { http: loopback, lookup: scriptedResolver(V4) },
+      );
+
+      expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it("names the type first when an encoded GET body is not media", async () => {
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      if (req.method === "HEAD") {
+        media()(req, res);
+        return;
+      }
+      heldOpen(res, 200, { "content-type": "text/html", "content-encoding": "gzip" });
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unsupported_type" });
+    await expectAllClosed(fixture);
+  });
+
+  it.each([
+    ["identity", { "content-encoding": "identity" }],
+    ["no content-encoding", {}],
+  ])("keeps a GET body sent with %s", async (_label, encoding) => {
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      res.writeHead(200, {
+        "content-type": "video/mp4",
+        "content-length": String(CLIP.byteLength),
+        ...encoding,
+      });
+      res.end(req.method === "HEAD" ? undefined : CLIP);
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result.kind === "media" ? [...result.bytes] : result).toEqual([...CLIP]);
+  });
+
+  it("falls through to the GET when HEAD is refused, whatever length it declared", async () => {
+    // A HEAD is closed, never read: reading it against the cap would turn a
+    // large declared length on a refused HEAD into `too_large`.
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      if (req.method === "HEAD") {
+        res.writeHead(405, { "content-length": String(MAX_URL_MEDIA_BYTES * 10) });
+        res.end();
+        return;
+      }
+      media("video/webm")(req, res);
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.webm`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toMatchObject({ kind: "media", mime: "video/webm" });
+    await expectAllClosed(fixture);
+  });
+
+  it("checks the GET's own declared length and closes it", async () => {
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      if (req.method === "HEAD") media()(req, res);
+      else stalls("video/mp4", MAX_URL_MEDIA_BYTES + 1)(req, res);
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "too_large" });
+    await expectAllClosed(fixture);
+  });
+
+  it("refuses a streamed body past the cap and closes the connection", async () => {
+    // No length on either response, so only the count can catch it; the
+    // server keeps writing until the client hangs up.
+    const fixture = await startFixture("127.0.0.1", endless("video/mp4"));
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/stream.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "too_large" });
+    await expectAllClosed(fixture);
+  });
+
+  it("gives up at the per-request deadline and closes the connection", async () => {
+    const fixture = await startFixture("127.0.0.1", stalls("video/mp4"));
+    const http = withDeadline(loopback, 200);
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/slow.mp4`,
+      { http, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+    // Twenty seconds for each request, body included.
+    expect(http.asked).toEqual([20_000, 20_000]);
+    await expectAllClosed(fixture);
+  });
+
+  it("accepts a body with no length and no chunking, ended by the close", async () => {
+    const fixture = await startFixture("127.0.0.1", (req, res) => {
+      if (req.method === "HEAD") {
+        media()(req, res);
+        return;
+      }
+      req.socket.end(
+        "HTTP/1.1 200 OK\r\ncontent-type: video/mp4\r\nconnection: close\r\n\r\nclose-delimited",
+      );
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result.kind === "media" && Buffer.from(result.bytes).toString()).toBe(
+      "close-delimited",
+    );
+  });
+
+  it("reports an empty body, a 404 and a refused connection as unreachable", async () => {
+    const fixture = await startFixture(
+      "127.0.0.1",
+      routes({ "/empty.mp4": media("video/mp4", Buffer.alloc(0)) }),
+    );
+    const port = String(fixture.port);
+
+    for (const path of ["/empty.mp4", "/gone.mp4"]) {
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${port}${path}`,
+        { http: loopback, lookup: scriptedResolver(V4) },
+      );
+      expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+    }
+
+    const nobody = await resolveInspirationUrl(
+      `http://media.example.com:${String(await closedPort())}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+    expect(nobody).toEqual({ kind: "refused", reason: "unreachable" });
   });
 
   it("reports an unresolvable host as unreachable", async () => {
-    const result = await resolveInspirationUrl("https://nope.example.com/clip.mp4", {
-      fetch: neverCalled("fetch"),
-      lookup: () => Promise.reject(new Error("ENOTFOUND")),
-    });
+    const fixture = await startFixture("127.0.0.1", media());
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup: scriptedResolver(new Error("ENOTFOUND")) },
+    );
 
     expect(result).toEqual({ kind: "refused", reason: "unreachable" });
-  });
-
-  it("reports a failed request as unreachable", async () => {
-    const { fetch } = recordingFetch([new Error("connect ETIMEDOUT")]);
-
-    const result = await resolveInspirationUrl("https://example.com/clip.mp4", {
-      fetch,
-      lookup: publicLookup,
-    });
-
-    expect(result).toEqual({ kind: "refused", reason: "unreachable" });
-  });
-
-  it("reports a 404 as unreachable", async () => {
-    const { fetch } = recordingFetch([
-      headResponse("video/mp4", 1_024),
-      new Response("gone", { status: 404, headers: { "content-type": "text/html" } }),
-    ]);
-
-    const result = await resolveInspirationUrl("https://example.com/clip.mp4", {
-      fetch,
-      lookup: publicLookup,
-    });
-
-    expect(result).toEqual({ kind: "refused", reason: "unreachable" });
-  });
-
-  it("refuses a type it does not serve", async () => {
-    const { fetch, calls } = recordingFetch([headResponse("text/html", 512)]);
-
-    const result = await resolveInspirationUrl("https://example.com/page", {
-      fetch,
-      lookup: publicLookup,
-    });
-
-    expect(result).toEqual({ kind: "refused", reason: "unsupported_type" });
-    // Refused on the HEAD: the body is never downloaded.
-    expect(calls).toHaveLength(1);
-  });
-
-  it("refuses a declared length over the cap without downloading it", async () => {
-    const { fetch, calls } = recordingFetch([
-      headResponse("video/mp4", MAX_URL_MEDIA_BYTES + 1),
-    ]);
-
-    const result = await resolveInspirationUrl("https://example.com/huge.mp4", {
-      fetch,
-      lookup: publicLookup,
-    });
-
-    expect(result).toEqual({ kind: "refused", reason: "too_large" });
-    expect(calls).toHaveLength(1);
-  });
-
-  it("refuses a body that runs past the cap while streaming", async () => {
-    // No content-length, so the cap can only be enforced on the bytes read —
-    // the same chunk is re-yielded, which costs the test one megabyte.
-    const chunk = new Uint8Array(1024 * 1024);
-    let sent = 0;
-
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (sent > MAX_URL_MEDIA_BYTES + chunk.byteLength) {
-          controller.close();
-          return;
-        }
-
-        sent += chunk.byteLength;
-        controller.enqueue(chunk);
-      },
-    });
-
-    const { fetch } = recordingFetch([
-      new Response(null, { status: 200, headers: { "content-type": "video/mp4" } }),
-      new Response(body, { status: 200, headers: { "content-type": "video/mp4" } }),
-    ]);
-
-    const result = await resolveInspirationUrl("https://example.com/stream.mp4", {
-      fetch,
-      lookup: publicLookup,
-    });
-
-    expect(result).toEqual({ kind: "refused", reason: "too_large" });
+    expect(fixture.accepts).toBe(0);
   });
 });
 
-describe("resolveInspirationUrl generic media", () => {
-  it("downloads a public direct media URL", async () => {
-    const bytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]);
-    const { fetch, calls } = recordingFetch([
-      headResponse("video/mp4", bytes.byteLength),
-      mediaResponse(bytes, "video/mp4; charset=binary"),
-    ]);
+describe("an answer that changes after it was checked", () => {
+  it("cannot move a connection to a later answer", async () => {
+    // The first two answers are the fixture; every answer after them points
+    // at a trap on the same port. A connection that looked the name up again
+    // after the check would land on the trap.
+    const { fixture, trap } = await besides(media());
+    const lookup = scriptedResolver(V4, V4, V6);
 
     const result = await resolveInspirationUrl(
-      "https://example.com/clips/Air_Squat-01.mp4",
-      { fetch, lookup: publicLookup },
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      { http: loopback, lookup },
     );
 
-    expect(result).toMatchObject({
-      kind: "media",
-      resolver: "generic",
-      mime: "video/mp4",
-      title: "Air Squat 01",
-    });
-    expect(result.kind === "media" ? [...result.bytes] : []).toEqual([...bytes]);
-    expect(calls.map((call) => call.method)).toEqual(["HEAD", "GET"]);
-    // Redirects are followed by hand so every hop is re-checked.
-    expect(calls.every((call) => call.redirect === "manual")).toBe(true);
+    expect(result).toMatchObject({ kind: "media" });
+    expect(lookup.calls).toHaveLength(2);
+    expect(fixture.requests.map((entry) => entry.remoteAddress)).toEqual([
+      "127.0.0.1",
+      "127.0.0.1",
+    ]);
+    expect(trap.accepts).toBe(0);
   });
 
-  it("follows a redirect and re-checks the host it points at", async () => {
-    const bytes = new Uint8Array([9, 9, 9]);
-    const { fetch, calls } = recordingFetch([
-      redirectResponse("https://cdn.example.com/final/goblet-squat.png"),
-      headResponse("image/png", bytes.byteLength),
-      mediaResponse(bytes, "image/png"),
-    ]);
+  it("cannot move a connection across redirect hops either", async () => {
+    // The redirect carries the port, which is only known once it is bound.
+    let port = "";
+    const { fixture, trap } = await besides(
+      routes({
+        "/short": (req, res) => {
+          redirectTo(`http://cdn.example.com:${port}/final/goblet-squat.png`)(req, res);
+        },
+        "/final/goblet-squat.png": media("image/png"),
+      }),
+    );
+    port = String(fixture.port);
 
-    const seen: string[] = [];
-    const lookup: LookupFn = (hostname) => {
-      seen.push(hostname);
-      return Promise.resolve(PUBLIC_ADDRESS);
-    };
-
-    const result = await resolveInspirationUrl("https://example.com/short", {
-      fetch,
-      lookup,
+    const lookup = resolverByHost({
+      "media.example.com": [V4, V6],
+      "cdn.example.com": [V4, V4, V6],
     });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${port}/short`,
+      {
+        http: loopback,
+        lookup,
+      },
+    );
 
     expect(result).toMatchObject({
       kind: "media",
       mime: "image/png",
       title: "goblet squat",
     });
-    // The initial host, the redirect target on the HEAD, and the same target
-    // again on the GET: every hop is checked on its own request.
-    expect(seen).toEqual(["example.com", "cdn.example.com", "cdn.example.com"]);
-    expect(calls).toHaveLength(3);
-  });
-
-  it("refuses a redirect that points at a private host", async () => {
-    const { fetch } = recordingFetch([
-      redirectResponse("http://192.168.1.1/admin.mp4"),
+    // The first host, the redirect target on the HEAD, and the target again
+    // on the GET: each hop checked on its own request, once.
+    expect(lookup.calls).toEqual([
+      "media.example.com",
+      "cdn.example.com",
+      "cdn.example.com",
     ]);
+    expect(
+      fixture.requests.map((entry) => [entry.method, entry.host, entry.remoteAddress]),
+    ).toEqual([
+      ["HEAD", `media.example.com:${port}`, "127.0.0.1"],
+      ["HEAD", `cdn.example.com:${port}`, "127.0.0.1"],
+      ["GET", `cdn.example.com:${port}`, "127.0.0.1"],
+    ]);
+    expect(trap.accepts).toBe(0);
+    await expectAllClosed(fixture);
+  });
+});
 
-    const result = await resolveInspirationUrl("https://example.com/short", {
-      fetch,
-      lookup: publicLookup,
-    });
+describe("a forbidden endpoint gets no connection", () => {
+  it("when the name resolves to it", async () => {
+    const forbidden = await startFixture("::1", media());
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(forbidden.port)}/clip.mp4`,
+      { http: v4Only, lookup: scriptedResolver(V6) },
+    );
 
     expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(forbidden.accepts).toBe(0);
   });
 
-  it("refuses a redirect whose host resolves inside the network", async () => {
-    const { fetch } = recordingFetch([
-      redirectResponse("https://internal.example.com/admin.mp4"),
-    ]);
+  it("when one answer of several is forbidden", async () => {
+    const fixture = await startFixture("127.0.0.1", media());
 
-    const lookup: LookupFn = (hostname) =>
-      Promise.resolve(
-        hostname === "example.com"
-          ? PUBLIC_ADDRESS
-          : [{ address: "172.16.4.4", family: 4 }],
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+      {
+        http: v4Only,
+        lookup: scriptedResolver([
+          { address: "127.0.0.1", family: 4 },
+          { address: "10.0.0.5", family: 4 },
+        ]),
+      },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(fixture.accepts).toBe(0);
+  });
+
+  it("when a redirect points at a name that resolves to it", async () => {
+    const forbidden = await startFixture("::1", media());
+    const allowed = await startFixture(
+      "127.0.0.1",
+      redirectTo(`http://internal.example.com:${String(forbidden.port)}/admin.mp4`),
+    );
+    const lookup = resolverByHost({
+      "media.example.com": [V4],
+      "internal.example.com": [V6],
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(allowed.port)}/short`,
+      { http: v4Only, lookup },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(lookup.calls).toEqual(["media.example.com", "internal.example.com"]);
+    expect(forbidden.accepts).toBe(0);
+    await expectAllClosed(allowed);
+  });
+
+  it.each([
+    ["an address literal", (port: number) => `http://[::1]:${String(port)}/admin.mp4`],
+    ["localhost", (port: number) => `http://localhost:${String(port)}/admin.mp4`],
+  ])("when a redirect points at it by %s", async (_label, location) => {
+    const forbidden = await startFixture("::1", media());
+    const allowed = await startFixture(
+      "127.0.0.1",
+      redirectTo(location(forbidden.port)),
+    );
+    const lookup = scriptedResolver(V4);
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(allowed.port)}/short`,
+      { http: v4Only, lookup },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(lookup.calls).toEqual(["media.example.com"]);
+    expect(forbidden.accepts).toBe(0);
+  });
+
+  it("when a HEAD was allowed and the name resolves to it for the GET", async () => {
+    // Same name, same port: only the answer changed between the HEAD and the
+    // GET, and the GET's answer is checked on its own.
+    const { fixture: allowed, trap: forbidden } = await besides(media());
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(allowed.port)}/clip.mp4`,
+      { http: v4Only, lookup: scriptedResolver(V4, V6) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(allowed.requests.map((entry) => entry.method)).toEqual(["HEAD"]);
+    expect(forbidden.accepts).toBe(0);
+  });
+
+  it("when the production entry point is used, which admits no loopback at all", async () => {
+    const fixture = await startFixture("127.0.0.1", media());
+
+    for (const answer of [V4, V6]) {
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${String(fixture.port)}/clip.mp4`,
+        { lookup: scriptedResolver(answer) },
+      );
+      expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    }
+    expect(fixture.accepts).toBe(0);
+  });
+});
+
+describe("redirects", () => {
+  it.each([
+    ["an ftp URL", "ftp://media.example.com/clip.mp4"],
+    ["a file URL", "file:///etc/passwd"],
+    ["a URL with credentials", "http://user:secret@media.example.com/clip.mp4"],
+  ])(
+    "refuses a redirect to %s as not_http without looking it up",
+    async (_label, location) => {
+      const fixture = await startFixture("127.0.0.1", redirectTo(location));
+      const lookup = scriptedResolver(V4);
+
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${String(fixture.port)}/short`,
+        { http: loopback, lookup },
       );
 
-    const result = await resolveInspirationUrl("https://example.com/short", {
-      fetch,
-      lookup,
+      expect(result).toEqual({ kind: "refused", reason: "not_http" });
+      expect(lookup.calls).toEqual(["media.example.com"]);
+      expect(fixture.requests).toHaveLength(1);
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it("checks a redirect on the GET after a refused HEAD", async () => {
+    // The HEAD's 405 is no answer about the file, so the GET goes out on its
+    // own and its redirect gets the same checks as any other.
+    const forbidden = await startFixture("::1", media());
+    const allowed = await startFixture("127.0.0.1", (req, res) => {
+      if (req.method === "HEAD") {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      redirectTo(`http://internal.example.com:${String(forbidden.port)}/admin.mp4`)(
+        req,
+        res,
+      );
     });
+    const lookup = resolverByHost({
+      "media.example.com": [V4],
+      "internal.example.com": [V6],
+    });
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(allowed.port)}/clip.mp4`,
+      { http: v4Only, lookup },
+    );
 
     expect(result).toEqual({ kind: "refused", reason: "private_host" });
+    expect(allowed.requests.map((entry) => entry.method)).toEqual(["HEAD", "GET"]);
+    expect(lookup.calls).toEqual([
+      "media.example.com",
+      "media.example.com",
+      "internal.example.com",
+    ]);
+    expect(forbidden.accepts).toBe(0);
+    await expectAllClosed(allowed);
   });
 
-  it("gives up after too many redirects", async () => {
-    const { fetch } = recordingFetch([
-      redirectResponse("https://example.com/1"),
-      redirectResponse("https://example.com/2"),
-      redirectResponse("https://example.com/3"),
-      redirectResponse("https://example.com/4"),
-    ]);
+  it.each([301, 302, 303, 307, 308])(
+    "follows a %i by hand and checks the host it points at",
+    async (status) => {
+      let port = "";
+      const fixture = await startFixture(
+        "127.0.0.1",
+        routes({
+          "/short": (req, res) => {
+            redirectTo(`http://cdn.example.com:${port}/b.png`, status)(req, res);
+          },
+          "/b.png": media("image/png"),
+        }),
+      );
+      port = String(fixture.port);
+      const lookup = resolverByHost({
+        "media.example.com": [V4],
+        "cdn.example.com": [V4],
+      });
 
-    const result = await resolveInspirationUrl("https://example.com/0", {
-      fetch,
-      lookup: publicLookup,
-    });
+      const result = await resolveInspirationUrl(
+        `http://media.example.com:${port}/short`,
+        {
+          http: loopback,
+          lookup,
+        },
+      );
+
+      expect(result).toMatchObject({ kind: "media", mime: "image/png" });
+      expect(lookup.calls).toEqual([
+        "media.example.com",
+        "cdn.example.com",
+        "cdn.example.com",
+      ]);
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it("follows three redirects and closes each without waiting for its body", async () => {
+    const fixture = await startFixture("127.0.0.1", chain(3));
+    const lookup = scriptedResolver(V4);
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/0`,
+      { http: loopback, lookup },
+    );
+
+    expect(result).toMatchObject({ kind: "media" });
+    expect(fixture.requests.map((entry) => `${entry.method} ${entry.url}`)).toEqual([
+      "HEAD /0",
+      "HEAD /1",
+      "HEAD /2",
+      "HEAD /3",
+      "GET /3",
+    ]);
+    expect(lookup.calls).toHaveLength(5);
+    // The redirects never end their bodies; only a discard frees them.
+    await expectAllClosed(fixture);
+  });
+
+  it("refuses a fourth redirect without following it", async () => {
+    const fixture = await startFixture("127.0.0.1", chain(4));
+    const lookup = scriptedResolver(V4);
+
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/0`,
+      { http: loopback, lookup },
+    );
 
     expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+    expect(fixture.requests.map((entry) => entry.url)).toEqual([
+      "/0",
+      "/1",
+      "/2",
+      "/3",
+    ]);
+    expect(lookup.calls).toHaveLength(4);
+    await expectAllClosed(fixture);
   });
 
-  it("falls through to the GET when the server refuses HEAD", async () => {
-    const bytes = new Uint8Array([1, 2, 3]);
-    const { fetch } = recordingFetch([
-      new Response("nope", { status: 405 }),
-      mediaResponse(bytes, "video/webm"),
-    ]);
-
-    const result = await resolveInspirationUrl("https://example.com/clip.webm", {
-      fetch,
-      lookup: publicLookup,
+  it("reports a redirect with no Location as unreachable", async () => {
+    const fixture = await startFixture("127.0.0.1", (_req, res) => {
+      heldOpen(res, 302, {});
     });
 
-    expect(result).toMatchObject({ kind: "media", mime: "video/webm" });
+    const result = await resolveInspirationUrl(
+      `http://media.example.com:${String(fixture.port)}/short`,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(result).toEqual({ kind: "refused", reason: "unreachable" });
+    await expectAllClosed(fixture);
+  });
+});
+
+describe("fetchOembedTitle over real sockets", () => {
+  const TARGET = new URL("https://youtu.be/dQw4w9WgXcQ");
+
+  const oembed =
+    (title: string): Handler =>
+    (_req, res) => {
+      const body = JSON.stringify({ title, author_name: "someone" });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(body);
+    };
+
+  it.each([
+    ["127.0.0.1", V4],
+    ["::1", V6],
+  ] as const)(
+    "reads the title over TLS from %s, verified for the endpoint's own name",
+    async (host, answer) => {
+      const fixture = await startFixture(
+        host,
+        oembed("  Deep goblet squat  "),
+        certs.media,
+      );
+      const lookup = scriptedResolver(answer);
+
+      const title = await fetchOembedTitle(
+        `https://media.example.com:${String(fixture.port)}/oembed`,
+        TARGET,
+        { http: withCa, lookup },
+      );
+
+      expect(title).toBe("Deep goblet squat");
+      expect(lookup.calls).toEqual(["media.example.com"]);
+      const [recorded] = fixture.requests;
+      expect(recorded?.servername).toBe("media.example.com");
+      expect(recorded?.host).toBe(`media.example.com:${String(fixture.port)}`);
+      expect(recorded?.remoteAddress).toBe(host);
+      const query = new URL(recorded?.url ?? "", "https://fixture").searchParams;
+      expect(query.get("url")).toBe(TARGET.toString());
+      expect(query.get("format")).toBe("json");
+      expect(fixture.headers[0]?.accept).toBe("application/json");
+      expect(fixture.headers[0]?.["user-agent"]).toBe("node");
+      expect(fixture.headers[0]?.["accept-encoding"]).toBeUndefined();
+    },
+  );
+
+  it("refuses a certificate for another name", async () => {
+    const fixture = await startFixture("127.0.0.1", oembed("nope"), certs.other);
+
+    const title = await fetchOembedTitle(
+      `https://media.example.com:${String(fixture.port)}/oembed`,
+      TARGET,
+      { http: withCa, lookup: scriptedResolver(V4) },
+    );
+
+    expect(title).toBeNull();
+    expect(fixture.requests).toHaveLength(0);
+  });
+
+  it("follows the endpoint's redirects by hand, checking and closing each", async () => {
+    const fixture = await startFixture(
+      "127.0.0.1",
+      routes({ "/oembed": redirectTo("/v2/oembed"), "/v2/oembed": oembed("Moved") }),
+    );
+    const lookup = scriptedResolver(V4);
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(fixture.port)}/oembed`,
+      TARGET,
+      { http: loopback, lookup },
+    );
+
+    expect(title).toBe("Moved");
+    expect(lookup.calls).toEqual(["media.example.com", "media.example.com"]);
+    await expectAllClosed(fixture);
+  });
+
+  it("gets no connection to an endpoint that resolves forbidden", async () => {
+    const forbidden = await startFixture("::1", oembed("never"));
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(forbidden.port)}/oembed`,
+      TARGET,
+      { http: v4Only, lookup: scriptedResolver(V6) },
+    );
+
+    expect(title).toBeNull();
+    expect(forbidden.accepts).toBe(0);
+  });
+
+  it.each([
+    [
+      "a name that resolves forbidden",
+      (port: number) => `http://internal.example.com:${String(port)}/o`,
+    ],
+    ["an address literal", (port: number) => `http://[::1]:${String(port)}/o`],
+  ])("gets no connection to a redirect at %s", async (_label, location) => {
+    const forbidden = await startFixture("::1", oembed("never"));
+    const allowed = await startFixture(
+      "127.0.0.1",
+      redirectTo(location(forbidden.port)),
+    );
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(allowed.port)}/oembed`,
+      TARGET,
+      {
+        http: v4Only,
+        lookup: resolverByHost({
+          "media.example.com": [V4],
+          "internal.example.com": [V6],
+        }),
+      },
+    );
+
+    expect(title).toBeNull();
+    expect(forbidden.accepts).toBe(0);
+    await expectAllClosed(allowed);
+  });
+
+  it("follows three redirects and refuses a fourth", async () => {
+    const three = await startFixture("127.0.0.1", chain(3, oembed("Three hops")));
+    const four = await startFixture("127.0.0.1", chain(4, oembed("Four hops")));
+
+    const deps = { http: loopback, lookup: scriptedResolver(V4) };
+    expect(
+      await fetchOembedTitle(
+        `http://media.example.com:${String(three.port)}/0`,
+        TARGET,
+        deps,
+      ),
+    ).toBe("Three hops");
+    expect(
+      await fetchOembedTitle(
+        `http://media.example.com:${String(four.port)}/0`,
+        TARGET,
+        deps,
+      ),
+    ).toBeNull();
+    expect(
+      four.requests.map((entry) => new URL(entry.url, "http://f").pathname),
+    ).toEqual(["/0", "/1", "/2", "/3"]);
+  });
+
+  it("reads JSON of exactly 64 KiB", async () => {
+    const skeleton = JSON.stringify({ title: "Padded", pad: "" });
+    const body = JSON.stringify({
+      title: "Padded",
+      pad: "x".repeat(64 * 1024 - skeleton.length),
+    });
+    expect(body.length).toBe(64 * 1024);
+    const fixture = await startFixture("127.0.0.1", (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(body);
+    });
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(fixture.port)}/oembed`,
+      TARGET,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(title).toBe("Padded");
+  });
+
+  it.each([
+    [
+      "declared",
+      ((_req, res) => {
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": String(64 * 1024 + 1),
+        });
+        res.write('{"title":"');
+      }) satisfies Handler,
+    ],
+    ["streamed", endless("application/json")],
+  ])(
+    "refuses JSON over 64 KiB, %s, and closes the connection",
+    async (_label, handler) => {
+      const fixture = await startFixture("127.0.0.1", handler);
+
+      const title = await fetchOembedTitle(
+        `http://media.example.com:${String(fixture.port)}/oembed`,
+        TARGET,
+        { http: loopback, lookup: scriptedResolver(V4) },
+      );
+
+      expect(title).toBeNull();
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it.each(["gzip", "br", "deflate", "gzip, identity", "GZIP"])(
+    "answers null for JSON sent with content-encoding %s, unread and closed",
+    async (encoding) => {
+      const fixture = await startFixture("127.0.0.1", (_req, res) => {
+        heldOpen(res, 200, {
+          "content-type": "application/json",
+          "content-encoding": encoding,
+        });
+      });
+
+      const title = await fetchOembedTitle(
+        `http://media.example.com:${String(fixture.port)}/oembed`,
+        TARGET,
+        { http: loopback, lookup: scriptedResolver(V4) },
+      );
+
+      expect(title).toBeNull();
+      await expectAllClosed(fixture);
+    },
+  );
+
+  it("reads JSON sent with content-encoding identity", async () => {
+    const fixture = await startFixture("127.0.0.1", (_req, res) => {
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "content-encoding": "identity",
+      });
+      res.end(JSON.stringify({ title: "Plain" }));
+    });
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(fixture.port)}/oembed`,
+      TARGET,
+      { http: loopback, lookup: scriptedResolver(V4) },
+    );
+
+    expect(title).toBe("Plain");
+  });
+
+  it("answers null for a refusing status or a body that is not JSON", async () => {
+    const fixture = await startFixture(
+      "127.0.0.1",
+      routes({
+        "/refuses": (_req, res) => {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end('{"title":"hidden"}');
+        },
+        "/garbled": (_req, res) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end("not json");
+        },
+      }),
+    );
+
+    for (const path of ["/refuses", "/garbled"]) {
+      const title = await fetchOembedTitle(
+        `http://media.example.com:${String(fixture.port)}${path}`,
+        TARGET,
+        { http: loopback, lookup: scriptedResolver(V4) },
+      );
+      expect(title).toBeNull();
+    }
+    await expectAllClosed(fixture);
+  });
+
+  it("spends one deadline across every hop, not one per hop", async () => {
+    // Each redirect takes 150 ms, well inside the 400 ms deadline on its own;
+    // three of them are not.
+    const slowly =
+      (handler: Handler): Handler =>
+      (req, res) => {
+        setTimeout(() => handler(req, res), 150);
+      };
+    const fixture = await startFixture("127.0.0.1", slowly(chain(3, oembed("Late"))));
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(fixture.port)}/0`,
+      TARGET,
+      { http: loopback, lookup: scriptedResolver(V4) },
+      400,
+    );
+
+    expect(title).toBeNull();
+    expect(fixture.requests.length).toBeLessThan(4);
+    await expectAllClosed(fixture);
+  });
+
+  it("gives up at its deadline and closes the connection", async () => {
+    const fixture = await startFixture("127.0.0.1", stalls("application/json"));
+    const http = withDeadline(loopback, 200);
+
+    const title = await fetchOembedTitle(
+      `http://media.example.com:${String(fixture.port)}/oembed`,
+      TARGET,
+      { http, lookup: scriptedResolver(V4) },
+    );
+
+    expect(title).toBeNull();
+    expect(http.asked).toEqual([5_000]);
+    await expectAllClosed(fixture);
   });
 });

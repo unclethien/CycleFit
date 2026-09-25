@@ -190,9 +190,23 @@ demo URLs live in hyperlink relationships, not cell text.
 Tables per docs/DATA_MODEL.md. Cycle = exactly 14 days, start/end dates, goal,
 optional previous-cycle ref, source metadata, approval required before
 activation. Statuses: draft/active/completed/archived. One active cycle per user.
-A draft with unsaved edits on screen cannot be activated: the editor disables
-the activate control and says why, because activating would start the last
-_saved_ plan rather than the one the user is looking at.
+Activation always starts the plan the user is looking at, never the last
+_saved_ one. "Start this plan" is the editor's primary action for a draft and
+"Save draft" the secondary one: starting validates the plan, saves it if the
+screen has moved on from the server's copy, and activates the cycle that save
+resolved to — the id a first save minted, not the one the page was opened with.
+A refused save sends no activation and keeps the edits; a refused activation
+keeps the saved draft and retries against it rather than creating a second one.
+One action touches a cycle at a time, refused as the tap arrives rather than by
+dimming a control a render later: a save, a start, a regeneration, the
+deterministic swap and a discard all take the same lock, and a start holds it
+across both its save and its activation. Starting also takes the editor's own
+sheets off the screen first — the settings sheets and the option selectors
+opened inside them, each of which is a sheet in its own right — and leaves the
+fields locked until it is done, so nothing can edit the plan between the save
+and the activation; sheets another screen opened are left alone. A plan that
+moved while it was being stored is caught as well, and abandons the activation
+rather than starting a fortnight of something else.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
 **Reset**: an active cycle with no started workout can be replaced. The current
 cycle stays active and usable while the replacement is planned and reviewed; the
@@ -209,7 +223,9 @@ contract: docs/DATA_MODEL.md.
   what the coach reads and what the cycle review measures soreness from. It is
   recommended, never required — "Not today" puts it away until the next local
   date, it never blocks or delays the workout, and once answered or dismissed
-  it stays available as a row for the rest of the day.
+  it stays available as a row for the rest of the day. Reopened, it shows the
+  day's answers and saves only what changed; offline, answers it cannot load
+  read "Unchanged" and are left as they are.
 - **Take rest today**: brings the nearest later rest day in the same plan week
   forward and shifts the workouts between them by one day, preserving their
   order and the cycle's own dates. It never crosses a plan week, never drops a
@@ -220,6 +236,22 @@ contract: docs/DATA_MODEL.md.
   applied against the plan revision the user reviewed — a plan that changed in
   between is refused, not applied blind — and neither is offered while the
   offline queue holds work. Offline logging is unaffected.
+- **Swap two days**: exchanges the whole contents of two exact dates in the
+  active fortnight, one time, on those dates only. The two days trade places
+  and the other twelve stay where they are — it is a swap, not a shift. Either
+  date may be in either plan week, and a date that has already passed may be
+  named as long as nothing was ever started on it; a day with any recorded
+  session is never offered, and the picker says why rather than dropping the
+  date. Two rest days are refused, because they would exchange nothing. The
+  preview states both directions by date, and states prominently when the
+  exchange sends a future workout backwards onto a date that has passed —
+  which is the price of moving a missed workout forward. Nothing is written
+  until the user approves; every identity, exercise, group and log stays with
+  the day it belonged to, and only the date that day sits on changes. Like the
+  two controls above it is online-only, applied against the reviewed revision,
+  and not offered while this device's queue holds work. The coach can propose
+  one the same way, naming two exact dates it was offered; approval is the
+  user's.
 - **Short on time**: before a workout starts, Today and the Start tab offer a
   one-off duration for that day alone. The user names the minutes they have and
   sees, before committing to anything, which whole blocks would be kept, which
@@ -748,7 +780,8 @@ counts of stored rows rather than a tally the code kept:
 An answer is remembered per user (`exercise_name_mappings`), so a later export
 never asks the same question twice. A whole run can be discarded, which removes
 the workouts it wrote; the remembered names outlive it, because they were the
-person's answers rather than the file's.
+person's answers rather than the file's. Any personal record the run held goes
+back to the best set left in the person's remaining history.
 
 An imported workout carries only what the exporting app recorded — no check-in,
 no pain flag, no rest timings — so the history list labels it rather than
@@ -844,8 +877,13 @@ compact inline list gets renumbered by the formatter.
     deterministic next cycle taking the top one and saying so in its diff — and
     the same setup under "keep the same exercises" offering the rotation
     blocked, with no replacements and no swap in the plan
+39. Swapping two dates: a workout missed on Monday paired with Thursday's from
+    the plan screen, the preview naming both directions and warning that
+    Thursday's session lands on a date that has passed, approval exchanging
+    exactly those two days — and the same swap asked of the coach by two exact
+    dates, proposed once and approved from the bubble
 
 Journeys 1-15, 22 and 30 land by Phase 4; 16 and 32 with the cycle-review
-slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29 and
-31 belong to the coach and plan-controls slice of Phase 3. 34-38 land with
+slice of the same phase; 17-18 and 33 by Phase 5; 19-21 in Phase 6. 23-29, 31
+and 39 belong to the coach and plan-controls slice of Phase 3. 34-38 land with
 Phase 7.

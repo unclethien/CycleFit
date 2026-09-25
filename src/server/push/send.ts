@@ -3,10 +3,16 @@ import webpush from "web-push";
 
 import {
   pushPayloadSchema,
+  pushServiceEndpoint,
   type PushMessage,
   type PushTopic,
 } from "@/lib/push/contract";
 import { env } from "@/server/env";
+import {
+  requestPublicHttp,
+  type PublicHttpRequest,
+  type PublicHttpResult,
+} from "@/server/media/public-http";
 import {
   claimDelivery,
   deleteSubscriptionByEndpoint,
@@ -15,16 +21,24 @@ import {
   readNotificationPreferences,
   touchSubscription,
   type DeliveryStatus,
+  type StoredSubscription,
 } from "@/server/push/subscriptions";
 
 /**
  * Sending a notification (docs/PWA.md "Web Push").
  *
- * The transport is injected rather than imported by the sender itself, so the
- * decision logic — is the topic wanted, has this event already been notified,
- * which endpoints are dead — is testable without a network. `getPushSender()`
- * is what the app calls, and with `ENABLE_PUSH` false it hands back a sender
- * that does nothing: a caller that had to ask about the flag first would be a
+ * `web-push` only builds the request — VAPID signature, payload encryption,
+ * TTL — and never sends it: its own client resolves the host itself, so a
+ * push host answering a private address, or answering differently a second
+ * time, would be connected to. The POST goes out through the pinned transport
+ * instead, which resolves once, refuses any non-public answer and connects
+ * only to what it checked.
+ *
+ * Both are injected rather than imported by the sender itself, so the decision
+ * logic — is the topic wanted, has this event already been notified, which
+ * endpoints are dead — is testable without a network. `getPushSender()` is
+ * what the app calls, and with `ENABLE_PUSH` false it hands back a sender that
+ * does nothing: a caller that had to ask about the flag first would be a
  * caller that could forget to.
  */
 
@@ -33,15 +47,29 @@ import {
  *
  * Narrower than the library's own type on purpose: the double a test injects
  * has to satisfy this and nothing more, and the real module is checked against
- * it once, at `getPushSender()`.
+ * it once, at `getPushSender()`. Nothing here can open a socket.
  */
-export type PushTransport = {
+export type PushRequestBuilder = {
   setVapidDetails(subject: string, publicKey: string, privateKey: string): void;
-  sendNotification(
+  generateRequestDetails(
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
     payload: string,
-  ): Promise<unknown>;
+  ): {
+    // Typed as strings by the library; TTL and Content-Length arrive as numbers.
+    headers: Readonly<Record<string, string | number>>;
+    body: Uint8Array | null;
+  };
 };
+
+/** The pinned transport's shape: `requestPublicHttp` in the app. */
+export type PushHttp = (
+  url: string,
+  request: PublicHttpRequest,
+) => Promise<PublicHttpResult>;
+
+/** One exchange with a push service: the deadline and the answer's cap. */
+const PUSH_REQUEST_TIMEOUT_MS = 10_000;
+const PUSH_RESPONSE_MAX_BYTES = 16 * 1024;
 
 export type PushEnv = {
   vapidSubject: string;
@@ -75,19 +103,103 @@ export type PushSender = {
 /** A push service saying the endpoint is gone for good, not busy. */
 const GONE_STATUS_CODES: readonly number[] = [404, 410];
 
-function statusCodeOf(error: unknown): number | null {
-  if (typeof error !== "object" || error === null) return null;
-  const statusCode = (error as { statusCode?: unknown }).statusCode;
-  return typeof statusCode === "number" ? statusCode : null;
-}
+/**
+ * What one push service said about one message.
+ *
+ * The failure messages are the ones `web-push` used, because they are what a
+ * delivery's `error` column has always held.
+ */
+type Outcome = { kind: "sent" } | { kind: "gone" | "failed"; error: string };
 
 function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : "Unknown push failure";
 }
 
+/**
+ * This user's subscriptions that name a push service, each with the parsed URL
+ * it is sent to; every other row is deleted.
+ *
+ * Checked again here, not only at the route, because a row may predate the
+ * check. A host that is not a push service can never deliver, which is the
+ * same verdict a 404/410 is, so it gets the same sweep instead of lingering to
+ * be re-judged on every send. It is swept before the claim and not counted as
+ * attempted: it was never somewhere a notification could go. Logged by id,
+ * because the endpoint itself is a capability to message the browser.
+ */
+async function deliverableSubscriptions(
+  userId: string,
+): Promise<{ stored: StoredSubscription; url: URL }[]> {
+  const deliverable: { stored: StoredSubscription; url: URL }[] = [];
+
+  for (const stored of await listPushSubscriptions(userId)) {
+    const url = pushServiceEndpoint(stored.endpoint);
+    if (url !== null) {
+      deliverable.push({ stored, url });
+      continue;
+    }
+
+    console.warn(
+      `Push subscription ${stored.id} does not name a known push service; removing it.`,
+    );
+    await deleteSubscriptionByEndpoint(stored.endpoint);
+  }
+
+  return deliverable;
+}
+
+/**
+ * Builds, signs and sends one message, and reads nothing back: the answer is
+ * discarded whatever it was, so no connection is left open.
+ */
+async function deliver(
+  deps: { webpush: PushRequestBuilder; http: PushHttp },
+  stored: StoredSubscription,
+  url: URL,
+  payload: string,
+): Promise<Outcome> {
+  let request: PublicHttpRequest;
+  try {
+    // Built for the normalised URL too: `web-push` derives the VAPID audience
+    // with its own parser, which must not read another host out of the text.
+    const details = deps.webpush.generateRequestDetails(
+      { ...stored, endpoint: url.href },
+      payload,
+    );
+    request = {
+      method: "POST",
+      headers: Object.fromEntries(
+        Object.entries(details.headers).map(([name, value]) => [name, String(value)]),
+      ),
+      ...(details.body === null ? {} : { body: details.body }),
+      timeoutMs: PUSH_REQUEST_TIMEOUT_MS,
+      maxBodyBytes: PUSH_RESPONSE_MAX_BYTES,
+    };
+  } catch (error) {
+    // Keys the library cannot encrypt for; nothing was sent.
+    return { kind: "failed", error: messageOf(error) };
+  }
+
+  const response = await deps.http(url.href, request);
+  if (!response.ok) {
+    return {
+      kind: "failed",
+      error: `Push service could not be reached (${response.reason})`,
+    };
+  }
+  response.discard();
+
+  if (response.status >= 200 && response.status <= 299) return { kind: "sent" };
+
+  const error = `Received unexpected response code ${String(response.status)}`;
+  return GONE_STATUS_CODES.includes(response.status)
+    ? { kind: "gone", error }
+    : { kind: "failed", error };
+}
+
 export function createPushSender(deps: {
-  webpush: PushTransport;
+  webpush: PushRequestBuilder;
+  http: PushHttp;
   env: PushEnv;
   now?: () => Date;
 }): PushSender {
@@ -104,7 +216,7 @@ export function createPushSender(deps: {
       const preferences = await readNotificationPreferences(userId);
       if (!preferences.topics[topic]) return { status: "topic_off" };
 
-      const subscriptions = await listPushSubscriptions(userId);
+      const subscriptions = await deliverableSubscriptions(userId);
       // Checked before the claim so the dedupe key is not spent on an event
       // nobody could have been told about; enabling push later must still see
       // the next one.
@@ -127,20 +239,26 @@ export function createPushSender(deps: {
       let removed = 0;
       let firstError: string | null = null;
 
-      for (const subscription of subscriptions) {
+      for (const { stored, url } of subscriptions) {
+        let outcome: Outcome;
         try {
-          await deps.webpush.sendNotification(subscription, payload);
-          sent += 1;
-          await touchSubscription(subscription.id, now());
-        } catch (error) {
-          failed += 1;
-          firstError ??= messageOf(error);
-
-          const statusCode = statusCodeOf(error);
-          if (statusCode !== null && GONE_STATUS_CODES.includes(statusCode)) {
-            await deleteSubscriptionByEndpoint(subscription.endpoint);
-            removed += 1;
+          outcome = await deliver(deps, stored, url, payload);
+          if (outcome.kind === "sent") {
+            sent += 1;
+            await touchSubscription(stored.id, now());
+            continue;
           }
+        } catch (error) {
+          // One endpoint's trouble is recorded, not allowed to cost the rest
+          // of this user's browsers their notification.
+          outcome = { kind: "failed", error: messageOf(error) };
+        }
+
+        failed += 1;
+        firstError ??= outcome.error;
+        if (outcome.kind === "gone") {
+          await deleteSubscriptionByEndpoint(stored.endpoint);
+          removed += 1;
         }
       }
 
@@ -189,6 +307,7 @@ export function getPushSender(): PushSender {
 
   return (sender = createPushSender({
     webpush,
+    http: requestPublicHttp,
     env: {
       vapidSubject: env.VAPID_SUBJECT,
       vapidPublicKey: env.VAPID_PUBLIC_KEY,

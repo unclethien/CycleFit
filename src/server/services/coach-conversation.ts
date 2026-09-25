@@ -1,7 +1,11 @@
 import "server-only";
 import { uuidv7 } from "uuidv7";
 
-import { COACH_REQUEST_DEADLINE_MS, type CoachSend } from "@/lib/coach/contracts";
+import {
+  COACH_REQUEST_DEADLINE_MS,
+  type CoachClientCapability,
+  type CoachSend,
+} from "@/lib/coach/contracts";
 import { fitHistoryToBudget } from "@/lib/coach/input-budget";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
@@ -39,6 +43,7 @@ import {
 } from "@/server/services/coach-plan-proposal";
 import {
   previewPlanControl,
+  readSwapDayOptions,
   type PlanControlPreview,
 } from "@/server/services/plan-controls";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
@@ -77,7 +82,7 @@ export type CoachMessageView = {
 export type CoachProposalView = {
   proposalId: string;
   requestId: string;
-  kind: "skip" | "reset" | "edit";
+  kind: "skip" | "reset" | "edit" | "swap";
   cycleId: string;
   expectedRevision: number;
   contextHash: string;
@@ -123,6 +128,23 @@ const FAILURE_MESSAGES: Record<CoachSendFailure, string> = {
 export type CoachConversationDeps = {
   gateway?: AiGateway | null;
   now?: () => Date;
+  /**
+   * Proposal kinds the client that sent this turn can display.
+   *
+   * An installed PWA outlives a deployment, so the browser asking is not
+   * necessarily the one this server was built with. A kind absent from this
+   * list is never offered to the model and never returned, because a build that
+   * cannot parse it rejects the whole response — the user would see a failed
+   * send where the coach was trying to help.
+   *
+   * Empty is the honest default: the only client that cannot name a capability
+   * is one from before capabilities existed.
+   *
+   * A compatibility signal, never a permission. What a client claims decides
+   * only what it may be OFFERED; every proposal is still checked against the
+   * server's own offers here and re-derived under the cycle's lock at approval.
+   */
+  capabilities?: readonly CoachClientCapability[];
 };
 
 /** Upstream calls this process can still reach, by pending assistant message id. */
@@ -137,6 +159,7 @@ export async function sendCoachMessage(
   const gateway = deps.gateway === undefined ? getAiGateway() : deps.gateway;
   if (gateway === null) return refuse("ai_disabled");
   const now = deps.now ?? (() => new Date());
+  const capabilities = new Set(deps.capabilities ?? []);
 
   const thread = await findCoachThread(userId, threadId);
   if (!thread) return refuse("not_found");
@@ -154,7 +177,11 @@ export async function sendCoachMessage(
       ok: true,
       replayed: true,
       message: toView(turn.message),
-      proposal: await recordedProposalView(userId, turn.message.proposalId),
+      proposal: await recordedProposalView(
+        userId,
+        turn.message.proposalId,
+        capabilities,
+      ),
     };
   }
   const pending = turn.message;
@@ -171,7 +198,7 @@ export async function sendCoachMessage(
 
   try {
     const assembled = await assembleCoachContext(userId, thread.cycleId, now());
-    const { offers, limits } = await offersFor(userId, assembled, now());
+    const { offers, limits } = await offersFor(userId, assembled, now(), capabilities);
     const preferences = withCoachDefaults((await findPreferences(userId)) ?? {});
     const turns = (await readCoachMessages(userId, threadId))
       .filter((row) => row.status === "completed" && row.requestId !== requestId)
@@ -366,11 +393,13 @@ async function offersFor(
   userId: string,
   assembled: Awaited<ReturnType<typeof assembleCoachContext>>,
   now: Date,
+  capabilities: ReadonlySet<CoachClientCapability>,
 ): Promise<{ offers: OfferWithPreview[]; limits: CoachEditLimit[] }> {
   const cycle = assembled.cycle;
   if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
+  const canSwap = capabilities.has("swap_days");
 
-  const [rest, reset, edits] = await Promise.all([
+  const [rest, reset, edits, swap] = await Promise.all([
     previewPlanControl(
       userId,
       cycle.id,
@@ -388,6 +417,10 @@ async function offersFor(
       now,
     ),
     computeEditOffers(userId, cycle.id, cycle.revision, now),
+    // Not even read for a client that could not show the result: the dates are
+    // the offer, and an offer nobody can display is budget spent on a proposal
+    // the model must then be told not to make.
+    canSwap ? readSwapDayOptions(userId, cycle.id, cycle.revision, now) : null,
   ]);
 
   return {
@@ -410,12 +443,65 @@ async function offersFor(
             offer: { kind: "reset_plan", available: false, reason: reset.message },
             preview: null,
           },
+      ...(swap === null ? [] : [swapOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
       ...(edits?.offers ?? []).map((offer) => ({ offer, preview: null })),
     ],
     // A row the engine cannot raise yet is not an offer, but the reason is the
     // answer to "why can't I go up?", and only the server knows it.
     limits: [...(edits?.explanations.values() ?? [])],
+  };
+}
+
+/**
+ * The dates a swap may name, as one offer.
+ *
+ * The eligible dates rather than the pairs they make: fourteen dates are
+ * ninety-one pairs, and the two rules that decide a legal pair — two different
+ * dates, not both rest days — are shorter than the enumeration by three orders
+ * of magnitude. A date a session already exists on is listed separately rather
+ * than dropped, so a coach asked about it can say why instead of pretending the
+ * date is not there.
+ *
+ * It carries no preview. A swap's preview is a fact about a pair, and no pair
+ * exists until the model names one — which is why `recordProposal` previews the
+ * proposed dates against the live plan before anything is recorded.
+ */
+function swapOffer(
+  swap: Awaited<ReturnType<typeof readSwapDayOptions>>,
+): OfferWithPreview {
+  if (!swap.ok)
+    return {
+      offer: {
+        kind: "swap_days",
+        available: false,
+        reason: swap.message,
+        eligibleDates: [],
+        startedDates: [],
+      },
+      preview: null,
+    };
+
+  const eligible = swap.options.filter((option) => !option.started);
+  // One date cannot be swapped with itself, and two rest days exchange nothing.
+  const available = eligible.length >= 2 && eligible.some((option) => !option.isRest);
+  return {
+    offer: {
+      kind: "swap_days",
+      available,
+      reason: available
+        ? null
+        : "There are not two days left in this plan that could be exchanged.",
+      eligibleDates: eligible.map((option) => ({
+        date: option.date,
+        name: option.name,
+        isRest: option.isRest,
+      })),
+      startedDates: swap.options
+        .filter((option) => option.started)
+        .map((option) => option.date),
+    },
+    preview: null,
   };
 }
 
@@ -444,6 +530,18 @@ function acceptProposal(
           offer.plannedExerciseId === proposal.plannedExerciseId &&
           offer.candidates.some((c) => c.exerciseId === proposal.replacementExerciseId)
         );
+      case "swap_days": {
+        if (offer.kind !== "swap_days" || !offer.available) return false;
+        // Both dates must be ones this turn offered, and they must be two.
+        // The pair itself is checked again by the preview, under the plan the
+        // server reads rather than the one the model was shown.
+        const offered = new Set(offer.eligibleDates.map((entry) => entry.date));
+        return (
+          proposal.firstDate !== proposal.secondDate &&
+          offered.has(proposal.firstDate) &&
+          offered.has(proposal.secondDate)
+        );
+      }
     }
   });
 
@@ -510,6 +608,41 @@ async function recordProposal(
     };
   }
 
+  /*
+   * A swap is previewed here rather than before the prompt.
+   *
+   * The other controls have one preview each, computed for the turn; a swap has
+   * one per pair, and which pair only exists once the model has named it. So
+   * the exact dates proposed are run through the same read-only preview the
+   * manual picker uses, against the live plan — and a pair that plan refuses is
+   * a proposal that is never recorded.
+   */
+  if (proposal.kind === "swap_days") {
+    const previewed = await previewPlanControl(userId, cycleId, {
+      kind: "swap",
+      expectedRevision: cycle.revision,
+      requestedDates: [proposal.firstDate, proposal.secondDate],
+    });
+    if (!previewed.ok || previewed.preview.kind !== "swap")
+      throw new CoachRepositoryError("conflict");
+    const swapPreview = previewed.preview;
+    const swapRequest: PlanChangeRequest = {
+      schemaVersion: 1,
+      requestId: uuidv7(),
+      cycleId,
+      kind: "swap",
+      expectedRevision: swapPreview.expectedRevision,
+      contextHash: swapPreview.contextHash,
+      requestedDates: swapPreview.dates,
+    };
+    const recordedSwap = await recordPlanChangeRequest(userId, swapRequest);
+    return {
+      id: recordedSwap.request.id,
+      request: swapRequest,
+      preview: swapPreview,
+    };
+  }
+
   const preview = accepted.preview;
   if (preview === null) throw new CoachRepositoryError("conflict");
 
@@ -536,14 +669,23 @@ async function recordProposal(
   return { id: recorded.request.id, request, preview };
 }
 
-/** On replay, the request a completed turn recorded, as it stands now. */
+/**
+ * On replay, the request a completed turn recorded, as it stands now.
+ *
+ * A kind this client cannot display is withheld exactly as it would have been
+ * withheld from the original turn. The recorded request is untouched — it stays
+ * pending and approvable from a client that can show it — because a replay is a
+ * re-read of a decision already made, and nothing here may decide it.
+ */
 async function recordedProposalView(
   userId: string,
   proposalId: string | null,
+  capabilities: ReadonlySet<CoachClientCapability>,
 ): Promise<CoachProposalView | null> {
   if (proposalId === null) return null;
   const recorded = await findPlanChangeRequestById(userId, proposalId);
   if (!recorded) return null;
+  if (recorded.kind === "swap" && !capabilities.has("swap_days")) return null;
   return {
     proposalId: recorded.id,
     requestId: recorded.requestId,

@@ -1,6 +1,11 @@
-import { defaultCache } from "@serwist/next/worker";
-import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { CacheFirst, ExpirationPlugin, NetworkOnly, Serwist } from "serwist";
+import type { PrecacheEntry, SerwistGlobalConfig, SerwistPlugin } from "serwist";
+import {
+  CacheFirst,
+  ExpirationPlugin,
+  NetworkOnly,
+  Serwist,
+  StaleWhileRevalidate,
+} from "serwist";
 
 /*
  * The one module this worker shares with the app, by a relative path.
@@ -41,14 +46,101 @@ declare global {
 declare const self: ServiceWorkerGlobalScope;
 
 /**
- * Inspiration uploads: one person's own media, served with an ownership check.
+ * The one part of `/media/` that is the same for every account: exercise
+ * animations, stored under `exercises/<exercise-id>/` (`storagePathFor` in
+ * src/server/imports/exercise-media/fetch.ts).
  *
- * PWA.md §2 allows cache-first for `/media/` because dataset animations are the
- * same bytes for everyone. These are not, and a cache hit answers without a
- * request — so the route's ownership check would stop running for any file this
- * browser had already seen, including after a sign-out.
+ * PWA.md §2 allows cache-first for these because dataset animations are the
+ * same bytes for everyone. Inspiration uploads under `/media/inspirations/` are
+ * not, and a cache hit answers without a request — so the route's ownership
+ * check would stop running for any file this browser had already seen,
+ * including after a sign-out.
+ *
+ * An allowlist, not a denylist of the private prefix. The route decides
+ * privacy on the percent-decoded first segment, and this worker sees the raw
+ * path: `/media/%69nspirations/…` is an upload to the server and not
+ * `/media/inspirations/` to a string test. The literal `exercises` segment
+ * decodes to itself, so everything this admits the server also treats as
+ * public; everything else under `/media/` is never cached.
  */
-const PRIVATE_MEDIA_PREFIX = "/media/inspirations/";
+const PUBLIC_MEDIA_PREFIX = "/media/exercises/";
+
+function isPublicMedia(pathname: string): boolean {
+  return pathname.startsWith(PUBLIC_MEDIA_PREFIX);
+}
+
+/**
+ * A request for a page's React Server Components payload rather than its HTML.
+ *
+ * The router asks for one on every client-side move and every prefetch, and the
+ * answer is the page rendered for whoever is signed in: their settings, their
+ * cycle, their coach thread. It is recognised the two ways the router marks it
+ * — the `RSC` header, which prefetches carry too, and the `_rsc` cache-busting
+ * parameter — and either one is enough.
+ */
+function isFlightRequest(request: Request, url: URL): boolean {
+  return request.headers.get("RSC") === "1" || url.searchParams.has("_rsc");
+}
+
+/**
+ * Runtime caches earlier workers wrote and this one never reads or writes.
+ *
+ * They are Serwist's `defaultCache` names, from when this worker spread that
+ * list into its routes. Cache Storage belongs to the origin, not to the account
+ * and not to the worker, so a cache outlives the worker that filled it: left
+ * alone, `pages-rsc`, `pages` and `others` would go on holding one account's
+ * rendered pages where the next account's session can read them. Every name
+ * here is deleted on activation; see the `activate` listener below.
+ *
+ * The rest had nothing private in them — fonts from another origin, audio,
+ * video, `next/image` output, Pages Router data — but no route below writes
+ * them any more either, and a cache nothing maintains is only a quota cost.
+ * The static caches this worker still uses keep their old names, so an upgrade
+ * does not throw away assets that are still good.
+ */
+const RETIRED_CACHE_NAMES = [
+  "pages-rsc-prefetch",
+  "pages-rsc",
+  "pages",
+  "others",
+  "apis",
+  "next-data",
+  "static-data-assets",
+  "next-image",
+  "static-audio-assets",
+  "static-video-assets",
+  "google-fonts-webfonts",
+  "google-fonts-stylesheets",
+  "cross-origin",
+] as const;
+
+/**
+ * Stores a response only when it is a plain success that does not ask to stay
+ * private.
+ *
+ * The second guard behind every caching rule, after the matchers. A matcher
+ * can only judge a URL; the server knows what it sent, and says so. The media
+ * route answers an upload `private`, and Next answers a dynamic page and its
+ * flight payload `private, no-store`. So a private response that ever reaches
+ * a caching rule — an odd spelling of a private path, a route nobody expected
+ * under a static-looking name — is answered and not kept.
+ *
+ * It also restates the status check: a strategy stops applying its own
+ * "cache only a 200" default as soon as any plugin decides instead.
+ */
+const refusePrivateResponses: SerwistPlugin = {
+  cacheWillUpdate: ({ response }) => {
+    if (response.status !== 200) return Promise.resolve(null);
+    const cacheControl = response.headers.get("Cache-Control")?.toLowerCase() ?? "";
+    if (/\b(?:private|no-store)\b/.test(cacheControl)) return Promise.resolve(null);
+    return Promise.resolve(response);
+  },
+};
+
+/** Expiry for the static caches below, counted from last use as before. */
+function staticExpiration(maxEntries: number, maxAgeSeconds: number): ExpirationPlugin {
+  return new ExpirationPlugin({ maxEntries, maxAgeSeconds, maxAgeFrom: "last-used" });
+}
 
 /**
  * This worker's own manifest, read exactly once.
@@ -107,9 +199,9 @@ const serwist = new Serwist({
      * Every other document navigation: the network, or the offline fallback.
      *
      * `fallbacks` attaches to the handler of whichever runtime route matched the
-     * request, and `defaultCache` hands it none for a navigation: without this
-     * route an uncached document requested offline fails with a network error
-     * instead of `/~offline`. Disable the matcher below and the uncached-route
+     * request, so a navigation needs a route of its own: without this one an
+     * uncached document requested offline fails with a network error instead
+     * of `/~offline`. Disable the matcher below and the uncached-route
      * PWA e2e test fails. `NetworkOnly` rather than a caching strategy keeps the
      * declared app shells the only documents available offline; every other
      * document falls back to `/~offline` when the network fails.
@@ -125,15 +217,39 @@ const serwist = new Serwist({
     },
 
     /**
-     * Private media, ahead of every caching rule that would otherwise claim it:
-     * the bounded media cache below, and `defaultCache`'s own opinion about
-     * images and video. See `PRIVATE_MEDIA_PREFIX`.
+     * Page payloads: always the network, never a cache. See `isFlightRequest`.
+     *
+     * Ahead of every caching rule, because those match on what a URL looks like
+     * and a payload is private whatever its URL looks like. Offline, the fetch
+     * fails and the router falls back to loading the page as a document — which
+     * the navigation route above answers, from the precache for `/today` and
+     * `/workout` and with `/~offline` for everything else. That fallback is the
+     * whole offline story for a client-side move; nothing here stands in for
+     * the payload.
+     */
+    {
+      matcher({ request, url }) {
+        return url.origin === self.location.origin && isFlightRequest(request, url);
+      },
+      handler: new NetworkOnly(),
+    },
+
+    /**
+     * Every `/media/` path but the public one, ahead of every caching rule that
+     * would otherwise claim it: the bounded media cache below, and the static
+     * image rule after it. See `PUBLIC_MEDIA_PREFIX`.
+     *
+     * "Network" here still means the browser's HTTP cache first: this
+     * worker's `fetch` goes through it like the page's does. What keeps a
+     * private upload out of that cache is the route's `private, no-store`, not
+     * this rule.
      */
     {
       matcher({ url }) {
         return (
           url.origin === self.location.origin &&
-          url.pathname.startsWith(PRIVATE_MEDIA_PREFIX)
+          url.pathname.startsWith("/media/") &&
+          !isPublicMedia(url.pathname)
         );
       },
       handler: new NetworkOnly(),
@@ -158,16 +274,16 @@ const serwist = new Serwist({
     {
       matcher({ url }) {
         return (
-          url.origin === self.location.origin &&
-          url.pathname.startsWith("/media/") &&
-          // Stated again rather than left to route order: a reordering of this
-          // list must not quietly start caching someone's private uploads.
-          !url.pathname.startsWith(PRIVATE_MEDIA_PREFIX)
+          // The allowlist itself, not the rest of `/media/` minus the route
+          // above: a reordering of this list must not quietly start caching
+          // someone's private uploads.
+          url.origin === self.location.origin && isPublicMedia(url.pathname)
         );
       },
       handler: new CacheFirst({
         cacheName: "cyclefit-media",
         plugins: [
+          refusePrivateResponses,
           new ExpirationPlugin({
             maxEntries: 400,
             maxAgeSeconds: 30 * 24 * 60 * 60,
@@ -177,7 +293,95 @@ const serwist = new Serwist({
       }),
     },
 
-    ...defaultCache,
+    /*
+     * Static assets: the same bytes for every account, so a cached copy is
+     * never someone else's.
+     *
+     * These are the identity-free rules of Serwist's `defaultCache`, kept with
+     * their names, strategies and bounds; the rest of that list cached pages,
+     * API responses and whatever else the origin served, and is gone. Each
+     * matches the path alone, on this origin only — anything under
+     * `/_next/static/` is content-hashed by the compiler, and the other
+     * extensions are files in `public/`. The precache already holds every
+     * chunk the build emitted; these cover what it does not, such as a chunk a
+     * newer deploy references before this worker is replaced.
+     */
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin &&
+          /^\/_next\/static\/.+\.js$/i.test(url.pathname)
+        );
+      },
+      handler: new CacheFirst({
+        cacheName: "next-static-js-assets",
+        plugins: [refusePrivateResponses, staticExpiration(64, 24 * 60 * 60)],
+      }),
+    },
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin &&
+          /\.(?:eot|otf|ttc|ttf|woff|woff2|font\.css)$/i.test(url.pathname)
+        );
+      },
+      handler: new StaleWhileRevalidate({
+        cacheName: "static-font-assets",
+        plugins: [refusePrivateResponses, staticExpiration(4, 7 * 24 * 60 * 60)],
+      }),
+    },
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin &&
+          /\.(?:jpg|jpeg|gif|png|svg|ico|webp)$/i.test(url.pathname)
+        );
+      },
+      handler: new StaleWhileRevalidate({
+        cacheName: "static-image-assets",
+        plugins: [refusePrivateResponses, staticExpiration(64, 30 * 24 * 60 * 60)],
+      }),
+    },
+    {
+      matcher({ url }) {
+        return url.origin === self.location.origin && /\.js$/i.test(url.pathname);
+      },
+      handler: new StaleWhileRevalidate({
+        cacheName: "static-js-assets",
+        plugins: [refusePrivateResponses, staticExpiration(48, 24 * 60 * 60)],
+      }),
+    },
+    {
+      matcher({ url }) {
+        return (
+          url.origin === self.location.origin && /\.(?:css|less)$/i.test(url.pathname)
+        );
+      },
+      handler: new StaleWhileRevalidate({
+        cacheName: "static-style-assets",
+        plugins: [refusePrivateResponses, staticExpiration(32, 24 * 60 * 60)],
+      }),
+    },
+
+    /**
+     * Everything else on this origin: the network, and nothing kept.
+     *
+     * HTML fetched outside a navigation, the manifest, a route handler outside
+     * `/api/` — none of it is known to be the same for every account, so none
+     * of it is stored. Stated as a route rather than left unmatched so the
+     * rule is visible here, and so a caching rule appended after it can never
+     * match first.
+     *
+     * Other origins match nothing and go to the network untouched: the app
+     * loads nothing cross-origin at runtime, and a response from another
+     * origin is not this worker's to vouch for.
+     */
+    {
+      matcher({ url }) {
+        return url.origin === self.location.origin;
+      },
+      handler: new NetworkOnly(),
+    },
   ],
   fallbacks: {
     entries: [
@@ -192,6 +396,72 @@ const serwist = new Serwist({
 });
 
 serwist.addEventListeners();
+
+/**
+ * Deletes the caches earlier workers wrote, and any private entry an earlier
+ * worker left in the media cache.
+ *
+ * On activation rather than install, so the worker being replaced — which
+ * still reads those caches — keeps working until this one takes over. Nothing
+ * outside Cache Storage is touched. A name that is not there deletes as a
+ * no-op, which is every activation after the first.
+ *
+ * Every delete runs, and every one the browser refuses is reported on its own
+ * rather than swallowed: `allSettled` waits for all of them and hands back each
+ * failure, where `Promise.all` would have surfaced only the first. The
+ * activation itself never fails over it; the next deploy's worker asks again.
+ */
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    Promise.allSettled([
+      ...RETIRED_CACHE_NAMES.map((name) => caches.delete(name)),
+      evictPrivateMedia(),
+    ]).then((results) => {
+      reportRefusals(results, "Could not delete a retired cache");
+    }),
+  );
+});
+
+/**
+ * Removes every `cyclefit-media` entry outside the public prefix; see
+ * `PUBLIC_MEDIA_PREFIX`.
+ *
+ * The cache itself stays — its exercise animations are still good and are the
+ * offline library. But a worker from before the allowlist excluded the private
+ * prefix by a raw string test, so an oddly spelled upload (`%69nspirations`, a
+ * doubled slash) could have been stored here, and cache-first serves a stored
+ * entry without asking the server whose it is. Checked on every activation
+ * rather than once: it costs one pass over at most 400 keys.
+ */
+async function evictPrivateMedia(): Promise<void> {
+  let cache: Cache;
+  let stale: Request[];
+
+  // Reading the cache is a different failure from a refused delete, and is
+  // reported as one: the retired-cache message would point at the wrong list.
+  try {
+    if (!(await caches.has("cyclefit-media"))) return;
+    cache = await caches.open("cyclefit-media");
+    stale = (await cache.keys()).filter(
+      (request) => !isPublicMedia(new URL(request.url).pathname),
+    );
+  } catch (error: unknown) {
+    console.warn("Could not read the media cache to evict private entries", error);
+    return;
+  }
+
+  reportRefusals(
+    await Promise.allSettled(stale.map((request) => cache.delete(request))),
+    "Could not delete a private media entry",
+  );
+}
+
+/** One warning per rejected delete, so none hides behind another. */
+function reportRefusals(results: PromiseSettledResult<unknown>[], message: string) {
+  for (const result of results) {
+    if (result.status === "rejected") console.warn(message, result.reason);
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* Web Push (PWA.md "Web Push")                                               */

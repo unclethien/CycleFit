@@ -3,6 +3,14 @@ import type {
   InspirationResolver,
 } from "@/lib/inspiration/contract";
 
+import type {
+  PublicHttpRefusal,
+  PublicHttpRequest,
+  PublicHttpResponse,
+  PublicHttpResult,
+} from "../public-http.ts";
+import { parsePublicHttpUrl } from "./public-url.ts";
+
 /**
  * The resolver contract (docs/INSPIRATION_PIPELINE.md "Why a resolver
  * abstraction").
@@ -13,8 +21,10 @@ import type {
  * URL we will not touch at all — the wrong scheme, a host that resolves inside
  * the network, a type we do not serve, or a body over the cap.
  *
- * `fetch` and `lookup` are injected rather than imported so the unit tests can
- * cover every one of those branches without opening a socket.
+ * The transport and `lookup` are injected rather than imported so the tests can
+ * point every one of those branches at fixture servers on loopback. Production
+ * wiring (`index.ts`) only ever passes `requestPublicHttp`, whose policy admits
+ * public addresses alone; the test-only factory is kept out of `src/` by lint.
  */
 
 /** Media in hand: the bytes are ready to be stored. */
@@ -50,14 +60,18 @@ export type InspirationResolutionRefused = {
 export type InspirationResolution =
   ResolvedInspirationMedia | InspirationUploadNeeded | InspirationResolutionRefused;
 
-export type FetchFn = (input: string | URL, init?: RequestInit) => Promise<Response>;
+/** The pinned transport's shape: `requestPublicHttp` in production. */
+export type PublicHttp = (
+  url: URL | string,
+  request: PublicHttpRequest,
+) => Promise<PublicHttpResult>;
 
 /** `dns.promises.lookup(hostname, { all: true })`, narrowed to what we check. */
 export type LookupFn = (
   hostname: string,
 ) => Promise<readonly { address: string; family: number }[]>;
 
-export type ResolverDeps = { fetch: FetchFn; lookup: LookupFn };
+export type ResolverDeps = { http: PublicHttp; lookup: LookupFn };
 
 export type MediaResolver = {
   readonly name: InspirationResolver;
@@ -103,14 +117,119 @@ export function cleanTitle(raw: string | null | undefined): string | null {
   return title === "" ? null : title.slice(0, 200);
 }
 
+const MAX_REDIRECTS = 3;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * The `user-agent` Node's `fetch` sent before the resolvers moved onto the
+ * pinned transport. The rest of fetch's request headers are not copied, and no
+ * `accept-encoding` is sent: there is no decompression step to bound, so a
+ * body that arrives encoded anyway is refused (`isIdentityEncoded`), never
+ * stored or parsed as it came.
+ */
+const USER_AGENT = "node";
+
+export type HopRequest = {
+  method: "HEAD" | "GET";
+  accept: string;
+  /** Per request, body included. */
+  timeoutMs: number;
+  maxBodyBytes: number;
+  /** Shared by every hop, for a deadline that covers the whole chain. */
+  signal?: AbortSignal;
+};
+
+export type HopOutcome =
+  | { ok: true; response: PublicHttpResponse; url: URL }
+  | { ok: false; reason: PublicHttpRefusal["reason"] };
+
+/**
+ * One request, following at most three redirects by hand.
+ *
+ * Every hop is a fresh call to the transport, so every hop resolves its own
+ * name, checks every answer and connects only to what it checked — an open
+ * redirect is where a public link turns into a request to the router. A
+ * redirect's body is never wanted, so it is discarded the moment its
+ * `Location` is read rather than holding the socket to the deadline. The
+ * response handed back is the caller's to read or discard.
+ */
+export async function requestFollowingRedirects(
+  start: URL,
+  exchange: HopRequest,
+  deps: ResolverDeps,
+): Promise<HopOutcome> {
+  let url = start;
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    let response: PublicHttpResult;
+
+    try {
+      response = await deps.http(url, {
+        method: exchange.method,
+        timeoutMs: exchange.timeoutMs,
+        maxBodyBytes: exchange.maxBodyBytes,
+        headers: { accept: exchange.accept, "user-agent": USER_AGENT },
+        resolve: deps.lookup,
+        ...(exchange.signal ? { signal: exchange.signal } : {}),
+      });
+    } catch {
+      return { ok: false, reason: "unreachable" };
+    }
+
+    if (!response.ok) return { ok: false, reason: response.reason };
+    if (!REDIRECT_STATUSES.has(response.status)) return { ok: true, response, url };
+
+    const location = response.headers.get("location");
+    response.discard();
+    if (location === null) return { ok: false, reason: "unreachable" };
+
+    let next: string;
+    try {
+      next = new URL(location, url).toString();
+    } catch {
+      return { ok: false, reason: "unreachable" };
+    }
+
+    const checked = parsePublicHttpUrl(next);
+    if (!checked.ok) return { ok: false, reason: checked.reason };
+
+    url = checked.url;
+  }
+
+  return { ok: false, reason: "unreachable" };
+}
+
+export const isSuccess = (status: number): boolean => status >= 200 && status < 300;
+
+/**
+ * Whether a body arrived as the bytes themselves: no `Content-Encoding`, or
+ * only `identity`. Anything else is an encoding nobody asked for, and the
+ * caller discards the response rather than decode it.
+ */
+export function isIdentityEncoded(headers: Headers): boolean {
+  const header = headers.get("content-encoding");
+  if (header === null) return true;
+
+  return header
+    .split(",")
+    .map((coding) => coding.trim().toLowerCase())
+    .every((coding) => coding === "" || coding === "identity");
+}
+
+/** oEmbed answers are a few hundred bytes; anything near this is not one. */
+const MAX_OEMBED_BYTES = 64 * 1024;
+
 /**
  * A title from a platform's public oEmbed endpoint.
  *
- * Shared by the platform resolvers, which all follow the same shape: the
- * endpoint is a constant of ours (never user input, so no host checks apply),
- * the timeout is short because the title is a nicety, and any failure — network,
- * status, malformed JSON — answers null instead of propagating. The user still
- * gets the upload prompt, just without a name filled in.
+ * Shared by the platform resolvers, which all follow the same shape. The
+ * endpoint is a constant of ours, but it is still reached through the pinned
+ * transport with redirects followed by hand, because where it redirects is
+ * the platform's choice and the user's URL rides along in the query. The
+ * deadline is short because the title is a nicety and covers every hop, the
+ * JSON is capped at 64 KiB, and any failure — refusal, network, status, an
+ * encoded body, size, malformed JSON — answers null instead of propagating.
+ * The user still gets the upload prompt, just without a name filled in.
  */
 export async function fetchOembedTitle(
   endpoint: string,
@@ -118,21 +237,33 @@ export async function fetchOembedTitle(
   deps: ResolverDeps,
   timeoutMs = 5_000,
 ): Promise<string | null> {
-  const request = new URL(endpoint);
-  request.searchParams.set("url", target.toString());
-  request.searchParams.set("format", "json");
-
   try {
-    const response = await deps.fetch(request, {
-      method: "GET",
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { accept: "application/json" },
-    });
+    const request = new URL(endpoint);
+    request.searchParams.set("url", target.toString());
+    request.searchParams.set("format", "json");
 
-    if (!response.ok) return null;
+    const hop = await requestFollowingRedirects(
+      request,
+      {
+        method: "GET",
+        accept: "application/json",
+        timeoutMs,
+        maxBodyBytes: MAX_OEMBED_BYTES,
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      deps,
+    );
+    if (!hop.ok) return null;
 
-    const payload: unknown = await response.json();
+    if (!isSuccess(hop.response.status) || !isIdentityEncoded(hop.response.headers)) {
+      hop.response.discard();
+      return null;
+    }
+
+    const body = await hop.response.readBody();
+    if (!body.ok) return null;
+
+    const payload: unknown = JSON.parse(new TextDecoder().decode(body.bytes));
 
     if (typeof payload !== "object" || payload === null) return null;
     const title = (payload as { title?: unknown }).title;

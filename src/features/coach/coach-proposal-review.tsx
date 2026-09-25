@@ -10,9 +10,16 @@ import {
   EditPreviewDetails,
   ResetPreviewDetails,
   SkipPreviewDetails,
+  SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
+import { refreshWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
+import {
+  activeAccount,
+  assertAccountCurrent,
+  type AccountSnapshot,
+} from "@/lib/auth/active-account";
 import type { CoachProposal } from "@/lib/coach/coach-client";
 import {
   approvePlanChange,
@@ -22,6 +29,7 @@ import {
   planControlAvailability,
   type ReplacementDraft,
 } from "@/lib/cycles/plan-change-client";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 
 /**
@@ -42,12 +50,14 @@ const APPROVE_LABELS: Record<CoachProposal["kind"], string> = {
   skip: "Take the rest day",
   reset: "Approve reset",
   edit: "Apply this change",
+  swap: "Swap these two days",
 };
 
 const APPLIED_TOASTS: Record<CoachProposal["kind"], string> = {
   skip: "Rest day taken",
   reset: "Plan reset",
   edit: "Plan updated",
+  swap: "Days swapped",
 };
 
 export function CoachProposalReview({
@@ -62,25 +72,40 @@ export function CoachProposalReview({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { engine, state, queueOwnerId } = useSyncEngine();
+  const { db, engine, state, queueOwnerId } = useSyncEngine();
   const [acknowledged, setAcknowledged] = useState(false);
   const [replacement, setReplacement] = useState<ReplacementDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState<"approved" | "rejected" | null>(null);
+  /**
+   * The change is applied on the server but this device's offline copy still
+   * shows the old plan. The opposite of `error`, and it must read that way.
+   */
+  const [staleOfflineCopy, setStaleOfflineCopy] = useState(false);
 
   const preview = proposal.preview;
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
   const needsAcknowledgement =
-    preview?.kind === "skip" && preview.requiresAvailabilityConfirmation;
+    (preview?.kind === "skip" || preview?.kind === "swap") &&
+    preview.requiresAvailabilityConfirmation;
 
-  async function guarded(action: () => Promise<void>): Promise<void> {
+  /**
+   * One step, for the account signed in when it was pressed. A step abandoned
+   * because that account left says nothing: whatever it would have said was
+   * about somebody else's plan.
+   */
+  async function guarded(
+    action: (account: AccountSnapshot | null) => Promise<void>,
+  ): Promise<void> {
+    const account = activeAccount();
     setBusy(true);
     setError(null);
     try {
-      await action();
+      await action(account);
     } catch (caught) {
+      if (isStaleAccountError(caught)) return;
       setError(
         caught instanceof Error
           ? caught.message
@@ -92,15 +117,79 @@ export function CoachProposalReview({
   }
 
   /** A set logged while this was open is a reason to stop, not to move the plan. */
-  async function requireDrained(): Promise<void> {
+  async function requireDrained(account: AccountSnapshot | null): Promise<void> {
     const fresh = await engine!.refreshState();
+    // A local read: the request after it must still be for the same account.
+    assertAccountCurrent(account);
     const now = planControlAvailability(fresh);
     if (now !== "ready") throw new Error(PLAN_CONTROL_UNAVAILABLE[now]);
   }
 
-  const draftReplacement = () =>
+  /**
+   * Writes the changed plan into this device's offline copy.
+   *
+   * The coach panel floats over every screen, so an approval here can land on a
+   * screen that has no snapshot query mounted — invalidating that query then
+   * reaches nothing, fetches nothing and writes nothing, and the device keeps
+   * its pre-change copy. The fenced refresh is the one mechanism that reads and
+   * persists regardless of what is on screen.
+   *
+   * Runs after the approval has already committed, so a failure is a stale
+   * cache and never a failed change: it is reported as "applied, not yet
+   * downloaded", with a retry, rather than as something to approve again.
+   *
+   * Answers whether this device is now holding the changed plan, because the
+   * caller decides whether it is safe to let this review be taken off screen.
+   */
+  async function persistSnapshot(): Promise<boolean> {
+    // No queue on this device, so there is no offline copy to go stale.
+    if (db === null || queueOwnerId === null) return true;
+    try {
+      const result = await refreshWorkoutSnapshot(db, queueOwnerId);
+      if (result.status === "committed") {
+        queryClient.setQueryData(
+          workoutKeys.liveSnapshot(queueOwnerId),
+          result.snapshot,
+        );
+        setStaleOfflineCopy(false);
+        return true;
+      }
+      if (result.status === "superseded" && result.reason === "owner_changed") {
+        // Somebody else is signed in now. Nothing was written into their
+        // database, and the plan this describes is not theirs to be warned
+        // about — so this is settled as far as the person on screen is
+        // concerned, even though this device never downloaded it.
+        setStaleOfflineCopy(false);
+        return true;
+      }
+      // Everything else leaves the copy unconfirmed. `overtaken` only says a
+      // newer request for this same account holds the turn — it may still be
+      // in flight, may fail, and may have asked the server before this change
+      // committed. The fence orders writes; it does not promise the winner
+      // saw this one.
+      setStaleOfflineCopy(true);
+      return false;
+    } catch {
+      setStaleOfflineCopy(true);
+      return false;
+    }
+  }
+
+  /**
+   * Retrying the download, and only the download.
+   *
+   * The change is already applied on the server. This asks for the plan again;
+   * it never re-approves anything, which is why the settled view has no
+   * approve button left to press.
+   */
+  const retryDownload = () =>
     guarded(async () => {
-      await requireDrained();
+      if (await persistSnapshot()) onSettled?.("approved");
+    });
+
+  const draftReplacement = () =>
+    guarded(async (account) => {
+      await requireDrained(account);
       setReplacement(
         await planReplacement(proposal.cycleId, {
           requestId: proposal.requestId,
@@ -111,8 +200,8 @@ export function CoachProposalReview({
     });
 
   const approve = () =>
-    guarded(async () => {
-      await requireDrained();
+    guarded(async (account) => {
+      await requireDrained(account);
       const applied = await approvePlanChange(proposal.cycleId, {
         requestId: proposal.requestId,
         expectedRevision: proposal.expectedRevision,
@@ -127,11 +216,28 @@ export function CoachProposalReview({
           queryKey: workoutKeys.liveSnapshot(queueOwnerId),
         });
       setSettled("approved");
-      onSettled?.("approved");
       toast(APPLIED_TOASTS[proposal.kind]);
       if (applied.result.kind === "reset")
         router.push(`/plan/${applied.result.replacementCycleId}`);
       router.refresh();
+
+      /*
+       * A swap moves whole days around the fortnight, so the cached plan is
+       * wrong on exactly the two dates the user is most likely to open next.
+       * The invalidation above is enough for screens that mount the snapshot
+       * query; this is for the ones that do not.
+       *
+       * `onSettled` is what takes this card off screen — the conversation drops
+       * the proposal the moment it hears — so it is held back until the device
+       * actually holds the swapped plan. Telling the parent first unmounted
+       * this component while the download was still running, and the warning
+       * and its retry were then written into a component nobody could see.
+       */
+      if (applied.result.kind === "swap") {
+        if (await persistSnapshot()) onSettled?.("approved");
+        return;
+      }
+      onSettled?.("approved");
     });
 
   const reject = () =>
@@ -151,6 +257,40 @@ export function CoachProposalReview({
             ? "Applied. Your plan is updated."
             : "Not applied. Your plan is unchanged."}
         </p>
+        {staleOfflineCopy ? (
+          <div data-testid="coach-proposal-offline-stale">
+            <p role="status" className="small">
+              This device could not download the updated copy, so the workout screen may
+              still show the old days until it does.
+            </p>
+            <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void retryDownload()}
+                data-testid="coach-proposal-offline-retry"
+              >
+                {busy ? "Downloading…" : "Download it now"}
+              </Button>
+              {/*
+                A device with no signal would otherwise be stuck with this card
+                for the rest of the conversation. Dismissing is the user's own
+                decision and never automatic: the failure has to be read before
+                it can be put away, which is the whole point of keeping the
+                card mounted. The plan still refreshes on the next focus, drain
+                or visit to Today.
+              */}
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => onSettled?.("approved")}
+                data-testid="coach-proposal-offline-dismiss"
+              >
+                Not now
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </section>
     );
 
@@ -181,6 +321,9 @@ export function CoachProposalReview({
           {preview.kind === "skip" ? (
             <SkipPreviewDetails preview={preview} testId="coach-proposal-moves" />
           ) : null}
+          {preview.kind === "swap" ? (
+            <SwapPreviewDetails preview={preview} testId="coach-proposal-swap" />
+          ) : null}
           {preview.kind === "reset" ? <ResetPreviewDetails preview={preview} /> : null}
           {preview.kind === "edit" ? (
             <EditPreviewDetails preview={preview} testId="coach-proposal-diff" />
@@ -193,7 +336,8 @@ export function CoachProposalReview({
             </p>
           ) : null}
 
-          {needsAcknowledgement && preview.kind === "skip" ? (
+          {needsAcknowledgement &&
+          (preview.kind === "skip" || preview.kind === "swap") ? (
             <label className="row" style={{ gap: 8, marginTop: 8 }}>
               <Check
                 checked={acknowledged}

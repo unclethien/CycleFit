@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CoachHost } from "@/features/coach/coach-host";
 import { resetCoachPanel } from "@/features/coach/coach-panel-store";
 import { CoachScreen } from "@/features/coach/coach-screen";
+import { accountWrapper } from "../fixtures/account-provider";
 
 /**
  * The coach conversation, reached the way `/coach` reaches it: the route hands
@@ -171,6 +172,7 @@ function renderScreen({ aiEnabled = true } = {}) {
       <CoachScreen userId={USER} coachName="Kai" aiEnabled={aiEnabled} />
       <CoachHost />
     </QueryClientProvider>,
+    { wrapper: accountWrapper(USER) },
   );
   return userEvent.setup();
 }

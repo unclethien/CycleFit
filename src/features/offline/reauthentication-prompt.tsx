@@ -1,15 +1,13 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { Button, TextField } from "@/components/controls";
+import { useAccount, useAccountCoordinator } from "@/features/auth/account-provider";
 import { PasswordField } from "@/features/auth/password-field";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { authKeys } from "@/lib/query/keys";
 import type { SyncEngine } from "@/lib/offline/sync-engine";
-import type { SessionUser } from "@/server/auth/session";
 
 /**
  * The way back to a parked queue.
@@ -21,9 +19,14 @@ import type { SessionUser } from "@/server/auth/session";
  *
  * That check is the whole point of the screen: authenticating proves who is
  * signed in NOW, and the queue belongs to whoever created it. The typed
- * username is never evidence of ownership — the session endpoint is asked, and
- * its answer is compared with the queue's owner. A different person resuming on
- * a shared phone must halt the old engine, not drain it under their session.
+ * username is never evidence of ownership — the document's account lifecycle
+ * asks the server (src/lib/auth/account-state.ts), and its answer is compared
+ * with the queue's owner. The same person gets their queue back in place: the
+ * owner is unchanged, so the account keeps its epoch and this screen stays
+ * mounted. A different person resuming on a shared phone is a departure: the
+ * lifecycle blocks every screen at once and replaces the document with theirs,
+ * and the old queue is never drained under their session — its rows stay on
+ * the device, untouched, for its owner to sign back in to.
  */
 
 type ReauthenticationPromptProps = {
@@ -62,7 +65,8 @@ function RequiredReauthenticationPrompt({
   onIdentityConfirmed,
 }: ReauthenticationPromptProps) {
   const ceremony = usePasskeyCeremony();
-  const queryClient = useQueryClient();
+  const coordinator = useAccountCoordinator();
+  const account = useAccount();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -72,22 +76,27 @@ function RequiredReauthenticationPrompt({
   const [identityMismatch, setIdentityMismatch] = useState(false);
 
   /**
-   * The attempt's own generation and the owner it was started for.
+   * The attempt's own generation, the owner it was started for, and the
+   * account epoch it began in.
    *
    * Both steps are awaits, and either can resolve after the user has pressed
    * the other button, closed the screen or been replaced by a different signed-
    * in account. A late completion that resumed the engine would deliver one
    * person's queued workouts under another person's session, so every
-   * continuation re-checks before it touches state, the query cache or the
-   * engine.
+   * continuation re-checks before it touches state or the engine.
    */
   const attemptRef = useRef(0);
   const ownerRef = useRef(queueOwnerId);
+  const epochRef = useRef(account.epoch);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     ownerRef.current = queueOwnerId;
   }, [queueOwnerId]);
+
+  useEffect(() => {
+    epochRef.current = account.epoch;
+  }, [account.epoch]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -108,32 +117,37 @@ function RequiredReauthenticationPrompt({
    *
    * One function for both doors on purpose. Two copies of an ownership
    * comparison is how one of them eventually stops being made.
+   *
+   * The lifecycle asks, not this screen, so the answer lands in one place:
+   * a verified answer for the queue's owner keeps the account's epoch and
+   * resumes the drain here; one naming anybody else has already blocked the
+   * app and is replacing the document before this continuation runs, and the
+   * epoch check below stops it touching the engine.
    */
   async function verifyOwnerAndResume(
     attempt: number,
     owner: string,
+    epoch: number,
     method: Method,
   ): Promise<void> {
     setChecking(true);
 
     try {
-      const session = await fetchJson<{ user: SessionUser | null }>(
-        "/api/auth/session",
-      );
+      const { state } = await coordinator.verify();
 
       if (!stillCurrent(attempt, owner)) return;
 
-      queryClient.setQueryData(authKeys.session(), session);
-
-      if (session.user === null) {
-        setError(UNVERIFIED);
-        return;
-      }
-
-      if (session.user.id !== owner) {
+      if (state.ownerId !== owner) {
+        // Only reachable while nothing else has fenced the change yet; the
+        // queue stays parked either way.
         onIdentityMismatch();
         setIdentityMismatch(true);
         setError(MISMATCH[method]);
+        return;
+      }
+
+      if (state.status !== "verified" || !coordinator.isCurrent(owner, epoch)) {
+        setError(UNVERIFIED);
         return;
       }
 
@@ -160,6 +174,7 @@ function RequiredReauthenticationPrompt({
   ): Promise<void> {
     const generation = ++attemptRef.current;
     const owner = ownerRef.current;
+    const epoch = epochRef.current;
 
     setError(null);
     setIdentityMismatch(false);
@@ -174,7 +189,7 @@ function RequiredReauthenticationPrompt({
 
     if (!authenticated || !stillCurrent(generation, owner)) return;
 
-    await verifyOwnerAndResume(generation, owner, method);
+    await verifyOwnerAndResume(generation, owner, epoch, method);
   }
 
   async function signInWithPassword(): Promise<boolean> {

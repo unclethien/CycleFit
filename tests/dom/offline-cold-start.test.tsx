@@ -12,6 +12,11 @@ import { Toast } from "@/features/ui/toast";
 import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { newOperationId } from "@/lib/offline/uuid";
+import {
+  answerSession,
+  resetTestAccount,
+  TestAccountProvider,
+} from "../fixtures/account-provider";
 
 /**
  * Force-quit → airplane mode → cold open (PWA.md §2, phase 3 success criteria).
@@ -39,6 +44,7 @@ const EXERCISE_ID = "01936b3c-0000-7000-8000-0000000000f2";
 
 /** Everything offline: the session endpoint and the snapshot both unreachable. */
 function goOffline(): void {
+  answerSession({ kind: "unreachable" });
   vi.stubGlobal(
     "fetch",
     vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
@@ -132,6 +138,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 
@@ -141,6 +148,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTestAccount();
   resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
   resetSyncEngine();

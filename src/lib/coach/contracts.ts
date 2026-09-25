@@ -16,6 +16,31 @@ export const coachSendSchema = z.strictObject({
   text: z.string().trim().min(1).max(COACH_USER_MESSAGE_LIMIT),
 });
 
+/**
+ * Proposal kinds a client build can display, named by the client that sends.
+ *
+ * A PWA stays installed across a deployment, so the browser asking this turn is
+ * not necessarily the browser the server was built with. An older one parses
+ * only the proposal kinds it shipped with and rejects the whole response on any
+ * other, which turns a helpful suggestion into a failed send. So the client says
+ * what it can render and the server offers nothing else.
+ *
+ * Deliberately NOT part of `coachSendSchema`: that object is hashed to decide
+ * whether a repeated request id is the same request, and an app that updates
+ * between a failure and its retry would otherwise look like a different one and
+ * be refused. What the client can display is not part of what it asked.
+ *
+ * This is a compatibility signal and never a permission. Claiming a capability
+ * gets a client nothing but the chance to be offered something; every proposal
+ * is still validated against the server's own offers and re-derived under the
+ * cycle's lock at approval.
+ */
+export const COACH_CLIENT_CAPABILITIES = ["swap_days"] as const;
+
+export const coachClientCapabilitySchema = z.enum(COACH_CLIENT_CAPABILITIES);
+
+export type CoachClientCapability = (typeof COACH_CLIENT_CAPABILITIES)[number];
+
 export const coachCompletionSchema = z.strictObject({
   text: z.string().trim().min(1).max(COACH_RESPONSE_CHARACTER_LIMIT),
   aiRunId: z.uuid().optional(),

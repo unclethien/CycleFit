@@ -1143,10 +1143,11 @@ async function insertCustomExercise(
 async function ensureUserSource(tx: TransactionRunner): Promise<string> {
   // Stable two-key namespace ("CYFI", "USER"). This works before the unique
   // index exists, is released automatically with the transaction, and keeps
-  // all compatible writers on the same acquisition boundary.
-  await tx.select({
-    acquired: sql`pg_advisory_xact_lock(1129924169, 1431520594)`,
-  });
+  // all compatible writers on the same acquisition boundary. The lock is the
+  // FROM item: Drizzle sends no statement at all for a select without one.
+  await tx
+    .select({ acquired: sql<number>`1` })
+    .from(sql`pg_advisory_xact_lock(1129924169, 1431520594)`);
 
   const [existing] = await tx
     .select({ id: exerciseSources.id })

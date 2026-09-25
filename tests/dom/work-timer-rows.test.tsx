@@ -14,6 +14,7 @@ import { WorkoutScreen } from "@/features/workouts/workout-screen";
 import { getOfflineDb, writeSnapshot } from "@/lib/offline/db";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
+import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
  * Timing a set whose modality measures duration (phase 3 slice D4.2).
@@ -178,6 +179,7 @@ function renderLogger(): void {
         <Toast />
       </AppSyncProvider>
     </QueryClientProvider>,
+    { wrapper: TestAccountProvider },
   );
 }
 
@@ -266,6 +268,8 @@ describe("the work timer", () => {
     await userEvent.click(await screen.findByTestId(`work-toggle-${setIds[0]}`));
 
     expect(screen.getByText("Working — The exercise")).toBeTruthy();
+    // The sheet has no heading, so the same line names the dialog.
+    expect(screen.getByRole("dialog", { name: "Working — The exercise" })).toBeTruthy();
   });
 
   /**

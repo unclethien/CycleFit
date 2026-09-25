@@ -46,11 +46,47 @@ describe("coachResponseSchema", () => {
         plannedExerciseId: PLANNED,
         replacementExerciseId: REPLACEMENT,
       },
+      { kind: "swap_days", firstDate: "2026-09-08", secondDate: "2026-09-15" },
     ]) {
       const parsed = coachResponseSchema.safeParse(
         response({ proposal, proposalReason: "Because you asked." }),
       );
       expect(parsed.success, JSON.stringify(proposal)).toBe(true);
+    }
+  });
+
+  it("refuses a swap that names a weekday instead of an exact date", () => {
+    // "Tuesday" is two dates in an active fortnight. Resolving one here would
+    // be the server picking which the user meant; the coach has to ask.
+    for (const dates of [
+      { firstDate: "Tuesday", secondDate: "2026-09-15" },
+      { firstDate: "2026-09-08", secondDate: "next Thursday" },
+      { firstDate: "2026-9-8", secondDate: "2026-09-15" },
+      { firstDate: "2026-02-30", secondDate: "2026-09-15" },
+    ]) {
+      expect(
+        coachResponseSchema.safeParse(
+          response({ proposal: { kind: "swap_days", ...dates } }),
+        ).success,
+        JSON.stringify(dates),
+      ).toBe(false);
+    }
+  });
+
+  it("refuses a swap that names only one date, or more than two", () => {
+    for (const proposal of [
+      { kind: "swap_days", firstDate: "2026-09-08" },
+      {
+        kind: "swap_days",
+        firstDate: "2026-09-08",
+        secondDate: "2026-09-15",
+        thirdDate: "2026-09-16",
+      },
+    ]) {
+      expect(
+        coachResponseSchema.safeParse(response({ proposal })).success,
+        JSON.stringify(proposal),
+      ).toBe(false);
     }
   });
 

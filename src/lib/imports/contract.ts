@@ -39,9 +39,35 @@ export const WORKOUT_IMPORT_FAILURES = [
   "unknown_exercise",
   "slug_taken",
   "unknown_taxonomy",
+  "changed",
 ] as const;
 
 export type WorkoutImportFailure = (typeof WORKOUT_IMPORT_FAILURES)[number];
+
+/**
+ * The workouts and sets a discard confirmation showed, sent back with the
+ * delete so the server can refuse one that would remove more than the person
+ * was told about.
+ *
+ * Optional on the wire: a caller that sends none gets today's unconditional
+ * delete, so an older client keeps working un-migrated.
+ */
+export const discardWorkoutImportExpectationSchema = z.object({
+  workouts: z.number().int().nonnegative(),
+  sets: z.number().int().nonnegative(),
+});
+
+export type DiscardWorkoutImportExpectation = z.infer<
+  typeof discardWorkoutImportExpectationSchema
+>;
+
+export const discardWorkoutImportRequestSchema = z.object({
+  expected: discardWorkoutImportExpectationSchema.optional(),
+});
+
+export type DiscardWorkoutImportRequest = z.infer<
+  typeof discardWorkoutImportRequestSchema
+>;
 
 /**
  * The identity every run holds: each data row of the file became exactly one
@@ -116,6 +142,49 @@ export const workoutImportRunSchema = z.object({
 });
 
 export type WorkoutImportRun = z.infer<typeof workoutImportRunSchema>;
+
+/**
+ * Which of the owner's runs a discovery page lists.
+ *
+ * `pending` is every run with at least one row still waiting on a name,
+ * whatever its status says — a run is marked completed as soon as its upload
+ * commits, and a name left unanswered keeps it resumable indefinitely.
+ * `recent` is every run.
+ */
+export const WORKOUT_IMPORT_FILTERS = ["pending", "recent"] as const;
+
+export type WorkoutImportFilter = (typeof WORKOUT_IMPORT_FILTERS)[number];
+
+export const workoutImportFilterSchema = z.enum(WORKOUT_IMPORT_FILTERS);
+
+/** Runs per discovery page. */
+export const WORKOUT_IMPORT_PAGE_SIZE = 20;
+
+/**
+ * One run as a discovery list shows it: enough to recognise it and decide to
+ * open it. The file, its notes and the names it waits on stay behind the
+ * run's own endpoint, which is the one that answers them.
+ */
+export const workoutImportRunSummarySchema = z.object({
+  id: z.uuid(),
+  fileName: z.string().nullable(),
+  startedAt: z.string(),
+  status: z.enum(["running", "completed", "failed"]),
+  counts: importCountsSchema,
+  /** Sessions the run has written so far, and the sets in them. */
+  workouts: z.number().int(),
+  sets: z.number().int(),
+});
+
+export type WorkoutImportRunSummary = z.infer<typeof workoutImportRunSummarySchema>;
+
+export const workoutImportRunPageSchema = z.object({
+  runs: z.array(workoutImportRunSummarySchema),
+  /** Opaque; passed back as `cursor` for the next page. Null on the last. */
+  nextCursor: z.string().nullable(),
+});
+
+export type WorkoutImportRunPage = z.infer<typeof workoutImportRunPageSchema>;
 
 /** The modalities a name created from the mapping screen can be given. */
 export const IMPORT_CREATE_MODALITIES = [

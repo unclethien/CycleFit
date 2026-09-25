@@ -5,13 +5,14 @@ import { useCallback, useSyncExternalStore } from "react";
 /**
  * Whether today's check-in has been answered, or waved off, on THIS device.
  *
- * Nothing on the server can answer it: `/api/workout-ops` applies the queued
- * check-in and nothing reads `daily_checkins` back except the cycle review. A
- * route, a query and an offline story for one dismissible card is more
- * machinery than the card is worth, so both facts live in `localStorage` and
- * are read through `useSyncExternalStore` — the supported way to read
- * browser-only state without a hydration mismatch or a setState-in-effect
- * cascade, and the same way the install hint reads its own device-only flag.
+ * The server can say what the day holds (`GET /api/checkins/[date]`), but only
+ * the open editor asks it: Today renders from a precached shell with no network
+ * in the basement case, and a read on every Today render to decide between a
+ * card and a row is more machinery than the card is worth. So both facts live
+ * in `localStorage` and are read through `useSyncExternalStore` — the
+ * supported way to read browser-only state without a hydration mismatch or a
+ * setState-in-effect cascade, and the same way the install hint reads its own
+ * device-only flag.
  * Blocked storage degrades to showing the card, which is the harmless failure
  * for something the user can skip again in one tap.
  *

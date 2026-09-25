@@ -1635,6 +1635,12 @@ body.resting .app-shell {
   .hdr.back h1 {
     font-size: 26px;
   }
+  /* Sits under the date range rather than beside the title: the header's own
+     items are baseline-aligned to the large title, and a pill on that line
+     would ride up with them. */
+  .draftstatus {
+    margin-top: 6px;
+  }
   .cyclefields {
     display: block;
     min-width: 0;

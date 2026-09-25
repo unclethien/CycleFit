@@ -52,8 +52,8 @@ import {
 } from "@/server/media/processing/ffmpeg";
 import {
   resolveInspirationUrl,
-  type FetchFn,
   type LookupFn,
+  type PublicHttp,
 } from "@/server/media/resolvers";
 import { resolveMediaDirectory } from "@/server/media/serve";
 import { removeInspirationMedia, writeInspirationMedia } from "@/server/media/store";
@@ -139,7 +139,7 @@ export type InspirationServiceDeps = {
    * or a test — saying deliberately that there is no model.
    */
   gateway?: AiGateway | null;
-  fetch?: FetchFn;
+  http?: PublicHttp;
   lookup?: LookupFn;
   run?: RunCommand;
   now?: () => Date;
@@ -148,7 +148,7 @@ export type InspirationServiceDeps = {
 
 type ResolvedDeps = {
   gateway: AiGateway | null;
-  fetch?: FetchFn;
+  http?: PublicHttp;
   lookup?: LookupFn;
   run?: RunCommand;
   now: () => Date;
@@ -165,7 +165,7 @@ type ResolvedDeps = {
 function resolveDeps(deps: InspirationServiceDeps): ResolvedDeps {
   return {
     gateway: deps.gateway === undefined ? getAiGateway() : deps.gateway,
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...(deps.http ? { http: deps.http } : {}),
     ...(deps.lookup ? { lookup: deps.lookup } : {}),
     ...(deps.run ? { run: deps.run } : {}),
     now: deps.now ?? (() => new Date()),
@@ -198,7 +198,7 @@ export async function submitInspirationUrl(
 ): Promise<SubmitOutcome> {
   const resolved = resolveDeps(deps);
   const resolution = await resolveInspirationUrl(url, {
-    ...(resolved.fetch ? { fetch: resolved.fetch } : {}),
+    ...(resolved.http ? { http: resolved.http } : {}),
     ...(resolved.lookup ? { lookup: resolved.lookup } : {}),
   });
 
@@ -1148,6 +1148,27 @@ async function listItemOf(userId: string, id: string): Promise<InspirationListIt
   });
 }
 
+/**
+ * The cache namespace a private media URL is emitted under, as `?v=`.
+ *
+ * Private uploads used to be answered `private, max-age=86400`, so a browser
+ * that showed one may still hold it in its HTTP cache under the bare URL, fresh
+ * for up to a day, and would hand it to whoever asked by that URL on the same
+ * browser — the next account included — without the media route running. The
+ * route now answers `private, no-store`, which stops new entries, but it cannot
+ * reach back into a cache that no longer asks it anything. A browser's HTTP
+ * cache is keyed by the whole URL, query included, so an upgraded page asking
+ * for `…?v=2` never matches an entry stored under the old one.
+ *
+ * Fixed rather than per-request: the point is one new namespace, not a
+ * cache-buster, and `no-store` already keeps every new answer out of the cache,
+ * so a changing value would buy nothing but a new URL on every render. The
+ * route ignores the query and still serves the bare URL, which
+ * stored paths and pages rendered before the upgrade carry. Bump it only if
+ * private answers are ever again sent something a cache may keep.
+ */
+const PRIVATE_MEDIA_URL_VERSION = "2";
+
 /** The fields a list item and a detail share, in wire shape. */
 function listFields(entry: {
   id: string;
@@ -1181,8 +1202,9 @@ function listFields(entry: {
         : {
             kind: entry.media.kind,
             // The route behind this path checks the owner before it serves a
-            // byte; the id in the middle is what it looks the entry up by.
-            url: `/media/${entry.media.storagePath}`,
+            // byte; the id in the middle is what it looks the entry up by. The
+            // query is the cache namespace, not part of the stored path.
+            url: `/media/${entry.media.storagePath}?v=${PRIVATE_MEDIA_URL_VERSION}`,
             durationSeconds: entry.media.durationSeconds,
             width: entry.media.width,
             height: entry.media.height,

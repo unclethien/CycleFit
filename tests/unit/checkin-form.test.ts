@@ -1,97 +1,488 @@
 import { describe, expect, it } from "vitest";
 
+import type { CheckinRead } from "@/lib/checkins/contract";
+import {
+  editCheckinDraft,
+  emptyCheckinDraft,
+  mergeCheckinDraft,
+  projectCheckin,
+  type CheckinDraft,
+  type CheckinProjection,
+} from "@/lib/checkins/projection";
 import { nullableNumber } from "@/lib/forms/numbers";
+import type { PendingOp } from "@/lib/offline/db";
+import { CHECKIN_QUEUE_GROUP } from "@/lib/offline/queue";
 import {
   BODYWEIGHT_RANGE,
-  checkinFormSchema,
+  editCheckinAnswer,
+  emptyCheckinEdits,
   isBodyweightInRange,
   isHumanBodyweight,
-  toCheckinPayload,
+  toCheckinPatch,
+  type CheckinEdits,
 } from "@/lib/workouts/checkin-form";
 import { toKilograms } from "@/lib/workouts/load-units";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 
 /**
- * What the person typed becoming what the queue carries.
+ * What the person changed becoming what the queue carries.
  *
- * The distinction the payload builder exists to keep is that a check-in
- * REPLACES the whole row rather than merging into it (OFFLINE_SYNC and the
- * applier both), so "not answered" and "answered zero" cannot be allowed to
- * arrive looking the same. Every test here is some version of that.
+ * A check-in is a patch (OFFLINE_SYNC.md §2): an absent field leaves the stored
+ * answer standing, a null clears it, a value replaces it. The editor is opened
+ * over answers it may or may not have been able to load, so the one thing the
+ * payload builder must never do is turn "I did not touch this" — or "I could
+ * not see this" — into a write. Every test here is some version of that.
  */
 
+const OWNER = "01936b3c-0000-7000-8000-0000000000c1";
 const DATE = "2026-09-07";
 
-const BLANK = checkinFormSchema.parse({});
+const ANSWERED: CheckinRead = {
+  date: DATE,
+  checkin: { energy: 2, soreness: 3, sleepQuality: 4, notes: "Tight hips" },
+  bodyweightKg: 80,
+};
 
-describe("toCheckinPayload", () => {
-  it("omits every question that was not answered", () => {
-    const payload = toCheckinPayload(BLANK, DATE);
+/** The projection an editor would hold with this server answer and no queue. */
+function loaded(read: CheckinRead): CheckinProjection {
+  return projectCheckin({
+    ownerId: OWNER,
+    date: DATE,
+    baseline: { ownerId: OWNER, date: DATE, requestedAt: 1, read },
+    queue: { ownerId: OWNER, ops: [] },
+  });
+}
 
-    // Not `energy: 0` — a zero would record "no energy at all" for someone who
-    // simply skipped the question, and the applier writes the row wholesale.
-    expect(payload).toEqual({ date: DATE });
+/** Offline with nothing loaded and nothing queued: every field unknown. */
+function unknown(): CheckinProjection {
+  return projectCheckin({
+    ownerId: OWNER,
+    date: DATE,
+    baseline: null,
+    queue: { ownerId: OWNER, ops: [] },
+  });
+}
+
+/** A draft seeded the way the editor seeds one: merged from the projection. */
+function seeded(projection: CheckinProjection): CheckinDraft {
+  return mergeCheckinDraft(emptyCheckinDraft(OWNER, DATE), projection);
+}
+
+describe("toCheckinPatch", () => {
+  it("sends nothing when nothing was touched", () => {
+    const projection = loaded(ANSWERED);
+
+    expect(toCheckinPatch({ draft: seeded(projection), projection })).toBeNull();
   });
 
-  it("carries the answers that were given", () => {
-    const payload = toCheckinPayload(
-      { ...BLANK, energy: 4, soreness: 2, sleepQuality: 5, notes: "Slept badly" },
-      DATE,
-    );
+  it("sends only the field that changed, over a complete known day", () => {
+    const projection = loaded(ANSWERED);
+    const draft = editCheckinDraft(seeded(projection), "energy", {
+      kind: "value",
+      value: 5,
+    });
 
-    expect(payload).toEqual({
+    // Not the other three answers echoed back: a stale copy of them written
+    // alongside would overwrite a correction another surface made meanwhile.
+    expect(toCheckinPatch({ draft, projection })).toEqual({ date: DATE, energy: 5 });
+  });
+
+  it("sends nothing for a field set back to the answer it already had", () => {
+    const projection = loaded(ANSWERED);
+    const draft = editCheckinDraft(seeded(projection), "soreness", {
+      kind: "value",
+      value: 3,
+    });
+
+    expect(toCheckinPatch({ draft, projection })).toBeNull();
+  });
+
+  it("sends a deliberate clear as null, for that field alone", () => {
+    const projection = loaded(ANSWERED);
+    const draft = editCheckinDraft(seeded(projection), "notes", { kind: "empty" });
+
+    expect(toCheckinPatch({ draft, projection })).toEqual({ date: DATE, notes: null });
+  });
+
+  it("clears a scale the person deselected", () => {
+    const projection = loaded(ANSWERED);
+    const draft = editCheckinDraft(seeded(projection), "sleepQuality", {
+      kind: "empty",
+    });
+
+    expect(toCheckinPatch({ draft, projection })).toEqual({
       date: DATE,
-      energy: 4,
-      soreness: 2,
-      sleepQuality: 5,
-      notes: "Slept badly",
+      sleepQuality: null,
     });
   });
 
-  it("omits an empty note rather than storing a blank string", () => {
-    expect(toCheckinPayload({ ...BLANK, notes: "" }, DATE)).toEqual({ date: DATE });
+  it("sends nothing for a blank that was already blank", () => {
+    const projection = loaded({ date: DATE, checkin: null, bodyweightKg: null });
+    const draft = editCheckinDraft(seeded(projection), "notes", { kind: "empty" });
+
+    expect(toCheckinPatch({ draft, projection })).toBeNull();
   });
 
-  it("converts pounds to kilograms", () => {
-    const payload = toCheckinPayload(
-      { ...BLANK, bodyweight: 185, bodyweightUnit: "lb" },
-      DATE,
-    );
+  it("sends only what was set when nothing could be loaded", () => {
+    const projection = unknown();
+    const draft = editCheckinDraft(seeded(projection), "energy", {
+      kind: "value",
+      value: 4,
+    });
 
-    expect(payload.bodyweightKg).toBeCloseTo(83.91, 2);
+    // Soreness, sleep and the note are unknown, not blank: omitted, the server
+    // keeps whatever they hold.
+    expect(toCheckinPatch({ draft, projection })).toEqual({ date: DATE, energy: 4 });
   });
 
-  it("passes kilograms through untouched", () => {
-    const payload = toCheckinPayload(
-      { ...BLANK, bodyweight: 82.55, bodyweightUnit: "kg" },
-      DATE,
-    );
+  it("never clears an answer the person could not see", () => {
+    const projection = unknown();
+    // Typed into and emptied again, or tapped and tapped off: the result is a
+    // blank over a note nobody on this device has read.
+    let draft = editCheckinDraft(seeded(projection), "notes", { kind: "empty" });
+    draft = editCheckinDraft(draft, "soreness", { kind: "empty" });
 
-    expect(payload.bodyweightKg).toBe(82.55);
+    expect(toCheckinPatch({ draft, projection })).toBeNull();
   });
 
-  it("omits bodyweight when it was not measured", () => {
-    const payload = toCheckinPayload({ ...BLANK, bodyweight: null }, DATE);
+  it("trims a note, and treats a note of only spaces as a clear", () => {
+    const projection = loaded(ANSWERED);
 
-    // Absent means "not measured", not "measured as nothing" — an omitted field
-    // leaves the day's existing reading alone.
-    expect("bodyweightKg" in payload).toBe(false);
+    const trimmed = editCheckinDraft(seeded(projection), "notes", {
+      kind: "value",
+      value: "  Slept badly  ",
+    });
+    expect(toCheckinPatch({ draft: trimmed, projection })).toEqual({
+      date: DATE,
+      notes: "Slept badly",
+    });
+
+    const spaces = editCheckinDraft(seeded(projection), "notes", {
+      kind: "value",
+      value: "   ",
+    });
+    expect(toCheckinPatch({ draft: spaces, projection })).toEqual({
+      date: DATE,
+      notes: null,
+    });
+
+    // The same note with a stray space is the same note.
+    const same = editCheckinDraft(seeded(projection), "notes", {
+      kind: "value",
+      value: "Tight hips ",
+    });
+    expect(toCheckinPatch({ draft: same, projection })).toBeNull();
   });
 
-  it("produces a payload the wire contract accepts", () => {
-    const operation = {
-      operationId: "01936b3c-0000-7000-8000-000000000001",
-      kind: "checkin" as const,
-      entityId: "01936b3c-0000-7000-8000-000000000002",
-      payload: toCheckinPayload(
-        { ...BLANK, energy: 3, bodyweight: 185, bodyweightUnit: "lb" },
-        DATE,
-      ),
+  it("compares against queued answers, not only the server's", () => {
+    const queued: PendingOp = {
+      seq: 1,
+      opId: "01936b3c-0000-7000-8000-000000000011",
+      kind: "checkin",
+      entityId: "01936b3c-0000-7000-8000-000000000012",
+      queueGroup: CHECKIN_QUEUE_GROUP,
+      payload: { date: DATE, energy: 4 },
+      status: "pending",
+      attempts: 0,
+      lastError: null,
+      lastAttemptAt: null,
+      createdAt: 1,
     };
+    const projection = projectCheckin({
+      ownerId: OWNER,
+      date: DATE,
+      baseline: null,
+      queue: { ownerId: OWNER, ops: [queued] },
+    });
 
-    // The form schema and the wire schema are different objects; nothing but
+    const again = editCheckinDraft(seeded(projection), "energy", {
+      kind: "value",
+      value: 4,
+    });
+    expect(toCheckinPatch({ draft: again, projection })).toBeNull();
+
+    // And the queued answer is known, so clearing it is a real clear.
+    const cleared = editCheckinDraft(seeded(projection), "energy", { kind: "empty" });
+    expect(toCheckinPatch({ draft: cleared, projection })).toEqual({
+      date: DATE,
+      energy: null,
+    });
+  });
+
+  it("treats a projection for another day or owner as knowing nothing", () => {
+    const elsewhere = projectCheckin({
+      ownerId: OWNER,
+      date: "2026-09-08",
+      baseline: null,
+      queue: null,
+    });
+    const draft = editCheckinDraft(emptyCheckinDraft(OWNER, DATE), "notes", {
+      kind: "empty",
+    });
+
+    expect(toCheckinPatch({ draft, projection: elsewhere })).toBeNull();
+    expect(toCheckinPatch({ draft, projection: null })).toBeNull();
+  });
+
+  describe("bodyweight", () => {
+    it("leaves an untouched weight alone", () => {
+      const projection = loaded(ANSWERED);
+      const draft = editCheckinDraft(seeded(projection), "energy", {
+        kind: "value",
+        value: 1,
+      });
+
+      const patch = toCheckinPatch({ draft, projection, bodyweight: null });
+      expect(patch).toEqual({ date: DATE, energy: 1 });
+      expect(patch && "bodyweightKg" in patch).toBe(false);
+    });
+
+    it("keeps the recorded weight when the box is emptied", () => {
+      const projection = loaded(ANSWERED);
+
+      // There is no deleting a reading: absent means "not weighed", and the
+      // wire format has no way to say "weighed as nothing".
+      expect(
+        toCheckinPatch({
+          draft: seeded(projection),
+          projection,
+          bodyweight: { value: null, unit: "kg" },
+        }),
+      ).toBeNull();
+    });
+
+    it("converts a typed weight to kilograms", () => {
+      const projection = unknown();
+
+      expect(
+        toCheckinPatch({
+          draft: seeded(projection),
+          projection,
+          bodyweight: { value: 185, unit: "lb" },
+        }),
+      ).toEqual({ date: DATE, bodyweightKg: 83.91 });
+    });
+
+    it("sends nothing for a pound weight retyped exactly as it was shown", () => {
+      // 80.5 kg shows as 177.45 lb, and 177.45 lb converts back to 80.49 kg:
+      // retyping what the box said is not a new measurement.
+      const projection = loaded({ ...ANSWERED, bodyweightKg: 80.5 });
+
+      expect(
+        toCheckinPatch({
+          draft: seeded(projection),
+          projection,
+          bodyweight: { value: 177.45, unit: "lb" },
+        }),
+      ).toBeNull();
+    });
+
+    it("sends nothing for the weight already recorded", () => {
+      const projection = loaded(ANSWERED);
+
+      expect(
+        toCheckinPatch({
+          draft: seeded(projection),
+          projection,
+          bodyweight: { value: 80, unit: "kg" },
+        }),
+      ).toBeNull();
+    });
+  });
+
+  it("produces payloads the wire contract accepts, clears included", () => {
+    const projection = loaded(ANSWERED);
+    let draft = editCheckinDraft(seeded(projection), "notes", { kind: "empty" });
+    draft = editCheckinDraft(draft, "energy", { kind: "value", value: 3 });
+    const payload = toCheckinPatch({
+      draft,
+      projection,
+      bodyweight: { value: 185, unit: "lb" },
+    });
+
+    // The editor's builder and the wire schema are different code; nothing but
     // this test stops the first producing something the second rejects.
-    expect(workoutOperationSchema.safeParse(operation).success).toBe(true);
+    expect(
+      workoutOperationSchema.safeParse({
+        operationId: "01936b3c-0000-7000-8000-000000000001",
+        kind: "checkin",
+        entityId: "01936b3c-0000-7000-8000-000000000002",
+        payload,
+      }).success,
+    ).toBe(true);
+    expect(payload).toEqual({
+      date: DATE,
+      energy: 3,
+      notes: null,
+      bodyweightKg: 83.91,
+    });
+  });
+});
+
+describe("editCheckinAnswer", () => {
+  /** An editor seeded the way the form seeds one, with nothing touched yet. */
+  function opened(projection: CheckinProjection): CheckinEdits {
+    return { draft: seeded(projection), blind: new Set() };
+  }
+
+  /** What the form does when a newer projection arrives mid-edit. */
+  function arrive(edits: CheckinEdits, projection: CheckinProjection): CheckinEdits {
+    return { ...edits, draft: mergeCheckinDraft(edits.draft, projection) };
+  }
+
+  const LATE_ENERGY = loaded({
+    ...ANSWERED,
+    checkin: { energy: 4, soreness: 3, sleepQuality: 4, notes: "Tight hips" },
+  });
+
+  it("records a blank over a known answer as an edit", () => {
+    const projection = loaded(ANSWERED);
+    const { draft } = editCheckinAnswer(
+      opened(projection),
+      "notes",
+      { kind: "empty" },
+      projection,
+    );
+
+    expect(draft.edited.has("notes")).toBe(true);
+    expect(draft.fields.notes).toEqual({ kind: "empty" });
+    expect(toCheckinPatch({ draft, projection })).toEqual({ date: DATE, notes: null });
+  });
+
+  it("forgets a blank over an answer nobody here has seen", () => {
+    const projection = unknown();
+    const typed = editCheckinAnswer(
+      opened(projection),
+      "notes",
+      { kind: "value", value: "x" },
+      projection,
+    );
+    const emptied = editCheckinAnswer(typed, "notes", { kind: "empty" }, projection);
+
+    // Back to untouched and unknown, so a late read fills it rather than a
+    // save turning the blank into a clear.
+    expect(emptied.draft.edited.has("notes")).toBe(false);
+    expect(emptied.draft.fields.notes).toEqual({ kind: "unknown" });
+
+    const late = loaded(ANSWERED);
+    const merged = mergeCheckinDraft(emptied.draft, late);
+    expect(merged.fields.notes).toEqual({ kind: "value", value: "Tight hips" });
+    expect(toCheckinPatch({ draft: merged, projection: late })).toBeNull();
+  });
+
+  it("forgets a blank when there is no projection at all", () => {
+    const { draft } = editCheckinAnswer(
+      emptyCheckinEdits(OWNER, DATE),
+      "soreness",
+      { kind: "empty" },
+      null,
+    );
+
+    expect(draft.edited.has("soreness")).toBe(false);
+    expect(draft.fields.soreness).toEqual({ kind: "unknown" });
+  });
+
+  it("forgets a blank over a scale whose answer arrived behind the person's own tap", () => {
+    const offline = unknown();
+    const tapped = editCheckinAnswer(
+      opened(offline),
+      "energy",
+      { kind: "value", value: 3 },
+      offline,
+    );
+    // The read lands with 4 while the 3 is still showing, so the 4 is never
+    // seen: the merge rightly leaves a touched field alone.
+    const shown = arrive(tapped, LATE_ENERGY);
+    expect(shown.draft.fields.energy).toEqual({ kind: "value", value: 3 });
+
+    const untapped = editCheckinAnswer(shown, "energy", { kind: "empty" }, LATE_ENERGY);
+
+    // Untapping over an answer nobody saw is not a clear: the 4 comes back.
+    expect(untapped.draft.fields.energy).toEqual({ kind: "value", value: 4 });
+    expect(
+      toCheckinPatch({ draft: untapped.draft, projection: LATE_ENERGY }),
+    ).toBeNull();
+
+    // Now it has been seen, so clearing it is a second, knowing tap.
+    const cleared = editCheckinAnswer(
+      untapped,
+      "energy",
+      { kind: "empty" },
+      LATE_ENERGY,
+    );
+    expect(toCheckinPatch({ draft: cleared.draft, projection: LATE_ENERGY })).toEqual({
+      date: DATE,
+      energy: null,
+    });
+  });
+
+  it("forgets a deleted note that had hidden the one the read brought", () => {
+    const offline = unknown();
+    const typed = editCheckinAnswer(
+      opened(offline),
+      "notes",
+      { kind: "value", value: "Knee" },
+      offline,
+    );
+    const late = loaded(ANSWERED);
+    const shown = arrive(typed, late);
+
+    // Retyped, then deleted, after the read: still the edit that began blind.
+    const retyped = editCheckinAnswer(
+      shown,
+      "notes",
+      { kind: "value", value: "Kne" },
+      late,
+    );
+    const deleted = editCheckinAnswer(retyped, "notes", { kind: "empty" }, late);
+
+    expect(deleted.draft.fields.notes).toEqual({ kind: "value", value: "Tight hips" });
+    expect(toCheckinPatch({ draft: deleted.draft, projection: late })).toBeNull();
+  });
+
+  it("treats a note of nothing but spaces as the blank it will be stored as", () => {
+    const offline = unknown();
+    const spaces = editCheckinAnswer(
+      opened(offline),
+      "notes",
+      { kind: "value", value: "   " },
+      offline,
+    );
+
+    const late = loaded(ANSWERED);
+    const merged = mergeCheckinDraft(spaces.draft, late);
+
+    expect(merged.fields.notes).toEqual({ kind: "value", value: "Tight hips" });
+    expect(toCheckinPatch({ draft: merged, projection: late })).toBeNull();
+  });
+
+  it("still clears a known note emptied down to spaces", () => {
+    const projection = loaded(ANSWERED);
+    const { draft } = editCheckinAnswer(
+      opened(projection),
+      "notes",
+      { kind: "value", value: "  " },
+      projection,
+    );
+
+    expect(toCheckinPatch({ draft, projection })).toEqual({ date: DATE, notes: null });
+  });
+
+  it("keeps a value typed over an unknown answer, even once the answer is known", () => {
+    const offline = unknown();
+    const tapped = editCheckinAnswer(
+      opened(offline),
+      "energy",
+      { kind: "value", value: 5 },
+      offline,
+    );
+
+    expect(tapped.draft.edited.has("energy")).toBe(true);
+    const shown = arrive(tapped, LATE_ENERGY);
+    expect(toCheckinPatch({ draft: shown.draft, projection: LATE_ENERGY })).toEqual({
+      date: DATE,
+      energy: 5,
+    });
   });
 });
 

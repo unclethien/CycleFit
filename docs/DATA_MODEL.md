@@ -209,7 +209,9 @@ raw_data jsonb (verbatim row), status enum(`imported`,`pending_mapping`,
 `skipped_duplicate`,`failed`), exercise_name_raw text, exercise_id FK nullable
 (set null), session_id FK workout_sessions nullable (set null), set_log_id FK
 nullable (set null), error text, created_at. Indexes (import_run_id),
-(import_run_id, status), (session_id). The counterpart of
+(import_run_id, status), (session_id), (set_log_id) — the last serves the
+`set null` of every deleted set, which otherwise scans every owner's records
+(migration 0024). The counterpart of
 `exercise_import_records` for a person's own training: a source row becomes a
 logged set here rather than a catalog exercise. `pending_mapping` is what keeps
 a row naming an unrecognised exercise waiting for an answer instead of being
@@ -237,7 +239,10 @@ An imported session is an ordinary `workout_sessions` row — `cycle_id` and
 the migration-0008 insert trigger nulls that snapshot, so the importer writes it
 with a follow-up UPDATE the way `startRecoveredSession` does. Deleting a run
 deletes those sessions explicitly: `import_run_id` is `set null`, so dropping
-the run alone would leave unattributed workouts in the history.
+the run alone would leave unattributed workouts in the history. The personal
+records their sets held cascade away with them and are rebuilt, in the same
+transaction, from the remaining completed history (WORKOUT_IMPORT.md
+"Discarding a run").
 
 **exercise_name_mappings** — user_id FK (cascade), source_name text (stored
 normalized by `normalizeAlias`), exercise_id FK (cascade), created_at, PK
@@ -511,7 +516,12 @@ log, and the unique key on (user_id, exercise_id, category) is what makes
 workouts could both win. Index (set_log_id) serves the cascade and "which
 record did this set set?". A record attaches to the exercise that was
 _performed_, not to the planned slot: a substituted movement's best set is that
-movement's record.
+movement's record. Every transaction that writes a person's records — a
+finish, the backfill, an import upload, an answered name, an import discard —
+first takes that person's transaction-scoped advisory lock (key pair `8471025`
+and `hashtext(user_id)`), so two of them never lock record rows in opposite
+orders (WORKOUT_IMPORT.md "Lock order"). A discarded import's records are
+refilled from what remains rather than left empty.
 
 **estimated_1rms** — id, user_id FK, exercise_id FK, set_log_id FK, formula
 enum(`epley`,`brzycki`), value_kg numeric(6,2), calculated_at. Only for
@@ -732,9 +742,10 @@ steps. That order is the behaviour worth stating:
 1. Read `notification_preferences`. A missing row reads as every topic off —
    the honest state of a user who never opened the settings screen — and a
    topic that is off ends the send here.
-2. Read this user's `push_subscriptions`. No rows also ends it, deliberately
-   before step 3, so the dedupe key is not spent on an event nobody could have
-   been told about.
+2. Read this user's `push_subscriptions`, deleting any whose endpoint is not
+   on a browser push service (PWA.md "Web Push"). No rows left also ends it,
+   deliberately before step 3, so the dedupe key is not spent on an event
+   nobody could have been told about.
 3. Insert into `push_deliveries` as `sent`. The insert is the claim: a conflict
    on `dedupe_key` means somebody already sent this event and this caller
    stops. Only if every endpoint then failed is the row corrected — to
@@ -744,7 +755,8 @@ steps. That order is the behaviour worth stating:
 Writes come from two places and nowhere else. The settings screen replaces
 `notification_preferences` whole on every switch — a partial patch is refused,
 so a topic the user believes they turned off cannot survive a concurrent save.
-The subscribe route upserts on the endpoint. A 404 or 410 from the push service
+The subscribe route upserts on the endpoint, and only an endpoint on a browser
+push service. A 404 or 410 from the push service
 deletes the row by endpoint alone, not scoped to the user the send was for,
 because the endpoint being gone is a fact about the endpoint.
 

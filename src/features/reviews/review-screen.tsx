@@ -11,6 +11,7 @@ import { ReviewActions } from "@/features/reviews/review-actions";
 import { ReviewExerciseCard } from "@/features/reviews/review-exercise-card";
 import { ReviewSummaryTiles } from "@/features/reviews/review-summary-tiles";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, reviewKeys } from "@/lib/query/keys";
 import {
   computeCycleReview,
@@ -226,7 +227,7 @@ export function ReviewScreen({
         </section>
       ) : null}
 
-      {compute.isError ? (
+      {compute.isError && !isStaleAccountError(compute.error) ? (
         <p className="small err" role="alert" data-testid="compute-review-error">
           {compute.error.message}
         </p>
@@ -271,7 +272,7 @@ export function ReviewScreen({
                 {STALE_REASON}
               </p>
             ) : null}
-            {plan.isError ? (
+            {plan.isError && !isStaleAccountError(plan.error) ? (
               <p
                 className="small err"
                 role="alert"
@@ -280,7 +281,7 @@ export function ReviewScreen({
                 {plan.error.message}
               </p>
             ) : null}
-            {aiPlan.isError ? (
+            {aiPlan.isError && !isStaleAccountError(aiPlan.error) ? (
               <p className="small err" role="alert" data-testid="ai-plan-error">
                 {aiPlan.error.message}
               </p>

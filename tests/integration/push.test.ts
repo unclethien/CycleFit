@@ -10,7 +10,7 @@ import {
 } from "@/lib/push/contract";
 import { db, pool } from "@/server/db/client";
 import { pushDeliveries, pushSubscriptions, users } from "@/server/db/schema";
-import { createPushSender, type PushTransport } from "@/server/push/send";
+import { createPushSender, type PushHttp } from "@/server/push/send";
 import {
   claimDelivery,
   deletePushSubscription,
@@ -31,9 +31,10 @@ import {
  * `HH:MM` the screen offered, and "notify once" is the unique key on
  * `dedupe_key` rather than a check that could race with itself.
  *
- * The last case runs the real sender over the real tables with only the
- * transport doubled — the deduplication and the dead-endpoint sweep are
- * exactly the parts a mocked repository would let pass.
+ * The last cases run the real sender over the real tables with only the
+ * request builder and the pinned transport doubled — the deduplication, the
+ * dead-endpoint sweep and the removal of a stored endpoint that names no push
+ * service are exactly the parts a mocked repository would let pass.
  */
 
 const PUSH_ENV = {
@@ -54,7 +55,7 @@ let otherUserId = "";
 
 function subscription(overrides: Partial<PushSubscriptionInput> = {}) {
   return {
-    endpoint: "https://push.example.com/subscription/abc",
+    endpoint: "https://fcm.googleapis.com/fcm/send/abc",
     keys: { p256dh: "a-public-key", auth: "an-auth-secret" },
     ...overrides,
   } satisfies PushSubscriptionInput;
@@ -66,17 +67,29 @@ function preferences(
   return { ...DEFAULT_NOTIFICATION_PREFERENCES, ...overrides };
 }
 
-/** What `web-push` throws: an ordinary error carrying the HTTP status. */
-function pushError(statusCode: number): Error {
-  return Object.assign(new Error(`Received unexpected response code ${statusCode}`), {
-    statusCode,
-  });
-}
-
-function transport(
-  send: PushTransport["sendNotification"] = () => Promise.resolve({}),
-): PushTransport {
-  return { setVapidDetails: vi.fn(), sendNotification: vi.fn(send) };
+/**
+ * The request builder and the pinned transport, both doubled: the builder
+ * seals nothing and the transport answers each endpoint with the status the
+ * case gives it, so no socket is opened.
+ */
+function transport(status: (endpoint: string) => number = () => 201) {
+  const http = vi.fn<PushHttp>((url) =>
+    Promise.resolve({
+      ok: true as const,
+      status: status(url.toString()),
+      headers: new Headers(),
+      remoteAddress: "203.0.113.10",
+      readBody: () => Promise.resolve({ ok: true as const, bytes: new Uint8Array() }),
+      discard: () => undefined,
+    }),
+  );
+  return {
+    webpush: {
+      setVapidDetails: vi.fn(),
+      generateRequestDetails: vi.fn(() => ({ headers: {}, body: new Uint8Array([1]) })),
+    },
+    http,
+  };
 }
 
 async function storedRows() {
@@ -149,18 +162,18 @@ describe("subscriptions", () => {
     await upsertPushSubscription(userId, subscription());
     await upsertPushSubscription(
       userId,
-      subscription({ endpoint: "https://push.example.com/subscription/def" }),
+      subscription({ endpoint: "https://fcm.googleapis.com/fcm/send/def" }),
     );
     await upsertPushSubscription(
       otherUserId,
-      subscription({ endpoint: "https://push.example.com/subscription/ghi" }),
+      subscription({ endpoint: "https://fcm.googleapis.com/fcm/send/ghi" }),
     );
 
     const mine = await listPushSubscriptions(userId);
     expect(mine).toHaveLength(2);
     expect(mine.map((row) => row.endpoint).sort()).toEqual([
-      "https://push.example.com/subscription/abc",
-      "https://push.example.com/subscription/def",
+      "https://fcm.googleapis.com/fcm/send/abc",
+      "https://fcm.googleapis.com/fcm/send/def",
     ]);
     expect(mine[0]?.keys).toEqual({ p256dh: "a-public-key", auth: "an-auth-secret" });
   });
@@ -181,7 +194,7 @@ describe("subscriptions", () => {
     await upsertPushSubscription(userId, subscription());
     await db.insert(pushSubscriptions).values({
       userId,
-      endpoint: "https://push.example.com/subscription/broken",
+      endpoint: "https://fcm.googleapis.com/fcm/send/broken",
       keys: { p256dh: 42 },
     });
 
@@ -330,7 +343,7 @@ describe("the sender over the real tables", () => {
 
   it("sends an event once, however many times it is noticed", async () => {
     const double = transport();
-    const sender = createPushSender({ webpush: double, env: PUSH_ENV });
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
     await upsertPushSubscription(userId, subscription());
 
     const first = await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1");
@@ -338,7 +351,7 @@ describe("the sender over the real tables", () => {
 
     expect(first).toEqual({ status: "attempted", sent: 1, failed: 0, removed: 0 });
     expect(second).toEqual({ status: "duplicate" });
-    expect(double.sendNotification).toHaveBeenCalledTimes(1);
+    expect(double.http).toHaveBeenCalledTimes(1);
 
     const [delivery] = await db
       .select({ status: pushDeliveries.status, topic: pushDeliveries.topic })
@@ -351,24 +364,22 @@ describe("the sender over the real tables", () => {
     await upsertPushSubscription(userId, subscription());
 
     const double = transport();
-    const sender = createPushSender({ webpush: double, env: PUSH_ENV });
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
 
     expect(
       await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1"),
     ).toEqual({ status: "topic_off" });
-    expect(double.sendNotification).not.toHaveBeenCalled();
+    expect(double.http).not.toHaveBeenCalled();
     expect(await db.select().from(pushDeliveries)).toHaveLength(0);
   });
 
   it("forgets an endpoint the push service says is gone", async () => {
-    const gone = "https://push.example.com/subscription/gone";
+    const gone = "https://fcm.googleapis.com/fcm/send/gone";
     await upsertPushSubscription(userId, subscription());
     await upsertPushSubscription(userId, subscription({ endpoint: gone }));
 
-    const double = transport((target) =>
-      target.endpoint === gone ? Promise.reject(pushError(410)) : Promise.resolve({}),
-    );
-    const sender = createPushSender({ webpush: double, env: PUSH_ENV });
+    const double = transport((endpoint) => (endpoint === gone ? 410 : 201));
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
 
     const result = await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1");
 
@@ -386,11 +397,33 @@ describe("the sender over the real tables", () => {
     expect(rows[0]?.lastUsedAt).not.toBeNull();
   });
 
+  it("removes a stored endpoint that names no push service instead of sending to it", async () => {
+    // Written straight to the table, as a row stored before the route checked
+    // the host would have been.
+    const rogue = "http://127.0.0.1:9/internal";
+    await upsertPushSubscription(userId, subscription());
+    await upsertPushSubscription(userId, subscription({ endpoint: rogue }));
+
+    const double = transport();
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const result = await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1");
+    warn.mockRestore();
+
+    expect(result).toEqual({ status: "attempted", sent: 1, failed: 0, removed: 0 });
+    expect(double.http).toHaveBeenCalledOnce();
+    expect(double.http.mock.calls[0]?.[0]).toBe(subscription().endpoint);
+    expect((await storedRows()).map((row) => row.endpoint)).toEqual([
+      subscription().endpoint,
+    ]);
+  });
+
   it("records every endpoint gone as expired rather than as a failure", async () => {
     await upsertPushSubscription(userId, subscription());
 
-    const double = transport(() => Promise.reject(pushError(404)));
-    const sender = createPushSender({ webpush: double, env: PUSH_ENV });
+    const double = transport(() => 404);
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
 
     const result = await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1");
 
@@ -406,7 +439,7 @@ describe("the sender over the real tables", () => {
 
   it("says there is nowhere to send when the user has no browser subscribed", async () => {
     const double = transport();
-    const sender = createPushSender({ webpush: double, env: PUSH_ENV });
+    const sender = createPushSender({ ...double, env: PUSH_ENV });
 
     expect(
       await sender.sendToUser(userId, "cycle_ending", MESSAGE, "cycle:c1"),

@@ -1545,11 +1545,19 @@ export async function abandonSession(
 }
 
 /**
- * Records a day's check-in, replacing an earlier one for the same date.
+ * Records a day's check-in, patching an earlier one for the same date.
  *
  * The client mints an id for the insert, but the unique key is (user, date), so
  * a second check-in on the same day updates the row that already exists and the
  * result reports the id that actually holds the data.
+ *
+ * A check-in is not one form submitted whole. The bodyweight sheet sends a
+ * weight, the logger sends another, and the Today card sends recovery answers —
+ * all against the same row. So each recovery field carries its own answer or no
+ * answer at all: an omitted field is a question this submission did not ask and
+ * leaves the stored answer standing, while an explicit null is the user saying
+ * the value should be empty. Writing `?? null` here instead is what let a
+ * weigh-in erase the morning's energy, soreness, sleep and note.
  */
 export async function upsertCheckin(
   tx: TransactionRunner,
@@ -1558,26 +1566,36 @@ export async function upsertCheckin(
 ): Promise<Applied<{ checkinId: string; date: string }>> {
   const { payload } = operation;
 
+  /**
+   * Only the fields this submission actually answered.
+   *
+   * Built from presence rather than from truthiness, so a deliberate null
+   * survives into the write while an absent field never reaches it. On the
+   * insert side the unanswered columns are simply left out and the row starts
+   * with their nulls; on the update side they are not in the SET list at all.
+   */
+  const answered = stripUndefined({
+    energy: payload.energy,
+    soreness: payload.soreness,
+    sleepQuality: payload.sleepQuality,
+    notes: payload.notes,
+  });
+
   const [row] = await tx
     .insert(dailyCheckins)
     .values({
       id: operation.entityId,
       userId,
       date: payload.date,
-      energy: payload.energy,
-      soreness: payload.soreness,
-      sleepQuality: payload.sleepQuality,
-      notes: payload.notes,
+      ...answered,
     })
     .onConflictDoUpdate({
       target: [dailyCheckins.userId, dailyCheckins.date],
       set: {
-        energy: payload.energy ?? null,
-        soreness: payload.soreness ?? null,
-        sleepQuality: payload.sleepQuality ?? null,
-        notes: payload.notes ?? null,
+        ...answered,
         // Set explicitly: Drizzle's `$onUpdate` applies to `.update()`, not to
-        // the SET list of an upsert.
+        // the SET list of an upsert. It also keeps the SET list non-empty when
+        // a weight-only check-in answers no recovery question at all.
         updatedAt: new Date(),
       },
     })

@@ -171,8 +171,8 @@ rows waiting is larger than the sets carrying the name being asked about.
 ### Answering with a new exercise
 
 "Create new" is the library's own custom-exercise form
-(`/library/new`), unchanged: one path by which an exercise a person authored
-comes into being. The API also accepts the decision directly with a
+(`/library/new`): one path by which an exercise a person authored comes into
+being. The API also accepts the decision directly with a
 `createNew: { name, modality, muscleSlugs, equipmentSlugs }`, validated against
 the real taxonomy before anything is written — a mistyped muscle is refused
 rather than producing an exercise that belongs to no region and never appears in
@@ -181,6 +181,28 @@ the body map or the volume split.
 An exercise created this way carries no movement pattern, because the form does
 not ask for one. It is library-complete and plannable, but the structured rung
 and the template's pattern buckets will not see it until a pattern is added.
+
+**The way back.** The screen's link is
+`/library/new?importRun=<run id>&sourceName=<the file's name for it>` — a typed
+return context, never a return URL. The page reads each field exactly once,
+the run as a UUID and the name as non-blank and at most 200 characters (the
+mapping decision's own bound), and hands them to the form only after
+`findOwnedRun` confirms the run is the reader's workout import. A foreign,
+missing or malformed run leaves the form exactly as plain `/library/new`, and
+any other parameter (`returnTo`, `next`, …) is never read.
+
+With a context the name starts as the file spelled it, back and "Cancel" lead
+to `/history/import?run=<id>`, and creating the exercise replaces the form
+with `/history/import?run=<id>&sourceName=<name>&created=<exercise id>`. Every
+one of those addresses is assembled in `src/lib/imports/client.ts` from the
+validated fields, so no link can send the form's way out anywhere but this
+app's import screen. Creating the exercise answers nothing: the import page
+looks the exercise up and the screen offers it, as "Just created", on the row
+of the name it was made for. The offer needs the exercise to be active and the
+address to still carry that `created=`: the same run opened again from the list
+offers nothing. The mapping is written only when the person picks it, exactly
+as for a suggestion, and a second press before the screen catches up sends
+nothing more.
 
 ## What an imported workout is
 
@@ -193,12 +215,66 @@ only thing that asks "was this imported?" is the chip that says so.
 
 Every set is written `completed = true`: the file records what was done, and a
 set that was not done is not in it. That is also what makes the sets visible to
-`refreshSessionRecords`, which runs for each written session **inside the import
-transaction** and counts completed working sets only — so an imported personal
-best is a personal best from the moment the import commits.
+the records refresh, which runs once over every written session **inside the
+import transaction** and counts completed working sets only — so an imported
+personal best is a personal best from the moment the import commits.
 
 One transaction per upload, not per session. A file that fails half way through
-leaves no half-imported fortnight to reconcile by hand.
+leaves no half-imported fortnight to reconcile by hand. Inside it, the writes
+that grow with the file — the import records, one exercise's sets in one
+workout, and that workout's estimates — go in batches sized from the table's
+column count to stay under Postgres' 65,535 bind parameters
+(`src/server/db/bind-batches.ts`), in file order, so an upload of
+`MAX_IMPORT_ROWS` rows commits whole exactly as a small one does.
+
+## Discarding a run
+
+`DELETE /api/imports/[runId]` takes an optional JSON body,
+`{ expected: { workouts, sets } }` — the same pair a discard confirmation
+showed. Given, it is checked, under the same locks below, against what the
+delete would actually remove (`writtenCounts`, reading the run's sessions the
+same way `presentRun` does for `GET`): a mismatch means another tab answered a
+name or discarded the run between the read and this request, so nothing is
+deleted and the answer is `409 changed` instead. Omitted, the delete is
+unconditional, exactly as before this check existed, so an older client
+carries on working un-migrated. Another user's run is a 404 whatever the body
+says — the precondition only ever applies to a run this delete could reach.
+
+A discard deletes the run, its import records and every session it wrote, in
+one transaction. An imported set that holds a personal record takes that record
+with it (`personal_records.set_log_id` cascades), so the discard gives the title
+back rather than leaving the category empty:
+
+1. before the delete, it notes the (exercise, category) slots the run's sets
+   hold;
+2. it deletes the sessions, which takes their logs, sets, estimates and those
+   records with them;
+3. it fills each noted slot again from the person's remaining completed
+   history of that exercise, with the same `recordCandidates` and `beats` a
+   finish uses (`rebuildVacatedRecords` in `src/server/services/records.ts`).
+
+The history is completed sessions only, and in them ticked working sets only:
+a warm-up, an unticked set or a set of an abandoned workout is not a
+performance. Workouts logged in the app and other imports count alike. Each set
+is scored by the modality its log snapshotted, so a later correction to the
+exercise does not reinterpret it. A native 100 kg best beaten by an imported
+150 kg is therefore the best again after the discard, a later 90 kg is not, and
+an exercise with nothing eligible left has no record at all.
+
+A tie goes to the earliest set, in achieved-at order and then by set id, and
+the rebuilt row names that set and the instant it was done, not the time of
+the discard. Only the slots the run held are written: every other record keeps
+its row, and every surviving estimate is untouched. The rebuild reads only the
+exercises of those slots, a lookup the `exercise_logs (exercise_id, session_id)`
+index serves, never the person's whole history. If anything in it fails, the
+whole discard rolls back.
+
+The run's sessions are named by the run, never as a list of their ids, so the
+capture and the delete are one statement each whatever the run's size. A cycle
+review computed after a discard can count a rebuilt record inside its window,
+because the review counts records by `achieved_at`
+(`countRecordsInWindow` in `src/server/repositories/reviews.ts`) and a rebuilt
+record carries the date its older set was done.
 
 ## Repeats
 
@@ -214,16 +290,244 @@ Two different questions, answered separately:
 
 ## Limits and refusals
 
-| Refusal                                                | When                                                                     |
-| ------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `unsupported_type`                                     | not a CSV by content type or `.csv` name                                 |
-| `too_large`                                            | over 5 MB, decided from the upload's declared size before a byte is read |
-| `unknown_format`                                       | no importer claims the header                                            |
-| `empty`                                                | a header and no data rows                                                |
-| `too_many_rows`                                        | over 100,000 data rows                                                   |
-| `already_imported`                                     | this user has uploaded this exact file before                            |
-| `not_found`                                            | the run is not this user's (the same answer a missing one gets)          |
-| `unknown_exercise` / `slug_taken` / `unknown_taxonomy` | a mapping decision that cannot be applied                                |
+| Refusal                                                | When                                                                       |
+| ------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `unsupported_type`                                     | not a CSV by content type or `.csv` name, decided from the part headers    |
+| `too_large`                                            | over 5 MB, counted as the upload streams; the rest is never read           |
+| `unknown_format`                                       | no importer claims the header                                              |
+| `empty`                                                | a header and no data rows                                                  |
+| `too_many_rows`                                        | over 100,000 data rows                                                     |
+| `already_imported`                                     | this user has uploaded this exact file before                              |
+| `not_found`                                            | the run is not this user's, does not exist, or its id is not a UUID        |
+| `unknown_exercise` / `slug_taken` / `unknown_taxonomy` | a mapping decision that cannot be applied                                  |
+| `changed`                                              | a discard's `expected` counts no longer match what the delete would remove |
+
+The upload form carries only `file` and `unit` (at most 16 bytes), each at most
+once; anything else is a 400 before the file is read further. A refusal made
+mid-upload closes the connection, so a client still sending may see a reset
+rather than the answer (ARCHITECTURE.md "Auth").
+
+## Finding an import again
+
+`GET /api/imports/workouts?filter=pending|recent&cursor=…` lists the signed-in
+owner's workout-history runs, newest first, twenty to a page, as
+`{ runs, nextCursor }`. It is how a run left waiting on a name is found and
+resumed after the screen that started it is gone — import recovery, not a way
+of paging through workout history.
+
+- **`pending`** is every run with at least one record still `pending_mapping`,
+  whatever the run's `status`. An upload marks its run `completed` as soon as
+  it commits, so a run that is still waiting is usually a completed one.
+  **`recent`** is every run.
+- **A summary** is the run's id, file name, `startedAt`, status, the five
+  `counts` fields (`rowsSeen`, `imported`, `pending`, `skipped`, `failed`), and how many workouts and sets it has written. Never the file's rows,
+  its notes, or the names it waits on; the run's own endpoint
+  (`GET /api/imports/[runId]`) stays the one full answer, and is where resuming
+  starts.
+- **The order** is `started_at DESC, id DESC`, paged by keyset, so a newer
+  upload never shifts an older waiting run off the end and a page boundary
+  inside a tie of equal start times neither repeats nor skips one.
+- **The cursor** is opaque: `base64url(json).base64url(hmac)`, the JSON holding
+  the filter, the last run's `started_at` at microsecond precision and its id,
+  the HMAC keyed with `AUTH_SECRET` over the owner's id and the body. A cursor
+  that is malformed, edited, minted for another account or carried to the other
+  filter is a 400 before anything reaches SQL. Rotating `AUTH_SECRET` retires
+  every outstanding cursor, and the list starts again from its first page.
+- **Filter and cursor** are each accepted once; a missing or repeated filter, or
+  a repeated cursor, is a 400.
+
+The guard is `requireApiUser`, so the expected-owner header refuses a request
+built for a different account with a 403, as everywhere else. A run id that is
+not a UUID, a run that does not exist and another user's run all get the same
+404 from the run's own endpoints, so the answer never confirms that an id
+exists.
+
+No index was added for this: the list reads one person's runs through
+`import_runs (user_id)`, and the pending test is an `EXISTS` on
+`workout_import_records (import_run_id, status)`.
+
+### The screen
+
+`/history/import?run=<id>` is a run's one durable address. The page parses the
+awaited `searchParams` on the server and reads the run with the owner in the
+query (`readWorkoutImport`), so a reload or a shared link opens on it; a
+foreign, missing or non-UUID id is one "That import is not here" state that
+shows no file name and no count, with a way back to the list. The client reads
+the same parameter from the address bar with the same reader, so the two sides
+cannot disagree about which run an address names.
+
+- **The server's copy** is used only for the id it was read for, and is dated
+  with when it was read (`loadedAt`, passed as `initialDataUpdatedAt`). Moving
+  to another run in place never borrows it, and a copy older than the cache
+  would keep is shown while it is read again rather than as fresh.
+- **An upper-case id** opens the run, and the address bar is replaced with the
+  lower-case form every link and cache key uses.
+- **An upload** primes the run's cache entry with the upload's own answer and
+  pushes its address, so the run opens without a second read.
+- **With no run selected** the screen lists "Waiting for a name" (`pending`,
+  hidden when empty) and "Recent imports" (`recent`), each an infinite query
+  under `importKeys.list(filter)` whose "Show more" passes `nextCursor` back.
+  A 400 on a cursored page starts that list again from page one.
+- **Moving between the list and a run** writes a history entry with
+  `history.pushState`, which the App Router folds into `useSearchParams`; it is
+  a cache read, not a server navigation, so back and forward keep the
+  selection. A modified click still opens the address as a link. After a move
+  in place, never on the first load, the new view's heading takes focus: the
+  link that was pressed has left the page.
+- **A run discarded elsewhere** is found out the next time the screen reads or
+  answers it: a 404 caches the run as "not here" (`importKeys.run(id)` holds
+  `null`) and the screen says so.
+- **Discarding asks first.** "Discard this import" opens a centred confirmation
+  from the shared sheet store and sends nothing. It names the file and the
+  workouts and sets the run has written — `sessions` and their `setCount`, what
+  the delete removes, never `rowsSeen` — says the discard cannot be undone,
+  that records they set go back to the next best, and that remembered exercise
+  mappings remain. Focus lands on Cancel; Cancel, Escape and the backdrop close
+  it without a request, and both buttons are described by the counts and the
+  warning. The run id is taken when it opens, so a move to another run
+  meanwhile cannot change what it deletes. It reads the run's own cache entry,
+  so an answer saved while it is open updates the counts, and the confirm
+  button is disabled, with a status line saying why, while an answer of that
+  run is still saving (the mapping mutations share a key) or the run is being
+  read again ("Checking this import…", which lasts through the read's retries
+  of a 5xx). A ref guards against a second request from a double press, and
+  the confirmation is locked while the `DELETE` is in flight.
+- **A discard never waits for a connection.** The `DELETE` mutation uses
+  `networkMode: "always"`, so it is sent even when the device reports no
+  network and fails at once rather than pausing. A paused request would keep
+  the confirmation locked and then delete on reconnect with nobody asking.
+  It sends the `expected` workouts-and-sets pair the confirmation is showing at
+  the moment it is pressed. A refusal keeps the run, unlocks the confirmation,
+  shows the reason in a `role="alert"` line and puts focus back on the confirm
+  button to try again; nothing is sent later on its own. A 404 is treated as
+  already gone. A `409 changed` — another tab answered a name or discarded the
+  run since this sheet read it — reads the run again to show the counts it now
+  holds and says, regardless of the server's own wording, "This import changed
+  since you opened it. Check the numbers and confirm again."; pressing confirm
+  again sends the refreshed pair. Every other reason is the server's own
+  message when it sent one. A request that got no answer reads "Discarding an
+  import needs a connection. Reconnect and try again." while the device is
+  offline and "Could not reach CycleFit. Check your connection and try again."
+  otherwise; a 5xx with no message of the server's (a proxy's error page) reads
+  "Could not reach CycleFit. Try again in a moment.", and any other status
+  without one reads "Could not discard that import. Try again in a moment."
+  The browser's "Failed to fetch" and a bare status are never shown, and
+  neither is mistaken for `changed`: that copy only replaces the server's when
+  the reason code itself says so.
+- **After a discard** the run's cache entry becomes `null`, with any read of
+  it still in flight cancelled first so an answer from before the delete
+  cannot put the run back (a saved name answer cancels such a read the same
+  way). The lists, every `statsKeys` answer and the workout snapshots
+  (`workoutKeys.snapshots()`, for "last time") are invalidated, and
+  `router.refresh()` drops the server-rendered history from the router's
+  cache. The offline queue is not touched. The address is replaced with the
+  list's only while it still names that run, so back does not return to it.
+
+## Concurrency
+
+Every mutation of an existing run — answering a name, discarding the run —
+opens its transaction by locking the owned run row `FOR UPDATE`, with the owner
+and kind in the locking read, and reads the waiting records only once it holds
+the lock. Two mutations of one run are therefore serialised, and the second
+sees what the first committed:
+
+- **The same answer twice**, in sequence or at once, writes each waiting
+  workout once. The second finds the records already `imported`.
+- **Two different answers at once** for one workout that needs both: the
+  second finds the first's remembered name and writes the workout whole.
+- **An answer against a discard.** Whichever reaches the run first wins
+  outright. If the answer does, it completes, and the discard then deletes
+  every session it wrote along with the rest. If the discard does, the answer
+  finds no run and is a 404 with nothing of it applied, the remembered name
+  included. A session never outlives its run unattributed, and the counts
+  identity holds on every committed state.
+
+The answer a mapping returns is read inside its own transaction, so it is the
+state that mapping committed rather than whatever happened next.
+
+**Lock order.** Within a transaction that mutates a run, in the order the code
+takes them:
+
+1. the `import_runs` row, first and only once. An upload's run row is its own
+   insert, which nothing else can be waiting on;
+2. the owner's records lock, a transaction-scoped advisory lock on the key
+   pair `8471025` and `hashtext(user_id)`, held until commit or rollback
+   (`lockOwnerRecords` in `src/server/services/records.ts`);
+3. an answer's remembered name (`exercise_name_mappings`);
+4. the sessions it writes or deletes (`workout_sessions`), with their
+   `exercise_logs` and `set_logs`;
+5. `personal_records` and `estimated_1rms` — read `FOR UPDATE` and upserted by
+   the one records refresh over every written session, or, for a discard,
+   deleted by cascade with its sets and then rebuilt;
+6. last, the run's `workout_import_records`. An answer marks them `imported`
+   or `skipped_duplicate` only after every session and its records refresh are
+   written; a discard reaches them through the `set null` of its session
+   delete and the cascade of the run delete.
+
+Nothing may lock an import run while already holding any of the later rows, and
+nothing may take the records lock while holding a record row. A workout finish
+takes its own session row, then the records lock (the refresh takes it before
+it reads a record), then the records; the backfill takes the records lock
+first. Neither ever takes a run lock, and nothing that holds the records lock
+waits for a workout still being logged: an import only inserts new sessions and
+deletes its own completed ones.
+
+Every transaction that writes a person's records therefore queues on that one
+lock before it touches a record row, and the lock is what orders two runs of
+one person, and a run against a finish. The cycles the per-run order left open
+are closed:
+
+- two import writes on different runs of one person — two answers, an answer
+  and an upload, two uploads, or an import write and the discard of another
+  run;
+- a workout finish against an import discard, where the finish's refresh and
+  the discard's cascade used to lock the same person's records in opposite
+  orders.
+
+Before the lock, these reproduced as Postgres `40P01` in 50 of 50 pairs of
+answers, 8 of 10 answer-and-upload pairs, 9 of 10 pairs of uploads and up to 5
+of 50 finish-and-discard pairs (10 of 10 with the finish held between two record
+rows); with it, none did. `tests/integration/records-rebuild.test.ts` holds
+the lock from another connection and proves each of these writes queues on it.
+Without the run lock, an answer and a discard of the same run deadlocked on the
+run row and the records, each taken first by one of them; the run lock still
+serialises those two.
+
+The cost is that one person's record writes run one at a time: a finish waits
+for the whole of an upload, answer or discard of the same person that is
+already writing. `MAX_IMPORT_ROWS` does not keep that wait short; it lasts as
+long as the other transaction. Measured on a development machine:
+
+- a discard of a 6,500-set run, by a person with 98,700 sets in all, takes
+  about half a second. It took 44 s before the import records were indexed
+  on `set_log_id`, with 91,000 of them in the table: every deleted set
+  scanned all of them;
+- into a database holding no other history, an upload of 100,000 rows in 8
+  workouts takes about 13 s, and one of 100,000 rows in 5,000 workouts of 20
+  sets about 84 s; a finish started behind either waited that long.
+
+The upload writes every workout first and then refreshes records once over
+all of them, in the order they were written (`refreshRecordsForSessions`):
+one read of the new sets, one comparison against the stored bests, and one
+write per record slot. It leaves the rows a refresh after each workout would,
+ties included. An answered name does the same for the workouts it releases,
+and marks their import records in one statement per bind-limited batch.
+Refreshing after each workout re-read the sets every time and took 3 minutes
+for the 5,000-workout upload. What remains grows faster than the number of
+workouts only on statistics taken while the tables were nearly empty: each
+workout's exercise logs and sets are inserted one workout at a time, and on
+those statistics every insert gets slower as the upload grows — the set
+inserts took 44 of the 84 s. With a comparable history analysed in, the same
+upload takes about 20 s, and 20,000 rows in 1,000 workouts about 4 s (7.9 s
+without). Two people only wait on each other through a collision of the 32-bit
+hash. The duplicate check of an upload also reads after the lock, so two
+overlapping uploads at once import each workout once.
+
+An answer that creates a new exercise creates it through the custom-exercise
+writer, which commits on its own before the run is locked. Ownership is checked
+first, so a foreign or missing run never creates one; a discard that lands in
+the gap between that check and the lock leaves the new exercise in the
+person's library, where it belongs to them either way.
 
 ## What is not imported
 
@@ -242,15 +546,16 @@ Two different questions, answered separately:
 
 ## Where the code lives
 
-| Concern                           | File                                         |
-| --------------------------------- | -------------------------------------------- |
-| CSV grammar                       | `src/server/imports/csv.ts`                  |
-| Importer contract, counts helpers | `src/server/imports/workouts/contract.ts`    |
-| The Strong reader                 | `src/server/imports/workouts/strong.ts`      |
-| Detection                         | `src/server/imports/workouts/registry.ts`    |
-| Staging, matching, transactions   | `src/server/services/workout-import.ts`      |
-| SQL                               | `src/server/repositories/workout-imports.ts` |
-| Wire shapes, limits               | `src/lib/imports/contract.ts`                |
-| Client                            | `src/lib/imports/client.ts`                  |
-| Endpoints                         | `src/app/api/imports/**`                     |
-| Screen                            | `src/features/history/import-screen.tsx`     |
+| Concern                           | File                                                                          |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| CSV grammar                       | `src/server/imports/csv.ts`                                                   |
+| Importer contract, counts helpers | `src/server/imports/workouts/contract.ts`                                     |
+| The Strong reader                 | `src/server/imports/workouts/strong.ts`                                       |
+| Detection                         | `src/server/imports/workouts/registry.ts`                                     |
+| Staging, matching, transactions   | `src/server/services/workout-import.ts`                                       |
+| SQL                               | `src/server/repositories/workout-imports.ts`                                  |
+| Wire shapes, limits               | `src/lib/imports/contract.ts`                                                 |
+| Client, screen addresses          | `src/lib/imports/client.ts`                                                   |
+| Endpoints                         | `src/app/api/imports/**`                                                      |
+| Screen                            | `src/features/history/import-screen.tsx`                                      |
+| Screen and form pages             | `src/app/(app)/history/import/page.tsx`, `src/app/(app)/library/new/page.tsx` |

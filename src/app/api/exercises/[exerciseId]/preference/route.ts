@@ -8,7 +8,12 @@ import {
 import { requireApiUser } from "@/server/auth/middleware";
 import { db } from "@/server/db/client";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
-import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import {
+  apiError,
+  enforceRateLimit,
+  isPayloadTooLarge,
+  parseJsonBody,
+} from "@/server/http/request";
 import { findExerciseNamesByIds } from "@/server/repositories/exercises";
 import { readOne, setFlags } from "@/server/repositories/user-exercise-preferences";
 
@@ -41,6 +46,7 @@ export async function PUT(
 
   const body = await parseJsonBody(request, exercisePreferenceUpdateSchema);
   if (!body.ok) {
+    if (isPayloadTooLarge(body.response)) return body.response;
     return apiError("bad_request", "That is not a preference this endpoint accepts.");
   }
 

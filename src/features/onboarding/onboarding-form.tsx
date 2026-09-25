@@ -37,8 +37,9 @@ import {
   type OnboardingInput,
 } from "@/lib/onboarding/profile";
 import { deviceTimeZone } from "@/lib/profile/timezone";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
-import { cycleKeys, onboardingKeys } from "@/lib/query/keys";
+import { cycleKeys, onboardingKeys, settingsKeys } from "@/lib/query/keys";
 import type { OnboardingState } from "@/server/repositories/profile";
 import type { EquipmentOption } from "@/server/repositories/taxonomy";
 
@@ -280,6 +281,13 @@ export function OnboardingForm({
       });
       // The full read really is stale — this form is what changed it.
       void queryClient.invalidateQueries({ queryKey: onboardingKeys.state() });
+      /**
+       * So is the Settings read. The app layout's appearance sync holds it
+       * with no stale time, fetched before these answers existed, so Settings
+       * would otherwise open with the goal and height blank — and a save from
+       * that form would write the blanks back over what was just answered.
+       */
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.preferences() });
     },
   });
 
@@ -405,13 +413,13 @@ export function OnboardingForm({
           />
         ) : null}
 
-        {save.isError ? (
+        {save.isError && !isStaleAccountError(save.error) ? (
           <p className="small err" role="alert" data-testid="submit-error">
             {save.error.message}
           </p>
         ) : null}
 
-        {land.isError ? (
+        {land.isError && !isStaleAccountError(land.error) ? (
           <p className="small err" role="alert" data-testid="planning-error">
             {land.error.message} Your answers are saved. Try again, or{" "}
             <Link href="/plan/new">plan manually</Link> instead.

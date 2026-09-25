@@ -1,20 +1,83 @@
 import type { useRouter } from "next/navigation";
 
+import { documentAccountCoordinator } from "@/features/auth/account-provider";
 import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import { toast } from "@/features/ui/sheet-store";
+import { replaceDocumentLocation } from "@/lib/auth/document-navigation";
 
 type AppRouter = ReturnType<typeof useRouter>;
 
+export type SignOutResult = { signedOut: true } | { signedOut: false; message: string };
+
+const LOGIN_PATH = "/login";
+
+const OFFLINE =
+  "You're offline, so CycleFit couldn't sign you out. You're still signed in on this device.";
+const REFUSED = "Sign-out didn't go through. You're still signed in.";
+
 /**
- * Ends the session and leaves for the login screen.
+ * Ends the session and leaves for the login screen, as one account transition.
  *
- * The drain stops before the navigation: sign-out is a soft navigation, so the
- * module-level engine outlives it and would keep delivering this user's queued
- * operations under whatever session comes next. Their queue itself is named
- * after them and stays on the device, waiting for them to sign back in.
+ * 1. `begin`, which blocks this account's screens at once and tells other tabs
+ *    to recheck.
+ * 2. Stop the sync engine and forget its queue handle, before the session
+ *    changes, so no new delivery of this user's queued operations starts. One
+ *    already in flight carries their queue-owner header, which any other
+ *    session is refused under. That is all it does to the queue: the rows
+ *    are theirs, named after them, and wait on the device for them to sign
+ *    back in. Nothing in IndexedDB or site storage is deleted.
+ * 3. Ask the server to end the session, and check the answer.
+ * 4. `verify`: the server, not the logout response, says who is signed in now.
+ * 5. Signed out → a fresh document on the login screen. Still signed in — the
+ *    request failed, was refused or never left the device — → the account
+ *    comes back in a fresh epoch and the user is told plainly that they are
+ *    still signed in. Resolving fetch is not evidence the session ended.
+ *
+ * The router is accepted for the callers' sake and not used: the navigation is
+ * a full-document one, so nothing rendered for this account survives it.
  */
-export async function signOut(router: AppRouter): Promise<void> {
-  await fetch("/api/auth/logout", { method: "POST" });
+export async function signOut(router?: AppRouter): Promise<SignOutResult> {
+  void router;
+  const coordinator = documentAccountCoordinator();
+
+  coordinator?.begin({ destination: LOGIN_PATH });
   resetSyncEngine();
-  router.push("/login");
-  router.refresh();
+
+  let logout: "ended" | "refused" | "unreachable";
+  try {
+    const response = await fetch("/api/auth/logout", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    logout = response.ok ? "ended" : "refused";
+  } catch {
+    logout = "unreachable";
+  }
+
+  if (coordinator === null) {
+    // Only outside the app's providers; there is no account state to settle.
+    if (logout === "ended") {
+      replaceDocumentLocation(LOGIN_PATH);
+      return { signedOut: true };
+    }
+    return { signedOut: false, message: logout === "unreachable" ? OFFLINE : REFUSED };
+  }
+
+  await coordinator.verify();
+  const answer = coordinator.getAcceptedSession();
+  // The server's own answer decides when it gave one; otherwise the logout
+  // response is the only evidence there is.
+  const signedOut = answer !== null ? answer.user === null : logout === "ended";
+
+  if (signedOut) {
+    coordinator.replaceDocument(LOGIN_PATH);
+    return { signedOut: true };
+  }
+
+  const message = logout === "unreachable" ? OFFLINE : REFUSED;
+  // A departure the verification found — someone else signed in meanwhile —
+  // is already replacing the document; there is nobody left to tell.
+  if (!coordinator.isBlocked()) toast(message);
+  return { signedOut: false, message };
 }

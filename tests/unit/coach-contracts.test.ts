@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
+import { z } from "zod";
 import {
+  coachClientCapabilitySchema,
   coachCompletionSchema,
   coachSendSchema,
   COACH_RESPONSE_CHARACTER_LIMIT,
   COACH_USER_MESSAGE_LIMIT,
 } from "@/lib/coach/contracts";
+import { hashPayload } from "@/server/workouts/payload-hash";
 import {
   planChangeApprovalSchema,
   planChangeRequestSchema,
@@ -85,6 +88,42 @@ describe("private coach message contracts", () => {
         proposalId: uuidv7(),
       }),
     ).toMatchObject({ text: "A response" });
+  });
+
+  /**
+   * What a client build can display is not part of what it asked.
+   *
+   * `beginCoachTurn` hashes the parsed send to decide whether a repeated
+   * request id is the same request. If capabilities were inside that object, an
+   * installed PWA that updated between a failed send and its retry would hash
+   * differently and be refused as a conflict — the one moment a replay matters
+   * most. So the field rides beside the request, and this pins that.
+   */
+  it("keeps client capabilities out of the hashed request", () => {
+    // The send schema itself does not know the field, so it cannot reach the hash.
+    expect(
+      coachSendSchema.safeParse({ ...send, capabilities: ["swap_days"] }).success,
+    ).toBe(false);
+    expect(hashPayload(coachSendSchema.parse(send))).toBe(
+      hashPayload(coachSendSchema.parse({ ...send })),
+    );
+
+    // The route's body schema is where it is accepted, and it is optional:
+    // absent is a build from before capabilities existed, which is the oldest
+    // client and therefore the safest default.
+    const body = coachSendSchema.omit({ threadId: true }).extend({
+      capabilities: z.array(coachClientCapabilitySchema).optional(),
+    });
+    const { threadId: _threadId, ...withoutThread } = send;
+    expect(body.safeParse(withoutThread).success).toBe(true);
+    expect(body.parse(withoutThread).capabilities).toBeUndefined();
+    expect(
+      body.parse({ ...withoutThread, capabilities: ["swap_days"] }).capabilities,
+    ).toEqual(["swap_days"]);
+    // A capability this build does not know is a malformed claim, not a new one.
+    expect(
+      body.safeParse({ ...withoutThread, capabilities: ["delete_everything"] }).success,
+    ).toBe(false);
   });
 });
 

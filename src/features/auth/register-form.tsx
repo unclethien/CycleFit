@@ -12,7 +12,7 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { Button, TextField } from "@/components/controls";
@@ -23,6 +23,8 @@ import { usernameSchema } from "@/lib/auth/username";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { authKeys } from "@/lib/query/keys";
 
+import { useAccountCoordinator } from "./account-provider";
+import { signInThenReplace } from "./account-transition";
 import { PasswordField } from "./password-field";
 
 type FieldName = "username" | "displayName" | "password";
@@ -49,7 +51,7 @@ const AUTH_ERROR_ID = "register-error";
  * line at the bottom of the page.
  */
 export function RegisterForm() {
-  const router = useRouter();
+  const coordinator = useAccountCoordinator();
   const searchParams = useSearchParams();
 
   const [username, setUsername] = useState("");
@@ -74,18 +76,16 @@ export function RegisterForm() {
       password: string;
       inviteToken?: string;
     }) =>
-      fetchJson<{ ok: true; isFirstUser: boolean }>("/api/auth/password/register", {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => {
       // The walkthrough runs once, here, while it is still obvious why the app
-      // is asking to be installed. `refresh()` as well as `push()`: the server
-      // has to re-render with the new session cookie or `/install` still sees a
-      // signed-out request.
-      router.push("/install");
-      router.refresh();
-    },
+      // is asking to be installed. Creating the account signs it in, so this is
+      // an account transition ending in a fresh document, like sign-in.
+      signInThenReplace(coordinator, "/install", async () => {
+        await fetchJson<{ ok: true; isFirstUser: boolean }>(
+          "/api/auth/password/register",
+          { method: "POST", body: JSON.stringify(input) },
+        );
+        return true;
+      }),
   });
 
   /**

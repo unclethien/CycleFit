@@ -8,6 +8,7 @@ import { Button, Check } from "@/components/controls";
 import { SkipPreviewDetails } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
+import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
 import {
   approvePlanChange,
   PLAN_CONTROL_UNAVAILABLE,
@@ -17,6 +18,7 @@ import {
   type RestDayPreview,
 } from "@/lib/cycles/plan-change-client";
 import { newOperationId } from "@/lib/offline/uuid";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
 
@@ -61,6 +63,8 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
       );
       setRequestId(newOperationId());
     } catch (caught) {
+      // Asked for an account that has since left; there is nothing to say here.
+      if (isStaleAccountError(caught)) return;
       setReview(null);
       setError(
         caught instanceof Error ? caught.message : "Could not preview the change.",
@@ -72,12 +76,16 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
 
   async function confirm(): Promise<void> {
     if (!review || !requestId) return;
+    // The change is recorded and approved for the account that reviewed it.
+    const account = activeAccount();
     setBusy(true);
     setError(null);
     try {
       // Re-ask the queue right before approving: a set logged while the preview
       // was open is a reason to stop, not something to move the plan under.
       const fresh = await engine!.refreshState();
+      // A local read, so nothing else notices a sign-in that landed during it.
+      assertAccountCurrent(account);
       if (planControlAvailability(fresh) !== "ready")
         throw new Error(
           PLAN_CONTROL_UNAVAILABLE[
@@ -111,6 +119,8 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
       router.refresh();
     } catch (caught) {
+      // Abandoned for an account that has left: none of this is theirs to see.
+      if (isStaleAccountError(caught)) return;
       // Whatever refused, the reviewed plan may no longer be the live one.
       setReview(null);
       setError(

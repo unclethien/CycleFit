@@ -37,6 +37,7 @@ import { openLicenceSheet } from "@/features/settings/licence-sheet";
 import { openInstallHelpSheet } from "@/features/pwa/install-help-sheet";
 import { NotificationsSection } from "@/features/settings/notifications-section";
 import { applyAppearance } from "@/features/ui/theme";
+import { activeAccount, isAccountCurrent } from "@/lib/auth/active-account";
 import {
   EFFORT_SCALE_LABELS,
   TRAINING_EXPERIENCE_LABELS,
@@ -283,21 +284,32 @@ function PreferencesForm({
    * Appearance previews as it is picked, without touching the mirror the
    * pre-paint script reads: an unsaved pick must not survive a reload. Leaving
    * the screen puts the last SAVED choice back, so a preview never outlives
-   * the form that made it.
+   * the form that made it — unless the screen is leaving because the account
+   * changed, when the page's colours are the next account's to set, not this
+   * one's to restore.
    */
   const saved = useRef({ theme: initial.theme, accent: initial.accent });
   useEffect(() => {
-    applyAppearance({ theme, accent }, { mirror: false });
+    applyAppearance({ theme, accent });
   }, [theme, accent]);
-  useEffect(() => () => applyAppearance(saved.current), []);
+  useEffect(() => {
+    const account = activeAccount();
+    return () => {
+      if (account === null || isAccountCurrent(account)) applyAppearance(saved.current);
+    };
+  }, []);
 
   const save = useMutation({
+    // The account the save is for, checked again when it lands: a save the
+    // next account's screen did not make must not paint or mirror anything.
+    onMutate: () => activeAccount(),
     mutationFn: (input: Preferences) =>
       fetchJson<{ preferences: Preferences }>("/api/settings/preferences", {
         method: "PUT",
         body: JSON.stringify(input),
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, _input, account) => {
+      if (account != null && !isAccountCurrent(account)) return;
       queryClient.setQueryData<PreferencesPayload>(settingsKeys.preferences(), (old) =>
         old ? { ...old, preferences: result.preferences } : old,
       );
@@ -305,7 +317,7 @@ function PreferencesForm({
         theme: result.preferences.theme,
         accent: result.preferences.accent,
       };
-      applyAppearance(saved.current);
+      applyAppearance(saved.current, { mirrorFor: account?.ownerId ?? null });
       // The logger reads these from the snapshot and `/today` reads the unit
       // from the onboarding status; both are stale the moment this saved.
       void queryClient.invalidateQueries({ queryKey: workoutKeys.snapshots() });

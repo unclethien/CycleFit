@@ -8,6 +8,7 @@ import { Button, FieldError } from "@/components/controls";
 import { PasswordField } from "@/features/auth/password-field";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { passwordSchema } from "@/lib/auth/password";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 /**
@@ -66,7 +67,9 @@ export function PasswordSheet({
     });
   }
 
-  const error = invalid ?? (save.isError ? save.error.message : undefined);
+  const error =
+    invalid ??
+    (save.isError && !isStaleAccountError(save.error) ? save.error.message : undefined);
 
   return (
     <>

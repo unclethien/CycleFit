@@ -14,6 +14,19 @@ import { z } from "zod";
 export const FFMPEG_BINARY = "ffmpeg";
 export const FFPROBE_BINARY = "ffprobe";
 
+/**
+ * The only protocol either binary may open, as an input option ahead of the
+ * input it governs.
+ *
+ * Both are handed a stored path, and both will follow a URL instead: as the
+ * input itself, through `concat:` or `tcp://`, or from inside a playlist the
+ * file turns out to be. The allowlist is inherited by every nested open, so a
+ * crafted HLS or concat file can reach nothing but local files either. No call
+ * reads stdin or writes stdout through ffmpeg's I/O — ffprobe prints its JSON
+ * to the process's stdout, which is not a protocol — so `pipe` is not needed.
+ */
+const LOCAL_FILES_ONLY = ["-protocol_whitelist", "file"] as const;
+
 /** How many frames a video is sampled at by default. */
 export const DEFAULT_FRAME_COUNT = 6;
 
@@ -61,6 +74,7 @@ export function ffprobeArgs(path: string): string[] {
   return [
     "-v",
     "error",
+    ...LOCAL_FILES_ONLY,
     "-select_streams",
     "v:0",
     "-show_entries",
@@ -166,6 +180,7 @@ export function ffmpegFrameArgs({
     "-loglevel",
     "error",
     "-y",
+    ...LOCAL_FILES_ONLY,
     "-ss",
     String(Math.max(0, atSeconds)),
     "-i",

@@ -29,6 +29,7 @@ import type {
   NormalizedCandidate,
 } from "@/lib/inspiration/contract";
 import { EXERCISE_MODALITIES } from "@/lib/exercises/list-params";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { inspirationKeys } from "@/lib/query/keys";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
@@ -570,7 +571,7 @@ function NameForm({ inspirationId }: { inspirationId: string }) {
         aria-label="Exercise name"
         data-testid="candidate-name"
       />
-      {save.isError ? (
+      {save.isError && !isStaleAccountError(save.error) ? (
         <p className="small err" role="alert" data-testid="candidate-name-error">
           {save.error.message === "" ? "Could not save that name." : save.error.message}
         </p>
@@ -624,6 +625,8 @@ function DeleteConfirm({
               close();
             })
             .catch((cause: unknown) => {
+              // Asked for an account that has since left; nothing to say here.
+              if (isStaleAccountError(cause)) return;
               setError(cause instanceof Error ? cause.message : "Could not delete it.");
               setBusy(false);
             });
@@ -632,7 +635,12 @@ function DeleteConfirm({
         {busy ? "Deleting…" : "Delete"}
       </Button>
       <div style={{ height: 8 }} />
-      <Button variant="ghost" onClick={close} data-testid="inspiration-delete-cancel">
+      <Button
+        variant="ghost"
+        onClick={close}
+        data-autofocus
+        data-testid="inspiration-delete-cancel"
+      >
         Keep it
       </Button>
     </div>
@@ -799,7 +807,9 @@ export function InspirationReviewScreen({
                   taxonomy={taxonomy}
                   deciding={decidingId === candidate.id && decide.isPending}
                   error={
-                    decide.isError && decidingId === candidate.id
+                    decide.isError &&
+                    !isStaleAccountError(decide.error) &&
+                    decidingId === candidate.id
                       ? decide.error.message === ""
                         ? "Could not record that decision."
                         : decide.error.message

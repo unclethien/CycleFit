@@ -47,7 +47,7 @@ export const planChangeRequests = pgTable(
       .references(() => trainingCycles.id, { onDelete: "cascade" }),
     requestId: uuid("request_id").notNull(),
     payloadHash: text("payload_hash").notNull(),
-    kind: text("kind", { enum: ["reset", "skip", "edit"] }).notNull(),
+    kind: text("kind", { enum: ["reset", "skip", "edit", "swap"] }).notNull(),
     baseRevision: integer("base_revision").notNull(),
     contextHash: text("context_hash").notNull(),
     draftId: uuid("draft_id").references(() => planDrafts.id, { onDelete: "set null" }),
@@ -67,7 +67,10 @@ export const planChangeRequests = pgTable(
     index("plan_change_requests_cycle_idx").on(t.cycleId),
     index("plan_change_requests_draft_idx").on(t.draftId),
     check("plan_change_requests_revision_check", sql`${t.baseRevision} >= 0`),
-    check("plan_change_requests_kind_check", sql`${t.kind} in ('reset','skip','edit')`),
+    check(
+      "plan_change_requests_kind_check",
+      sql`${t.kind} in ('reset','skip','edit','swap')`,
+    ),
     check(
       "plan_change_requests_status_check",
       sql`${t.status} in ('pending','applied','rejected','cancelled','stale')`,

@@ -5,6 +5,11 @@ import type { z } from "zod";
 import { env } from "@/server/env";
 
 import {
+  declaredLengthExceeds,
+  discardBody,
+  readBoundedBody,
+} from "@/server/http/bounded-body";
+import {
   checkRateLimit,
   clientKey,
   peekRateLimit,
@@ -108,14 +113,47 @@ function rateLimited(retryAfterSeconds: number): NextResponse {
   });
 }
 
+function payloadTooLarge(headers?: Record<string, string>): NextResponse {
+  return apiError(
+    "payload_too_large",
+    "Request body is too large.",
+    headers ? { headers } : undefined,
+  );
+}
+
+/**
+ * Whether a `parseJsonBody` refusal was the size cap rather than the content.
+ *
+ * For a route that answers a body it cannot use in its own words: a 400 tells
+ * the client to fix the fields, a 413 that the request can never succeed at
+ * this size, so the second must reach the client as it was issued.
+ */
+export function isPayloadTooLarge(response: Response): boolean {
+  return response.status === STATUS_BY_CODE.payload_too_large;
+}
+
 export type ParsedBody<T> =
   { ok: true; data: T } | { ok: false; response: NextResponse };
 
 /**
  * Reads a JSON body under a size cap and validates it with a Zod schema.
  *
- * The cap is checked against the actual bytes read, not just `Content-Length`,
- * because that header is caller-supplied and can lie.
+ * The cap is enforced on the bytes as they arrive (`readBoundedBody`): the
+ * stream is cancelled at the first chunk that would cross it, and only a body
+ * already known to fit is decoded and parsed. `Content-Length` is consulted
+ * only to refuse early — it is caller-supplied and can lie in either direction,
+ * so a small declaration is still counted and a missing one changes nothing.
+ * The bound is on what this process retains, copies and asks for; the one chunk
+ * the runtime had already read when the cap was crossed is outside any
+ * application reader's control.
+ *
+ * How each 413 reaches the client differs. A declared oversize is answered
+ * before a byte is read and arrives intact on a connection that stays alive —
+ * though the server still reads and discards the declared body afterwards.
+ * An overflow found mid-stream is answered with `Connection: close`, because
+ * the rest of that body is left unread on the connection; a client still
+ * uploading at that point may see the connection reset instead of the 413.
+ * A refusal by `byteLimitForBody` read the whole body and is an ordinary 413.
  *
  * An absent body reads as `{}` rather than as malformed JSON. An endpoint whose
  * input is entirely optional should accept "do the thing" with nothing to say,
@@ -128,27 +166,31 @@ export async function parseJsonBody<S extends z.ZodType>(
   maxBytes: number = MAX_JSON_BODY_BYTES,
   byteLimitForBody?: (body: unknown) => number,
 ): Promise<ParsedBody<z.infer<S>>> {
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+  if (declaredLengthExceeds(request.headers, maxBytes)) {
+    discardBody(request.body, maxBytes);
+    return { ok: false, response: payloadTooLarge() };
+  }
+
+  const read = await readBoundedBody(request.body, maxBytes);
+  if (!read.ok) {
     return {
       ok: false,
-      response: apiError("payload_too_large", "Request body is too large."),
+      response:
+        // Reading stopped partway, so the rest of this body is still on the
+        // connection and nothing will read it: kept alive, the next request
+        // on it would hang until the server's keep-alive timeout reset it.
+        // Closing costs one reconnect and keeps a pooling proxy from handing
+        // that dead connection to someone else's request.
+        read.reason === "too_large"
+          ? payloadTooLarge({ Connection: "close" })
+          : apiError("bad_request", "Could not read body."),
     };
   }
 
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return { ok: false, response: apiError("bad_request", "Could not read body.") };
-  }
-
-  if (Buffer.byteLength(raw, "utf8") > maxBytes) {
-    return {
-      ok: false,
-      response: apiError("payload_too_large", "Request body is too large."),
-    };
-  }
+  // The same decoding `request.text()` applied: UTF-8, a leading BOM dropped,
+  // malformed sequences replaced rather than thrown. Decoded once, over the
+  // whole body, so a code point split across two chunks arrives intact.
+  const raw = new TextDecoder().decode(read.bytes);
 
   let parsedJson: unknown;
   try {
@@ -159,14 +201,13 @@ export async function parseJsonBody<S extends z.ZodType>(
 
   // A shared endpoint may accept a larger start tree while retaining the
   // ordinary mutation limit, including whitespace and keys the schema strips.
-  if (
-    byteLimitForBody &&
-    Buffer.byteLength(raw, "utf8") > byteLimitForBody(parsedJson)
-  ) {
-    return {
-      ok: false,
-      response: apiError("payload_too_large", "Request body is too large."),
-    };
+  // Measured on the wire bytes, not the decoded string, so it is the same
+  // quantity the stream cap counted. The kind that picks the limit is a field
+  // inside the JSON, so this can only run after the whole body is parsed: on
+  // such an endpoint every body may cost up to `maxBytes` of reading before a
+  // smaller limit is known to apply.
+  if (byteLimitForBody && read.bytes.byteLength > byteLimitForBody(parsedJson)) {
+    return { ok: false, response: payloadTooLarge() };
   }
 
   const result = schema.safeParse(parsedJson);

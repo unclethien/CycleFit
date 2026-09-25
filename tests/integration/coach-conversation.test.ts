@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
+import { z } from "zod";
 
 import { db, pool } from "@/server/db/client";
 import {
@@ -94,6 +95,25 @@ function bindFake(failWith?: FakeGatewayFault) {
   );
 }
 
+/** Captures the input the gateway is handed, and still answers the turn. */
+function captureInput(): { seen: () => CoachReplyInput } {
+  let captured: CoachReplyInput | null = null;
+  const fake = new FakeGateway({ runs: aiRunWriter });
+  setAiGatewayForTests({
+    ...fake,
+    coachReply: (input, options) => {
+      captured = input;
+      return fake.coachReply(input, options);
+    },
+  } as AiGateway);
+  return {
+    seen: () => {
+      if (captured === null) throw new Error("the gateway was never called");
+      return captured;
+    },
+  };
+}
+
 function post(url: string, body: unknown) {
   return new Request(`http://localhost${url}`, {
     method: "POST",
@@ -109,9 +129,25 @@ async function openThread(): Promise<string> {
   return json.thread.id;
 }
 
-async function send(threadId: string, text: string, requestId = uuidv7()) {
+/**
+ * A turn from the current app, which says what it can display.
+ *
+ * `capabilities` is how a build tells the server which proposal kinds it can
+ * parse. The shipped client sends every kind it knows; `sendLegacy` below is
+ * the same request from a build that predates the field.
+ */
+async function send(
+  threadId: string,
+  text: string,
+  requestId = uuidv7(),
+  capabilities: string[] | null = ["swap_days"],
+) {
   const response = await messages.POST(
-    post(`/api/coach/threads/${threadId}/messages`, { requestId, text }),
+    post(`/api/coach/threads/${threadId}/messages`, {
+      requestId,
+      text,
+      ...(capabilities === null ? {} : { capabilities }),
+    }),
     { params: Promise.resolve({ threadId }) },
   );
   return {
@@ -119,6 +155,11 @@ async function send(threadId: string, text: string, requestId = uuidv7()) {
     requestId,
     json: (await response.json()) as Record<string, unknown>,
   };
+}
+
+/** The same turn from a PWA installed before swap existed: no capabilities key. */
+async function sendLegacy(threadId: string, text: string, requestId = uuidv7()) {
+  return send(threadId, text, requestId, null);
 }
 
 async function readThread(threadId: string) {
@@ -375,25 +416,6 @@ describe("a coach turn", () => {
 });
 
 describe("what the coach is shown", () => {
-  /** Captures the input the gateway is handed, and still answers the turn. */
-  function captureInput(): { seen: () => CoachReplyInput } {
-    let captured: CoachReplyInput | null = null;
-    const fake = new FakeGateway({ runs: aiRunWriter });
-    setAiGatewayForTests({
-      ...fake,
-      coachReply: (input, options) => {
-        captured = input;
-        return fake.coachReply(input, options);
-      },
-    } as AiGateway);
-    return {
-      seen: () => {
-        if (captured === null) throw new Error("the gateway was never called");
-        return captured;
-      },
-    };
-  }
-
   it("carries the server's reason a future target cannot go up yet", async () => {
     // A future training day with work on it, and no completed set anywhere.
     const [future] = await db
@@ -470,7 +492,18 @@ describe("what the coach is shown", () => {
     expect(input.offers.map((offer) => offer.kind)).toEqual([
       "rest_today",
       "reset_plan",
+      "swap_days",
     ]);
+
+    // The swap capability is the dates a pair may be drawn from, not the pairs:
+    // the server checks the pair the model names against this same list.
+    const swap = input.offers.find((offer) => offer.kind === "swap_days");
+    if (swap?.kind !== "swap_days") throw new Error("no swap offer");
+    expect(swap.available).toBe(true);
+    expect(swap.eligibleDates.map((entry) => entry.date)).toEqual(
+      Array.from({ length: 14 }, (_unused, offset) => addDays(START, offset)),
+    );
+    expect(swap.startedDates).toEqual([]);
   });
 
   /**
@@ -634,6 +667,262 @@ describe("proposals", () => {
       .from(trainingCycles)
       .where(eq(trainingCycles.id, cycleId));
     expect(after!.revision).toBe(1);
+  });
+
+  it("records an offered swap as intent, previewed against the live plan", async () => {
+    // Today is day 1 and day 8 is the same weekday a week later, so the pair
+    // is two workouts the profile trains on.
+    const first = addDays(START, 1);
+    const second = addDays(START, 8);
+    const threadId = await openThread();
+    const { response, json } = await send(threadId, `Swap ${first} and ${second}`);
+
+    expect(response.status).toBe(200);
+    const proposal = json["proposal"] as Record<string, unknown>;
+    expect(proposal).toMatchObject({ kind: "swap", cycleId });
+    // The preview is of this pair, computed when the pair was named.
+    expect(proposal["preview"]).toMatchObject({
+      kind: "swap",
+      dates: [first, second],
+    });
+
+    const [recorded] = await db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.id, proposal["proposalId"] as string));
+    expect(recorded).toMatchObject({
+      userId: ownerId,
+      kind: "swap",
+      status: "pending",
+    });
+    // The pair travels with the intent, so approval exchanges what was proposed.
+    expect(recorded!.payload).toMatchObject({
+      kind: "swap",
+      requestedDates: [first, second],
+    });
+
+    // Nothing moved: a proposal is intent the user decides on.
+    const before = await db
+      .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(workoutDays.dayOffset);
+    const [cycle] = await db
+      .select()
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    expect(cycle!.revision).toBe(0);
+
+    // Approval is the manual control's own service, on the same recorded row.
+    const applied = await applyPlanChange(
+      ownerId,
+      cycleId,
+      {
+        requestId: recorded!.requestId,
+        expectedRevision: recorded!.baseRevision,
+        contextHash: recorded!.contextHash,
+        acknowledgeAvailabilityException: true,
+      },
+      NOW,
+    );
+    expect(applied.ok).toBe(true);
+    const after = await db
+      .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(workoutDays.dayOffset);
+    // Exactly the two named dates exchanged; the other twelve did not move.
+    expect(after[1]!.id).toBe(before[8]!.id);
+    expect(after[8]!.id).toBe(before[1]!.id);
+    expect(
+      after.filter((day) => ![1, 8].includes(day.dayOffset)).map((day) => day.id),
+    ).toEqual(
+      before.filter((day) => ![1, 8].includes(day.dayOffset)).map((day) => day.id),
+    );
+  });
+
+  it("fails the turn when the model names a date the turn never offered", async () => {
+    // A date outside the plan's fourteen. The offer check refuses it before any
+    // preview runs, so nothing is recorded and the turn is failed.
+    const outside = addDays(START, 30);
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      `Swap ${addDays(START, 1)} and ${outside}`,
+    );
+
+    expect(response.status).toBe(503);
+    expect(json).toMatchObject({ error: { details: { reason: "failed" } } });
+    const stored = await readThread(threadId);
+    expect(stored.messages.map((row) => row.status)).toEqual(["completed", "failed"]);
+    expect(
+      await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.userId, ownerId)),
+    ).toHaveLength(0);
+  });
+
+  /**
+   * A PWA installed before swap existed, still open across a deployment.
+   *
+   * Its `coachProposalSchema` knows skip, reset and edit and rejects the whole
+   * response on anything else, so a swap proposal returned to it is not a
+   * suggestion it cannot show — it is a failed send. The server therefore never
+   * offers the model a swap on that turn, and never returns one on any path.
+   */
+  describe("a client that cannot display a swap", () => {
+    /** The previous build's parser: the kinds it shipped with, and no others. */
+    const legacyProposalSchema = z
+      .object({
+        proposalId: z.uuid(),
+        requestId: z.uuid(),
+        kind: z.enum(["skip", "reset", "edit"]),
+        cycleId: z.uuid(),
+        expectedRevision: z.int().min(0),
+        contextHash: z.string().regex(/^[a-f0-9]{64}$/),
+        reason: z.string().nullable(),
+        preview: z.unknown().nullable(),
+      })
+      .nullable();
+
+    const legacySendSchema = z.object({
+      replayed: z.boolean(),
+      message: z.object({
+        id: z.uuid(),
+        threadId: z.uuid(),
+        requestId: z.uuid(),
+        role: z.enum(["user", "assistant"]),
+        text: z.string(),
+        status: z.enum(["pending", "completed", "failed", "cancelled", "timeout"]),
+        deadlineAt: z.iso.datetime({ offset: true }).nullable(),
+        aiRunId: z.uuid().nullable(),
+        proposalId: z.uuid().nullable(),
+        createdAt: z.iso.datetime({ offset: true }),
+        completedAt: z.iso.datetime({ offset: true }).nullable(),
+      }),
+      proposal: legacyProposalSchema,
+    });
+
+    it("is never shown the swap capability, so the model cannot propose one", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await sendLegacy(threadId, "What is my plan?");
+
+      // The whole capability is absent — not an unavailable offer, which the
+      // model is told to explain, but nothing at all.
+      expect(capture.seen().offers.map((offer) => offer.kind)).toEqual([
+        "rest_today",
+        "reset_plan",
+      ]);
+      const prompt = buildCoachMessages(capture.seen()).find(
+        (entry) => entry.role === "user",
+      )?.content;
+      if (typeof prompt !== "string") throw new Error("no user message");
+      expect(prompt).not.toContain("swap_days");
+      expect(prompt).not.toContain("Propose kind swap_days");
+    });
+
+    it("gets a valid old-schema reply, and no swap, when it asks for one", async () => {
+      const first = addDays(START, 1);
+      const second = addDays(START, 8);
+      const threadId = await openThread();
+      const { response, json } = await sendLegacy(
+        threadId,
+        `Swap ${first} and ${second}`,
+      );
+
+      // The turn succeeds — the user asked a question and got an answer.
+      expect(response.status).toBe(200);
+      expect(json["proposal"]).toBeNull();
+      // And the whole response still parses under the build that asked.
+      expect(legacySendSchema.safeParse(json).success).toBe(true);
+
+      // Nothing was recorded: no swap was offered, so none could be accepted.
+      expect(
+        await db
+          .select()
+          .from(planChangeRequests)
+          .where(eq(planChangeRequests.userId, ownerId)),
+      ).toHaveLength(0);
+    });
+
+    it("withholds a swap another client recorded when it replays the turn", async () => {
+      const first = addDays(START, 1);
+      const second = addDays(START, 8);
+      const threadId = await openThread();
+      // The current app records the swap.
+      const original = await send(threadId, `Swap ${first} and ${second}`);
+      const proposalId = (original.json["proposal"] as { proposalId: string })
+        .proposalId;
+
+      // The same request id from a build that cannot display it — an app
+      // downgraded, or a second older device retrying the same send.
+      const replay = await sendLegacy(
+        threadId,
+        `Swap ${first} and ${second}`,
+        original.requestId,
+      );
+
+      expect(replay.response.status).toBe(200);
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"]).toBeNull();
+      expect(legacySendSchema.safeParse(replay.json).success).toBe(true);
+
+      // Withheld, not withdrawn: the row stays pending and approvable from the
+      // client that recorded it. A replay re-reads a decision; it cannot make one.
+      const [recorded] = await db
+        .select()
+        .from(planChangeRequests)
+        .where(eq(planChangeRequests.id, proposalId));
+      expect(recorded).toMatchObject({ kind: "swap", status: "pending" });
+    });
+
+    it("reads the thread history without reconstructing the swap proposal", async () => {
+      const first = addDays(START, 1);
+      const second = addDays(START, 8);
+      const threadId = await openThread();
+      await send(threadId, `Swap ${first} and ${second}`);
+
+      // The history read carries the proposal's id and nothing of its kind or
+      // shape, so an old client parses the same messages a new one does.
+      const stored = await readThread(threadId);
+      const assistant = stored.messages.find((row) => row.role === "assistant");
+      expect(assistant?.proposalId).toEqual(expect.any(String));
+      expect(assistant).not.toHaveProperty("proposal");
+      expect(JSON.stringify(stored)).not.toContain("swap");
+    });
+
+    it("still offers a swap to the client that says it can display one", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?");
+
+      expect(capture.seen().offers.map((offer) => offer.kind)).toEqual([
+        "rest_today",
+        "reset_plan",
+        "swap_days",
+      ]);
+    });
+
+    it("validates the named pair itself, whatever the client claims it supports", async () => {
+      // The capability is a compatibility signal, never a permission: claiming
+      // it buys the chance to be offered a swap and nothing else.
+      const outside = addDays(START, 30);
+      const threadId = await openThread();
+      const { response } = await send(
+        threadId,
+        `Swap ${addDays(START, 1)} and ${outside}`,
+      );
+
+      expect(response.status).toBe(503);
+      expect(
+        await db
+          .select()
+          .from(planChangeRequests)
+          .where(eq(planChangeRequests.userId, ownerId)),
+      ).toHaveLength(0);
+    });
   });
 
   it("fails the turn when the model proposes an action nobody offered", async () => {

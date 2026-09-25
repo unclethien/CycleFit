@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/lib/push/contract";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  PUSH_ENDPOINT_REFUSAL,
+} from "@/lib/push/contract";
 
 /**
  * The push route handlers (docs/PWA.md "Web Push").
@@ -59,7 +62,7 @@ const { GET: getPreferences, PUT: putPreferences } =
 const { POST: postTodayCheck } = await import("@/app/api/push/today/route");
 
 const SUBSCRIPTION = {
-  endpoint: "https://push.example.com/subscription/abc",
+  endpoint: "https://fcm.googleapis.com/fcm/send/abc:APA91b-def",
   keys: { p256dh: "a-public-key", auth: "an-auth-secret" },
   expirationTime: null,
 };
@@ -162,6 +165,26 @@ describe("POST /api/push/subscriptions", () => {
     expect(stubs.upsert).not.toHaveBeenCalled();
   });
 
+  it("refuses an endpoint that is not a browser push service", async () => {
+    // Stored, this would be a URL the server POSTs to on the user's behalf.
+    const response = await postSubscription(
+      request("/api/push/subscriptions", "POST", {
+        ...SUBSCRIPTION,
+        endpoint: "https://169.254.169.254/latest/meta-data",
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "bad_request",
+        message: "Request body failed validation.",
+        details: [{ path: "endpoint", message: PUSH_ENDPOINT_REFUSAL }],
+      },
+    });
+    expect(stubs.upsert).not.toHaveBeenCalled();
+  });
+
   it("needs a session", async () => {
     stubs.user.ok = false;
     const response = await postSubscription(
@@ -183,6 +206,17 @@ describe("DELETE /api/push/subscriptions", () => {
 
     expect(response.status).toBe(200);
     expect(stubs.remove).toHaveBeenCalledWith("user-id", SUBSCRIPTION.endpoint);
+  });
+
+  it("forgets an endpoint that names no push service", async () => {
+    // A row stored before the allowlist must still be removable by its owner.
+    const endpoint = "https://push.example.com/subscription/abc";
+    const response = await deleteSubscription(
+      request("/api/push/subscriptions", "DELETE", { endpoint }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(stubs.remove).toHaveBeenCalledWith("user-id", endpoint);
   });
 
   it("refuses a removal with no endpoint to remove", async () => {

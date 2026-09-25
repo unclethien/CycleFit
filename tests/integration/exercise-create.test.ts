@@ -202,6 +202,45 @@ describe("createCustomExercise", () => {
     );
   });
 
+  it("waits on the user-source lock before reading the source", async () => {
+    // Another transaction holds the lock; the create must queue behind it
+    // rather than race to insert the source row.
+    const holder = await pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select pg_advisory_xact_lock(1129924169, 1431520594)");
+
+      const create = createCustomExercise({
+        name: "Queued Custom",
+        modality: "timed",
+        muscleSlugs: [MUSCLE.slug],
+        equipmentSlugs: [],
+        createdBy: userId,
+      });
+
+      let waiting = 0;
+      for (let attempt = 0; attempt < 100 && waiting === 0; attempt += 1) {
+        // Waiters on this lock only: the two-key form is (classid, objid)
+        // with objsubid 2.
+        const { rows } = await holder.query<{ count: string }>(
+          `select count(*) from pg_locks
+           where locktype = 'advisory' and not granted and objsubid = 2
+             and classid = 1129924169 and objid = 1431520594
+             and database = (select oid from pg_database where datname = current_database())`,
+        );
+        waiting = Number(rows[0]?.count ?? 0);
+        if (waiting === 0) await new Promise((settle) => setTimeout(settle, 20));
+      }
+      expect(waiting).toBe(1);
+
+      await holder.query("commit");
+      await expect(create).resolves.toMatchObject({ ok: true });
+    } finally {
+      await holder.query("rollback").catch(() => {});
+      holder.release();
+    }
+  });
+
   it("links every selected muscle and equipment item", async () => {
     const created = await createCustomExercise({
       name: "Two Muscle Carry",

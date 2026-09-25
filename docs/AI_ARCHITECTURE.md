@@ -138,8 +138,34 @@ The coach turn (`coachReply`) is a `fast`-role call with a strict
 from the actions the server computed before the prompt was built. It cannot
 write a weight, a rep count or a set count as a change — a target change exists
 only as an option id the app minted. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v2`); the conversation service and the safety
+(`prompt_version` `coach-v4`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
+
+The offered actions are written as one compact object rather than a sentence
+per offer, because an active fortnight offers something on around sixty planned
+rows and up to six substitutes on each: as prose the offers alone took about
+64 kB of the 72 kB input budget and an ordinary turn was refused before the
+model was called (`src/lib/coach/input-budget.ts`). The semantics are stated
+once above the data; each row still carries its own `plannedExerciseId`, day,
+target options and candidate list, and three kinds of repetition are factored
+out: an identical candidate list into `pools`, a user-authored exercise name
+into the fenced `exercise-names` block, and a server-written sentence — an
+option's summary or the engine's reason a row has no next target — into `text`.
+Ids are never factored: an `optionId` and a candidate `exerciseId` are what a
+proposal must name, so they are written out in full.
+
+That sharing is identity, not authority — a candidate is offered only to a row
+whose `s` names its pool, a key stands for exactly the sentence it maps to, and
+approval re-derives every option from the live plan regardless of what the reply
+names.
+
+The swap capability is written the same way and for the same reason: the dates
+a swap may name, rather than the pairs it could make. Fourteen dates offer 91
+pairs, and enumerating them would cost more of the budget than the entire rest
+of the offer object while telling the model nothing the two lists do not. So
+the block carries the eligible dates, the dates blocked by a started workout,
+and one sentence on what pairing means; the server decides whether a particular
+pair is legal when the proposal arrives, and again under the lock at approval.
 
 The client half is `src/lib/coach/coach-client.ts` and `src/features/coach/`.
 It parses every response rather than casting it, and it has its own fetch

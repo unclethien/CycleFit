@@ -114,6 +114,47 @@ describe("bounds that match the column precisions", () => {
     expect(result.success).toBe(false);
   });
 
+  it.each(["0000-01-01", "0000-12-31"])(
+    "rejects the day %s, which Postgres's date type cannot hold",
+    (date) => {
+      // Accepted, this is a 500 from the insert, retried forever — and for a
+      // check-in it stalls the one queue group every later check-in shares.
+      expect(
+        workoutOperationSchema.safeParse({
+          operationId: OPERATION_ID,
+          kind: "checkin",
+          entityId: SESSION_ID,
+          payload: { date },
+        }).success,
+      ).toBe(false);
+      expect(
+        workoutOperationSchema.safeParse({
+          operationId: OPERATION_ID,
+          kind: "start_session",
+          entityId: SESSION_ID,
+          payload: {
+            startedAt: "2026-08-25T18:00:00Z",
+            exerciseLogs: [],
+            plannedFor: date,
+          },
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it("accepts the first and last days Postgres's date type shares with the calendar", () => {
+    for (const date of ["0001-01-01", "9999-12-31"]) {
+      expect(
+        workoutOperationSchema.safeParse({
+          operationId: OPERATION_ID,
+          kind: "checkin",
+          entityId: SESSION_ID,
+          payload: { date },
+        }).success,
+      ).toBe(true);
+    }
+  });
+
   it("refuses a session tree larger than any real workout", () => {
     const result = workoutOperationSchema.safeParse({
       operationId: OPERATION_ID,
@@ -189,6 +230,72 @@ describe("paired operation compatibility", () => {
     expect(workoutOperationSchema.safeParse(operationFor("remove_set")).success).toBe(
       true,
     );
+  });
+});
+
+describe("check-in patch semantics", () => {
+  const checkin = (payload: unknown) => ({
+    operationId: OPERATION_ID,
+    kind: "checkin",
+    entityId: SESSION_ID,
+    payload,
+  });
+
+  it("leaves an unanswered recovery field absent rather than null", () => {
+    const result = workoutOperationSchema.safeParse(
+      checkin({ date: "2026-08-25", bodyweightKg: 82.5 }),
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    // The applier distinguishes these three states, so the parser has to keep
+    // them distinct: absent is a question this submission did not ask, and a
+    // weigh-in asks none of them.
+    expect(result.data.payload).not.toHaveProperty("energy");
+    expect(result.data.payload).not.toHaveProperty("soreness");
+    expect(result.data.payload).not.toHaveProperty("sleepQuality");
+    expect(result.data.payload).not.toHaveProperty("notes");
+  });
+
+  it.each(["energy", "soreness", "sleepQuality", "notes"])(
+    "carries an explicit null %s through as a deliberate clear",
+    (field) => {
+      const result = workoutOperationSchema.safeParse(
+        checkin({ date: "2026-08-25", [field]: null }),
+      );
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.data.payload).toHaveProperty(field, null);
+    },
+  );
+
+  it("refuses a null bodyweight", () => {
+    // Absent already means "not weighed". A nullable weight would be a
+    // deletion this operation has no applier for.
+    expect(
+      workoutOperationSchema.safeParse(
+        checkin({ date: "2026-08-25", bodyweightKg: null }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("still accepts a date-only check-in queued by an older client", () => {
+    expect(
+      workoutOperationSchema.safeParse(checkin({ date: "2026-08-25" })).success,
+    ).toBe(true);
+  });
+
+  it("keeps a legacy sparse payload's canonical hash unchanged", () => {
+    const queuedBeforeThisChange = { date: "2026-08-25", energy: 4 };
+    const parsed = workoutOperationSchema.safeParse(checkin(queuedBeforeThisChange));
+
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    // Nullable recovery fields must not materialize keys an old payload never
+    // sent: the ledger would read the same operation id as a different payload
+    // and flag a retry as tampering.
+    expect(hashPayload(parsed.data.payload)).toBe(hashPayload(queuedBeforeThisChange));
   });
 });
 
