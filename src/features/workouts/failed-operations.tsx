@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Button, Row, Section } from "@/components/controls";
+import { Button, Row, Section } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
@@ -112,7 +112,7 @@ export function FailedOperations({
     <Section testId="failed-operations-section">
       <Row
         icon="info"
-        iconTint="var(--red)"
+        iconTint="var(--nx-danger)"
         danger
         title={countLabel(failed.length)}
         subtitle={
@@ -240,20 +240,24 @@ function FailedOperationsSheet({
   }
 
   return (
-    <div data-testid="failed-operations-sheet">
-      <h3>{countLabel(failed.length)}</h3>
-      <div className="muted small" style={{ marginBottom: 12 }}>
-        Later changes in the affected workout are waiting. Retry or review the failed
-        change.
+    <div className="grid gap-4" data-testid="failed-operations-sheet">
+      <div>
+        <h3>{countLabel(failed.length)}</h3>
+        <p className="text-[14px] leading-snug text-nx-muted">
+          Later changes in the affected workout are waiting. Retry or review the failed
+          change.
+        </p>
       </div>
 
-      <ul className="faillist">
+      <ul className="nx-box">
         {failed.map((op) => (
-          <li key={op.opId}>
-            <div className="small">
-              <b>{op.kind.replace(/_/g, " ")}</b>
-              {op.lastError ? <span className="dim"> — {op.lastError}</span> : null}
-            </div>
+          <li key={op.opId} className="nx-failed">
+            <p className="text-[14px] leading-snug">
+              <b className="font-semibold">{op.kind.replace(/_/g, " ")}</b>
+              {op.lastError ? (
+                <span className="text-nx-muted"> — {op.lastError}</span>
+              ) : null}
+            </p>
 
             {/*
               Collapsed rather than hidden: the payload has to be readable
@@ -261,8 +265,13 @@ function FailedOperationsSheet({
               looking at the screen to read.
             */}
             <details>
-              <summary className="small muted">Show what would be discarded</summary>
-              <pre className="payload" data-testid={`failed-payload-${op.opId}`}>
+              <summary className="nx-failed-summary">
+                Show what would be discarded
+              </summary>
+              <pre
+                className="nx-failed-payload"
+                data-testid={`failed-payload-${op.opId}`}
+              >
                 {JSON.stringify(op.payload, null, 2)}
               </pre>
             </details>
@@ -287,8 +296,11 @@ function FailedOperationsSheet({
             ) : null}
 
             {confirming === op.opId ? (
-              <div data-testid={`discard-confirm-${op.opId}`}>
-                <p className="small err" role="alert">
+              <div
+                className="nx-failed-acts"
+                data-testid={`discard-confirm-${op.opId}`}
+              >
+                <p className="nx-field-error w-full" role="alert">
                   {discardWarning(op)}
                 </p>
                 <Button
@@ -328,15 +340,20 @@ function FailedOperationsSheet({
       </ul>
 
       {error ? (
-        <p className="small err" role="alert" data-testid="failed-operations-error">
+        <p
+          className="nx-field-error"
+          role="alert"
+          data-testid="failed-operations-error"
+        >
           {error}
         </p>
       ) : null}
 
-      <div className="actions">
+      <div>
         <Button
           variant="primary"
           icon="reset"
+          className="w-full"
           data-testid="retry-failed"
           disabled={recovering}
           onClick={() =>

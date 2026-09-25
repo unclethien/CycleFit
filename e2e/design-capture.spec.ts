@@ -133,3 +133,116 @@ test.describe("shell", () => {
     await capture(page, "shell", "offline-page");
   });
 });
+
+test.describe("workout", () => {
+  let page: Page;
+  let started = false;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    // Onboarding's own draft, activated as proposed: a real day of several
+    // exercises rather than the one-row cycle the journeys build.
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  const rows = () => page.getByTestId(/^set-row-/);
+
+  async function ensureStarted(): Promise<void> {
+    if (started) return;
+    await page.goto("/today");
+    await page.getByTestId("start-workout").click();
+    await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
+    await expect(rows().first()).toBeVisible({ timeout: 20_000 });
+    started = true;
+  }
+
+  /** The whole session on screen, for states that may sit past the first unit. */
+  async function overview(): Promise<void> {
+    const pick = page.getByTestId("pick-workout-view-overview");
+    if ((await pick.count()) > 0) await pick.click();
+  }
+
+  test("workout idle", async () => {
+    test.skip(started, "needs the logger before a workout is started");
+    await page.goto("/workout");
+    await expect(page.getByTestId("workout-none")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "workout", "idle");
+  });
+
+  test("workout active set", async () => {
+    await ensureStarted();
+    await capture(page, "workout", "active-set");
+  });
+
+  test("workout rest bar", async () => {
+    await ensureStarted();
+    const row = rows().first();
+    await row.getByTestId(/^complete-set-/).click();
+    await expect(page.getByTestId("timer-bar")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "workout", "rest-bar");
+  });
+
+  test("workout unilateral row", async () => {
+    await ensureStarted();
+    await overview();
+    const side = page.getByTestId(/^set-side-/).first();
+    test.skip(
+      (await side.count()) === 0,
+      "today's plan has no one-side-at-a-time exercise",
+    );
+    await side.scrollIntoViewIfNeeded();
+    await capture(page, "workout", "unilateral-row");
+  });
+
+  test("workout work timer", async () => {
+    await ensureStarted();
+    await overview();
+    const toggle = page.getByTestId(/^work-toggle-/).first();
+    test.skip((await toggle.count()) === 0, "today's plan has no timed set");
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.click();
+    await expect(page.getByTestId("work-timer")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "workout", "work-timer");
+    await page.getByTestId("work-stop").click();
+    await expect(page.getByTestId("work-timer")).toHaveCount(0);
+  });
+
+  test("workout folded exercise", async () => {
+    await ensureStarted();
+    await overview();
+    // Every set of the first exercise recorded, so its box folds to a line.
+    const first = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).first();
+    const checks = first.getByTestId(/^complete-set-/);
+    const count = await checks.count();
+    for (let index = 0; index < count; index += 1) {
+      const check = checks.nth(index);
+      if (await check.isDisabled()) continue;
+      await check.click();
+      await expect(check).toBeDisabled({ timeout: 20_000 });
+    }
+    await expect(first).toHaveAttribute("data-folded", "true", { timeout: 20_000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(page, "workout", "folded");
+  });
+
+  test("workout finish sheet", async () => {
+    await ensureStarted();
+    await page.getByTestId("finish-workout").click();
+    await expect(page.getByTestId("finish-form")).toBeVisible();
+    await capture(page, "workout", "finish-sheet");
+    await page.getByTestId("finish-cancel").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+});

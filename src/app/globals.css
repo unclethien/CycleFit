@@ -279,11 +279,6 @@
 .app-shell > main {
   min-height: calc(100dvh - var(--bottom-nav-height));
 }
-/* While the timer bar floats above the tab bar, the page can scroll clear of it
-   (openGym: `body.resting #app`). Unlayered for the same reason as above. */
-body.resting .app-shell {
-  padding-bottom: calc(var(--bottom-nav-height) + 150px + var(--sab));
-}
 
 /* ============================ COMPONENTS ================================== */
 /* Copied classes. In Tailwind's components layer so a utility on the same
@@ -1762,86 +1757,6 @@ body.resting .app-shell {
     margin: 4px 0 8px;
   }
 
-  /* --- rest timer --- */
-  /* openGym fixes the bar 88px up, above its own tab bar; here it sits 12px
-     above `--bottom-nav-height`. The label rule is shared by both variants
-     (openGym had it on `.working` only) because CycleFit's rest bar announces
-     "Rest" / "Rest over" for screen readers. */
-  #timer {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: calc(var(--bottom-nav-height) + 12px + var(--sab));
-    z-index: 60;
-    /* nearly opaque: the set rows underneath were reading through the old 82% and
-       made the clock hard to pick out mid-set. The blur stays, so it still sits
-       above the page. */
-    background: color-mix(in srgb, var(--surface) 97%, transparent);
-    backdrop-filter: saturate(180%) blur(24px);
-    -webkit-backdrop-filter: saturate(180%) blur(24px);
-    border-radius: var(--r-lg);
-    padding: 12px 14px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    box-shadow: 0 12px 34px -8px rgba(0, 0, 0, 0.55);
-    animation: slideup var(--med) var(--ease);
-  }
-  #timer .t {
-    font-size: 26px;
-    font-weight: 600;
-    letter-spacing: -0.026em;
-    font-variant-numeric: tabular-nums;
-    min-width: 66px;
-  }
-  #timer .bar {
-    flex: 1;
-    height: 4px;
-    background: var(--surface-3);
-    border-radius: 99px;
-    overflow: hidden;
-  }
-  #timer .bar i {
-    display: block;
-    height: 100%;
-    background: var(--acc);
-    transition: width 1s linear;
-  }
-  #timer .lbl {
-    font-size: 12px;
-    color: var(--label-2);
-    margin-bottom: 5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* rest variant: −15/+15/Skip and the clock won't share one line on a phone, so
-     the clock and bar take the top row and the controls take their own. The work
-     timer keeps a single row — it only ever has two buttons. */
-  #timer.rest {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-  }
-  #timer.rest .head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  #timer.rest .acts {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  #timer.rest .acts .btn {
-    padding-top: 11px;
-    padding-bottom: 11px;
-  } /* sweaty hands, mid-set */
-  #timer.rest .acts .skip {
-    margin-left: auto;
-    min-width: 84px;
-  }
-
   /* ------------------------------------------------- coach bubble/panel --- */
   /* The one non-modal floating layer: above the tab bar (50), below the rest
      timer (60), the sheet stack (100) and the toast (200) — so a sheet or a
@@ -2982,13 +2897,6 @@ body.resting .app-shell {
 
   /* --------------------------------------------------- desktop (≥1000px) --- */
   @media (min-width: 1000px) {
-    #timer {
-      left: 50%;
-      right: auto;
-      margin-left: -260px;
-      width: 520px;
-      bottom: calc(var(--bottom-nav-height) + 36px);
-    }
     .cols {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -3007,16 +2915,6 @@ body.resting .app-shell {
       display: flex;
       flex-direction: column;
       align-items: center;
-    }
-    /* 520px fits the clock, the bar and all three controls on one line again */
-    #timer.rest {
-      flex-direction: row;
-      align-items: center;
-      gap: 14px;
-    }
-    #timer.rest .head {
-      flex: 1;
-      min-width: 0;
     }
     /* Room for the animation to be worth looking at on a desktop. */
     .exmedia img {

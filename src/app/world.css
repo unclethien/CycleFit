@@ -951,6 +951,1039 @@
     font-size: 11px;
   }
 
+  /* --------------------------------------------------------- page, head -- */
+  /* The screen column. Its top padding is the screen's only top inset; a
+     sticky header cancels it with a negative margin and puts it back inside
+     its own box (see `.nx-workhdr`). */
+  .nx-page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: calc(var(--sat) + 8px) 16px 24px;
+  }
+  .nx-pagehdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 4px 0 16px;
+  }
+  .nx-pagehdr h1 {
+    font-size: 24px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .nx-iconbtn {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    color: var(--nx-fg);
+    border-radius: var(--nx-r);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-iconbtn .icn {
+    font-size: 20px;
+  }
+  .nx-iconbtn:active {
+    background: var(--nx-raised);
+  }
+  .nx-iconbtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .nx-iconbtn[data-variant="go"] {
+    color: var(--nx-ok-fg);
+  }
+  .nx-iconbtn[data-variant="go"] .icn {
+    --icon-stroke: 2.4;
+  }
+  .nx-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--nx-now);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .nx-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-radius: 99px;
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-label > i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+  .nx-label[data-tone="sending"] > i {
+    background: var(--nx-now);
+    box-shadow: none;
+  }
+  .nx-count {
+    flex: none;
+    padding: 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--nx-muted);
+    background: var(--nx-raised);
+    border-radius: 99px;
+  }
+
+  /* ----------------------------------------------------- workout header -- */
+  /* Sticky, and it keeps the title still as it sticks: the negative margin
+     cancels `.nx-page`'s top gap and the padding puts it back inside this box.
+     Unstuck, the box starts at the top of the screen; stuck at `top: 0`, the
+     same padding is what clears the notch. The sideways margin carries the
+     rule under it to the column's edges. */
+  .nx-workhdr {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin: calc(-1 * (var(--sat) + 8px)) -16px 12px;
+    padding: calc(var(--sat) + 8px) 12px 10px;
+    background: var(--nx-bg);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-workhdr-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  /* The title's box is the row's full height, so its top edge is the header's
+     padding edge and its text still centres on the two buttons. */
+  .nx-workhdr-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-left: 2px;
+  }
+  .nx-workhdr-title h1 {
+    min-width: 0;
+    font-size: 24px;
+    line-height: 44px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-workhdr-clock {
+    flex: none;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 44px;
+    padding: 0 4px;
+  }
+  .nx-workhdr-note {
+    margin: 2px 2px 0;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-workhdr-labels {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 2px 0;
+  }
+  /* The cycle as squares, a week to a run. Behind is one neutral tone, ahead
+     is empty, and today is ringed and fills up the ramp as its sets go in. */
+  .nx-days {
+    display: flex;
+    gap: 3px;
+    margin-left: auto;
+  }
+  .nx-days > i {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-days > i:nth-child(7) {
+    margin-right: 4px;
+  }
+  .nx-days > i[data-day="past"] {
+    background: color-mix(in srgb, var(--nx-muted) 35%, var(--nx-bg));
+    box-shadow: none;
+  }
+  .nx-days > i[data-day="now"] {
+    background: var(--nx-c0);
+    box-shadow:
+      0 0 0 1px var(--nx-bg),
+      0 0 0 2px var(--nx-now);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-days > i[data-level="1"] {
+    background: var(--nx-c1);
+  }
+  .nx-days > i[data-level="2"] {
+    background: var(--nx-c2);
+  }
+  .nx-days > i[data-level="3"] {
+    background: var(--nx-c3);
+  }
+  .nx-days > i[data-level="4"] {
+    background: var(--nx-c4);
+  }
+
+  /* --------------------------------------------------------- focus bar -- */
+  .nx-focusbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0 0 12px;
+    padding: 2px;
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-focusbar:focus {
+    outline: none;
+  }
+  .nx-focusbar-mid {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 4px;
+  }
+  .nx-focusbar-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-focusbar-sub {
+    font-size: 12px;
+    line-height: 1.3;
+    color: var(--nx-muted);
+  }
+  /* Focus / Overview as underline tabs: the pressed view carries the rule. */
+  .nx-focusbar-seg {
+    flex: none;
+    padding: 0;
+    gap: 0;
+    background: transparent;
+    border: 0;
+  }
+  .nx-focusbar-seg > button {
+    border-radius: 0;
+    background: transparent;
+  }
+  .nx-focusbar-seg > button[aria-pressed="true"] {
+    background: transparent;
+    color: var(--nx-fg);
+    box-shadow: inset 0 -2px 0 var(--nx-now);
+  }
+
+  /* ----------------------------------------------------- exercise boxes -- */
+  .nx-exlist,
+  .nx-group-list,
+  .nx-set-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .nx-exlist {
+    display: grid;
+    gap: 12px;
+  }
+  .nx-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 0 6px 2px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-group-head > .icn {
+    flex: none;
+    font-size: 14px;
+  }
+  .nx-group-what {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-group-what > span {
+    font-weight: 700;
+    color: var(--nx-fg);
+  }
+  /* Partners are joined by a "+" in the gap, the way a diff joins hunks. */
+  .nx-ex-join {
+    display: grid;
+    place-items: center;
+    height: 22px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--nx-muted);
+  }
+  .nx-ex-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 400;
+  }
+  .nx-ex-headmain {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-ex-name {
+    font-size: 17px;
+    line-height: 1.25;
+    font-weight: 700;
+    font-variation-settings: "wdth" 95;
+  }
+  .nx-ex-sub {
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--nx-muted);
+  }
+  /* The folded exercise's mark is the set check's done state, as a disc. */
+  .nx-ex-mark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+  }
+  .nx-ex-mark .icn {
+    font-size: 13px;
+    --icon-stroke: 2.6;
+  }
+  .nx-ex-fold,
+  .nx-ex-pick {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -8px -6px;
+    padding: 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-radius: var(--nx-r);
+  }
+  .nx-ex-fold {
+    color: var(--nx-ok-fg);
+  }
+  .nx-ex-fold .icn,
+  .nx-ex-pick .icn {
+    font-size: 16px;
+  }
+  /* Folded, a finished exercise is one line of the log: no header band. */
+  .nx-ex[data-folded="true"] .nx-ex-head {
+    background: transparent;
+    border-bottom: 0;
+  }
+  /* The tally on the fold button already says how many sets are in. */
+  .nx-ex[data-folded="true"] .nx-ex-sub {
+    display: none;
+  }
+  .nx-ex[data-folded="true"] .nx-ex-name {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .nx-ex-media {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-ex-media:empty {
+    display: none;
+  }
+  .nx-chip {
+    display: inline-flex;
+    align-items: center;
+    margin-right: 6px;
+    padding: 0 7px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 20px;
+    vertical-align: 2px;
+    font-variation-settings: normal;
+    color: var(--nx-muted);
+    border-radius: 99px;
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-chip-up {
+    color: var(--nx-ok-fg);
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-ok-fg) 40%, transparent);
+  }
+  .nx-chip-warn {
+    color: var(--nx-del-fg);
+    background: var(--nx-del-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-del-fg) 40%, transparent);
+  }
+  .nx-chip-partner {
+    font-weight: 700;
+    color: var(--nx-fg);
+    background: var(--nx-raised);
+    box-shadow: none;
+  }
+  /* Last time against today, drawn as the lines of a diff. */
+  .nx-diff {
+    font-size: 13px;
+    line-height: 1.4;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-diff-line {
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    padding: 3px 12px 3px 0;
+  }
+  .nx-diff-line > i {
+    font-style: normal;
+    font-weight: 700;
+    text-align: center;
+  }
+  .nx-diff-line[data-kind="del"] {
+    background: var(--nx-del-bg);
+  }
+  .nx-diff-line[data-kind="del"] > i {
+    color: var(--nx-del-fg);
+  }
+  .nx-diff-line[data-kind="add"] {
+    background: var(--nx-add-bg);
+  }
+  .nx-diff-line[data-kind="add"] > i {
+    color: var(--nx-add-fg);
+  }
+  .nx-diff-line[data-kind="note"] {
+    color: var(--nx-muted);
+  }
+  .nx-diff-why {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px 0 22px;
+    font-size: 13px;
+    line-height: 1.35;
+    text-align: left;
+    color: var(--nx-muted);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-diff-why .icn {
+    flex: none;
+    margin-left: auto;
+    font-size: 14px;
+  }
+  .nx-diff-why:active {
+    background: var(--nx-raised);
+  }
+  .nx-ex-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-ex-note .icn {
+    flex: none;
+    margin-top: 2px;
+    font-size: 14px;
+  }
+  .nx-ex-note[data-tone="flag"] {
+    color: var(--nx-danger);
+  }
+  .nx-ex-note[data-tone="now"] {
+    color: var(--nx-fg);
+    background: var(--nx-now-tint);
+  }
+  .nx-ex-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2px;
+    padding: 2px 4px;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-ex-foot .nx-btn[data-variant="ghost"] {
+    color: var(--nx-muted);
+  }
+  .nx-ex-foot .nx-btn[data-variant="danger"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  .nx-ex-error {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--nx-danger);
+  }
+
+  /* ---------------------------------------------------------- set lines -- */
+  /* Every line lays out the same way as the heading above it: the number, the
+     measurement cells sharing what is left, then a timer and the check. */
+  .nx-set-cols,
+  .nx-set-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 10px;
+  }
+  .nx-set-cols {
+    min-height: 28px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-set-line {
+    min-height: 48px;
+  }
+  .nx-set-n {
+    display: flex;
+    align-items: baseline;
+    gap: 3px;
+    flex: none;
+    width: 30px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--nx-muted);
+  }
+  .nx-set-cols .nx-set-n {
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .nx-set-side {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+  .nx-set-cells {
+    display: flex;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-set-cell {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+  }
+  .nx-set-cell[data-col="w"] {
+    flex-grow: 1.4;
+    text-align: right;
+  }
+  .nx-set-cell[data-col="eff"] {
+    flex-grow: 0.8;
+  }
+  .nx-set-cols .nx-set-cell {
+    padding: 0 6px;
+  }
+  .nx-set-input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+    padding: 0 6px;
+    text-align: inherit;
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: transparent;
+    border: 0;
+    border-radius: var(--nx-r);
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      box-shadow var(--nx-fast) var(--nx-ease);
+  }
+  .nx-set-input::placeholder {
+    color: var(--nx-muted);
+  }
+  .nx-set-cell[data-col="eff"] .nx-set-input {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+  .nx-set-input:focus-visible,
+  .nx-set-cell[data-stepping="true"] .nx-set-input {
+    outline: none;
+    background: var(--nx-bg);
+    box-shadow: inset 0 0 0 2px var(--nx-now);
+  }
+  .nx-set-input:disabled {
+    opacity: 0.5;
+  }
+  /* A line still ahead reads as the plan, quieter than one being typed. */
+  .nx-set[data-completed="false"][data-open="false"] .nx-set-input {
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+  .nx-set[data-completed="true"] .nx-set-input {
+    color: var(--nx-muted);
+  }
+  /* Up to three measurements share the heading; more wrap, each labelled. */
+  .nx-set-line[data-wrap="true"] {
+    align-items: flex-start;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .nx-set-line[data-wrap="true"] .nx-set-n {
+    padding-top: 24px;
+  }
+  .nx-set-line[data-wrap="true"] .nx-set-cells {
+    flex-wrap: wrap;
+  }
+  .nx-set-line[data-wrap="true"] .nx-set-cell {
+    flex: 1 1 30%;
+    text-align: center;
+  }
+  .nx-set-line[data-wrap="true"] .nx-set-input {
+    background: var(--nx-surface);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+  }
+  .nx-set-line[data-wrap="true"] :is(.nx-set-go, .nx-set-check) {
+    margin-top: 16px;
+  }
+  .nx-set-cell-label {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+  .nx-set-go {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    color: var(--nx-ok-fg);
+    border-radius: var(--nx-r);
+  }
+  .nx-set-go .icn {
+    font-size: 18px;
+  }
+  .nx-set-go[data-timing="true"] {
+    color: var(--nx-now);
+  }
+  .nx-set-cols .nx-set-go {
+    height: auto;
+  }
+  .nx-set-check {
+    flex: none;
+    width: 44px;
+  }
+  .nx-set-cols .nx-set-check {
+    height: auto;
+  }
+  /* A correction waiting to be saved: the box rings in the "now" colour and
+     shows the pencil. */
+  .nx-set-check[data-state="edit"] .nx-check-box {
+    color: var(--nx-now);
+    box-shadow: inset 0 0 0 1.5px var(--nx-now);
+  }
+  .nx-set-check[data-state="done"] .nx-check-box {
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  /* Done is a state, not an unavailable control. */
+  .nx-set-check[data-state="done"]:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .nx-set {
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-set:last-child {
+    border-bottom: 0;
+  }
+  /* A pair of sides is one set: no rule between them, and the number once. */
+  .nx-set[data-side="left"] {
+    border-bottom-color: transparent;
+  }
+  .nx-set[data-side="right"] .nx-set-n {
+    color: transparent;
+  }
+  .nx-set[data-side="right"] .nx-set-side {
+    color: var(--nx-muted);
+  }
+  /* The line being worked: tinted and outlined, with its stepper under it. */
+  .nx-set[data-open="true"] {
+    background: var(--nx-now-tint);
+    box-shadow: inset 0 0 0 1px var(--nx-now);
+  }
+  .nx-set[data-open="true"] .nx-set-n {
+    color: var(--nx-now);
+  }
+  .nx-set-drawer {
+    padding: 0 10px 10px;
+  }
+  .nx-set-drawer .nx-stepper > button {
+    font-size: 22px;
+  }
+  .nx-set-drawer .nx-stepper > button:disabled {
+    opacity: 0.5;
+  }
+  .nx-set-what {
+    display: grid;
+    place-content: center;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.15;
+    color: var(--nx-muted);
+  }
+  .nx-set-what b {
+    display: block;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--nx-fg);
+  }
+  .nx-set-note {
+    display: block;
+    padding: 0 12px 8px 46px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-set-error {
+    color: var(--nx-danger);
+  }
+
+  /* ---------------------------------------------------------- rest dock -- */
+  /* Docked on the tab bar while a rest is owed, as one strip with it. */
+  .nx-restbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    z-index: 60;
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+    animation: nx-rise var(--nx-med) var(--nx-ease);
+  }
+  .nx-restbar-in {
+    display: grid;
+    gap: 6px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 8px 12px 8px 16px;
+  }
+  .nx-restbar-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .nx-restbar-clock {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .nx-restbar-label {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .nx-restbar-of {
+    font-size: 13px;
+    color: var(--nx-muted);
+  }
+  .nx-restbar-track {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: var(--nx-raised);
+  }
+  .nx-restbar-track > i {
+    display: block;
+    height: 100%;
+    background: var(--nx-ok-fg);
+    width: 100%;
+    transform-origin: left center;
+    transition: transform 1s linear;
+  }
+  .nx-restbar-track[data-over="true"] {
+    background: var(--nx-now-tint);
+    box-shadow: inset 0 0 0 1px var(--nx-now);
+  }
+  .nx-restbar-acts {
+    display: flex;
+    gap: 6px;
+  }
+  .nx-restbar-skip {
+    margin-left: auto;
+    min-width: 84px;
+  }
+
+  /* --------------------------------------------------------- work timer -- */
+  .nx-worktimer {
+    display: grid;
+    gap: 12px;
+    text-align: center;
+  }
+  .nx-worktimer-label {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-worktimer-clock {
+    font-size: 56px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .nx-worktimer-track {
+    height: 8px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: var(--nx-raised);
+  }
+  .nx-worktimer-track > i {
+    display: block;
+    height: 100%;
+    background: var(--nx-ok-fg);
+    width: 100%;
+    transform-origin: left center;
+    transition: transform 1s linear;
+  }
+
+  /* -------------------------------------------------- finish, weigh-in -- */
+  .nx-tally {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    margin: 0;
+  }
+  .nx-tally > div {
+    padding: 8px 12px;
+  }
+  .nx-tally > div:nth-child(even) {
+    border-left: 1px solid var(--nx-border);
+  }
+  .nx-tally > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-tally dt {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+  .nx-tally dd {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .nx-finish-pr {
+    font-size: 14px;
+    min-height: 44px;
+  }
+  .nx-finish-pr > .icn {
+    color: var(--nx-ok-fg);
+  }
+  .nx-bw-read {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    align-self: center;
+    font-size: 28px;
+    font-weight: 700;
+  }
+  /* One to five as cells, each with a tick under it that climbs the ramp in
+     the scale's good direction: the graph's "less … more" legend. */
+  .nx-scale {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .nx-scale-cells {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  .nx-scale-cells > button {
+    position: relative;
+    min-height: 44px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-surface);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-scale-cells > button::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 5px;
+    width: 14px;
+    height: 3px;
+    margin-left: -7px;
+    border-radius: 99px;
+    box-shadow: inset 0 0 0 1px var(--nx-faint);
+  }
+  .nx-scale-cells > button[data-scale-step="2"]::after {
+    background: var(--nx-c1);
+    box-shadow: none;
+  }
+  .nx-scale-cells > button[data-scale-step="3"]::after {
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-scale-cells > button[data-scale-step="4"]::after {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-scale-cells > button[data-scale-step="5"]::after {
+    background: var(--nx-c4);
+    box-shadow: none;
+  }
+  .nx-scale-cells > button:active {
+    background: var(--nx-raised);
+  }
+  .nx-scale-cells > button[aria-pressed="true"] {
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  .nx-scale-cells > button[aria-pressed="true"]::after {
+    background: var(--nx-on-ok);
+    box-shadow: none;
+  }
+  .nx-scale-ends {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--nx-muted);
+  }
+
+  /* ------------------------------------------------- queue, recovery -- */
+  .nx-failed {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-failed:last-child {
+    border-bottom: 0;
+  }
+  .nx-failed-summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--nx-now);
+    cursor: pointer;
+  }
+  .nx-failed-payload {
+    max-height: 200px;
+    overflow: auto;
+    padding: 8px;
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-all;
+    background: var(--nx-surface);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-failed-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .nx-recovery {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .nx-recovery-pick {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .nx-recovery-pick > input {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    accent-color: var(--nx-ok);
+  }
+
+  .nx-workout-end {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    margin: 20px 0 40px;
+  }
+
+  /* -------------------------------------------------------------- hover -- */
+  /* Only where there is a pointer; a finger gets the :active press instead. */
+  @media (hover: hover) {
+    :is(
+        .nx-btn,
+        .nx-iconbtn,
+        .nx-ex-fold,
+        .nx-ex-pick,
+        .nx-diff-why,
+        .nx-set-go,
+        .nx-stepper > button,
+        .nx-row[data-tappable="true"]
+      ):hover:not(:disabled) {
+      background: var(--nx-raised);
+    }
+    .nx-btn[data-variant="primary"]:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg));
+    }
+    .nx-btn[data-variant="tinted"]:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--nx-add-bg) 80%, var(--nx-raised));
+    }
+    .nx-scale-cells > button[aria-pressed="false"]:hover {
+      background: var(--nx-raised);
+    }
+    .nx-check:not([aria-checked="true"]):not([data-state="edit"]):hover:not(:disabled)
+      .nx-check-box {
+      box-shadow: inset 0 0 0 1.5px var(--nx-muted);
+    }
+    .nx-seg > button:not([aria-pressed="true"]):hover,
+    .nx-tab:hover,
+    .nx-failed-summary:hover {
+      color: var(--nx-fg);
+    }
+    .nx-link:hover {
+      text-decoration-thickness: 2px;
+    }
+  }
+
   /* ------------------------------------------------------- focus, motion -- */
   :is(
     .nx-tab,
@@ -962,7 +1995,15 @@
     .nx-stepper > button,
     .nx-media-play,
     .nx-search-clear,
-    .nx-slider
+    .nx-slider,
+    .nx-iconbtn,
+    .nx-link,
+    .nx-set-go,
+    .nx-ex-fold,
+    .nx-ex-pick,
+    .nx-diff-why,
+    .nx-scale-cells > button,
+    .nx-failed-summary
   ):focus-visible {
     outline: 2px solid var(--nx-now);
     outline-offset: 2px;
@@ -986,4 +2027,10 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* While the rest dock sits on the tab bar the page can scroll clear of it.
+   Unlayered, so it wins over the shell's own bottom-padding utility. */
+body.resting .app-shell {
+  padding-bottom: calc(var(--bottom-nav-height) + 128px + var(--sab));
 }
