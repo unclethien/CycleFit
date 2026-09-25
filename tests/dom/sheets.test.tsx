@@ -85,7 +85,7 @@ describe("Sheets", () => {
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByText("Bottom")).toBeTruthy();
 
-    fireEvent.click(document.querySelector(".mback")!);
+    fireEvent.click(document.querySelector('[data-testid="sheet-backdrop"]')!);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     let handle!: ReturnType<typeof openSheet>;
@@ -93,7 +93,7 @@ describe("Sheets", () => {
       handle = openSheet(() => <p>Locked</p>, { locked: true });
     });
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(document.querySelector(".mback")!);
+    fireEvent.click(document.querySelector('[data-testid="sheet-backdrop"]')!);
     expect(screen.getByRole("dialog")).toBeTruthy();
 
     act(() => handle.lock(false));
@@ -254,8 +254,8 @@ describe("Sheets", () => {
       openSheet(() => <p>Sure?</p>, { kind: "center" });
     });
     const dialog = screen.getByRole("dialog");
-    expect(dialog.classList.contains("center")).toBe(true);
-    expect(dialog.querySelector(".grab")).toBeNull();
+    expect(dialog.getAttribute("data-kind")).toBe("center");
+    expect(screen.queryByTestId("sheet-grab")).toBeNull();
     act(() => closeAll());
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -290,11 +290,11 @@ describe("Toast", () => {
     vi.useFakeTimers();
     render(<Toast />);
     const region = screen.getByRole("status");
-    expect(region.className).toBe("");
+    expect(region.getAttribute("data-shown")).toBe("false");
 
     act(() => toast("Saved"));
     expect(region.textContent).toBe("Saved");
-    expect(region.className).toBe("show");
+    expect(region.getAttribute("data-shown")).toBe("true");
 
     // A second message replaces the first and restarts the clock.
     act(() => {
@@ -308,6 +308,6 @@ describe("Toast", () => {
       vi.advanceTimersByTime(100);
     });
     expect(region.textContent).toBe("");
-    expect(region.className).toBe("");
+    expect(region.getAttribute("data-shown")).toBe("false");
   });
 });

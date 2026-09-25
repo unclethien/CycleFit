@@ -35,15 +35,15 @@ Marking a set done fills its check green and deepens today's square one level: a
 
 ## Resolved decisions
 
-| Decision | Value |
-| --- | --- |
-| World slug | `contribution-log` |
-| Namespace prefix | `nx` (no collision in `src/`) |
-| Font | Mona Sans, one `next/font` variable latin subset if its woff2 is under 100KB, else the system stack |
-| Themes | dark (default) and light |
-| Accents | each accent is its own four-level ramp; `lime` is the default green; the diff's `+` line follows the ramp |
-| Icon glyphs | keep the current paths in `src/components/icon.tsx`; Octicons are not adopted unless NOTICE.md gains the Primer Octicons MIT notice |
-| Physical scene | phone in hand between sets under gym lighting; dark default |
+| Decision         | Value                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| World slug       | `contribution-log`                                                                                                                  |
+| Namespace prefix | `nx` (no collision in `src/`)                                                                                                       |
+| Font             | Mona Sans, one `next/font` variable latin subset if its woff2 is under 100KB, else the system stack                                 |
+| Themes           | dark (default) and light                                                                                                            |
+| Accents          | each accent is its own four-level ramp; `lime` is the default green; the diff's `+` line follows the ramp                           |
+| Icon glyphs      | keep the current paths in `src/components/icon.tsx`; Octicons are not adopted unless NOTICE.md gains the Primer Octicons MIT notice |
+| Physical scene   | phone in hand between sets under gym lighting; dark default                                                                         |
 
 ## Reference artifacts
 
@@ -51,3 +51,14 @@ Marking a set done fills its check green and deepens today's square one level: a
 - No QUALITY BAR board: the world was steered by the user, not dealt from the catalog.
 - Decision record (same folder): `payload-round-1.json`, `answer-chat.json` (locked option `contribution-log`, kind canon).
 - Density proof at 375px: all seven pages scrollWidth 375, set rows at most 2 lines, no control under 44x44.
+
+## Foundation record
+
+Tokens live in `src/app/world.css` (`--nx-*`, unlayered `:root` blocks; classes in `@layer components.nx`); `src/app/bridge.css` re-points the old surface, label, line, accent and radius properties onto them.
+
+- **Fallback combinations:** none. Every theme × accent combination clears its pairs in `e2e/bridge-contrast.spec.ts` on the bridged palette.
+- **Dividers:** `--sep`, `--sep-op` and `--nx-border` are decorative hairlines and are held to a 1.3 floor, not 3:1 (the old palette measured 1.3 to 1.7). `--label-4`, whose only old use is the unchecked `.chk` ring, maps to `--nx-faint` and is held to 3:1.
+- **Sky accent:** the ramp is blue, so "now" becomes the foreground on a raised ground rather than a second blue.
+- **Red accent:** the ramp is red, so the diff's old value turns neutral (muted on raised) and destructive actions take the ramp's text colour.
+- **Danger:** `--nx-danger` (the diff's red) colours destructive buttons and field errors. This is a second use of red beyond the diff; changing it is one token.
+- **Deleted from `src/app/globals.css`** (line numbers before the edit): token families at 20-38, 41-42, 68-74, 76-80, 94-110, 123-182 and 201-210; the old tab bar at 702-807; `#modal-root`, `.mback`, `.sheet`, `.grab`, `.sheet h3`, `.center` and `#toast` at 2312-2405; `.reauth*` at 2807-2835; the desktop `#tabbar`, `.sheet` and `.center` rules at 3327-3350; the unused keyframes `ping`, `sheetup` and `pop` at 3453-3462 and 3473-3490. The shell keeps the ids `#tabbar`, `#toast` and `#modal-root`, and an old unlayered or `@layer components` rule on those ids would outrank the `components.nx` sublayer, so they could not stay until Phase 10.

@@ -63,6 +63,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Typeface (Mona Sans)
+
+The interface is set in [**Mona Sans**](https://github.com/github/mona-sans),
+Copyright 2023 The Mona Sans Project Authors, licensed under the
+**SIL Open Font License, Version 1.1**
+([full text](https://openfontlicense.org/open-font-license-official-text/)).
+It is fetched from Google Fonts at build time by `next/font` and served from
+the app's own origin; the font files keep their embedded copyright and licence
+metadata. The font is not modified and is not sold on its own.
+
 ## Exercise media (© Gym visual)
 
 The exercise animations and stills CycleFit displays come from
