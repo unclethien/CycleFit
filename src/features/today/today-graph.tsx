@@ -25,16 +25,21 @@ const GRAPH_WEEKS = 26;
 /** Mon, Wed and Fri label their rows; the others stay blank, as on Stats. */
 const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
 
+/** The grid's shape before the counts arrive: every day at level 0. */
+const EMPTY_DAYS: HeatmapDay[] = [];
+
 /**
  * Training days of the last half year, under the greeting: the contribution
  * graph the world is named for, with this cycle's fourteen days outlined and
  * today ringed.
  *
- * Only ever an addition. It needs the server, so offline, while it loads and
- * when it fails it is simply not there, and nothing else on Today waits for it
- * or moves on its account. The squares are hidden from assistive technology:
- * the heading says what the graph adds up to, and a screen reader reading out
- * a hundred and eighty dates is not a reading of anything.
+ * Only ever an addition. It needs the server, so offline and when it fails
+ * it is simply not there, and nothing else on Today waits for it. While it
+ * loads it holds its place, empty and invisible, so the check-in and the Start
+ * button below it do not jump when the answer lands under a thumb. The
+ * squares are hidden from assistive technology: the heading says what the
+ * graph adds up to, and a screen reader reading out a hundred and eighty dates
+ * is not a reading of anything.
  */
 export function TodayGraph({ enabled }: { enabled: boolean }) {
   const { snapshot } = useWorkoutSnapshot();
@@ -48,7 +53,8 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
     retry: false,
   });
 
-  const days = heatmap.data?.days;
+  const pending = heatmap.isPending;
+  const days = heatmap.data?.days ?? (pending ? EMPTY_DAYS : undefined);
   const grid = useMemo(() => {
     if (!Array.isArray(days)) return null;
     const today = new Date();
@@ -63,10 +69,14 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
   if (!enabled || heatmap.isError || grid === null) return null;
 
   return (
-    <section className="nx-graph" data-testid="today-graph">
+    <section
+      className="nx-graph"
+      data-pending={pending || undefined}
+      aria-hidden={pending || undefined}
+      data-testid="today-graph"
+    >
       <h2 className="nx-graph-title">
-        <b className="tabular-nums">{grid.workouts}</b>{" "}
-        {grid.workouts === 1 ? "workout" : "workouts"}{" "}
+        <b>{grid.workouts}</b> {grid.workouts === 1 ? "workout" : "workouts"}{" "}
         <span>in the last six months</span>
       </h2>
       <div className="nx-graph-box">

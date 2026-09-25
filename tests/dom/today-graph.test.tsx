@@ -15,7 +15,8 @@ import { isoDay } from "@/lib/stats/heatmap-grid";
 /**
  * The training graph under Today's greeting. It is an addition the server
  * makes possible, so with an answer it draws the half year, this cycle
- * outlined and today ringed, and without one it is simply not on the screen.
+ * outlined and today ringed, while it waits it keeps its place unseen, and
+ * without one it is simply not on the screen.
  */
 
 let userId: string;
@@ -129,9 +130,13 @@ describe("the training graph on today", () => {
     renderGraph();
 
     const graph = await screen.findByTestId("today-graph");
-    expect(graph.querySelector("h2")?.textContent).toBe(
-      "2 workouts in the last six months",
+    await waitFor(() =>
+      expect(graph.querySelector("h2")?.textContent).toBe(
+        "2 workouts in the last six months",
+      ),
     );
+    expect(graph.hasAttribute("data-pending")).toBe(false);
+    expect(graph.hasAttribute("aria-hidden")).toBe(false);
     expect(
       screen.getByTestId(`today-graph-day-${daysAgo(0)}`).getAttribute("data-today"),
     ).toBe("true");
@@ -148,6 +153,22 @@ describe("the training graph on today", () => {
       screen.getByTestId(`today-graph-day-${daysAgo(6)}`).hasAttribute("data-cycle"),
     ).toBe(false);
     expect(graph.textContent).toContain("Outlined: this cycle");
+  });
+
+  it("holds its place, empty and hidden, while the answer is on its way", async () => {
+    const fetchMock = renderGraph();
+
+    // The first frame, before the heatmap resolves.
+    const graph = screen.getByTestId("today-graph");
+    expect(graph.getAttribute("data-pending")).toBe("true");
+    expect(graph.getAttribute("aria-hidden")).toBe("true");
+    const squares = graph.querySelectorAll(".nx-graph-grid i[data-level]");
+    expect(squares.length).toBeGreaterThan(0);
+    expect(
+      [...squares].every((square) => square.getAttribute("data-level") === "0"),
+    ).toBe(true);
+    await waitFor(() => expect(heatmapAsked(fetchMock)).toBe(true));
+    await waitFor(() => expect(graph.hasAttribute("data-pending")).toBe(false));
   });
 
   it("is not there when the server cannot answer", async () => {

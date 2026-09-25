@@ -25,7 +25,7 @@ export function CycleProgress() {
 
   return (
     <section className="nx-box" aria-label="This cycle" data-testid="cycle-progress">
-      <dl className="nx-cycleline tabular-nums">
+      <dl className="nx-cycleline">
         <div>
           <dt>Day</dt>
           <dd data-testid="cycle-day">

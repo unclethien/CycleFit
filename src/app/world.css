@@ -45,6 +45,10 @@
   --nx-ok: #238636; /* filled control: primary button, a done check */
   --nx-ok-fg: #3fb950; /* ramp colour as text on a ground */
   --nx-on-ok: #ffffff; /* text on --nx-ok */
+  /* The filled control under a finger or a pointer. Dark darkens toward the
+     ground; light darkens toward the ink, so white on it keeps 4.5:1. */
+  --nx-ok-press: var(--nx-c2);
+  --nx-ok-hover: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg));
   --nx-on-acc: #0d1117; /* text on --nx-ok-fg, for the bridge's --on-acc */
   --nx-add-bg: #12261e;
   --nx-add-fg: var(--nx-ok-fg);
@@ -70,6 +74,8 @@
 }
 
 :root[data-theme="light"] {
+  --nx-ok-press: color-mix(in srgb, var(--nx-ok) 70%, var(--nx-fg));
+  --nx-ok-hover: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-fg));
   color-scheme: light;
 
   --nx-bg: #fcfcfd;
@@ -364,7 +370,7 @@
     --icon-stroke: 2;
   }
   .nx-tab:active .nx-tab-pill {
-    background: var(--nx-c2);
+    background: var(--nx-ok-press);
   }
   /* A workout under way: the pill carries a ring in the "now" colour. */
   .nx-tab[data-recording="true"] .nx-tab-pill {
@@ -511,7 +517,7 @@
     box-shadow: none;
   }
   .nx-btn[data-variant="primary"]:active {
-    background: var(--nx-c2);
+    background: var(--nx-ok-press);
   }
   .nx-btn[data-variant="tinted"] {
     background: var(--nx-add-bg);
@@ -725,7 +731,7 @@
     justify-content: center;
     gap: 6px;
     min-width: 0;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 8px;
     font-size: 13px;
     font-weight: 500;
@@ -959,6 +965,16 @@
     max-width: 560px;
     margin: 0 auto;
     padding: calc(var(--sat) + 8px) 16px 24px;
+  }
+  /* The body sets tabular figures for the bridged screens. Mona Sans draws
+     its tabular zero dotted, which reads as code in a sentence or a name, so
+     the world sets proportional figures and only figures that change in place
+     or line up in a column (clocks, set cells, the set count) opt back in with
+     `tabular-nums`. A static total or a start time stays proportional. */
+  .nx-page,
+  .nx-sheet,
+  .nx-toast {
+    font-variant-numeric: normal;
   }
   .nx-pagehdr {
     display: flex;
@@ -1249,7 +1265,6 @@
     font-size: 17px;
     line-height: 1.25;
     font-weight: 700;
-    font-variation-settings: "wdth" 95;
   }
   .nx-ex-sub {
     margin-top: 2px;
@@ -1504,7 +1519,7 @@
     display: block;
     width: 100%;
     min-width: 0;
-    height: 40px;
+    height: 44px;
     padding: 0 6px;
     text-align: inherit;
     font-size: 19px;
@@ -1808,8 +1823,8 @@
     font-size: 28px;
     font-weight: 700;
   }
-  /* One to five as cells, each with a tick under it that climbs the ramp in
-     the scale's good direction: the graph's "less … more" legend. */
+  /* One to five as plain cells. No ramp under them: green means work done,
+     and a rating's good end differs from row to row (soreness runs down). */
   .nx-scale {
     min-width: 0;
     margin: 0;
@@ -1832,43 +1847,12 @@
     box-shadow: inset 0 0 0 1px var(--nx-border);
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
-  .nx-scale-cells > button::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    bottom: 5px;
-    width: 14px;
-    height: 3px;
-    margin-left: -7px;
-    border-radius: 99px;
-    box-shadow: inset 0 0 0 1px var(--nx-faint);
-  }
-  .nx-scale-cells > button[data-scale-step="2"]::after {
-    background: var(--nx-c1);
-    box-shadow: none;
-  }
-  .nx-scale-cells > button[data-scale-step="3"]::after {
-    background: var(--nx-c2);
-    box-shadow: none;
-  }
-  .nx-scale-cells > button[data-scale-step="4"]::after {
-    background: var(--nx-c3);
-    box-shadow: none;
-  }
-  .nx-scale-cells > button[data-scale-step="5"]::after {
-    background: var(--nx-c4);
-    box-shadow: none;
-  }
   .nx-scale-cells > button:active {
     background: var(--nx-raised);
   }
   .nx-scale-cells > button[aria-pressed="true"] {
     background: var(--nx-ok);
     color: var(--nx-on-ok);
-    box-shadow: none;
-  }
-  .nx-scale-cells > button[aria-pressed="true"]::after {
-    background: var(--nx-on-ok);
     box-shadow: none;
   }
   .nx-scale-ends {
@@ -2027,6 +2011,10 @@
   .nx-graph {
     display: grid;
     gap: 8px;
+  }
+  /* Loading: the box keeps its height so nothing below it moves. */
+  .nx-graph[data-pending] {
+    visibility: hidden;
   }
   .nx-graph-title {
     font-size: 15px;
@@ -2329,10 +2317,9 @@
     align-items: baseline;
     gap: 6px;
   }
+  /* A plain block, not a flex box: a flex box whose first item is the icon
+     takes its baseline from the icon's edge and drops the figure beside it. */
   .nx-cycleline dt {
-    display: flex;
-    align-items: center;
-    gap: 4px;
     color: var(--nx-muted);
   }
   .nx-cycleline dd {
@@ -2340,6 +2327,9 @@
     font-weight: 600;
   }
   .nx-cycleline dt > .icn {
+    display: inline-block;
+    margin-right: 4px;
+    vertical-align: -0.125em;
     font-size: 14px;
     color: var(--nx-faint);
   }
@@ -2381,7 +2371,7 @@
       background: var(--nx-raised);
     }
     .nx-btn[data-variant="primary"]:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg));
+      background: var(--nx-ok-hover);
     }
     .nx-btn[data-variant="tinted"]:hover:not(:disabled) {
       background: color-mix(in srgb, var(--nx-add-bg) 80%, var(--nx-raised));
@@ -2448,8 +2438,21 @@
   }
 }
 
+/* The coach bubble floats 68px above the tab bar; the page scrolls clear of
+   it so the last line of a screen is never under it. `:where` keeps this
+   below the rest dock's rule, which reserves more. */
+body:has(:where(#coach-bubble:not([hidden]))) .app-shell {
+  padding-bottom: calc(var(--bottom-nav-height) + 84px);
+}
+
 /* While the rest dock sits on the tab bar the page can scroll clear of it.
    Unlayered, so it wins over the shell's own bottom-padding utility. */
 body.resting .app-shell {
-  padding-bottom: calc(var(--bottom-nav-height) + 128px + var(--sab));
+  padding-bottom: calc(var(--bottom-nav-height) + 128px);
+}
+
+/* A toast raised while the rest dock is up (a PR on the set that started
+   the rest) floats above the dock instead of over its clock. */
+body.resting .nx-toast {
+  bottom: calc(var(--bottom-nav-height) + 136px + var(--sab));
 }

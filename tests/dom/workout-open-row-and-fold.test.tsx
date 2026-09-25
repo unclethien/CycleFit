@@ -216,6 +216,21 @@ describe("the open set row", () => {
     });
   });
 
+  it("names the exercise and set every control on a line belongs to", async () => {
+    await cache(snapshot({ setCount: 3 }));
+    renderLogger();
+
+    const row = await screen.findByTestId(`set-row-${setIds[1]}`);
+    const controls = row.querySelectorAll("input, button");
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) {
+      const about = document.getElementById(
+        control.getAttribute("aria-describedby") ?? "",
+      );
+      expect(about?.textContent).toBe("Back Squat, set 2");
+    }
+  });
+
   it("moves to the next set after one is completed", async () => {
     await cache(snapshot({ setCount: 3 }));
     renderLogger();

@@ -409,6 +409,31 @@ describe("Media", () => {
     expect(image()).toBe(`/media/${GIF}`);
   });
 
+  it("starts on the still frame when the phone asks for reduced motion", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: query === "(prefers-reduced-motion: reduce)",
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      render(<Media gifPath={GIF} imagePath={STILL} alt="Squat" />);
+      const image = () =>
+        screen.getByRole("img", { name: "Squat" }).getAttribute("src");
+      expect(image()).toBe(`/media/${STILL}`);
+
+      // A tap still plays it: the preference sets the start, not a lock.
+      await userEvent.click(screen.getByRole("button", { name: "Play Squat" }));
+      expect(image()).toBe(`/media/${GIF}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("remembers a minimized size across remounts, in the key the library shares", async () => {
     const { unmount } = render(
       <Media gifPath={GIF} imagePath={STILL} alt="Squat" minimizable testId="media" />,

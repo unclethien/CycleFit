@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -80,6 +80,14 @@ export function PlannedToday({
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
+  const firstRevealed = useRef<HTMLLIElement>(null);
+
+  // The "N more" button leaves the page as it opens; focus goes to the first
+  // row it revealed, so a keyboard or screen reader carries on from there
+  // instead of starting over at the top.
+  useEffect(() => {
+    if (listOpen) firstRevealed.current?.focus();
+  }, [listOpen]);
 
   const plan = snapshot?.todayPlan ?? null;
   const upcoming = snapshot?.preferences.upcomingCycleStartsOn ?? null;
@@ -195,10 +203,15 @@ export function PlannedToday({
       <div className="nx-box">
         <DayHead title={today.name ?? "Today’s workout"} meta={meta} />
         <ul className="nx-daylist" data-testid="today-exercise-list">
-          {shown.map((exercise) => {
+          {shown.map((exercise, index) => {
             const load = targetLoad(exercise, unit);
+            const revealed = listOpen && index === FOLD_AFTER;
             return (
-              <li key={exercise.id}>
+              <li
+                key={exercise.id}
+                ref={revealed ? firstRevealed : undefined}
+                tabIndex={revealed ? -1 : undefined}
+              >
                 <span className="nx-daylist-name">
                   {exerciseName(exercise, exerciseNames)}
                 </span>
@@ -261,9 +274,7 @@ function DayHead({ title, meta }: { title: string; meta?: string }) {
   return (
     <h2 className="nx-box-head nx-day-head">
       <span className="nx-day-name">{title}</span>
-      {meta === undefined ? null : (
-        <span className="nx-day-meta tabular-nums">{meta}</span>
-      )}
+      {meta === undefined ? null : <span className="nx-day-meta">{meta}</span>}
     </h2>
   );
 }

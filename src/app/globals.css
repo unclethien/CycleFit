@@ -1775,11 +1775,12 @@
     align-items: center;
     justify-content: center;
     font-size: 22px;
-    background: var(--acc);
-    /* The accent's own readable ink, so a yellow or teal accent is not white
-       on white — the same pair `.btn.primary` uses. */
-    color: var(--on-acc);
-    box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+    /* A raised neutral, not an accent fill: beside the green Start and Resume
+       the coach is a way in, never the loudest thing on the screen. */
+    background: var(--nx-raised);
+    color: var(--nx-fg);
+    border: 1px solid var(--nx-border);
+    box-shadow: var(--nx-shadow);
     transition:
       opacity var(--fast),
       transform var(--fast);
@@ -1800,7 +1801,8 @@
     display: none;
   }
   /* A review waiting to be settled is the one thing the bubble has to say
-     without its label being read out. */
+     without its label being read out. It is something to do now, so it takes
+     the world's "now" blue; red stays with the old value in a diff. */
   #coach-bubble.waiting::after {
     content: "";
     position: absolute;
@@ -1809,8 +1811,8 @@
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    background: var(--red);
-    border: 2px solid var(--bg);
+    background: var(--nx-now);
+    border: 2px solid var(--nx-bg);
   }
 
   /* Above the tab bar at rest, and on top of the keyboard while one is up: the

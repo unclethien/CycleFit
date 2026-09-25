@@ -59,6 +59,19 @@ const sizeStore = (() => {
 /** The server cannot know the device's choice and renders the default. */
 const serverSize = (): Size => "full";
 
+/** The phone asking for less motion: the animation then starts on its still frame. */
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+// Older engines (and the test DOM) have no `matchMedia`; they get the default.
+const motionQuery = () =>
+  typeof window.matchMedia === "function" ? window.matchMedia(REDUCED_MOTION) : null;
+const subscribeMotion = (listener: () => void) => {
+  const query = motionQuery();
+  query?.addEventListener("change", listener);
+  return () => query?.removeEventListener("change", listener);
+};
+const readMotion = () => motionQuery()?.matches ?? false;
+const serverMotion = () => false;
+
 /**
  * A storage path as a URL under `/media/`. Segments are encoded one by one;
  * encoding the whole path would turn its slashes into `%2F`, which the media
@@ -90,8 +103,12 @@ export function Media({
   minimizable = false,
   testId,
 }: MediaProps) {
-  const [playing, setPlaying] = useState(true);
+  // Until the user taps, it plays unless the phone asks for reduced motion and
+  // a still frame exists to show instead.
+  const [tapped, setTapped] = useState<boolean | null>(null);
+  const reduced = useSyncExternalStore(subscribeMotion, readMotion, serverMotion);
   const chosen = useSyncExternalStore(sizeStore.subscribe, sizeStore.read, serverSize);
+  const playing = tapped ?? !(reduced && Boolean(imagePath));
 
   // Falsy, not just null: the path arrives as JSON, from a route or from a
   // snapshot an older build cached, and either can carry `undefined`.
@@ -112,7 +129,7 @@ export function Media({
         className="nx-media-play"
         aria-pressed={!playing}
         aria-label={playing ? `Pause ${alt}` : `Play ${alt}`}
-        onClick={() => setPlaying((was) => !was)}
+        onClick={() => setTapped(!playing)}
       >
         {/* eslint-disable-next-line @next/next/no-img-element --
             next/image would re-encode the animation to a still format, and

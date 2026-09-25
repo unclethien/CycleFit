@@ -196,6 +196,25 @@ describe("what the line reports", () => {
     expect(live.getAttribute("aria-live")).toBe("polite");
   });
 
+  it("formats the check time with no leading zero on the hour", async () => {
+    // Verify hour: "numeric" produces a single-digit hour when applicable.
+    // The format should be like "9:05" not "09:05" or "9:5".
+    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
+
+    renderLine();
+
+    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    const summary = summaryText();
+    // With hour: "numeric" and minute: "2-digit", the time format should be:
+    // - Single digit hour (1-9) or double digit (10-12) without leading zero
+    // - Double digit minute with leading zero (00-59)
+    // Match pattern like "9:05" or "10:05", but never "09:05"
+    expect(summary).toContain("Today's offline copy checked at");
+    expect(summary).toMatch(/\d{1,2}:\d{2}/);
+    // Ensure no double-digit hour with leading zero like "09:05"
+    expect(summary).not.toMatch(/0\d:\d{2}/);
+  });
+
   it("is missing when this device has no copy for the account", async () => {
     renderLine();
 
