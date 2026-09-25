@@ -9,6 +9,8 @@ import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import {
   bodyRules,
   candidatesBlock,
+  COMPACT_JSON_NOTE,
+  lengthLimitRules,
   scheduleAndTargetRules,
   setAndBudgetRules,
   strategyAndLanguageRules,
@@ -20,6 +22,13 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version six fixes the candidate table header to name every column the rows
+ * actually carry (laterality was missing), states the schema's own length
+ * ceilings so a model can stay inside them instead of paying for a repair,
+ * spells out precisely how a unilateral exercise doubles the minute estimate,
+ * tidies the rule numbering so every rule carries one number and none are
+ * skipped or repeated, and asks for the answer as compact JSON.
  *
  * Version five shows the model the user's height and their last seven
  * weigh-ins, with a rule saying the numbers are context for relative strength
@@ -43,7 +52,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v5";
+export const PROMPT_VERSION = "first-cycle-v6";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -95,13 +104,15 @@ function systemMessage(profile: PlannerProfile): string {
     ...scheduleAndTargetRules(profile),
     "6. Never prescribe a weight, a load, or a distance. There is no history to base one on, and the app asks for the weight on the first set instead.",
     ...setAndBudgetRules(),
-    '8. Set allowedActionId to null and sourceType to "established" on every exercise.',
+    '10. Set allowedActionId to null and sourceType to "established" on every exercise.',
     ...strategyAndLanguageRules(),
+    ...lengthLimitRules(),
     ...bodyRules(),
     "",
     UNTRUSTED_DATA_NOTE,
     "",
     "Write the summary as one short paragraph addressed to the user, explaining the shape of the week and saying that it repeats for the second week of the fortnight. Each explanation says in one sentence why that exercise is there. Put anything you could not honour into warnings.",
+    COMPACT_JSON_NOTE,
   ].join("\n");
 }
 

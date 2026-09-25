@@ -15,6 +15,7 @@ import {
   buildNextCycleMessages,
   NEXT_CYCLE_PROMPT_VERSION,
 } from "@/server/ai/prompts/next-cycle-v2";
+import { COMPACT_JSON_NOTE, lengthLimitRules } from "@/server/ai/prompts/plan-rules";
 
 /**
  * What the model is told when it is adapting a fortnight rather than inventing
@@ -278,7 +279,19 @@ function untrustedBlock(prompt: string, label: string): string | null {
 
 describe("the next-cycle prompt", () => {
   it("is versioned, because a rejected draft is traced back through this string", () => {
-    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v4");
+    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v5");
+  });
+
+  it("numbers its rules 1 to 15 once each, with the shared length limits and compact answer", () => {
+    const { system } = messagesFor();
+    const numbers = system
+      .split("\n")
+      .flatMap((line) => /^(\d+)\. /.exec(line)?.[1] ?? [])
+      .map(Number);
+
+    expect(numbers).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
+    for (const rule of lengthLimitRules()) expect(system).toContain(rule);
+    expect(system).toContain(COMPACT_JSON_NOTE);
   });
 
   it("carries the same body block the first cycle carried, in kilograms", () => {

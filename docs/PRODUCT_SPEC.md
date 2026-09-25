@@ -524,11 +524,11 @@ pain flags, recovery, history, preferences, approved inspiration, novelty. The
 body numbers are context for relative strength, bodyweight-movement choice and
 trend; the planner never prescribes a load, a weight goal or a diet from them.
 No unrelated private data.
-Output: strict Zod-validated PlanWeek (schemaVersion, 7 days at offsets 0-6,
-per-day exercises
-with sets/rep-range/targets/rest/sourceType established|progression|inspiration|refresh,
-changes[] with reasons, warnings[]). A cycle is one week the app repeats: the
-server mirrors the answered week onto offsets 7-13 at the gateway boundary,
+Output: strict Zod-validated PlanWeek (schemaVersion, cycleTitle, summary, 7 days
+at offsets 0-6, per-day exercises with sets/rep-range/targets/rest/sourceType
+established|progression|inspiration|refresh and an explanation, warnings[]). A
+cycle is one week the app repeats: the server mirrors the answered week onto
+offsets 7-13 at the gateway boundary,
 before validation, so everything downstream still reads a 14-day PlanDraft and a
 model can never hand back two different weeks. Group ids are re-keyed on the
 copy so they stay unique across the fortnight. A hand-edited cycle may still

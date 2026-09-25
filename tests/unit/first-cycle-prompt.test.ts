@@ -99,7 +99,7 @@ function dataBlocks(user: string): string {
 
 describe("the first-cycle prompt", () => {
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v5");
+    expect(PROMPT_VERSION).toBe("first-cycle-v6");
   });
 
   it("offers every candidate exactly once", () => {
