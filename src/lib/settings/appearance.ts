@@ -6,9 +6,9 @@
  * schema's check constraints are built from the same arrays, so the database,
  * the validator and the UI cannot drift apart.
  *
- * The accent names are openGym's (`docs/DESIGN_SYSTEM.md` §1): each one is a
- * `[data-accent]` block in `globals.css` that swaps `--acc`, `--acc-2` and
- * `--on-acc`. Nothing here is a colour value — the CSS owns those.
+ * Each accent is a `[data-accent]` block in `world.css` that re-tunes the
+ * contribution ramp; the names are stored on profiles and kept as they are.
+ * The CSS owns the colour values, except the browser chrome's below.
  */
 
 export const THEMES = ["dark", "light"] as const;
@@ -47,12 +47,12 @@ export const ACCENT_LABELS: Record<Accent, string> = {
 
 /**
  * What the browser chrome is painted while the app is open (`theme-color`).
- * Matches `--bg` for each theme so the status bar and the page read as one
- * surface on an installed PWA.
+ * Matches the world's ground (`--nx-bg`) for each theme so the status bar and
+ * the page read as one surface on an installed PWA.
  */
 export const THEME_COLORS: Record<Theme, string> = {
-  dark: "#000000",
-  light: "#f2f2f7",
+  dark: "#0d1117",
+  light: "#fcfcfd",
 };
 
 export function isTheme(value: unknown): value is Theme {

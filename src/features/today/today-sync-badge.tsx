@@ -37,13 +37,14 @@ export function TodaySyncBadge() {
 
   if (!state.initialized) {
     return (
-      <section className="syncline" aria-label="Workout sync status">
+      <section className="nx-todaylabels" aria-label="Workout sync status">
         <span
-          className="tag"
+          className="nx-label"
           aria-live="polite"
           aria-atomic="true"
           data-testid="today-sync-badge"
         >
+          <i />
           Checking sync…
         </span>
       </section>
@@ -65,13 +66,15 @@ export function TodaySyncBadge() {
   }
 
   return (
-    <section className="syncline" aria-label="Workout sync status">
+    <section className="nx-todaylabels" aria-label="Workout sync status">
       <span
-        className="tag"
+        className="nx-label"
+        data-tone={state.status === "saving" ? "sending" : undefined}
         aria-live="polite"
         aria-atomic="true"
         data-testid="today-sync-badge"
       >
+        <i />
         {label}
       </span>
     </section>
@@ -91,27 +94,28 @@ function FailedSyncBadge({
   const failed = ops.filter((op) => op.status === "failed");
 
   return (
-    <section aria-label="Workout sync status">
-      <div className="syncline">
-        {/*
+    <section className="nx-todaylabels" aria-label="Workout sync status">
+      {/*
           Opens the same recovery sheet the workout screen uses, over every
           queue group: a parked check-in belongs to no workout, and a refused
           end operation has already resolved the session away.
         */}
-        <button
-          type="button"
-          className="tagbtn"
-          aria-label={`Sync failed. ${pendingCount} pending ${
-            pendingCount === 1 ? "change" : "changes"
-          }. Review sync problems.`}
-          onClick={() =>
-            openFailedOperations({ failed, group: null, engine, db, queueOwnerId })
-          }
-          data-testid="today-sync-badge"
-        >
-          <span className="tag danger">{label}</span>
-        </button>
-      </div>
+      <button
+        type="button"
+        className="nx-labelbtn"
+        aria-label={`Sync failed. ${pendingCount} pending ${
+          pendingCount === 1 ? "change" : "changes"
+        }. Review sync problems.`}
+        onClick={() =>
+          openFailedOperations({ failed, group: null, engine, db, queueOwnerId })
+        }
+        data-testid="today-sync-badge"
+      >
+        <span className="nx-label" data-tone="failed">
+          <i />
+          {label}
+        </span>
+      </button>
     </section>
   );
 }

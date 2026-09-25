@@ -1,19 +1,10 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Workout.jsx `ActiveWorkout`), licensed AGPL-3.0-or-later;
- * see NOTICE.md. Adapted: the header (discard, name and elapsed, finish),
- * the `.wprog` progress line, the superset card and the finish button are
- * openGym's; everything the screen knows comes from CycleFit's offline
- * snapshot and queue.
- */
 "use client";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { Button } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
 import { useAccount } from "@/features/auth/account-provider";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
@@ -26,6 +17,7 @@ import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
+import type { StoppedWork } from "@/features/workouts/set-row";
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
@@ -38,46 +30,45 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
+import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { todayLocalDate } from "@/lib/dates/local-date";
-import { entryUnitFor } from "@/lib/workouts/load-units";
+import type { PendingOp } from "@/lib/offline/db";
+import {
+  hasBodyweightForDate,
+  resolveKnownBodyweightKg,
+} from "@/lib/workouts/active-session";
 import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
+import { entryUnitFor } from "@/lib/workouts/load-units";
+import { setVariantFor } from "@/lib/workouts/modality";
+import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
+import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
+import { durationFrom } from "@/lib/workouts/work-timer";
 import {
   blockSetProgress,
   focusPositionLabel,
   resolveFocusIndex,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
-import { setVariantFor } from "@/lib/workouts/modality";
-import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
-import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
-import { durationFrom } from "@/lib/workouts/work-timer";
-import {
-  hasBodyweightForDate,
-  resolveKnownBodyweightKg,
-} from "@/lib/workouts/active-session";
 import {
   completedSetCount,
   elapsedSeconds,
   personalRecords,
   volumeKg,
 } from "@/lib/workouts/workout-summary";
-import type { StoppedWork } from "@/features/workouts/set-row";
 
 /**
- * The logger.
+ * The logger: the workout being performed, read entirely from this device.
  *
- * D1 landed the route, its precache entry and the session read — the shell an
- * offline cold start has to be able to open. D2 filled it in with set rows that
- * write through the queue, so a workout begun in airplane mode can be performed
- * as well as resumed. D3 added the rest between those sets, and asked the phone
- * not to fall asleep during it. This is the same screen in openGym's grammar:
- * a centred header with the day and the clock, a progress line, one block per
- * exercise, and sheets for what interrupts a set.
+ * The screen is a log that fills in. A sticky header carries the day, how many
+ * sets are in against how many are planned, the clock, and where today sits in
+ * the cycle; below it one box per exercise, the one being worked open and the
+ * finished ones folded to a line; the rest docks above the tab bar; and what
+ * interrupts a set — a held set's clock, a weigh-in, the finish — arrives as a
+ * sheet.
  *
- * Everything the screen needs comes from the Dexie snapshot and the queue, read
- * together (OFFLINE_SYNC.md §2). Nothing here waits on a network, including the
- * unit a load is shown in — that arrives in the snapshot for exactly this
- * reason.
+ * Everything comes from the Dexie snapshot and the queue, read together
+ * (OFFLINE_SYNC.md §2). Nothing waits on a network, including the unit a load
+ * is shown in — that arrives in the snapshot for exactly this reason.
  */
 
 export function WorkoutScreen() {
@@ -101,7 +92,7 @@ export function WorkoutScreen() {
   if (account.ownerId === null) {
     return (
       <Shell>
-        <p className="muted">
+        <p className="text-[15px] text-nx-muted">
           {account.status === "checking" ? "Loading…" : "Sign in to see your workout."}
         </p>
       </Shell>
@@ -112,7 +103,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
-  const { engine, db } = useSyncEngine();
+  const { engine, db, state: syncState } = useSyncEngine();
   const { session: active, snapshot, ops, isPending } = useActiveSession();
 
   /**
@@ -146,7 +137,7 @@ function ActiveWorkout() {
    * minus `durationSeconds` already reconstructs the start, so a persisted
    * field would say a third time what two fields on the wire already say. A
    * discarded page loses a running timer and the user types the duration into
-   * the box that is already on the row.
+   * the cell that is already on the row.
    *
    * One timer at a time, for the whole screen, because a person performs one
    * set at a time. Starting a second replaces the first rather than running
@@ -156,7 +147,7 @@ function ActiveWorkout() {
    * a cardio set records distance, speed and incline beside the duration, so
    * the sheet filling in a payload directly would either drop those or fork the
    * write path the row already owns. The row reads the stop and seeds its
-   * duration box from it.
+   * duration cell from it.
    */
   const [running, setRunning] = useState<{ setId: string; startedAtMs: number } | null>(
     null,
@@ -454,7 +445,7 @@ function ActiveWorkout() {
   if (isPending) {
     return (
       <Shell>
-        <p className="muted">Loading your workout…</p>
+        <p className="text-[15px] text-nx-muted">Loading your workout…</p>
       </Shell>
     );
   }
@@ -533,14 +524,28 @@ function ActiveWorkout() {
       : "Workout";
 
   /**
+   * Where today sits in the cycle, from the snapshot's own plan and only when
+   * this workout is that plan's day. Not from `plan`: a session with a frozen
+   * start context rebuilds its plan at offset zero, which would put every
+   * resumed workout on day one.
+   */
+  const todayPlan = snapshot?.todayPlan ?? null;
+  const cycleDay =
+    todayPlan !== null &&
+    active.workoutDayId !== null &&
+    todayPlan.workoutDayId === active.workoutDayId
+      ? todayPlan.dayOffset
+      : null;
+
+  /**
    * The exercise the most recently completed set belongs to, which is where the
    * "go to the next partner" cue goes.
    *
    * Reusing the rest timer's own anchor rather than deciding separately what
    * "just finished" means — two answers to that question would eventually
    * disagree, and this one is already the definition the rest is measured from.
-   * The cue itself stays OFF the timer (a D3 decision): it belongs on the card
-   * the user is looking at, not in a bar that is counting.
+   * The cue itself stays OFF the timer: it belongs on the card the user is
+   * looking at, not in a bar that is counting.
    */
   const anchorLogId =
     restAnchorFor({
@@ -548,6 +553,17 @@ function ActiveWorkout() {
       plan,
       defaultRestSeconds: snapshot?.preferences.restTimerDefaultSeconds ?? 120,
     })?.exerciseLogId ?? null;
+
+  /**
+   * The exercise being worked: the first with a set still to do, counted from
+   * the unit on screen when one unit is. Only it opens a row on its own; every
+   * other card waits for a tap, so the screen never shows two places to type.
+   */
+  const currentLogId =
+    blocks
+      .slice(focused ? focusIndex : 0)
+      .flatMap((block) => block.entries)
+      .find((entry) => entry.log.setLogs.some((set) => !set.completed))?.log.id ?? null;
 
   function openAbandon(): void {
     openSheet(
@@ -596,6 +612,7 @@ function ActiveWorkout() {
         key={entry.log.id}
         unitHidden={unitOptions.hidden ?? false}
         onFocusUnit={unitOptions.onFocusUnit ?? null}
+        current={entry.log.id === currentLogId}
         log={entry.log}
         planned={entry.planned}
         name={exercise?.name ?? "Unnamed exercise"}
@@ -622,54 +639,84 @@ function ActiveWorkout() {
     );
   }
 
+  const syncLabel = syncLabelFor({
+    reachable: syncState.reachable,
+    queuedSets: queuedSetCount(ops, active.id),
+  });
+
   return (
-    <main className="page">
-      <div className="hdr workhdr">
-        <button
-          type="button"
-          className="iconbtn"
-          aria-label="Abandon workout"
-          data-testid="abandon-workout"
-          onClick={openAbandon}
-        >
-          <Icon name="xmark" />
-        </button>
-        <div className="workhdr-mid">
-          <div className="workhdr-t" data-testid="workout-title">
-            {title}
+    <main className="nx-page nx-workout">
+      <header className="nx-workhdr" data-testid="workout-header">
+        <div className="nx-workhdr-bar">
+          <button
+            type="button"
+            className="nx-iconbtn"
+            aria-label="Abandon workout"
+            data-testid="abandon-workout"
+            onClick={openAbandon}
+          >
+            <Icon name="xmark" />
+          </button>
+          <div className="nx-workhdr-title">
+            <h1 data-testid="workout-title">{title}</h1>
+            {/* A label on a bare span is not read; the words ride beside the figure. */}
+            <span className="nx-count tabular-nums">
+              <span aria-hidden="true">
+                {doneSets} / {totalSets}
+              </span>
+              <span className="sr-only">
+                {doneSets} of {totalSets} sets done
+              </span>
+            </span>
           </div>
-          <div className="sub">
-            <Elapsed startedAt={active.startedAt} /> · {doneSets}/{totalSets} sets
-          </div>
-          {/*
-            Why this workout is shorter than the plan, said where the progress
-            is: without it, a session that logs three of five blocks reads as
-            one someone gave up on — including to the person who chose it, an
-            hour and a force-quit later.
-          */}
-          {timeBudget === null ? null : (
-            <div className="sub" data-testid="workout-time-budget">
-              {`Shortened to ${String(timeBudget.budgetMinutes)} min · ${String(deferredCount)} ${
-                deferredCount === 1 ? "exercise" : "exercises"
-              } deferred`}
-            </div>
-          )}
+          <Elapsed startedAt={active.startedAt} />
+          <button
+            type="button"
+            className="nx-iconbtn"
+            data-variant="go"
+            aria-label="Finish workout"
+            data-testid="finish-workout"
+            onClick={openFinish}
+          >
+            <Icon name="check" />
+          </button>
         </div>
-        <button
-          type="button"
-          className="iconbtn acc"
-          aria-label="Finish workout"
-          data-testid="finish-workout"
-          onClick={openFinish}
-        >
-          <Icon name="check" />
-        </button>
-      </div>
-      <div className="wprog">
-        <i
-          style={{ width: `${totalSets === 0 ? 0 : (doneSets / totalSets) * 100}%` }}
-        />
-      </div>
+
+        {/*
+          Why this workout is shorter than the plan, said where the progress
+          is: without it, a session that logs three of five blocks reads as one
+          someone gave up on — including to the person who chose it, an hour and
+          a force-quit later.
+        */}
+        {timeBudget === null ? null : (
+          <p className="nx-workhdr-note" data-testid="workout-time-budget">
+            {`Shortened to ${String(timeBudget.budgetMinutes)} min · ${String(deferredCount)} ${
+              deferredCount === 1 ? "exercise" : "exercises"
+            } deferred`}
+          </p>
+        )}
+
+        {syncLabel === null && cycleDay === null ? null : (
+          <div className="nx-workhdr-labels">
+            {syncLabel === null ? null : (
+              <span
+                className="nx-label"
+                data-tone={syncState.reachable ? "sending" : "offline"}
+                data-testid="workout-sync-label"
+              >
+                <i aria-hidden="true" />
+                {syncLabel}
+              </span>
+            )}
+            {cycleDay === null ? null : (
+              <CycleStrip
+                dayOffset={cycleDay}
+                level={todayLevel(doneSets, totalSets)}
+              />
+            )}
+          </div>
+        )}
+      </header>
 
       <FailedOperations sessionId={activeSession.id} ops={ops} />
 
@@ -678,21 +725,6 @@ function ActiveWorkout() {
         plan={plan}
         defaultRestSeconds={snapshot?.preferences.restTimerDefaultSeconds ?? 120}
       />
-
-      {wakeLock.supported ? (
-        <div className="row" style={{ marginBottom: 14 }}>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={wakeLockWanted ? "sun" : "moon"}
-            data-testid="wake-lock-toggle"
-            aria-pressed={wakeLockWanted}
-            onClick={() => setWakeLockChoice(!wakeLockWanted)}
-          >
-            {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
-          </Button>
-        </div>
-      ) : null}
 
       {/*
         Offered only where there is a choice to make. One unit IS the whole
@@ -721,7 +753,7 @@ function ActiveWorkout() {
         />
       ) : null}
 
-      <ol data-testid="workout-exercise-list">
+      <ol className="nx-exlist" data-testid="workout-exercise-list">
         {blocks.map((block, index) => {
           /**
            * Every unit stays mounted in both views; only its visibility moves.
@@ -746,7 +778,7 @@ function ActiveWorkout() {
           ) : (
             <li
               key={block.key}
-              className="ss-card exblock"
+              className="nx-group"
               hidden={unitHidden}
               data-testid={`group-${block.group.id}`}
             >
@@ -755,17 +787,23 @@ function ActiveWorkout() {
                 repeated on each. A superset is one thing the user walks
                 through, and its rounds belong to the whole of it.
               */}
-              <div className="ss-hd">
+              <div className="nx-group-head">
                 <Icon name="link" />
-                <span data-testid={`group-label-${block.group.id}`}>{block.label}</span>
-                {" · "}
-                {block.group.kind === "circuit" ? "Circuit" : "Superset"}
-                {block.group.rounds === null ? null : ` · ${block.group.rounds} rounds`}
-                {" · back-to-back, rest after all"}
+                <p className="nx-group-what">
+                  <span data-testid={`group-label-${block.group.id}`}>
+                    {block.label}
+                  </span>
+                  {" · "}
+                  {block.group.kind === "circuit" ? "Circuit" : "Superset"}
+                  {block.group.rounds === null
+                    ? null
+                    : ` · ${block.group.rounds} rounds`}
+                  {" · back-to-back, rest after all"}
+                </p>
                 {pick === null ? null : (
                   <button
                     type="button"
-                    className="iconbtn wfocus-pick"
+                    className="nx-iconbtn"
                     aria-label={`Focus ${block.label ?? "this group"}`}
                     onClick={pick}
                     data-testid={`focus-unit-${block.group.id}`}
@@ -775,7 +813,7 @@ function ActiveWorkout() {
                 )}
               </div>
 
-              <ol>
+              <ol className="nx-group-list">
                 {block.entries.map((entry, entryIndex) =>
                   card(entry, block.entries[entryIndex + 1] ?? null, entryIndex > 0),
                 )}
@@ -788,22 +826,101 @@ function ActiveWorkout() {
       {/*
         Last on the screen, below the exercises, because that is the order the
         workout happens in. Loud only once every exercise is done; before that
-        it is the quiet way out for a workout cut short.
+        it is the quiet way out for a workout cut short. The screen's one other
+        setting sits beside it, where it is found and then left alone.
       */}
-      <div style={{ height: 10 }} />
-      <Button
-        variant={allDone ? "primary" : "ghost"}
-        className={allDone ? "" : "dim"}
-        icon="flag"
-        data-testid="finish-workout-bottom"
-        onClick={openFinish}
-      >
-        {allDone
-          ? "Finish workout"
-          : `Finish workout early · ${exercisesDone}/${active.exerciseLogs.length} exercises`}
-      </Button>
-      <div style={{ height: 40 }} />
+      <div className="nx-workout-end">
+        <Button
+          variant={allDone ? "primary" : "plain"}
+          icon="flag"
+          className="w-full"
+          data-testid="finish-workout-bottom"
+          onClick={openFinish}
+        >
+          {allDone
+            ? "Finish workout"
+            : `Finish workout early · ${exercisesDone}/${active.exerciseLogs.length} exercises`}
+        </Button>
+        {wakeLock.supported ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={wakeLockWanted ? "sun" : "moon"}
+            data-testid="wake-lock-toggle"
+            aria-pressed={wakeLockWanted}
+            onClick={() => setWakeLockChoice(!wakeLockWanted)}
+          >
+            {wakeLockWanted ? "Screen stays awake" : "Screen may sleep"}
+          </Button>
+        ) : null}
+      </div>
     </main>
+  );
+}
+
+/**
+ * The sets this workout has recorded that are still only on this phone.
+ * Parked failures are left out: they have their own surface, which says what
+ * went wrong, and counting them here would say they are on their way.
+ */
+function queuedSetCount(ops: readonly PendingOp[], sessionId: string): number {
+  return ops.filter(
+    (op) =>
+      op.queueGroup === sessionId &&
+      op.kind === "complete_set" &&
+      op.status !== "failed",
+  ).length;
+}
+
+/**
+ * Said only when it is news: offline, which is when someone wonders whether a
+ * set counted, or online with sets still on their way. A settled queue on a
+ * connected phone has nothing to report.
+ */
+function syncLabelFor({
+  reachable,
+  queuedSets,
+}: {
+  reachable: boolean;
+  queuedSets: number;
+}): string | null {
+  const sets = queuedSets === 1 ? "1 set" : `${String(queuedSets)} sets`;
+
+  if (!reachable)
+    return queuedSets === 0 ? "Offline" : `Offline · ${sets} on this phone`;
+  return queuedSets === 0 ? null : `Sending ${sets}`;
+}
+
+/** Today's square on the ramp: nothing yet, then a quarter at a time. */
+function todayLevel(done: number, total: number): number {
+  if (done === 0 || total === 0) return 0;
+  return Math.min(4, Math.max(1, Math.ceil((done / total) * 4)));
+}
+
+/**
+ * The cycle as a row of days, two weeks of seven: behind, today ringed and
+ * filling as its sets go in, and ahead. Days behind are one neutral tone
+ * because the snapshot says where the cycle is, not what happened on each day
+ * of it, and a green square for a day nobody trained would be a lie.
+ */
+function CycleStrip({ dayOffset, level }: { dayOffset: number; level: number }) {
+  if (dayOffset < 0 || dayOffset >= CYCLE_DAY_COUNT) return null;
+
+  return (
+    <span
+      className="nx-days"
+      role="img"
+      aria-label={`Cycle day ${String(dayOffset + 1)} of ${String(CYCLE_DAY_COUNT)}`}
+      data-testid="workout-cycle-strip"
+    >
+      {Array.from({ length: CYCLE_DAY_COUNT }, (_, day) => (
+        <i
+          key={day}
+          data-day={day < dayOffset ? "past" : day === dayOffset ? "now" : "next"}
+          data-level={day === dayOffset ? level : undefined}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -820,7 +937,7 @@ function Elapsed({ startedAt }: { startedAt: string }) {
   }, []);
 
   return (
-    <span data-testid="workout-elapsed">
+    <span className="nx-workhdr-clock tabular-nums" data-testid="workout-elapsed">
       {formatRest(elapsedSeconds(startedAt, now))}
     </span>
   );
@@ -828,16 +945,14 @@ function Elapsed({ startedAt }: { startedAt: string }) {
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="page">
-      <div className="hdr">
-        <div>
-          <h1>Workout</h1>
-        </div>
-        <Link href="/today" className="iconbtn" aria-label="Back to today">
+    <main className="nx-page nx-workout">
+      <header className="nx-pagehdr">
+        <h1>Workout</h1>
+        <Link href="/today" className="nx-iconbtn" aria-label="Back to today">
           <Icon name="house" />
         </Link>
-      </div>
-      {children}
+      </header>
+      <div className="grid gap-3">{children}</div>
     </main>
   );
 }

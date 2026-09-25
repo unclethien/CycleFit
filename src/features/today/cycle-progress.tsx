@@ -24,32 +24,28 @@ export function CycleProgress() {
   const { sessionsDone, streakWeeks } = plan.progress;
 
   return (
-    <section className="card" aria-label="This cycle" data-testid="cycle-progress">
-      <h2>This cycle</h2>
-      <div className="stats">
-        <div className="stat">
-          <div className="l">Day</div>
-          <div className="v" data-testid="cycle-day">
-            {plan.dayOffset + 1}
-            <span className="unit"> of {CYCLE_DAY_COUNT}</span>
-          </div>
+    <section className="nx-box" aria-label="This cycle" data-testid="cycle-progress">
+      <dl className="nx-cycleline">
+        <div>
+          <dt>Day</dt>
+          <dd data-testid="cycle-day">
+            {plan.dayOffset + 1} of {CYCLE_DAY_COUNT}
+          </dd>
         </div>
-        <div className="stat">
-          <div className="l">Sessions</div>
-          <div className="v" data-testid="cycle-sessions">
-            {sessionsDone}
-            <span className="unit"> done</span>
-          </div>
+        <div>
+          <dt>Sessions</dt>
+          <dd data-testid="cycle-sessions">{sessionsDone} done</dd>
         </div>
-        <div className="stat">
-          <div className="l">Streak</div>
-          <div className="v" data-testid="cycle-streak">
-            <Icon name="flame" style={{ color: "var(--orange)" }} />
-            {streakWeeks}
-            <span className="unit"> {streakWeeks === 1 ? "week" : "weeks"}</span>
-          </div>
+        <div data-active={streakWeeks > 0 || undefined}>
+          <dt>
+            <Icon name="flame" />
+            Streak
+          </dt>
+          <dd data-testid="cycle-streak">
+            {streakWeeks} {streakWeeks === 1 ? "week" : "weeks"}
+          </dd>
         </div>
-      </div>
+      </dl>
     </section>
   );
 }

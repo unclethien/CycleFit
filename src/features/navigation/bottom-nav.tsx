@@ -1,11 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/components/TabBar.jsx), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: the tabs are next/link anchors and the Start button
- * reads the active session from the offline snapshot and queue rather than a
- * store.
- */
 "use client";
 
 import Link from "next/link";
@@ -20,12 +12,11 @@ import { workoutKeys } from "@/lib/query/keys";
 import { resolveActiveSession } from "@/lib/workouts/active-session";
 
 /**
- * The five-slot tab bar (DESIGN_SYSTEM.md §4): Today, Plan, the raised Start
- * button, Stats and Library. Rendered by the `(app)` layout so every signed-in
- * screen carries it without any page knowing.
+ * The tab bar every signed-in screen carries, rendered by the `(app)` layout:
+ * Today, Plan, the workout pill in the middle, Stats and Library.
  *
- * The `library-link` test id stays because the specs click it. History has no
- * tab of its own: it is a segment of Stats, and `/history` redirects there.
+ * History has no tab: it is a segment of Stats and `/history` redirects there.
+ * `library-link` keeps its old id because the specs click it.
  */
 
 type Tab = {
@@ -33,86 +24,86 @@ type Tab = {
   label: string;
   icon: IconName;
   testId: string;
-  /** Extra route prefixes that belong to this tab. */
-  owns?: readonly string[];
+  /** Routes outside `href` that still belong to this tab. */
+  claims?: readonly string[];
 };
 
-const LEFT_TABS: readonly Tab[] = [
+const TABS_BEFORE: readonly Tab[] = [
   { href: "/today", label: "Today", icon: "house", testId: "nav-today" },
   { href: "/plan", label: "Plan", icon: "calendar", testId: "nav-plan" },
 ];
 
-const RIGHT_TABS: readonly Tab[] = [
+const TABS_AFTER: readonly Tab[] = [
+  // A finished session kept its own route when History moved into Stats; Stats
+  // claims it so the bar is not dark on the screen History opens.
   {
     href: "/stats",
     label: "Stats",
     icon: "chart",
     testId: "nav-stats",
-    // A session detail kept its own route when History became a segment, so
-    // the tab has to claim it or the bar goes dark on the screen you reached
-    // from it.
-    owns: ["/history"],
+    claims: ["/history"],
   },
+  // The inspiration inbox is reached from the library and approves into it.
   {
     href: "/library",
     label: "Library",
     icon: "list",
     testId: "library-link",
-    // The inbox is reached from the library header and approves into the
-    // catalog, so it belongs to this tab rather than leaving the bar dark.
-    owns: ["/inspiration"],
+    claims: ["/inspiration"],
   },
 ];
 
-/** `/plan/abc` lights Plan; `/planning` would not. */
-function isActive(pathname: string, href: string): boolean {
-  return pathname === href || pathname.startsWith(`${href}/`);
+/** True for the route itself and anything under it, never for a longer name. */
+function within(pathname: string, route: string): boolean {
+  return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-function isTabActive(pathname: string, tab: Tab): boolean {
-  return [tab.href, ...(tab.owns ?? [])].some((prefix) => isActive(pathname, prefix));
+function owns(pathname: string, tab: Tab): boolean {
+  return (
+    within(pathname, tab.href) || (tab.claims ?? []).some((r) => within(pathname, r))
+  );
 }
 
 /**
- * Whether a workout is under way, read the way the logger reads it: the cached
- * snapshot plus the queue, resolved together (OFFLINE_SYNC.md §2).
+ * Whether a workout is under way on this device.
  *
- * Read from the Dexie tables directly rather than through the layout's sync
- * provider: the bar wants the tables, not the engine. Whose tables is the
- * document's account, the owner every screen follows — including an owner
- * known only on this device, which is what an offline cold start has. The keys
- * are the logger's own, so a set logged on `/workout` updates this through the
- * shared cache rather than through a second read.
+ * Resolved the way the logger resolves it, from the cached snapshot and the
+ * outbox together, so an offline cold start with a session still queued says
+ * Resume. The tables are the account's the document belongs to; the server
+ * render and hydration have none, and say Start. The query keys are the
+ * logger's, so a set logged on `/workout` reaches the bar through the shared
+ * cache.
  */
-function useHasActiveSession(): boolean {
-  // The server render and hydration have no owner, so the shell matches.
-  const { ownerId: userId } = useAccount();
-  const db = userId === null ? null : getOfflineDb(userId);
+function useWorkoutUnderWay(): boolean {
+  const { ownerId } = useAccount();
+  const db = ownerId === null ? null : getOfflineDb(ownerId);
+  const key = ownerId ?? "unavailable";
 
-  const cached = useQuery({
-    queryKey: workoutKeys.cachedSnapshot(userId ?? "unavailable"),
+  const snapshot = useQuery({
+    queryKey: workoutKeys.cachedSnapshot(key),
     queryFn: () => (db ? readSnapshot(db) : null),
     enabled: db !== null,
     staleTime: Infinity,
     networkMode: "always",
   });
-  const ops = useQuery({
-    queryKey: workoutKeys.pendingOps(userId ?? "unavailable"),
+  const outbox = useQuery({
+    queryKey: workoutKeys.pendingOps(key),
     queryFn: () => (db ? listAllOps(db) : []),
     enabled: db !== null,
     networkMode: "always",
   });
 
-  if (!cached.data && !ops.data) return false;
-  return resolveActiveSession(cached.data ?? null, ops.data ?? []) !== null;
+  if (snapshot.data == null && outbox.data == null) return false;
+  return resolveActiveSession(snapshot.data ?? null, outbox.data ?? []) !== null;
 }
 
-function TabLink({ tab, active }: { tab: Tab; active: boolean }) {
+function TabLink({ tab, pathname }: { tab: Tab; pathname: string }) {
+  const current = owns(pathname, tab);
   return (
     <Link
       href={tab.href}
-      className={active ? "on" : undefined}
-      aria-current={active ? "page" : undefined}
+      className="nx-tab"
+      aria-current={current ? "page" : undefined}
       data-testid={tab.testId}
     >
       <Icon name={tab.icon} />
@@ -123,27 +114,35 @@ function TabLink({ tab, active }: { tab: Tab; active: boolean }) {
 
 export function BottomNav() {
   const pathname = usePathname();
-  const hasActive = useHasActiveSession();
+  const underWay = useWorkoutUnderWay();
 
   return (
-    <nav id="tabbar" aria-label="Primary" data-testid="bottom-nav">
-      {LEFT_TABS.map((tab) => (
-        <TabLink key={tab.href} tab={tab} active={isTabActive(pathname, tab)} />
-      ))}
-      <Link
-        href="/workout"
-        className={hasActive ? "start rec" : "start"}
-        aria-current={isActive(pathname, "/workout") ? "page" : undefined}
-        data-testid="nav-start"
-      >
-        <span className="cir">
-          <Icon name={hasActive ? "play" : "dumbbell"} />
-        </span>
-        <span>{hasActive ? "Resume" : "Start"}</span>
-      </Link>
-      {RIGHT_TABS.map((tab) => (
-        <TabLink key={tab.href} tab={tab} active={isTabActive(pathname, tab)} />
-      ))}
+    <nav
+      id="tabbar"
+      className="nx-tabbar"
+      aria-label="Primary"
+      data-testid="bottom-nav"
+    >
+      <div className="nx-tabbar-row">
+        {TABS_BEFORE.map((tab) => (
+          <TabLink key={tab.href} tab={tab} pathname={pathname} />
+        ))}
+        <Link
+          href="/workout"
+          className="nx-tab"
+          aria-current={within(pathname, "/workout") ? "page" : undefined}
+          data-recording={underWay}
+          data-testid="nav-start"
+        >
+          <span className="nx-tab-pill">
+            <Icon name={underWay ? "play" : "dumbbell"} />
+          </span>
+          <span>{underWay ? "Resume" : "Start"}</span>
+        </Link>
+        {TABS_AFTER.map((tab) => (
+          <TabLink key={tab.href} tab={tab} pathname={pathname} />
+        ))}
+      </div>
     </nav>
   );
 }

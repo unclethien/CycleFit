@@ -54,6 +54,12 @@ App remains fully useful when AI is unavailable.
 
 ## 4. openGym boundary
 
+> Superseded 2026-09-25: CycleFit is replacing the openGym look with its own visual
+> world, Contribution log, a training log drawn like GitHub's contribution graph
+> (local plan `plans/260925-0938-impeccable-frontend-redesign/`; product context in
+> `PRODUCT.md`). AGPL-3.0-or-later and existing derived-file headers stay until each
+> file is rewritten; this section is rewritten when the old layer is removed.
+
 openGym (`github.com/arvids-unavailable/openGym`, AGPL-3.0) is CycleFit's design
 source (decided 2026-09-03; this supersedes the earlier "ideas only" rule and the
 2026-08-24 build-vs-openGym verdict). CycleFit is therefore licensed
