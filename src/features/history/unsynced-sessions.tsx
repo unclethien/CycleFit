@@ -79,7 +79,7 @@ export function UnsyncedSessions() {
     // of utilities it was 8px against their 14px, which read as a banner bolted
     // on rather than as the first thing in the list.
     <p
-      className="card small muted"
+      className="nx-boxnote"
       data-testid="history-unsynced"
       role="status"
       aria-live="polite"

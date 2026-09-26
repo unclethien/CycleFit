@@ -1,11 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Stats.jsx — the tile strip above an activity card),
- * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: the window is half a
- * year rather than twelve months and both the tiles and the squares are drawn
- * from one server aggregate, so the numbers and the grid cannot disagree.
- */
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
@@ -25,21 +17,18 @@ type HeatmapResponse = { weeks: number; since: string; days: HeatmapDay[] };
 type RecordsResponse = { limit: number; records: RecordEntry[] };
 
 /**
- * How many records the timeline reads.
- *
- * A standing best per category per exercise trained, so fifty covers a long
- * history and the tile counts what the list was given rather than a second
- * number from somewhere else.
+ * How many records the table reads: a standing best per category per lift, so
+ * fifty covers a long history. The Records figure counts this same list.
  */
 const RECORD_LIMIT = 50;
 
 /**
- * Overview — how much training there has been, and when.
+ * Overview: how much training there has been, when, and the bests it left.
  *
- * The grid is built in the browser rather than on the server because the
- * calendar it draws is the reader's own: the endpoint returns days keyed by the
- * local date each session was recorded in, and which week column a day belongs
- * to depends on where the reader is standing right now.
+ * The graph is built in the browser because its calendar is the reader's
+ * own: the endpoint keys days by the local date each workout was recorded
+ * in, and which week column a day falls in depends on where the reader is
+ * now.
  */
 export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUnit }) {
   const heatmap = useQuery({
@@ -50,10 +39,10 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
   });
 
   /*
-   * A second read, and deliberately not folded into the heatmap payload: the
-   * grid is an aggregate over days and this is a list of rows, so one endpoint
-   * would make the cheap question wait on the long one. A failure here costs
-   * the tile and the list, not the grid.
+   * A second read, kept apart from the heatmap: that one aggregates days and
+   * this one lists rows, and folding them together would make the cheap
+   * question wait on the long one. Failing here costs the Records figure and
+   * the table, not the graph.
    */
   const records = useQuery({
     queryKey: statsKeys.records(RECORD_LIMIT),
@@ -64,8 +53,8 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
 
   const days = heatmap.data?.days;
 
-  // `useMemo` over a fixed `Date` so a re-render for any other reason cannot
-  // shift the grid under the reader mid-session.
+  // One `Date` per payload, so a re-render for any other reason cannot shift
+  // the graph under the reader.
   const grid = useMemo(() => {
     if (!days) return null;
     const today = new Date();
@@ -77,7 +66,7 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
 
   if (heatmap.isPending) {
     return (
-      <p className="muted small" data-testid="stats-overview-loading">
+      <p className="nx-note" data-testid="stats-overview-loading">
         Loading…
       </p>
     );
@@ -85,14 +74,14 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
 
   if (!grid) {
     return (
-      <p className="muted small" data-testid="stats-overview-error">
+      <p className="nx-note" data-testid="stats-overview-error">
         Could not load your training. History needs a connection.
       </p>
     );
   }
 
-  // Counted over the window the grid draws, taken from the payload the grid was
-  // built from, so the tile and the squares cannot disagree about the period.
+  // Counted over the window the graph draws, from the payload it was built
+  // from, so the figure and the squares agree about the period.
   const timeline = records.data?.records ?? [];
   const inWindow =
     records.isSuccess && heatmap.data
@@ -108,34 +97,28 @@ export function OverviewSegment({ weeks, unit }: { weeks: number; unit: EntryUni
         records={inWindow}
       />
 
-      <div className="card">
-        <h2>
-          Activity{" "}
-          <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-            · by sets logged
-          </span>
+      <section className="nx-box">
+        <h2 className="nx-box-head">
+          Activity <span className="nx-head-aside">· by sets logged</span>
         </h2>
         <Heatmap columns={grid.columns} />
-      </div>
+      </section>
 
-      <div className="card" data-testid="records-card">
-        <h2>
-          Records{" "}
-          <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-            · your standing bests
-          </span>
+      <section className="nx-box" data-testid="records-card">
+        <h2 className="nx-box-head">
+          Records <span className="nx-head-aside">· your standing bests</span>
         </h2>
 
-        {records.isPending ? <p className="muted small">Loading…</p> : null}
+        {records.isPending ? <p className="nx-box-text">Loading…</p> : null}
 
         {records.isError ? (
-          <p className="muted small" data-testid="records-error">
+          <p className="nx-box-text" data-testid="records-error">
             Could not load your records. This reading needs a connection.
           </p>
         ) : null}
 
         {records.isSuccess ? <RecordsTimeline records={timeline} unit={unit} /> : null}
-      </div>
+      </section>
     </>
   );
 }

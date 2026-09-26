@@ -16,7 +16,7 @@ import { Icon } from "@/components/icon";
 export function ImportedChip({ sessionId }: { sessionId: string }) {
   return (
     <span
-      className="tag"
+      className="nx-label"
       data-testid={`history-imported-${sessionId}`}
       aria-label="Imported from a history file"
     >

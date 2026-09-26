@@ -1,3 +1,14 @@
+/*
+ * Derived from openGym
+ * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
+ * frontend/src/components/Media.jsx — `Media` and `Thumb`), licensed
+ * AGPL-3.0-or-later; see NOTICE.md. Adapted: paths come from
+ * `exercise_media.storage_path` and are served by `/media/`, not from a
+ * bundled dataset; the size preference lives in `localStorage` rather than in
+ * openGym's settings store; the play/pause target is a real button rather
+ * than a click handler on the wrapper, so the animation can be paused from a
+ * keyboard; and it is drawn in the Contribution log world.
+ */
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
@@ -162,5 +173,28 @@ export function Media({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * The small square at the start of an exercise row: the dataset's still, or
+ * nothing. Most catalog exercises have no still, and a stand-in glyph on
+ * nearly every row is filler, so a row without a picture starts with its
+ * name. Silent to a screen reader either way: the row's text names it.
+ */
+export function Thumb({ imagePath }: { imagePath: string | null }) {
+  // Falsy, for the same reason as `Media`: the path arrives as JSON.
+  if (!imagePath) return null;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- see Media above.
+    <img
+      className="nx-thumb"
+      src={mediaUrl(imagePath)}
+      alt=""
+      width={40}
+      height={40}
+      loading="lazy"
+      decoding="async"
+    />
   );
 }

@@ -3,8 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Button, SearchField } from "@/components/controls";
-import { Icon } from "@/components/icon";
+import { Button, Row, SearchField } from "@/components/nx";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { HttpError } from "@/lib/query/client";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -55,9 +54,9 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
     search.error instanceof HttpError && search.error.status === HIDE_STATUS;
 
   return (
-    <div className="semantic" data-testid="semantic-search">
+    <div className="grid gap-3" data-testid="semantic-search">
       <form
-        className="semantic-form"
+        className="nx-libsearch"
         onSubmit={(event) => {
           event.preventDefault();
           const text = query.trim();
@@ -86,26 +85,30 @@ export function SemanticSearch({ onUnavailable }: { onUnavailable: () => void })
       {/* Reached only for a genuine fault, since 503 unmounts the whole
           mode — so it says the search is broken rather than absent. */}
       {search.isError && !retired && !isStaleAccountError(search.error) ? (
-        <p className="small err" role="alert" data-testid="semantic-error">
+        <p
+          className="nx-note"
+          data-tone="error"
+          role="alert"
+          data-testid="semantic-error"
+        >
           Semantic search failed. {search.error.message}
         </p>
       ) : null}
 
       {search.isSuccess ? (
         rows.length === 0 ? (
-          <div className="empty">
-            <div className="ico">
-              <Icon name="sparkles" />
-            </div>
-            No close matches.
+          <div className="nx-box">
+            <Row icon="sparkles" title="No close matches." />
           </div>
         ) : (
-          <div className="list" data-testid="semantic-results">
+          <div className="nx-box" data-testid="semantic-results">
             {rows.map((row) => (
               <ExerciseItem
                 key={row.id}
                 row={row}
-                trailing={<span className="tag">{row.score.toFixed(2)}</span>}
+                trailing={
+                  <span className="nx-count tabular-nums">{row.score.toFixed(2)}</span>
+                }
               />
             ))}
           </div>

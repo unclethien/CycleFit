@@ -1,18 +1,9 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Library.jsx, the body-part and equipment chip rows),
- * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: openGym filters two
- * facets in memory with one chip per value; CycleFit has nine facets against a
- * server-side query, so each chip names a facet and opens a sheet of its
- * values, and a "More" sheet carries status and sort.
- */
 "use client";
 
 import { useState } from "react";
 
-import { Button, SearchField, Segmented, SelectRow } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Button, SearchField, Segmented, SelectRow } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import {
   EXERCISE_DIFFICULTIES,
@@ -25,7 +16,14 @@ import {
 } from "@/lib/exercises/list-params";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
-/** Facets whose values are an array of slugs/strings in the param object. */
+/**
+ * The library's filters. Nine facets, each a button over the list that opens
+ * a sheet of its values; a tenth sheet, More, holds status and sort. Every
+ * change is written straight back to the screen's one param object, which is
+ * the query key, so the list behind the sheet refetches as values are ticked.
+ */
+
+/** The param fields that hold a facet's picked values. */
 export type ListFacet =
   | "muscle"
   | "equipment"
@@ -39,10 +37,7 @@ export type ListFacet =
 
 export type FacetOption = { value: string; label: string };
 
-/**
- * Chip order. The two a person reaches for first — what it works and what it
- * needs — lead; the catalog's classification facets trail.
- */
+/** Button order: what it works and what it needs first, the catalog's own classifications after. */
 export const FACETS: readonly { facet: ListFacet; label: string }[] = [
   { facet: "muscle", label: "Muscle" },
   { facet: "equipment", label: "Equipment" },
@@ -55,14 +50,13 @@ export const FACETS: readonly { facet: ListFacet; label: string }[] = [
   { facet: "laterality", label: "Laterality" },
 ];
 
-function plain(values: readonly string[]): FacetOption[] {
-  return values.map((value) => ({ value, label: value }));
-}
+const asOptions = (values: readonly string[]): FacetOption[] =>
+  values.map((value) => ({ value, label: value }));
 
 /**
- * Options come from the Server Component shell, which already had a database
- * connection open; selections are taxonomy *slugs*, not ids, which is what
- * makes a filtered library URL shareable.
+ * A facet's values. Taxonomy facets come from the page's server render and
+ * filter on slugs, which is what lets a filtered library link be shared; the
+ * enum facets are the schema's own lists.
  */
 export function facetOptions(
   facet: ListFacet,
@@ -70,47 +64,43 @@ export function facetOptions(
 ): FacetOption[] {
   switch (facet) {
     case "muscle":
+      // A muscle group and one of its muscles can share a word ("Chest" and
+      // "Pectoralis Major" both match chest work), so the group says it is one.
       return taxonomy.muscles.map((muscle) => ({
         value: muscle.slug,
-        // Group muscles carry no parent; marking them keeps "Chest" (the
-        // group) apart from "Pectoralis Major" (one of its muscles), which are
-        // both selectable and both match.
         label: muscle.parentId === null ? `${muscle.name} (group)` : muscle.name,
       }));
     case "equipment":
-      return taxonomy.equipment.map((item) => ({ value: item.slug, label: item.name }));
+      return taxonomy.equipment.map(({ slug, name }) => ({ value: slug, label: name }));
     case "movementPattern":
-      return taxonomy.movementPatterns.map((pattern) => ({
-        value: pattern.slug,
-        label: pattern.name,
+      return taxonomy.movementPatterns.map(({ slug, name }) => ({
+        value: slug,
+        label: name,
       }));
     case "bodyRegion":
-      return plain(taxonomy.bodyRegions);
+      return asOptions(taxonomy.bodyRegions);
     case "category":
-      return plain(taxonomy.categories);
+      return asOptions(taxonomy.categories);
     case "modality":
-      return plain(EXERCISE_MODALITIES);
+      return asOptions(EXERCISE_MODALITIES);
     case "difficulty":
-      return plain(EXERCISE_DIFFICULTIES);
+      return asOptions(EXERCISE_DIFFICULTIES);
     case "mechanics":
-      return plain(EXERCISE_MECHANICS);
+      return asOptions(EXERCISE_MECHANICS);
     case "laterality":
-      return plain(EXERCISE_LATERALITIES);
+      return asOptions(EXERCISE_LATERALITIES);
   }
 }
 
-/** Lists longer than this get a filter box; muscles alone has 57 entries. */
-const SEARCH_THRESHOLD = 12;
+/** Above this many values the sheet gets a find box (muscles has 57). */
+const FIND_FROM = 12;
 
 /**
- * The selection is normalised the same way the schema would: deduped and
- * sorted. It goes straight into the query key without passing through the
- * schema, so the same two values picked in a different order must not produce
- * two cache entries.
+ * Deduped and sorted, as the schema would leave it. The selection goes into
+ * the query key without passing through the schema, and the same two values
+ * ticked in another order must be the same cache entry.
  */
-function normalise(values: readonly string[]): string[] {
-  return [...new Set(values)].sort();
-}
+const canonical = (values: readonly string[]): string[] => [...new Set(values)].sort();
 
 function FacetSheet({
   facet,
@@ -127,67 +117,65 @@ function FacetSheet({
   onChange: (values: string[]) => void;
   close: () => void;
 }) {
-  // Local mirror of the selection: the sheet's render closure was captured
-  // when it opened, so the list behind it cannot feed changes back in.
-  const [picked, setPicked] = useState<string[]>(() => normalise(selected));
-  const [filter, setFilter] = useState("");
+  // The sheet was rendered from the props it opened with, so it keeps its
+  // own copy of the ticks rather than waiting for the screen to pass them back.
+  const [ticked, setTicked] = useState<string[]>(() => canonical(selected));
+  const [find, setFind] = useState("");
 
-  const needle = filter.trim().toLowerCase();
-  const shown =
+  const needle = find.trim().toLowerCase();
+  const visible =
     needle === ""
       ? options
       : options.filter((option) => option.label.toLowerCase().includes(needle));
 
-  function apply(next: string[]): void {
-    setPicked(next);
+  const commit = (next: string[]) => {
+    setTicked(next);
     onChange(next);
-  }
+  };
 
-  function toggle(value: string): void {
-    apply(
-      normalise(
-        picked.includes(value)
-          ? picked.filter((entry) => entry !== value)
-          : [...picked, value],
+  const flip = (value: string) =>
+    commit(
+      canonical(
+        ticked.includes(value) ? ticked.filter((v) => v !== value) : [...ticked, value],
       ),
     );
-  }
 
   return (
-    <>
+    <div className="grid gap-3">
       <h3>{label}</h3>
 
-      {options.length > SEARCH_THRESHOLD ? (
+      {options.length > FIND_FROM ? (
         <SearchField
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          onClear={() => setFilter("")}
+          value={find}
+          onChange={(event) => setFind(event.target.value)}
+          onClear={() => setFind("")}
           placeholder={`Find a ${label.toLowerCase()}`}
           aria-label={`Find a ${label.toLowerCase()}`}
           data-testid="facet-search"
         />
       ) : null}
 
-      {shown.length === 0 ? (
-        <p className="small dim">Nothing called that.</p>
+      {visible.length === 0 ? (
+        <p className="nx-sheet-note">Nothing called that.</p>
       ) : (
-        <div className="sect-b facet-list">
-          {shown.map((option) => {
-            const on = picked.includes(option.value);
+        <div className="nx-box">
+          {visible.map((option) => {
+            const on = ticked.includes(option.value);
             return (
               <button
                 key={option.value}
                 type="button"
                 role="checkbox"
                 aria-checked={on}
-                className="lrow tap"
+                className="nx-row nx-tickrow"
+                data-tappable="true"
                 data-testid={`filter-${facet}-${option.value}`}
-                onClick={() => toggle(option.value)}
+                onClick={() => flip(option.value)}
               >
-                <span className="lrow-m">
-                  <span className="lrow-t">{option.label}</span>
+                <span className="nx-row-main">
+                  <span className="nx-row-title">{option.label}</span>
                 </span>
-                <span className={on ? "chk on" : "chk"} aria-hidden="true">
+                <span className="nx-check-box" aria-hidden="true">
                   <Icon name="check" />
                 </span>
               </button>
@@ -196,17 +184,27 @@ function FacetSheet({
         </div>
       )}
 
-      <div className="actions">
-        {picked.length > 0 ? (
-          <Button variant="ghost" onClick={() => apply([])} data-testid="facet-clear">
+      <div className="grid gap-2">
+        <Button
+          variant="primary"
+          className="w-full"
+          onClick={close}
+          data-testid="facet-done"
+        >
+          Done
+        </Button>
+        {ticked.length > 0 ? (
+          <Button
+            variant="ghost"
+            className="w-full"
+            onClick={() => commit([])}
+            data-testid="facet-clear"
+          >
             Clear
           </Button>
         ) : null}
-        <Button variant="primary" onClick={close} data-testid="facet-done">
-          Done
-        </Button>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -220,8 +218,7 @@ export function openFacetSheet(props: {
   return openSheet((close) => <FacetSheet {...props} close={close} />);
 }
 
-// A `Record` over the key union: adding a sort key without a label is a type
-// error here rather than a silently shorter sheet.
+// Keyed on the sort-key union, so a new key without a label fails to compile.
 const SORT_LABELS: Record<ExerciseSortKey, string> = {
   name: "Name",
   modality: "Modality",
@@ -247,16 +244,15 @@ const STATUS_OPTIONS = [
   { value: "all", label: "All" },
 ] as const;
 
+type StatusValue = (typeof STATUS_OPTIONS)[number]["value"];
+
 const DIRECTION_OPTIONS = [
   { value: "asc", label: "Ascending" },
   { value: "desc", label: "Descending" },
 ] as const;
 
-function toStatus(
-  active: MoreState["active"],
-): (typeof STATUS_OPTIONS)[number]["value"] {
-  return active === "all" ? "all" : active ? "true" : "false";
-}
+const statusOf = (active: MoreState["active"]): StatusValue =>
+  active === "all" ? "all" : active ? "true" : "false";
 
 function MoreSheet({
   state,
@@ -267,58 +263,60 @@ function MoreSheet({
   onChange: (patch: Partial<MoreState>) => void;
   close: () => void;
 }) {
-  const [local, setLocal] = useState<MoreState>(state);
+  const [shown, setShown] = useState<MoreState>(state);
 
-  function apply(patch: Partial<MoreState>): void {
-    setLocal((current) => ({ ...current, ...patch }));
+  const commit = (patch: Partial<MoreState>) => {
+    setShown((current) => ({ ...current, ...patch }));
     onChange(patch);
-  }
+  };
 
   return (
-    <>
+    <div className="grid gap-4">
       <h3>More</h3>
 
-      <div className="q">
-        <span className="lbl">Status</span>
+      <section className="grid gap-2">
+        <h4 className="nx-sheet-head">Status</h4>
         <Segmented
           options={STATUS_OPTIONS}
-          value={toStatus(local.active)}
+          value={statusOf(shown.active)}
           onChange={(value) =>
-            apply({ active: value === "all" ? "all" : value === "true" })
+            commit({ active: value === "all" ? "all" : value === "true" })
           }
           aria-label="Status"
           testId="status"
         />
-      </div>
+      </section>
 
-      <div className="q">
-        <span className="lbl">Sort</span>
-        <div className="sect-b">
+      <section className="grid gap-2">
+        <h4 className="nx-sheet-head">Sort</h4>
+        <div className="nx-box">
           <SelectRow
             title="Sort by"
-            value={local.sortKey}
+            value={shown.sortKey}
             options={SORT_OPTIONS}
-            onChange={(sortKey) => apply({ sortKey })}
+            onChange={(sortKey) => commit({ sortKey })}
             sheetTitle="Sort by"
             testId="sort-key"
           />
         </div>
-      </div>
+        <Segmented
+          options={DIRECTION_OPTIONS}
+          value={shown.sortDirection}
+          onChange={(sortDirection) => commit({ sortDirection })}
+          aria-label="Sort direction"
+          testId="sort-direction"
+        />
+      </section>
 
-      <Segmented
-        options={DIRECTION_OPTIONS}
-        value={local.sortDirection}
-        onChange={(sortDirection) => apply({ sortDirection })}
-        aria-label="Sort direction"
-        testId="sort-direction"
-      />
-
-      <div className="actions">
-        <Button variant="primary" onClick={close} data-testid="more-done">
-          Done
-        </Button>
-      </div>
-    </>
+      <Button
+        variant="primary"
+        className="w-full"
+        onClick={close}
+        data-testid="more-done"
+      >
+        Done
+      </Button>
+    </div>
   );
 }
 

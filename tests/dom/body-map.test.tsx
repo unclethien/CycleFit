@@ -88,7 +88,7 @@ describe("<BodyMap />", () => {
 
     const chest = await screen.findByTestId("body-region-chest");
     expect(chest.getAttribute("data-level")).toBe("4");
-    expect(chest.querySelector("path")?.getAttribute("class")).toContain("bm-m l4");
+    expect(chest.querySelector("path")?.getAttribute("data-level")).toBe("4");
 
     const biceps = screen.getByTestId("body-region-biceps");
     expect(biceps.getAttribute("data-level")).toBe("1");
@@ -170,17 +170,17 @@ describe("<BodyMap />", () => {
     const chest = await screen.findByTestId("body-region-chest");
 
     expect(chest.getAttribute("aria-pressed")).toBe("true");
-    expect(chest.querySelector("path")?.getAttribute("class")).toContain("sel");
+    expect(chest.hasAttribute("data-selected")).toBe(true);
   });
 
   it("never shades the parts that carry no training", async () => {
     render(<BodyMap levels={levelsOf({ chest: 10 })} />);
 
     await waitFor(() => {
-      expect(document.querySelectorAll(".bm-sil").length).toBeGreaterThan(0);
+      expect(document.querySelectorAll("path[data-inert]").length).toBeGreaterThan(0);
     });
-    for (const shape of document.querySelectorAll(".bm-sil")) {
-      expect(shape.getAttribute("class")).not.toContain("bm-m");
+    for (const shape of document.querySelectorAll("path[data-inert]")) {
+      expect(shape.hasAttribute("data-level")).toBe(false);
     }
   });
 });
