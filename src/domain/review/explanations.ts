@@ -1,3 +1,4 @@
+import type { AllowedActionKind } from "@/domain/planning/contract";
 import { describe, type TargetBundle } from "@/domain/planning/edit-permissions";
 import type { Unit } from "@/domain/progression/policies";
 import type { ReasonCode } from "@/lib/reviews/contract";
@@ -51,6 +52,16 @@ export type ExplanationArgs = {
   tenureCycles?: number | null | undefined;
   /** Sessions of this cycle that planned it and ticked none of its sets. */
   skippedSessions?: number | null | undefined;
+  /**
+   * The move the sentence explains, and whether the review offers it.
+   *
+   * One reason code can both refuse a move and explain one on offer:
+   * `no_change_needed` blocks a change nothing called for, and is also why
+   * "leave it as it is" stands. The refusal's wording read as a refusal on a
+   * move marked ready, so an offered move gets its own sentence.
+   */
+  action?: AllowedActionKind | undefined;
+  offered?: boolean | undefined;
 };
 
 export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string> = {
@@ -89,7 +100,7 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
       : `Soreness averaged ${format(args.soreness)} out of 5 this cycle, so an extra easy day is worth taking.`,
   rep_range_unchanged: () =>
     "The rep range stays as it is; nothing in this cycle points to a different one.",
-  no_change_needed: () => "Nothing in this cycle calls for that change.",
+  no_change_needed: (args) => noChangeNeeded(args),
   inspiration_pipeline_absent: () =>
     "Suggested new exercises are not available yet, so there is nothing to add from them.",
   no_inspiration_approved: () =>
@@ -112,6 +123,19 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
   no_refresh_candidates: (args) =>
     `${subject(args)} could be due a change, but there is nothing in your library that trains the same movement and fits your setup.`,
 };
+
+/** Nothing called for a change: why a move is refused, or why one on offer stands. */
+function noChangeNeeded(args: ExplanationArgs): string {
+  if (args.offered === true) {
+    if (args.action === "substitute_exercise")
+      return "Nothing in this cycle calls for a swap, but you can still choose a different exercise.";
+    if (args.action === "keep")
+      return "Nothing in this cycle calls for a change, so the targets stay as they are.";
+    if (args.action === "no_change")
+      return "Nothing in this cycle calls for a change, so it can stay as it is.";
+  }
+  return "Nothing in this cycle calls for that change.";
+}
 
 /** The sentence for one reason code. Never empty, whatever the caller knows. */
 export function explain(reasonCode: ReasonCode, args: ExplanationArgs = {}): string {

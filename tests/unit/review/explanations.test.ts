@@ -94,4 +94,25 @@ describe("review explanations", () => {
       "only 3 completed sessions in this cycle",
     );
   });
+
+  it("words a change nothing called for apart from a move that stands on offer", () => {
+    const refused = explain("no_change_needed", { action: "increase_weight" });
+    expect(refused).toBe("Nothing in this cycle calls for that change.");
+    // A blocked move is refused whatever it is; only an offered one is reworded.
+    expect(explain("no_change_needed", { action: "no_change", offered: false })).toBe(
+      refused,
+    );
+
+    const offered = (action: "keep" | "no_change" | "substitute_exercise") =>
+      explain("no_change_needed", { action, offered: true });
+    expect(offered("keep")).toBe(
+      "Nothing in this cycle calls for a change, so the targets stay as they are.",
+    );
+    expect(offered("no_change")).toBe(
+      "Nothing in this cycle calls for a change, so it can stay as it is.",
+    );
+    expect(offered("substitute_exercise")).toBe(
+      "Nothing in this cycle calls for a swap, but you can still choose a different exercise.",
+    );
+  });
 });
