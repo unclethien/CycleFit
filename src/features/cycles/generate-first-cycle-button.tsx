@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 
-import { Button } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
 
@@ -21,14 +21,18 @@ export function GenerateFirstCycleButton() {
 
   return (
     <>
-      {generate.isError && !isStaleAccountError(generate.error) ? (
-        <p className="small err" role="alert" data-testid="generate-error">
-          {generate.error.message}
-        </p>
-      ) : null}
+      <FieldError
+        message={
+          generate.isError && !isStaleAccountError(generate.error)
+            ? generate.error.message
+            : undefined
+        }
+        testId="generate-error"
+      />
 
       <Button
         variant="primary"
+        className="nx-go"
         icon="sparkles"
         disabled={generate.isPending}
         data-testid="generate-cycle"

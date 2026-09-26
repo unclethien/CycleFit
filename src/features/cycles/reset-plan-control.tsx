@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
 import {
@@ -150,17 +150,18 @@ export function ResetPlanControl({
     });
 
   return (
-    <section className="card" data-testid="reset-plan">
+    <section className="nx-box nx-control" data-testid="reset-plan">
+      <h2 className="nx-box-head">Reset plan</h2>
       {preview === null ? (
-        <>
-          <p className="small dim">
+        <div className="nx-control-body">
+          <p className="text-nx-muted">
             Not the right plan? Reset it before your first workout and have a new one
             drafted. Your profile, equipment and history stay.
           </p>
           <Button
             variant="ghost"
             size="sm"
-            icon="clipboard"
+            icon="reset"
             disabled={!ready || busy}
             onClick={() => void begin()}
             data-testid="reset-plan-begin"
@@ -168,19 +169,23 @@ export function ResetPlanControl({
             {busy ? "Checking…" : "Reset plan"}
           </Button>
           {availability !== "ready" ? (
-            <p className="muted small" data-testid="reset-plan-gate">
+            <p className="text-nx-muted" data-testid="reset-plan-gate">
               {PLAN_CONTROL_UNAVAILABLE[availability]}
             </p>
           ) : null}
-        </>
+        </div>
       ) : replacement === null ? (
-        <fieldset disabled={busy} data-testid="reset-plan-confirm">
-          <legend>Reset this plan</legend>
-          <p className="small">
+        <fieldset
+          disabled={busy}
+          className="nx-control-body"
+          data-testid="reset-plan-confirm"
+        >
+          <legend className="nx-control-title">Reset this plan</legend>
+          <p>
             Your current plan ({preview.currentStartsOn} – {preview.currentEndsOn})
             stays in place until you approve a replacement. Nothing is archived yet.
           </p>
-          <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <div className="nx-control-acts">
             <Button
               variant="primary"
               size="sm"
@@ -195,35 +200,42 @@ export function ResetPlanControl({
           </div>
         </fieldset>
       ) : (
-        <fieldset disabled={busy} data-testid="reset-plan-approve">
-          <legend>Replacement ready</legend>
+        <fieldset
+          disabled={busy}
+          className="nx-control-body"
+          data-testid="reset-plan-approve"
+        >
+          <legend className="nx-control-title">Replacement ready</legend>
           {replacement.source ? (
-            <p className="small">
-              <span className="tag">
+            <p>
+              <span className="nx-label">
                 {TRAINING_CYCLE_SOURCE_LABELS[replacement.source]}
               </span>
             </p>
           ) : null}
           {replacement.summary ? (
-            <p className="small" data-testid="reset-plan-summary">
-              {replacement.summary}
-            </p>
+            <p data-testid="reset-plan-summary">{replacement.summary}</p>
           ) : null}
           {replacement.warnings && replacement.warnings.length > 0 ? (
-            <ul className="small dim" data-testid="reset-plan-warnings">
+            <ul
+              className="nx-draft-warnings text-nx-muted"
+              data-testid="reset-plan-warnings"
+            >
               {replacement.warnings.map((warning) => (
                 <li key={warning}>{warning}</li>
               ))}
             </ul>
           ) : null}
-          <p className="small dim">
+          <p className="text-nx-muted">
             Approving archives your current plan and starts the replacement. Until then
             the current plan is the one that counts.
           </p>
-          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+          <div className="nx-control-acts">
             <Link
               href={`/plan/${replacement.cycleId}`}
-              className="btn sm"
+              className="nx-btn"
+              data-variant="plain"
+              data-size="sm"
               data-testid="reset-plan-review"
             >
               Review replacement
@@ -252,11 +264,7 @@ export function ResetPlanControl({
           </div>
         </fieldset>
       )}
-      {error ? (
-        <p role="alert" className="small err" data-testid="reset-plan-error">
-          {error}
-        </p>
-      ) : null}
+      <FieldError message={error ?? undefined} testId="reset-plan-error" />
     </section>
   );
 }

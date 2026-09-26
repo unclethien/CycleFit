@@ -337,7 +337,7 @@ async function transcriptHeights(
   page: Page,
 ): Promise<{ visible: number; content: number }> {
   return page.evaluate(() => {
-    const scroller = document.querySelector(".coach-scroll");
+    const scroller = document.querySelector('[data-testid="coach-transcript"]');
     if (scroller === null) throw new Error("the transcript has to be laid out");
     return { visible: scroller.clientHeight, content: scroller.scrollHeight };
   });

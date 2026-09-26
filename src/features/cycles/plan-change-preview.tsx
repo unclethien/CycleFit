@@ -40,7 +40,7 @@ export function SkipPreviewDetails({
   const consecutive = preview.consecutiveWorkouts[0];
   return (
     <>
-      <ul className="small" data-testid={testId}>
+      <ul className="nx-moves" data-testid={testId}>
         {preview.moves.map((move) => (
           <li key={move.workoutDayId}>
             {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
@@ -49,7 +49,7 @@ export function SkipPreviewDetails({
         ))}
       </ul>
       {consecutive ? (
-        <p className="muted small">
+        <p className="nx-moves-note">
           This makes {consecutive.days} workouts in a row from {consecutive.startsOn}.
         </p>
       ) : null}
@@ -77,7 +77,7 @@ export function SwapPreviewDetails({
   const intoPast = preview.moves.filter((move) => move.landsInPast);
   return (
     <>
-      <ul className="small" data-testid={testId}>
+      <ul className="nx-moves" data-testid={testId}>
         {preview.moves.map((move) => (
           <li key={move.workoutDayId}>
             {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
@@ -88,7 +88,7 @@ export function SwapPreviewDetails({
       {intoPast.map((move) => (
         <p
           key={move.workoutDayId}
-          className="small err"
+          className="nx-moves-warn"
           data-testid="swap-lands-in-past"
         >
           {move.name ?? "Workout"} moves back to {move.toDate}, a date that has already
@@ -101,7 +101,7 @@ export function SwapPreviewDetails({
 
 export function ResetPreviewDetails({ preview }: { preview: ResetPreview }) {
   return (
-    <p className="small">
+    <p className="nx-moves-note">
       Your current plan ({preview.currentStartsOn} – {preview.currentEndsOn}) stays in
       place until you approve a replacement. Nothing is archived yet.
     </p>
@@ -117,19 +117,19 @@ export function EditPreviewDetails({
 }) {
   return (
     <div data-testid={testId}>
-      <ul className="pcdiff-list">
+      <ul className="nx-change-list">
         {preview.changes.map((change) => (
-          <li key={change.plannedExerciseId} className="pcdiff">
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              <span className="tt">{change.exerciseName}</span>
-              <span className="tag" title={MODE_TITLES[change.mode]}>
+          <li key={change.plannedExerciseId} className="nx-change">
+            <div className="nx-change-head">
+              <span className="nx-change-name">{change.exerciseName}</span>
+              <span className="nx-chip" title={MODE_TITLES[change.mode]}>
                 {MODE_LABELS[change.mode]}
               </span>
             </div>
-            <div className="ss">Day {change.dayOffset + 1}</div>
+            <div className="nx-change-sub">Day {change.dayOffset + 1}</div>
             <ChangeRows change={change} unit={preview.unit} />
             {change.why && change.why.length > 0 ? (
-              <p className="muted small" data-testid="plan-edit-why">
+              <p className="nx-change-why" data-testid="plan-edit-why">
                 {change.why.map(String).join(" · ")}
               </p>
             ) : null}
@@ -137,7 +137,7 @@ export function EditPreviewDetails({
         ))}
       </ul>
       {preview.warnings.length > 0 ? (
-        <ul className="small dim" data-testid="plan-edit-warnings">
+        <ul className="nx-changes-warnings" data-testid="plan-edit-warnings">
           {preview.warnings.map((warning) => (
             <li key={warning}>{warning}</li>
           ))}
@@ -158,23 +158,26 @@ function ChangeRows({
   const rows = differences(change, unit);
   if (rows.length === 0)
     return (
-      <p className="small dim">
+      <p className="nx-change-why">
         The exercise changes; its sets, reps and rest stay as they are.
       </p>
     );
 
   return (
-    <dl className="pcdiff-f">
+    <dl className="nx-change-fields">
       {rows.map((row) => (
-        <div key={row.label} className="pcdiff-row">
-          <dt className="small dim">{row.label}</dt>
-          <dd className="small">
-            <span data-testid={`plan-edit-before-${row.label.toLowerCase()}`}>
+        <div key={row.label} className="nx-change-row">
+          <dt>{row.label}</dt>
+          <dd>
+            <span
+              className="nx-change-was"
+              data-testid={`plan-edit-before-${row.label.toLowerCase()}`}
+            >
               {row.before}
             </span>
             {" → "}
             <span
-              className="pcdiff-after"
+              className="nx-change-now"
               data-testid={`plan-edit-after-${row.label.toLowerCase()}`}
             >
               {row.after}

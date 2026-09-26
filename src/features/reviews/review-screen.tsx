@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { Button } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { MISSING_DATA_LABELS } from "@/features/reviews/action-copy";
 import { ReviewActions } from "@/features/reviews/review-actions";
@@ -57,7 +57,7 @@ function ReviewBody({
       <ReviewSummaryTiles review={review} />
 
       {review.metrics.missingData.length === 0 ? null : (
-        <p className="small dim" data-testid="review-missing-data">
+        <p className="nx-review-note" data-testid="review-missing-data">
           Not recorded this cycle:{" "}
           {review.metrics.missingData
             .map((datum) => MISSING_DATA_LABELS[datum])
@@ -66,20 +66,31 @@ function ReviewBody({
         </p>
       )}
 
-      <h4 className="sec">Exercises</h4>
-      {review.metrics.exercises.length === 0 ? (
-        <p className="muted small" data-testid="review-no-exercises">
-          No completed sessions to measure. Nothing was logged against this cycle.
-        </p>
-      ) : (
-        review.metrics.exercises.map((exercise) => (
-          <ReviewExerciseCard
-            key={exercise.exerciseId}
-            exercise={exercise}
-            unit={unit}
-          />
-        ))
-      )}
+      <section className="nx-box" aria-labelledby="review-exercises-head">
+        <div className="nx-box-head nx-ledger-cols">
+          <h2 id="review-exercises-head">Exercises</h2>
+          {review.metrics.exercises.length === 0 ? null : (
+            <span className="nx-ledger-figs" aria-hidden="true">
+              <span>Sets</span>
+              <span>Effort</span>
+              <span>Stalls</span>
+            </span>
+          )}
+        </div>
+        {review.metrics.exercises.length === 0 ? (
+          <p className="nx-review-body" data-testid="review-no-exercises">
+            No completed sessions to measure. Nothing was logged against this cycle.
+          </p>
+        ) : (
+          review.metrics.exercises.map((exercise) => (
+            <ReviewExerciseCard
+              key={exercise.exerciseId}
+              exercise={exercise}
+              unit={unit}
+            />
+          ))
+        )}
+      </section>
 
       <ReviewActions actions={review.actions} exerciseNames={exerciseNames} />
     </>
@@ -159,140 +170,175 @@ export function ReviewScreen({
   const stale = view?.stale ?? false;
   const measured = view?.metrics.window ?? null;
 
+  const planError =
+    (plan.isError && !isStaleAccountError(plan.error)) ||
+    (aiPlan.isError && !isStaleAccountError(aiPlan.error));
+
   return (
-    <main className="page" data-testid="review-screen">
-      <div className="hdr back">
-        <Link href="/plan" className="iconbtn" aria-label="Back to plan">
+    <main className="nx-page nx-review" data-testid="review-screen">
+      <header className="nx-pagehdr">
+        <Link href="/plan" className="nx-iconbtn" aria-label="Back to plan">
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>Cycle review</h1>
-          <div className="sub">
+          <p className="nx-pagehdr-sub">
             {measured === null
               ? "The last fourteen days"
               : formatDateRange(measured.startsOn, measured.endsOn)}
-          </div>
+          </p>
         </div>
-      </div>
+      </header>
 
       {review.isPending ? (
-        <p className="muted small" data-testid="review-loading">
+        <p className="nx-review-note" data-testid="review-loading">
           Loading…
         </p>
       ) : null}
 
       {review.isError ? (
-        <p className="muted small" data-testid="review-load-error">
+        <p className="nx-review-note" data-testid="review-load-error">
           Could not load this review. It needs a connection.
         </p>
       ) : null}
 
       {eligibility?.status === "open" ? (
-        <section className="card" data-testid="review-window-open">
-          <h2>Still running</h2>
-          <p className="small">
-            This cycle is measured once its window closes on{" "}
-            {dayDate(eligibility.endsOn, 0)}. Keep training — there is nothing to review
-            yet.
-          </p>
+        <section className="nx-box" data-testid="review-window-open">
+          <h2 className="nx-box-head">Still running</h2>
+          <div className="nx-review-body">
+            <p>
+              This cycle is measured once its window closes on{" "}
+              {dayDate(eligibility.endsOn, 0)}. Keep training — there is nothing to
+              review yet.
+            </p>
+          </div>
         </section>
       ) : null}
 
       {eligibility?.status === "archived" ? (
-        <section className="card" data-testid="review-archived">
-          <h2>No review</h2>
-          <p className="small">
-            You reset this cycle, so it was never finished. A cycle that was replaced
-            part-way through gets no review; the plan that replaced it will have one.
-          </p>
+        <section className="nx-box" data-testid="review-archived">
+          <h2 className="nx-box-head">No review</h2>
+          <div className="nx-review-body">
+            <p>
+              You reset this cycle, so it was never finished. A cycle that was replaced
+              part-way through gets no review; the plan that replaced it will have one.
+            </p>
+          </div>
         </section>
       ) : null}
 
       {eligibility?.status === "ended" ? (
-        <section className="card" data-testid="review-not-computed">
-          <h2>Ready to review</h2>
-          <p className="small" style={{ marginBottom: 12 }}>
-            This cycle&rsquo;s fourteen days are done. Measuring it finishes the cycle
-            and shows you what moved.
-          </p>
-          <Button
-            variant="primary"
-            icon="chartLine"
-            disabled={compute.isPending}
-            onClick={() => void compute.mutateAsync().catch(() => undefined)}
-            data-testid="compute-review"
-          >
-            {compute.isPending ? "Measuring…" : "Compute review"}
-          </Button>
+        <section className="nx-box" data-testid="review-not-computed">
+          <h2 className="nx-box-head">Ready to review</h2>
+          <div className="nx-review-body">
+            <p>
+              This cycle&rsquo;s fourteen days are done. Measuring it finishes the cycle
+              and shows you what moved.
+            </p>
+            <Button
+              variant="primary"
+              icon="chartLine"
+              disabled={compute.isPending}
+              onClick={() => void compute.mutateAsync().catch(() => undefined)}
+              data-testid="compute-review"
+            >
+              {compute.isPending ? "Measuring…" : "Compute review"}
+            </Button>
+          </div>
         </section>
       ) : null}
 
-      {compute.isError && !isStaleAccountError(compute.error) ? (
-        <p className="small err" role="alert" data-testid="compute-review-error">
-          {compute.error.message}
-        </p>
-      ) : null}
+      <FieldError
+        message={
+          compute.isError && !isStaleAccountError(compute.error)
+            ? compute.error.message
+            : undefined
+        }
+        testId="compute-review-error"
+      />
 
       {view === null ? null : (
         <>
           {stale ? (
-            <section className="card" data-testid="review-stale">
-              <h2>Out of date</h2>
-              <p className="small" style={{ marginBottom: 12 }}>
-                {STALE_REASON}
-              </p>
-              <Button
-                variant="primary"
-                icon="reset"
-                disabled={compute.isPending}
-                onClick={() => void compute.mutateAsync().catch(() => undefined)}
-                data-testid="refresh-review"
-              >
-                {compute.isPending ? "Measuring…" : "Refresh review"}
-              </Button>
+            <section className="nx-box" data-testid="review-stale">
+              <h2 className="nx-box-head">Out of date</h2>
+              <div className="nx-review-body">
+                <p>{STALE_REASON}</p>
+                <Button
+                  variant="primary"
+                  icon="reset"
+                  disabled={compute.isPending}
+                  onClick={() => void compute.mutateAsync().catch(() => undefined)}
+                  data-testid="refresh-review"
+                >
+                  {compute.isPending ? "Measuring…" : "Refresh review"}
+                </Button>
+              </div>
             </section>
           ) : null}
 
           <ReviewBody review={view} unitSystem={unitSystem} />
 
-          <section className="card" data-testid="review-next-cycle">
-            <h2>Next cycle</h2>
-            <p className="small" style={{ marginBottom: 12 }}>
-              Keeps this cycle&rsquo;s structure and applies only the moves above that
-              are ready. Nothing is live until you start it on the plan screen.
-            </p>
-            {aiEnabled ? (
-              <p className="small" style={{ marginBottom: 12 }}>
-                A model can plan it instead, choosing among those same moves and nothing
-                else. You read what it changed and approve it yourself.
-              </p>
-            ) : null}
-            {stale ? (
-              <p className="small dim" data-testid="use-deterministic-plan-blocked">
-                {STALE_REASON}
-              </p>
-            ) : null}
-            {plan.isError && !isStaleAccountError(plan.error) ? (
-              <p
-                className="small err"
-                role="alert"
-                data-testid="deterministic-plan-error"
-              >
-                {plan.error.message}
-              </p>
-            ) : null}
-            {aiPlan.isError && !isStaleAccountError(aiPlan.error) ? (
-              <p className="small err" role="alert" data-testid="ai-plan-error">
-                {aiPlan.error.message}
-              </p>
-            ) : null}
-
-            {/* Asking twice must not plan a second cycle, so once a draft is
-                waiting the two offers become the one way into it. */}
-            {draftedCycleId === null ? (
-              <>
+          <section
+            className="nx-box nx-merge"
+            aria-labelledby="review-next-head"
+            data-testid="review-next-cycle"
+          >
+            <div
+              className="nx-merge-status"
+              data-state={planError ? "error" : stale ? "blocked" : undefined}
+            >
+              <span className="nx-merge-icon" aria-hidden="true">
+                <Icon name="clipboard" />
+              </span>
+              <div>
+                <h2 className="nx-merge-title" id="review-next-head">
+                  Next cycle
+                </h2>
+                <p className="nx-merge-text">
+                  Keeps this cycle&rsquo;s structure and applies only the moves above
+                  that are ready. Nothing is live until you start it on the plan screen.
+                </p>
                 {aiEnabled ? (
-                  <>
+                  <p className="nx-merge-text">
+                    A model can plan it instead, choosing among those same moves and
+                    nothing else. You read what it changed and approve it yourself.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="nx-merge-acts">
+              {stale ? (
+                <p
+                  className="nx-merge-text"
+                  data-testid="use-deterministic-plan-blocked"
+                >
+                  {STALE_REASON}
+                </p>
+              ) : null}
+              <FieldError
+                message={
+                  plan.isError && !isStaleAccountError(plan.error)
+                    ? plan.error.message
+                    : undefined
+                }
+                testId="deterministic-plan-error"
+              />
+              <FieldError
+                message={
+                  aiPlan.isError && !isStaleAccountError(aiPlan.error)
+                    ? aiPlan.error.message
+                    : undefined
+                }
+                testId="ai-plan-error"
+              />
+
+              {/* Asking twice must not plan a second cycle, so once a draft is
+                  waiting the two offers become the one way into it. */}
+              {draftedCycleId === null ? (
+                <>
+                  {aiEnabled ? (
                     <Button
                       variant="primary"
                       icon="sparkles"
@@ -302,29 +348,29 @@ export function ReviewScreen({
                     >
                       {aiPlan.isPending ? "Planning…" : "Ask AI to plan the next cycle"}
                     </Button>
-                    <div style={{ height: 8 }} />
-                  </>
-                ) : null}
-                <Button
-                  variant={aiEnabled ? "tinted" : "primary"}
-                  icon="clipboard"
-                  disabled={stale || plan.isPending || aiPlan.isPending}
-                  onClick={() => void plan.mutateAsync().catch(() => undefined)}
-                  data-testid="use-deterministic-plan"
+                  ) : null}
+                  <Button
+                    variant={aiEnabled ? "tinted" : "primary"}
+                    icon="clipboard"
+                    disabled={stale || plan.isPending || aiPlan.isPending}
+                    onClick={() => void plan.mutateAsync().catch(() => undefined)}
+                    data-testid="use-deterministic-plan"
+                  >
+                    {plan.isPending ? "Planning…" : "Use deterministic plan"}
+                  </Button>
+                </>
+              ) : (
+                <Link
+                  href={`/plan/${draftedCycleId}`}
+                  className="nx-btn"
+                  data-variant="primary"
+                  data-testid="open-drafted-plan"
                 >
-                  {plan.isPending ? "Planning…" : "Use deterministic plan"}
-                </Button>
-              </>
-            ) : (
-              <Link
-                href={`/plan/${draftedCycleId}`}
-                className="btn primary"
-                data-testid="open-drafted-plan"
-              >
-                <Icon name="clipboard" />
-                <span>Open the drafted plan</span>
-              </Link>
-            )}
+                  <Icon name="clipboard" />
+                  <span>Open the drafted plan</span>
+                </Link>
+              )}
+            </div>
           </section>
         </>
       )}

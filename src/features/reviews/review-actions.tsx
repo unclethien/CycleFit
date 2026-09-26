@@ -17,8 +17,8 @@ import {
  *
  * Blocked moves are listed rather than hidden: "why can I not do this?" is one
  * of the two questions the review exists to answer, and an action that
- * silently disappears reads as an app that forgot about it. They are dimmed
- * and carry their reasons.
+ * silently disappears reads as an app that forgot about it. They are muted
+ * and carry their reasons; each scope is its own table, with a status column.
  *
  * Order is the server's — `allowed_actions.position` — so the same review reads
  * the same way every time it is opened, rather than in whatever order a
@@ -71,48 +71,55 @@ function ActionRow({
   const candidates = refreshCandidates(action);
 
   return (
-    <div
-      className={action.blocked ? "item blocked" : "item"}
+    <li
+      className="nx-move"
+      data-state={action.blocked ? "blocked" : "ready"}
       data-testid={actionTestId(action)}
     >
-      <div className="grow">
-        <div className="tt">
-          {ALLOWED_ACTION_LABELS[action.action]}
-          {exerciseName === undefined ? null : ` · ${exerciseName}`}
-        </div>
-        <div className="ss">{action.explanation}</div>
-        {action.blockingReasons
-          // The main line already says why when the block is the reason itself.
-          .filter((reason) => reason.explanation !== action.explanation)
-          .map((reason) => (
-            <div className="ss" key={reason.reasonCode}>
-              {reason.explanation}
-            </div>
-          ))}
-        {candidates.length === 0 ? null : (
-          <div className="list" data-testid={`${actionTestId(action)}-candidates`}>
-            {candidates.map((candidate) => (
-              <div
-                className="item"
-                key={candidate.exerciseId}
-                data-testid={`refresh-candidate-${candidate.exerciseId}`}
-              >
-                <div className="grow">
-                  <div className="tt">{candidate.name}</div>
-                  <div className="ss">
-                    {candidate.sets} × {candidate.repMin}–{candidate.repMax}
-                  </div>
-                </div>
-                <span className="tag">{CANDIDATE_SOURCE_LABELS[candidate.source]}</span>
-              </div>
+      <div className="nx-move-line">
+        <div className="nx-move-main">
+          <p className="nx-move-title">
+            {ALLOWED_ACTION_LABELS[action.action]}
+            {exerciseName === undefined ? null : ` · ${exerciseName}`}
+          </p>
+          <p className="nx-move-text">{action.explanation}</p>
+          {action.blockingReasons
+            // The main line already says why when the block is the reason itself.
+            .filter((reason) => reason.explanation !== action.explanation)
+            .map((reason) => (
+              <p className="nx-move-text" key={reason.reasonCode}>
+                {reason.explanation}
+              </p>
             ))}
-          </div>
-        )}
+        </div>
+        <span className="nx-label" data-tone={action.blocked ? undefined : "ok"}>
+          {action.blocked ? "Blocked" : "Ready"}
+        </span>
       </div>
-      <span className={action.blocked ? "tag" : "tag acc"}>
-        {action.blocked ? "Blocked" : "Ready"}
-      </span>
-    </div>
+      {candidates.length === 0 ? null : (
+        <ul
+          className="nx-move-candidates"
+          data-testid={`${actionTestId(action)}-candidates`}
+        >
+          {candidates.map((candidate) => (
+            <li
+              key={candidate.exerciseId}
+              data-testid={`refresh-candidate-${candidate.exerciseId}`}
+            >
+              <div className="nx-move-main">
+                <p className="nx-move-title">{candidate.name}</p>
+                <p className="nx-move-text">
+                  {candidate.sets} × {candidate.repMin}–{candidate.repMax}
+                </p>
+              </div>
+              <span className="nx-label">
+                {CANDIDATE_SOURCE_LABELS[candidate.source]}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -134,9 +141,17 @@ export function ReviewActions({
   return (
     <>
       {groups.map((group) => (
-        <section key={group.scope} data-testid={`review-actions-${group.scope}`}>
-          <h4 className="sec">{ALLOWED_ACTION_SCOPE_LABELS[group.scope]}</h4>
-          <div className="list">
+        <section
+          key={group.scope}
+          className="nx-box"
+          data-testid={`review-actions-${group.scope}`}
+        >
+          <h2 className="nx-box-head">{ALLOWED_ACTION_SCOPE_LABELS[group.scope]}</h2>
+          <div className="nx-ledger-colrow" aria-hidden="true">
+            <span>Move</span>
+            <span>Status</span>
+          </div>
+          <ul>
             {group.actions.map((action) => (
               <ActionRow
                 key={action.id}
@@ -148,7 +163,7 @@ export function ReviewActions({
                 }
               />
             ))}
-          </div>
+          </ul>
         </section>
       ))}
     </>
