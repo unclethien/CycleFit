@@ -52,34 +52,39 @@ App remains fully useful when AI is unavailable.
   sources, provenance, embeddings. Excel workbook is import source only, never the
   production datastore.
 
-## 4. openGym boundary
+## 4. Visual identity and openGym boundary
 
-> Superseded 2026-09-25: CycleFit is replacing the openGym look with its own visual
-> world, Contribution log, a training log drawn like GitHub's contribution graph
-> (local plan `plans/260925-0938-impeccable-frontend-redesign/`; product context in
-> `PRODUCT.md`). AGPL-3.0-or-later and existing derived-file headers stay until each
-> file is rewritten; this section is rewritten when the old layer is removed.
+CycleFit has its own visual world, **Contribution log**: training drawn like
+GitHub's contribution graph, with neutral grounds, bordered boxes, one
+four-level ramp for work done, blue for where you are now, and red only for the
+old value in a diff and for errors (decided 2026-09-25; this replaces the
+2026-09-03 decision to take openGym's look). Tokens and components are in
+`DESIGN.md`, the engineering rules in `docs/DESIGN_SYSTEM.md`, and the product
+context behind the design in `PRODUCT.md`.
 
-openGym (`github.com/arvids-unavailable/openGym`, AGPL-3.0) is CycleFit's design
-source (decided 2026-09-03; this supersedes the earlier "ideas only" rule and the
-2026-08-24 build-vs-openGym verdict). CycleFit is therefore licensed
-AGPL-3.0-or-later and credits openGym in `NOTICE.md`.
+openGym (`github.com/arvids-unavailable/openGym`, AGPL-3.0) remains the source
+of CycleFit's progression engine and a few other files, so CycleFit stays
+licensed AGPL-3.0-or-later and credits openGym in `NOTICE.md`.
 
-- **Copy, with a header.** Design tokens, component CSS, icon paths, controls,
-  sheet and toast behaviour, the tab bar, the rest-timer bar and the progression
-  module (`progression.js`, the session-reading half of `history.js`, `onerm.js`,
-  `effort.js`, with their tests) are copied or translated from one pinned commit.
-  Every derived file starts with a comment naming the openGym path, the commit and
-  the licence; `tests/unit/derived-file-headers.test.ts` enforces it. The
-  inventory of what is copied lives in `docs/DESIGN_SYSTEM.md`.
-- **Never fork.** openGym's server, Zustand store, React Router, Vite, Capacitor,
+- **What still derives from openGym.** The progression module
+  (`progression.js`, the session-reading half of `history.js`, `onerm.js`,
+  `effort.js`, with their tests), the heatmap grid and muscle-region model
+  behind Stats, the icon paths, the body map (whose geometry is MuscleMap's,
+  MIT), the sheet store, applying the appearance, and four screens restyled
+  around openGym-derived markup. The list, and why each file stays, is
+  `docs/DESIGN_SYSTEM.md` §7. Every derived file starts with a header naming the
+  openGym path, the pinned commit and the licence, and
+  `tests/unit/derived-file-headers.test.ts` enforces the header and the list.
+- **Nothing of the look is copied.** No openGym stylesheet, token, logo or
+  control remains. A file moved into the world is rewritten from an empty buffer
+  and drops its header.
+- **Never fork.** openGym's server, store, router, bundler, native shell,
   service worker, i18n, importers and admin dashboard are not used. CycleFit's
-  data model (14-day cycles, `set_logs`, cycle reviews), backend, offline sync and
-  AI layers stay CycleFit's; copied UI is rebuilt against CycleFit's queries and
-  mutations.
+  data model (14-day cycles, `set_logs`, cycle reviews), backend, offline sync
+  and AI layers are CycleFit's own.
 - **Data and media are not code.** openGym's exercise dataset is not copied; the
   matched-exercise media pipeline fetches from `hasaneyldrm/exercises-dataset`
-  under that dataset's own terms (see §4 of `NOTICE.md`, `docs/DATA_SOURCES.md`).
+  under that dataset's own terms (see `NOTICE.md`, `docs/DATA_SOURCES.md`).
 - wger (also AGPL) remains a possible future import source only.
 
 ## 5. AI infrastructure boundary

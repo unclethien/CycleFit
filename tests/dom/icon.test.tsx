@@ -37,7 +37,7 @@ describe("Icon", () => {
     expect(px!.style.width).toBe("28px");
     expect(px!.style.height).toBe("28px");
     // The stylesheet is what makes the unsized icon 1em; pin that it still does.
-    const css = readFileSync("src/app/globals.css", "utf8");
+    const css = readFileSync("src/app/world.css", "utf8");
     expect(css).toMatch(/\.icn\s*\{[^}]*width:\s*1em;[^}]*height:\s*1em;/);
   });
 

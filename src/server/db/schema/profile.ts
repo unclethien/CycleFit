@@ -83,7 +83,7 @@ export const userProfiles = pgTable(
       .notNull()
       .default(120),
     /**
-     * Appearance (DESIGN_SYSTEM.md §1). Text with a check constraint rather than
+     * Appearance (DESIGN_SYSTEM.md §1.2). Text with a check constraint rather than
      * a Postgres enum: the allowed accents are a design decision that may grow
      * or shrink with the CSS, and a check is one migration to change where an
      * enum value can never be dropped.

@@ -1,0 +1,779 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-09-26T00:00:00Z",
+  "title": "Design System: CycleFit",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Ground"
+      },
+      "bg-light": {
+        "role": "neutral",
+        "displayName": "Ground (light)"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Box header grey"
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Box header grey (light)"
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Pressed grey"
+      },
+      "raised-light": {
+        "role": "neutral",
+        "displayName": "Pressed grey (light)"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Line"
+      },
+      "border-light": {
+        "role": "neutral",
+        "displayName": "Line (light)"
+      },
+      "fg": {
+        "role": "neutral",
+        "displayName": "Ink"
+      },
+      "fg-light": {
+        "role": "neutral",
+        "displayName": "Ink (light)"
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Secondary ink"
+      },
+      "muted-light": {
+        "role": "neutral",
+        "displayName": "Secondary ink (light)"
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Faint outline"
+      },
+      "faint-light": {
+        "role": "neutral",
+        "displayName": "Faint outline (light)"
+      },
+      "backdrop": {
+        "role": "neutral",
+        "displayName": "Backdrop"
+      },
+      "backdrop-light": {
+        "role": "neutral",
+        "displayName": "Backdrop (light)"
+      },
+      "now": {
+        "role": "secondary",
+        "displayName": "Now blue"
+      },
+      "now-light": {
+        "role": "secondary",
+        "displayName": "Now blue (light)"
+      },
+      "now-tint": {
+        "role": "secondary",
+        "displayName": "Now wash"
+      },
+      "now-tint-light": {
+        "role": "secondary",
+        "displayName": "Now wash (light)"
+      },
+      "attn": {
+        "role": "secondary",
+        "displayName": "Waiting amber"
+      },
+      "attn-light": {
+        "role": "secondary",
+        "displayName": "Waiting amber (light)"
+      },
+      "del-bg": {
+        "role": "tertiary",
+        "displayName": "Old value wash"
+      },
+      "del-bg-light": {
+        "role": "tertiary",
+        "displayName": "Old value wash (light)"
+      },
+      "del-fg": {
+        "role": "tertiary",
+        "displayName": "Old value red"
+      },
+      "del-fg-light": {
+        "role": "tertiary",
+        "displayName": "Old value red (light)"
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger"
+      },
+      "c0": {
+        "role": "primary",
+        "displayName": "Empty day",
+        "tonalRamp": ["var(--nx-surface)", "#033a16", "#196c2e", "#2ea043", "#56d364"]
+      },
+      "c0-light": {
+        "role": "primary",
+        "displayName": "Empty day (light)",
+        "tonalRamp": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"]
+      },
+      "c1": {
+        "role": "primary",
+        "displayName": "Ramp level 1",
+        "tonalRamp": ["var(--nx-surface)", "#033a16", "#196c2e", "#2ea043", "#56d364"]
+      },
+      "c1-light": {
+        "role": "primary",
+        "displayName": "Ramp level 1 (light)",
+        "tonalRamp": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"]
+      },
+      "c2": {
+        "role": "primary",
+        "displayName": "Ramp level 2",
+        "tonalRamp": ["var(--nx-surface)", "#033a16", "#196c2e", "#2ea043", "#56d364"]
+      },
+      "c2-light": {
+        "role": "primary",
+        "displayName": "Ramp level 2 (light)",
+        "tonalRamp": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"]
+      },
+      "c3": {
+        "role": "primary",
+        "displayName": "Ramp level 3",
+        "tonalRamp": ["var(--nx-surface)", "#033a16", "#196c2e", "#2ea043", "#56d364"]
+      },
+      "c3-light": {
+        "role": "primary",
+        "displayName": "Ramp level 3 (light)",
+        "tonalRamp": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"]
+      },
+      "c4": {
+        "role": "primary",
+        "displayName": "Ramp level 4",
+        "tonalRamp": ["var(--nx-surface)", "#033a16", "#196c2e", "#2ea043", "#56d364"]
+      },
+      "c4-light": {
+        "role": "primary",
+        "displayName": "Ramp level 4 (light)",
+        "tonalRamp": ["#eff2f5", "#aceebb", "#4ac26b", "#2da44e", "#116329"]
+      },
+      "ok": {
+        "role": "primary",
+        "displayName": "Filled control green"
+      },
+      "ok-light": {
+        "role": "primary",
+        "displayName": "Filled control green (light)"
+      },
+      "ok-fg": {
+        "role": "primary",
+        "displayName": "Ramp as text"
+      },
+      "ok-fg-light": {
+        "role": "primary",
+        "displayName": "Ramp as text (light)"
+      },
+      "on-ok": {
+        "role": "primary",
+        "displayName": "Text on green"
+      },
+      "on-ok-light": {
+        "role": "primary",
+        "displayName": "Text on green (light)"
+      },
+      "ok-press": {
+        "role": "primary",
+        "displayName": "Green pressed"
+      },
+      "ok-press-light": {
+        "role": "primary",
+        "displayName": "Green pressed (light)"
+      },
+      "ok-hover": {
+        "role": "primary",
+        "displayName": "Green hovered"
+      },
+      "ok-hover-light": {
+        "role": "primary",
+        "displayName": "Green hovered (light)"
+      },
+      "on-acc": {
+        "role": "primary",
+        "displayName": "Text on ramp text colour"
+      },
+      "on-acc-light": {
+        "role": "primary",
+        "displayName": "Text on ramp text colour (light)"
+      },
+      "add-bg": {
+        "role": "primary",
+        "displayName": "Added value wash"
+      },
+      "add-bg-light": {
+        "role": "primary",
+        "displayName": "Added value wash (light)"
+      },
+      "add-fg": {
+        "role": "primary",
+        "displayName": "Added value text"
+      },
+      "body-0": {
+        "role": "tertiary",
+        "displayName": "Untrained region"
+      },
+      "body-0-light": {
+        "role": "tertiary",
+        "displayName": "Untrained region (light)"
+      },
+      "body-inert": {
+        "role": "tertiary",
+        "displayName": "Inert body part"
+      },
+      "body-inert-light": {
+        "role": "tertiary",
+        "displayName": "Inert body part (light)"
+      },
+      "media-ground": {
+        "role": "neutral",
+        "displayName": "Media ground"
+      },
+      "s1": {
+        "role": "tertiary",
+        "displayName": "Chart series 1"
+      },
+      "s1-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 1 (light)"
+      },
+      "s2": {
+        "role": "tertiary",
+        "displayName": "Chart series 2"
+      },
+      "s2-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 2 (light)"
+      },
+      "s3": {
+        "role": "tertiary",
+        "displayName": "Chart series 3"
+      },
+      "s3-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 3 (light)"
+      },
+      "s4": {
+        "role": "tertiary",
+        "displayName": "Chart series 4"
+      },
+      "s4-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 4 (light)"
+      },
+      "s5": {
+        "role": "tertiary",
+        "displayName": "Chart series 5"
+      },
+      "s5-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 5 (light)"
+      },
+      "s6": {
+        "role": "tertiary",
+        "displayName": "Chart series 6"
+      },
+      "s6-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 6 (light)"
+      },
+      "s7": {
+        "role": "tertiary",
+        "displayName": "Chart series 7"
+      },
+      "s7-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 7 (light)"
+      },
+      "s8": {
+        "role": "tertiary",
+        "displayName": "Chart series 8"
+      },
+      "s8-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 8 (light)"
+      },
+      "s9": {
+        "role": "tertiary",
+        "displayName": "Chart series 9"
+      },
+      "s9-light": {
+        "role": "tertiary",
+        "displayName": "Chart series 9 (light)"
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "The page base. Pages, sheets and toasts set proportional figures; chrome outside a page sets tabular ones."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "The running work timer's clock only."
+      },
+      "entry-title": {
+        "displayName": "Entry title",
+        "purpose": "The heading under the mark on sign-in, register and install."
+      },
+      "today-title": {
+        "displayName": "Today title",
+        "purpose": "The greeting on Today."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "A page's h1 and the workout header's session name."
+      },
+      "live-figure": {
+        "displayName": "Live figure",
+        "purpose": "A stepper's value and the rest clock; tabular figures, since they change in place."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "A sheet's or dialog's heading."
+      },
+      "row-title": {
+        "displayName": "Row title",
+        "purpose": "The first line of a row."
+      },
+      "box-head": {
+        "displayName": "Box head",
+        "purpose": "The grey header over a box's rows."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Every button at the default size."
+      },
+      "input": {
+        "displayName": "Input",
+        "purpose": "Text fields; 16px keeps iOS from zooming on focus."
+      },
+      "secondary": {
+        "displayName": "Secondary",
+        "purpose": "A row's subtitle, footers, field errors; muted ink."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Pill labels, chips and stepper labels."
+      },
+      "tab": {
+        "displayName": "Tab",
+        "purpose": "The tab bar's names; 600 when current."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 8px 24px rgb(1 4 9 / 0.5)",
+        "purpose": "The dialog, the toast, the coach bubble and panel, and the chart tooltip (dark theme)."
+      },
+      {
+        "name": "float-light",
+        "value": "0 8px 24px rgb(66 74 83 / 0.2)",
+        "purpose": "The dialog, the toast, the coach bubble and panel, and the chart tooltip (light theme)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "nx-ease",
+        "value": "cubic-bezier(0.25, 1, 0.5, 1)",
+        "purpose": "The one easing, for every state change."
+      },
+      {
+        "name": "nx-fast",
+        "value": "150ms",
+        "purpose": "Colour, check, switch, toast and fold changes."
+      },
+      {
+        "name": "nx-med",
+        "value": "220ms",
+        "purpose": "A sheet or the rest dock rising."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none !important; transition: none !important",
+        "purpose": "Everything off under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "facets-wrap",
+        "value": "600px"
+      },
+      {
+        "name": "coach-panel",
+        "value": "48rem"
+      },
+      {
+        "name": "sheet-panel",
+        "value": "1000px"
+      },
+      {
+        "name": "pointer",
+        "value": "(hover: hover)"
+      }
+    ],
+    "focusRing": {
+      "value": "outline: 2px solid var(--nx-now); outline-offset: 2px",
+      "purpose": "One ring for everything the keyboard reaches; -2px offset inside a clipped box."
+    },
+    "tapTarget": {
+      "value": "min-height: 44px",
+      "purpose": "Every button and role=button."
+    },
+    "iconStroke": {
+      "value": "1.7",
+      "purpose": "Default icon stroke; 2 to 2.4 where a control is on or small."
+    },
+    "accents": {
+      "lime": {
+        "default": true,
+        "dark": {
+          "c1": "#033a16",
+          "c2": "#196c2e",
+          "c3": "#2ea043",
+          "c4": "#56d364"
+        },
+        "light": {
+          "c1": "#aceebb",
+          "c2": "#4ac26b",
+          "c3": "#2da44e",
+          "c4": "#116329"
+        }
+      },
+      "sky": {
+        "default": false,
+        "dark": {
+          "c1": "#0d2f57",
+          "c2": "#225a9d",
+          "c3": "#3587e8",
+          "c4": "#80b8ff",
+          "ok": "#2a70c4",
+          "ok-fg": "#519efe",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#172230"
+        },
+        "light": {
+          "c1": "#c5defe",
+          "c2": "#64a9ff",
+          "c3": "#3c8bea",
+          "c4": "#1d5291",
+          "ok": "#2d72c4",
+          "ok-fg": "#286ab9",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#e9f2fe"
+        },
+        "overrides": {
+          "now": "var(--nx-fg)",
+          "now-tint": "var(--nx-raised)"
+        }
+      },
+      "orange": {
+        "default": false,
+        "dark": {
+          "c1": "#4b2301",
+          "c2": "#8a4502",
+          "c3": "#cb6800",
+          "c4": "#fe9749",
+          "ok": "#aa5705",
+          "ok-fg": "#eb7a05",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#2d1d13"
+        },
+        "light": {
+          "c1": "#ffd0b2",
+          "c2": "#f3862a",
+          "c3": "#d06c04",
+          "c4": "#7e3f01",
+          "ok": "#ac5804",
+          "ok-fg": "#a15204",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#ffede2"
+        }
+      },
+      "violet": {
+        "default": false,
+        "dark": {
+          "c1": "#392250",
+          "c2": "#6b4591",
+          "c3": "#9f68d6",
+          "c4": "#ca9cfe",
+          "ok": "#8556b4",
+          "ok-fg": "#b77bf5",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#251e2d"
+        },
+        "light": {
+          "c1": "#e5d1fe",
+          "c2": "#bf89f8",
+          "c3": "#a26dd8",
+          "c4": "#623e86",
+          "ok": "#8658b5",
+          "ok-fg": "#7d51aa",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#f5edff"
+        }
+      },
+      "pink": {
+        "default": false,
+        "dark": {
+          "c1": "#4d1a31",
+          "c2": "#8d385e",
+          "c3": "#d0548c",
+          "c4": "#ff89ba",
+          "ok": "#af4575",
+          "ok-fg": "#ef65a3",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#2d1b22"
+        },
+        "light": {
+          "c1": "#fecbdd",
+          "c2": "#f375ac",
+          "c3": "#d35a8f",
+          "c4": "#823155",
+          "ok": "#b04776",
+          "ok-fg": "#a5416e",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#feebf2"
+        }
+      },
+      "red": {
+        "default": false,
+        "dark": {
+          "c1": "#511b17",
+          "c2": "#933932",
+          "c3": "#d9564d",
+          "c4": "#ff9186",
+          "ok": "#b7463e",
+          "ok-fg": "#f9675c",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#2e1c19"
+        },
+        "light": {
+          "c1": "#ffcec7",
+          "c2": "#fd786c",
+          "c3": "#db5c52",
+          "c4": "#87322c",
+          "ok": "#b84941",
+          "ok-fg": "#ac433b",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#ffece9"
+        },
+        "overrides": {
+          "del-bg": "var(--nx-raised)",
+          "del-fg": "var(--nx-muted)",
+          "danger": "var(--nx-ok-fg)"
+        }
+      },
+      "teal": {
+        "default": false,
+        "dark": {
+          "c1": "#033737",
+          "c2": "#036868",
+          "c3": "#009a9b",
+          "c4": "#10cece",
+          "ok": "#098181",
+          "ok-fg": "#0eb3b3",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#0d2626"
+        },
+        "light": {
+          "c1": "#89f0ef",
+          "c2": "#0ebebe",
+          "c3": "#029e9f",
+          "c4": "#035f5f",
+          "ok": "#068383",
+          "ok-fg": "#077a7a",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#ccfcfb"
+        }
+      },
+      "gold": {
+        "default": false,
+        "dark": {
+          "c1": "#3c2d00",
+          "c2": "#705601",
+          "c3": "#a68105",
+          "c4": "#dead0c",
+          "ok": "#8b6c01",
+          "ok-fg": "#c19606",
+          "on-ok": "#ffffff",
+          "on-acc": "#0d1117",
+          "add-bg": "#272010"
+        },
+        "light": {
+          "c1": "#f6d890",
+          "c2": "#cd9f00",
+          "c3": "#ab8508",
+          "c4": "#664f04",
+          "ok": "#8d6d06",
+          "ok-fg": "#846604",
+          "on-ok": "#ffffff",
+          "on-acc": "#ffffff",
+          "add-bg": "#fff0cc"
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "The everyday action: header grey with an inset line.",
+      "html": "<button class=\"ds-btn\">Add set</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 14px; font: 600 14px/1.2 var(--nx-font); color: var(--nx-fg); background: var(--nx-surface); border: 0; border-radius: var(--nx-r); box-shadow: inset 0 0 0 1px var(--nx-border); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn:hover, .ds-btn:active { background: var(--nx-raised); } .ds-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one filled control in a view.",
+      "html": "<button class=\"ds-btn-primary\">Start workout</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; font: 600 14px/1.2 var(--nx-font); color: var(--nx-on-ok); background: var(--nx-ok); border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-primary:hover { background: var(--nx-ok-hover); } .ds-btn-primary:active { background: var(--nx-ok-press); } .ds-btn-primary:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Inline actions such as Edit on the onboarding answers.",
+      "html": "<button class=\"ds-btn-ghost\">Edit</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font: 600 13px/1.2 var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-ghost:hover, .ds-btn-ghost:active { background: var(--nx-raised); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Ground, 1px line, now-blue line on focus.",
+      "html": "<input class=\"ds-input\" placeholder=\"Email address\">",
+      "css": ".ds-input { display: block; width: 100%; min-height: 44px; padding: 0 12px; font: 16px var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); transition: border-color var(--nx-fast) var(--nx-ease); } .ds-input::placeholder { color: var(--nx-muted); } .ds-input:focus-visible { outline: none; border-color: var(--nx-now); box-shadow: inset 0 0 0 1px var(--nx-now); }"
+    },
+    {
+      "name": "Box of rows",
+      "kind": "card",
+      "refersTo": "box",
+      "description": "The world's structural piece: bordered box, grey head, rows divided by lines.",
+      "html": "<section class=\"ds-box\"><h2 class=\"ds-box-head\">Your answers</h2><div class=\"ds-row\"><span class=\"ds-row-main\"><span class=\"ds-row-title\">Your week</span><span class=\"ds-row-sub\">4 days, 60 minutes</span></span><button class=\"ds-row-btn\">Edit</button></div><div class=\"ds-row\"><span class=\"ds-row-main\"><span class=\"ds-row-title\">Equipment</span><span class=\"ds-row-sub\">Full gym</span></span><button class=\"ds-row-btn\">Edit</button></div></section>",
+      "css": ".ds-box { font-family: var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); overflow: hidden; } .ds-box-head { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 600; line-height: 1.3; background: var(--nx-surface); border-bottom: 1px solid var(--nx-border); } .ds-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-bottom: 1px solid var(--nx-border); } .ds-row:last-child { border-bottom: 0; } .ds-row-main { display: grid; gap: 2px; flex: 1 1 auto; } .ds-row-title { font-size: 15px; font-weight: 500; line-height: 1.3; } .ds-row-sub { font-size: 13px; line-height: 1.3; color: var(--nx-muted); } .ds-row-btn { min-height: 44px; padding: 0 10px; font: 600 13px var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; } .ds-row-btn:hover { background: var(--nx-raised); } .ds-row-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Pill label",
+      "kind": "chip",
+      "refersTo": "label",
+      "description": "A state label such as Offline or Sending.",
+      "html": "<span class=\"ds-label\"><i></i>Offline</span>",
+      "css": ".ds-label { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 8px; font: 600 12px var(--nx-font); color: var(--nx-muted); border-radius: 99px; box-shadow: inset 0 0 0 1px var(--nx-border); } .ds-label > i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; }"
+    },
+    {
+      "name": "Tab bar",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Five tabs; the centre green pill starts or resumes the workout.",
+      "html": "<nav class=\"ds-tabbar\"><a class=\"ds-tab\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\"><path d=\"M3.5 10.7 12 3.8l8.5 6.9M5.9 9.4V19a1.4 1.4 0 0 0 1.4 1.4h9.4A1.4 1.4 0 0 0 18.1 19V9.4\"/></svg>Today</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><rect x=\"3.4\" y=\"5.2\" width=\"17.2\" height=\"15.4\" rx=\"3.2\"/><path d=\"M8.2 3.4v3.4M15.8 3.4v3.4M3.4 10.2h17.2\"/></svg>Plan</a><a class=\"ds-tab\"><span class=\"ds-tab-pill\"><svg viewBox=\"0 0 24 24\"><rect x=\"5.9\" y=\"7.9\" width=\"3.2\" height=\"8.2\" rx=\"1.3\"/><rect x=\"14.9\" y=\"7.9\" width=\"3.2\" height=\"8.2\" rx=\"1.3\"/><path d=\"M9.1 12h5.8M3.6 9.9v4.2M20.4 9.9v4.2\"/></svg></span>Start</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><path d=\"M4.5 20.2V13M9.5 20.2V6.4M14.5 20.2v-5.1M19.5 20.2V9.6\"/></svg>Stats</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20.5 20.5-4.4-4.4\"/></svg>Library</a></nav>",
+      "css": ".ds-tabbar { display: grid; grid-template-columns: repeat(5, 1fr); height: 3.5rem; padding: 0 4px; font-family: var(--nx-font); background: var(--nx-bg); border-top: 1px solid var(--nx-border); } .ds-tab { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 44px; font-size: 11px; font-weight: 500; line-height: 1; color: var(--nx-muted); text-decoration: none; border-radius: var(--nx-r); transition: color var(--nx-fast) var(--nx-ease); cursor: pointer; } .ds-tab:hover { color: var(--nx-fg); } .ds-tab[aria-current=\"page\"] { color: var(--nx-fg); font-weight: 600; } .ds-tab svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; } .ds-tab[aria-current=\"page\"] svg { stroke-width: 2; } .ds-tab-pill { display: grid; place-items: center; width: 52px; height: 30px; border-radius: 99px; background: var(--nx-ok); color: var(--nx-on-ok); } .ds-tab-pill svg { width: 18px; height: 18px; stroke-width: 2; } .ds-tab:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Contribution graph",
+      "kind": "custom",
+      "refersTo": "graph-square",
+      "description": "A square a day on the ramp; today ringed in now blue.",
+      "html": "<div class=\"ds-graph\"><i data-level=\"0\"></i><i data-level=\"1\"></i><i data-level=\"3\"></i><i data-level=\"0\"></i><i data-level=\"2\"></i><i data-level=\"4\"></i><i data-level=\"0\"></i><i data-level=\"0\"></i><i data-level=\"4\"></i><i data-level=\"2\"></i><i data-level=\"0\"></i><i data-level=\"3\"></i><i data-level=\"4\"></i><i data-level=\"1\" data-today=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i><i data-level=\"0\" data-future=\"true\"></i></div>",
+      "css": ".ds-graph { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 14px); grid-auto-columns: 14px; gap: 2px; padding: 10px; border: 1px solid var(--nx-border); border-radius: var(--nx-r); width: max-content; } .ds-graph > i { border-radius: 2px; background: var(--nx-c0); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent); } .ds-graph > i[data-level=\"1\"] { background: var(--nx-c1); box-shadow: none; } .ds-graph > i[data-level=\"2\"] { background: var(--nx-c2); box-shadow: none; } .ds-graph > i[data-level=\"3\"] { background: var(--nx-c3); box-shadow: none; } .ds-graph > i[data-level=\"4\"] { background: var(--nx-c4); box-shadow: none; } .ds-graph > i[data-future=\"true\"] { background: transparent; box-shadow: none; } .ds-graph > i[data-today=\"true\"] { box-shadow: 0 0 0 1px var(--nx-bg), 0 0 0 2px var(--nx-now); }"
+    },
+    {
+      "name": "Diff values",
+      "kind": "custom",
+      "refersTo": "diff-was",
+      "description": "A changed load as a diff: old value on red, new on the ramp wash.",
+      "html": "<p class=\"ds-diff\">Load <span class=\"ds-was\">30 kg</span> <span class=\"ds-now\">32.5 kg</span></p>",
+      "css": ".ds-diff { font: 13px var(--nx-font); color: var(--nx-muted); font-variant-numeric: tabular-nums; } .ds-was { padding: 0 4px; border-radius: 3px; color: var(--nx-del-fg); background: var(--nx-del-bg); } .ds-now { padding: 0 4px; border-radius: 3px; color: var(--nx-add-fg); background: var(--nx-add-bg); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Contribution log",
+    "overview": "Training is drawn as a contribution graph. Every trained day is a square and every finished set deepens it one level, so the history is the interface. The screens sit on neutral grounds and are built from one structural piece: a box with a 1px border, 6px corners and a grey header over its rows. Colour carries three meanings and nothing else. One four-level ramp means work done. Blue (`now`) means where you are now: today's square, the current set, the text caret and keyboard focus. Red appears only as the old value in a diff and for errors and danger.\n\nThe world is dense and quiet. It is read at arm's length between sets, one-handed, with a few seconds of attention, so every control is at least 44px tall and every value sits in a row a thumb can hit. Planning, review, stats and settings use the same boxes and rows at the same density. Dark and light themes both ship. Eight accents are kept, each a four-shade ramp that re-tunes only the ramp, never the grounds; lime is the default.\n\nThe app mark is \"The fortnight\": two weeks of seven days, each a square shaded on the ramp, drawn from the same tokens as the graph so it follows the accent and the theme. It depends on no letter of the product name.",
+    "keyCharacteristics": [
+      "Neutral grounds, 1px bordered boxes with 6px corners (12px for overlays), a grey header over each box's rows.",
+      "One four-level ramp for work done; blue for now; red only for the old value, errors and danger.",
+      "Eight accents, each re-tuning only the ramp; lime by default; dark and light themes.",
+      "Mona Sans throughout, sentence case throughout, proportional figures inside pages.",
+      "44px minimum tap height on everything a finger reaches.",
+      "Motion for state changes only, and none under prefers-reduced-motion."
+    ],
+    "rules": [
+      {
+        "name": "The Three Meanings Rule",
+        "body": "The ramp means work done, blue means now, red means the old value or danger. Outside the waiting amber, the chart series and the body map, no other colour appears on the screen.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ramp-Only Accent Rule",
+        "body": "Each of the eight accents (lime, sky, orange, violet, pink, red, teal, gold) keeps lime's lightness at every level and swaps only the hue. Only `c1` to `c4`, `ok`, `ok-fg`, `on-ok`, `on-acc` and `add-bg` move; the grounds stay the same under every accent, and so does \"now\" except under sky, where it falls back to the ink. Under red, the diff's old line goes neutral and `danger` takes the ramp's text colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Filled Control Rule",
+        "body": "Only `ok` fills a control. Everything else is a ground, a line or ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "The app uses sentence case throughout: buttons, headings, labels, box heads, tabs. No Title Case, and no uppercase labels.",
+        "section": "typography"
+      },
+      {
+        "name": "The Proportional Figures Rule",
+        "body": "Inside pages, sheets and toasts, figures are proportional by default; Mona Sans draws its tabular zero dotted, which reads as code in a sentence. Only numbers that change in place or line up in columns (clocks, set cells, the set count, diff values) opt into tabular figures. Chrome outside a page (the bars, the coach) lines its figures up.",
+        "section": "typography"
+      },
+      {
+        "name": "The Line Before Shadow Rule",
+        "body": "A box is separated from the page by its 1px border. A shadow means the thing floats over the page, and nothing at rest floats.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do build every screen from bordered boxes: 1px `border`, 6px corners, a header-grey head over rows divided by 1px lines.",
+      "Do keep every tappable control at least 44px tall, whatever its type size.",
+      "Do use the ramp only for work done, `now` only for where the user is, and red only for the old value, errors and danger.",
+      "Do draw keyboard focus as the 2px `now` outline at a 2px offset. Inside a box that clips its rows, draw it inset (`outline-offset: -2px`) as the run links and the coach starters do; the rows that still ring outside their box are a known gap.",
+      "Do write buttons, headings, labels and box heads in sentence case.",
+      "Do set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.",
+      "Do make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.",
+      "Do keep motion to state changes (150ms or 220ms) and turn it all off under prefers-reduced-motion."
+    ],
+    "donts": [
+      "Don't let an accent touch the grounds, the lines or \"now\"; an accent re-tunes the ramp and nothing else.",
+      "Don't fill any control but the one `ok` control, and don't add a hue beyond the ramp, now, the old-value red, the waiting amber and the chart series.",
+      "Don't use `faint` for text.",
+      "Don't put a shadow on anything at rest; shadow is for what floats: the dialog, the toast, the coach bubble and panel, and the chart tooltip.",
+      "Don't use Title Case or uppercase labels.",
+      "Don't add a box head to the sign-in or register screens.",
+      "Don't use emoji or text glyphs as icons."
+    ]
+  }
+}

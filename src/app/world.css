@@ -1,6 +1,6 @@
 /*
- * The Contribution log world (docs/DESIGN.md once Phase 10 writes it; the
- * direction contract lives in .impeccable/surfaces/). CycleFit's own.
+ * The Contribution log world (DESIGN.md; the direction contracts live in
+ * .impeccable/surfaces/). CycleFit's own.
  *
  * Training is drawn as a contribution graph: neutral grounds, 1px bordered
  * boxes with 6px corners, a grey header over each box's rows. One four-level
@@ -8,10 +8,10 @@
  * the old value in a diff. The eight accents each re-tune the ramp, never the
  * grounds.
  *
- * Three parts, in cascade order: raw `--nx-*` properties (unlayered, so they
- * sit beside the bridge that re-points the old properties at them), the
- * Tailwind aliases, and the `nx-*` classes in a sublayer of `components`, so a
- * utility still wins over any of them.
+ * Four parts, in cascade order: raw `--nx-*` properties (unlayered, on
+ * `:root`, switched by the theme and accent attributes), the Tailwind aliases,
+ * the page's base in Tailwind's `base` layer, and the `nx-*` classes in a
+ * sublayer of `components`, so a utility still wins over any of them.
  */
 
 /* ---------------------------------------------------------------- grounds -- */
@@ -50,7 +50,7 @@
      ground; light darkens toward the ink, so white on it keeps 4.5:1. */
   --nx-ok-press: var(--nx-c2);
   --nx-ok-hover: color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg));
-  --nx-on-acc: #0d1117; /* text on --nx-ok-fg, for the bridge's --on-acc */
+  --nx-on-acc: #0d1117; /* text on a --nx-ok-fg fill */
   --nx-add-bg: #12261e;
   --nx-add-fg: var(--nx-ok-fg);
   /* Series colours for a chart that stacks categories (the volume trend's
@@ -88,6 +88,14 @@
   /* The (app) layout pads content by this so the fixed bar hides nothing. The
      bar adds the bottom safe-area inset itself; body already pads for it. */
   --bottom-nav-height: 3.5rem;
+
+  /* The safe-area insets, for the boxes that pad for them themselves: a
+     page's first line, the sticky workout header, the fixed bars. */
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sat: env(safe-area-inset-top, 0px);
+
+  /* An icon's stroke; a box that wants heavier or lighter lines sets it. */
+  --icon-stroke: 1.7;
 }
 
 :root[data-theme="light"] {
@@ -383,6 +391,99 @@
   ::selection {
     background-color: color-mix(in srgb, var(--nx-now) 35%, transparent);
     color: var(--nx-fg);
+  }
+}
+
+/* ------------------------------------------------------------------ base -- */
+/* The page itself, on top of Tailwind's preflight. In the base layer so any
+   class or utility wins. */
+@layer base {
+  html {
+    font-size: 16px;
+    background: var(--nx-bg);
+    overscroll-behavior: none;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--nx-bg);
+    color: var(--nx-fg);
+    font-family: var(--nx-font);
+    font-size: 17px;
+    line-height: 1.29;
+    letter-spacing: -0.01em;
+    min-height: 100dvh;
+    /* PRODUCT_SPEC §14: the app runs standalone on a phone, where overscroll
+       bounce reads as a broken app rather than a web page. */
+    overscroll-behavior-y: none;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
+    /* Chrome outside a page (the bars, the coach) lines its figures up;
+       `.nx-page`, `.nx-sheet` and `.nx-toast` set proportional ones. */
+    font-variant-numeric: tabular-nums;
+    /* The home indicator and the rounded sides in standalone mode. No top
+       inset: the box that draws the first line owns it (`.nx-page`, the
+       sticky workout header, the fixed coach panel), so padding it here too
+       would push every screen down by two notch heights. */
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+  /* Only a button blocks text selection; anything else tappable that a long
+     press must not select sets it on its own class. */
+  button {
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  input,
+  select,
+  textarea {
+    color: var(--nx-fg);
+  }
+  a {
+    color: var(--nx-ok-fg);
+    text-decoration: none;
+  }
+  /* One ring for everything the keyboard reaches; a control that needs its
+     ring inside its box draws its own. */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--nx-now);
+    outline-offset: 2px;
+    border-radius: var(--nx-r);
+  }
+  /* Inside the signed-in shell a page gives up the strip the fixed bar
+     covers, so a short screen fits without scrolling and a long one still
+     ends above the bar. */
+  .app-shell > main {
+    min-height: calc(100dvh - var(--bottom-nav-height));
+  }
+  /* Taps land on gloved, sweaty hands: 44px is the iOS minimum. */
+  button,
+  [role="button"] {
+    min-height: 44px;
+  }
+  /* An icon takes its colour and size from the text around it. */
+  .icn {
+    width: 1em;
+    height: 1em;
+    flex: none;
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: var(--icon-stroke);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }
 
@@ -1048,7 +1149,7 @@
     margin: 0 auto;
     padding: calc(var(--sat) + 8px) 16px 24px;
   }
-  /* The body sets tabular figures for the bridged screens. Mona Sans draws
+  /* The body sets tabular figures for the chrome. Mona Sans draws
      its tabular zero dotted, which reads as code in a sentence or a name, so
      the world sets proportional figures and only figures that change in place
      or line up in a column (clocks, set cells, the set count) opt back in with
