@@ -744,6 +744,18 @@ test.describe("asking the coach in a browser", () => {
       );
       expect(transcript.content).toBeGreaterThan(transcript.visible);
       await expectComposerOnScreen(page);
+      // Each answer landed where it could be read: the latest question and
+      // its reply both start inside the pane, not below the fold. A short
+      // reply leaves the pane at the foot, so the question need not be at
+      // the very top.
+      const pane = await boxOf(page.getByTestId("coach-transcript"));
+      for (const turn of ["coach-question", "coach-reply"]) {
+        const box = await boxOf(page.getByTestId(turn).last());
+        expect(box.y, `the latest ${turn} starts on screen`).toBeGreaterThanOrEqual(
+          pane.y,
+        );
+        expect(box.y).toBeLessThan(pane.y + pane.height);
+      }
 
       // Now the keyboard. The window keeps its height — that is the iOS case
       // this is standing in for — and only the visual viewport shrinks.
