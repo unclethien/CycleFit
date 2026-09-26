@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 import { ALLOWED_ACTION_LABELS } from "@/features/reviews/action-copy";
 import {
   DIFF_TARGET_FIELDS,
@@ -65,13 +65,13 @@ const CHANGE_CHIP: Record<PlanDiffChange["kind"], string> = {
   moved: "Moved",
 };
 
-/** The chip's tone: an addition is the accent, a removal a caution. */
+/** The chip's tone: added and changed read as the diff's new side, a removal as its old. */
 const CHANGE_TONE: Record<PlanDiffChange["kind"], string> = {
-  added: "tag acc",
-  removed: "tag warn",
-  targets: "tag acc",
-  kept: "tag",
-  moved: "tag",
+  added: "nx-chip nx-chip-up",
+  removed: "nx-chip nx-chip-warn",
+  targets: "nx-chip nx-chip-up",
+  kept: "nx-chip",
+  moved: "nx-chip",
 };
 
 const DAY_KIND_LABELS: Record<PlanDiffDay["kind"], string> = {
@@ -147,16 +147,16 @@ function TargetRow({
   after: string;
 }) {
   return (
-    <div className="pcdiff-row">
-      <dt className="small dim">{label}</dt>
-      <dd className="small">
+    <div className="nx-change-row">
+      <dt>{label}</dt>
+      <dd>
         {before === null ? null : (
           <>
-            {before}
+            <span className="nx-change-was">{before}</span>
             {" → "}
           </>
         )}
-        <span className="pcdiff-after">{after}</span>
+        <span className="nx-change-now">{after}</span>
       </dd>
     </div>
   );
@@ -167,7 +167,7 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
 
   if (change.kind === "moved") {
     return (
-      <dl className="pcdiff-f">
+      <dl className="nx-change-fields">
         <TargetRow
           label="Day"
           before={`Day ${String(change.fromDayOffset + 1)}`}
@@ -179,7 +179,7 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
 
   if (change.kind === "added") {
     return (
-      <dl className="pcdiff-f">
+      <dl className="nx-change-fields">
         {statedFields(change.after).map((field) => (
           <TargetRow
             key={field}
@@ -194,7 +194,7 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
 
   if (change.kind === "removed") {
     return (
-      <dl className="pcdiff-f">
+      <dl className="nx-change-fields">
         {statedFields(change.before).map((field) => (
           <TargetRow
             key={field}
@@ -208,7 +208,7 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
   }
 
   return (
-    <dl className="pcdiff-f">
+    <dl className="nx-change-fields">
       {change.fields.map((field) => (
         <TargetRow
           key={field}
@@ -247,21 +247,21 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
   const refreshed = change.kind === "added" && change.sourceType === "refresh";
 
   return (
-    <li className="pcdiff" data-testid={`plan-diff-change-${change.exerciseId}`}>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <span className="tt">{change.name}</span>
+    <li className="nx-change" data-testid={`plan-diff-change-${change.exerciseId}`}>
+      <div className="nx-change-head">
+        <span className="nx-change-name">{change.name}</span>
         <span className={CHANGE_TONE[change.kind]}>{CHANGE_CHIP[change.kind]}</span>
-        {actionLabel === null ? null : <span className="tag">{actionLabel}</span>}
-        {fromInbox ? <span className="tag acc">From your inbox</span> : null}
+        {actionLabel === null ? null : <span className="nx-chip">{actionLabel}</span>}
+        {fromInbox ? <span className="nx-chip nx-chip-up">From your inbox</span> : null}
         {refreshed ? (
-          <span className="tag acc" data-testid="plan-diff-refreshed">
+          <span className="nx-chip nx-chip-up" data-testid="plan-diff-refreshed">
             Refreshed for variety
           </span>
         ) : null}
       </div>
       <ChangeTargets change={change} unit={unit} />
       {explanation === null || explanation === "" ? null : (
-        <p className="muted small">{explanation}</p>
+        <p className="nx-change-why">{explanation}</p>
       )}
     </li>
   );
@@ -278,15 +278,15 @@ function DayCard({
 }) {
   return (
     <section
-      className="card"
+      className="nx-change-day"
       aria-label={`Day ${String(day.dayOffset + 1)}`}
       data-testid={`plan-diff-day-${String(day.dayOffset)}`}
     >
-      <div className="row between" style={{ marginBottom: 8 }}>
-        <span className="t-head">Day {day.dayOffset + 1}</span>
-        <span className="tag">{DAY_KIND_LABELS[day.kind]}</span>
-      </div>
-      <ul className="pcdiff-list">
+      <h3 className="nx-change-dayhead">
+        Day {day.dayOffset + 1}
+        <span className="nx-label">{DAY_KIND_LABELS[day.kind]}</span>
+      </h3>
+      <ul className="nx-change-list">
         {changes.map((change) => (
           <ChangeRow
             key={`${change.kind}-${change.exerciseId}`}
@@ -336,29 +336,31 @@ export function PlanDiffPanel({
 
   return (
     <section
-      className="card"
+      className="nx-box"
       aria-label="Changes from your last cycle"
       data-testid="plan-diff"
     >
-      <h2>Changes from your last cycle</h2>
+      <h2 className="nx-box-head">Changes from your last cycle</h2>
 
-      {/* Wrapping, not scrolling: a count that scrolled out of sight is a
-          change the user was never told about. */}
-      <div className="chips wrap" data-testid="plan-diff-summary">
-        {summaryChips(diff.summary).map((chip) => (
-          <span className="chip" key={chip}>
-            {chip}
-          </span>
-        ))}
+      <div className="nx-changes-intro">
+        {/* Wrapping, not scrolling: a count that scrolled out of sight is a
+            change the user was never told about. */}
+        <div className="flex flex-wrap gap-1.5" data-testid="plan-diff-summary">
+          {summaryChips(diff.summary).map((chip) => (
+            <span className="nx-label" key={chip}>
+              {chip}
+            </span>
+          ))}
+        </div>
+
+        {fallbackReason === null ? null : (
+          <p data-testid="plan-diff-fallback">
+            {FALLBACK_COPY[fallbackReason] ?? FALLBACK_FALLBACK}
+          </p>
+        )}
+
+        <p className="text-nx-muted">{SOURCE_NOTE[source]}</p>
       </div>
-
-      {fallbackReason === null ? null : (
-        <p className="small" data-testid="plan-diff-fallback">
-          {FALLBACK_COPY[fallbackReason] ?? FALLBACK_FALLBACK}
-        </p>
-      )}
-
-      <p className="small dim">{SOURCE_NOTE[source]}</p>
 
       {days.map((entry) => (
         <DayCard
@@ -373,6 +375,7 @@ export function PlanDiffPanel({
         <Button
           variant="ghost"
           size="sm"
+          className="nx-changes-toggle"
           onClick={() => setShowKept((shown) => !shown)}
           data-testid="plan-diff-kept-toggle"
         >
@@ -383,7 +386,7 @@ export function PlanDiffPanel({
       )}
 
       {warnings.length === 0 ? null : (
-        <ul className="small dim" data-testid="plan-diff-warnings">
+        <ul className="nx-changes-warnings" data-testid="plan-diff-warnings">
           {warnings.map((warning) => (
             <li key={warning}>{warning}</li>
           ))}

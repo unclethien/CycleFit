@@ -4,7 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
-import { Button, Check, SelectRow, type SelectOption } from "@/components/controls";
+import {
+  Button,
+  Check,
+  FieldError,
+  SelectRow,
+  type SelectOption,
+} from "@/components/nx";
 import { SwapPreviewDetails } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
@@ -288,33 +294,39 @@ export function SwapDaysControl({
    * consequences of exchanging it are being read.
    */
   return (
-    <section className="card" data-testid="swap-days">
-      <fieldset disabled={busy} data-testid="swap-days-picker">
-        <legend>Swap two days</legend>
-        <p className="small dim">
+    <section className="nx-box nx-control" data-testid="swap-days">
+      <fieldset
+        disabled={busy}
+        className="nx-control-body"
+        data-testid="swap-days-picker"
+      >
+        <legend className="nx-box-head nx-control-legend">Swap two days</legend>
+        <p className="text-nx-muted">
           Exchange everything on two dates in this plan — one time, on those dates only.
           The other twelve days stay where they are.
         </p>
-        <SelectRow
-          icon="calendar"
-          title="First day"
-          value={first}
-          options={options(second)}
-          onChange={(date) => choose("first", date)}
-          sheetTitle="Swap which day?"
-          testId="swap-first"
-        />
-        <SelectRow
-          icon="calendar"
-          title="Second day"
-          value={second}
-          options={options(first)}
-          onChange={(date) => choose("second", date)}
-          sheetTitle="Swap it with?"
-          testId="swap-second"
-        />
+        <div className="nx-box nx-control-rows">
+          <SelectRow
+            icon="calendar"
+            title="First day"
+            value={first}
+            options={options(second)}
+            onChange={(date) => choose("first", date)}
+            sheetTitle="Swap which day?"
+            testId="swap-first"
+          />
+          <SelectRow
+            icon="calendar"
+            title="Second day"
+            value={second}
+            options={options(first)}
+            onChange={(date) => choose("second", date)}
+            sheetTitle="Swap it with?"
+            testId="swap-second"
+          />
+        </div>
         {started.length > 0 ? (
-          <p className="muted small" data-testid="swap-days-started">
+          <p className="text-nx-muted" data-testid="swap-days-started">
             {started.map((day) => optionLabel(day, startsOn)).join(", ")}{" "}
             {started.length === 1 ? "is not listed" : "are not listed"} because{" "}
             {started.length === 1 ? "that workout has" : "those workouts have"} already
@@ -323,7 +335,7 @@ export function SwapDaysControl({
         ) : null}
         {review === null ? (
           <>
-            <div className="row" style={{ gap: 8, marginTop: 10 }}>
+            <div className="nx-control-acts">
               <Button
                 variant="primary"
                 size="sm"
@@ -336,30 +348,30 @@ export function SwapDaysControl({
               </Button>
             </div>
             {availability !== "ready" ? (
-              <p className="muted small" data-testid="swap-days-gate">
+              <p className="text-nx-muted" data-testid="swap-days-gate">
                 {PLAN_CONTROL_UNAVAILABLE[availability]}
               </p>
             ) : null}
           </>
         ) : (
-          <div data-testid="swap-days-review">
-            <h4 className="sec">Before you confirm</h4>
+          <div className="nx-control-review" data-testid="swap-days-review">
+            <h4 className="nx-sheet-head">Before you confirm</h4>
             <SwapPreviewDetails preview={review} testId="swap-days-moves" />
             {review.requiresAvailabilityConfirmation ? (
-              <label className="row" style={{ gap: 8, marginTop: 8 }}>
+              <label className="nx-control-ack">
                 <Check
                   checked={acknowledged}
                   onChange={setAcknowledged}
                   aria-label="Train on a day I usually do not"
                   data-testid="swap-days-acknowledge"
                 />
-                <span className="small">
+                <span>
                   A workout lands on {review.unavailableDates.join(", ")}, a day you
                   usually do not train. Swap them anyway.
                 </span>
               </label>
             ) : null}
-            <div className="row" style={{ gap: 8, marginTop: 10 }}>
+            <div className="nx-control-acts">
               <Button
                 variant="primary"
                 size="sm"
@@ -371,7 +383,12 @@ export function SwapDaysControl({
               >
                 {busy ? "Applying…" : "Confirm swap"}
               </Button>
-              <Button size="sm" onClick={cancel} data-testid="swap-days-cancel">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={cancel}
+                data-testid="swap-days-cancel"
+              >
                 Keep the plan as it is
               </Button>
             </div>
@@ -379,13 +396,13 @@ export function SwapDaysControl({
         )}
       </fieldset>
       {done ? (
-        <p role="status" className="small" data-testid="swap-days-done">
+        <p role="status" className="nx-control-done" data-testid="swap-days-done">
           {done}
         </p>
       ) : null}
       {staleOfflineCopy ? (
-        <div data-testid="swap-days-offline-stale">
-          <p role="status" className="small">
+        <div className="nx-control-body" data-testid="swap-days-offline-stale">
+          <p role="status">
             Your plan is swapped. This device could not download the updated copy, so
             the workout screen may still show the old days until it does.
           </p>
@@ -399,11 +416,7 @@ export function SwapDaysControl({
           </Button>
         </div>
       ) : null}
-      {error ? (
-        <p role="alert" className="small err" data-testid="swap-days-error">
-          {error}
-        </p>
-      ) : null}
+      <FieldError message={error ?? undefined} testId="swap-days-error" />
     </section>
   );
 }

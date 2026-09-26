@@ -633,6 +633,13 @@
     padding-left: 36px;
     padding-right: 44px;
   }
+  /* The field draws its own clear button; the browser's would be a second. */
+  .nx-search > .nx-input::-webkit-search-cancel-button,
+  .nx-search > .nx-input::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
   .nx-search > .nx-search-clear {
     position: absolute;
     right: 0;
@@ -2355,6 +2362,1193 @@
     list-style: disc;
   }
 
+  /* --------------------------------------------------------------- plan -- */
+  .nx-pagehdr > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-pagehdr-sub {
+    margin-top: 2px;
+    text-wrap: pretty;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-label[data-tone="now"] {
+    color: var(--nx-now);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-now) 50%, transparent);
+  }
+  /* The review hangs off its cycle: indented to the cycle's title, not a peer. */
+  .nx-row.nx-plan-review {
+    min-height: 44px;
+    padding-left: 50px;
+  }
+  .nx-row.nx-plan-review .nx-row-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nx-plan-empty {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 16px 12px;
+  }
+  .nx-plan-empty .nx-days {
+    margin: 0 0 4px;
+  }
+  .nx-plan-empty-title {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .nx-plan-empty-text {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  /* A proposed plan's account of itself: who wrote it, what it is for, and
+     what it could not do. */
+  .nx-draft-body {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    padding: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .nx-draft-warnings {
+    padding-left: 18px;
+    list-style: disc;
+  }
+  .nx-draft-warnings > li + li {
+    margin-top: 4px;
+  }
+  .nx-draft-note {
+    color: var(--nx-muted);
+  }
+  .nx-draft-body > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-draft-body > .nx-btn {
+    margin-left: -8px;
+  }
+  .nx-plan-empty > .nx-btn {
+    margin-top: 4px;
+  }
+
+  /* ------------------------------------------------------ cycle editor -- */
+  .nx-editor-locked {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-editor-locked > .icn {
+    flex: none;
+    margin-top: 2px;
+    font-size: 16px;
+  }
+  .nx-form {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+  }
+  .nx-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .nx-field-label {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-field > .nx-field-error {
+    margin-top: 0;
+  }
+  /* A live cycle's fields are read, not edited: values, not dimmed inputs. */
+  fieldset[data-locked] .nx-input:disabled {
+    opacity: 1;
+    color: var(--nx-fg);
+    background: transparent;
+    border-color: transparent;
+    padding-left: 0;
+  }
+  .nx-form-note {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+
+  /* The fortnight as a history: each week a rail, each day a node on it. */
+  .nx-week {
+    display: grid;
+    gap: 8px;
+  }
+  .nx-week-head {
+    padding: 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-week-head > span {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-rail {
+    position: relative;
+    display: grid;
+    gap: 8px;
+    padding-left: 24px;
+  }
+  .nx-rail::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    left: 7px;
+    width: 2px;
+    background: var(--nx-border);
+  }
+  .nx-rail-day {
+    position: relative;
+    min-width: 0;
+  }
+  /* Centred on the day's 44px head; the ring of page ground cuts the rail. */
+  .nx-rail-node {
+    position: absolute;
+    top: 16px;
+    left: -22px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--nx-bg);
+    box-shadow:
+      inset 0 0 0 2px var(--nx-faint),
+      0 0 0 3px var(--nx-bg);
+  }
+  .nx-rail-day[data-state="planned"] > .nx-rail-node {
+    background: var(--nx-ok);
+    box-shadow: 0 0 0 3px var(--nx-bg);
+  }
+  .nx-rail-day[data-state="rest"] > .nx-rail-node {
+    top: 18px;
+    left: -20px;
+    width: 8px;
+    height: 8px;
+    background: var(--nx-faint);
+    box-shadow: 0 0 0 3px var(--nx-bg);
+  }
+  .nx-rail-day[data-state="error"] > .nx-rail-node {
+    box-shadow:
+      inset 0 0 0 2px var(--nx-danger),
+      0 0 0 3px var(--nx-bg);
+  }
+
+  .nx-dayedit {
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  .nx-dayedit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 4px 0 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-dayedit-title {
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-dayedit-title > span {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-dayedit-rest {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    font-size: 13px;
+    color: var(--nx-muted);
+  }
+  /* A rest day is one line on the rail, not an empty box. */
+  .nx-dayedit[data-rest] {
+    border-color: transparent;
+  }
+  .nx-dayedit[data-rest] > .nx-dayedit-head {
+    background: transparent;
+    border-bottom: 0;
+  }
+  .nx-dayedit[data-rest] .nx-dayedit-title {
+    font-weight: 400;
+    color: var(--nx-muted);
+  }
+  .nx-dayedit-name {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-dayedit-list > li {
+    border-bottom: 1px solid var(--nx-border);
+  }
+  /* A group's rows hang off its header on one hairline. */
+  .nx-dayedit-list > li[data-grouped] {
+    padding-left: 12px;
+  }
+  .nx-dayedit-list > li[data-grouped] > .nx-row,
+  .nx-dayedit-list > li[data-grouped] > .nx-field-error {
+    border-left: 1px solid var(--nx-border);
+  }
+  .nx-dayedit-list > li[data-grouped] > .nx-dayedit-group {
+    padding-left: 0;
+  }
+  .nx-dayedit-list > li > .nx-field-error {
+    margin: 0;
+    padding: 0 12px 8px;
+  }
+  .nx-dayedit-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+    color: var(--nx-muted);
+  }
+  .nx-dayedit-group > .icn {
+    flex: none;
+    font-size: 14px;
+  }
+  .nx-row.nx-dayedit-ex {
+    min-height: 48px;
+    border-bottom: 0;
+  }
+  .nx-dayedit-ex .nx-row-sub > .nx-label {
+    min-height: 18px;
+    margin-left: 6px;
+    padding: 0 6px;
+    font-size: 11px;
+    vertical-align: 1px;
+  }
+  .nx-dayedit-empty {
+    padding: 12px;
+    font-size: 14px;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-dayedit-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .nx-dayedit-estimate {
+    flex: 1 0 100%;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-dayedit > .nx-field-error {
+    margin: 0;
+    padding: 0 12px 10px;
+  }
+
+  /* The merge box: where a plan is made the one Today follows. Its icon
+     leads its status line; on the editor's rail (`data-rail`) the box sits
+     at the fortnight's foot and the icon becomes the rail's last node. */
+  .nx-box.nx-merge {
+    border-color: color-mix(in srgb, var(--nx-ok) 60%, var(--nx-border));
+  }
+  .nx-box.nx-merge[data-rail] {
+    position: relative;
+    margin-left: 24px;
+    overflow: visible;
+  }
+  .nx-box.nx-merge[data-rail]::before {
+    content: "";
+    position: absolute;
+    top: -25px;
+    left: -18px;
+    width: 2px;
+    height: 41px;
+    background: var(--nx-border);
+  }
+  .nx-merge-status {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+    border-radius: var(--nx-r) var(--nx-r) 0 0;
+  }
+  .nx-merge-status > div,
+  .nx-merge-status > .nx-merge-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nx-merge-status:last-child {
+    border-bottom: 0;
+  }
+  .nx-merge-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--nx-ok);
+    color: var(--nx-on-ok);
+  }
+  .nx-merge[data-rail] .nx-merge-icon {
+    position: absolute;
+    top: 12px;
+    left: -29px;
+    box-shadow: 0 0 0 3px var(--nx-bg);
+  }
+  .nx-merge-status[data-state="error"] > .nx-merge-icon {
+    background: var(--nx-bg);
+    color: var(--nx-danger);
+    box-shadow:
+      inset 0 0 0 2px var(--nx-danger),
+      0 0 0 3px var(--nx-bg);
+  }
+  /* Nothing can be merged yet: a hollow node, like a day not trained. */
+  .nx-merge-status[data-state="blocked"] > .nx-merge-icon {
+    background: var(--nx-bg);
+    color: var(--nx-muted);
+    box-shadow:
+      inset 0 0 0 2px var(--nx-faint),
+      0 0 0 3px var(--nx-bg);
+  }
+  .nx-merge-icon > .icn {
+    font-size: 12px;
+  }
+  .nx-merge-title {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .nx-merge-text {
+    margin-top: 2px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-merge-acts {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+  }
+  .nx-merge-acts > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-merge-acts > .nx-merge-discard {
+    justify-self: center;
+  }
+
+  /* ------------------------------------------------------ plan sheets -- */
+  .nx-picker-note,
+  .nx-sheet-note {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-sheet-sub {
+    margin-top: -8px;
+    font-size: 14px;
+    color: var(--nx-muted);
+  }
+  .nx-sheet-head {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  /* The legend floated into the box so it heads it instead of breaking its
+     border. */
+  .nx-plannedset {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .nx-plannedset > legend {
+    float: left;
+    width: 100%;
+  }
+  .nx-plannedset > legend + * {
+    clear: both;
+  }
+
+  /* ------------------------------------------------ plan changes, diff -- */
+  .nx-changes-intro {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-change-day + .nx-change-day {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-change-dayhead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nx-change-list {
+    display: grid;
+  }
+  .nx-change {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+  }
+  .nx-change + .nx-change {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-change-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .nx-change-head > .nx-chip {
+    margin-right: 0;
+  }
+  .nx-change-name {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-change-sub,
+  .nx-change-why {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+  .nx-change-fields {
+    display: grid;
+    gap: 2px;
+    font-size: 13px;
+  }
+  .nx-change-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .nx-change-row > dt {
+    min-width: 64px;
+    color: var(--nx-muted);
+  }
+  .nx-change-row > dd {
+    font-variant-numeric: tabular-nums;
+  }
+  /* The diff's own two colours: what goes, what arrives. */
+  .nx-change-was {
+    padding: 0 4px;
+    border-radius: 3px;
+    color: var(--nx-del-fg);
+    background: var(--nx-del-bg);
+  }
+  .nx-change-now {
+    padding: 0 4px;
+    border-radius: 3px;
+    color: var(--nx-add-fg);
+    background: var(--nx-add-bg);
+  }
+  .nx-btn.nx-changes-toggle {
+    margin: 4px 4px 8px;
+  }
+  .nx-changes-warnings {
+    padding: 10px 12px 10px 30px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+    list-style: disc;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-moves {
+    display: grid;
+    gap: 4px;
+    padding-left: 18px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    list-style: disc;
+  }
+  .nx-moves-note {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+  .nx-moves-warn {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-danger);
+  }
+
+  /* ------------------------------------------------- reset, swap boxes -- */
+  .nx-control-body {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    border: 0;
+  }
+  .nx-control-body > .nx-control-legend {
+    float: left;
+    width: calc(100% + 24px);
+    margin: -12px -12px 0;
+  }
+  .nx-control-title {
+    float: left;
+    padding: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  /* A ghost button's label lines up with the text above it. */
+  .nx-control-body > .nx-btn[data-variant="ghost"] {
+    margin-left: -8px;
+  }
+  .nx-control-rows,
+  .nx-control-review {
+    justify-self: stretch;
+  }
+  .nx-control-review {
+    display: grid;
+    gap: 10px;
+  }
+  .nx-control-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-control-ack {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .nx-control-done {
+    padding: 0 12px 12px;
+    font-size: 14px;
+    color: var(--nx-ok-fg);
+  }
+  .nx-control > .nx-field-error {
+    margin: 0;
+    padding: 0 12px 12px;
+  }
+
+  /* ------------------------------------------------------------- review -- */
+  /* The fortnight as a ledger: ruled tables whose figures stand in columns. */
+  .nx-review {
+    display: grid;
+    align-content: start;
+    gap: 16px;
+  }
+  .nx-review > .nx-pagehdr {
+    margin-bottom: 0;
+  }
+  .nx-review-note {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-review-body {
+    display: grid;
+    justify-items: start;
+    gap: 10px;
+    padding: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-review-body > p {
+    max-width: 65ch;
+  }
+  .nx-label[data-tone="ok"] {
+    color: var(--nx-ok-fg);
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-ok-fg) 40%, transparent);
+  }
+  /* A figure's trailing words ("of 14", "RIR") step down so the number
+     leads the column. */
+  .nx-review-of {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+
+  .nx-review-nums {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .nx-review-nums > div {
+    display: grid;
+    gap: 2px;
+    padding: 10px 12px 12px;
+    border-left: 1px solid var(--nx-border);
+  }
+  .nx-review-nums > div:first-child {
+    border-left: 0;
+  }
+  .nx-review-nums dt {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    white-space: nowrap;
+  }
+  /* Side by side rather than stacked, so the strip's figures stay
+     proportional; only the exercise columns line figures up. */
+  .nx-review-nums dd {
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .nx-review-deferred {
+    padding: 8px 12px;
+    font-size: 13px;
+    color: var(--nx-muted);
+    border-top: 1px solid var(--nx-border);
+  }
+
+  /* A table's head: its name, then the column names over the figures. */
+  .nx-ledger-cols {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .nx-ledger-cols > h2 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .nx-ledger-cols > span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--nx-muted);
+  }
+  .nx-ledger-figs {
+    display: grid;
+    flex: none;
+    grid-template-columns: 60px 64px 44px;
+    column-gap: 6px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  /* A table's column row under its head, drawn for the eye only. */
+  .nx-ledger-colrow {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-ledger-row {
+    padding: 10px 12px 6px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-ledger-row:last-child {
+    border-bottom: 0;
+  }
+  .nx-ledger-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .nx-ledger-name {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .nx-ledger-figs dd {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+  .nx-ledger-detail {
+    display: grid;
+    justify-items: start;
+    gap: 2px;
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-ledger-detail strong {
+    font-weight: 600;
+    color: var(--nx-fg);
+  }
+  .nx-ledger-detail > .nx-btn {
+    margin: 2px 0 0 -8px;
+  }
+  .nx-ledger-detail > .nx-field-error {
+    margin-top: 0;
+    padding-bottom: 6px;
+  }
+
+  /* The engine's moves. A blocked one is muted in colour, never faded, so
+     its reasons still read at full contrast. */
+  .nx-move {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-move:last-child {
+    border-bottom: 0;
+  }
+  .nx-move-line,
+  .nx-move-candidates > li {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .nx-move-main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .nx-move-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .nx-move-text {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-move[data-state="blocked"] > .nx-move-line .nx-move-title {
+    font-weight: 500;
+    color: var(--nx-muted);
+  }
+  .nx-move-line > .nx-label,
+  .nx-move-candidates .nx-label {
+    flex: none;
+  }
+  .nx-move-candidates {
+    margin-top: 10px;
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  .nx-move-candidates > li {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-move-candidates > li:last-child {
+    border-bottom: 0;
+  }
+
+  /* -------------------------------------------------------------- coach -- */
+  /* The one non-modal floating layer: above the tab bar (50), below the rest
+     timer (60), the sheet stack (100) and the toast (200), so a sheet opened
+     from inside the panel still stacks over it and a running rest timer is
+     never hidden by a conversation. The frame is keyed on its id and its
+     presentation, which the tests and the safe-area check rely on. */
+  #coach-bubble {
+    position: fixed;
+    right: 16px;
+    bottom: calc(var(--bottom-nav-height) + 16px + var(--sab));
+    z-index: 55;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    font-size: 22px;
+    color: var(--nx-fg);
+    /* A raised neutral, not an accent fill: beside the green Start the coach
+       is a way in, never the loudest thing on the screen. */
+    background: var(--nx-raised);
+    border: 1px solid var(--nx-border);
+    border-radius: 50%;
+    box-shadow: var(--nx-shadow);
+    transition:
+      opacity var(--nx-fast) var(--nx-ease),
+      transform var(--nx-fast) var(--nx-ease);
+  }
+  #coach-bubble:active {
+    transform: scale(0.94);
+  }
+  /* The open panel covers this corner. The bubble stays put rather than
+     unmounting, because it is where focus returns on minimize. */
+  #coach-bubble[data-tucked] {
+    opacity: 0;
+    pointer-events: none;
+  }
+  #coach-bubble[hidden] {
+    display: none;
+  }
+  /* A change waiting to be settled is something to do now: the "now" blue. */
+  #coach-bubble[data-waiting]::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--nx-now);
+    border: 2px solid var(--nx-bg);
+  }
+
+  /* Above the tab bar at rest, and on top of the keyboard while one is up:
+     the bottom edge is whichever of the two is higher. `--kb` is the overlap
+     the frame publishes; it is 0px wherever the keyboard resizes the viewport
+     instead. The cap subtracts the same edge, so the panel still starts below
+     the notch. */
+  #coach-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px));
+    z-index: 55;
+    display: flex;
+    flex-direction: column;
+    max-height: min(
+      70dvh,
+      640px,
+      calc(
+        100dvh - max(calc(var(--bottom-nav-height) + var(--sab)), var(--kb, 0px)) -
+          var(--sat) - 8px
+      )
+    );
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+    box-shadow: var(--nx-shadow);
+    animation: nx-rise var(--nx-med) var(--nx-ease);
+  }
+  /* It has to stay in the DOM while minimized: the draft, the reply being
+     generated and a pending review are its React state. */
+  #coach-panel[hidden] {
+    display: none;
+  }
+  #coach-panel > header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    min-height: 52px;
+    padding: 4px 4px 4px 12px;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-coach-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Two boxes, not one: the transcript scrolls and the composer under it
+     does not. */
+  .nx-coach-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 12px;
+  }
+  /* The transcript's basis is its content, so the panel grows with the
+     conversation up to its cap. When the frame is too short for both, the
+     shrink weight makes the transcript give way a thousand times more readily
+     than the footer: it is gone before the footer loses a pixel. */
+  .nx-coach-scroll {
+    flex: 1 1000 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    display: grid;
+    /* Rows keep their content's height and the scroller overflows: an
+       `auto` row would shrink a clipped box (`.nx-box`) to nothing. */
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 12px;
+    padding: 12px 0;
+  }
+  /* Outside the scroller, so the box you type in is on screen however long
+     the transcript has grown. It may shrink only after the transcript has
+     given up all of its height, so a short window with the keyboard up
+     shortens the text box instead of pushing Ask out of the frame. */
+  .nx-coach-foot {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 0;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-coach-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+  }
+  /* Three lines at rest, and one line plus padding at the least under a
+     keyboard: still a place to type. */
+  .nx-coach-composer > textarea.nx-input {
+    flex: 0 1 auto;
+    height: 96px;
+    min-height: 52px;
+    resize: none;
+  }
+  .nx-coach-foot > .nx-box {
+    flex: none;
+  }
+  .nx-coach-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .nx-box > .nx-coach-acts {
+    padding: 0 12px 12px;
+  }
+  .nx-coach-disclosure {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-coach-disclosure > .icn {
+    flex: none;
+    margin-top: 2px;
+    font-size: 14px;
+  }
+  .nx-coach-note {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-coach-boxbody {
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  /* The failure's red is its head's ringed node, as on a failed merge. */
+  .nx-coach-failure > .nx-coach-acts {
+    padding-top: 12px;
+  }
+  /* Sentence-shaped starters, one full-width row each. */
+  .nx-coach-starters {
+    display: grid;
+  }
+  .nx-coach-starters > button {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 14px;
+    line-height: 1.35;
+    text-align: left;
+    color: var(--nx-fg);
+    border-bottom: 1px solid var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-coach-starters > button:last-child {
+    border-bottom: 0;
+  }
+  .nx-coach-starters > button:active {
+    background: var(--nx-raised);
+  }
+  /* The live region stays in the tree while it is silent, without its row
+     doubling the gap under the thread. */
+  .nx-coach-scroll > .nx-coach-note:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The thread: each turn a comment on a timeline line that shows through the
+     gaps between them. A turn with no reply in it is an event on the line. */
+  .nx-thread {
+    position: relative;
+    display: grid;
+    gap: 12px;
+  }
+  /* From the first node's centre to the last's, never past them. */
+  .nx-thread::before {
+    content: "";
+    position: absolute;
+    top: 12px;
+    bottom: 12px;
+    left: 15px;
+    width: 2px;
+    background: var(--nx-border);
+  }
+  /* Opaque, so the line runs behind a box rather than through it. */
+  .nx-thread > .nx-box {
+    position: relative;
+    background: var(--nx-bg);
+  }
+  .nx-comment {
+    position: relative;
+    background: var(--nx-bg);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+    overflow: hidden;
+  }
+  .nx-comment-head {
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.35;
+    background: var(--nx-surface);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  /* Plain text by contract, so its own line breaks are its only formatting;
+     a long unbroken token still cannot widen the panel. */
+  .nx-comment-body {
+    padding: 10px 12px;
+    font-size: 15px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .nx-thread-event {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 24px;
+    padding-left: 8px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--nx-muted);
+  }
+  .nx-thread-event > i {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--nx-bg);
+    box-shadow:
+      inset 0 0 0 2px var(--nx-faint),
+      0 0 0 3px var(--nx-bg);
+  }
+  .nx-thread-event > .nx-btn {
+    margin-left: auto;
+  }
+  .nx-thread-event[data-tone="now"] > i {
+    box-shadow:
+      inset 0 0 0 2px var(--nx-now),
+      0 0 0 3px var(--nx-bg);
+  }
+
+  /* A proposal reads like the merge box: a change to read, then apply. */
+  .nx-coach-proposal {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    border: 0;
+  }
+  /* Floated, so the legend is an ordinary grid item rather than a border
+     legend. */
+  .nx-coach-proposal > legend {
+    float: left;
+    width: 100%;
+  }
+  .nx-coach-replacement {
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .nx-merge > .nx-field-error {
+    margin: 0;
+    padding: 0 12px 12px;
+  }
+
+  /* The same frame given the whole screen on `/coach`. Only the framing
+     changes: the conversation inside is the same subtree that was in the panel
+     a moment ago. It stops above the tab bar, which still names the route. */
+  #coach-panel[data-presentation="full"] {
+    top: 0;
+    max-height: none;
+    border-top: 0;
+    box-shadow: none;
+    animation: none;
+  }
+  #coach-panel[data-presentation="full"] > header,
+  #coach-panel[data-presentation="full"] > .nx-coach-body {
+    width: 100%;
+    max-width: 560px;
+    margin: 0 auto;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  /* The page header: `.nx-page`'s top inset, `.nx-pagehdr`'s type. */
+  #coach-panel[data-presentation="full"] > header {
+    gap: 12px;
+    min-height: 0;
+    padding-top: calc(var(--sat) + 8px);
+    padding-bottom: 8px;
+    background: none;
+    border-bottom: 0;
+  }
+  #coach-panel[data-presentation="full"] > header > div {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #coach-panel[data-presentation="full"] > header h1 {
+    margin-top: 4px;
+    font-size: 24px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  /* Wide enough to read the plan beside the conversation, not under it. */
+  @media (min-width: 48rem) {
+    #coach-panel[data-presentation="panel"] {
+      left: auto;
+      right: 16px;
+      width: min(26rem, 100vw - 2rem);
+      bottom: max(calc(var(--bottom-nav-height) + 16px + var(--sab)), var(--kb, 0px));
+      border: 1px solid var(--nx-border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+  }
+
   /* -------------------------------------------------------------- hover -- */
   /* Only where there is a pointer; a finger gets the :active press instead. */
   @media (hover: hover) {
@@ -2366,7 +3560,8 @@
         .nx-diff-why,
         .nx-set-go,
         .nx-stepper > button,
-        .nx-row[data-tappable="true"]
+        .nx-row[data-tappable="true"],
+        .nx-coach-starters > button
       ):hover:not(:disabled) {
       background: var(--nx-raised);
     }
@@ -2412,10 +3607,16 @@
     .nx-ex-pick,
     .nx-diff-why,
     .nx-scale-cells > button,
-    .nx-failed-summary
+    .nx-failed-summary,
+    #coach-bubble
   ):focus-visible {
     outline: 2px solid var(--nx-now);
     outline-offset: 2px;
+  }
+  /* Inside a clipped box, so the ring is drawn inside the row. */
+  .nx-coach-starters > button:focus-visible {
+    outline: 2px solid var(--nx-now);
+    outline-offset: -2px;
   }
 }
 
@@ -2432,7 +3633,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [class*="nx-"] {
+  [class*="nx-"],
+  #coach-panel,
+  #coach-bubble {
     animation: none !important;
     transition: none !important;
   }

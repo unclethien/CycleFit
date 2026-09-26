@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { useExercisePreference } from "@/features/exercises/use-exercise-preference";
 import { statusChip, TREND_METRIC_LABELS } from "@/features/reviews/action-copy";
 import { renderWhy } from "@/lib/progression/why-copy";
@@ -11,8 +11,9 @@ import type {
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 
 /**
- * One exercise's fortnight: where it stands, whether the numbers moved, how
- * hard it felt, and the engine's own sentence about why.
+ * One exercise's fortnight, as a row of the exercises table: its name and
+ * standing, then the sets, effort and stalls in the table's columns, then
+ * whether the numbers moved and the engine's own sentence about why.
  *
  * Nothing here is computed. The status, the trend, the average effort and the
  * stall count are fields of the review; the only work this component does is
@@ -20,14 +21,14 @@ import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-u
  * into a sentence.
  */
 
-/** The chip's tone. Up is the accent; a deload is a caution, pain is a stop. */
-const CHIP_TONE: Record<ReviewExerciseStatus, string> = {
-  first: "tag",
-  up: "tag acc",
-  hold: "tag",
-  deload: "tag warn",
-  off: "tag",
-  pain: "tag danger",
+/** The label's tone. Up is work done; a deload is a caution, pain is a stop. */
+const CHIP_TONE: Record<ReviewExerciseStatus, string | undefined> = {
+  first: undefined,
+  up: "ok",
+  hold: undefined,
+  deload: "warn",
+  off: undefined,
+  pain: "failed",
 };
 
 /**
@@ -64,108 +65,105 @@ export function ReviewExerciseCard({
 
   return (
     <section
-      className="card"
+      className="nx-ledger-row"
       aria-label={exercise.name}
       data-testid={`review-exercise-${exercise.exerciseId}`}
     >
-      <div className="row between" style={{ marginBottom: 8 }}>
-        <span className="t-head">{exercise.name}</span>
-        {chip === null ? null : (
-          <span
-            className={CHIP_TONE[exercise.status]}
-            data-testid={`review-status-${exercise.exerciseId}`}
-          >
-            {chip}
-          </span>
-        )}
+      <div className="nx-ledger-line">
+        <div className="nx-ledger-name">
+          <span>{exercise.name}</span>
+          {chip === null ? null : (
+            <span
+              className="nx-label"
+              data-tone={CHIP_TONE[exercise.status]}
+              data-testid={`review-status-${exercise.exerciseId}`}
+            >
+              {chip}
+            </span>
+          )}
+        </div>
+        {/* The table's header row is drawn for the eye only, so each figure
+            carries its own name for a screen reader. */}
+        <dl className="nx-ledger-figs">
+          <div>
+            <dt className="sr-only">Cycle sets</dt>
+            <dd data-testid={`review-sets-${exercise.exerciseId}`}>
+              {exercise.completedSets}
+              <span className="nx-review-of"> of {exercise.plannedSets}</span>
+            </dd>
+          </div>
+          <div>
+            <dt className="sr-only">Effort</dt>
+            <dd data-testid={`review-effort-${exercise.exerciseId}`}>
+              {exercise.avgRir === null ? (
+                <span className="nx-review-of">Not rated</span>
+              ) : (
+                <>
+                  {exercise.avgRir}
+                  <span className="nx-review-of"> RIR</span>
+                </>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="sr-only">Stalls</dt>
+            <dd data-testid={`review-stalls-${exercise.exerciseId}`}>
+              {exercise.stallCount}
+            </dd>
+          </div>
+        </dl>
       </div>
 
-      <p className="small" data-testid={`review-trend-${exercise.exerciseId}`}>
-        {trend.metric === null ||
-        trend.unit === null ||
-        trend.first === null ||
-        trend.last === null ? (
-          <span className="dim">Not enough sessions to show a trend.</span>
-        ) : (
-          <>
-            {TREND_METRIC_LABELS[trend.metric]}{" "}
-            {formatTrendValue(trend.first, trend.unit, unit)} →{" "}
-            {formatTrendValue(trend.last, trend.unit, unit)}
-          </>
+      <div className="nx-ledger-detail">
+        <p data-testid={`review-trend-${exercise.exerciseId}`}>
+          {trend.metric === null ||
+          trend.unit === null ||
+          trend.first === null ||
+          trend.last === null ? (
+            "Not enough sessions to show a trend."
+          ) : (
+            <>
+              {TREND_METRIC_LABELS[trend.metric]}{" "}
+              {formatTrendValue(trend.first, trend.unit, unit)} →{" "}
+              {formatTrendValue(trend.last, trend.unit, unit)}
+            </>
+          )}
+        </p>
+
+        <p data-testid={`review-target-${exercise.exerciseId}`}>
+          <strong>Target:</strong>{" "}
+          {exercise.capturedTarget
+            ? `${exercise.capturedTarget.sets} sets × ${exercise.capturedTarget.seconds !== null ? `${exercise.capturedTarget.seconds}s` : `${exercise.capturedTarget.reps} reps`} (captured at start)`
+            : exercise.targetEvaluation === "non-evaluable"
+              ? "Captured targets are mixed, manual or inherited; progression is not graded."
+              : "Unknown historical target; progression uses the current plan as a legacy fallback."}
+        </p>
+
+        {exercise.latestCompletion ? (
+          <p data-testid={`review-completed-target-${exercise.exerciseId}`}>
+            <strong>Completed:</strong> {exercise.latestCompletion.sets} intended sets
+            last session
+            {exercise.latestCompletion.min !== null
+              ? ` · ${exercise.latestCompletion.min}${exercise.latestCompletion.max !== exercise.latestCompletion.min ? `–${exercise.latestCompletion.max}` : ""} ${exercise.latestCompletion.unit}`
+              : ""}
+          </p>
+        ) : null}
+
+        {why === null ? null : (
+          <p data-testid={`review-why-${exercise.exerciseId}`}>
+            <strong>Next:</strong> {why}
+          </p>
         )}
-      </p>
 
-      <p className="small" data-testid={`review-target-${exercise.exerciseId}`}>
-        <strong>Target:</strong>{" "}
-        {exercise.capturedTarget
-          ? `${exercise.capturedTarget.sets} sets × ${exercise.capturedTarget.seconds !== null ? `${exercise.capturedTarget.seconds}s` : `${exercise.capturedTarget.reps} reps`} (captured at start)`
-          : exercise.targetEvaluation === "non-evaluable"
-            ? "Captured targets are mixed, manual or inherited; progression is not graded."
-            : "Unknown historical target; progression uses the current plan as a legacy fallback."}
-      </p>
-
-      {exercise.latestCompletion ? (
-        <p
-          className="small"
-          data-testid={`review-completed-target-${exercise.exerciseId}`}
-        >
-          <strong>Completed:</strong> {exercise.latestCompletion.sets} intended sets
-          last session
-          {exercise.latestCompletion.min !== null
-            ? ` · ${exercise.latestCompletion.min}${exercise.latestCompletion.max !== exercise.latestCompletion.min ? `–${exercise.latestCompletion.max}` : ""} ${exercise.latestCompletion.unit}`
-            : ""}
-        </p>
-      ) : null}
-
-      <div className="stats">
-        <div className="stat">
-          <div className="l">Cycle sets</div>
-          <div className="v" data-testid={`review-sets-${exercise.exerciseId}`}>
-            {exercise.completedSets}
-            <span className="unit"> of {exercise.plannedSets}</span>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="l">Effort</div>
-          <div className="v" data-testid={`review-effort-${exercise.exerciseId}`}>
-            {exercise.avgRir === null ? (
-              <span className="unit">Not rated</span>
-            ) : (
-              <>
-                {exercise.avgRir}
-                <span className="unit"> RIR</span>
-              </>
-            )}
-          </div>
-        </div>
-        <div className="stat">
-          <div className="l">Stalls</div>
-          <div className="v" data-testid={`review-stalls-${exercise.exerciseId}`}>
-            {exercise.stallCount}
-          </div>
-        </div>
-      </div>
-
-      {why === null ? null : (
-        <p
-          className="small dim"
-          style={{ marginTop: 10 }}
-          data-testid={`review-why-${exercise.exerciseId}`}
-        >
-          <strong>Next:</strong> {why}
-        </p>
-      )}
-
-      {/*
-        Here rather than only in the library because this is the moment the
-        question is live: the fortnight just ended, the reader is looking at
-        what it cost them, and a dislike recorded now is what the next review
-        reads when it decides whether to rotate this exercise out.
-      */}
-      <div className="row" style={{ marginTop: 10 }}>
+        {/*
+          Here rather than only in the library because this is the moment the
+          question is live: the fortnight just ended, the reader is looking at
+          what it cost them, and a dislike recorded now is what the next review
+          reads when it decides whether to rotate this exercise out.
+        */}
         <Button
-          variant={preference.flags.disliked ? "danger" : "plain"}
-          size="sm"
+          variant={preference.flags.disliked ? "danger" : "ghost"}
+          size="xs"
           icon="xmark"
           aria-pressed={preference.flags.disliked}
           disabled={preference.save.isPending}
@@ -176,17 +174,16 @@ export function ReviewExerciseCard({
         >
           {preference.flags.disliked ? "Not for me" : "Not for me?"}
         </Button>
-      </div>
 
-      {preference.save.isError ? (
-        <p
-          className="small err"
-          role="alert"
-          data-testid={`review-dislike-error-${exercise.exerciseId}`}
-        >
-          That did not save. {preference.save.error.message}
-        </p>
-      ) : null}
+        <FieldError
+          message={
+            preference.save.isError
+              ? `That did not save. ${preference.save.error.message}`
+              : undefined
+          }
+          testId={`review-dislike-error-${exercise.exerciseId}`}
+        />
+      </div>
     </section>
   );
 }

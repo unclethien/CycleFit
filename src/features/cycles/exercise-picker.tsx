@@ -12,7 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Icon } from "@/components/icon";
-import { Button, SearchField } from "@/components/controls";
+import { Button, FieldError, Row, SearchField } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { exerciseListParamsSchema } from "@/lib/exercises/list-params";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -68,7 +68,7 @@ export function ExercisePickerSheet({
   const rows = results.data?.rows ?? [];
 
   return (
-    <div data-testid="exercise-picker">
+    <div className="grid gap-3" data-testid="exercise-picker">
       <h3>Add exercise</h3>
 
       <SearchField
@@ -81,49 +81,45 @@ export function ExercisePickerSheet({
         data-testid="exercise-search-input"
       />
 
-      {results.isError ? (
-        <p className="small err" role="alert" data-testid="picker-error">
-          {results.error.message}
+      <FieldError
+        message={results.isError ? results.error.message : undefined}
+        testId="picker-error"
+      />
+
+      {enabled && results.data?.rows.length === 0 ? (
+        <p className="nx-picker-note" data-testid="picker-empty">
+          Nothing matches “{trimmed}”.
         </p>
       ) : null}
 
-      {enabled && results.data?.rows.length === 0 ? (
-        <div className="empty" data-testid="picker-empty">
-          Nothing matches “{trimmed}”.
-        </div>
-      ) : null}
-
       {!enabled ? (
-        <p className="small dim picker-hint">Type at least two letters to search.</p>
+        <p className="nx-picker-note">Type at least two letters to search.</p>
       ) : null}
 
       {rows.length > 0 ? (
-        <div className="list picker-list">
+        <div className="nx-box">
           {rows.map((row) => (
-            <button
+            <Row
               key={row.id}
-              type="button"
-              className="item"
-              data-testid={`pick-exercise-${row.id}`}
+              title={row.name}
+              subtitle={row.modality}
+              value={<Icon name="plus" />}
               onClick={() => {
                 close();
                 onPick(row);
               }}
-            >
-              <span className="lrow-i">
-                <Icon name="dumbbell" />
-              </span>
-              <div className="grow">
-                <div className="tt">{row.name}</div>
-                <div className="ss">{row.modality}</div>
-              </div>
-              <Icon name="plus" className="chev" />
-            </button>
+              testId={`pick-exercise-${row.id}`}
+            />
           ))}
         </div>
       ) : null}
 
-      <Button variant="ghost" onClick={close} data-testid="cancel-exercise-picker">
+      <Button
+        variant="ghost"
+        className="w-full"
+        onClick={close}
+        data-testid="cancel-exercise-picker"
+      >
         Cancel
       </Button>
     </div>

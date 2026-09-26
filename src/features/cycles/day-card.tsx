@@ -1,19 +1,10 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/RoutineEdit.jsx, the exercise list with `.ss-label` and
- * `.item.in-ss`), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: one card
- * per cycle day driven by react-hook-form field arrays; a row opens the
- * exercise settings sheet; groups are records edited in their own sheet and a
- * bracket label marks where each begins.
- */
 "use client";
 
 import { useFieldArray, useFormContext, useWatch } from "react-hook-form";
 import { uuidv7 } from "uuidv7";
 
 import { Icon } from "@/components/icon";
-import { Button, FieldError, Switch, TextField } from "@/components/controls";
+import { Button, FieldError, Row, Switch, TextField } from "@/components/nx";
 import type { SheetHandle } from "@/features/ui/sheet-store";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
@@ -29,14 +20,21 @@ import { openExerciseSettings } from "./exercise-settings-sheet";
 import { openGroupSettings } from "./group-settings-sheet";
 
 /**
- * One of the fourteen days.
+ * One of the fourteen days, as a node on its week's rail.
+ *
+ * A workout day is a box hanging off the rail: its date and Rest switch in the
+ * grey header, then its name, its exercises one row each, and what can be
+ * added. A rest day keeps only that header line. It is the same element either
+ * way, so flipping the switch never takes the switch (or its focus) away.
+ *
+ * The node says where the day stands without opening it: filled green once it
+ * has exercises, hollow while it has none, a small dot on a rest day, and a
+ * red ring when something on it will not save.
  *
  * Reads the form through context rather than taking twenty props: the editor is
  * a single `useForm` over the whole plan, because the schema's cross-day rules
- * (fourteen distinct offsets) can only be validated against the whole tree, and
- * threading `control` down by hand for that would be noise.
- *
- * The sheets render outside this tree (they mount in the app layout), so they
+ * (fourteen distinct offsets) can only be validated against the whole tree. The
+ * sheets render outside this tree (they mount in the app layout), so they
  * receive the form object itself and write through `setValue`.
  */
 
@@ -68,6 +66,8 @@ function firstExerciseError(errors: ExerciseErrors | undefined): string | undefi
   }
   return undefined;
 }
+
+type DayState = "rest" | "empty" | "planned" | "error";
 
 export function DayCard({
   dayIndex,
@@ -222,197 +222,209 @@ export function DayCard({
     if (!bracketRowByGroupId.has(groupId)) bracketRowByGroupId.set(groupId, index);
   });
 
+  /*
+   * An error on the day's exercises as a whole lands under `root` when the
+   * resolver can see registered rows below it, and on the array entry itself
+   * when it cannot — the rows here are edited through a sheet, not through
+   * registered inputs. Read only one of the two and the save is held back with
+   * nothing on screen to say why.
+   */
+  const dayError =
+    dayErrors?.exercises?.root?.message ??
+    dayErrors?.exercises?.message ??
+    dayErrors?.root?.message;
+
+  const state: DayState =
+    dayErrors !== undefined
+      ? "error"
+      : isRest
+        ? "rest"
+        : exerciseValues.length > 0
+          ? "planned"
+          : "empty";
+
+  // Only a training day shows its estimate.
+  const minutes = isRest
+    ? null
+    : estimateDayMinutes({
+        groups: groupValues.map((group) => ({
+          id: group.id,
+          kind: group.kind ?? "normal",
+          restSecondsAfter: group.restSecondsAfter ?? null,
+        })),
+        exercises: exerciseValues.map((exercise) => ({
+          ...exercise,
+          sets: exercise.sets ?? null,
+          repMin: exercise.repMin ?? null,
+          repMax: exercise.repMax ?? null,
+          targetDurationSeconds: exercise.targetDurationSeconds ?? null,
+          restSeconds: exercise.restSeconds ?? null,
+          laterality: lateralities?.get(exercise.exerciseId),
+        })),
+      });
+
   return (
-    <section
-      className={`card daycard${isRest ? " rest" : ""}`}
-      data-testid={`day-card-${dayIndex}`}
-    >
-      <div className="dayhd">
-        <div className="grow">
-          <div className="daylbl">
+    <li className="nx-rail-day" data-state={state}>
+      <span className="nx-rail-node" aria-hidden="true" />
+      <section
+        className="nx-dayedit"
+        data-rest={isRest || undefined}
+        aria-label={`Day ${dayIndex + 1}`}
+        data-testid={`day-card-${dayIndex}`}
+      >
+        <div className="nx-dayedit-head">
+          <h3 className="nx-dayedit-title">
             Day {dayIndex + 1}
-            {date ? ` · ${date}` : ""}
-          </div>
-          {isRest ? (
-            <div className="ss">Rest day</div>
-          ) : (
-            <TextField
-              placeholder="Name this day, e.g. Upper A"
-              aria-label={`Day ${dayIndex + 1} name`}
-              data-testid={`day-name-${dayIndex}`}
-              {...form.register(`days.${dayIndex}.name`)}
+            {date ? <span> · {date}</span> : null}
+          </h3>
+          <span className="nx-dayedit-rest">
+            <span aria-hidden="true">{isRest ? "Rest day" : "Rest"}</span>
+            <Switch
+              checked={isRest}
+              aria-label={`Day ${dayIndex + 1} is a rest day`}
+              data-testid={`rest-toggle-${dayIndex}`}
+              onChange={(checked) =>
+                form.setValue(`days.${dayIndex}.isRest`, checked, write)
+              }
             />
-          )}
+          </span>
         </div>
-        <div className="restsw">
-          <span className="small dim">Rest</span>
-          <Switch
-            checked={isRest}
-            aria-label={`Day ${dayIndex + 1} is a rest day`}
-            data-testid={`rest-toggle-${dayIndex}`}
-            onChange={(checked) =>
-              form.setValue(`days.${dayIndex}.isRest`, checked, write)
-            }
-          />
-        </div>
-      </div>
 
-      {isRest ? null : (
-        <>
-          {exercises.fields.length > 0 || groupValues.length > 0 ? (
-            <ul className="list exlist">
-              {exercises.fields.map((field, exerciseIndex) => {
-                const exercise = exerciseValues[exerciseIndex];
-                const name =
-                  (exercise === undefined
-                    ? undefined
-                    : exerciseNames.get(exercise.exerciseId)) ?? "Exercise";
-                const modality =
-                  exercise === undefined
-                    ? undefined
-                    : modalities?.get(exercise.exerciseId);
-                const groupId = exercise?.groupId ?? null;
-                const groupIndex =
-                  groupId === null ? undefined : groupIndexById.get(groupId);
-                const group =
-                  groupIndex === undefined ? undefined : groupValues[groupIndex];
-                const opensBracket =
-                  group !== undefined &&
-                  bracketRowByGroupId.get(group.id) === exerciseIndex;
-                const strategy = exercise?.progressionStrategy ?? "manual";
+        {isRest ? null : (
+          <>
+            <div className="nx-dayedit-name">
+              <TextField
+                placeholder="Name this day, e.g. Upper A"
+                aria-label={`Day ${dayIndex + 1} name`}
+                data-testid={`day-name-${dayIndex}`}
+                {...form.register(`days.${dayIndex}.name`)}
+              />
+            </div>
 
-                return (
-                  <li key={field.id} className="exrow">
-                    {opensBracket && groupIndex !== undefined ? (
+            {exercises.fields.length > 0 || groupValues.length > 0 ? (
+              <ul className="nx-dayedit-list">
+                {exercises.fields.map((field, exerciseIndex) => {
+                  const exercise = exerciseValues[exerciseIndex];
+                  const name =
+                    (exercise === undefined
+                      ? undefined
+                      : exerciseNames.get(exercise.exerciseId)) ?? "Exercise";
+                  const modality =
+                    exercise === undefined
+                      ? undefined
+                      : modalities?.get(exercise.exerciseId);
+                  const groupId = exercise?.groupId ?? null;
+                  const groupIndex =
+                    groupId === null ? undefined : groupIndexById.get(groupId);
+                  const group =
+                    groupIndex === undefined ? undefined : groupValues[groupIndex];
+                  const opensBracket =
+                    group !== undefined &&
+                    bracketRowByGroupId.get(group.id) === exerciseIndex;
+                  const strategy = exercise?.progressionStrategy ?? "manual";
+
+                  return (
+                    <li key={field.id} data-grouped={group !== undefined || undefined}>
+                      {opensBracket && groupIndex !== undefined ? (
+                        <button
+                          type="button"
+                          className="nx-dayedit-group"
+                          data-testid={`edit-group-${dayIndex}-${groupIndex}`}
+                          onClick={() => openGroup(groupIndex)}
+                        >
+                          <Icon name="link" />
+                          {groupTitle(group, groupIndex)}
+                        </button>
+                      ) : null}
+                      <Row
+                        className="nx-dayedit-ex"
+                        title={
+                          <span
+                            data-testid={`exercise-name-${dayIndex}-${exerciseIndex}`}
+                          >
+                            {name}
+                          </span>
+                        }
+                        subtitle={
+                          <>
+                            {exercise === undefined ? "" : exerciseLine(exercise)}
+                            {strategy === "manual" ? null : (
+                              <span className="nx-label">
+                                {PROGRESSION_STRATEGY_LABELS[strategy]}
+                              </span>
+                            )}
+                          </>
+                        }
+                        accessory="chevron"
+                        onClick={() => openExercise(exerciseIndex, name, modality)}
+                        testId={`exercise-row-${dayIndex}-${exerciseIndex}`}
+                      />
+                      <FieldError
+                        message={firstExerciseError(
+                          dayErrors?.exercises?.[exerciseIndex] as
+                            ExerciseErrors | undefined,
+                        )}
+                        testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
+                      />
+                    </li>
+                  );
+                })}
+                {groupValues.map((group, groupIndex) =>
+                  bracketRowByGroupId.has(group.id) ? null : (
+                    <li key={group.id}>
                       <button
                         type="button"
-                        className="ss-label"
+                        className="nx-dayedit-group"
                         data-testid={`edit-group-${dayIndex}-${groupIndex}`}
                         onClick={() => openGroup(groupIndex)}
                       >
                         <Icon name="link" />
                         {groupTitle(group, groupIndex)}
+                        <span className="text-nx-muted"> · no exercises yet</span>
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={`item${group === undefined ? "" : " in-ss"}`}
-                      data-testid={`exercise-row-${dayIndex}-${exerciseIndex}`}
-                      onClick={() => openExercise(exerciseIndex, name, modality)}
-                    >
-                      <span className="lrow-i">
-                        <Icon name="dumbbell" />
-                      </span>
-                      <div className="grow">
-                        <div
-                          className="tt"
-                          data-testid={`exercise-name-${dayIndex}-${exerciseIndex}`}
-                        >
-                          {name}
-                        </div>
-                        <div className="ss">
-                          {exercise === undefined ? "" : exerciseLine(exercise)}
-                        </div>
-                      </div>
-                      {strategy === "manual" ? null : (
-                        <span className="tag acc">
-                          {PROGRESSION_STRATEGY_LABELS[strategy]}
-                        </span>
-                      )}
-                      <Icon name="chevronRight" className="chev" />
-                    </button>
-                    <FieldError
-                      message={firstExerciseError(
-                        dayErrors?.exercises?.[exerciseIndex] as
-                          ExerciseErrors | undefined,
-                      )}
-                      testId={`exercise-error-${dayIndex}-${exerciseIndex}`}
-                    />
-                  </li>
-                );
-              })}
-              {groupValues.map((group, groupIndex) =>
-                bracketRowByGroupId.has(group.id) ? null : (
-                  <li key={group.id} className="exrow">
-                    <button
-                      type="button"
-                      className="ss-label"
-                      data-testid={`edit-group-${dayIndex}-${groupIndex}`}
-                      onClick={() => openGroup(groupIndex)}
-                    >
-                      <Icon name="link" />
-                      {groupTitle(group, groupIndex)}
-                      <span className="dim"> · no exercises yet</span>
-                    </button>
-                  </li>
-                ),
-              )}
-            </ul>
-          ) : (
-            <p className="small dim dayempty">No exercises yet.</p>
-          )}
+                    </li>
+                  ),
+                )}
+              </ul>
+            ) : (
+              <p className="nx-dayedit-empty">No exercises yet.</p>
+            )}
 
-          <p className="small dim" data-testid={`day-estimate-${dayIndex}`}>
-            Estimated{" "}
-            {estimateDayMinutes({
-              groups: groupValues.map((group) => ({
-                id: group.id,
-                kind: group.kind ?? "normal",
-                restSecondsAfter: group.restSecondsAfter ?? null,
-              })),
-              exercises: exerciseValues.map((exercise) => ({
-                ...exercise,
-                sets: exercise.sets ?? null,
-                repMin: exercise.repMin ?? null,
-                repMax: exercise.repMax ?? null,
-                targetDurationSeconds: exercise.targetDurationSeconds ?? null,
-                restSeconds: exercise.restSeconds ?? null,
-                laterality: lateralities?.get(exercise.exerciseId),
-              })),
-            })}{" "}
-            minutes; setup and transitions may vary.
-          </p>
-          <div className="row dayact">
-            {exercises.fields.length < MAX_EXERCISES_PER_DAY ? (
-              <Button
-                size="sm"
-                variant="tinted"
-                icon="plus"
-                onClick={addExercise}
-                data-testid={`add-exercise-${dayIndex}`}
+            <div className="nx-dayedit-foot">
+              {exercises.fields.length < MAX_EXERCISES_PER_DAY ? (
+                <Button
+                  size="sm"
+                  variant="tinted"
+                  icon="plus"
+                  onClick={addExercise}
+                  data-testid={`add-exercise-${dayIndex}`}
+                >
+                  Add exercise
+                </Button>
+              ) : null}
+              {groups.fields.length < MAX_GROUPS_PER_DAY ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="link"
+                  onClick={addGroup}
+                  data-testid={`add-group-${dayIndex}`}
+                >
+                  Add group
+                </Button>
+              ) : null}
+              <p
+                className="nx-dayedit-estimate"
+                data-testid={`day-estimate-${dayIndex}`}
               >
-                Add exercise
-              </Button>
-            ) : null}
-            {groups.fields.length < MAX_GROUPS_PER_DAY ? (
-              <Button
-                size="sm"
-                icon="link"
-                onClick={addGroup}
-                data-testid={`add-group-${dayIndex}`}
-              >
-                Add group
-              </Button>
-            ) : null}
-          </div>
-        </>
-      )}
+                Estimated {minutes} minutes; setup and transitions may vary.
+              </p>
+            </div>
+          </>
+        )}
 
-      {/*
-        An error on the day's exercises as a whole lands under `root` when the
-        resolver can see registered rows below it, and on the array entry itself
-        when it cannot — the rows here are edited through a sheet, not through
-        registered inputs. Read only one of the two and the save is held back
-        with nothing on screen to say why.
-      */}
-      <FieldError
-        message={
-          dayErrors?.exercises?.root?.message ??
-          dayErrors?.exercises?.message ??
-          dayErrors?.root?.message
-        }
-        testId={`day-error-${dayIndex}`}
-      />
-    </section>
+        <FieldError message={dayError} testId={`day-error-${dayIndex}`} />
+      </section>
+    </li>
   );
 }

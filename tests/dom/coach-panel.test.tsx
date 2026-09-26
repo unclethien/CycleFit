@@ -347,9 +347,9 @@ describe("CoachHost", () => {
 
     // The composer is a sibling of the scroller rather than its last child, so
     // no length of transcript can push it off the panel.
-    expect(input().closest(".coach-foot")).not.toBeNull();
-    expect(input().closest(".coach-scroll")).toBeNull();
-    const scroll = panel().querySelector(".coach-scroll");
+    expect(input().closest('[data-testid="coach-footer"]')).not.toBeNull();
+    expect(input().closest('[data-testid="coach-transcript"]')).toBeNull();
+    const scroll = panel().querySelector('[data-testid="coach-transcript"]');
     expect(scroll).not.toBeNull();
     expect(scroll!.contains(screen.getByTestId("coach-messages"))).toBe(true);
 
@@ -399,7 +399,7 @@ describe("CoachHost", () => {
     act(() => setCoachProposalPending(true));
 
     expect(bubble().getAttribute("aria-label")).toBe("Ask Kai, 1 change waiting");
-    expect(bubble().className).toContain("waiting");
+    expect(bubble().hasAttribute("data-waiting")).toBe(true);
 
     act(() => setCoachProposalPending(false));
     expect(bubble().getAttribute("aria-label")).toBe("Ask Kai");
@@ -564,7 +564,7 @@ describe("expanding the coach to the whole screen and back", () => {
     const frame = panel();
     expect(frame.getAttribute("role")).toBe("main");
     expect(frame.hasAttribute("aria-modal")).toBe(false);
-    expect(frame.className).toContain("full");
+    expect(frame.getAttribute("data-presentation")).toBe("full");
     expect(frame.hasAttribute("hidden")).toBe(false);
     // One main landmark: the route's own loading frame has stepped aside.
     expect(screen.queryByTestId("coach-route-loading")).toBeNull();
@@ -574,7 +574,7 @@ describe("expanding the coach to the whole screen and back", () => {
 
     act(() => navigate("/today"));
     expect(panel().getAttribute("role")).toBe("dialog");
-    expect(panel().className).not.toContain("full");
+    expect(panel().getAttribute("data-presentation")).not.toBe("full");
   });
 
   it("opens on a direct address, with no panel ever having been opened", async () => {

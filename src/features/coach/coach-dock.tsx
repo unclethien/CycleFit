@@ -101,19 +101,15 @@ export function CoachDock({
     minimizeCoach();
   };
 
-  // `tucked` keeps the bubble in the DOM and in the tab order while the panel
-  // covers it, so minimizing has somewhere to put focus back.
-  const bubbleClass =
-    [panelOpen ? "tucked" : null, pendingProposal ? "waiting" : null]
-      .filter((name) => name !== null)
-      .join(" ") || undefined;
-
   return (
     <>
+      {/* Tucked keeps the bubble in the DOM and in the tab order while the
+          panel covers it, so minimizing has somewhere to put focus back. */}
       <button
         id="coach-bubble"
         type="button"
-        className={bubbleClass}
+        data-tucked={panelOpen || undefined}
+        data-waiting={pendingProposal || undefined}
         hidden={bubbleHidden}
         tabIndex={panelOpen ? -1 : undefined}
         aria-expanded={panelOpen}
@@ -129,7 +125,7 @@ export function CoachDock({
       <section
         id="coach-panel"
         ref={frame}
-        className={asPanel ? undefined : "full"}
+        data-presentation={asPanel ? "panel" : "full"}
         role={asPanel ? "dialog" : "main"}
         aria-modal={asPanel ? "false" : undefined}
         aria-label={asPanel ? coachName : undefined}
@@ -138,25 +134,23 @@ export function CoachDock({
         onKeyDown={asPanel ? onKeyDown : undefined}
         data-testid="coach-panel"
       >
-        <header className="hd">
-          <div className="nm">
-            {asPanel ? (
-              coachName
-            ) : (
-              <>
-                <h1>{coachName}</h1>
-                <div className="sub">
-                  Ask about your plan, your log and what to do next
-                </div>
-              </>
-            )}
-          </div>
+        <header>
+          {asPanel ? (
+            <p className="nx-coach-name">{coachName}</p>
+          ) : (
+            <div>
+              <h1>{coachName}</h1>
+              <p className="nx-pagehdr-sub">
+                Ask about your plan, your log and what to do next
+              </p>
+            </div>
+          )}
 
           {asPanel ? (
             <>
               <Link
                 href="/coach"
-                className="iconbtn"
+                className="nx-iconbtn"
                 aria-label={`Open ${coachName} full screen`}
                 data-testid="coach-panel-expand"
               >
@@ -165,7 +159,7 @@ export function CoachDock({
               <button
                 type="button"
                 ref={minimize}
-                className="iconbtn"
+                className="nx-iconbtn"
                 aria-label={`Minimize ${coachName}`}
                 data-testid="coach-panel-minimize"
                 onClick={() => minimizeCoach()}
@@ -176,7 +170,7 @@ export function CoachDock({
           ) : (
             <Link
               href="/today"
-              className="iconbtn"
+              className="nx-iconbtn"
               aria-label="Today"
               data-testid="coach-route-home"
             >
@@ -185,7 +179,7 @@ export function CoachDock({
           )}
         </header>
 
-        <div className="bd">{children}</div>
+        <div className="nx-coach-body">{children}</div>
       </section>
     </>
   );

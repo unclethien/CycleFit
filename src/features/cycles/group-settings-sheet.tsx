@@ -10,7 +10,7 @@
 
 import { useWatch } from "react-hook-form";
 
-import { Button, SelectRow, Stepper, TextField } from "@/components/controls";
+import { Button, SelectRow, Stepper, TextField } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { groupTitle } from "@/lib/cycles/describe";
 import {
@@ -59,11 +59,13 @@ export function GroupSettingsSheet({
   const write = { shouldDirty: true } as const;
 
   return (
-    <div data-testid={`group-settings-${id}`}>
-      <h3>{groupTitle(group, groupIndex)}</h3>
-      <div className="small dim sheet-sub">Day {dayIndex + 1}</div>
+    <div className="grid gap-4" data-testid={`group-settings-${id}`}>
+      <div>
+        <h3>{groupTitle(group, groupIndex)}</h3>
+        <p className="nx-sheet-sub">Day {dayIndex + 1}</p>
+      </div>
 
-      <div className="sect-b">
+      <div className="nx-box">
         <SelectRow
           icon="link"
           title="Kind"
@@ -76,8 +78,8 @@ export function GroupSettingsSheet({
         />
       </div>
 
-      <div className="q sect-note">
-        <label className="lbl" htmlFor={`group-label-${id}`}>
+      <div className="nx-field">
+        <label className="nx-field-label" htmlFor={`group-label-${id}`}>
           Label (optional)
         </label>
         <TextField
@@ -96,7 +98,7 @@ export function GroupSettingsSheet({
         />
       </div>
 
-      <div className="row cfgrow">
+      <div className="grid grid-cols-2 gap-3">
         <Stepper
           label="Rounds"
           testId={`group-rounds-${id}`}
@@ -116,31 +118,34 @@ export function GroupSettingsSheet({
           onChange={(value) => form.setValue(`${base}.restSecondsAfter`, value, write)}
         />
       </div>
-      <p className="small dim sect-note">
+      <p className="nx-sheet-note">
         Put exercises in this group from each exercise’s own settings; they run
         back-to-back.
       </p>
 
-      <Button
-        variant="primary"
-        icon="check"
-        onClick={close}
-        data-testid={`group-done-${id}`}
-      >
-        Done
-      </Button>
-      <div style={{ height: 8 }} />
-      <Button
-        variant="danger"
-        icon="trash"
-        onClick={() => {
-          close();
-          onRemove();
-        }}
-        data-testid={`remove-group-${id}`}
-      >
-        Remove group
-      </Button>
+      <div className="grid gap-2">
+        <Button
+          variant="primary"
+          icon="check"
+          className="w-full"
+          onClick={close}
+          data-testid={`group-done-${id}`}
+        >
+          Done
+        </Button>
+        <Button
+          variant="danger"
+          icon="trash"
+          className="w-full"
+          onClick={() => {
+            close();
+            onRemove();
+          }}
+          data-testid={`remove-group-${id}`}
+        >
+          Remove group
+        </Button>
+      </div>
     </div>
   );
 }

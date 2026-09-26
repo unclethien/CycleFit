@@ -445,10 +445,10 @@ describe("review screen", () => {
     const ready = screen.getByTestId(`review-action-increase_weight-${BENCH_ID}`);
     expect(ready.textContent).toContain("Add weight");
     expect(ready.textContent).toContain("Bench press");
-    expect(ready.className).not.toContain("blocked");
+    expect(ready.getAttribute("data-state")).not.toBe("blocked");
 
     const blocked = screen.getByTestId("review-action-introduce_inspiration_exercise");
-    expect(blocked.className).toContain("blocked");
+    expect(blocked.getAttribute("data-state")).toBe("blocked");
     expect(blocked.textContent).toContain("The inspiration inbox is not built yet.");
 
     expect(
@@ -670,7 +670,7 @@ describe("review screen", () => {
     const card = await screen.findByTestId(
       `review-action-refresh_exercise-${BENCH_ID}`,
     );
-    expect(card.className).toContain("blocked");
+    expect(card.getAttribute("data-state")).toBe("blocked");
     expect(card.textContent).toContain("nothing is being swapped");
     expect(
       within(card).queryByTestId(
