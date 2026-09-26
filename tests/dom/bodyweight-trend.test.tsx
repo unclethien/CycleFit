@@ -168,12 +168,13 @@ describe("<BodyweightTrend />", () => {
     expect(text("bodyweight-since")).toContain("since Tue, Sep 1");
   });
 
-  it("says the trend starts at the second reading when there is only one", async () => {
+  it("draws a lone reading and says the line joins it at the second", async () => {
     stubSeries(body([{ measuredOn: "2026-09-08", weightKg: 81.2 }]));
     renderTrend();
 
     expect(await screen.findByTestId("bodyweight-single")).toBeTruthy();
-    expect(screen.queryByTestId("bodyweight-chart")).toBeNull();
+    // The line starts at the first reading rather than waiting for a second.
+    expect(screen.getByTestId("bodyweight-chart")).toBeTruthy();
     expect(text("bodyweight-current")).toBe("81.2 kg");
     expect(text("bodyweight-since")).not.toContain("since");
     expect(screen.getByTestId("bodyweight-entry-2026-09-08")).toBeTruthy();

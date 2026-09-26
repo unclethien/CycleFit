@@ -260,11 +260,15 @@ describe("<Heatmap />", () => {
   it("marks today and the days that have not happened", () => {
     render(<Heatmap columns={buildHeatmapGrid([], 2, TODAY)} />);
 
-    expect(screen.getByTestId("heatmap-day-2026-03-12").className).toContain("today");
-    expect(screen.getByTestId("heatmap-day-2026-03-13").className).toContain("future");
-    expect(screen.getByTestId("heatmap-day-2026-03-11").className).not.toContain(
-      "future",
-    );
+    expect(
+      screen.getByTestId("heatmap-day-2026-03-12").getAttribute("data-today"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("heatmap-day-2026-03-13").getAttribute("data-future"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("heatmap-day-2026-03-11").hasAttribute("data-future"),
+    ).toBe(false);
   });
 });
 

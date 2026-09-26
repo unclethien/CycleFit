@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
@@ -58,6 +58,26 @@ async function capture(page: Page, surface: string, state: string): Promise<void
     });
   }
   await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] });
+}
+
+/**
+ * The same state in the light theme, as `<surface>-<state>-light-<width>.png`.
+ * The theme belongs to the account, so the capture flips the root's attribute
+ * for the screenshot and puts it back after.
+ */
+async function captureLight(page: Page, surface: string, state: string): Promise<void> {
+  const was = await page.evaluate(() => {
+    const root = document.documentElement;
+    const previous = root.dataset.theme ?? "";
+    root.dataset.theme = "light";
+    return previous;
+  });
+  await capture(page, surface, `${state}-light`);
+  await page.evaluate((previous) => {
+    const root = document.documentElement;
+    if (previous === "") delete root.dataset.theme;
+    else root.dataset.theme = previous;
+  }, was);
 }
 
 test.describe("shell", () => {
@@ -823,5 +843,423 @@ test.describe("coach", () => {
     await expect(thinking).toBeVisible({ timeout: 20_000 });
     await thinking.scrollIntoViewIfNeeded();
     await capture(page, "coach", "thinking");
+  });
+});
+
+test.describe("library", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("library list", async () => {
+    await page.goto("/library");
+    await expect(page.getByTestId("exercise-link").first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "library", "list");
+  });
+
+  test("library facet sheet", async () => {
+    await page.getByTestId("facet-muscle").click();
+    await page
+      .getByTestId(/^filter-muscle-/)
+      .first()
+      .click();
+    await page
+      .getByTestId(/^filter-muscle-/)
+      .nth(1)
+      .click();
+    await capture(page, "library", "facet-sheet");
+    await page.getByTestId("facet-done").click();
+  });
+
+  test("library filtered", async () => {
+    await expect(page.getByTestId("facet-muscle")).toContainText("Muscle · 2");
+    await capture(page, "library", "filtered");
+  });
+
+  test("library more sheet", async () => {
+    await page.getByTestId("facet-more").click();
+    await page.getByTestId("pick-status-all").click();
+    await capture(page, "library", "more-sheet");
+    await page.getByTestId("more-done").click();
+  });
+
+  test("library no match", async () => {
+    await page.goto("/library");
+    await page.getByTestId("library-search").fill("Zercher handstand");
+    await expect(page.getByTestId("no-exercises")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "library", "no-match");
+  });
+
+  test("library detail", async () => {
+    await page.goto("/library");
+    await page.getByTestId("exercise-link").first().click();
+    await expect(page.getByTestId("exercise-name")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "library", "detail");
+  });
+
+  test("library new exercise", async () => {
+    await page.goto("/library/new");
+    await expect(page.getByTestId("exercise-name-input")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page
+      .getByTestId(/^pick-muscle-/)
+      .nth(1)
+      .click();
+    await capture(page, "library", "new");
+  });
+
+  test("library new exercise errors", async () => {
+    await page.goto("/library/new");
+    await page.getByTestId("create-exercise").click();
+    await expect(page.getByTestId("name-error")).toBeVisible({ timeout: 10_000 });
+    await capture(page, "library", "new-errors");
+  });
+});
+
+test.describe("history", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await buildAndActivate(page);
+    await logAndFinishToday(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("history detail", async () => {
+    const id = await withPool(async (pool) => {
+      const { rows } = await pool.query<{ id: string }>(
+        "select id from workout_sessions where status = 'completed' order by started_at desc limit 1",
+      );
+      return rows[0]!.id;
+    });
+    await page.goto(`/history/${id}`);
+    await expect(page.getByTestId("detail-exercise-list")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "history", "detail");
+  });
+
+  test("history import empty", async () => {
+    await page.goto("/history/import");
+    await expect(page.getByTestId("import-no-runs")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "history", "import-empty");
+  });
+
+  test("history import run", async () => {
+    await page.getByTestId("import-file").setInputFiles({
+      name: "strong.csv",
+      mimeType: "text/csv",
+      buffer: readFileSync("tests/fixtures/strong-comma.csv"),
+    });
+    await page.getByTestId("pick-import-unit-lb").click();
+    await page.getByTestId("import-submit").click();
+    await expect(page.getByTestId("import-summary")).toBeVisible({ timeout: 30_000 });
+    await capture(page, "history", "import-run");
+    await page
+      .getByTestId("import-pending")
+      .evaluate((section) => section.scrollIntoView({ block: "start" }));
+    await capture(page, "history", "import-pending");
+  });
+
+  test("history import discard", async () => {
+    await page.getByTestId("import-discard").click();
+    await expect(page.getByTestId("import-discard-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await capture(page, "history", "import-discard");
+    await page.getByTestId("import-discard-cancel").click();
+  });
+
+  test("history imported detail", async () => {
+    await page
+      .getByTestId(/^import-session-/)
+      .first()
+      .click();
+    await expect(page.getByTestId("detail-exercise-list")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "history", "detail-imported");
+  });
+
+  test("history import list", async () => {
+    await page.goto("/history/import");
+    await expect(page.getByTestId("import-pending-runs")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "history", "import-list");
+  });
+
+  // Stats reads the same account: one logged workout and the imported Strong
+  // history, which is what fills the tables.
+  async function openStats(tab: string, ready: string): Promise<void> {
+    await page.goto(`/stats?tab=${tab}`);
+    await expect(page.getByTestId(ready)).toBeVisible({ timeout: 20_000 });
+  }
+
+  async function scrollTo(testId: string): Promise<void> {
+    await page
+      .getByTestId(testId)
+      .evaluate((node) => node.scrollIntoView({ block: "start" }));
+  }
+
+  test("stats overview", async () => {
+    await openStats("overview", "summary-tiles");
+    await expect(page.getByTestId("records-timeline")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "stats", "overview");
+    await scrollTo("records-card");
+    await capture(page, "stats", "overview-records");
+  });
+
+  test("stats body first reading", async () => {
+    await openStats("body", "bodyweight-trend");
+    await expect(page.getByTestId("bodyweight-current")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "stats", "body-first");
+  });
+
+  test("stats body", async () => {
+    // Eight weekly weigh-ins, drifting down, so the line has a shape.
+    await withPool(async (pool) => {
+      await pool.query(
+        `insert into bodyweight_entries (id, user_id, measured_on, weight_kg)
+         select gen_random_uuid(), s.user_id, current_date - (n * 7), 80.2 + n * 0.3 + (n % 3) * 0.2
+         from (select user_id from workout_sessions where status = 'completed'
+               order by started_at desc limit 1) s,
+              generate_series(1, 8) n
+         on conflict do nothing`,
+      );
+    });
+    await openStats("body", "bodyweight-chart");
+    await expect(page.getByTestId("body-map")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "stats", "body");
+    await scrollTo("body-segment");
+    await capture(page, "stats", "body-balance");
+    await scrollTo("volume-trend");
+    await capture(page, "stats", "body-volume");
+    await scrollTo("bodyweight-trend");
+    await captureLight(page, "stats", "body");
+  });
+
+  test("stats region sheet", async () => {
+    await scrollTo("body-segment");
+    // From the keyboard: a region's shapes overlap its neighbours', so a
+    // pointer aimed at the group can land on another region's path.
+    await page.getByTestId("body-region-quadriceps").first().focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(/^region-sheet-/)).toBeVisible({ timeout: 10_000 });
+    await capture(page, "stats", "region-sheet");
+    await page.keyboard.press("Escape");
+  });
+
+  test("stats exercises", async () => {
+    await openStats("exercises", "stats-exercise");
+    await expect(page.getByTestId("e1rm-chart")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "stats", "exercises");
+    await page
+      .getByTestId(/^pick-stats-exercise-/)
+      .nth(1)
+      .click();
+    await expect(page.getByTestId("series-caption")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "stats", "exercises-picked");
+  });
+
+  test("stats history", async () => {
+    await openStats("history", "history-list");
+    await capture(page, "stats", "history");
+  });
+});
+
+test.describe("inspiration", () => {
+  let page: Page;
+  let failedId = "";
+
+  /** A 1×1 red PNG: a real file the media pipeline accepts, and no more. */
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  async function scrollTo(testId: string): Promise<void> {
+    await page.getByTestId(testId).first().scrollIntoViewIfNeeded();
+  }
+
+  test("inspiration empty", async () => {
+    await page.goto("/inspiration");
+    await expect(page.getByTestId("inspiration-empty")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "inspiration", "empty");
+  });
+
+  test("inspiration inbox", async () => {
+    // A link that asks for its file, then a photo that lands in review.
+    await page
+      .getByTestId("inspiration-url")
+      .fill("https://www.instagram.com/reel/CyCleFitReel01/");
+    await page.getByTestId("inspiration-submit").click();
+    await expect(page.getByTestId(/^inspiration-status-/).first()).toHaveText(
+      "Needs upload",
+      { timeout: 30_000 },
+    );
+    await page
+      .getByTestId("inspiration-file")
+      .setInputFiles({ name: "split-squat.png", mimeType: "image/png", buffer: PNG });
+    await page.getByTestId("inspiration-title").fill("Bulgarian split squat");
+    await page.getByTestId("inspiration-submit").click();
+    await expect(page.getByText("Needs your review").first()).toBeVisible({
+      timeout: 60_000,
+    });
+
+    // Earlier runs, one of each settled status, so the days and icons show.
+    failedId = await withPool(async (pool) => {
+      const owner = `(select user_id from inspirations order by created_at desc limit 1)`;
+      await pool.query(
+        `insert into inspirations (id, user_id, status, title, source_url, created_at)
+         values
+           (gen_random_uuid(), ${owner}, 'approved', 'Cossack squat', null, now() - interval '1 day'),
+           (gen_random_uuid(), ${owner}, 'rejected', 'Warm-up flow', null, now() - interval '1 day 2 hours')`,
+      );
+      const failed = await pool.query<{ id: string }>(
+        `insert into inspirations (id, user_id, status, title, source_url, failure_reason, created_at)
+         values (gen_random_uuid(), ${owner}, 'failed', 'Sled push',
+                 'https://example.com/clips/sled-push.mp4', 'media_unreadable',
+                 now() - interval '4 days')
+         returning id`,
+      );
+      return failed.rows[0]!.id;
+    });
+    await page.reload();
+    await expect(page.getByTestId(`inspiration-item-${failedId}`)).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "inspiration", "inbox");
+    await scrollTo(`inspiration-item-${failedId}`);
+    await capture(page, "inspiration", "runs");
+    await captureLight(page, "inspiration", "runs");
+    // Under the red ramp, Approved must not wear failure's colour.
+    await page.evaluate(() => {
+      document.documentElement.dataset.accent = "red";
+    });
+    await capture(page, "inspiration", "runs-red");
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.accent;
+    });
+  });
+
+  test("inspiration live runs", async () => {
+    // Held where the drain would take them, so Queued and Analysing are seen.
+    await page.route("**/drain", (route) => route.abort());
+    await withPool(async (pool) => {
+      const owner = `(select user_id from inspirations order by created_at desc limit 1)`;
+      await pool.query(
+        `insert into inspirations (id, user_id, status, title, source_url, created_at)
+         values
+           (gen_random_uuid(), ${owner}, 'pending', 'Landmine press', 'https://example.com/clips/landmine.mp4', now()),
+           (gen_random_uuid(), ${owner}, 'processing', 'Copenhagen plank', 'https://example.com/clips/copenhagen.mp4', now() - interval '1 minute')`,
+      );
+    });
+    await page.reload();
+    await expect(page.getByText("Analysing").first()).toBeVisible({ timeout: 20_000 });
+    await scrollTo("inspiration-screen");
+    await page.getByRole("heading", { name: "Your inbox" }).scrollIntoViewIfNeeded();
+    await capture(page, "inspiration", "live");
+    await captureLight(page, "inspiration", "live");
+    await page.unroute("**/drain");
+    // Out of the way of the review states that follow.
+    await withPool((pool) =>
+      pool.query(
+        `delete from inspirations where title in ('Landmine press', 'Copenhagen plank')`,
+      ),
+    );
+    await page.reload();
+  });
+
+  test("inspiration review name", async () => {
+    await page.getByRole("link", { name: "Open Bulgarian split squat" }).click();
+    await expect(page.getByTestId("candidate-name")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "inspiration", "review-name");
+  });
+
+  test("inspiration review candidate", async () => {
+    await page.getByTestId("candidate-name").fill("Air Squat Variation 18");
+    await page.getByTestId("candidate-name-submit").click();
+    await expect(page.getByTestId("candidate-link")).toBeVisible({ timeout: 30_000 });
+    await scrollTo("inspiration-media");
+    await capture(page, "inspiration", "review-candidate");
+    await scrollTo("candidate-link");
+    await capture(page, "inspiration", "review-link");
+    await scrollTo("candidate-create");
+    await capture(page, "inspiration", "review-add");
+    await scrollTo("candidate-reject");
+    await capture(page, "inspiration", "review-footer");
+  });
+
+  test("inspiration review delete", async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByTestId("inspiration-delete").click();
+    await expect(page.getByTestId("inspiration-delete-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await capture(page, "inspiration", "review-delete");
+    await page.getByTestId("inspiration-delete-cancel").click();
+  });
+
+  test("inspiration review decided", async () => {
+    await page.getByTestId("candidate-link").click();
+    await expect(page.getByTestId("inspiration-all-decided")).toBeVisible({
+      timeout: 30_000,
+    });
+    await capture(page, "inspiration", "review-decided");
+  });
+
+  test("inspiration review failed", async () => {
+    await page.goto(`/inspiration/${failedId}`);
+    await expect(page.getByTestId("inspiration-failure")).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "inspiration", "review-failed");
   });
 });

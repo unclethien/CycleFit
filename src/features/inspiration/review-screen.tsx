@@ -5,15 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, SelectRow, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Button, FieldError, SelectRow, TextField } from "@/components/nx";
+import { RunIcon, runState } from "@/features/inspiration/run-status";
 import {
   entryTitle,
   failureCopy,
   rungLabel,
   scoreLabel,
   statusLabel,
-  statusTone,
 } from "@/features/inspiration/status-copy";
 import { openSheet } from "@/features/ui/sheet-store";
 import {
@@ -34,7 +34,9 @@ import { inspirationKeys } from "@/lib/query/keys";
 import type { ExerciseTaxonomy } from "@/server/repositories/taxonomy";
 
 /**
- * `/inspiration/[id]` — the decision screen.
+ * `/inspiration/[id]`, the decision screen, read as a run's page: its status
+ * in the header, what was saved, then each candidate in its own box with the
+ * outcomes along the box's foot.
  *
  * Everything above the buttons is evidence: the clip itself, what the model
  * said it saw in the words it said them in, and every exercise the matching
@@ -120,21 +122,24 @@ function TaxonomyChips({
   testIdPrefix: string;
 }) {
   return (
-    <div className="chips wrap">
+    <div className="nx-picks">
       {options.map((option) => {
         const on = selected.includes(option.slug);
         return (
           <button
             key={option.slug}
             type="button"
-            className={on ? "chip on" : "chip"}
+            className="nx-pick"
             aria-pressed={on}
             onClick={() => {
               onToggle(option.slug);
             }}
             data-testid={`${testIdPrefix}-${option.slug}`}
           >
-            {option.name}
+            <span>
+              {on ? <Icon name="check" /> : null}
+              {option.name}
+            </span>
           </button>
         );
       })}
@@ -154,9 +159,9 @@ function RawChips({ candidate }: { candidate: InspirationCandidate }) {
   if (raw.length === 0) return null;
 
   return (
-    <div className="chips wrap">
+    <div className="nx-cand-raw">
       {raw.map((value) => (
-        <span className="chip" key={value}>
+        <span className="nx-label" key={value}>
           {value}
         </span>
       ))}
@@ -170,7 +175,7 @@ function MatchList({ candidate }: { candidate: InspirationCandidate }) {
 
   if (ranked.length === 0) {
     return (
-      <p className="small dim">
+      <p className="nx-box-text">
         Nothing in your library looks like this. Adding it as a new exercise is the
         honest outcome.
       </p>
@@ -178,23 +183,29 @@ function MatchList({ candidate }: { candidate: InspirationCandidate }) {
   }
 
   return (
-    <div className="list">
+    <div>
       {ranked.map((match) => {
         const exercise = names.get(match.exerciseId);
 
         return (
           <div
-            className="item"
+            className="nx-row"
             key={match.exerciseId}
             data-testid={`candidate-match-${match.exerciseId}`}
           >
-            <div className="grow">
-              <div className="tt">{exercise?.name ?? "An exercise you cannot see"}</div>
-              <div className="ss">
+            <div className="nx-row-main">
+              <span className="nx-row-title">
+                {exercise?.name ?? "An exercise you cannot see"}
+              </span>
+              <span className="nx-row-sub">
                 {rungLabel(match.rung)} · {scoreLabel(match.score)}
-              </div>
+              </span>
             </div>
-            {match.confident ? <span className="tag acc">Confident</span> : null}
+            {match.confident ? (
+              <span className="nx-label" data-tone="ok">
+                Confident
+              </span>
+            ) : null}
           </div>
         );
       })}
@@ -211,20 +222,31 @@ function MatchList({ candidate }: { candidate: InspirationCandidate }) {
  */
 function DecidedCandidate({ candidate }: { candidate: InspirationCandidate }) {
   return (
-    <section className="card" data-testid={`candidate-${candidate.id}`}>
-      <div className="row between" style={{ gap: 8 }}>
-        <span className="t-head">{candidate.proposedName}</span>
-        <span className="tag acc">{CANDIDATE_STATUS_LABELS[candidate.status]}</span>
+    <section className="nx-box" data-testid={`candidate-${candidate.id}`}>
+      <div className="nx-box-head nx-headbar">
+        <h2>{candidate.proposedName}</h2>
+        <span
+          className={
+            candidate.status === "rejected" ? "nx-label" : "nx-label nx-run-ok"
+          }
+          data-tone={candidate.status === "rejected" ? undefined : "ok"}
+        >
+          {CANDIDATE_STATUS_LABELS[candidate.status]}
+        </span>
       </div>
       {candidate.resolvedExercise === null ? null : (
-        <Link
-          href={`/library/${candidate.resolvedExercise.slug}`}
-          className="btn ghost sm"
-          data-testid={`candidate-exercise-${candidate.id}`}
-        >
-          Open {candidate.resolvedExercise.name}
-          <Icon name="chevronRight" />
-        </Link>
+        <div className="nx-box-acts">
+          <Link
+            href={`/library/${candidate.resolvedExercise.slug}`}
+            className="nx-btn"
+            data-variant="ghost"
+            data-size="sm"
+            data-testid={`candidate-exercise-${candidate.id}`}
+          >
+            Open {candidate.resolvedExercise.name}
+            <Icon name="chevronRight" />
+          </Link>
+        </div>
       )}
     </section>
   );
@@ -289,232 +311,240 @@ function CandidateCard({
   }
 
   return (
-    <section className="card" data-testid={`candidate-${candidate.id}`}>
-      <div className="row between" style={{ gap: 8 }}>
-        <span className="t-head">{candidate.proposedName}</span>
-        <span className="tag">{scoreLabel(candidate.confidence)} sure</span>
+    <section className="nx-box" data-testid={`candidate-${candidate.id}`}>
+      <div className="nx-box-head nx-headbar">
+        <h2>{candidate.proposedName}</h2>
+        <span className="nx-label">{scoreLabel(candidate.confidence)} sure</span>
       </div>
 
-      <p className="small dim">
-        {candidate.fromModel
-          ? "Read from the media by the model."
-          : "Named by you, matched against your library."}
-        {candidate.segment === null
-          ? ""
-          : ` Seen from ${String(Math.round(candidate.segment.startSeconds))}s to ${String(
-              Math.round(candidate.segment.endSeconds),
-            )}s.`}
-      </p>
-
-      <RawChips candidate={candidate} />
-
-      {candidate.benefits.length === 0 ? null : (
-        <ul className="small dim">
-          {candidate.benefits.map((benefit) => (
-            <li key={benefit}>{benefit}</li>
-          ))}
-        </ul>
-      )}
-
-      {candidate.normalized === null ||
-      candidate.normalized.unresolved.length === 0 ? null : (
-        <p className="small dim">
-          Not in your taxonomy:{" "}
-          {candidate.normalized.unresolved.map((entry) => entry.value).join(", ")}. Pick
-          what fits below; nothing new is invented for you.
+      <div className="nx-cand-read">
+        <p>
+          {candidate.fromModel
+            ? "Read from the media by the model."
+            : "Named by you, matched against your library."}
+          {candidate.segment === null
+            ? ""
+            : ` Seen from ${String(Math.round(candidate.segment.startSeconds))}s to ${String(
+                Math.round(candidate.segment.endSeconds),
+              )}s.`}
         </p>
-      )}
 
-      <h4 className="sec">What it looks like in your library</h4>
-      <MatchList candidate={candidate} />
+        <RawChips candidate={candidate} />
 
-      {error === null ? null : (
-        <p
-          className="small err"
-          role="alert"
-          data-testid={`candidate-error-${candidate.id}`}
-        >
-          {error}
-        </p>
-      )}
+        {candidate.benefits.length === 0 ? null : (
+          <ul>
+            {candidate.benefits.map((benefit) => (
+              <li key={benefit}>{benefit}</li>
+            ))}
+          </ul>
+        )}
 
-      {matchOptions.length === 0 ? null : (
-        <>
-          <h4 className="sec">It is one of these</h4>
-          <div className="sect-b">
-            <SelectRow
-              title="Link to"
-              value={target}
-              options={matchOptions.map((exercise) => ({
-                value: exercise.id,
-                label: exercise.name,
-              }))}
-              onChange={setTarget}
-              sheetTitle="Which exercise is it?"
-              testId="link-target"
-            />
-          </div>
-          <Button
-            variant="primary"
-            icon="link"
-            disabled={deciding || target === ""}
-            onClick={() => {
-              onDecide({ outcome: "link", exerciseId: target });
-            }}
-            data-testid="candidate-link"
-          >
-            Link to this exercise
-          </Button>
-        </>
-      )}
-
-      <h4 className="sec">Or add it to your library</h4>
-
-      <div className="q">
-        <span className="lbl">How is it measured?</span>
-        <div className="sect-b">
-          <SelectRow
-            title="Measured as"
-            value={modality}
-            options={MODALITY_OPTIONS}
-            onChange={setModality}
-            sheetTitle="How is it measured?"
-            testId="modality"
-          />
-        </div>
-      </div>
-
-      <div className="q">
-        <span className="lbl">Movement pattern</span>
-        <div className="sect-b">
-          <SelectRow
-            title="Pattern"
-            value={pattern}
-            options={[
-              // Only while nothing is chosen: a row reading blank says nothing,
-              // and once a pattern is picked there is no reason to offer a way
-              // back to unset.
-              ...(pattern === "" ? [{ value: "", label: "Choose a pattern" }] : []),
-              ...taxonomy.movementPatterns.map((option) => ({
-                value: option.slug,
-                label: option.name,
-              })),
-            ]}
-            onChange={setPattern}
-            sheetTitle="Which pattern is it?"
-            testId="candidate-pattern"
-          />
-        </div>
-        <p className="small dim">
-          {pattern === ""
-            ? "Pick a pattern before adding it — the planner places an exercise by its pattern."
-            : "The planner places an exercise in a cycle by its pattern."}
-        </p>
-      </div>
-
-      <div className="q">
-        <span className="lbl">Muscles</span>
-        <TaxonomyChips
-          options={taxonomy.muscles}
-          selected={muscleSlugs}
-          onToggle={(slug) => {
-            toggle(setMuscleSlugs, slug);
-          }}
-          testIdPrefix="pick-muscle"
-        />
-        {muscleSlugs.length > 0 ? null : (
-          <p className="small dim">Pick at least one muscle before adding it.</p>
+        {candidate.normalized === null ||
+        candidate.normalized.unresolved.length === 0 ? null : (
+          <p>
+            Not in your taxonomy:{" "}
+            {candidate.normalized.unresolved.map((entry) => entry.value).join(", ")}.
+            Pick what fits below; nothing new is invented for you.
+          </p>
         )}
       </div>
 
-      <div className="q">
-        <span className="lbl">Equipment (optional)</span>
-        <TaxonomyChips
-          options={taxonomy.equipment}
-          selected={equipmentSlugs}
-          onToggle={(slug) => {
-            toggle(setEquipmentSlugs, slug);
-          }}
-          testIdPrefix="pick-equipment"
-        />
-      </div>
+      <h3 className="nx-box-head nx-cand-sub">What it looks like in your library</h3>
+      <MatchList candidate={candidate} />
 
-      <Button
-        variant="tinted"
-        icon="plus"
-        disabled={deciding || !canCreate}
-        onClick={() => {
-          onDecide({
-            outcome: "create_new",
-            modality,
-            movementPatternSlug: pattern,
-            muscleSlugs,
-            equipmentSlugs,
-          });
-        }}
-        data-testid="candidate-create"
-      >
-        Add as a new exercise
-      </Button>
+      {error === null ? null : (
+        <div className="nx-cand-error">
+          <FieldError message={error} testId={`candidate-error-${candidate.id}`} />
+        </div>
+      )}
 
       {matchOptions.length === 0 ? null : (
         <>
-          <div style={{ height: 8 }} />
-          <div className="sect-b">
+          <h3 className="nx-box-head nx-cand-sub">It is one of these</h3>
+          <SelectRow
+            title="Link to"
+            value={target}
+            options={matchOptions.map((exercise) => ({
+              value: exercise.id,
+              label: exercise.name,
+            }))}
+            onChange={setTarget}
+            sheetTitle="Which exercise is it?"
+            testId="link-target"
+          />
+          <div className="nx-box-acts">
+            <Button
+              variant="primary"
+              icon="link"
+              disabled={deciding || target === ""}
+              onClick={() => {
+                onDecide({ outcome: "link", exerciseId: target });
+              }}
+              data-testid="candidate-link"
+            >
+              Link to this exercise
+            </Button>
+          </div>
+        </>
+      )}
+
+      <h3 className="nx-box-head nx-cand-sub">Or add it to your library</h3>
+
+      <div className="nx-box-body">
+        <div className="nx-field">
+          <span className="nx-field-label">How is it measured?</span>
+          <div className="nx-box">
             <SelectRow
-              title="Based on"
-              value={base}
-              options={matchOptions.map((exercise) => ({
-                value: exercise.id,
-                label: exercise.name,
-              }))}
-              onChange={setBase}
-              sheetTitle="Which exercise is it based on?"
-              testId="variant-base"
-            />
-            <SelectRow
-              title="Relationship"
-              value={relationship}
-              options={RELATIONSHIPS}
-              onChange={setRelationship}
-              sheetTitle="How does it relate?"
-              testId="variant-relationship"
+              title="Measured as"
+              value={modality}
+              options={MODALITY_OPTIONS}
+              onChange={setModality}
+              sheetTitle="How is it measured?"
+              testId="modality"
             />
           </div>
+        </div>
+
+        <div className="nx-field">
+          <span className="nx-field-label">Movement pattern</span>
+          <div className="nx-box">
+            <SelectRow
+              title="Pattern"
+              value={pattern}
+              options={[
+                // Only while nothing is chosen: a row reading blank says nothing,
+                // and once a pattern is picked there is no reason to offer a way
+                // back to unset.
+                ...(pattern === "" ? [{ value: "", label: "Choose a pattern" }] : []),
+                ...taxonomy.movementPatterns.map((option) => ({
+                  value: option.slug,
+                  label: option.name,
+                })),
+              ]}
+              onChange={setPattern}
+              sheetTitle="Which pattern is it?"
+              testId="candidate-pattern"
+            />
+          </div>
+          <p className="nx-form-note">
+            {pattern === ""
+              ? "Pick a pattern before adding it — the planner places an exercise by its pattern."
+              : "The planner places an exercise in a cycle by its pattern."}
+          </p>
+        </div>
+
+        <div className="nx-field">
+          <span className="nx-field-label">Muscles</span>
+          <div className="nx-box">
+            <TaxonomyChips
+              options={taxonomy.muscles}
+              selected={muscleSlugs}
+              onToggle={(slug) => {
+                toggle(setMuscleSlugs, slug);
+              }}
+              testIdPrefix="pick-muscle"
+            />
+          </div>
+          {muscleSlugs.length > 0 ? null : (
+            <p className="nx-form-note">Pick at least one muscle before adding it.</p>
+          )}
+        </div>
+
+        <div className="nx-field">
+          <span className="nx-field-label">Equipment (optional)</span>
+          <div className="nx-box">
+            <TaxonomyChips
+              options={taxonomy.equipment}
+              selected={equipmentSlugs}
+              onToggle={(slug) => {
+                toggle(setEquipmentSlugs, slug);
+              }}
+              testIdPrefix="pick-equipment"
+            />
+          </div>
+        </div>
+
+        <div>
           <Button
             variant="tinted"
-            icon="shuffle"
-            disabled={deciding || !canCreate || base === ""}
+            icon="plus"
+            disabled={deciding || !canCreate}
             onClick={() => {
               onDecide({
-                outcome: "create_variant",
-                baseExerciseId: base,
-                relationship,
+                outcome: "create_new",
                 modality,
                 movementPatternSlug: pattern,
                 muscleSlugs,
                 equipmentSlugs,
               });
             }}
-            data-testid="candidate-variant"
+            data-testid="candidate-create"
           >
-            Add as a variant
+            Add as a new exercise
           </Button>
-        </>
-      )}
+        </div>
 
-      <div style={{ height: 8 }} />
-      <Button
-        variant="ghost"
-        icon="xmark"
-        disabled={deciding}
-        onClick={() => {
-          onDecide({ outcome: "reject" });
-        }}
-        data-testid="candidate-reject"
-      >
-        Not an exercise
-      </Button>
+        {matchOptions.length === 0 ? null : (
+          <>
+            <div className="nx-box">
+              <SelectRow
+                title="Based on"
+                value={base}
+                options={matchOptions.map((exercise) => ({
+                  value: exercise.id,
+                  label: exercise.name,
+                }))}
+                onChange={setBase}
+                sheetTitle="Which exercise is it based on?"
+                testId="variant-base"
+              />
+              <SelectRow
+                title="Relationship"
+                value={relationship}
+                options={RELATIONSHIPS}
+                onChange={setRelationship}
+                sheetTitle="How does it relate?"
+                testId="variant-relationship"
+              />
+            </div>
+            <div>
+              <Button
+                variant="tinted"
+                icon="shuffle"
+                disabled={deciding || !canCreate || base === ""}
+                onClick={() => {
+                  onDecide({
+                    outcome: "create_variant",
+                    baseExerciseId: base,
+                    relationship,
+                    modality,
+                    movementPatternSlug: pattern,
+                    muscleSlugs,
+                    equipmentSlugs,
+                  });
+                }}
+                data-testid="candidate-variant"
+              >
+                Add as a variant
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="nx-box-acts">
+        <Button
+          variant="ghost"
+          icon="xmark"
+          disabled={deciding}
+          onClick={() => {
+            onDecide({ outcome: "reject" });
+          }}
+          data-testid="candidate-reject"
+        >
+          Not an exercise
+        </Button>
+      </div>
     </section>
   );
 }
@@ -554,38 +584,46 @@ function NameForm({ inspirationId }: { inspirationId: string }) {
   });
 
   return (
-    <section className="card">
-      <h2>Name the exercise</h2>
-      <p className="small dim">
-        Type what this is and it is matched against your library, exactly as an analysed
-        clip would be.
-      </p>
-      <TextField
-        type="text"
-        placeholder="e.g. Bulgarian split squat"
-        maxLength={120}
-        value={name}
-        onChange={(event) => {
-          setName(event.target.value);
-        }}
-        aria-label="Exercise name"
-        data-testid="candidate-name"
-      />
-      {save.isError && !isStaleAccountError(save.error) ? (
-        <p className="small err" role="alert" data-testid="candidate-name-error">
-          {save.error.message === "" ? "Could not save that name." : save.error.message}
+    <section className="nx-box">
+      <h2 className="nx-box-head">Name the exercise</h2>
+      <div className="nx-box-body">
+        <p className="nx-form-note">
+          Type what this is and it is matched against your library, exactly as an
+          analysed clip would be.
         </p>
-      ) : null}
-      <Button
-        variant="primary"
-        disabled={name.trim() === "" || save.isPending}
-        onClick={() => {
-          save.mutate(name.trim());
-        }}
-        data-testid="candidate-name-submit"
-      >
-        {save.isPending ? "Matching…" : "Match it"}
-      </Button>
+        <TextField
+          type="text"
+          placeholder="e.g. Bulgarian split squat"
+          maxLength={120}
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+          aria-label="Exercise name"
+          data-testid="candidate-name"
+        />
+        {save.isError && !isStaleAccountError(save.error) ? (
+          <FieldError
+            message={
+              save.error.message === ""
+                ? "Could not save that name."
+                : save.error.message
+            }
+            testId="candidate-name-error"
+          />
+        ) : null}
+        <Button
+          variant="primary"
+          className="w-full"
+          disabled={name.trim() === "" || save.isPending}
+          onClick={() => {
+            save.mutate(name.trim());
+          }}
+          data-testid="candidate-name-submit"
+        >
+          {save.isPending ? "Matching…" : "Match it"}
+        </Button>
+      </div>
     </section>
   );
 }
@@ -601,48 +639,53 @@ function DeleteConfirm({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div data-testid="inspiration-delete-confirm">
-      <h3>Delete this inspiration?</h3>
-      <p className="small dim sheet-sub">
-        The media file and every candidate go with it. Exercises you already approved
-        stay in your library.
-      </p>
-      {error === null ? null : (
-        <p className="small err" role="alert">
-          {error}
+    <div className="grid gap-4" data-testid="inspiration-delete-confirm">
+      <div>
+        <h3>Delete this inspiration?</h3>
+        <p className="nx-sheet-sub">
+          The media file and every candidate go with it. Exercises you already approved
+          stay in your library.
         </p>
+      </div>
+      {error === null ? null : (
+        <FieldError message={error} testId="inspiration-delete-error" />
       )}
-      <Button
-        variant="danger"
-        icon="trash"
-        disabled={busy}
-        data-testid="inspiration-delete-confirmed"
-        onClick={() => {
-          setBusy(true);
-          setError(null);
-          onConfirm()
-            .then(() => {
-              close();
-            })
-            .catch((cause: unknown) => {
-              // Asked for an account that has since left; nothing to say here.
-              if (isStaleAccountError(cause)) return;
-              setError(cause instanceof Error ? cause.message : "Could not delete it.");
-              setBusy(false);
-            });
-        }}
-      >
-        {busy ? "Deleting…" : "Delete"}
-      </Button>
-      <div style={{ height: 8 }} />
-      <Button
-        variant="ghost"
-        onClick={close}
-        data-autofocus
-        data-testid="inspiration-delete-cancel"
-      >
-        Keep it
-      </Button>
+      <div className="grid gap-2">
+        <Button
+          variant="danger"
+          icon="trash"
+          className="w-full"
+          disabled={busy}
+          data-testid="inspiration-delete-confirmed"
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            onConfirm()
+              .then(() => {
+                close();
+              })
+              .catch((cause: unknown) => {
+                // Asked for an account that has since left; nothing to say here.
+                if (isStaleAccountError(cause)) return;
+                setError(
+                  cause instanceof Error ? cause.message : "Could not delete it.",
+                );
+                setBusy(false);
+              });
+          }}
+        >
+          {busy ? "Deleting…" : "Delete"}
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={close}
+          data-autofocus
+          data-testid="inspiration-delete-cancel"
+        >
+          Keep it
+        </Button>
+      </div>
     </div>
   );
 }
@@ -650,7 +693,7 @@ function DeleteConfirm({
 function MediaPreview({ detail }: { detail: InspirationDetail }) {
   if (detail.media === null) {
     return (
-      <p className="muted small" data-testid="inspiration-no-media">
+      <p className="nx-box-text" data-testid="inspiration-no-media">
         No media is attached to this entry yet.
       </p>
     );
@@ -660,15 +703,12 @@ function MediaPreview({ detail }: { detail: InspirationDetail }) {
     // No caption track: this is a clip the reader saved or filmed, and there is
     // nothing to caption it from. The exercise is named in text beside it.
     return (
-      <div className="exmedia">
+      <div className="nx-saved-media">
         <video
           controls
           playsInline
           preload="metadata"
           src={detail.media.url}
-          // The shared media box styles an `img`; a video takes the same
-          // rectangle rather than a stylesheet rule for one screen.
-          style={{ width: "100%", height: 320, display: "block" }}
           data-testid="inspiration-media"
         />
       </div>
@@ -676,7 +716,7 @@ function MediaPreview({ detail }: { detail: InspirationDetail }) {
   }
 
   return (
-    <div className="exmedia" data-testid="inspiration-media">
+    <div className="nx-saved-media" data-testid="inspiration-media">
       {/* eslint-disable-next-line @next/next/no-img-element -- user media served
           by the app's own private route; next/image would re-encode it and
           needs a configured loader for this path. */}
@@ -731,19 +771,28 @@ export function InspirationReviewScreen({
   );
 
   return (
-    <main className="page" data-testid="inspiration-review">
-      <div className="hdr back">
-        <Link href="/inspiration" className="iconbtn" aria-label="Back to the inbox">
+    <main className="nx-page" data-testid="inspiration-review">
+      <header className="nx-pagehdr">
+        <Link href="/inspiration" className="nx-iconbtn" aria-label="Back to the inbox">
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>{entry === null ? "Inspiration" : entryTitle(entry)}</h1>
-          <div className="sub">{entry === null ? "Loading…" : statusLabel(entry)}</div>
+          <p className="nx-pagehdr-sub nx-run-status">
+            {entry === null ? (
+              "Loading…"
+            ) : (
+              <>
+                <RunIcon state={runState(entry)} />
+                {statusLabel(entry)}
+              </>
+            )}
+          </p>
         </div>
         {entry === null ? null : (
           <button
             type="button"
-            className="iconbtn"
+            className="nx-iconbtn"
             aria-label="Delete this inspiration"
             data-testid="inspiration-delete"
             onClick={() => {
@@ -755,84 +804,89 @@ export function InspirationReviewScreen({
             <Icon name="trash" />
           </button>
         )}
-      </div>
+      </header>
 
-      {detail.isPending ? (
-        <p className="muted small" data-testid="inspiration-loading">
-          Loading…
-        </p>
-      ) : null}
+      <div className="grid gap-4">
+        {detail.isPending ? (
+          <p className="nx-boxnote" data-testid="inspiration-loading">
+            Loading…
+          </p>
+        ) : null}
 
-      {detail.isError ? (
-        <p className="muted small" data-testid="inspiration-load-error">
-          Could not load this inspiration. It needs a connection.
-        </p>
-      ) : null}
+        {detail.isError ? (
+          <p className="nx-boxnote" data-testid="inspiration-load-error">
+            Could not load this inspiration. It needs a connection.
+          </p>
+        ) : null}
 
-      {entry === null ? null : (
-        <>
-          <section className="card">
-            <div className="row between" style={{ gap: 8 }}>
-              <span className="t-head">What you saved</span>
-              <span className={statusTone(entry)}>{statusLabel(entry)}</span>
-            </div>
-            <MediaPreview detail={entry} />
-            {entry.sourceUrl === null ? null : (
-              <p className="small dim">{entry.sourceUrl}</p>
-            )}
-            {entry.notes === null || entry.notes === "" ? null : (
-              <p className="small">{entry.notes}</p>
-            )}
+        {entry === null ? null : (
+          <>
+            <section className="nx-box">
+              <h2 className="nx-box-head">What you saved</h2>
+              <MediaPreview detail={entry} />
+              {entry.sourceUrl === null ? null : (
+                <p className="nx-box-text nx-saved-url">{entry.sourceUrl}</p>
+              )}
+              {entry.notes === null || entry.notes === "" ? null : (
+                <p className="nx-box-text nx-saved-notes">{entry.notes}</p>
+              )}
+            </section>
+
             {entry.failureReason === null ? null : (
-              <p className="small err" role="alert" data-testid="inspiration-failure">
+              <p
+                className="nx-boxnote"
+                data-tone="error"
+                role="alert"
+                data-testid="inspiration-failure"
+              >
                 {failureCopy(entry.failureReason)}
               </p>
             )}
-          </section>
 
-          {candidates.length === 0 ? (
-            entry.status === "failed" ? (
-              <p className="muted small" data-testid="inspiration-nothing-to-review">
-                There is nothing to review on this entry.
-              </p>
-            ) : (
-              <NameForm inspirationId={inspirationId} />
-            )
-          ) : (
-            candidates.map((candidate) =>
-              candidate.status === "pending_review" ? (
-                <CandidateCard
-                  key={candidate.id}
-                  candidate={candidate}
-                  taxonomy={taxonomy}
-                  deciding={decidingId === candidate.id && decide.isPending}
-                  error={
-                    decide.isError &&
-                    !isStaleAccountError(decide.error) &&
-                    decidingId === candidate.id
-                      ? decide.error.message === ""
-                        ? "Could not record that decision."
-                        : decide.error.message
-                      : null
-                  }
-                  onDecide={(decision) => {
-                    setDecidingId(candidate.id);
-                    decide.mutate({ candidateId: candidate.id, decision });
-                  }}
-                />
+            {candidates.length === 0 ? (
+              entry.status === "failed" ? (
+                <p className="nx-boxnote" data-testid="inspiration-nothing-to-review">
+                  There is nothing to review on this entry.
+                </p>
               ) : (
-                <DecidedCandidate key={candidate.id} candidate={candidate} />
-              ),
-            )
-          )}
+                <NameForm inspirationId={inspirationId} />
+              )
+            ) : (
+              candidates.map((candidate) =>
+                candidate.status === "pending_review" ? (
+                  <CandidateCard
+                    key={candidate.id}
+                    candidate={candidate}
+                    taxonomy={taxonomy}
+                    deciding={decidingId === candidate.id && decide.isPending}
+                    error={
+                      decide.isError &&
+                      !isStaleAccountError(decide.error) &&
+                      decidingId === candidate.id
+                        ? decide.error.message === ""
+                          ? "Could not record that decision."
+                          : decide.error.message
+                        : null
+                    }
+                    onDecide={(decision) => {
+                      setDecidingId(candidate.id);
+                      decide.mutate({ candidateId: candidate.id, decision });
+                    }}
+                  />
+                ) : (
+                  <DecidedCandidate key={candidate.id} candidate={candidate} />
+                ),
+              )
+            )}
 
-          {candidates.length > 0 && undecided.length === 0 ? (
-            <p className="muted small" data-testid="inspiration-all-decided">
-              Every exercise on this entry has been decided.
-            </p>
-          ) : null}
-        </>
-      )}
+            {candidates.length > 0 && undecided.length === 0 ? (
+              <p className="nx-boxnote" data-testid="inspiration-all-decided">
+                Every exercise on this entry has been decided.
+              </p>
+            ) : null}
+          </>
+        )}
+      </div>
     </main>
   );
 }

@@ -1,20 +1,7 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/sheets.jsx `WorkoutDetail` — the title over a dot-joined meta
- * line, and one block per exercise with the name above what was performed),
- * licensed AGPL-3.0-or-later; see NOTICE.md.
- *
- * Adapted: a server-rendered route rather than a sheet, with no delete button
- * because CycleFit never rewrites a finished workout; and each exercise gets an
- * inset group listing every set rather than one joined line, because the sets
- * that were NOT performed have to be visible and openGym's format has nowhere
- * to put them.
- */
 import Link from "next/link";
 
-import { Row, Section } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Row, Section } from "@/components/nx";
 import {
   deferredSlotIdsOf,
   timeBudgetOf,
@@ -30,19 +17,21 @@ import { summarizeSet } from "@/lib/workouts/set-summary";
 import type { SessionDetail } from "@/server/repositories/session-history";
 
 /**
- * `/history/[sessionId]` — one workout as it was performed (§27 journey 14).
+ * `/history/[sessionId]`: one workout as it was performed (§27 journey 14),
+ * read as a record.
  *
- * Read-only, and that is a product rule rather than a missing feature. §17 says
- * history is never silently modified, and there is no operation for editing a
- * finished session — the substitution notice in the logger exists precisely
- * because the one thing that DOES rewrite history is the user's own deliberate
- * act, announced at the time.
+ * Nothing here edits. §17 keeps history from being silently changed, and
+ * there is no operation that rewrites a finished session; the logger's
+ * substitution notice exists because the one change history does take is the
+ * user's own, announced when it happens.
  *
- * Every set is shown, including the ones never completed. A plan asked for five
- * and three were done, and the two blanks are the most informative thing on the
- * screen: they are the difference between a workout that was finished and one
- * that was cut short, which the set count alone cannot say.
+ * Every planned set is listed, done or not. Three of five done is a workout
+ * cut short, and the blank rows are what says so; a set count alone cannot.
  */
+
+type Exercise = SessionDetail["exercises"][number];
+type TargetSet = NonNullable<Exercise["targetSnapshot"]>["sets"][number];
+type Unit = ReturnType<typeof entryUnitFor>;
 
 export function SessionDetailScreen({
   session,
@@ -53,10 +42,9 @@ export function SessionDetailScreen({
 }) {
   const unit = entryUnitFor(unitSystem);
   const duration = formatSessionDuration(session.startedAt, session.completedAt);
-
-  const timeBudget = timeBudgetOf(session.startContext);
+  const budget = timeBudgetOf(session.startContext);
   const deferredIds = new Set(deferredSlotIdsOf(session.startContext));
-  const deferredSlots =
+  const deferred =
     session.startContext?.baseSlots.filter((slot) => deferredIds.has(slot.id)) ?? [];
 
   const meta = [
@@ -67,214 +55,202 @@ export function SessionDetailScreen({
   ].join(" · ");
 
   return (
-    <main className="page">
-      <div className="hdr back">
-        {/*
-          Back to the History segment rather than to `/history`, which is now a
-          redirect: a back button that bounces through a redirect is a back
-          button that can be seen doing it.
-        */}
+    <main className="nx-page">
+      <header className="nx-pagehdr">
+        {/* To the Stats History tab directly: `/history` only redirects
+            there, and a back button seen bouncing is a broken one. */}
         <Link
           href="/stats?tab=history"
-          className="iconbtn"
+          className="nx-iconbtn"
           aria-label="Back to history"
           data-testid="detail-history-link"
         >
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>{session.dayName ?? "Unplanned workout"}</h1>
-          <div className="sub" data-testid="detail-meta">
+          <p className="nx-pagehdr-sub" data-testid="detail-meta">
             {meta}
-          </div>
-        </div>
-      </div>
-
-      {/*
-        Both scales, when they were answered. `finish_session` may have
-        overwritten what `start_session` recorded, or left it — either way the
-        column holds one answer and this reports it without claiming when it was
-        given, because the row does not say.
-      */}
-      {session.energy === null && session.soreness === null ? null : (
-        <div className="detail-tags" data-testid="detail-scales">
-          {session.energy === null ? null : (
-            <span className="tag">Energy {session.energy}/5</span>
-          )}
-          {session.soreness === null ? null : (
-            <span className="tag">Soreness {session.soreness}/5</span>
-          )}
-        </div>
-      )}
-
-      {session.notes === null ? null : (
-        <p className="sect-note" data-testid="detail-notes">
-          {session.notes}
-        </p>
-      )}
-
-      {/*
-        A workout that was deliberately shortened, said before the exercises
-        rather than after them.
-
-        Without this the history of such a session is a plan with blocks
-        missing, which reads as work abandoned — and the deferred exercises have
-        no logs at all, so there is nothing further down the page for them to be
-        listed among. The names come from the frozen context, which is the only
-        record of what the day originally asked for.
-      */}
-      {timeBudget === null ? null : (
-        <div data-testid="detail-time-budget">
-          <div className="detail-tags">
-            <span className="tag">Shortened to {timeBudget.budgetMinutes} min</span>
-          </div>
-          <p className="sect-note">
-            {`You asked for ${String(timeBudget.budgetMinutes)} minutes. About ${String(timeBudget.acceptedEstimatedMinutes)} min of work was accepted from a day estimated at ${String(timeBudget.baseEstimatedMinutes)} min.`}
           </p>
-          {deferredSlots.length === 0 ? null : (
-            <Section title="Deferred" testId="detail-deferred">
-              {deferredSlots.map((slot) => (
-                <Row
-                  key={slot.id}
-                  testId={`detail-deferred-${slot.id}`}
-                  icon="clock"
-                  title={slot.name}
-                  value={`${String(slot.workingSets.length)} sets`}
-                />
-              ))}
-            </Section>
-          )}
         </div>
-      )}
+      </header>
 
-      {session.exercises.length === 0 ? (
-        <div className="empty" data-testid="detail-empty">
-          <div className="ico">
-            <Icon name="dumbbell" />
+      <div className="grid gap-4">
+        {/* The check-in answers the row holds. Finishing may have replaced
+            what starting recorded; the column keeps one answer and does not
+            say when it was given, so neither does this. */}
+        {session.energy === null && session.soreness === null ? null : (
+          <div className="flex flex-wrap gap-2" data-testid="detail-scales">
+            {session.energy === null ? null : (
+              <span className="nx-label tabular-nums">Energy {session.energy}/5</span>
+            )}
+            {session.soreness === null ? null : (
+              <span className="nx-label tabular-nums">
+                Soreness {session.soreness}/5
+              </span>
+            )}
           </div>
-          Nothing was logged in this workout.
-        </div>
-      ) : (
-        <div data-testid="detail-exercise-list">
-          {session.exercises.map((exercise) => (
-            <Section
-              key={exercise.id}
-              testId={`detail-exercise-${exercise.id}`}
-              {...(exercise.notes === null ? {} : { footer: exercise.notes })}
-            >
-              <Row
-                icon="dumbbell"
-                title={
-                  <span data-testid={`detail-name-${exercise.id}`}>
-                    {exercise.name}
-                  </span>
-                }
-                /*
-                  Said on the row, because a substituted exercise keeps the plan
-                  slot it replaced — so without this the workout reads as though
-                  the plan had asked for whatever was actually performed.
-                */
-                {...(exercise.substituted
-                  ? {
-                      subtitle: (
-                        <span data-testid={`detail-substituted-${exercise.id}`}>
-                          Substituted
-                          {exercise.substitutionReason
-                            ? ` — ${exercise.substitutionReason}`
-                            : ""}
-                        </span>
-                      ),
-                    }
-                  : {})}
-              >
-                {exercise.painFlag ? (
-                  <span
-                    className="tag warn"
-                    data-testid={`detail-pain-${exercise.id}`}
-                    aria-label="Pain flagged"
-                  >
-                    <Icon name="info" aria-hidden="true" />
-                    Pain
-                  </span>
-                ) : null}
-              </Row>
+        )}
 
-              <p
-                className="sect-note"
-                data-testid={`detail-target-provenance-${exercise.id}`}
-              >
-                {exercise.targetSnapshot
-                  ? exercise.targetSnapshot.exerciseId !== exercise.exerciseId
-                    ? "Targets inherited from the original exercise; not grading the replacement."
-                    : "Targets captured at workout start. Completed values are shown separately."
-                  : "Historical targets unknown — this workout did not capture its prescription."}
-              </p>
-              {exercise.targetSnapshot?.sets.map((target) => (
-                <Row
-                  key={`target-${target.setNumber}-${target.side}`}
-                  testId={`detail-target-${exercise.id}-${target.setNumber}-${target.side}`}
-                  title={`Target ${target.isWarmup ? "warm-up" : `set ${target.setNumber}`}`}
-                  value={summarizeSet(
-                    {
-                      ...target.values,
-                      side: target.side,
-                      isWarmup: target.isWarmup,
-                      bodyweightKg: null,
-                      loadKg: target.values.loadKg?.toString() ?? null,
-                      addedLoadKg: target.values.addedLoadKg?.toString() ?? null,
-                      assistedLoadKg: target.values.assistedLoadKg?.toString() ?? null,
-                      distanceM: target.values.distanceM?.toString() ?? null,
-                      speedKmh: target.values.speedKmh?.toString() ?? null,
-                      inclinePct: target.values.inclinePct?.toString() ?? null,
-                      rpe: target.values.rpe?.toString() ?? null,
-                      effortScale:
-                        target.values.rir !== null
-                          ? "rir"
-                          : target.values.rpe !== null
-                            ? "rpe"
-                            : null,
-                    },
-                    unit,
-                  )}
-                  subtitle={
-                    [
-                      ...new Set(
-                        Object.values(target.sources).filter(
-                          (source) => source !== "unknown",
-                        ),
-                      ),
-                    ].join(" · ") || "Unknown values"
-                  }
-                />
-              ))}
+        {session.notes === null ? null : (
+          <p className="nx-exnote" data-testid="detail-notes">
+            {session.notes}
+          </p>
+        )}
 
-              {/*
-                A unilateral pair shares one set number, so both rows carry the
-                same label — the side that tells them apart is in the summary,
-                which is where `summarizeSet` puts it.
-              */}
-              {exercise.sets.map((set) => (
-                <Row
-                  key={set.id}
-                  testId={`detail-set-${set.id}`}
-                  title={
-                    <span className="muted">
-                      {set.isWarmup ? "Warm-up" : `Set ${String(set.setNumber)}`}
-                    </span>
-                  }
-                  value={
-                    set.completed ? (
-                      summarizeSet(set, unit)
-                    ) : (
-                      <span className="dim">not logged</span>
-                    )
-                  }
-                />
-              ))}
-            </Section>
-          ))}
-        </div>
-      )}
+        {/* A day deliberately shortened says so before the exercises. The
+            deferred ones were never logged, so without this they would simply
+            be missing and the workout would read as abandoned. Their names
+            come from the frozen start context, the only record of what the
+            day first asked for. */}
+        {budget === null ? null : (
+          <section className="grid gap-2" data-testid="detail-time-budget">
+            <div className="flex">
+              <span className="nx-label">
+                <Icon name="clock" />
+                Shortened to {budget.budgetMinutes} min
+              </span>
+            </div>
+            <p className="nx-exnote">
+              {`You asked for ${String(budget.budgetMinutes)} minutes. About ${String(budget.acceptedEstimatedMinutes)} min of work was accepted from a day estimated at ${String(budget.baseEstimatedMinutes)} min.`}
+            </p>
+            {deferred.length === 0 ? null : (
+              <Section title="Deferred" testId="detail-deferred">
+                {deferred.map((slot) => (
+                  <Row
+                    key={slot.id}
+                    testId={`detail-deferred-${slot.id}`}
+                    icon="clock"
+                    title={slot.name}
+                    value={`${String(slot.workingSets.length)} sets`}
+                  />
+                ))}
+              </Section>
+            )}
+          </section>
+        )}
+
+        {session.exercises.length === 0 ? (
+          <div className="nx-box" data-testid="detail-empty">
+            <Row icon="dumbbell" title="Nothing was logged in this workout." />
+          </div>
+        ) : (
+          <div className="grid gap-4" data-testid="detail-exercise-list">
+            {session.exercises.map((exercise) => (
+              <ExerciseRecord key={exercise.id} exercise={exercise} unit={unit} />
+            ))}
+          </div>
+        )}
+      </div>
     </main>
+  );
+}
+
+/** One exercise: its name over what it was asked for and what was done. */
+function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) {
+  const snapshot = exercise.targetSnapshot;
+  const provenance = snapshot
+    ? snapshot.exerciseId !== exercise.exerciseId
+      ? "Targets inherited from the original exercise; not grading the replacement."
+      : "Targets captured at workout start. Completed values are shown separately."
+    : "Historical targets unknown — this workout did not capture its prescription.";
+
+  return (
+    <section data-testid={`detail-exercise-${exercise.id}`}>
+      <div className="nx-box">
+        <div className="nx-box-head nx-sethead">
+          <div className="nx-sethead-main">
+            <h2 data-testid={`detail-name-${exercise.id}`}>{exercise.name}</h2>
+            {/* A substitute keeps the slot it replaced; without this line the
+                workout would read as though the plan had asked for it. */}
+            {exercise.substituted ? (
+              <p data-testid={`detail-substituted-${exercise.id}`}>
+                Substituted
+                {exercise.substitutionReason ? ` — ${exercise.substitutionReason}` : ""}
+              </p>
+            ) : null}
+          </div>
+          {exercise.painFlag ? (
+            <span
+              className="nx-label"
+              data-tone="failed"
+              data-testid={`detail-pain-${exercise.id}`}
+              aria-label="Pain flagged"
+            >
+              <Icon name="info" aria-hidden="true" />
+              Pain
+            </span>
+          ) : null}
+        </div>
+
+        <p
+          className="nx-box-text"
+          data-testid={`detail-target-provenance-${exercise.id}`}
+        >
+          {provenance}
+        </p>
+
+        {snapshot?.sets.map((target) => (
+          <Row
+            key={`target-${target.setNumber}-${target.side}`}
+            className="nx-settarget"
+            testId={`detail-target-${exercise.id}-${target.setNumber}-${target.side}`}
+            title={`Target ${target.isWarmup ? "warm-up" : `set ${target.setNumber}`}`}
+            subtitle={sourcesOf(target)}
+            value={
+              <span className="tabular-nums">{summarizeTarget(target, unit)}</span>
+            }
+          />
+        ))}
+
+        {/* The two sides of a unilateral set share its number; the side is in
+            the summary, which is where `summarizeSet` writes it. */}
+        {exercise.sets.map((set) => (
+          <Row
+            key={set.id}
+            testId={`detail-set-${set.id}`}
+            title={set.isWarmup ? "Warm-up" : `Set ${String(set.setNumber)}`}
+            value={
+              set.completed ? (
+                <span className="tabular-nums">{summarizeSet(set, unit)}</span>
+              ) : (
+                <span data-state="missed">not logged</span>
+              )
+            }
+          />
+        ))}
+      </div>
+      {exercise.notes === null ? null : <p className="nx-box-foot">{exercise.notes}</p>}
+    </section>
+  );
+}
+
+/** Where each target value came from, once each; unknown ones are left out. */
+function sourcesOf(target: TargetSet): string {
+  const known = new Set(
+    Object.values(target.sources).filter((source) => source !== "unknown"),
+  );
+  return [...known].join(" · ") || "Unknown values";
+}
+
+/** A frozen target in the same words a performed set is summarised in. */
+function summarizeTarget(target: TargetSet, unit: Unit): string {
+  const values = target.values;
+  return summarizeSet(
+    {
+      ...values,
+      side: target.side,
+      isWarmup: target.isWarmup,
+      bodyweightKg: null,
+      loadKg: values.loadKg?.toString() ?? null,
+      addedLoadKg: values.addedLoadKg?.toString() ?? null,
+      assistedLoadKg: values.assistedLoadKg?.toString() ?? null,
+      distanceM: values.distanceM?.toString() ?? null,
+      speedKmh: values.speedKmh?.toString() ?? null,
+      inclinePct: values.inclinePct?.toString() ?? null,
+      rpe: values.rpe?.toString() ?? null,
+      effortScale: values.rir !== null ? "rir" : values.rpe !== null ? "rpe" : null,
+    },
+    unit,
   );
 }

@@ -17,15 +17,20 @@ import { Icon } from "@/components/icon";
  */
 export function HistoryImportLink() {
   return (
-    <Link href="/history/import" className="item" data-testid="history-import-link">
-      <span className="lrow-i">
+    <Link
+      href="/history/import"
+      className="nx-row"
+      data-tappable="true"
+      data-testid="history-import-link"
+    >
+      <span className="nx-row-icon">
         <Icon name="upload" />
       </span>
-      <div className="grow">
-        <div className="tt">Import a workout history</div>
-        <div className="ss">A CSV export from Strong</div>
-      </div>
-      <Icon name="chevronRight" className="chev" />
+      <span className="nx-row-main">
+        <span className="nx-row-title">Import a workout history</span>
+        <span className="nx-row-sub">A CSV export from Strong</span>
+      </span>
+      <Icon name="chevronRight" />
     </Link>
   );
 }
