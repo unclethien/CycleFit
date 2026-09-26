@@ -1,19 +1,10 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Stats.jsx `MuscleBalance` — the range Segmented, the
- * figure, the ranked bars and the "not trained" chips), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the load comes from a server
- * aggregate rather than a local store, and tapping a region opens a sheet
- * naming the exercises behind it instead of swapping one row inline.
- */
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { BodyMap, BodyMapLegend } from "@/components/body-map";
-import { Segmented } from "@/components/controls";
+import { Button, Row, Segmented } from "@/components/nx";
 import {
   levelsOf,
   rankRegions,
@@ -36,28 +27,28 @@ type MusclesResponse = {
   contributors: Partial<Record<BodyRegion, RegionContributor[]>>;
 };
 
-/** The three windows the plan asks for. The route accepts 1-365. */
+/** The three windows the plan asks for. The route accepts 1 to 365. */
 const RANGES = [
   { value: "7", label: "Week" },
   { value: "14", label: "14d" },
   { value: "28", label: "28d" },
 ];
 
-/** How many ranked bars sit under the figure before it becomes a list. */
+/** How many ranked bars sit under the figure. */
 const TOP_ROWS = 5;
 
+/** Cells in a ranked bar: the hardest-worked region fills all ten. */
+const BAR_CELLS = 10;
+
 /**
- * Body — where the training actually went, and where it keeps not going.
+ * Body: what the scale says, where the training went, and whether there is
+ * more of it than there was.
  *
- * The shading is relative to the hardest-worked region inside the selected
- * window, so the map reads as a balance rather than as a score. That is also
- * why the "not trained" chips are the point of the card: a dark shoulder is
- * only interesting next to a region that has no colour at all.
- *
- * The volume trend under it answers the question the map cannot: the map is one
- * window's distribution, and whether there is more work in it than there was a
- * month ago is a comparison between windows. They are two cards and two
- * windows on purpose — a balance is read over days and a trend over weeks.
+ * The map is shaded relative to the hardest-worked region in the window, so it
+ * reads as a balance rather than a score, and the regions nothing reached are
+ * the point of it. The volume trend below answers what one window cannot:
+ * more or less than a month ago. A balance is read over days and a trend over
+ * weeks, so they are two boxes with two windows.
  */
 export function BodySegment({ unit }: { unit: EntryUnit }) {
   const [days, setDays] = useState("14");
@@ -87,20 +78,17 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
 
   return (
     <>
-      {/* First on the tab: it is the fastest reading here and the only card
-          that holds an action. The balance and the trend follow. */}
+      {/* First: the fastest reading on the tab, and the only box with an
+          action. */}
       <BodyweightTrend unit={unit} />
 
-      <div className="card" data-testid="body-segment">
-        <h2>
-          Muscle balance{" "}
-          <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-            · by sets worked
-          </span>
+      <section className="nx-box" data-testid="body-segment">
+        <h2 className="nx-box-head">
+          Muscle balance <span className="nx-head-aside">· by sets worked</span>
         </h2>
 
         <Segmented
-          className="seg-range"
+          className="nx-range"
           options={RANGES}
           value={days}
           onChange={setDays}
@@ -108,10 +96,10 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
           testId="body-range"
         />
 
-        {muscles.isPending ? <p className="muted small">Loading…</p> : null}
+        {muscles.isPending ? <p className="nx-box-text">Loading…</p> : null}
 
         {muscles.isError ? (
-          <p className="muted small" data-testid="body-error">
+          <p className="nx-box-text" data-testid="body-error">
             Could not load your training. This reading needs a connection.
           </p>
         ) : null}
@@ -122,55 +110,63 @@ export function BodySegment({ unit }: { unit: EntryUnit }) {
             <BodyMapLegend />
 
             {worked.length === 0 ? (
-              <p className="muted small" data-testid="body-empty">
+              <p className="nx-box-text" data-testid="body-empty">
                 No completed sets in this period yet.
               </p>
             ) : (
-              worked.slice(0, TOP_ROWS).map((region) => (
-                <div className="mrow" key={region} data-testid={`body-row-${region}`}>
-                  <span className="nm">{REGION_NAMES[region]}</span>
-                  <span className="bar">
-                    <i
-                      style={{
-                        width: `${String(Math.round(((load[region] ?? 0) / hardest) * 100))}%`,
-                      }}
-                    />
-                  </span>
-                  <span className="v">{setsLabel(load[region] ?? 0)}</span>
-                </div>
-              ))
+              <div className="nx-ranks">
+                {worked.slice(0, TOP_ROWS).map((region) => {
+                  const sets = load[region] ?? 0;
+                  // At least one cell: a region in the ranking was worked.
+                  const filled = Math.max(1, Math.round((sets / hardest) * BAR_CELLS));
+                  return (
+                    <div
+                      className="nx-rank"
+                      key={region}
+                      data-testid={`body-row-${region}`}
+                    >
+                      <span>{REGION_NAMES[region]}</span>
+                      <span className="nx-rank-bar" aria-hidden="true">
+                        {Array.from({ length: BAR_CELLS }, (_, cell) => (
+                          <i
+                            key={cell}
+                            data-level={cell < filled ? levels[region] : undefined}
+                          />
+                        ))}
+                      </span>
+                      <span>{setsLabel(sets)}</span>
+                    </div>
+                  );
+                })}
+              </div>
             )}
 
             {worked.length > 0 && missed.length > 0 ? (
-              <>
-                <h4 className="sec" style={{ marginTop: 12 }}>
-                  Not trained in this period
-                </h4>
-                <div className="mchips" data-testid="body-missed">
+              <div className="nx-missed">
+                <h3>Not trained in this period</h3>
+                <div data-testid="body-missed">
                   {missed.map((region) => (
-                    <span className="mchip miss" key={region}>
+                    <span className="nx-label" key={region}>
                       {REGION_NAMES[region]}
                     </span>
                   ))}
                 </div>
-              </>
+              </div>
             ) : null}
 
             {worked.length > 0 && missed.length === 0 ? (
-              <p className="muted small" style={{ marginTop: 10 }}>
-                Every region got some work in this period.
-              </p>
+              <p className="nx-box-text">Every region got some work in this period.</p>
             ) : null}
           </>
         ) : null}
-      </div>
+      </section>
 
       <VolumeTrend unit={unit} />
     </>
   );
 }
 
-/** What put the colour in one region — the answer behind the picture. */
+/** What put the colour in one region: the answer behind the picture. */
 function RegionSheet({
   region,
   sets,
@@ -183,39 +179,37 @@ function RegionSheet({
   close: () => void;
 }) {
   return (
-    <div data-testid={`region-sheet-${region}`}>
-      <h3>{REGION_NAMES[region]}</h3>
-      <div className="small dim sheet-sub">{setsLabel(sets)} in this period</div>
+    <div className="grid gap-4" data-testid={`region-sheet-${region}`}>
+      <div>
+        <h3>{REGION_NAMES[region]}</h3>
+        <p className="nx-sheet-sub">{setsLabel(sets)} in this period</p>
+      </div>
 
       {contributors.length === 0 ? (
-        <p className="muted small">Nothing you logged in this period worked it.</p>
+        <p className="nx-sheet-note">Nothing you logged in this period worked it.</p>
       ) : (
-        <div className="sect-b">
+        <div className="nx-box">
           {contributors.map((exercise) => (
-            <div
-              className="mrow"
+            <Row
               key={exercise.exerciseId}
-              data-testid={`region-exercise-${exercise.exerciseId}`}
-            >
-              <span className="nm">{exercise.exerciseName}</span>
-              <span className="v">{setsLabel(exercise.sets)}</span>
-            </div>
+              testId={`region-exercise-${exercise.exerciseId}`}
+              title={exercise.exerciseName}
+              value={<span className="tabular-nums">{setsLabel(exercise.sets)}</span>}
+            />
           ))}
         </div>
       )}
 
-      <button type="button" className="btn" onClick={close}>
+      <Button className="w-full" onClick={close}>
         Done
-      </button>
+      </Button>
     </div>
   );
 }
 
 /**
- * Effective sets, to one decimal.
- *
- * A supporting muscle is worth 0.4 of a set, so these are rarely whole numbers
- * and rounding them to integers would report three sets of work as two.
+ * Effective sets, to one decimal. A supporting muscle is worth 0.4 of a set,
+ * so whole numbers would report three sets of work as two.
  */
 function setsLabel(sets: number): string {
   const rounded = Math.round(sets * 10) / 10;

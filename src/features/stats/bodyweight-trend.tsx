@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { Button } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { LineChart, type ChartPoint } from "@/features/stats/line-chart";
 import { openSheet } from "@/features/ui/sheet-store";
@@ -104,18 +105,25 @@ export function BodyweightTrend({ unit }: { unit: EntryUnit }) {
   };
 
   return (
-    <div className="card" data-testid="bodyweight-trend">
-      <h2>
-        Body weight{" "}
-        <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-          · what you weighed, day by day
-        </span>
-      </h2>
+    <section className="nx-box" data-testid="bodyweight-trend">
+      <div className="nx-box-head nx-headbar">
+        <h2>
+          Body weight <span className="nx-head-aside">· day by day</span>
+        </h2>
+        <Button
+          size="sm"
+          icon="plus"
+          onClick={openWeighIn}
+          data-testid="bodyweight-log"
+        >
+          Log weight
+        </Button>
+      </div>
 
-      {series.isPending ? <p className="muted small">Loading…</p> : null}
+      {series.isPending ? <p className="nx-box-text">Loading…</p> : null}
 
       {series.isError ? (
-        <p className="muted small" data-testid="bodyweight-trend-error">
+        <p className="nx-box-text" data-testid="bodyweight-trend-error">
           Could not load your weigh-ins. This reading needs a connection.
         </p>
       ) : null}
@@ -123,16 +131,7 @@ export function BodyweightTrend({ unit }: { unit: EntryUnit }) {
       {series.isSuccess ? (
         <Series entries={entries} latest={latest} unit={unit} />
       ) : null}
-
-      <button
-        type="button"
-        className="btn ghost sm"
-        onClick={openWeighIn}
-        data-testid="bodyweight-log"
-      >
-        Log weight
-      </button>
-    </div>
+    </section>
   );
 }
 
@@ -148,7 +147,7 @@ function Series({
 }) {
   if (latest === null || entries.length === 0) {
     return (
-      <p className="muted small" data-testid="bodyweight-empty">
+      <p className="nx-box-text" data-testid="bodyweight-empty">
         No weigh-ins yet.
       </p>
     );
@@ -161,54 +160,66 @@ function Series({
     t: localMidnight(entry.measuredOn),
     y: fromKilograms(entry.weightKg, unit),
   }));
-  const recent = entries.slice(-RECENT_ROWS).reverse();
+  // Newest first, each with the step from the reading before it.
+  const recent = entries
+    .map((entry, index) => ({ entry, before: index > 0 ? entries[index - 1]! : null }))
+    .slice(-RECENT_ROWS)
+    .reverse();
 
   return (
     <>
-      <div className="bw-read" data-testid="bodyweight-current">
-        {weightLabel(current)}
-        <span className="u"> {unit}</span>
-      </div>
+      <p className="nx-bw-now" data-testid="bodyweight-current">
+        <b>{weightLabel(current)}</b>
+        <span> {unit}</span>
+      </p>
 
-      <p className="muted small" data-testid="bodyweight-since">
+      <p className="nx-bw-since" data-testid="bodyweight-since">
         {dayDate(latest.measuredOn, 0)}
         {entries.length > 1
           ? ` · ${changeLine(current - since, unit, oldest.measuredOn)}`
           : ""}
       </p>
 
-      {entries.length === 1 ? (
-        <p className="muted small" data-testid="bodyweight-single">
-          One reading so far — the trend starts at your second.
-        </p>
-      ) : (
-        /*
-         * `LineChart` does draw a lone point as a centred dot, but one dot is
-         * not a trend and the sentence above is the more useful thing to show.
-         */
-        <div className="chart">
-          <LineChart
-            points={points}
-            height={150}
-            unit={unit}
-            label={`${String(points.length)} weigh-ins plotted in ${unit}`}
-            testId="bodyweight-chart"
-          />
-        </div>
-      )}
+      {/* Drawn from the first reading: the lone point sits where the line
+          will start, so the second weigh-in extends it rather than making it
+          appear. */}
+      <LineChart
+        points={points}
+        height={150}
+        unit={unit}
+        fill={false}
+        label={`${String(points.length)} ${points.length === 1 ? "weigh-in" : "weigh-ins"} plotted in ${unit}`}
+        testId="bodyweight-chart"
+      />
 
-      {recent.map((entry) => (
-        <div
-          className="mrow"
-          key={entry.measuredOn}
-          data-testid={`bodyweight-entry-${entry.measuredOn}`}
-        >
-          <span className="nm">{dayDate(entry.measuredOn, 0)}</span>
-          <span className="v">
-            {weightLabel(fromKilograms(entry.weightKg, unit))} {unit}
-          </span>
-        </div>
-      ))}
+      {entries.length === 1 ? (
+        <p className="nx-bw-first" data-testid="bodyweight-single">
+          One reading so far. The line joins it at your second weigh-in.
+        </p>
+      ) : null}
+
+      <div className="nx-bw-rows">
+        {recent.map(({ entry, before }) => (
+          <div
+            className="nx-bw-row"
+            key={entry.measuredOn}
+            data-testid={`bodyweight-entry-${entry.measuredOn}`}
+          >
+            <span>{dayDate(entry.measuredOn, 0)}</span>
+            <span>
+              {before === null
+                ? ""
+                : stepLabel(
+                    fromKilograms(entry.weightKg, unit) -
+                      fromKilograms(before.weightKg, unit),
+                  )}
+            </span>
+            <b>
+              {weightLabel(fromKilograms(entry.weightKg, unit))} {unit}
+            </b>
+          </div>
+        ))}
+      </div>
     </>
   );
 }
@@ -222,6 +233,13 @@ function Series({
  */
 function weightLabel(value: number): string {
   return formatLoad(Math.round(value * 10) / 10);
+}
+
+/** The step from one reading to the next, signed; blank when it did not move. */
+function stepLabel(change: number): string {
+  const rounded = Math.round(change * 10) / 10;
+  if (rounded === 0) return "";
+  return `${rounded > 0 ? "+" : "−"}${String(Math.abs(rounded))}`;
 }
 
 /** `−1.8 kg since Thu, 12 Mar`, in the reader's own unit. */

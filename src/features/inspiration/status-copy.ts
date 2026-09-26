@@ -39,14 +39,20 @@ export function statusLabel(
     : STATUS_LABELS[entry.status];
 }
 
-/** The chip's tone: settled is the accent, failed a caution. */
+/**
+ * The status label's tone: approved is work done, failed is the one red, the
+ * two states that wait on the reader are amber, and analysing is "now".
+ * Queued and rejected stay neutral.
+ */
 export function statusTone(
   entry: Pick<InspirationListItem, "status" | "needsUpload">,
-): string {
-  if (entry.status === "failed") return "tag warn";
-  if (entry.status === "approved") return "tag acc";
-  if (entry.needsUpload && entry.status === "pending") return "tag warn";
-  return "tag";
+): "ok" | "failed" | "attn" | "now" | undefined {
+  if (entry.status === "failed") return "failed";
+  if (entry.status === "approved") return "ok";
+  if (entry.status === "needs_review") return "attn";
+  if (entry.needsUpload && entry.status === "pending") return "attn";
+  if (entry.status === "processing") return "now";
+  return undefined;
 }
 
 /**

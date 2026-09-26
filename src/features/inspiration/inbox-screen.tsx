@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
-import { Button, TextField } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { Button, FieldError, TextField } from "@/components/nx";
+import { RunIcon, runState } from "@/features/inspiration/run-status";
 import {
   entryTitle,
   statusLabel,
@@ -27,7 +28,9 @@ import {
 import { inspirationKeys } from "@/lib/query/keys";
 
 /**
- * `/inspiration` — the inbox: what you saved, and what became of it.
+ * `/inspiration`, the inbox: what you saved, and what became of it, read as a
+ * run history. Each saved clip is a run with a status icon and the step it is
+ * on, grouped under the day it was saved.
  *
  * Two ways in, one queue out. A link is resolved server-side and may come back
  * asking for the file instead — platform pages cannot be downloaded without a
@@ -102,14 +105,14 @@ function NeedsUploadPrompt({ inspirationId }: { inspirationId: string }) {
   });
 
   return (
-    <div className="q" data-testid={`inspiration-upload-${inspirationId}`}>
-      <p className="small dim">
+    <div className="nx-run-upload" data-testid={`inspiration-upload-${inspirationId}`}>
+      <p className="nx-form-note">
         This link could not be downloaded. Save the video or a photo from the app you
         found it in, then attach it here.
       </p>
       <input
         type="file"
-        className="field"
+        className="nx-file"
         accept={ACCEPT}
         aria-label="Attach the media for this link"
         onChange={(event) => {
@@ -117,22 +120,25 @@ function NeedsUploadPrompt({ inspirationId }: { inspirationId: string }) {
         }}
       />
       {upload.isError ? (
-        <p className="small err" role="alert">
-          {errorCopy(upload.error, "Could not attach that file.")}
-        </p>
+        <FieldError
+          message={errorCopy(upload.error, "Could not attach that file.")}
+          testId={`inspiration-upload-error-${inspirationId}`}
+        />
       ) : null}
-      <Button
-        variant="tinted"
-        size="sm"
-        icon="upload"
-        disabled={file === null || upload.isPending}
-        onClick={() => {
-          if (file === null) return;
-          upload.mutate(file);
-        }}
-      >
-        {upload.isPending ? "Attaching…" : "Attach file"}
-      </Button>
+      <div>
+        <Button
+          variant="tinted"
+          size="sm"
+          icon="upload"
+          disabled={file === null || upload.isPending}
+          onClick={() => {
+            if (file === null) return;
+            upload.mutate(file);
+          }}
+        >
+          {upload.isPending ? "Attaching…" : "Attach file"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -149,28 +155,97 @@ function candidateLine(entry: InspirationListItem): string {
     : `${found}, ${String(entry.candidates.pendingReview)} to review`;
 }
 
-function EntryCard({ entry }: { entry: InspirationListItem }) {
+/**
+ * One saved clip as a ruled row: its status icon, its title and status word,
+ * and the step it is on. The row is the way into the review; the upload
+ * control a link needs sits under it, outside the link, so choosing a file
+ * never opens the entry.
+ */
+function RunRow({ entry }: { entry: InspirationListItem }) {
+  const statusId = useId();
+  const stepId = useId();
+  const title = entryTitle(entry);
+
   return (
-    <section className="card" data-testid={`inspiration-item-${entry.id}`}>
-      <div className="row between" style={{ gap: 8 }}>
-        <span className="t-head">{entryTitle(entry)}</span>
-        <span
-          className={statusTone(entry)}
-          data-testid={`inspiration-status-${entry.id}`}
-        >
-          {statusLabel(entry)}
+    <div className="nx-run" data-testid={`inspiration-item-${entry.id}`}>
+      <Link
+        href={`/inspiration/${entry.id}`}
+        className="nx-run-link"
+        aria-label={`Open ${title}`}
+        aria-describedby={`${statusId} ${stepId}`}
+      >
+        <RunIcon state={runState(entry)} />
+        <span className="nx-run-main">
+          <span className="nx-run-title">
+            <b>{title}</b>
+            <span
+              className={
+                entry.status === "approved" ? "nx-label nx-run-ok" : "nx-label"
+              }
+              data-tone={statusTone(entry)}
+              id={statusId}
+              data-testid={`inspiration-status-${entry.id}`}
+            >
+              {statusLabel(entry)}
+            </span>
+          </span>
+          <span className="nx-run-step" id={stepId}>
+            {candidateLine(entry)}
+          </span>
         </span>
-      </div>
-      <p className="small dim">{candidateLine(entry)}</p>
-
-      {entry.needsUpload ? <NeedsUploadPrompt inspirationId={entry.id} /> : null}
-
-      <Link href={`/inspiration/${entry.id}`} className="btn ghost sm">
-        Open
         <Icon name="chevronRight" />
       </Link>
-    </section>
+
+      {entry.needsUpload ? <NeedsUploadPrompt inspirationId={entry.id} /> : null}
+    </div>
   );
+}
+
+/** The day a run was saved, as a heading: Today, Yesterday, or its date. */
+function dayHeading(createdAt: string, today: number): string {
+  const day = new Date(createdAt);
+  const midnight = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const ago = Math.round((today - midnight) / 86_400_000);
+  if (ago === 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  return day.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(day.getFullYear() === new Date(today).getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+/**
+ * The device's local midnight, or null on the server and while hydrating:
+ * which day a run falls on depends on the device's clock and zone, and a
+ * heading worked out on the server would disagree with the device reading it.
+ */
+const subscribeToNothing = () => () => {};
+function useDeviceToday(): number | null {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    },
+    () => null,
+  );
+}
+
+/**
+ * Runs in the order they came, split wherever the day changes. Before the
+ * device's day is known they share one box with no heading.
+ */
+function groupByDay(items: readonly InspirationListItem[], today: number | null) {
+  const days: { heading: string | null; entries: InspirationListItem[] }[] = [];
+  for (const entry of items) {
+    const heading = today === null ? null : dayHeading(entry.createdAt, today);
+    const last = days.at(-1);
+    if (last !== undefined && last.heading === heading) last.entries.push(entry);
+    else days.push({ heading, entries: [entry] });
+  }
+  return days;
 }
 
 export function InboxScreen({
@@ -251,124 +326,142 @@ export function InboxScreen({
   });
 
   const canSubmit = (url.trim() !== "" || file !== null) && !submit.isPending;
+  const today = useDeviceToday();
 
   return (
-    <main className="page" data-testid="inspiration-screen">
-      <div className="hdr back">
-        <Link href="/library" className="iconbtn" aria-label="Back to library">
+    <main className="nx-page" data-testid="inspiration-screen">
+      <header className="nx-pagehdr">
+        <Link href="/library" className="nx-iconbtn" aria-label="Back to library">
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>Inspiration</h1>
-          <div className="sub">Save an exercise from a video, a photo or a link</div>
-        </div>
-      </div>
-
-      <section className="card">
-        <h2>Add something</h2>
-
-        <div className="q">
-          <label className="lbl" htmlFor="inspiration-url">
-            Link
-          </label>
-          <TextField
-            id="inspiration-url"
-            type="url"
-            inputMode="url"
-            placeholder="https://…"
-            maxLength={2000}
-            value={url}
-            onChange={(event) => {
-              setUrl(event.target.value);
-            }}
-            data-testid="inspiration-url"
-          />
-          <p className="small dim">
-            Instagram, TikTok and YouTube links cannot be downloaded, so those ask you
-            for the file. A direct link to a video or photo is fetched.
+          <p className="nx-pagehdr-sub">
+            Save an exercise from a video, a photo or a link
           </p>
         </div>
+      </header>
 
-        <div className="q">
-          <label className="lbl" htmlFor="inspiration-file">
-            Or a file from this device
-          </label>
-          <input
-            id="inspiration-file"
-            ref={fileInput}
-            type="file"
-            className="field"
-            accept={ACCEPT}
-            capture="environment"
-            onChange={(event) => {
-              setFile(event.target.files?.[0] ?? null);
-            }}
-            data-testid="inspiration-file"
-          />
-        </div>
+      <div className="grid gap-4">
+        <section className="nx-box">
+          <h2 className="nx-box-head">Add something</h2>
+          <div className="nx-box-body">
+            <div className="nx-field">
+              <label className="nx-field-label" htmlFor="inspiration-url">
+                Link
+              </label>
+              <TextField
+                id="inspiration-url"
+                type="url"
+                inputMode="url"
+                placeholder="https://…"
+                maxLength={2000}
+                value={url}
+                onChange={(event) => {
+                  setUrl(event.target.value);
+                }}
+                data-testid="inspiration-url"
+              />
+              <p className="nx-form-note">
+                Instagram, TikTok and YouTube links cannot be downloaded, so those ask
+                you for the file. A direct link to a video or photo is fetched.
+              </p>
+            </div>
 
-        <div className="q">
-          <label className="lbl" htmlFor="inspiration-title">
-            Title (optional)
-          </label>
-          <TextField
-            id="inspiration-title"
-            type="text"
-            placeholder="e.g. Bulgarian split squat"
-            maxLength={120}
-            value={title}
-            onChange={(event) => {
-              setTitle(event.target.value);
-            }}
-            data-testid="inspiration-title"
-          />
-        </div>
+            <div className="nx-field">
+              <label className="nx-field-label" htmlFor="inspiration-file">
+                Or a file from this device
+              </label>
+              <input
+                id="inspiration-file"
+                ref={fileInput}
+                type="file"
+                className="nx-file"
+                accept={ACCEPT}
+                capture="environment"
+                onChange={(event) => {
+                  setFile(event.target.files?.[0] ?? null);
+                }}
+                data-testid="inspiration-file"
+              />
+            </div>
 
-        {aiEnabled ? (
-          <p className="small dim" data-testid="inspiration-ai-note">
-            The clip is analysed and comes back as one or more exercises to review.
-            Nothing is added to your library until you say so.
-          </p>
-        ) : (
-          <p className="small dim" data-testid="inspiration-ai-off">
-            Analysis is off on this deployment. The media is stored and you name the
-            exercise yourself; matching and the four review outcomes work the same way.
-          </p>
-        )}
+            <div className="nx-field">
+              <label className="nx-field-label" htmlFor="inspiration-title">
+                Title (optional)
+              </label>
+              <TextField
+                id="inspiration-title"
+                type="text"
+                placeholder="e.g. Bulgarian split squat"
+                maxLength={120}
+                value={title}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                }}
+                data-testid="inspiration-title"
+              />
+            </div>
 
-        {submit.isError ? (
-          <p className="small err" role="alert" data-testid="inspiration-submit-error">
-            {errorCopy(submit.error, "Could not save that.")}
+            {aiEnabled ? (
+              <p className="nx-form-note" data-testid="inspiration-ai-note">
+                The clip is analysed and comes back as one or more exercises to review.
+                Nothing is added to your library until you say so.
+              </p>
+            ) : (
+              <p className="nx-form-note" data-testid="inspiration-ai-off">
+                Analysis is off on this deployment. The media is stored and you name the
+                exercise yourself; matching and the four review outcomes work the same
+                way.
+              </p>
+            )}
+
+            {submit.isError ? (
+              <FieldError
+                message={errorCopy(submit.error, "Could not save that.")}
+                testId="inspiration-submit-error"
+              />
+            ) : null}
+
+            <Button
+              variant="primary"
+              className="w-full"
+              disabled={!canSubmit}
+              onClick={() => {
+                submit.mutate();
+              }}
+              data-testid="inspiration-submit"
+            >
+              {submit.isPending ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </section>
+
+        <h2 className="nx-group-head nx-runs-head">Your inbox</h2>
+
+        {list.isError && items.length === 0 ? (
+          <p className="nx-boxnote" data-testid="inspiration-load-error">
+            Could not load your inbox. It needs a connection.
           </p>
         ) : null}
 
-        <Button
-          variant="primary"
-          disabled={!canSubmit}
-          onClick={() => {
-            submit.mutate();
-          }}
-          data-testid="inspiration-submit"
-        >
-          {submit.isPending ? "Saving…" : "Save"}
-        </Button>
-      </section>
-
-      <h4 className="sec">Your inbox</h4>
-
-      {list.isError && items.length === 0 ? (
-        <p className="muted small" data-testid="inspiration-load-error">
-          Could not load your inbox. It needs a connection.
-        </p>
-      ) : null}
-
-      {items.length === 0 ? (
-        <p className="muted small" data-testid="inspiration-empty">
-          Nothing saved yet. Paste a link or attach a clip above.
-        </p>
-      ) : (
-        items.map((entry) => <EntryCard key={entry.id} entry={entry} />)
-      )}
+        {items.length === 0 ? (
+          <p className="nx-boxnote" data-testid="inspiration-empty">
+            Nothing saved yet. Paste a link or attach a clip above.
+          </p>
+        ) : (
+          groupByDay(items, today).map((day) => (
+            <section className="nx-box" key={day.heading ?? "all"}>
+              {day.heading === null ? null : (
+                <h3 className="nx-box-head">{day.heading}</h3>
+              )}
+              {day.entries.map((entry) => (
+                <RunRow key={entry.id} entry={entry} />
+              ))}
+            </section>
+          ))
+        )}
+      </div>
     </main>
   );
 }

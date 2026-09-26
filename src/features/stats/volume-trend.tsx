@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
-import { Segmented } from "@/components/controls";
+import { Button, Segmented } from "@/components/nx";
 import { REGION_NAMES, type BodyRegion } from "@/domain/muscles/body-regions";
 import { VOLUME_WINDOWS, type WeeklyVolumeRow } from "@/domain/stats/weekly-volume";
+import { useChartWidth } from "@/features/stats/line-chart";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
 import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
@@ -26,36 +27,30 @@ const WINDOWS = VOLUME_WINDOWS.map((weeks) => ({
 /** The default: two months is long enough to see a trend and still legible. */
 const DEFAULT_WINDOW = "8";
 
-/** viewBox width; the svg stretches to its container. */
-const VIEW_WIDTH = 340;
+/** Drawn at the width of its box; the height is fixed. */
 const VIEW_HEIGHT = 170;
 const PAD = { l: 36, r: 8, t: 10, b: 20 };
 
 /**
- * Stack colours, accent first so the chart reads as part of the app.
- *
- * The system palette from DESIGN_SYSTEM §1.1 rather than the five-step effort
- * scale: that ramp means "harder" and a body region is not an effort. Regions
- * are assigned in legend order — heaviest first — so the same reading gets the
- * same colours across windows, and the hidden table carries every number for
- * anyone the hues do not separate.
+ * Stack colours: the world's series hues, not the green ramp. The ramp means
+ * "more work" and a body region is not an amount. Regions take them in legend
+ * order, heaviest first, so a reading keeps its colours across windows, and
+ * the hidden table carries every number for anyone the hues do not separate.
  */
 const STACK_COLORS = [
-  "var(--acc)",
-  "var(--blue)",
-  "var(--orange)",
-  "var(--purple)",
-  "var(--teal)",
-  "var(--pink)",
-  "var(--indigo)",
-  "var(--yellow)",
-  "var(--mint)",
-  "var(--brown)",
-  "var(--grey)",
+  "var(--nx-s1)",
+  "var(--nx-s2)",
+  "var(--nx-s3)",
+  "var(--nx-s4)",
+  "var(--nx-s5)",
+  "var(--nx-s6)",
+  "var(--nx-s7)",
+  "var(--nx-s8)",
+  "var(--nx-s9)",
 ];
 
 /**
- * Volume trend — how much work went in, week by week, and where it went.
+ * Volume trend: how much work went in, week by week, and where it went.
  *
  * The bar for a week is its whole tonnage, split into the regions that carried
  * it. Each exercise's volume lands in exactly one region for that reason
@@ -77,16 +72,13 @@ export function VolumeTrend({ unit }: { unit: EntryUnit }) {
   });
 
   return (
-    <div className="card" data-testid="volume-trend">
-      <h2>
-        Volume trend{" "}
-        <span className="dim" style={{ textTransform: "none", letterSpacing: 0 }}>
-          · load × reps per week
-        </span>
+    <section className="nx-box" data-testid="volume-trend">
+      <h2 className="nx-box-head">
+        Volume trend <span className="nx-head-aside">· load × reps per week</span>
       </h2>
 
       <Segmented
-        className="seg-range"
+        className="nx-range"
         options={WINDOWS}
         value={weeks}
         onChange={setWeeks}
@@ -94,10 +86,10 @@ export function VolumeTrend({ unit }: { unit: EntryUnit }) {
         testId="volume-window"
       />
 
-      {volume.isPending ? <p className="muted small">Loading…</p> : null}
+      {volume.isPending ? <p className="nx-box-text">Loading…</p> : null}
 
       {volume.isError ? (
-        <p className="muted small" data-testid="volume-error">
+        <p className="nx-box-text" data-testid="volume-error">
           Could not load your volume. This reading needs a connection.
         </p>
       ) : null}
@@ -112,7 +104,7 @@ export function VolumeTrend({ unit }: { unit: EntryUnit }) {
           }}
         />
       ) : null}
-    </div>
+    </section>
   );
 }
 
@@ -129,6 +121,8 @@ function TrendChart({
   showZero: boolean;
   onToggleZero: () => void;
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const width = useChartWidth(wrapRef);
   const byWeek = new Map<string, Map<BodyRegion, WeeklyVolumeRow>>();
   const totals = new Map<BodyRegion, { volumeKg: number; sets: number }>();
 
@@ -145,7 +139,7 @@ function TrendChart({
 
   if (totals.size === 0) {
     return (
-      <p className="muted small" data-testid="volume-empty">
+      <p className="nx-box-text" data-testid="volume-empty">
         No finished workouts in this window yet.
       </p>
     );
@@ -171,14 +165,14 @@ function TrendChart({
     }));
   const setsOnly: Stack[] = ranked
     .filter(([, total]) => total.volumeKg <= 0)
-    .map(([region, total]) => ({ region, ...total, color: "var(--surface-3)" }));
+    .map(([region, total]) => ({ region, ...total, color: "var(--nx-raised)" }));
 
   const weekTotals = data.weekStarts.map((week) =>
     [...(byWeek.get(week)?.values() ?? [])].reduce((sum, row) => sum + row.volumeKg, 0),
   );
   const peak = Math.max(...weekTotals, 1);
 
-  const slot = (VIEW_WIDTH - PAD.l - PAD.r) / data.weekStarts.length;
+  const slot = (width - PAD.l - PAD.r) / data.weekStarts.length;
   const barWidth = Math.min(26, slot * 0.66);
   const plotHeight = VIEW_HEIGHT - PAD.t - PAD.b;
   const baseline = VIEW_HEIGHT - PAD.b;
@@ -190,11 +184,11 @@ function TrendChart({
 
   return (
     <>
-      <div className="chart">
+      <div className="nx-chart" ref={wrapRef}>
         <svg
-          viewBox={`0 0 ${String(VIEW_WIDTH)} ${String(VIEW_HEIGHT)}`}
-          preserveAspectRatio="none"
-          style={{ aspectRatio: `${String(VIEW_WIDTH)}/${String(VIEW_HEIGHT)}` }}
+          width={width}
+          height={VIEW_HEIGHT}
+          viewBox={`0 0 ${String(width)} ${String(VIEW_HEIGHT)}`}
           role="img"
           aria-label={summarize(data, weekTotals, peakWeek, unit)}
           data-testid="volume-chart"
@@ -204,18 +198,16 @@ function TrendChart({
               <line
                 x1={PAD.l}
                 y1={baseline - plotHeight * fraction}
-                x2={VIEW_WIDTH - PAD.r}
+                x2={width - PAD.r}
                 y2={baseline - plotHeight * fraction}
-                stroke="var(--sep-op)"
+                stroke="var(--nx-border)"
                 strokeWidth="1"
-                strokeDasharray="2 4"
+                strokeDasharray="2 3"
               />
               <text
-                x={PAD.l - 5}
+                x={PAD.l - 6}
                 y={baseline - plotHeight * fraction + 3.5}
                 textAnchor="end"
-                fontSize="9.5"
-                fill="var(--label-2)"
               >
                 {fmtVolume(fromKilograms(peak * fraction, unit))}
               </text>
@@ -241,6 +233,10 @@ function TrendChart({
                       width={barWidth}
                       height={height}
                       fill={stack.color}
+                      // A hairline of ground between stacked regions, so two
+                      // neighbouring hues never read as one block.
+                      stroke="var(--nx-bg)"
+                      strokeWidth="1"
                       data-testid={`volume-bar-${week}-${stack.region}`}
                     />
                   );
@@ -252,23 +248,16 @@ function TrendChart({
           <line
             x1={PAD.l}
             y1={baseline}
-            x2={VIEW_WIDTH - PAD.r}
+            x2={width - PAD.r}
             y2={baseline}
-            stroke="var(--sep)"
+            stroke="var(--nx-border)"
             strokeWidth="1"
           />
 
           {data.weekStarts.map((week, index) =>
             // One label per fortnight at most, so twelve columns do not collide.
             index % Math.ceil(data.weekStarts.length / 6) === 0 ? (
-              <text
-                key={week}
-                x={xOf(index)}
-                y={VIEW_HEIGHT - 6}
-                textAnchor="middle"
-                fontSize="9.5"
-                fill="var(--label-2)"
-              >
+              <text key={week} x={xOf(index)} y={VIEW_HEIGHT - 6} textAnchor="middle">
                 {fmtWeek(week)}
               </text>
             ) : null,
@@ -310,24 +299,15 @@ function TrendChart({
         </tbody>
       </table>
 
-      <div className="mchips" data-testid="volume-legend">
+      <div className="nx-series-legend" data-testid="volume-legend">
         {shown.map((stack) => (
           <span
-            className="mchip"
+            className="nx-label"
             key={stack.region}
+            style={{ "--nx-dot": stack.color } as CSSProperties}
             data-testid={`volume-legend-${stack.region}`}
           >
-            <i
-              aria-hidden="true"
-              style={{
-                display: "inline-block",
-                width: 8,
-                height: 8,
-                borderRadius: 99,
-                background: stack.color,
-                marginRight: 5,
-              }}
-            />
+            <i aria-hidden="true" />
             {REGION_NAMES[stack.region]} ·{" "}
             {stack.volumeKg > 0
               ? `${fmtVolume(fromKilograms(stack.volumeKg, unit))} ${unit}`
@@ -337,16 +317,18 @@ function TrendChart({
       </div>
 
       {setsOnly.length > 0 ? (
-        <button
-          type="button"
-          className="btn ghost sm"
-          onClick={onToggleZero}
-          data-testid="volume-show-zero"
-        >
-          {showZero
-            ? "Hide regions with no load"
-            : `Show ${String(setsOnly.length)} region${setsOnly.length === 1 ? "" : "s"} trained without load`}
-        </button>
+        <div className="nx-box-acts">
+          <Button
+            variant="plain"
+            size="sm"
+            onClick={onToggleZero}
+            data-testid="volume-show-zero"
+          >
+            {showZero
+              ? "Hide regions with no load"
+              : `Show ${String(setsOnly.length)} region${setsOnly.length === 1 ? "" : "s"} trained without load`}
+          </Button>
+        </div>
       ) : null}
     </>
   );

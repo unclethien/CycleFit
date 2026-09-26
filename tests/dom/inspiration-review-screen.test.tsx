@@ -212,8 +212,7 @@ describe("inspiration review screen", () => {
     // The candidate's own heading, not the match row that names the same
     // exercise underneath it.
     expect(
-      screen.getByTestId(`candidate-${CANDIDATE_ID}`).querySelector(".t-head")
-        ?.textContent,
+      screen.getByTestId(`candidate-${CANDIDATE_ID}`).querySelector("h2")?.textContent,
     ).toBe("Air Squat Variation 18");
     expect(screen.getByTestId(`candidate-${CANDIDATE_ID}`).textContent).toContain(
       "90% sure",

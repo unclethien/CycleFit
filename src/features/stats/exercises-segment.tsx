@@ -1,21 +1,16 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Stats.jsx, the "Exercise progress" card — a SelectRow over
- * the exercises with history, a chart, and a line under it naming the best),
- * licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: the curve and its records
- * are computed on the server from CycleFit's own estimator, and the metric
- * comes back with the data rather than being read off a mode flag here.
- */
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { SelectRow } from "@/components/controls";
-import { Icon } from "@/components/icon";
-import { recordDaysOf, type RecordHistoryPoint } from "@/domain/stats/records";
+import type { RecordCategory } from "@/domain/records/prs";
+import {
+  recordDaysOf,
+  type RecordEntry,
+  type RecordHistoryPoint,
+} from "@/domain/stats/records";
 import { LineChart, type ChartPoint } from "@/features/stats/line-chart";
+import { formatRecordValue } from "@/features/stats/records-timeline";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
 import type { ExerciseSeries } from "@/lib/stats/e1rm-series";
@@ -23,11 +18,15 @@ import { fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import type { LoggedExercise } from "@/server/stats/repository";
 
 type ExercisesResponse = { exercises: LoggedExercise[] };
+type RecordsResponse = { limit: number; records: RecordEntry[] };
 type SeriesResponse = ExerciseSeries & {
   exerciseId: string;
   /** Every stored estimate for this lift, which is where the markers come from. */
   records: RecordHistoryPoint[];
 };
+
+/** The Overview's records read, under its key, so one request serves both. */
+const RECORD_LIMIT = 50;
 
 /** What each curve is measuring, said in the reader's own units. */
 const METRIC_TITLES = {
@@ -37,11 +36,24 @@ const METRIC_TITLES = {
 } as const;
 
 /**
- * Exercises — one lift's progress, session by session.
+ * Which standing best a lift's Best column shows: the estimate first, since
+ * that is what the chart draws, then whatever the lift is measured by.
+ */
+const BEST_ORDER: readonly RecordCategory[] = [
+  "highest_e1rm",
+  "highest_load",
+  "most_reps_at_load",
+  "longest_duration",
+  "longest_distance",
+  "fastest_pace",
+];
+
+/**
+ * Exercises: one lift's progress over the table of lifts it was picked from.
  *
- * The picker lists only exercises this user has actually trained. A curve for
- * an exercise never performed is an empty chart, and finding the handful with a
- * line among three thousand library rows is not a picker.
+ * The table lists only lifts this user has trained, most recent first, so the
+ * handful with a line is not lost among the library. Picking a row swaps the
+ * chart above it in place.
  */
 export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -52,9 +64,18 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
     retry: false,
   });
 
+  // Only for the Best column; when it fails the column says "—" and nothing
+  // else waits on it.
+  const records = useQuery({
+    queryKey: statsKeys.records(RECORD_LIMIT),
+    queryFn: () =>
+      fetchJson<RecordsResponse>(`/api/stats/records?limit=${String(RECORD_LIMIT)}`),
+    retry: false,
+  });
+
   const logged = exercises.data?.exercises ?? [];
-  // Falls back to the most recently trained, which is what the reader most
-  // likely came here to look at.
+  // Falls back to the most recently trained: what the reader most likely came
+  // here to look at.
   const current =
     chosen !== null && logged.some((row) => row.id === chosen)
       ? chosen
@@ -69,12 +90,12 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
   });
 
   if (exercises.isPending) {
-    return <p className="muted small">Loading…</p>;
+    return <p className="nx-note">Loading…</p>;
   }
 
   if (exercises.isError) {
     return (
-      <p className="muted small" data-testid="exercises-error">
+      <p className="nx-note" data-testid="exercises-error">
         Could not load your training. This reading needs a connection.
       </p>
     );
@@ -82,62 +103,87 @@ export function ExercisesSegment({ unit }: { unit: EntryUnit }) {
 
   if (logged.length === 0 || current === null) {
     return (
-      <div className="empty" data-testid="exercises-empty">
-        <div className="ico">
-          <Icon name="chartLine" />
-        </div>
-        Finish your first workout to see progress curves here.
-      </div>
+      <section className="nx-box" data-testid="exercises-empty">
+        <h2 className="nx-box-head">Exercise progress</h2>
+        <p className="nx-box-text">
+          Finish your first workout to see progress curves here.
+        </p>
+      </section>
     );
   }
 
+  const name = logged.find((row) => row.id === current)?.name ?? "";
+  const bests = bestByLift(records.data?.records ?? []);
+
   return (
-    <div className="card" data-testid="exercises-segment">
-      <h2>Exercise progress</h2>
+    <div className="grid gap-4" data-testid="exercises-segment">
+      <section className="nx-box">
+        <h2 className="nx-box-head">{name}</h2>
+        {series.isPending ? <p className="nx-box-text">Loading…</p> : null}
+        {series.isError ? (
+          <p className="nx-box-text" data-testid="series-error">
+            Could not load this exercise.
+          </p>
+        ) : null}
+        {series.isSuccess ? <SeriesView series={series.data} unit={unit} /> : null}
+      </section>
 
-      <div className="sect-b">
-        <SelectRow
-          icon="dumbbell"
-          title="Exercise"
-          sheetTitle="Exercise progress"
-          value={current}
-          onChange={setChosen}
-          options={logged.map((row) => ({
-            value: row.id,
-            label: row.name,
-            subtitle: sessionsLabel(row.sessions),
-          }))}
-          testId="stats-exercise"
-        />
-      </div>
-
-      {series.isPending ? <p className="muted small">Loading…</p> : null}
-      {series.isError ? (
-        <p className="muted small" data-testid="series-error">
-          Could not load this exercise.
-        </p>
-      ) : null}
-      {series.isSuccess ? <SeriesCard series={series.data} unit={unit} /> : null}
+      <section className="nx-box">
+        <h2 className="nx-box-head">Lifts</h2>
+        <div className="nx-table nx-lifts" data-testid="stats-exercise">
+          <div className="nx-tcols" aria-hidden="true">
+            <span>Lift</span>
+            <span className="nx-tnum">Workouts</span>
+            <span className="nx-tnum">Best</span>
+          </div>
+          {logged.map((row) => {
+            const best = bests.get(row.id);
+            return (
+              <button
+                key={row.id}
+                type="button"
+                className="nx-trow"
+                aria-pressed={row.id === current}
+                data-testid={`pick-stats-exercise-${row.id}`}
+                onClick={() => {
+                  setChosen(row.id);
+                }}
+              >
+                <span className="nx-tmain">
+                  <b>{row.name}</b>
+                </span>
+                <span className="nx-tnum">
+                  {row.sessions}
+                  <span className="sr-only">
+                    {row.sessions === 1 ? " workout" : " workouts"}
+                  </span>
+                </span>
+                <span className="nx-tnum">
+                  {best === undefined ? "—" : formatRecordValue(best, unit)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
 
-function SeriesCard({ series, unit }: { series: SeriesResponse; unit: EntryUnit }) {
-  // Kilograms come off the wire because the estimator is linear in the load and
-  // the endpoint has no business holding a display preference. The conversion
-  // belongs here, where the preference already is.
+function SeriesView({ series, unit }: { series: SeriesResponse; unit: EntryUnit }) {
+  // Kilograms come off the wire: the estimator is linear in the load and the
+  // endpoint holds no display preference. The conversion is made here.
   const scale = (value: number) =>
     series.metric === "e1rm" ? fromKilograms(value, unit) : value;
   const suffix =
     series.metric === "e1rm" ? unit : series.metric === "duration" ? "s" : "";
 
   /*
-   * Records come off the STORED estimates rather than off the plotted series.
-   * The curve is capped at the most recent sessions, so a running maximum over
-   * it would mark its oldest point as a record whenever the real one was set
-   * before the cap — and for a metric other than an estimate there are no
-   * stored records at all, which is why the series' own flag still stands for
-   * a rep count or a hold.
+   * Records come off the stored estimates, not the plotted series. The curve
+   * is capped at the recent workouts, so a running maximum over it would mark
+   * its oldest point whenever the real record came before the cap. Metrics
+   * other than an estimate have no stored records, so the series' own flag
+   * stands for a rep count or a hold.
    */
   const recordDays = recordDaysOf(series.records ?? []);
   const isRecord = (point: { performedAt: string; record: boolean }) =>
@@ -151,8 +197,8 @@ function SeriesCard({ series, unit }: { series: SeriesResponse; unit: EntryUnit 
       point.weightKg !== undefined && point.reps !== undefined
         ? `${String(Math.round(fromKilograms(point.weightKg, unit) * 10) / 10)} ${unit} × ${String(point.reps)}`
         : null;
-    // Labelled as well as ringed: a ring says "look here" and the tooltip is
-    // where the reader finds out what it means.
+    // Labelled as well as ringed: the ring says look here, the tooltip says
+    // what it is.
     const note = [set, record ? "Record" : null].filter((part) => part !== null);
 
     return {
@@ -165,31 +211,21 @@ function SeriesCard({ series, unit }: { series: SeriesResponse; unit: EntryUnit 
 
   return (
     <>
-      <div className="chart">
-        <LineChart
-          points={points}
-          height={150}
-          unit={suffix}
-          color="var(--acc)"
-          testId="e1rm-chart"
-        />
-      </div>
-
-      <p className="small dim" style={{ marginTop: 8 }} data-testid="series-caption">
+      <p className="nx-chart-note nx-chart-lead" data-testid="series-caption">
         {METRIC_TITLES[series.metric]}
         {series.best ? (
           <>
-            {" · Best: "}
-            <b className="accent" data-testid="series-best">
+            {" · Best "}
+            <b data-testid="series-best">
               {String(Math.round(scale(series.best.value) * 10) / 10)}
               {suffix ? ` ${suffix}` : ""}
             </b>
           </>
         ) : null}
       </p>
-
+      <LineChart points={points} height={150} unit={suffix} testId="e1rm-chart" />
       {series.metric === "e1rm" && series.best?.weightKg !== undefined ? (
-        <p className="small dim" style={{ marginTop: 4 }}>
+        <p className="nx-chart-note">
           Estimated from{" "}
           {String(Math.round(fromKilograms(series.best.weightKg, unit) * 10) / 10)}{" "}
           {unit} × {String(series.best.reps)}. An estimate, not a tested max.
@@ -199,6 +235,17 @@ function SeriesCard({ series, unit }: { series: SeriesResponse; unit: EntryUnit 
   );
 }
 
-function sessionsLabel(sessions: number): string {
-  return sessions === 1 ? "1 workout" : `${String(sessions)} workouts`;
+/** Each lift's headline best, by the order the Best column prefers. */
+function bestByLift(records: readonly RecordEntry[]): Map<string, RecordEntry> {
+  const best = new Map<string, RecordEntry>();
+  for (const record of records) {
+    const held = best.get(record.exerciseId);
+    if (
+      held === undefined ||
+      BEST_ORDER.indexOf(record.category) < BEST_ORDER.indexOf(held.category)
+    ) {
+      best.set(record.exerciseId, record);
+    }
+  }
+  return best;
 }

@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { Media, Thumb, mediaUrl } from "@/components/media";
+import { Media, Thumb, mediaUrl } from "@/components/nx";
 
 /**
  * The exercise animation and its thumbnail.
@@ -50,7 +50,7 @@ describe("Media", () => {
     await user.click(screen.getByRole("button", { name: "Pause Barbell Bench Press" }));
 
     expect(animation().getAttribute("src")).toBe(`/media/${IMAGE}`);
-    expect(screen.getByText("tap to play")).toBeDefined();
+    expect(screen.getByText("Tap to play")).toBeDefined();
 
     await user.click(screen.getByRole("button", { name: "Play Barbell Bench Press" }));
 
@@ -94,7 +94,7 @@ describe("Media", () => {
 
     expect(window.localStorage.getItem("cyclefit.gifSize")).toBe("mini");
     // The hint goes with the space: at 84px there is no room for a caption.
-    expect(screen.queryByText("tap to pause")).toBeNull();
+    expect(screen.queryByText("Tap to pause")).toBeNull();
 
     view.unmount();
     render(
@@ -106,9 +106,9 @@ describe("Media", () => {
     expect(screen.getByRole("button", { name: "Expand" })).toBeDefined();
   });
 
-  it("carries the size class the stylesheet sizes on", async () => {
+  it("carries the size the stylesheet sizes on", async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    render(
       <Media
         gifPath={GIF}
         imagePath={IMAGE}
@@ -120,11 +120,13 @@ describe("Media", () => {
     );
 
     const wrapper = screen.getByTestId("card-media");
-    expect(wrapper.className).toBe("exmedia compact");
+    expect(wrapper.dataset.compact).toBe("true");
+    expect(wrapper.dataset.size).toBe("full");
 
     await user.click(screen.getByRole("button", { name: "Minimize" }));
 
-    expect(container.querySelector(".exmedia")?.className).toBe("exmedia compact mini");
+    expect(wrapper.dataset.compact).toBe("true");
+    expect(wrapper.dataset.size).toBe("mini");
   });
 
   it("keeps working when localStorage is unavailable", async () => {
@@ -177,12 +179,9 @@ describe("Thumb", () => {
     expect(image?.getAttribute("loading")).toBe("lazy");
   });
 
-  it("shows the placeholder glyph for the 3,195 exercises that have none", () => {
+  it("draws nothing for the 3,195 exercises that have no still", () => {
     const { container } = render(<Thumb imagePath={null} />);
 
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector(".thumb.thumb-x")?.getAttribute("aria-hidden")).toBe(
-      "true",
-    );
+    expect(container.firstChild).toBeNull();
   });
 });
