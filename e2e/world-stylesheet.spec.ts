@@ -206,6 +206,37 @@ test.describe("world stylesheet", () => {
     expect(sizes.appShellMain.minHeight).toBeCloseTo(sizes.appShellMain.expected, 0);
   });
 
+  test("a ring inside a clipping container is drawn inside its control", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const holder = document.createElement("div");
+      holder.className = "nx-page";
+      holder.innerHTML = `
+        <div class="nx-box">
+          <div class="nx-box-head">Box</div>
+          <button class="nx-row" data-testid="row">A row flush in the box</button>
+          <div class="nx-stepper"><button data-testid="step">-</button><span>3</span><button>+</button></div>
+          <button class="nx-btn" data-variant="primary" data-testid="go">Go</button>
+        </div>
+        <button class="nx-btn" data-testid="loose">Outside any box</button>`;
+      document.body.prepend(holder);
+    });
+    // A key press first, so a scripted focus shows the keyboard ring.
+    await page.keyboard.press("Shift");
+    const offsetOf = (testId: string) =>
+      page.getByTestId(testId).evaluate((el) => {
+        (el as HTMLElement).focus();
+        return getComputedStyle(el).outlineOffset;
+      });
+
+    expect(await offsetOf("row")).toBe("-2px");
+    expect(await offsetOf("step")).toBe("-2px");
+    // Blue on the green fill is too faint, so a filled control rings outside.
+    expect(await offsetOf("go")).toBe("2px");
+    expect(await offsetOf("loose")).toBe("2px");
+  });
+
   test("ships one stylesheet", async ({ page }) => {
     const sheets = await page.locator('link[rel="stylesheet"]').count();
     expect(sheets).toBe(1);
