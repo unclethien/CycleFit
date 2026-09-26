@@ -311,6 +311,24 @@
   --font-nx: var(--nx-font);
 }
 
+/* ------------------------------------------------- selection and scroll -- */
+/* The browser's own highlight, caret and scrollbars, re-tuned to the world.
+   The caret is where you are, so it is "now"; a selection is a wash of the
+   same blue with the text kept at full ink, which holds 4.5:1 on every
+   ground in both themes. Scrollbars are the colour of an empty control's
+   outline on no track. Only the standard property: styling the WebKit
+   pseudo-elements would trade Safari's overlay scrollbars for fixed ones. */
+@layer base {
+  :root {
+    caret-color: var(--nx-now);
+    scrollbar-color: var(--nx-faint) transparent;
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--nx-now) 35%, transparent);
+    color: var(--nx-fg);
+  }
+}
+
 /* ---------------------------------------------------------------- classes -- */
 @layer components.nx {
   /* ------------------------------------------------------------ tab bar -- */
