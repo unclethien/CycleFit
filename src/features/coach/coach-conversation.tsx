@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, TextArea } from "@/components/nx";
 import { Icon } from "@/components/icon";
@@ -56,6 +56,11 @@ import { coachKeys } from "@/lib/query/keys";
  * signs in lands on a cache nothing reads.
  */
 
+/** Room left above the latest question once it is scrolled to the top. */
+const QUESTION_MARGIN = 12;
+/** How near the foot of the transcript still counts as following it. */
+const FOLLOW_DISTANCE = 48;
+
 const STARTERS = [
   "What should I focus on in today’s workout?",
   "I’m short on time today — what should I cut?",
@@ -108,6 +113,14 @@ export function CoachConversation({
   const queryClient = useQueryClient();
   const { state } = useSyncEngine();
   const composer = useRef<HTMLTextAreaElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
+  // Whether the transcript should move to the newest exchange. It starts true
+  // so opening the coach lands there, sending sets it again, and scrolling
+  // away from the foot to read something older clears it.
+  const follow = useRef(true);
+  // The position this component last scrolled to, so the scroll event that
+  // move raises is not read as the user scrolling.
+  const placed = useRef<number | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState<{ requestId: string; text: string } | null>(
     null,
@@ -165,6 +178,7 @@ export function CoachConversation({
     if (trimmed.length === 0 || busy) return;
     setFailure(null);
     setProposal(null);
+    follow.current = true;
     const requestId = newOperationId();
     setSending({ requestId, text: trimmed });
     let id = threadId;
@@ -277,6 +291,52 @@ export function CoachConversation({
       ? failure.messageId
       : null;
 
+  /*
+   * A reply arrives under the question it answers, and in a long conversation
+   * that is below the fold. So each time the turn changes, the transcript puts
+   * the latest question at its top, as a chat does, with the reply, a failure
+   * or a proposal reading on from there. It only ever moves down, so a proposal
+   * landing under a long reply leaves the reader where they are, and it leaves
+   * alone someone who has scrolled up to read something older.
+   */
+  const lastMessage = messages.at(-1);
+  const turn = [
+    threadId,
+    messages.length,
+    lastMessage?.status,
+    localQuestion?.requestId,
+    sending !== null,
+    failure?.message,
+    proposal?.proposalId,
+  ].join("|");
+  useLayoutEffect(() => {
+    const scroller = transcript.current;
+    if (scroller === null || !follow.current) return;
+    const questions = scroller.querySelectorAll('[data-author="you"]');
+    const latest = questions[questions.length - 1];
+    if (latest === undefined) return;
+    const top =
+      latest.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop -
+      QUESTION_MARGIN;
+    const next = Math.min(scroller.scrollHeight - scroller.clientHeight, top);
+    if (next <= scroller.scrollTop) return;
+    scroller.scrollTop = next;
+    placed.current = scroller.scrollTop;
+  }, [turn]);
+
+  function onTranscriptScroll(): void {
+    const scroller = transcript.current;
+    if (scroller === null) return;
+    if (placed.current !== null && Math.abs(scroller.scrollTop - placed.current) < 2)
+      return;
+    placed.current = null;
+    follow.current =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
+      FOLLOW_DISTANCE;
+  }
+
   return (
     <>
       {/*
@@ -284,7 +344,12 @@ export function CoachConversation({
         composer out of this scroller is what puts it on screen the moment the
         panel opens, however long the conversation above it has grown.
       */}
-      <div className="nx-coach-scroll" data-testid="coach-transcript">
+      <div
+        ref={transcript}
+        className="nx-coach-scroll"
+        onScroll={onTranscriptScroll}
+        data-testid="coach-transcript"
+      >
         <p className="nx-coach-disclosure" data-testid="coach-disclosure">
           <Icon name="info" />
           <span>
@@ -340,7 +405,7 @@ export function CoachConversation({
             )}
 
             {localQuestion !== null ? (
-              <Comment who="You" testId="coach-local-question">
+              <Comment who="You" mine testId="coach-local-question">
                 {localQuestion.text}
               </Comment>
             ) : null}
@@ -510,15 +575,22 @@ export function CoachConversation({
 /** One turn of the thread: a comment box, its head naming who said it. */
 function Comment({
   who,
+  mine = false,
   testId,
   children,
 }: {
   who: string;
+  /** Whether the user wrote it; the transcript scrolls to the latest of these. */
+  mine?: boolean;
   testId: string;
   children: string;
 }) {
   return (
-    <article className="nx-comment" data-testid={testId}>
+    <article
+      className="nx-comment"
+      data-author={mine ? "you" : undefined}
+      data-testid={testId}
+    >
       <p className="nx-comment-head">{who}</p>
       {/* Plain text by contract: rendered as text, never as HTML or markdown. */}
       <p className="nx-comment-body">{children}</p>
@@ -541,6 +613,7 @@ function Bubble({ message, coachName }: { message: CoachMessage; coachName: stri
   return (
     <Comment
       who={mine ? "You" : coachName}
+      mine={mine}
       testId={mine ? "coach-question" : "coach-reply"}
     >
       {message.text}

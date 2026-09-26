@@ -1,8 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import { CoachHost } from "@/features/coach/coach-host";
 import { resetCoachPanel } from "@/features/coach/coach-panel-store";
@@ -175,6 +183,45 @@ function renderScreen({ aiEnabled = true } = {}) {
     { wrapper: accountWrapper(USER) },
   );
   return userEvent.setup();
+}
+
+let measured: MockInstance<HTMLElement["getBoundingClientRect"]> | null = null;
+afterEach(() => {
+  measured?.mockRestore();
+  measured = null;
+});
+
+/** Where the newest question sits in the fake transcript's content. */
+const QUESTION_AT = 900;
+
+/**
+ * jsdom lays nothing out, so the transcript is given a geometry: 2000px of
+ * content in a 400px pane, with the newest question 900px down it. Scrolling
+ * moves the question up the pane as a browser would.
+ */
+function fakeTranscriptLayout(): { scroller: HTMLElement } {
+  const scroller = screen.getByTestId("coach-transcript");
+  let top = 0;
+  Object.defineProperties(scroller, {
+    scrollHeight: { configurable: true, get: () => 2000 },
+    clientHeight: { configurable: true, get: () => 400 },
+    scrollTop: {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(1600, value));
+      },
+    },
+  });
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  measured = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  measured.mockImplementation(function (this: HTMLElement) {
+    if (this === scroller) return new DOMRect(0, 0, 400, 400);
+    if (this.dataset.author === "you")
+      return new DOMRect(0, QUESTION_AT - top, 400, 60);
+    return measure.call(this);
+  });
+  return { scroller };
 }
 
 const input = () => screen.getByTestId("coach-input") as HTMLTextAreaElement;
@@ -441,6 +488,69 @@ describe("CoachScreen", () => {
     expect(input().closest('[data-testid="coach-footer"]')).not.toBeNull();
     expect(send().closest('[data-testid="coach-footer"]')).not.toBeNull();
     expect(scroll!.contains(input())).toBe(false);
+  });
+
+  it("puts the newest question at the top of the transcript when the reply lands", async () => {
+    stubOneTurn("Squats first, then rows.");
+    const user = renderScreen();
+    const layout = fakeTranscriptLayout();
+
+    await user.type(input(), "What now?");
+    await user.click(send());
+    await screen.findByTestId("coach-reply");
+
+    // The question sits 12px under the top edge, the reply reading on below it.
+    await waitFor(() => {
+      expect(layout.scroller.scrollTop).toBe(QUESTION_AT - 12);
+    });
+  });
+
+  it("leaves someone who scrolled up to read where they are", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    let answered = false;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: answered
+            ? [question("Long one?"), reply("Here is a long answer.")]
+            : [question("Long one?"), reply("", "pending")],
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return new Promise<Response>((resolve) => {
+          answer = resolve;
+        });
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+    const layout = fakeTranscriptLayout();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+    await screen.findByTestId("coach-stop");
+    await waitFor(() => {
+      expect(layout.scroller.scrollTop).toBe(QUESTION_AT - 12);
+    });
+
+    // Scrolled up to reread something older while the reply is on its way.
+    layout.scroller.scrollTop = 100;
+    fireEvent.scroll(layout.scroller);
+
+    answered = true;
+    answer(
+      json({
+        replayed: false,
+        message: reply("Here is a long answer."),
+        proposal: null,
+      }),
+    );
+    await screen.findByTestId("coach-reply");
+    await waitFor(() => {
+      expect(input().value).toBe("");
+    });
+    expect(layout.scroller.scrollTop).toBe(100);
   });
 
   it("is honest and closed when the coach is off on this deployment", () => {
