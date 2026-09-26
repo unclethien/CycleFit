@@ -961,5 +961,14 @@ describe("a rule whose steps arrive on the calendar", () => {
     expect(bench.get("change_rep_range")?.blocked).toBe(true);
     expect(bench.get("change_rep_range")?.reasonCode).toBe("rep_range_unchanged");
     expect(bench.get("substitute_exercise")?.reasonCode).toBe("no_change_needed");
+    // Offered moves explain why they stand rather than reading as refused.
+    expect(bench.get("substitute_exercise")?.explanation).toContain("calls for a swap");
+    expect(bench.get("keep")?.explanation).toContain("targets stay as they are");
+    expect(
+      bench
+        .get("decrease_weight")
+        ?.blockingReasons.find((reason) => reason.reasonCode === "no_change_needed")
+        ?.explanation,
+    ).toBe("Nothing in this cycle calls for that change.");
   });
 });

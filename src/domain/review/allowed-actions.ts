@@ -623,7 +623,11 @@ function view(
     current: row.current,
     proposed: row.proposed,
     reasonCode: row.reasonCode,
-    explanation: explain(row.reasonCode, row.args),
+    explanation: explain(row.reasonCode, {
+      ...row.args,
+      action: row.action,
+      offered: blockingReasons.length === 0,
+    }),
     blocked: blockingReasons.length > 0,
     blockingReasons,
   };
