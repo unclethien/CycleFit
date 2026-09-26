@@ -446,14 +446,14 @@
     color: var(--nx-ok-fg);
     text-decoration: none;
   }
-  /* One ring for everything the keyboard reaches; a control that needs its
-     ring inside its box draws its own. */
+  /* One ring for everything the keyboard reaches, outside the control unless a
+     clipping container moves it inside (`--nx-ring-offset`, below). */
   :focus {
     outline: none;
   }
   :focus-visible {
     outline: 2px solid var(--nx-now);
-    outline-offset: 2px;
+    outline-offset: var(--nx-ring-offset, 2px);
     border-radius: var(--nx-r);
   }
   /* Inside the signed-in shell a page gives up the strip the fixed bar
@@ -5315,12 +5315,34 @@
     #coach-bubble
   ):focus-visible {
     outline: 2px solid var(--nx-now);
-    outline-offset: 2px;
+    outline-offset: var(--nx-ring-offset, 2px);
   }
-  /* Inside a clipped box, so the ring is drawn inside the row. */
-  .nx-coach-starters > button:focus-visible {
-    outline: 2px solid var(--nx-now);
-    outline-offset: -2px;
+  /* A container that clips (a box, a day, the stepper, a sheet, a scrolling
+     strip) would cut the ring off a control that sits flush in it, so inside
+     one every ring is drawn inside its control. */
+  :is(
+    .nx-box,
+    .nx-dayedit,
+    .nx-stepper,
+    .nx-undertabs,
+    .nx-facets,
+    .nx-sheet,
+    .nx-dialog,
+    .nx-alt-panel,
+    .nx-coach-scroll
+  ) {
+    --nx-ring-offset: -2px;
+  }
+  /* Two kinds of control keep their ring outside: one filled green, where
+     blue on the fill is too faint to find, and one that marks its own
+     selection with an inset ring the focus ring would cover. */
+  :is(
+    .nx-btn[data-variant="primary"],
+    .nx-scale-cells > button[aria-pressed="true"],
+    .nx-swatch,
+    .nx-gymtype
+  ) {
+    --nx-ring-offset: 2px;
   }
 }
 

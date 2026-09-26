@@ -504,7 +504,7 @@ State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets 
 - **Do** build every screen from bordered boxes: 1px `border`, 6px corners, a header-grey head over rows divided by 1px lines.
 - **Do** keep every tappable control at least 44px tall, whatever its type size.
 - **Do** use the ramp only for work done, `now` only for where the user is, and red only for the old value, errors and danger.
-- **Do** draw keyboard focus as the 2px `now` outline at a 2px offset. Inside a box that clips its rows, draw it inset (`outline-offset: -2px`) as the run links and the coach starters do; the rows that still ring outside their box are a known gap.
+- **Do** draw keyboard focus as the 2px `now` outline at a 2px offset. Inside anything that clips (a box, a day, the stepper, a sheet, a scrolling strip) the ring is drawn inside the control instead: the container sets `--nx-ring-offset: -2px` and every ring reads it. Two kinds of control keep the ring outside: one filled green (the primary button, a pressed scale cell), where blue on the fill is too faint, and one that marks its own selection with an inset ring (the accent swatch, the gym type).
 - **Do** write buttons, headings, labels and box heads in sentence case.
 - **Do** set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.
 - **Do** make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.
