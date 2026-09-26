@@ -54,9 +54,9 @@ Marking a set done fills its check green and deepens today's square one level: a
 
 ## Foundation record
 
-Tokens live in `src/app/world.css` (`--nx-*`, unlayered `:root` blocks; classes in `@layer components.nx`); `src/app/bridge.css` re-points the old surface, label, line, accent and radius properties onto them.
+Tokens live in `src/app/world.css` (`--nx-*`, unlayered `:root` blocks; classes in `@layer components.nx`). Until the old layer was removed, `src/app/bridge.css` re-pointed the old surface, label, line, accent and radius properties onto them; the bridge, the old layer and the bridged pairs below are gone, and the world's own pairs are measured in every theme × accent by `e2e/world-stylesheet.spec.ts`.
 
-- **Fallback combinations:** none. Every theme × accent combination clears its pairs in `e2e/bridge-contrast.spec.ts` on the bridged palette.
+- **Fallback combinations:** none. Every theme × accent combination cleared its pairs on the bridged palette (the since-deleted `e2e/bridge-contrast.spec.ts`).
 - **Dividers:** `--sep`, `--sep-op` and `--nx-border` are decorative hairlines and are held to a 1.3 floor, not 3:1 (the old palette measured 1.3 to 1.7). `--label-4`, whose only old use is the unchecked `.chk` ring, maps to `--nx-faint` and is held to 3:1.
 - **Sky accent:** the ramp is blue, so "now" becomes the foreground on a raised ground rather than a second blue.
 - **Red accent:** the ramp is red, so the diff's old value turns neutral (muted on raised) and destructive actions take the ramp's text colour.

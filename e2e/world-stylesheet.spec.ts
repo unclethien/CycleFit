@@ -3,21 +3,15 @@ import { expect, test } from "@playwright/test";
 import { ACCENTS, THEMES } from "../src/lib/settings/appearance";
 
 /**
- * The palette the app actually ships, measured in the browser.
- *
- * Screens not yet rebuilt draw with the old layer's custom properties, which
- * bridge.css re-points at the Contribution log world's tokens. Every pair
- * below crosses families (a label on a surface, text on the accent), so no
- * family can be judged alone: this checks each pair in every theme × accent
- * combination the pre-paint script can set.
+ * The world's stylesheet as the browser applies it, on `/~offline`, which needs
+ * no account: every text and control pair clears its contrast floor in every
+ * theme and accent the pre-paint script can set, the world's classes sit under
+ * Tailwind's utilities, every control is at least 44px tall, and the app ships
+ * one stylesheet.
  *
  * Colours are resolved by the page itself and composited on a canvas, so a
- * translucent value (`--acc-soft`) is measured the way it is painted, over
- * what sits behind it, and `color-mix()` needs no parsing here.
- *
- * A combination that failed would get its complete old palette back in
- * bridge.css, never a tuned value, and would be listed in FALLBACK below; the
- * spec then asserts the old values verbatim for it. None does.
+ * translucent value is measured the way it is painted, over what sits behind
+ * it, and `color-mix()` needs no parsing here.
  */
 
 type Pair = {
@@ -29,26 +23,7 @@ type Pair = {
   why: string;
 };
 
-const TEXT_GROUNDS = ["--bg", "--bg-el", "--surface", "--surface-2"];
-
-const BRIDGE_PAIRS: Pair[] = [
-  ...["--label", "--label-2", "--label-3"].flatMap((fg) =>
-    TEXT_GROUNDS.map((bg) => ({ fg, bg, min: 4.5, why: "body text" })),
-  ),
-  { fg: "--on-acc", bg: "--acc", min: 3, why: "17px/600 button label" },
-  { fg: "--acc", bg: "--bg", min: 4.5, why: "accent text" },
-  { fg: "--acc", bg: "--surface", min: 4.5, why: "accent text" },
-  {
-    fg: "--label",
-    bg: "--acc-soft",
-    under: "--surface",
-    min: 4.5,
-    why: "text on a tint",
-  },
-  { fg: "--acc", bg: "--acc-soft", under: "--surface", min: 3, why: "icon on a tint" },
-];
-
-/** The world's own pairs, which the rebuilt screens draw with. */
+/** Every text and control pair the world draws with. */
 const WORLD_PAIRS: Pair[] = [
   ...["--nx-fg", "--nx-muted"].flatMap((fg) =>
     ["--nx-bg", "--nx-surface", "--nx-raised"].map((bg) => ({
@@ -68,6 +43,8 @@ const WORLD_PAIRS: Pair[] = [
   { fg: "--nx-fg", bg: "--nx-now-tint", min: 4.5, why: "text on the current set" },
   { fg: "--nx-now", bg: "--nx-bg", min: 3, why: "focus ring, current square" },
   { fg: "--nx-faint", bg: "--nx-bg", min: 3, why: "an empty check's outline" },
+  { fg: "--nx-faint", bg: "--nx-surface", min: 3, why: "an empty check's outline" },
+  { fg: "--nx-faint", bg: "--nx-raised", min: 3, why: "an empty check's outline" },
   {
     fg: "--nx-c4",
     bg: "--nx-c0",
@@ -76,32 +53,18 @@ const WORLD_PAIRS: Pair[] = [
   },
 ];
 
-/** The old checkbox ring identifies an unchecked control, so it takes 3:1. */
-const RING_PAIRS: Pair[] = [
-  { fg: "--label-4", bg: "--surface", min: 3, why: "an unchecked .chk ring" },
-  { fg: "--label-4", bg: "--surface-2", min: 3, why: "an unchecked .chk ring" },
-];
-
 /**
- * Hairlines between rows. They are decoration, not the boundary that
- * identifies a control, so the 3:1 bar for UI components does not apply; the
- * old palette measured 1.3 to 1.7 here. The floor keeps them from vanishing.
+ * A box's border is decoration beside its header and rows, not the boundary
+ * that identifies a control, so the 3:1 bar for UI components does not apply.
+ * The floor keeps it from vanishing.
  */
 const DIVIDER_PAIRS: Pair[] = [
-  { fg: "--sep", bg: "--surface", min: 1.3, why: "row hairline" },
   { fg: "--nx-border", bg: "--nx-bg", min: 1.3, why: "box border" },
 ];
 
-/**
- * Combinations shipped with the complete old palette, as `theme/accent`.
- * Listing one fails its test until an assertion of the old values, verbatim,
- * is written for it here.
- */
-const FALLBACK: readonly string[] = [];
-
 type Rgba = [number, number, number, number];
 
-test.describe("bridge contrast", () => {
+test.describe("world stylesheet", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/~offline");
   });
@@ -110,13 +73,7 @@ test.describe("bridge contrast", () => {
     for (const accent of ACCENTS) {
       const combo = `${theme}/${accent}`;
       test(`${combo} clears every pair`, async ({ page }) => {
-        expect(FALLBACK).not.toContain(combo);
-        const pairs = [
-          ...BRIDGE_PAIRS,
-          ...WORLD_PAIRS,
-          ...RING_PAIRS,
-          ...DIVIDER_PAIRS,
-        ];
+        const pairs = [...WORLD_PAIRS, ...DIVIDER_PAIRS];
         const measured = await page.evaluate(
           ({ theme, accent, pairs }) => {
             const root = document.documentElement;
@@ -209,6 +166,29 @@ test.describe("bridge contrast", () => {
           const el = make('<div class="nx-box-head p-3">x</div>');
           return getComputedStyle(el).paddingTop;
         })(),
+        // The base's one ring: 2px of "now" on whatever the keyboard reaches.
+        focusRing: (() => {
+          const btn = make("<button>focus</button>");
+          btn.focus();
+          const style = getComputedStyle(btn);
+          const now = make('<span style="color: var(--nx-now)"></span>');
+          return {
+            width: style.outlineWidth,
+            style: style.outlineStyle,
+            color: style.outlineColor,
+            now: getComputedStyle(now).color,
+          };
+        })(),
+        // A page in the signed-in shell gives up the tab bar's strip.
+        appShellMain: (() => {
+          const shell = make('<div class="app-shell"><main></main></div>');
+          const main = shell.querySelector("main") as HTMLElement;
+          const bar = make('<div style="height: var(--bottom-nav-height)"></div>');
+          return {
+            minHeight: parseFloat(getComputedStyle(main).minHeight),
+            expected: window.innerHeight - bar.getBoundingClientRect().height,
+          };
+        })(),
       };
     });
 
@@ -220,6 +200,10 @@ test.describe("bridge contrast", () => {
     expect(sizes.stepper.h).toBeGreaterThanOrEqual(44);
     expect(sizes.tab.h).toBeGreaterThanOrEqual(44);
     expect(sizes.padded).toBe("12px");
+    expect(sizes.focusRing.width).toBe("2px");
+    expect(sizes.focusRing.style).toBe("solid");
+    expect(sizes.focusRing.color).toBe(sizes.focusRing.now);
+    expect(sizes.appShellMain.minHeight).toBeCloseTo(sizes.appShellMain.expected, 0);
   });
 
   test("ships one stylesheet", async ({ page }) => {
