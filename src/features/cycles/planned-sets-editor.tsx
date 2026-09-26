@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, TextField } from "@/components/controls";
+import { Button, TextField } from "@/components/nx";
 import {
   MAX_PRESCRIBED_SETS,
   plannedSetsSchema,
@@ -27,14 +27,17 @@ export function PlannedSetsEditor({
   }
   if (!value)
     return (
-      <div className="sect">
-        <h4>Individual set targets</h4>
-        <p className="small dim">
+      <section className="grid gap-2">
+        <h4 className="nx-sheet-head">Individual set targets</h4>
+        <p className="nx-sheet-note">
           Optional. Enter an explicit sequence; the rep range is not converted into
           exact targets.
         </p>
         <Button
-          variant="ghost"
+          variant="tinted"
+          size="sm"
+          icon="plus"
+          className="justify-self-start"
           disabled={(count ?? 1) > MAX_PRESCRIBED_SETS}
           onClick={() =>
             onChange({
@@ -46,12 +49,12 @@ export function PlannedSetsEditor({
           Set individual targets
         </Button>
         {(count ?? 1) > MAX_PRESCRIBED_SETS ? (
-          <p role="alert">
+          <p className="nx-field-error" role="alert">
             Individual targets support up to 20 sets, including both sides within the
             logger&apos;s row limit.
           </p>
         ) : null}
-      </div>
+      </section>
     );
   const parsed = plannedSetsSchema.safeParse(value);
   function update(index: number, patch: Partial<PlannedSets["items"][number]>) {
@@ -63,95 +66,108 @@ export function PlannedSetsEditor({
   }
   const number = (text: string) => (text === "" ? null : Number(text));
   return (
-    <section className="sect" aria-label="Individual set targets">
-      <h4>Individual set targets</h4>
-      <p className="small dim">
+    <section className="grid gap-3" aria-label="Individual set targets">
+      <h4 className="nx-sheet-head">Individual set targets</h4>
+      <p className="nx-sheet-note">
         Give each set reps or seconds. Tempo: eccentric, bottom pause, concentric, top
         pause (3010; X means explosive concentric).
       </p>
       {value.items.map((item, index) => (
-        <fieldset key={item.setNumber} className="sect">
-          <legend>Set {item.setNumber}</legend>
-          <label>
-            Role{" "}
-            <select
-              aria-label={`Set ${item.setNumber} role`}
-              value={item.role}
-              onChange={(event) =>
-                update(index, { role: event.target.value as "warmup" | "working" })
-              }
-            >
-              <option value="working">Working</option>
-              <option value="warmup">Warm-up</option>
-            </select>
-          </label>
-          <div className="row cfgrow">
-            <label>
-              Reps
-              <TextField
-                type="number"
-                min={0}
-                max={10000}
-                aria-label={`Set ${item.setNumber} reps`}
-                value={item.reps ?? ""}
+        <fieldset key={item.setNumber} className="nx-box nx-plannedset">
+          <legend className="nx-box-head">Set {item.setNumber}</legend>
+          <div className="nx-form">
+            <label className="nx-field">
+              <span className="nx-field-label">Role</span>
+              <select
+                className="nx-input"
+                aria-label={`Set ${item.setNumber} role`}
+                value={item.role}
                 onChange={(event) =>
-                  update(index, {
-                    reps: number(event.target.value),
-                    durationSeconds: null,
+                  update(index, { role: event.target.value as "warmup" | "working" })
+                }
+              >
+                <option value="working">Working</option>
+                <option value="warmup">Warm-up</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="nx-field">
+                <span className="nx-field-label">Reps</span>
+                <TextField
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={10000}
+                  aria-label={`Set ${item.setNumber} reps`}
+                  value={item.reps ?? ""}
+                  onChange={(event) =>
+                    update(index, {
+                      reps: number(event.target.value),
+                      durationSeconds: null,
+                    })
+                  }
+                />
+              </label>
+              <label className="nx-field">
+                <span className="nx-field-label">Seconds</span>
+                <TextField
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={86400}
+                  aria-label={`Set ${item.setNumber} seconds`}
+                  value={item.durationSeconds ?? ""}
+                  onChange={(event) =>
+                    update(index, {
+                      durationSeconds: number(event.target.value),
+                      reps: null,
+                      tempo: null,
+                    })
+                  }
+                />
+              </label>
+              <label className="nx-field">
+                <span className="nx-field-label">Tempo</span>
+                <TextField
+                  aria-label={`Set ${item.setNumber} tempo`}
+                  maxLength={4}
+                  placeholder="3010"
+                  value={item.tempo ?? ""}
+                  onChange={(event) =>
+                    update(index, { tempo: event.target.value.toUpperCase() || null })
+                  }
+                />
+              </label>
+            </div>
+            {value.items.length > 1 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="trash"
+                className="justify-self-start"
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    items: value.items
+                      .filter((_, i) => i !== index)
+                      .map((set, i) => ({ ...set, setNumber: i + 1 })),
                   })
                 }
-              />
-            </label>
-            <label>
-              Seconds
-              <TextField
-                type="number"
-                min={0}
-                max={86400}
-                aria-label={`Set ${item.setNumber} seconds`}
-                value={item.durationSeconds ?? ""}
-                onChange={(event) =>
-                  update(index, {
-                    durationSeconds: number(event.target.value),
-                    reps: null,
-                    tempo: null,
-                  })
-                }
-              />
-            </label>
-            <label>
-              Tempo
-              <TextField
-                aria-label={`Set ${item.setNumber} tempo`}
-                maxLength={4}
-                placeholder="3010"
-                value={item.tempo ?? ""}
-                onChange={(event) =>
-                  update(index, { tempo: event.target.value.toUpperCase() || null })
-                }
-              />
-            </label>
+              >
+                Remove set {item.setNumber}
+              </Button>
+            ) : null}
           </div>
-          {value.items.length > 1 ? (
-            <Button
-              variant="ghost"
-              onClick={() =>
-                onChange({
-                  ...value,
-                  items: value.items
-                    .filter((_, i) => i !== index)
-                    .map((set, i) => ({ ...set, setNumber: i + 1 })),
-                })
-              }
-            >
-              Remove set {item.setNumber}
-            </Button>
-          ) : null}
         </fieldset>
       ))}
-      {!parsed.success ? <p role="alert">{parsed.error.issues[0]?.message}</p> : null}
-      <div className="row">
+      {!parsed.success ? (
+        <p className="nx-field-error" role="alert">
+          {parsed.error.issues[0]?.message}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
         <Button
+          icon="plus"
           disabled={value.items.length >= MAX_PRESCRIBED_SETS}
           onClick={() =>
             onChange({

@@ -365,15 +365,15 @@ describe("CoachScreen", () => {
     stubOneTurn("Squats first.");
     renderScreen();
 
-    const scroll = document.querySelector(".coach-scroll");
+    const scroll = document.querySelector('[data-testid="coach-transcript"]');
     expect(scroll).not.toBeNull();
     expect(scroll!.contains(screen.getByTestId("coach-disclosure"))).toBe(true);
     expect(scroll!.contains(await screen.findByTestId("coach-starters"))).toBe(true);
 
     // Whatever the route's height, the box and its Ask button are outside the
     // box that scrolls.
-    expect(input().closest(".coach-foot")).not.toBeNull();
-    expect(send().closest(".coach-foot")).not.toBeNull();
+    expect(input().closest('[data-testid="coach-footer"]')).not.toBeNull();
+    expect(send().closest('[data-testid="coach-footer"]')).not.toBeNull();
     expect(scroll!.contains(input())).toBe(false);
   });
 

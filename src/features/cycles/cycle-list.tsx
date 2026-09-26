@@ -1,68 +1,26 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Plan.jsx, the routines list and empty state), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the items are CycleFit's training
- * cycles grouped by status, rendered on the server from the repository, with
- * no week schedule or starter plan.
- */
 import Link from "next/link";
 import { Fragment } from "react";
 
 import { Icon, type IconName } from "@/components/icon";
+import { Row } from "@/components/nx";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle-button";
 import { formatDateRange } from "@/lib/cycles/describe";
+import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
-/**
- * `/plan` — the cycles this user has.
- *
- * A Server Component: this is not on the offline path (the logger reads its
- * plan from the Dexie snapshot, not from here), so there is nothing to gain
- * from a client fetch and a round-trip to lose.
- */
-
-const STATUS_LABELS: Record<CycleSummary["status"], string> = {
-  draft: "Draft",
-  active: "Active",
-  completed: "Completed",
-  archived: "Archived",
-};
-
-const STATUS_ICONS: Record<CycleSummary["status"], IconName> = {
-  draft: "pencil",
-  active: "calendar",
-  completed: "checkCircle",
-  archived: "folder",
-};
-
-const SECTIONS: { title: string; statuses: CycleSummary["status"][] }[] = [
-  { title: "Active", statuses: ["active"] },
-  { title: "Drafts", statuses: ["draft"] },
-  { title: "Done", statuses: ["completed", "archived"] },
-];
+type Status = CycleSummary["status"];
 
 /**
- * Whether this cycle has a review to open.
+ * `/plan`: every cycle this user has, as boxes of rows by where each one
+ * stands. The live cycle reads blue, the world's "now"; a finished one reads
+ * green, work done; drafts and archived ones stay neutral.
  *
- * A completed cycle always does; an active one does once its window has
- * closed, because measuring it is the user action that completes it. A cycle
- * the user reset is archived and never gets one, and a draft has nothing to
- * measure.
- *
- * `today` is read from this render's clock, which on the server is the server's
- * calendar rather than the reader's. Being a few hours early is harmless: the
- * review screen asks the server for eligibility again and tells anyone who
- * arrived too soon when the window actually closes.
+ * A Server Component. The logger never reads its plan from here (it has the
+ * offline snapshot), so a client fetch would only add a round-trip.
  */
-function isReviewable(cycle: CycleSummary, today: string): boolean {
-  if (cycle.status === "completed") return true;
-  return cycle.status === "active" && cycle.endsOn < today;
-}
-
 export function CycleList({
   cycles,
   coachName,
@@ -74,114 +32,146 @@ export function CycleList({
   aiEnabled?: boolean;
 }) {
   const today = todayLocalDate();
-  const sections = SECTIONS.map((section) => ({
-    ...section,
-    cycles: cycles.filter((cycle) => section.statuses.includes(cycle.status)),
-  })).filter((section) => section.cycles.length > 0);
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    cycles: cycles.filter((cycle) => group.statuses.includes(cycle.status)),
+  })).filter((group) => group.cycles.length > 0);
+  const empty = cycles.length === 0;
 
   return (
-    <main className="page">
-      <div className="hdr">
+    <main className="nx-page">
+      <header className="nx-pagehdr">
         <div>
           <h1>Plan</h1>
-          <div className="sub">Your training cycles</div>
+          <p className="nx-pagehdr-sub">Your training cycles</p>
         </div>
-        <Link href="/today" className="iconbtn" aria-label="Today">
+        <Link href="/today" className="nx-iconbtn" aria-label="Today">
           <Icon name="house" />
         </Link>
-      </div>
+      </header>
 
-      {/* Offered for the plans that already exist, not only from the empty
-          state: the questions a person has about a plan are mostly about one
-          they are already training on. */}
-      {aiEnabled && coachName ? (
-        <CoachEntry
-          coachName={coachName}
-          subtitle="Questions about any of your plans"
-          testId="plan-coach-entry"
-        />
-      ) : null}
+      <div className="grid gap-4">
+        {/* Offered beside plans that exist, not only when there are none: most
+            questions are about the plan someone is already training on. */}
+        {aiEnabled && coachName ? (
+          <CoachEntry
+            coachName={coachName}
+            subtitle="Questions about any of your plans"
+            testId="plan-coach-entry"
+          />
+        ) : null}
 
-      {cycles.length === 0 ? (
-        <div className="empty" data-testid="no-cycles">
-          <div className="ico">
-            <Icon name="clipboard" />
-          </div>
-          No cycles yet.
-          <br />
-          Have one written for you, or build it yourself.
-          <div style={{ height: 14 }} />
-          <GenerateFirstCycleButton />
-        </div>
-      ) : (
-        sections.map((section) => (
-          <section key={section.title}>
-            <h4 className="sec">{section.title}</h4>
-            <div className="list">
-              {section.cycles.map((cycle) => (
-                /* The card is itself a link, so the review affordance is a
-                   sibling rather than a control inside it — an anchor cannot
-                   contain another one. */
+        {empty ? (
+          <section className="nx-box nx-plan-empty" data-testid="no-cycles">
+            {/* An unfilled fortnight: what a cycle will look like once there is one. */}
+            <span className="nx-days" aria-hidden="true">
+              {Array.from({ length: CYCLE_DAY_COUNT }, (_, day) => (
+                <i key={day} />
+              ))}
+            </span>
+            <h2 className="nx-plan-empty-title">No cycles yet</h2>
+            <p className="nx-plan-empty-text">
+              Have one written for you, or build it yourself.
+            </p>
+            <GenerateFirstCycleButton />
+          </section>
+        ) : (
+          groups.map((group) => (
+            <section key={group.title} className="nx-box">
+              {/* Level 4 is the list's contract with its tests and readers. */}
+              <h4 className="nx-box-head">{group.title}</h4>
+              {group.cycles.map((cycle) => (
                 <Fragment key={cycle.id}>
-                  <Link
+                  <Row
                     href={`/plan/${cycle.id}`}
-                    className="item"
-                    data-testid={`cycle-card-${cycle.id}`}
+                    icon={LOOK[cycle.status].icon}
+                    iconTint={LOOK[cycle.status].tint}
+                    title={cycle.goal ?? "Training cycle"}
+                    subtitle={facts(cycle)}
+                    accessory="chevron"
+                    testId={`cycle-card-${cycle.id}`}
                   >
-                    <span className="lrow-i">
-                      <Icon name={STATUS_ICONS[cycle.status]} />
-                    </span>
-                    <div className="grow">
-                      <div className="tt">{cycle.goal ?? "Training cycle"}</div>
-                      <div className="ss">
-                        {formatDateRange(cycle.startsOn, cycle.endsOn)} ·{" "}
-                        {cycle.workoutDayCount} days · {cycle.plannedExerciseCount}{" "}
-                        exercises
-                        {/* Where it came from sits on the facts line rather than
-                          in a second chip: a phone-width row has space for one
-                          tag before the title starts losing words. */}
-                        {TRAINING_CYCLE_SOURCE_LABELS[cycle.source] === null ? null : (
-                          <> · {TRAINING_CYCLE_SOURCE_LABELS[cycle.source]}</>
-                        )}
-                      </div>
-                    </div>
                     <span
-                      className={cycle.status === "active" ? "tag acc" : "tag"}
+                      className="nx-label"
+                      data-tone={cycle.status === "active" ? "now" : undefined}
                       data-testid={`cycle-status-${cycle.id}`}
                     >
-                      {STATUS_LABELS[cycle.status]}
+                      {LOOK[cycle.status].label}
                     </span>
-                    <Icon name="chevronRight" className="chev" />
-                  </Link>
+                  </Row>
+                  {/* Its own row, not a control inside the cycle's: a link
+                      cannot hold another link. */}
                   {isReviewable(cycle, today) ? (
-                    <Link
+                    <Row
                       href={`/review/${cycle.id}`}
-                      className="btn sm tinted"
-                      style={{ alignSelf: "flex-start" }}
-                      data-testid={`cycle-review-${cycle.id}`}
-                    >
-                      <Icon name="chartLine" />
-                      <span>Review</span>
-                    </Link>
+                      className="nx-plan-review"
+                      icon="chartLine"
+                      iconTint="var(--nx-ok-fg)"
+                      title="Review"
+                      accessory="chevron"
+                      testId={`cycle-review-${cycle.id}`}
+                    />
                   ) : null}
                 </Fragment>
               ))}
-            </div>
-          </section>
-        ))
-      )}
+            </section>
+          ))
+        )}
 
-      <div style={{ height: 18 }} />
-      {/* With nothing on the plan the generated route above is the headline
-          offer, so this one steps back to a secondary and says what it is. */}
-      <Link
-        href="/plan/new"
-        className={cycles.length === 0 ? "btn" : "btn primary"}
-        data-testid="new-cycle-link"
-      >
-        <Icon name="plus" />
-        <span>{cycles.length === 0 ? "Plan manually" : "New cycle"}</span>
-      </Link>
+        {/* With nothing planned the generated cycle is the headline offer, so
+            building by hand steps back and says what it is. */}
+        <Link
+          href="/plan/new"
+          className="nx-btn nx-go"
+          data-variant={empty ? "plain" : "primary"}
+          data-testid="new-cycle-link"
+        >
+          <Icon name="plus" />
+          <span>{empty ? "Plan manually" : "New cycle"}</span>
+        </Link>
+      </div>
     </main>
   );
+}
+
+const GROUPS: { title: string; statuses: Status[] }[] = [
+  { title: "Active", statuses: ["active"] },
+  { title: "Drafts", statuses: ["draft"] },
+  { title: "Done", statuses: ["completed", "archived"] },
+];
+
+const LOOK: Record<Status, { label: string; icon: IconName; tint?: string }> = {
+  active: { label: "Active", icon: "calendar", tint: "var(--nx-now)" },
+  draft: { label: "Draft", icon: "pencil" },
+  completed: { label: "Completed", icon: "checkCircle", tint: "var(--nx-ok-fg)" },
+  archived: { label: "Archived", icon: "folder" },
+};
+
+/** Dates, size and, when it was not written by hand, where the plan came from. */
+function facts(cycle: CycleSummary): string {
+  const source = TRAINING_CYCLE_SOURCE_LABELS[cycle.source];
+  return [
+    formatDateRange(cycle.startsOn, cycle.endsOn),
+    count(cycle.workoutDayCount, "day"),
+    count(cycle.plannedExerciseCount, "exercise"),
+    ...(source === null ? [] : [source]),
+  ].join(" · ");
+}
+
+function count(n: number, noun: string): string {
+  return `${String(n)} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+/**
+ * Whether the cycle has a review to open. A completed cycle always has one;
+ * an active one has one once its window has closed, because measuring it is
+ * what completes it. An archived (reset) cycle and a draft never do.
+ *
+ * `today` comes from the server's calendar, so it can run a few hours ahead
+ * of the reader's. That is harmless: the review screen checks eligibility
+ * again and tells an early arrival when the window closes.
+ */
+function isReviewable(cycle: CycleSummary, today: string): boolean {
+  if (cycle.status === "completed") return true;
+  return cycle.status === "active" && cycle.endsOn < today;
 }

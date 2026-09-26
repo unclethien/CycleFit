@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, Check } from "@/components/controls";
+import { Icon } from "@/components/icon";
+import { Button, Check, FieldError } from "@/components/nx";
 import {
   EditPreviewDetails,
   ResetPreviewDetails,
@@ -251,19 +252,28 @@ export function CoachProposalReview({
 
   if (settled !== null)
     return (
-      <section className="card coach-proposal" data-testid="coach-proposal">
-        <p role="status" className="small" data-testid="coach-proposal-settled">
-          {settled === "approved"
-            ? "Applied. Your plan is updated."
-            : "Not applied. Your plan is unchanged."}
-        </p>
+      <section className="nx-box nx-merge" data-testid="coach-proposal">
+        <div className="nx-merge-status">
+          <span className="nx-merge-icon" aria-hidden="true">
+            <Icon name={settled === "approved" ? "check" : "xmark"} />
+          </span>
+          <p
+            role="status"
+            className="nx-merge-title"
+            data-testid="coach-proposal-settled"
+          >
+            {settled === "approved"
+              ? "Applied. Your plan is updated."
+              : "Not applied. Your plan is unchanged."}
+          </p>
+        </div>
         {staleOfflineCopy ? (
-          <div data-testid="coach-proposal-offline-stale">
-            <p role="status" className="small">
+          <div className="nx-merge-acts" data-testid="coach-proposal-offline-stale">
+            <p role="status" className="nx-merge-text">
               This device could not download the updated copy, so the workout screen may
               still show the old days until it does.
             </p>
-            <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <div className="nx-coach-acts">
               <Button
                 size="sm"
                 disabled={busy}
@@ -281,6 +291,7 @@ export function CoachProposalReview({
                 or visit to Today.
               */}
               <Button
+                variant="ghost"
                 size="sm"
                 disabled={busy}
                 onClick={() => onSettled?.("approved")}
@@ -295,29 +306,45 @@ export function CoachProposalReview({
     );
 
   return (
-    <section className="card coach-proposal" data-testid="coach-proposal">
-      <h3 className="tt">{coachName} suggests a change</h3>
-      {proposal.reason ? (
-        <p className="small" data-testid="coach-proposal-reason">
-          {proposal.reason}
-        </p>
-      ) : null}
+    <section className="nx-box nx-merge" data-testid="coach-proposal">
+      <div className="nx-merge-status" data-state={error ? "error" : undefined}>
+        <span className="nx-merge-icon" aria-hidden="true">
+          <Icon name="sparkles" />
+        </span>
+        <div>
+          <h3 className="nx-merge-title">{coachName} suggests a change</h3>
+          {proposal.reason ? (
+            <p className="nx-merge-text" data-testid="coach-proposal-reason">
+              {proposal.reason}
+            </p>
+          ) : null}
+        </div>
+      </div>
 
       {preview === null ? (
         // A replayed turn carries no preview, and an approval without a
         // before/after is exactly what this screen exists to prevent.
-        <>
-          <p className="small dim" data-testid="coach-proposal-no-preview">
+        <div className="nx-merge-acts">
+          <p className="nx-merge-text" data-testid="coach-proposal-no-preview">
             This suggestion was already made earlier in this conversation, so there is
             nothing new to show. Open your plan to see where it stands.
           </p>
-          <Link href={`/plan/${proposal.cycleId}`} className="btn sm">
+          <Link
+            href={`/plan/${proposal.cycleId}`}
+            className="nx-btn"
+            data-variant="plain"
+            data-size="sm"
+          >
             Open the plan
           </Link>
-        </>
+        </div>
       ) : (
-        <fieldset disabled={busy} data-testid="coach-proposal-review">
-          <legend>Before you approve</legend>
+        <fieldset
+          disabled={busy}
+          className="nx-coach-proposal"
+          data-testid="coach-proposal-review"
+        >
+          <legend className="nx-sheet-head">Before you approve</legend>
           {preview.kind === "skip" ? (
             <SkipPreviewDetails preview={preview} testId="coach-proposal-moves" />
           ) : null}
@@ -330,7 +357,7 @@ export function CoachProposalReview({
           ) : null}
 
           {preview.kind === "edit" ? (
-            <p className="muted small">
+            <p className="nx-merge-text">
               Every value here was computed by the app from your own logged sets or
               typed by you. {coachName} could only pick from what the app offered.
             </p>
@@ -338,14 +365,14 @@ export function CoachProposalReview({
 
           {needsAcknowledgement &&
           (preview.kind === "skip" || preview.kind === "swap") ? (
-            <label className="row" style={{ gap: 8, marginTop: 8 }}>
+            <label className="nx-control-ack">
               <Check
                 checked={acknowledged}
                 onChange={setAcknowledged}
                 aria-label="Train on a day I usually do not"
                 data-testid="coach-proposal-acknowledge"
               />
-              <span className="small">
+              <span>
                 A workout lands on {preview.unavailableDates.join(", ")}, a day you
                 usually do not train. Move it anyway.
               </span>
@@ -353,24 +380,27 @@ export function CoachProposalReview({
           ) : null}
 
           {proposal.kind === "reset" && replacement !== null ? (
-            <div data-testid="coach-proposal-replacement">
-              {replacement.summary ? (
-                <p className="small">{replacement.summary}</p>
-              ) : null}
+            <div
+              className="nx-coach-replacement"
+              data-testid="coach-proposal-replacement"
+            >
+              {replacement.summary ? <p>{replacement.summary}</p> : null}
               {replacement.warnings && replacement.warnings.length > 0 ? (
-                <ul className="small dim">
+                <ul className="nx-draft-warnings">
                   {replacement.warnings.map((warning) => (
                     <li key={warning}>{warning}</li>
                   ))}
                 </ul>
               ) : null}
-              <p className="small dim">
+              <p className="nx-merge-text">
                 Approving archives your current plan and starts the replacement. Until
                 then the current plan is the one that counts.
               </p>
               <Link
                 href={`/plan/${replacement.cycleId}`}
-                className="btn sm"
+                className="nx-btn"
+                data-variant="plain"
+                data-size="sm"
                 data-testid="coach-proposal-review-replacement"
               >
                 Review replacement
@@ -378,7 +408,7 @@ export function CoachProposalReview({
             </div>
           ) : null}
 
-          <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+          <div className="nx-coach-acts">
             {proposal.kind === "reset" && replacement === null ? (
               <Button
                 variant="primary"
@@ -401,6 +431,7 @@ export function CoachProposalReview({
               </Button>
             )}
             <Button
+              variant="ghost"
               size="sm"
               disabled={busy}
               onClick={() => void reject()}
@@ -411,18 +442,14 @@ export function CoachProposalReview({
           </div>
 
           {availability !== "ready" ? (
-            <p className="muted small" data-testid="coach-proposal-gate">
+            <p className="nx-merge-text" data-testid="coach-proposal-gate">
               {PLAN_CONTROL_UNAVAILABLE[availability]}
             </p>
           ) : null}
         </fieldset>
       )}
 
-      {error ? (
-        <p role="alert" className="small err" data-testid="coach-proposal-error">
-          {error}
-        </p>
-      ) : null}
+      <FieldError message={error ?? undefined} testId="coach-proposal-error" />
     </section>
   );
 }

@@ -776,10 +776,10 @@ describe("starting a draft cycle", () => {
 
     // The one thing to do next is painted as such, and it is what the draft is
     // for; saving it is how it waits (docs/DESIGN_SYSTEM.md §6).
-    expect(start.className).toContain("primary");
+    expect(start.getAttribute("data-variant")).toBe("primary");
     expect(start.textContent).toContain("Start this plan");
-    expect(save.className).toContain("tinted");
-    expect(save.className).not.toContain("primary");
+    expect(save.getAttribute("data-variant")).toBe("tinted");
+    expect(save.getAttribute("data-variant")).not.toBe("primary");
     expect(save.textContent).toContain("Save draft");
 
     // Reading order matches that hierarchy.

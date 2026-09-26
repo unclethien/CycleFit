@@ -72,19 +72,26 @@ export function EndedCycleCard({ enabled }: { enabled: boolean }) {
   if (ended === null) return null;
 
   return (
-    <section className="card" aria-label="Cycle finished" data-testid="cycle-ended">
-      <h2>Cycle finished</h2>
-      <p className="small" style={{ marginBottom: 12 }}>
-        Your cycle finished — review it, and plan the next fortnight from what it says.
-      </p>
-      <Link
-        href={`/review/${ended.id}`}
-        className="btn primary"
-        data-testid="cycle-ended-link"
-      >
-        <Icon name="chartLine" />
-        <span>Review this cycle</span>
-      </Link>
+    <section className="nx-box" aria-label="Cycle finished" data-testid="cycle-ended">
+      {/* Today's own box head and body, since this is one of Today's boxes. */}
+      <h2 className="nx-box-head nx-day-head">
+        <span className="nx-day-name">Cycle finished</span>
+      </h2>
+      <div className="nx-day-body">
+        <p>
+          Your cycle finished — review it, and plan the next fortnight from what it
+          says.
+        </p>
+        <Link
+          href={`/review/${ended.id}`}
+          className="nx-btn"
+          data-variant="primary"
+          data-testid="cycle-ended-link"
+        >
+          <Icon name="chartLine" />
+          <span>Review this cycle</span>
+        </Link>
+      </div>
     </section>
   );
 }
