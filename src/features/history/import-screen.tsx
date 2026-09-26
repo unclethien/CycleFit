@@ -20,7 +20,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { Button, Section, Segmented } from "@/components/controls";
+import { Button, FieldError, Section, Segmented } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { openExercisePicker } from "@/features/cycles/exercise-picker";
 import { ImportedChip } from "@/features/history/imported-chip";
@@ -182,11 +182,16 @@ function mappingKey(runId: string) {
 function InPlaceLink({
   href,
   className,
+  variant,
+  size,
   testId,
   children,
 }: {
   href: string;
   className: string;
+  /** The button look, for a link drawn as `nx-btn`. */
+  variant?: "tinted" | "ghost";
+  size?: "sm";
   testId: string;
   children: ReactNode;
 }) {
@@ -206,7 +211,15 @@ function InPlaceLink({
   }
 
   return (
-    <a href={href} className={className} data-testid={testId} onClick={onClick}>
+    <a
+      href={href}
+      className={className}
+      data-variant={variant}
+      data-size={size}
+      data-tappable={className === "nx-row" ? "true" : undefined}
+      data-testid={testId}
+      onClick={onClick}
+    >
       {children}
     </a>
   );
@@ -272,8 +285,8 @@ function MappingRow({
   );
 
   return (
-    <div className="q" data-testid={`import-mapping-${pending.slug}`}>
-      <div className="tt">{pending.sourceName}</div>
+    <div className="nx-imp-name" data-testid={`import-mapping-${pending.slug}`}>
+      <h3>{pending.sourceName}</h3>
       {/*
         The sets carrying THIS name, which is not the same as the number of
         rows waiting: a workout is written whole, so one unanswered exercise
@@ -281,67 +294,67 @@ function MappingRow({
         "waiting for a name" is that larger number, and answering here releases
         it.
       */}
-      <p className="small dim">{countLabel(pending.rows, "set")} carry this name.</p>
+      <p className="tabular-nums">{countLabel(pending.rows, "set")} carry this name.</p>
 
       {matches.length === 0 && created === null ? (
-        <p className="small dim">
-          Nothing in the library resembles this name closely enough to suggest.
-        </p>
+        <p>Nothing in the library resembles this name closely enough to suggest.</p>
       ) : (
-        <div className="list picker-list">
+        <div className="nx-box">
           {created === null ? null : (
             <button
               type="button"
-              className="item"
+              className="nx-row"
+              data-tappable="true"
               disabled={decide.isPending}
               data-testid={`import-created-${created.exerciseId}`}
               onClick={() => {
                 choose(created.exerciseId);
               }}
             >
-              <span className="lrow-i">
+              <span className="nx-row-icon">
                 <Icon name="plus" />
               </span>
-              <div className="grow">
-                <div className="tt">{created.name}</div>
-                <div className="ss">Just created</div>
-              </div>
-              <Icon name="check" className="chev" />
+              <span className="nx-row-main">
+                <span className="nx-row-title">{created.name}</span>
+                <span className="nx-row-sub">Just created</span>
+              </span>
+              <Icon name="check" className="nx-row-mark" />
             </button>
           )}
           {matches.map((match) => (
             <button
               key={match.exerciseId}
               type="button"
-              className="item"
+              className="nx-row"
+              data-tappable="true"
               disabled={decide.isPending}
               data-testid={`import-match-${match.exerciseId}`}
               onClick={() => {
                 choose(match.exerciseId);
               }}
             >
-              <span className="lrow-i">
+              <span className="nx-row-icon">
                 <Icon name="dumbbell" />
               </span>
-              <div className="grow">
-                <div className="tt">{match.name}</div>
-                <div className="ss">
+              <span className="nx-row-main">
+                <span className="nx-row-title">{match.name}</span>
+                <span className="nx-row-sub tabular-nums">
                   Matched on {match.rung} · {Math.round(match.score * 100)}%
-                </div>
-              </div>
-              <Icon name="check" className="chev" />
+                </span>
+              </span>
+              <Icon name="check" className="nx-row-mark" />
             </button>
           ))}
         </div>
       )}
 
       {decide.isError && !isImportNotFound(decide.error) ? (
-        <p className="small err" role="alert">
+        <p className="nx-field-error" role="alert">
           {errorCopy(decide.error, "Could not save that mapping.")}
         </p>
       ) : null}
 
-      <div className="detail-tags">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant="tinted"
           size="sm"
@@ -365,7 +378,9 @@ function MappingRow({
         */}
         <Link
           href={customExerciseHref({ runId, sourceName: pending.sourceName })}
-          className="btn ghost sm"
+          className="nx-btn"
+          data-variant="ghost"
+          data-size="sm"
           data-testid={`import-create-${pending.slug}`}
         >
           Create new
@@ -378,7 +393,7 @@ function MappingRow({
 function Summary({ run }: { run: WorkoutImportRun }) {
   return (
     <Section title="What the import read" testId="import-summary">
-      <p className="sect-note" data-testid="import-counts">
+      <p className="nx-box-text tabular-nums" data-testid="import-counts">
         {countLabel(run.counts.rowsSeen, "row")} read · {String(run.counts.imported)}{" "}
         imported · {String(run.counts.pending)} waiting for a name ·{" "}
         {String(run.counts.skipped)} already imported · {String(run.counts.failed)}{" "}
@@ -386,33 +401,36 @@ function Summary({ run }: { run: WorkoutImportRun }) {
       </p>
 
       {run.sessions.length === 0 ? (
-        <p className="small dim" data-testid="import-no-sessions">
+        <p className="nx-box-text" data-testid="import-no-sessions">
           No workouts have been written yet.
         </p>
       ) : (
         // The container's id must not begin with the rows' own prefix: a test
         // counting written workouts by that prefix would count the box holding
         // them as one of them.
-        <div className="list" data-testid="import-written">
+        <div data-testid="import-written">
           {run.sessions.map((session) => (
             <Link
               key={session.id}
               href={`/history/${session.id}`}
-              className="item"
+              className="nx-row"
+              data-tappable="true"
               data-testid={`import-session-${session.id}`}
             >
-              <span className="lrow-i">
+              <span className="nx-row-icon">
                 <Icon name="dumbbell" />
               </span>
-              <div className="grow">
-                <div className="tt">{session.title ?? "Imported workout"}</div>
-                <div className="ss">
+              <span className="nx-row-main">
+                <span className="nx-row-title">
+                  {session.title ?? "Imported workout"}
+                </span>
+                <span className="nx-row-sub tabular-nums">
                   {session.startedAt.slice(0, 10)} ·{" "}
                   {countLabel(session.setCount, "set")}
-                </div>
-              </div>
+                </span>
+              </span>
               <ImportedChip sessionId={session.id} />
-              <Icon name="chevronRight" className="chev" />
+              <Icon name="chevronRight" />
             </Link>
           ))}
         </div>
@@ -420,14 +438,14 @@ function Summary({ run }: { run: WorkoutImportRun }) {
 
       {run.problems.length === 0 ? null : (
         <div data-testid="import-problems">
-          <p className="small dim">
+          <p className="nx-box-text">
             These rows produced no set. Nothing was dropped — each one is kept with the
             reason.
           </p>
           {run.problems.map((problem) => (
             <p
               key={problem.row}
-              className="small dim"
+              className="nx-box-text"
               data-testid={`import-problem-${String(problem.row)}`}
             >
               Row {problem.row}: {problem.error}
@@ -442,7 +460,13 @@ function Summary({ run }: { run: WorkoutImportRun }) {
 /** The list's first entry, which every "not here" and "back" leads to. */
 function BackToList({ testId }: { testId: string }) {
   return (
-    <InPlaceLink href={IMPORT_SCREEN_PATH} className="btn tinted sm" testId={testId}>
+    <InPlaceLink
+      href={IMPORT_SCREEN_PATH}
+      className="nx-btn"
+      variant="tinted"
+      size="sm"
+      testId={testId}
+    >
       All imports
     </InPlaceLink>
   );
@@ -456,8 +480,10 @@ function BackToList({ testId }: { testId: string }) {
 function MissingRun() {
   return (
     <Section title="That import is not here" testId="import-run-missing">
-      <p className="sect-note">It may have been discarded, or the link is wrong.</p>
-      <BackToList testId="import-run-missing-back" />
+      <p className="nx-box-text">It may have been discarded, or the link is wrong.</p>
+      <div className="nx-box-acts">
+        <BackToList testId="import-run-missing-back" />
+      </div>
     </Section>
   );
 }
@@ -525,57 +551,65 @@ function RunList({
   return (
     <Section title={title} testId={testId}>
       {list.isPending ? (
-        <p className="small dim" role="status">
+        <p className="nx-box-text" role="status">
           Loading…
         </p>
       ) : null}
 
       {list.isError && !expired ? (
-        <p className="small err" role="alert" data-testid="import-list-error">
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="import-list-error"
+        >
           {errorCopy(list.error, "Could not load your imports.")}
         </p>
       ) : null}
 
       {list.isSuccess && runs.length === 0 ? (
-        <p className="small dim" data-testid="import-no-runs">
+        <p className="nx-box-text" data-testid="import-no-runs">
           No imports yet.
         </p>
       ) : null}
 
       {runs.length === 0 ? null : (
-        <div className="list">
+        <div>
           {runs.map((run) => (
             <InPlaceLink
               key={run.id}
               href={importRunHref(run.id)}
-              className="item"
+              className="nx-row"
               testId={`import-${filter}-run-${run.id}`}
             >
-              <span className="lrow-i">
+              <span className="nx-row-icon">
                 <Icon name="upload" />
               </span>
-              <div className="grow">
-                <div className="tt">{run.fileName ?? "Imported file"}</div>
-                <div className="ss">{runSubtitle(run)}</div>
-              </div>
-              <Icon name="chevronRight" className="chev" />
+              <span className="nx-row-main">
+                <span className="nx-row-title">{run.fileName ?? "Imported file"}</span>
+                <span className="nx-row-sub tabular-nums">{runSubtitle(run)}</span>
+              </span>
+              <Icon name="chevronRight" />
             </InPlaceLink>
           ))}
         </div>
       )}
 
       {list.hasNextPage ? (
-        <Button
-          variant="tinted"
-          className="more"
-          disabled={list.isFetchingNextPage}
-          data-testid={`${testId}-more`}
-          onClick={() => {
-            void list.fetchNextPage();
-          }}
-        >
-          {list.isFetchingNextPage ? "Loading…" : "Show more"}
-        </Button>
+        <div className="nx-box-acts">
+          <Button
+            variant="tinted"
+            size="sm"
+            className="w-full"
+            disabled={list.isFetchingNextPage}
+            data-testid={`${testId}-more`}
+            onClick={() => {
+              void list.fetchNextPage();
+            }}
+          >
+            {list.isFetchingNextPage ? "Loading…" : "Show more"}
+          </Button>
+        </div>
       ) : null}
     </Section>
   );
@@ -753,14 +787,21 @@ function DiscardConfirm({
 
   if (run === null || run === undefined) {
     return (
-      <div data-testid="import-discard-confirm">
-        <h3>That import is not here</h3>
-        <p className="small dim sheet-sub">
-          {run === null
-            ? "It may have been discarded already."
-            : errorCopy(query.error, "Could not read that import.")}
-        </p>
-        <Button variant="ghost" data-testid="import-discard-cancel" onClick={close}>
+      <div className="grid gap-4" data-testid="import-discard-confirm">
+        <div>
+          <h3>That import is not here</h3>
+          <p className="text-[15px] leading-normal text-nx-muted">
+            {run === null
+              ? "It may have been discarded already."
+              : errorCopy(query.error, "Could not read that import.")}
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          className="w-full"
+          data-testid="import-discard-cancel"
+          onClick={close}
+        >
           Close
         </Button>
       </div>
@@ -771,34 +812,45 @@ function DiscardConfirm({
   const waiting = answering || query.isFetching;
 
   return (
-    <div data-testid="import-discard-confirm">
-      <h3>Discard this import?</h3>
-      <p className="small dim sheet-sub" data-testid="import-discard-file">
-        {run.fileName ?? "Imported file"}
-      </p>
-      <p className="small" id={countsId} data-testid="import-discard-counts">
-        {workouts === 0
-          ? "No workouts have been written from it yet."
-          : `${countLabel(workouts, "workout")} and ${countLabel(sets, "set")} will be deleted from your history.`}
-      </p>
-      <p className="small dim" id={warningId}>
-        {workouts === 0
-          ? "This cannot be undone. Remembered exercise mappings remain."
-          : "This cannot be undone. Records they set go back to your next best. Remembered exercise mappings remain."}
-      </p>
+    <div className="grid gap-4" data-testid="import-discard-confirm">
+      <div>
+        <h3>Discard this import?</h3>
+        <p
+          className="text-[14px] leading-snug text-nx-muted [overflow-wrap:anywhere]"
+          data-testid="import-discard-file"
+        >
+          {run.fileName ?? "Imported file"}
+        </p>
+      </div>
+      <div className="grid gap-2">
+        <p
+          className="text-[15px] leading-normal"
+          id={countsId}
+          data-testid="import-discard-counts"
+        >
+          {workouts === 0
+            ? "No workouts have been written from it yet."
+            : `${countLabel(workouts, "workout")} and ${countLabel(sets, "set")} will be deleted from your history.`}
+        </p>
+        <p className="text-[14px] leading-snug text-nx-muted" id={warningId}>
+          {workouts === 0
+            ? "This cannot be undone. Remembered exercise mappings remain."
+            : "This cannot be undone. Records they set go back to your next best. Remembered exercise mappings remain."}
+        </p>
+      </div>
 
       {answering ? (
-        <p className="small dim" role="status" data-testid="import-discard-waiting">
+        <p className="nx-form-note" role="status" data-testid="import-discard-waiting">
           An answer is still being saved. Discard once it has finished.
         </p>
       ) : query.isFetching ? (
-        <p className="small dim" role="status" data-testid="import-discard-waiting">
+        <p className="nx-form-note" role="status" data-testid="import-discard-waiting">
           Checking this import…
         </p>
       ) : null}
 
       {refused ? (
-        <p className="small err" role="alert" data-testid="import-discard-error">
+        <p className="nx-field-error" role="alert" data-testid="import-discard-error">
           {discardErrorCopy(discard.error)}
         </p>
       ) : null}
@@ -807,10 +859,11 @@ function DiscardConfirm({
         Focus lands on the way out, not on the delete above it: a key held
         down on the button that opened this must not fall through onto it.
       */}
-      <div className="actions">
+      <div className="grid gap-2">
         <Button
           variant="danger"
           icon="trash"
+          className="w-full"
           id={confirmId}
           disabled={busy || waiting}
           aria-describedby={`${countsId} ${warningId}`}
@@ -821,6 +874,7 @@ function DiscardConfirm({
         </Button>
         <Button
           variant="ghost"
+          className="w-full"
           disabled={busy}
           aria-describedby={`${countsId} ${warningId}`}
           data-autofocus
@@ -889,13 +943,15 @@ function RunView({
   if (run === undefined) {
     return query.isError ? (
       <Section title="Could not open this import">
-        <p className="small err" role="alert">
+        <p className="nx-box-text" data-tone="error" role="alert">
           {errorCopy(query.error, "Could not read that import.")}
         </p>
-        <BackToList testId="import-run-error-back" />
+        <div className="nx-box-acts">
+          <BackToList testId="import-run-error-back" />
+        </div>
       </Section>
     ) : (
-      <p className="small dim" role="status" data-testid="import-run-loading">
+      <p className="nx-note" role="status" data-testid="import-run-loading">
         Loading the import…
       </p>
     );
@@ -905,18 +961,21 @@ function RunView({
 
   return (
     <>
-      <div className="detail-tags">
+      <div className="flex">
         <InPlaceLink
           href={IMPORT_SCREEN_PATH}
-          className="btn ghost sm"
+          className="nx-btn"
+          variant="ghost"
+          size="sm"
           testId="import-all-runs"
         >
-          All imports
+          <Icon name="chevronLeft" />
+          <span>All imports</span>
         </InPlaceLink>
       </div>
 
       {query.isError ? (
-        <p className="small err" role="alert">
+        <p className="nx-note" data-tone="error" role="alert">
           {errorCopy(query.error, "Could not read that import.")}
         </p>
       ) : null}
@@ -924,12 +983,12 @@ function RunView({
       <Summary run={run} />
 
       {run.pendingNames.length === 0 ? (
-        <p className="sect-note" data-testid="import-nothing-pending">
+        <p className="nx-boxnote" data-testid="import-nothing-pending">
           Every exercise in that file is in your library.
         </p>
       ) : (
         <Section title="Which exercise is this?" testId="import-pending">
-          <p className="sect-note">
+          <p className="nx-box-text">
             These names are not in your library yet. Answering one writes every workout
             that was waiting on it, and the answer is remembered for the next export.
           </p>
@@ -947,6 +1006,7 @@ function RunView({
       <Button
         variant="ghost"
         icon="trash"
+        className="w-full"
         data-testid="import-discard"
         onClick={askToDiscard}
       >
@@ -1047,99 +1107,108 @@ export function ImportScreen({
   }, [viewKey]);
 
   return (
-    <main className="page">
-      <div className="hdr back">
+    <main className="nx-page">
+      <header className="nx-pagehdr">
         <Link
           href="/stats?tab=history"
-          className="iconbtn"
+          className="nx-iconbtn"
           aria-label="Back to history"
           data-testid="import-back-link"
         >
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>Import a workout history</h1>
-          <div className="sub">
+          <p className="nx-pagehdr-sub">
             A CSV export from Strong. Every row is imported, queued for a name, or
             reported — never dropped.
-          </div>
-        </div>
-      </div>
-
-      <Section title="The file">
-        <input
-          type="file"
-          className="field"
-          accept="text/csv,.csv"
-          aria-label="The CSV export to import"
-          data-testid="import-file"
-          onChange={(event) => {
-            setFile(event.target.files?.[0] ?? null);
-          }}
-        />
-
-        <div className="q" data-testid="import-unit">
-          <p className="small dim">
-            Which unit the file&rsquo;s weights are in. An export that states its own
-            unit overrules this.
           </p>
-          {/*
+        </div>
+      </header>
+
+      <div className="grid gap-4">
+        <Section title="The file">
+          <div className="nx-box-body">
+            <input
+              type="file"
+              className="nx-file"
+              accept="text/csv,.csv"
+              aria-label="The CSV export to import"
+              data-testid="import-file"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+              }}
+            />
+
+            <div className="nx-field" data-testid="import-unit">
+              <p className="nx-form-note">
+                Which unit the file&rsquo;s weights are in. An export that states its
+                own unit overrules this.
+              </p>
+              {/*
             A wrapper carries the group's test id and `Segmented` stamps each
             cell `pick-import-unit-<unit>`, which is the convention every other
             picker in the app follows.
           */}
-          <Segmented
-            options={UNIT_OPTIONS}
-            value={unit}
-            onChange={setUnit}
-            aria-label="The unit the file's weights are in"
-            testId="import-unit"
-          />
+              <Segmented
+                options={UNIT_OPTIONS}
+                value={unit}
+                onChange={setUnit}
+                aria-label="The unit the file's weights are in"
+                testId="import-unit"
+              />
+            </div>
+
+            <FieldError
+              message={
+                upload.isError
+                  ? errorCopy(upload.error, "Could not import that file.")
+                  : undefined
+              }
+              testId="import-error"
+            />
+
+            <Button
+              variant="primary"
+              icon="upload"
+              className="w-full"
+              disabled={file === null || upload.isPending}
+              data-testid="import-submit"
+              onClick={() => {
+                if (file === null) return;
+                upload.mutate(file);
+              }}
+            >
+              {upload.isPending ? "Importing…" : "Import"}
+            </Button>
+          </div>
+        </Section>
+
+        <div ref={view} className="grid gap-4">
+          {selection.kind === "none" ? (
+            <>
+              <RunList
+                filter="pending"
+                title="Waiting for a name"
+                testId="import-pending-runs"
+              />
+              <RunList
+                filter="recent"
+                title="Recent imports"
+                testId="import-recent-runs"
+              />
+            </>
+          ) : selection.kind === "unreadable" ? (
+            <MissingRun />
+          ) : (
+            <RunView
+              key={selection.runId}
+              runId={selection.runId}
+              initialRun={initialRun}
+              createdExercise={offer}
+            />
+          )}
         </div>
-
-        {upload.isError ? (
-          <p className="small err" role="alert" data-testid="import-error">
-            {errorCopy(upload.error, "Could not import that file.")}
-          </p>
-        ) : null}
-
-        <Button
-          icon="upload"
-          disabled={file === null || upload.isPending}
-          data-testid="import-submit"
-          onClick={() => {
-            if (file === null) return;
-            upload.mutate(file);
-          }}
-        >
-          {upload.isPending ? "Importing…" : "Import"}
-        </Button>
-      </Section>
-
-      <div ref={view}>
-        {selection.kind === "none" ? (
-          <>
-            <RunList
-              filter="pending"
-              title="Waiting for a name"
-              testId="import-pending-runs"
-            />
-            <RunList
-              filter="recent"
-              title="Recent imports"
-              testId="import-recent-runs"
-            />
-          </>
-        ) : selection.kind === "unreadable" ? (
-          <MissingRun />
-        ) : (
-          <RunView
-            key={selection.runId}
-            runId={selection.runId}
-            initialRun={initialRun}
-            createdExercise={offer}
-          />
-        )}
       </div>
     </main>
   );

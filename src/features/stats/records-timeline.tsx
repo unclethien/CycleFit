@@ -1,6 +1,5 @@
 "use client";
 
-import { Icon } from "@/components/icon";
 import {
   RECORD_LABELS,
   type RecordEntry,
@@ -29,37 +28,36 @@ export function RecordsTimeline({
 }) {
   if (records.length === 0) {
     return (
-      <div className="empty" data-testid="records-empty">
-        <div className="ico">
-          <Icon name="trophy" />
-        </div>
-        No records yet.
-        <br />
-        Finish a workout and your first bests land here.
-      </div>
+      <p className="nx-box-text" data-testid="records-empty">
+        No records yet. Finish a workout and your first bests land here.
+      </p>
     );
   }
 
   return (
-    <div className="list" data-testid="records-timeline">
+    <div className="nx-table nx-records" data-testid="records-timeline">
+      {/* For the eye: every row names its own kind, value and date. */}
+      <div className="nx-tcols" aria-hidden="true">
+        <span>Lift</span>
+        <span className="nx-tnum">Value</span>
+        <span className="nx-tnum">Date</span>
+      </div>
       {records.map((record) => {
         const set = describeSet(record.setSummary, unit);
 
         return (
-          <div className="item" key={record.id} data-testid={`record-${record.id}`}>
-            <span className="lrow-i">
-              <Icon name="medal" />
-            </span>
-            <div className="grow">
-              <div className="tt">{record.exerciseName}</div>
-              <div className="ss">
-                {RECORD_LABELS[record.category]} · {relativeDay(record.achievedAt)}
+          <div className="nx-trow" key={record.id} data-testid={`record-${record.id}`}>
+            <span className="nx-tmain">
+              <b>{record.exerciseName}</b>
+              <span>
+                {RECORD_LABELS[record.category]}
                 {set === null ? null : ` · ${set}`}
-              </div>
-            </div>
-            <span className="t-head accent" data-testid={`record-value-${record.id}`}>
+              </span>
+            </span>
+            <span className="nx-tnum" data-testid={`record-value-${record.id}`}>
               {formatRecordValue(record, unit)}
             </span>
+            <span className="nx-tnum nx-tsmall">{relativeDay(record.achievedAt)}</span>
           </div>
         );
       })}

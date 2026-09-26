@@ -1,12 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/sheets.jsx `WorkoutRow` and frontend/src/views/History.jsx —
- * the icon rail, the title-over-summary row and the chevron), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: each row opens a server-rendered
- * detail route rather than a sheet, and the pain flag has no openGym
- * counterpart.
- */
 "use client";
 
 import Link from "next/link";
@@ -19,18 +10,15 @@ import { formatSessionDate, statusLabel } from "@/lib/workouts/session-display";
 import type { SessionSummary } from "@/server/repositories/session-history";
 
 /**
- * Every workout, newest first (PRODUCT_SPEC §13, §27 journey 14).
+ * Every workout, newest first, as a ruled table: date, workout, sets done.
  *
- * Server-rendered with the page, unlike `/today` and `/workout`: those two are
- * precached client shells because an offline cold start has to open them, and
- * history is explicitly outside the offline scope (§14). What the offline case
- * costs is one line at the top, which `UnsyncedSessions` renders when this
- * device is holding a workout the server has not seen.
+ * Rendered on the server with the page. History is outside the offline scope;
+ * what offline costs is the one line `UnsyncedSessions` puts above the table
+ * while this device holds a workout the server has not seen.
  *
- * Each row says what was PERFORMED rather than what was planned. A session
- * materializes a set row for every set the plan asked for, so a row reporting
- * nine sets for a workout that ended after one would make the list useless for
- * the only question it is asked: what did I actually do.
+ * Each row counts what was done, not what was planned: a session holds a row
+ * for every set the plan asked for, and nine sets on a workout that ended
+ * after one would answer the only question the list is asked wrongly.
  */
 export function HistorySegment({ sessions }: { sessions: readonly SessionSummary[] }) {
   return (
@@ -38,83 +26,82 @@ export function HistorySegment({ sessions }: { sessions: readonly SessionSummary
       {/* Reads this device's queue through the `(app)` layout's provider. */}
       <UnsyncedSessions />
 
-      {/*
-        The way in to the importer sits above the list in both states, and in
-        the empty one it is the only thing to do: somebody arriving from another
-        app has a file and no history, and telling them to finish a workout
-        first would bury the one action that fills this screen.
-      */}
+      {/* The importer heads the box in both states. With no history it is the
+          only thing to do: someone arriving from another app has a file and
+          nothing here yet. */}
       {sessions.length === 0 ? (
-        <>
-          <div className="list">
-            <HistoryImportLink />
-          </div>
-          <div className="empty" data-testid="history-empty">
-            <div className="ico">
-              <Icon name="history" />
-            </div>
-            No workouts on the server yet.
-            <br />
-            Finish one and it shows up here.
-          </div>
-        </>
-      ) : (
-        <div className="list" data-testid="history-list">
+        <section className="nx-box">
           <HistoryImportLink />
-          {sessions.map((session) => (
-            <Link
-              key={session.id}
-              href={`/history/${session.id}`}
-              className="item"
-              data-testid={`history-session-${session.id}`}
-            >
-              <span className="lrow-i">
-                <Icon name="dumbbell" />
-              </span>
-              <div className="grow">
-                <div className="tt">{session.dayName ?? "Unplanned workout"}</div>
-                <div className="ss">
-                  {formatSessionDate(session.startedAt, session.timezone)} ·{" "}
-                  {statusLabel(session.status)} ·{" "}
-                  {countLabel(session.completedSetCount, "set")} ·{" "}
-                  {countLabel(session.exerciseCount, "exercise", "exercises")}
-                </div>
-              </div>
-              {/*
-                Pain is surfaced in the LIST rather than only in the detail.
-                §17 makes it the data point that blocks progression, and a
-                signal you have to open a workout to find is one nobody reads.
-              */}
-              {session.painFlagCount === 0 ? null : (
-                <span
-                  className="tag warn"
-                  data-testid={`history-pain-${session.id}`}
-                  // The chip has room for a word and a number; the sentence it
-                  // stands for is the accessible name, so a screen reader hears
-                  // what the chip means rather than "Pain 2".
-                  aria-label={
-                    session.painFlagCount === 1
-                      ? "Pain flagged on 1 exercise"
-                      : `Pain flagged on ${String(session.painFlagCount)} exercises`
-                  }
-                >
-                  <Icon name="info" aria-hidden="true" />
-                  {session.painFlagCount === 1
-                    ? "Pain"
-                    : `Pain ${String(session.painFlagCount)}`}
+          <p className="nx-box-text" data-testid="history-empty">
+            No workouts on the server yet. Finish one and it shows up here.
+          </p>
+        </section>
+      ) : (
+        <section className="nx-box">
+          <HistoryImportLink />
+          <div className="nx-table nx-hist" data-testid="history-list">
+            <div className="nx-tcols" aria-hidden="true">
+              <span>Date</span>
+              <span>Workout</span>
+              <span className="nx-tnum">Sets</span>
+              <span />
+            </div>
+            {sessions.map((session) => (
+              <Link
+                key={session.id}
+                href={`/history/${session.id}`}
+                className="nx-trow"
+                data-testid={`history-session-${session.id}`}
+              >
+                <span className="nx-tsmall">
+                  {formatSessionDate(session.startedAt, session.timezone)}
                 </span>
-              )}
-              {/*
-                After the pain chip, because it qualifies the whole row rather
-                than reporting on it: an imported workout carries only what the
-                exporting app recorded, so no pain chip here means the file said
-                nothing about pain, not that the workout went well.
-              */}
-              {session.imported ? <ImportedChip sessionId={session.id} /> : null}
-              <Icon name="chevronRight" className="chev" />
-            </Link>
-          ))}
-        </div>
+                <span className="nx-tmain">
+                  <b>
+                    {session.dayName ?? "Unplanned workout"}
+                    {/* Pain shows in the list, not only in the detail: it is
+                        what holds progression back, and a flag that has to be
+                        opened to be found is not read. */}
+                    {session.painFlagCount === 0 ? null : (
+                      <span
+                        className="nx-label"
+                        data-tone="failed"
+                        data-testid={`history-pain-${session.id}`}
+                        // The label has room for a word and a number; the
+                        // sentence it stands for is what a screen reader hears.
+                        aria-label={
+                          session.painFlagCount === 1
+                            ? "Pain flagged on 1 exercise"
+                            : `Pain flagged on ${String(session.painFlagCount)} exercises`
+                        }
+                      >
+                        <Icon name="info" aria-hidden="true" />
+                        {session.painFlagCount === 1
+                          ? "Pain"
+                          : `Pain ${String(session.painFlagCount)}`}
+                      </span>
+                    )}
+                    {/* After pain, because it qualifies the row: an imported
+                        workout holds only what the file recorded, so no pain
+                        label means the file said nothing about pain. */}
+                    {session.imported ? <ImportedChip sessionId={session.id} /> : null}
+                  </b>
+                  <span>
+                    {statusLabel(session.status)} ·{" "}
+                    {countLabel(session.exerciseCount, "exercise", "exercises")}
+                  </span>
+                </span>
+                <span className="nx-tnum">
+                  {session.completedSetCount}
+                  <span className="sr-only">
+                    {session.completedSetCount === 1 ? " set" : " sets"}
+                  </span>
+                </span>
+                <Icon name="chevronRight" />
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
     </>
   );

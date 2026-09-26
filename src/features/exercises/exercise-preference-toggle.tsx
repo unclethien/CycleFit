@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { useExercisePreference } from "@/features/exercises/use-exercise-preference";
 
 /**
@@ -31,9 +31,9 @@ export function ExercisePreferenceToggle({
   const { flags, save } = useExercisePreference(exerciseId, { favorite, disliked });
 
   return (
-    <div className="detail-tags" data-testid="exercise-preference">
+    <div className="nx-pref" data-testid="exercise-preference">
       <Button
-        variant={flags.favorite ? "primary" : "plain"}
+        variant={flags.favorite ? "tinted" : "plain"}
         size="sm"
         icon={flags.favorite ? "starFill" : "star"}
         aria-pressed={flags.favorite}
@@ -54,11 +54,10 @@ export function ExercisePreferenceToggle({
       >
         Not for me
       </Button>
-      {save.isError ? (
-        <p className="small err" role="alert" data-testid="exercise-preference-error">
-          That did not save. {save.error.message}
-        </p>
-      ) : null}
+      <FieldError
+        message={save.isError ? `That did not save. ${save.error.message}` : undefined}
+        testId="exercise-preference-error"
+      />
     </div>
   );
 }

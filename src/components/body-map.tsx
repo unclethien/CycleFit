@@ -6,9 +6,9 @@
  * licensed MIT; see @/components/body-paths and NOTICE.md.
  *
  * Adapted: the regions are tapped as real buttons rather than click handlers on
- * `<path>`, so the map is reachable from a keyboard and announced by name, and
- * the shared module-level cache is replaced by a component-level dynamic
- * import.
+ * `<path>`, so the map is reachable from a keyboard and announced by name; the
+ * shared module-level cache is replaced by a component-level dynamic import;
+ * and the figure is drawn in the Contribution log world's ramp.
  */
 "use client";
 
@@ -23,15 +23,15 @@ import {
 } from "@/domain/muscles/body-regions";
 
 /**
- * Front and back views of a body, each region shaded by how hard it was worked.
+ * Front and back of a body, each region shaded on the training ramp by how
+ * hard it was worked.
  *
- * The geometry is ~45 KB and only one screen shows a map, so it is imported on
- * first render rather than riding along in the main bundle. Until it lands the
- * component renders a placeholder that keeps its height, so nothing below jumps
- * when it arrives.
+ * The geometry is about 45 KB and one screen draws it, so it is imported on
+ * first render instead of riding in the main bundle. Until it lands a
+ * placeholder holds the map's height, so nothing below it moves.
  */
 
-/** Shared across every mounted map, so a second one costs no second fetch. */
+/** Shared by every mounted map, so a second one costs no second fetch. */
 let cache: BodyPaths | null = null;
 let pending: Promise<BodyPaths | null> | null = null;
 
@@ -47,17 +47,16 @@ function useBodyPaths(): BodyPaths | null {
         return cache;
       },
       () => {
-        // A chunk can go missing for a page that was open across a deploy, and
-        // that is transient. Clearing `pending` lets the next mount ask again
-        // instead of pinning every future one to this one rejection — and
-        // answering null rather than rethrowing keeps a failure that the reader
-        // can do nothing about from surfacing as an unhandled rejection.
+        // A chunk can go missing from a page left open across a deploy. That
+        // is transient, so the next mount asks again; answering null keeps a
+        // failure the reader can do nothing about from surfacing as an
+        // unhandled rejection.
         pending = null;
         return null;
       },
     );
-    // A failed chunk leaves the placeholder up: a body map is a reading, not a
-    // control, and there is nothing for the reader to do about it.
+    // A failed chunk leaves the placeholder up: the map is a reading, and
+    // there is nothing for the reader to do about it.
     void pending.then((loaded) => {
       if (alive && loaded) setPaths(loaded);
     });
@@ -71,78 +70,76 @@ function useBodyPaths(): BodyPaths | null {
 
 function View({
   view,
+  caption,
   label,
   levels,
   selected,
   onRegion,
 }: {
   view: BodyView;
+  caption: string;
   label: string;
   levels: Record<BodyRegion, number>;
   selected: BodyRegion | null;
   onRegion?: (region: BodyRegion) => void;
 }) {
   /*
-   * `group`, not `img`, once the regions are tappable. An element with
-   * `role="img"` is presented as one flattened picture and its subtree is not
-   * exposed, so every region button underneath would be announced by nothing at
-   * all — reachable by Tab and silent when reached, which is worse than absent.
+   * A group, not an image, once the regions can be pressed: `role="img"`
+   * flattens its subtree, and every region button under it would be reached
+   * by Tab and announced as nothing.
    */
   return (
-    <svg
-      className="bm-v"
-      viewBox={view.vb}
-      role={onRegion ? "group" : "img"}
-      aria-label={label}
-    >
-      {INERT_REGIONS.flatMap((part) =>
-        (view.p[part] ?? []).map((d, index) => (
-          <path
-            key={`${part}${String(index)}`}
-            className="bm-sil"
-            d={d}
-            aria-hidden="true"
-          />
-        )),
-      )}
-      {BODY_REGIONS.map((region) => {
-        const shapes = view.p[region] ?? [];
-        if (shapes.length === 0) return null;
-        const level = levels[region];
-        const className = `bm-m l${String(level)}${selected === region ? " sel" : ""}`;
-        const name = REGION_NAMES[region];
+    <figure>
+      <svg viewBox={view.vb} role={onRegion ? "group" : "img"} aria-label={label}>
+        {INERT_REGIONS.flatMap((part) =>
+          (view.p[part] ?? []).map((d, index) => (
+            <path
+              key={`${part}${String(index)}`}
+              d={d}
+              data-inert=""
+              aria-hidden="true"
+            />
+          )),
+        )}
+        {BODY_REGIONS.map((region) => {
+          const shapes = view.p[region] ?? [];
+          if (shapes.length === 0) return null;
+          const level = levels[region];
+          const name = REGION_NAMES[region];
 
-        // One <g role="button"> per region rather than a handler per <path>:
-        // several of these regions are three or four disjoint shapes, and a
-        // reader should tap "quadriceps" once, not one lobe of it.
-        return (
-          <g
-            key={region}
-            role={onRegion ? "button" : undefined}
-            tabIndex={onRegion ? 0 : undefined}
-            aria-label={onRegion ? name : undefined}
-            aria-pressed={onRegion ? selected === region : undefined}
-            data-testid={`body-region-${region}`}
-            data-level={level}
-            onClick={onRegion ? () => onRegion(region) : undefined}
-            onKeyDown={
-              onRegion
-                ? (event) => {
-                    if (event.key !== "Enter" && event.key !== " ") return;
-                    event.preventDefault();
-                    onRegion(region);
-                  }
-                : undefined
-            }
-          >
-            <title>{name}</title>
-            {shapes.map((d, index) => (
-              <path key={index} className={className} d={d} aria-hidden="true" />
-            ))}
-          </g>
-        );
-      })}
-    </svg>
+          // One group per region, not a handler per path: a region can be
+          // three or four separate shapes, and it is pressed once by name.
+          return (
+            <g
+              key={region}
+              role={onRegion ? "button" : undefined}
+              tabIndex={onRegion ? 0 : undefined}
+              aria-label={onRegion ? name : undefined}
+              aria-pressed={onRegion ? selected === region : undefined}
+              data-testid={`body-region-${region}`}
+              data-level={level}
+              data-selected={selected === region || undefined}
+              onClick={onRegion ? () => onRegion(region) : undefined}
+              onKeyDown={
+                onRegion
+                  ? (event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      onRegion(region);
+                    }
+                  : undefined
+              }
+            >
+              <title>{name}</title>
+              {shapes.map((d, index) => (
+                <path key={index} d={d} data-level={level} aria-hidden="true" />
+              ))}
+            </g>
+          );
+        })}
+      </svg>
+      <figcaption aria-hidden="true">{caption}</figcaption>
+    </figure>
   );
 }
 
@@ -151,50 +148,49 @@ export function BodyMap({
   selected = null,
   onRegion,
 }: {
-  /** 0-4 per region, relative to the hardest-worked one in the same window. */
+  /** 0 to 4 per region, relative to the hardest-worked one in the same window. */
   levels: Record<BodyRegion, number>;
   selected?: BodyRegion | null;
   onRegion?: (region: BodyRegion) => void;
 }) {
   const paths = useBodyPaths();
+  const shared = { levels, selected, ...(onRegion ? { onRegion } : {}) };
 
   return (
-    <div className={onRegion ? "bodymap tappable" : "bodymap"} data-testid="body-map">
+    <div className="nx-bodymap" data-testid="body-map">
       {paths ? (
         <>
           <View
             view={paths.front}
+            caption="Front"
             label="Front of the body"
-            levels={levels}
-            selected={selected}
-            {...(onRegion ? { onRegion } : {})}
+            {...shared}
           />
-          <View
-            view={paths.back}
-            label="Back of the body"
-            levels={levels}
-            selected={selected}
-            {...(onRegion ? { onRegion } : {})}
-          />
+          <View view={paths.back} caption="Back" label="Back of the body" {...shared} />
         </>
       ) : (
-        <div className="bm-ph" aria-hidden="true" data-testid="body-map-loading" />
+        <div
+          className="nx-bodymap-ph"
+          aria-hidden="true"
+          data-testid="body-map-loading"
+        />
       )}
     </div>
   );
 }
 
-/** The same five steps the activity grid uses, spelled out under the figure. */
+/** The ramp the map is shaded on, from an untrained region to the hardest. */
 export function BodyMapLegend() {
   return (
-    <div className="hm-legend">
-      Less
-      <div className="hm-c l0" />
-      <div className="hm-c l1" />
-      <div className="hm-c l2" />
-      <div className="hm-c l3" />
-      <div className="hm-c l4" />
-      More
+    <div className="nx-balance-legend">
+      <span className="nx-graph-legend" aria-hidden="true">
+        Less
+        <i data-level="body" />
+        {[1, 2, 3, 4].map((level) => (
+          <i key={level} data-level={level} />
+        ))}
+        More
+      </span>
     </div>
   );
 }

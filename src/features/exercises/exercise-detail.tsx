@@ -1,40 +1,31 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/sheets.jsx, exerciseDetailSheet — the media slot, name, tags
- * and grouped facts), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: a
- * route rendered on the server rather than a sheet, with the catalog's
- * muscles, equipment, variants, media and licence provenance as grouped rows.
- */
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Row, Section } from "@/components/controls";
 import { Icon } from "@/components/icon";
-import { Media, Thumb } from "@/components/media";
+import { Media, Row, Section, Thumb } from "@/components/nx";
 import { ExercisePreferenceToggle } from "./exercise-preference-toggle";
 import type { ExerciseDetail } from "@/server/repositories/exercises";
 
 /**
- * `/library/[slug]` presentation.
+ * `/library/[slug]`: one exercise, as boxes of facts.
  *
- * A plain server component — no "use client". §1 puts the non-search library
- * detail under Server Components: it is read-only, DB-authoritative and has no
- * offline requirement, so there is nothing for a client bundle to do here.
+ * A Server Component (FRONTEND_DATA_ARCHITECTURE.md §1): the page is a
+ * read-only render of the catalog with nothing to do offline, and the one
+ * control on it that writes is its own client island.
  *
- * Imported rows have `description === null` — the workbook has no such column
- * (docs/EXERCISE_IMPORT.md) — so the layout is built around the fields that are
- * actually populated rather than around prose that will not be there.
+ * Built around the fields the catalog actually fills. Imported rows carry no
+ * description (the workbook has no such column, docs/EXERCISE_IMPORT.md), so
+ * the page never waits on prose that will not come.
  */
 
-const MUSCLE_ROLE_LABELS: Record<string, string> = {
+const MUSCLE_ROLES: Record<string, string> = {
   target: "Target",
   primary: "Primary",
   secondary: "Secondary",
   tertiary: "Tertiary",
 };
 
-const VARIANT_LABELS: Record<string, string> = {
+const RELATIONSHIPS: Record<string, string> = {
   variation: "Variation",
   progression: "Progression",
   regression: "Regression",
@@ -42,25 +33,21 @@ const VARIANT_LABELS: Record<string, string> = {
 };
 
 /**
- * The animation, the still and the attribution that has to travel with them.
- *
- * `exercise.media` mixes two unrelated things: files this app serves, written
- * by the media fetch, and `external_demo_url` links the workbook carried. Only
- * the first kind can be shown, and the second kind still belongs in the
- * Demonstrations list, so they are separated once here.
+ * `exercise.media` holds two kinds of thing: files this app stores and
+ * serves, and demonstration links the workbook carried. Only the first can be
+ * shown on the page; the second is listed under Demonstrations.
  */
-function localMedia(exercise: ExerciseDetail) {
+function splitMedia(exercise: ExerciseDetail) {
   const stored = exercise.media.filter((item) => item.storagePath !== null);
-  const gif = stored.find((item) => item.kind === "gif") ?? null;
-  const image = stored.find((item) => item.kind === "image") ?? null;
-
+  const gif = stored.find((item) => item.kind === "gif");
+  const still = stored.find((item) => item.kind === "image");
   return {
     gifPath: gif?.storagePath ?? null,
-    imagePath: image?.storagePath ?? null,
-    // docs/DATA_SOURCES.md makes this a per-row obligation, so it is read off
-    // the row that is actually being shown rather than from a constant.
-    attribution: gif?.attribution ?? image?.attribution ?? null,
-    external: exercise.media.filter((item) => item.storagePath === null),
+    imagePath: still?.storagePath ?? null,
+    // Credit is owed per file (docs/DATA_SOURCES.md), so it is read from the
+    // file on the page, not from a constant.
+    credit: gif?.attribution ?? still?.attribution ?? null,
+    links: exercise.media.filter((item) => item.storagePath === null),
   };
 }
 
@@ -69,233 +56,216 @@ export function ExerciseDetailView({
   preference,
 }: {
   exercise: ExerciseDetail;
-  /** The viewer's own verdict, for the two buttons the page can write. */
+  /** The viewer's own verdict, which the page's two toggles write. */
   preference: { favorite: boolean; disliked: boolean };
 }) {
-  const media = localMedia(exercise);
+  const media = splitMedia(exercise);
 
-  const facts: { label: string; value: string | null }[] = [
-    { label: "Modality", value: exercise.modality },
-    { label: "Difficulty", value: exercise.difficulty },
-    { label: "Mechanics", value: exercise.mechanics },
-    { label: "Laterality", value: exercise.laterality },
-    { label: "Category", value: exercise.category },
-    { label: "Body region", value: exercise.bodyRegion },
-    { label: "Posture", value: exercise.posture },
-    { label: "Load type", value: exercise.loadType },
-    { label: "Force type", value: exercise.forceType },
-  ];
-
-  const populated = facts.filter((fact) => fact.value !== null && fact.value !== "");
+  const facts = [
+    ["Modality", exercise.modality],
+    ["Difficulty", exercise.difficulty],
+    ["Mechanics", exercise.mechanics],
+    ["Laterality", exercise.laterality],
+    ["Category", exercise.category],
+    ["Body region", exercise.bodyRegion],
+    ["Posture", exercise.posture],
+    ["Load type", exercise.loadType],
+    ["Force type", exercise.forceType],
+  ].filter((fact): fact is [string, string] => Boolean(fact[1]));
 
   const summary = [exercise.modality, exercise.difficulty, exercise.bodyRegion]
-    .filter((value): value is string => Boolean(value))
+    .filter((part): part is string => Boolean(part))
     .join(" · ");
 
+  const patterns = exercise.movementPatterns;
+  const planes = exercise.planes.map((plane) => plane.plane);
+  const version = exercise.source?.version ? `v${exercise.source.version}` : undefined;
+
   return (
-    <main className="page">
-      <div className="hdr back">
-        <Link href="/library" className="iconbtn" aria-label="Back to library">
+    <main className="nx-page">
+      <header className="nx-pagehdr nx-exhdr">
+        <Link href="/library" className="nx-iconbtn" aria-label="Back to library">
           <Icon name="chevronLeft" />
         </Link>
         <Thumb imagePath={media.imagePath} />
-        <div className="grow">
+        <div>
           <h1 data-testid="exercise-name">{exercise.name}</h1>
-          {summary ? <div className="sub">{summary}</div> : null}
+          {summary ? <p className="nx-pagehdr-sub">{summary}</p> : null}
         </div>
-      </div>
+      </header>
 
-      {exercise.custom || !exercise.active ? (
-        <div className="detail-tags">
-          {exercise.custom ? (
-            <span className="tag acc" data-testid="custom-badge">
-              Custom
-            </span>
-          ) : null}
-          {!exercise.active ? (
-            <span className="tag warn" data-testid="retired-badge">
-              Retired
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="grid gap-4">
+        {exercise.custom || !exercise.active ? (
+          <div className="flex flex-wrap gap-2">
+            {exercise.custom ? (
+              <span className="nx-label" data-testid="custom-badge">
+                Custom
+              </span>
+            ) : null}
+            {!exercise.active ? (
+              <span className="nx-label" data-tone="warn" data-testid="retired-badge">
+                Retired
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
-      {/*
-        Above the facts, because it is the one thing on this page the visitor
-        can change: what they think of the movement decides whether the next
-        review offers to rotate it away.
-      */}
-      <ExercisePreferenceToggle
-        exerciseId={exercise.id}
-        favorite={preference.favorite}
-        disliked={preference.disliked}
-      />
+        {/* First, because it is the one thing here the reader can change, and
+            it decides whether the next review offers to rotate the movement out. */}
+        <ExercisePreferenceToggle
+          exerciseId={exercise.id}
+          favorite={preference.favorite}
+          disliked={preference.disliked}
+        />
 
-      {exercise.description ? (
-        <p className="sect-note">{exercise.description}</p>
-      ) : null}
+        {exercise.description ? (
+          <p className="nx-exnote">{exercise.description}</p>
+        ) : null}
 
-      <Section title="Details">
-        {populated.map((fact) => (
-          <Row key={fact.label} title={fact.label} value={fact.value} />
-        ))}
-      </Section>
-
-      {/*
-        Above the muscles, which is where openGym puts it: the first question
-        someone opening an exercise has is what the movement looks like, and
-        every fact below is easier to read once that is answered. Renders
-        nothing when the dataset has no animation for this exercise, which is
-        the common case.
-      */}
-      <Media
-        gifPath={media.gifPath}
-        imagePath={media.imagePath}
-        alt={exercise.name}
-        testId="detail-animation"
-      />
-      {media.gifPath !== null && media.attribution !== null ? (
-        <p className="exmedia-credit" data-testid="detail-animation-credit">
-          {media.attribution}
-        </p>
-      ) : null}
-
-      {exercise.muscles.length > 0 ? (
-        <Section title="Muscles" testId="detail-muscles">
-          {exercise.muscles.map((muscle) => (
-            <Row
-              key={`${muscle.slug}-${muscle.role}`}
-              title={muscle.name}
-              subtitle={MUSCLE_ROLE_LABELS[muscle.role] ?? muscle.role}
-            />
+        <Section title="Details">
+          {facts.map(([label, value]) => (
+            <Row key={label} title={label} value={value} />
           ))}
         </Section>
-      ) : null}
 
-      {exercise.equipment.length > 0 ? (
-        <Section title="Equipment" testId="detail-equipment">
-          {exercise.equipment.map((item) => (
-            <Row
-              key={`${item.slug}-${item.role}`}
-              title={item.name}
-              // Quantity is meaningful here: a pair of dumbbells is not the
-              // same kit requirement as one.
-              value={item.quantity > 1 ? `× ${String(item.quantity)}` : undefined}
+        {/* What the movement looks like answers the first question, and makes
+            the muscles below easier to read. Most exercises have no animation,
+            and then nothing renders here at all. */}
+        {media.gifPath !== null ? (
+          <figure className="nx-exfigure">
+            <Media
+              gifPath={media.gifPath}
+              imagePath={media.imagePath}
+              alt={exercise.name}
+              testId="detail-animation"
             />
-          ))}
-        </Section>
-      ) : null}
+            {media.credit !== null ? (
+              <figcaption data-testid="detail-animation-credit">
+                {media.credit}
+              </figcaption>
+            ) : null}
+          </figure>
+        ) : null}
 
-      {exercise.movementPatterns.length > 0 || exercise.planes.length > 0 ? (
-        <Section
-          title="Movement"
-          footer={
-            exercise.movementPatterns.length > 0 && exercise.planes.length > 0
-              ? exercise.planes.map((plane) => plane.plane).join(" · ")
-              : undefined
-          }
-        >
-          {exercise.movementPatterns.length > 0
-            ? exercise.movementPatterns.map((pattern) => (
-                <Row key={pattern.slug} title={pattern.name} />
-              ))
-            : exercise.planes.map((plane) => (
-                <Row key={plane.plane} title={plane.plane} />
-              ))}
-        </Section>
-      ) : null}
+        {exercise.muscles.length > 0 ? (
+          <Section title="Muscles" testId="detail-muscles">
+            {exercise.muscles.map((muscle) => (
+              <Row
+                key={`${muscle.slug}-${muscle.role}`}
+                title={muscle.name}
+                subtitle={MUSCLE_ROLES[muscle.role] ?? muscle.role}
+              />
+            ))}
+          </Section>
+        ) : null}
 
-      {exercise.aliases.length > 0 ? (
-        <Section title="Also known as">
-          <Row title={exercise.aliases.join(", ")} />
-        </Section>
-      ) : null}
+        {exercise.equipment.length > 0 ? (
+          <Section title="Equipment" testId="detail-equipment">
+            {exercise.equipment.map((item) => (
+              <Row
+                key={`${item.slug}-${item.role}`}
+                title={item.name}
+                // A pair of dumbbells is a different kit list from one.
+                value={item.quantity > 1 ? `× ${String(item.quantity)}` : undefined}
+              />
+            ))}
+          </Section>
+        ) : null}
 
-      {exercise.variants.length > 0 ? (
-        <Section title="Related" testId="detail-variants">
-          {exercise.variants.map((variant) => (
-            <Row
-              key={`${variant.slug}-${String(variant.inverse)}`}
-              href={`/library/${variant.slug}`}
-              title={variant.name}
-              // The link is stored once, in one direction, but the page has to
-              // read it from whichever side the visitor arrived on — so a
-              // progression's page says what it progresses from rather than
-              // repeating the word the row carries.
-              subtitle={
-                variant.inverse
-                  ? "Is the base of this"
-                  : (VARIANT_LABELS[variant.relationship] ?? variant.relationship)
-              }
-              accessory="chevron"
-            />
-          ))}
-        </Section>
-      ) : null}
+        {patterns.length > 0 || planes.length > 0 ? (
+          <Section
+            title="Movement"
+            footer={
+              patterns.length > 0 && planes.length > 0 ? planes.join(" · ") : undefined
+            }
+          >
+            {patterns.length > 0
+              ? patterns.map((pattern) => (
+                  <Row key={pattern.slug} title={pattern.name} />
+                ))
+              : planes.map((plane) => <Row key={plane} title={plane} />)}
+          </Section>
+        ) : null}
 
-      {/* Links out, not the files above: a row reading "gif" next to the
-          animation it describes is noise. */}
-      {media.external.length > 0 ? (
-        <Section title="Demonstrations" testId="detail-media">
-          {media.external.map((item) =>
-            item.externalUrl ? (
-              <ExternalRow
-                key={`${item.kind}-${String(item.position)}`}
-                href={item.externalUrl}
-                title={item.kind}
-                subtitle={item.attribution}
+        {exercise.aliases.length > 0 ? (
+          <Section title="Also known as">
+            <Row title={exercise.aliases.join(", ")} />
+          </Section>
+        ) : null}
+
+        {exercise.variants.length > 0 ? (
+          <Section title="Related" testId="detail-variants">
+            {exercise.variants.map((variant) => (
+              <Row
+                key={`${variant.slug}-${String(variant.inverse)}`}
+                href={`/library/${variant.slug}`}
+                title={variant.name}
+                // The link is stored once, one way round. Read from the other
+                // end it says what this exercise is to that one.
+                subtitle={
+                  variant.inverse
+                    ? "Is the base of this"
+                    : (RELATIONSHIPS[variant.relationship] ?? variant.relationship)
+                }
+                accessory="chevron"
+              />
+            ))}
+          </Section>
+        ) : null}
+
+        {media.links.length > 0 ? (
+          <Section title="Demonstrations" testId="detail-media">
+            {media.links.map((item) => {
+              const key = `${item.kind}-${String(item.position)}`;
+              return item.externalUrl ? (
+                <OutboundRow
+                  key={key}
+                  href={item.externalUrl}
+                  title={item.kind}
+                  subtitle={item.attribution}
+                />
+              ) : (
+                <Row key={key} title={item.kind} subtitle={item.attribution} />
+              );
+            })}
+          </Section>
+        ) : null}
+
+        {/* The workbook's licence asks for attribution on every row that came
+            from it (docs/DATA_SOURCES.md): leaving this out breaks the licence. */}
+        {exercise.source ? (
+          <Section
+            title="Source"
+            testId="detail-source"
+            footer={
+              exercise.source.license
+                ? `Licence: ${exercise.source.license}`
+                : undefined
+            }
+          >
+            {exercise.source.url ? (
+              <OutboundRow
+                href={exercise.source.url}
+                title={exercise.source.name}
+                subtitle={exercise.source.attribution}
+                value={version}
               />
             ) : (
               <Row
-                key={`${item.kind}-${String(item.position)}`}
-                title={item.kind}
-                subtitle={item.attribution}
+                title={exercise.source.name}
+                subtitle={exercise.source.attribution}
+                value={version}
               />
-            ),
-          )}
-        </Section>
-      ) : null}
-
-      {/*
-        Provenance is not optional decoration. docs/DATA_SOURCES.md makes
-        attribution a per-row obligation for the licensed workbook this catalog
-        comes from, so a detail page that omits it breaks the licence rather
-        than merely looking incomplete.
-      */}
-      {exercise.source ? (
-        <Section
-          title="Source"
-          testId="detail-source"
-          footer={
-            exercise.source.license ? `Licence: ${exercise.source.license}` : undefined
-          }
-        >
-          {exercise.source.url ? (
-            <ExternalRow
-              href={exercise.source.url}
-              title={exercise.source.name}
-              subtitle={exercise.source.attribution}
-              value={
-                exercise.source.version ? `v${exercise.source.version}` : undefined
-              }
-            />
-          ) : (
-            <Row
-              title={exercise.source.name}
-              subtitle={exercise.source.attribution}
-              value={
-                exercise.source.version ? `v${exercise.source.version}` : undefined
-              }
-            />
-          )}
-        </Section>
-      ) : null}
+            )}
+          </Section>
+        ) : null}
+      </div>
     </main>
   );
 }
 
-/** A row that leaves the app: `Row` only knows internal links. */
-function ExternalRow({
+/** A row that opens another site in a new tab; `Row` links inside the app only. */
+function OutboundRow({
   href,
   title,
   subtitle,
@@ -307,13 +277,19 @@ function ExternalRow({
   value?: ReactNode;
 }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer noopener" className="lrow tap">
-      <span className="lrow-m">
-        <span className="lrow-t">{title}</span>
-        {subtitle ? <span className="lrow-s">{subtitle}</span> : null}
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="nx-row"
+      data-tappable="true"
+    >
+      <span className="nx-row-main">
+        <span className="nx-row-title">{title}</span>
+        {subtitle ? <span className="nx-row-sub">{subtitle}</span> : null}
       </span>
-      {value != null ? <span className="lrow-v">{value}</span> : null}
-      <Icon name="link" className="lrow-c" />
+      {value != null ? <span className="nx-row-value">{value}</span> : null}
+      <Icon name="link" />
     </a>
   );
 }
