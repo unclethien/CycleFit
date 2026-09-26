@@ -103,8 +103,8 @@ export async function fillYourWeek(
  * Everything in the fixture catalog.
  *
  * Every journey that plans a cycle takes the lot, so that each template slot
- * has candidates: with no equipment the first cycle is a fourteen-day rest
- * week, and a failure further along would then look like a pass.
+ * has candidates: with no equipment the first cycle is all rest,
+ * and a failure further along would then look like a pass.
  *
  * `move` is false for a journey with more to answer on this step — the
  * restrictions live here too — which then presses Continue itself.
@@ -120,6 +120,16 @@ export async function fillEquipment(
 /** The step's own button: everything it asks for has been answered. */
 export async function continueOnboarding(page: Page): Promise<void> {
   await page.getByTestId("onboarding-next").click();
+}
+
+/**
+ * Moves the first cycle's start, on the last step, to a later local date.
+ *
+ * Only for a journey about the start date itself: every other journey trains
+ * today, which is what the field already holds.
+ */
+export async function fillStartsOn(page: Page, startsOn: string): Promise<void> {
+  await page.getByTestId("onboarding-starts-on").fill(startsOn);
 }
 
 /**

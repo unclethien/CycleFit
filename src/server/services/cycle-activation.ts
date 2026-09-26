@@ -9,6 +9,7 @@ import {
 } from "@/domain/review";
 import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
 import { validateNextCycle } from "@/domain/planning/validate-next-cycle";
+import { dayCountOf } from "@/lib/cycles/cycle-length";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { db, type TransactionRunner } from "@/server/db/client";
@@ -102,6 +103,7 @@ export async function activateDraftCycle(
       id: trainingCycles.id,
       status: trainingCycles.status,
       startsOn: trainingCycles.startsOn,
+      endsOn: trainingCycles.endsOn,
       goal: trainingCycles.goal,
       planDraftId: trainingCycles.planDraftId,
       previousCycleId: trainingCycles.previousCycleId,
@@ -254,6 +256,13 @@ export async function activateDraftCycle(
   });
 
   if (!persistedPlan.success || canonical.length !== exerciseIds.length) {
+    return { ok: false, reason: "invalid" } as const;
+  }
+
+  // The schema accepts any cycle length from eleven to seventeen days; the
+  // cycle's own dates say which one this is. A day missing from the end would
+  // otherwise activate and leave /today with nothing to schedule.
+  if (persistedPlan.data.days.length !== dayCountOf(cycle.startsOn, cycle.endsOn)) {
     return { ok: false, reason: "invalid" } as const;
   }
 

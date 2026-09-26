@@ -9,7 +9,7 @@ import { isStaleAccountError } from "@/lib/query/account-fetch";
 /**
  * "Generate my first cycle", for the plan screen with nothing on it.
  *
- * The empty state's other route — writing fourteen days by hand — is a real
+ * The empty state's other route — writing every day by hand — is a real
  * afternoon's work, so this is the primary action and the manual builder is
  * the one beside it. It is the same request onboarding makes; a user who
  * skipped past it there can reach it here.

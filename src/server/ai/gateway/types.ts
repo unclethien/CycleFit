@@ -329,6 +329,8 @@ export type CoachReplyInput = {
 
 export type CoachReply = {
   reply: string;
+  /** The coach's own judgement that the message was about training. */
+  onTopic: boolean;
   proposal: CoachProposal | null;
   proposalReason: string | null;
   unsupportedRequest: string | null;

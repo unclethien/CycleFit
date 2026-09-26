@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { CycleList } from "@/features/cycles/cycle-list";
+import { formatDateRange } from "@/lib/cycles/describe";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
 // The empty state's generate action is a client component with a mutation
@@ -178,5 +179,20 @@ describe("cycle list", () => {
     expect(card.textContent).toContain("14 days");
     expect(card.textContent).toContain("22 exercises");
     expect(card.getAttribute("href")).toBe("/plan/c1");
+  });
+
+  it("dates a 17-day first cycle to its own last day", () => {
+    renderList([
+      cycle({
+        id: "c1",
+        startsOn: "2026-08-21",
+        endsOn: "2026-09-06",
+        workoutDayCount: 17,
+      }),
+    ]);
+
+    const card = screen.getByTestId("cycle-card-c1");
+    expect(card.textContent).toContain(formatDateRange("2026-08-21", "2026-09-06"));
+    expect(card.textContent).toContain("17 days");
   });
 });

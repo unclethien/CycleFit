@@ -3,6 +3,7 @@ import {
   type PlanGenerationInput,
   type PlannerProfile,
 } from "@/domain/planning/contract";
+import { CYCLE_DAY_COUNT, cycleEndDate } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
@@ -22,6 +23,12 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version seven stops calling the cycle a fortnight. A first cycle ends on the
+ * nearest Sunday, so it runs eleven to seventeen days; the model still writes
+ * one week and the app repeats it by weekday across the cycle's dates. The
+ * user message names the length and the last date, and the summary is asked
+ * to say the week repeats, not that it repeats once.
  *
  * Version six fixes the candidate table header to name every column the rows
  * actually carry (laterality was missing), states the schema's own length
@@ -52,7 +59,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v6";
+export const PROMPT_VERSION = "first-cycle-v7";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -97,11 +104,14 @@ export function firstCycleProfileData(
 
 function systemMessage(profile: PlannerProfile): string {
   return [
-    "You are a strength coach writing the seven-day week that will be someone's first two-week training cycle, repeated.",
+    "You are a strength coach writing the seven-day week that will be someone's first training cycle, repeated week by week.",
     "They have no training history in this app, so there is nothing to progress from: you are choosing sensible starting work, not adapting anything.",
     "",
     "Rules. Every one of these is checked after you answer, and a plan that breaks any of them is discarded:",
-    ...scheduleAndTargetRules(profile),
+    ...scheduleAndTargetRules(
+      profile,
+      "The app repeats this week by weekday across every date of the user's first cycle, so plan a week that is worth repeating.",
+    ),
     "6. Never prescribe a weight, a load, or a distance. There is no history to base one on, and the app asks for the weight on the first set instead.",
     ...setAndBudgetRules(),
     '10. Set allowedActionId to null and sourceType to "established" on every exercise.',
@@ -111,16 +121,17 @@ function systemMessage(profile: PlannerProfile): string {
     "",
     UNTRUSTED_DATA_NOTE,
     "",
-    "Write the summary as one short paragraph addressed to the user, explaining the shape of the week and saying that it repeats for the second week of the fortnight. Each explanation says in one sentence why that exercise is there. Put anything you could not honour into warnings.",
+    "Write the summary as one short paragraph addressed to the user, explaining the shape of the week and saying that it repeats for each week of the cycle. Each explanation says in one sentence why that exercise is there. Put anything you could not honour into warnings.",
     COMPACT_JSON_NOTE,
   ].join("\n");
 }
 
 function userMessage(input: PlanGenerationInput): string {
   const { profile, candidates, startsOn } = input;
+  const dayCount = input.dayCount ?? CYCLE_DAY_COUNT;
 
   return [
-    `The cycle starts on ${startsOn}, which is day offset 0. Write day offsets 0 to 6; the app repeats that week as offsets 7 to 13.`,
+    `The cycle starts on ${startsOn}, which is day offset 0, and runs ${String(dayCount)} days to ${cycleEndDate(startsOn, dayCount)}. Write day offsets 0 to 6; the app repeats that week by weekday across the cycle's dates.`,
     "",
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),

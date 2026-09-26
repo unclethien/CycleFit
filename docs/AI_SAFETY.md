@@ -196,6 +196,8 @@ DB (plan, log, profile, restrictions, equipment)
     deterministic edit permissions)
   → AiGateway.coachReply (fast role, strict coach_response_v1 schema)
   → Zod parse
+  → topic check (an answer the model marks off-topic is replaced by a fixed
+    refusal, its proposal dropped)
   → offer check (a proposal must name an offer that was made and is available)
   → pending plan_change_requests row — intent, not a change
   → user approval → the Phase 2 apply path, under the cycle's row lock
@@ -212,8 +214,8 @@ What the model may and may not do:
   invented, repeated or read off the plan elsewhere is refused. A proposal
   naming anything else fails the turn, the assistant message is stored as
   `failed`, and no request row is written.
-- **An ambiguous date is a question, not a guess.** A weekday names two dates
-  in a fourteen-day plan. The prompt requires the reply to ask which one is
+- **An ambiguous date is a question, not a guess.** A weekday names two or
+  more dates in a plan. The prompt requires the reply to ask which one is
   meant and propose nothing that turn, because picking one silently would
   exchange a day the user did not choose. Several swaps asked for at once are
   handled one pair per reply, naming which pair this one is.
@@ -225,12 +227,23 @@ What the model may and may not do:
   lift or a strength level that is not in it is the failure this feature guards
   hardest against.
 - **Boundaries are said out loud.** Anything the user asks for that no offer
-  covers — weekly frequency, a date outside the plan's fourteen, repeating a
+  covers — weekly frequency, a date outside the plan's own dates, repeating a
   change every week, editing a started workout, new equipment — comes back in
   `unsupportedRequest` with what is possible instead, rather than a change that
   quietly does not happen. Exchanging two exact dates inside the plan is not
   such a boundary when the swap action is offered, including a pair with one
   date in each plan week; it remains a one-time swap of those two dates.
+- **Training only.** The coach helps with training, exercise technique, the
+  user's plan, workouts and logs, and recovery, sleep and food as they relate
+  to training. Every reply carries a required `onTopic` judgement. When the
+  model sets it to false, the server stores and returns the fixed
+  `COACH_OFF_TOPIC_REPLY` (`src/lib/coach/contracts.ts`) in place of the whole
+  answer, and records no proposal, whatever the model wrote. This is the
+  model's own judgement, in the same call, with no second classifier and no
+  keyword list. A model can still be talked past its rule and mark an
+  off-topic answer `onTopic: true`; the server guarantees only that an answer
+  the model itself marks off-topic never reaches the user. Such an answer is
+  still plain text under the offer check, so it cannot change a plan.
 - **Not a clinician.** The reply states that it is an AI coach. Pain and injury
   are referred to a qualified professional, and the app offers to work around
   the movement; the deterministic pain rules below still bind regardless of

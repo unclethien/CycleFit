@@ -94,7 +94,7 @@ const MESSAGES = {
   profile_required: "Set your available training days before moving a workout.",
   started_workout: "A workout has already started. Its plan cannot be moved or reset.",
   invalid_schedule:
-    "This plan needs a complete fourteen-day schedule before it can be moved.",
+    "This plan needs a day for every one of its dates before it can be moved.",
   outside_cycle: "Today is outside this plan's dates.",
   already_rest: "Today is already a rest day.",
   no_future_rest: "There is no later rest day in this plan week to bring forward.",
@@ -480,7 +480,7 @@ async function applySwapWithin(
 }
 
 /**
- * The fourteen dates a swap could name, and why some of them cannot be chosen.
+ * The cycle's dates a swap could name, and why some of them cannot be chosen.
  *
  * Read by the manual picker and by the coach's capability alike, so both offer
  * exactly what the server would accept. Read-only and unlocked, like every
@@ -570,7 +570,13 @@ async function moveDayOffsets(
   const [remaining] = await tx
     .select({ count: sql<number>`count(*)::int` })
     .from(workoutDays)
-    .where(and(eq(workoutDays.cycleId, cycleId), sql`${workoutDays.dayOffset} > 13`));
+    // Parked rows are the only offsets this far out, whatever the cycle's length.
+    .where(
+      and(
+        eq(workoutDays.cycleId, cycleId),
+        sql`${workoutDays.dayOffset} >= ${PARKING_OFFSET}`,
+      ),
+    );
   if ((remaining?.count ?? 0) > 0)
     throw new Error("Rotation left a temporary day offset in place.");
 }

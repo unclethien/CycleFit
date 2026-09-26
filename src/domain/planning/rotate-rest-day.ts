@@ -1,3 +1,9 @@
+import {
+  FIRST_CYCLE_MAX_DAYS,
+  FIRST_CYCLE_MIN_DAYS,
+  planWeekOf,
+} from "@/lib/cycles/cycle-length";
+
 export type RotationDay = {
   id: string;
   dayOffset: number;
@@ -55,24 +61,26 @@ export function previewRestDayRotation(input: {
   const start = calendarTime(input.startsOn);
   const today = calendarTime(input.today);
   const days = [...input.days].sort((a, b) => a.dayOffset - b.dayOffset);
+  // Fourteen days, or a first cycle's eleven to seventeen: the schedule is
+  // whole when it holds every offset from 0 to its last exactly once.
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(today) ||
-    days.length !== 14 ||
+    days.length < FIRST_CYCLE_MIN_DAYS ||
+    days.length > FIRST_CYCLE_MAX_DAYS ||
     days.some((day, index) => day.dayOffset !== index || !day.id) ||
-    new Set(days.map((day) => day.id)).size !== 14 ||
+    new Set(days.map((day) => day.id)).size !== days.length ||
     input.availableWeekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
   ) {
     return { ok: false, reason: "invalid_schedule" };
   }
   const todayOffset = (today - start) / DAY_MS;
-  if (todayOffset < 0 || todayOffset > 13)
-    return { ok: false, reason: "outside_cycle" };
+  const week = planWeekOf(todayOffset, days.length);
+  if (week === null) return { ok: false, reason: "outside_cycle" };
   if (days[todayOffset]!.isRest) return { ok: false, reason: "already_rest" };
-  const weekStartOffset = Math.floor(todayOffset / 7) * 7;
+  const weekStartOffset = week.first;
   const rest = days.find(
-    (day) =>
-      day.dayOffset > todayOffset && day.dayOffset < weekStartOffset + 7 && day.isRest,
+    (day) => day.dayOffset > todayOffset && day.dayOffset <= week.last && day.isRest,
   );
   if (!rest) return { ok: false, reason: "no_future_rest" };
   const affected = days.slice(todayOffset, rest.dayOffset + 1);

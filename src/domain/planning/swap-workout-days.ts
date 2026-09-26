@@ -1,4 +1,4 @@
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { FIRST_CYCLE_MAX_DAYS, FIRST_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
 
 export type SwapDay = {
   id: string;
@@ -74,12 +74,17 @@ function sortedDays(days: readonly SwapDay[]): SwapDay[] {
   return [...days].sort((a, b) => a.dayOffset - b.dayOffset);
 }
 
-/** The fourteen rows have to be a complete, distinct 0-13 schedule to index by offset. */
+/**
+ * The rows have to be a complete, distinct schedule from offset 0 to the
+ * cycle's last to index by offset: fourteen days, or a first cycle's eleven to
+ * seventeen.
+ */
 function isCompleteSchedule(days: readonly SwapDay[]): boolean {
   return (
-    days.length === CYCLE_DAY_COUNT &&
+    days.length >= FIRST_CYCLE_MIN_DAYS &&
+    days.length <= FIRST_CYCLE_MAX_DAYS &&
     days.every((day, index) => day.dayOffset === index && Boolean(day.id)) &&
-    new Set(days.map((day) => day.id)).size === CYCLE_DAY_COUNT
+    new Set(days.map((day) => day.id)).size === days.length
   );
 }
 
@@ -88,7 +93,7 @@ function dateAt(start: number, offset: number): string {
 }
 
 /**
- * Exchanging the whole contents of two exact dates in one fortnight.
+ * Exchanging the whole contents of two exact dates in one cycle.
  *
  * Calendar-only arithmetic, like the rest-day rotation beside it: a swap must
  * not add or subtract a DST hour, and both endpoints are civil dates in the
@@ -130,7 +135,7 @@ export function previewWorkoutDaySwap(input: {
   if (earlier === later) return { ok: false, reason: "same_date" };
 
   const offsets = [earlier, later].map((time) => (time - start) / DAY_MS);
-  if (offsets.some((offset) => offset < 0 || offset > CYCLE_DAY_COUNT - 1))
+  if (offsets.some((offset) => offset < 0 || offset > days.length - 1))
     return { ok: false, reason: "outside_cycle" };
   const [earlierOffset, laterOffset] = offsets as [number, number];
 
@@ -180,9 +185,9 @@ export function previewWorkoutDaySwap(input: {
 }
 
 /**
- * Every date in the fortnight, each marked with whether it may be swapped.
+ * Every date in the cycle, each marked with whether it may be swapped.
  *
- * All fourteen are listed rather than only the eligible ones: a date that
+ * All of them are listed rather than only the eligible ones: a date that
  * silently vanished from the picker is a date the user goes looking for. The
  * one thing that makes a date ineligible on its own is a session recorded
  * against it. Whether a particular *pair* works — two rest days exchange

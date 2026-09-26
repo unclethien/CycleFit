@@ -380,6 +380,12 @@ export type PlanGenerationInput = {
   cycleReviewId: string | null;
   /** The day the cycle's offset 0 falls on, as an ISO local date. */
   startsOn: string;
+  /**
+   * How many days the cycle runs. The model still writes one week; the gateway
+   * lays it across this many dates by weekday. Absent means fourteen, which is
+   * every cycle but a first one that starts mid-week.
+   */
+  dayCount?: number | undefined;
   profile: PlannerProfile;
   /** The only exercises a draft may cite. Never empty in practice. */
   candidates: PlanCandidate[];

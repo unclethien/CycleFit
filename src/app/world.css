@@ -1314,7 +1314,8 @@
     border-radius: 2px;
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
-  .nx-days > i:nth-child(7) {
+  /* A gap after each plan week but the last. */
+  .nx-days > i[data-week-end] {
     margin-right: 4px;
   }
   .nx-days > i[data-day="past"] {

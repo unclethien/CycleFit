@@ -110,7 +110,8 @@ provider model is an env change, zero deploys of app logic.
 
 **planner** (`AI_PLANNER_MODEL`) — given cycle review + allowed_actions
 (DATA_MODEL `cycle_reviews`, `allowed_actions`), produce a seven-day `PlanWeek`
-the server mirrors into the 14-day `PlanDraft` the rest of the app reads:
+the server lays across the cycle's dates as the whole-cycle `PlanDraft` the
+rest of the app reads:
 selects among the allowed-action set per exercise/day, never invents an action
 outside it; writes human explanations (may reword deterministic
 `progression_decisions.explanation`, never invents a numeric change it wasn't
@@ -134,11 +135,12 @@ constrained to the controlled taxonomy per DATA_MODEL §10), rewording
 deterministic explanations for tone, and the coach conversation.
 
 The coach turn (`coachReply`) is a `fast`-role call with a strict
-`coach_response_v1` schema: a plain-text reply plus at most one proposal drawn
-from the actions the server computed before the prompt was built. It cannot
-write a weight, a rep count or a set count as a change — a target change exists
-only as an option id the app minted. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v4`); the conversation service and the safety
+`coach_response_v1` schema: a plain-text reply, an `onTopic` judgement, and at
+most one proposal drawn from the actions the server computed before the prompt
+was built. It cannot write a weight, a rep count or a set count as a change — a
+target change exists only as an option id the app minted. An answer marked
+off-topic is replaced by a fixed refusal. Prompt: `src/server/ai/prompts/coach-v1.ts`
+(`prompt_version` `coach-v5`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
@@ -200,14 +202,17 @@ historical filename. Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
 A cycle is one week the app repeats, so the request carries `planWeekSchema` —
-seven days at offsets 0-6 — and not the fortnight. `generateWorkoutPlan` mirrors
-the answered week onto offsets 7-13
-([`mirror-week.ts`](../src/domain/planning/mirror-week.ts)) before the envelope
-leaves the gateway, re-keying the copy's group ids so they stay unique across
-the fortnight and re-pointing each row at its own week's group. Everything
-downstream — gates, diff, `plan_drafts.payload`, activation — still sees
-fourteen days, and a seven-day payload exists nowhere else. `FakeGateway` takes
-the same two steps: it answers the one-week block it is shown and mirrors it;
+seven days at offsets 0-6 — and not the whole cycle. `generateWorkoutPlan` lays
+the answered week across the cycle's dates by weekday before the envelope
+leaves the gateway ([`mirror-week.ts`](../src/domain/planning/mirror-week.ts)):
+offsets 7-13 again for a fortnight, and for a first cycle of another length
+(PRODUCT_SPEC §12) each date takes the week's day for its own weekday. Each
+copy re-keys its group ids so they stay unique across the cycle and re-points
+each row at its own copy's group. Everything downstream — gates, diff,
+`plan_drafts.payload`, activation — sees the whole cycle, and a seven-day
+payload exists nowhere else. The deterministic template lays its week out the
+same way. `FakeGateway` takes the same two steps: it answers the one-week block
+it is shown and lays it out;
 `planDraftJsonSchema` is kept as the converter's reference and is no longer sent
 to anyone.
 
@@ -221,7 +226,7 @@ sentence the plan screen shows the user.
 
 `generateWorkoutPlan` has two modes, chosen by whether the input names a cycle
 review. Without one it is a first cycle and uses the prompt above. With one it
-is a review-driven next cycle and uses
+is a review-driven next cycle, always fourteen days, and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
 (`prompt_version` `next-cycle-v5`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
@@ -231,7 +236,12 @@ about progression: every kept exercise names one of the unblocked
 transport, the repair pass and the `ai_runs` accounting are the same code in
 both modes; only the messages and the prompt version differ. The review, the
 previous fortnight and the exercise candidates travel as labelled untrusted-data
-blocks, the previous fortnight as JSON on one line so a test double can read it
+blocks. When the previous cycle was a first cycle of another length, its
+"fortnight" is the fourteen days ending on its last date: its last fourteen, or
+its last full week twice when it is shorter (`reviewWindow` in
+[`next-cycle.ts`](../src/domain/review/next-cycle.ts)), so the prompt, the
+gates and the diff all read the same days. The previous fortnight travels as
+JSON on one line so a test double can read it
 back. It travels folded onto one week (`foldFortnight`): the rotated offsets `k`
 and `k + 7` share a weekday, so they are merged before the prompt is written and
 a session trained in only one of the two weeks is listed on its own weekday

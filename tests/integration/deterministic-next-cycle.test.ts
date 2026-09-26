@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
@@ -31,7 +31,11 @@ import {
   resetCatalog,
   seedCatalog,
 } from "../fixtures/exercise-catalog";
-import { addDays, resetWorkouts } from "../fixtures/workout-plan";
+import {
+  addDays,
+  resetWorkouts,
+  seedEarlierCompletedCycle,
+} from "../fixtures/workout-plan";
 
 /**
  * The loop that keeps training going: a fortnight ends, its review chooses one
@@ -296,6 +300,8 @@ beforeEach(async () => {
     EQUIPMENT_ITEMS[2].slug,
   );
 
+  // A later cycle, so it is fourteen days on any weekday this suite runs.
+  await seedEarlierCompletedCycle(userId, TODAY);
   const generated = await generateFirstCycle(userId);
   if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
   previousCycleId = generated.cycleId;
@@ -668,4 +674,98 @@ describe("the deterministic plan endpoint", () => {
     );
     expect(nonsense.status).toBe(404);
   });
+});
+
+describe("the fortnight after a first cycle of another length", () => {
+  /*
+   * A first cycle runs to the Sunday nearest its fourteenth day, so the one
+   * after it starts on a Monday. The clock is pinned (dates only, so the
+   * database driver's timers still run) to dates before the real today, which
+   * keeps every row the database stamps itself later than what it describes.
+   * Both first cycles end on Sunday 2026-09-06; the review is read the Monday
+   * after.
+   */
+  const REVIEW_DAY = "2026-09-07";
+  const MONDAY_WEDNESDAY_FRIDAY = [1, 3, 5];
+
+  const weekdayOf = (date: string) => new Date(`${date}T00:00:00.000Z`).getUTCDay();
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Replaces the suite's cycle with a first cycle generated on `startsOn`. */
+  async function firstCycleFrom(startsOn: string): Promise<void> {
+    await resetWorkouts();
+    await equip(
+      EQUIPMENT_ITEMS[0].slug,
+      EQUIPMENT_ITEMS[1].slug,
+      EQUIPMENT_ITEMS[2].slug,
+    );
+    await db
+      .update(userProfiles)
+      .set({ availableDays: MONDAY_WEDNESDAY_FRIDAY })
+      .where(eq(userProfiles.userId, userId));
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${startsOn}T12:00:00.000Z`));
+    const generated = await generateFirstCycle(userId);
+    if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
+    const activated = await activateCycle(userId, generated.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    const cycle = await cycleRow(generated.cycleId);
+    previousCycleId = cycle.id;
+    previousStartsOn = cycle.startsOn;
+    previousEndsOn = cycle.endsOn;
+    vi.setSystemTime(new Date(`${REVIEW_DAY}T12:00:00.000Z`));
+  }
+
+  it.each([
+    { weekday: "Wednesday", startsOn: "2026-08-26", length: 12 },
+    { weekday: "Friday", startsOn: "2026-08-21", length: 17 },
+  ])(
+    "plans fourteen days from the Monday after a $weekday start's $length-day cycle",
+    async ({ startsOn, length }) => {
+      await firstCycleFrom(startsOn);
+      const oldDays = await daysOf(previousCycleId);
+      expect(oldDays).toHaveLength(length);
+      expect(previousEndsOn).toBe("2026-09-06");
+
+      await trainAndReview();
+      const created = await createDeterministicNextCycle(userId, previousCycleId);
+      if (!created.ok)
+        throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+      const next = await cycleRow(created.cycleId);
+      expect(next.startsOn).toBe(REVIEW_DAY);
+      expect(next.endsOn).toBe(addDays(REVIEW_DAY, 13));
+
+      // Each date carries the day the first cycle planned for its weekday.
+      const nameByWeekday = new Map(
+        oldDays.map((day) => [
+          weekdayOf(addDays(previousStartsOn, day.dayOffset)),
+          [day.isRest, day.name] as const,
+        ]),
+      );
+      const newDays = await daysOf(created.cycleId);
+      expect(newDays.map((day) => day.dayOffset)).toEqual([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      expect(newDays.map((day) => [day.isRest, day.name])).toEqual(
+        newDays.map((day) => [
+          ...nameByWeekday.get(weekdayOf(addDays(REVIEW_DAY, day.dayOffset)))!,
+        ]),
+      );
+      expect(
+        newDays
+          .filter((day) => !day.isRest)
+          .map((day) => weekdayOf(addDays(REVIEW_DAY, day.dayOffset))),
+      ).toEqual([1, 3, 5, 1, 3, 5]);
+
+      // The gates activation re-runs read the same window the draft was built from.
+      const activated = await activateCycle(userId, created.cycleId);
+      expect(activated.ok ? "ok" : activated.reason).toBe("ok");
+    },
+  );
 });

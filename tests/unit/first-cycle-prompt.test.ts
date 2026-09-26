@@ -7,6 +7,7 @@ import {
   type PlannerProfile,
 } from "@/domain/planning/contract";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
+import { cycleEndDate } from "@/lib/cycles/plan-input";
 import {
   buildFirstCycleMessages,
   firstCycleProfileData,
@@ -68,11 +69,15 @@ function profileWith(overrides: Partial<PlannerProfile> = {}): PlannerProfile {
   };
 }
 
-function messagesFor(profile: PlannerProfile): { system: string; user: string } {
+function messagesFor(
+  profile: PlannerProfile,
+  dayCount?: number,
+): { system: string; user: string } {
   const input: PlanGenerationInput = {
     userId: "user-1",
     cycleReviewId: null,
     startsOn: STARTS_ON,
+    dayCount,
     profile,
     candidates: CANDIDATES,
     allowedActions: [],
@@ -98,8 +103,22 @@ function dataBlocks(user: string): string {
 }
 
 describe("the first-cycle prompt", () => {
+  it("names the cycle's real length and last date", () => {
+    const { system, user } = messagesFor(profileWith(), 12);
+    expect(user).toContain(`runs 12 days to ${cycleEndDate(STARTS_ON, 12)}`);
+    expect(user).toContain("the app repeats that week by weekday");
+    expect(system).not.toContain("fortnight");
+    expect(system).not.toContain("two-week");
+  });
+
+  it("reads an absent length as the fortnight", () => {
+    expect(messagesFor(profileWith()).user).toContain(
+      `runs 14 days to ${cycleEndDate(STARTS_ON)}`,
+    );
+  });
+
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v6");
+    expect(PROMPT_VERSION).toBe("first-cycle-v7");
   });
 
   it("offers every candidate exactly once", () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 
 /**
@@ -50,10 +51,21 @@ export async function POST(request: Request): Promise<NextResponse> {
   const body = await parseJsonBody(request, requestSchema);
   if (!body.ok) return body.response;
 
-  const outcome = await generateFirstCycle(auth.user.id, {
-    regenerate: body.data.regenerate,
-    ...(body.data.startsOn === undefined ? {} : { startsOn: body.data.startsOn }),
-  });
+  let outcome;
+  try {
+    outcome = await generateFirstCycle(auth.user.id, {
+      regenerate: body.data.regenerate,
+      ...(body.data.startsOn === undefined ? {} : { startsOn: body.data.startsOn }),
+    });
+  } catch (error) {
+    // The length is chosen before the write and checked again at it, so this
+    // only fires when the user's cycle history changed in between.
+    if (error instanceof WrongCycleLengthError)
+      return apiError("bad_request", error.message, {
+        details: { reason: "wrong_cycle_length", expectedDays: error.expectedDays },
+      });
+    throw error;
+  }
 
   if (!outcome.ok) {
     if (outcome.reason === "unsupported_schedule") {

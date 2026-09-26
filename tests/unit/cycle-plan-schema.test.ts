@@ -58,14 +58,33 @@ describe("cycle shape", () => {
     expect(cyclePlanSchema.safeParse(validPlan()).success).toBe(true);
   });
 
-  it("requires exactly fourteen days", () => {
-    const short = validPlan();
-    short.days = short.days.slice(0, 13);
-    expect(cyclePlanSchema.safeParse(short).success).toBe(false);
+  it.for([11, 12, 13, 15, 16, 17])(
+    "accepts a first cycle of %i days, which ends on the nearest Sunday",
+    (dayCount) => {
+      expect(
+        cyclePlanSchema.safeParse(emptyCyclePlan("2026-09-07", dayCount)).success,
+      ).toBe(true);
+    },
+  );
 
-    const long = validPlan();
-    long.days = [...long.days, { dayOffset: 14 }] as CyclePlanInput["days"];
-    expect(cyclePlanSchema.safeParse(long).success).toBe(false);
+  it.for([10, 18])("refuses %i days, outside any cycle's length", (dayCount) => {
+    expect(
+      cyclePlanSchema.safeParse(emptyCyclePlan("2026-09-07", dayCount)).success,
+    ).toBe(false);
+  });
+
+  it("refuses days that leave a gap", () => {
+    const plan = validPlan();
+    plan.days[13] = {
+      ...plan.days[13],
+      dayOffset: 15,
+    } as CyclePlanInput["days"][number];
+
+    const parsed = cyclePlanSchema.safeParse(plan);
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]?.message).toBe(
+      "A cycle's days must run from its start date without gaps.",
+    );
   });
 
   it("requires the fourteen offsets to be distinct", () => {

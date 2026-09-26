@@ -362,3 +362,43 @@ describe("templateFirstCycle", () => {
     }
   });
 });
+
+describe("templateFirstCycle for a first cycle through the nearest Sunday", () => {
+  it.each([
+    ["2026-09-09", 12],
+    ["2026-09-10", 11],
+    ["2026-09-11", 17],
+  ])("lays a %s start across %i days by weekday", (startsOn, dayCount) => {
+    const input = profile({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
+    const draft = templateFirstCycle(input, POOL, startsOn, dayCount);
+
+    expect(draft.days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: dayCount }, (_unused, offset) => offset),
+    );
+    // Every date carries the planned week's day for its own weekday.
+    for (const day of draft.days) {
+      const week = draft.days[day.dayOffset % 7]!;
+      expect({ name: day.name, isRest: day.isRest }).toEqual({
+        name: week.name,
+        isRest: week.isRest,
+      });
+    }
+    const gated = validateFirstCycle(draft, {
+      ...contextFor(input),
+      startsOn,
+      dayCount,
+    });
+    expect(gated.ok).toBe(true);
+  });
+
+  it("describes the cycle without calling it two weeks", () => {
+    const draft = templateFirstCycle(
+      profile({ workoutsPerWeek: 2 }),
+      POOL,
+      STARTS_ON,
+      12,
+    );
+    expect(draft.summary).toMatch(/^Your first cycle of /);
+    expect(draft.summary).not.toContain("Two weeks");
+  });
+});

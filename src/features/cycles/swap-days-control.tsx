@@ -38,7 +38,7 @@ import { cycleKeys, workoutKeys } from "@/lib/query/keys";
  * plan (PRODUCT_SPEC, plan controls).
  *
  * The editor above stays locked — this is not an edit. The two named dates trade
- * places and the other twelve keep the day they had, which is why the preview
+ * places and every other date keeps the day it had, which is why the preview
  * lists both directions rather than the one the user was thinking of.
  *
  * Online only and only once this device's queue has drained, like every other
@@ -79,7 +79,7 @@ export function SwapDaysControl({
   cycleId: string;
   revision: number;
   startsOn: string;
-  /** All fourteen dates, started ones included so they can be explained. */
+  /** Every date of the cycle, started ones included so they can be explained. */
   days: SwapDayChoice[];
 }) {
   const router = useRouter();
@@ -303,7 +303,7 @@ export function SwapDaysControl({
         <legend className="nx-box-head nx-control-legend">Swap two days</legend>
         <p className="text-nx-muted">
           Exchange everything on two dates in this plan — one time, on those dates only.
-          The other twelve days stay where they are.
+          Every other day stays where it is.
         </p>
         <div className="nx-box nx-control-rows">
           <SelectRow

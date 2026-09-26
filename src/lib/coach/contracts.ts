@@ -10,6 +10,14 @@ export const COACH_REQUEST_DEADLINE_MS = 45000;
  */
 export const COACH_OUTPUT_TOKEN_CAP = 2_000;
 
+/**
+ * What a turn the coach marked off-topic stores and shows, in place of the
+ * model's answer. Fixed text, with no coach name and nothing the model wrote,
+ * so an answer about something else never reaches the user in any form.
+ */
+export const COACH_OFF_TOPIC_REPLY =
+  "I can only help with your training: your plan, workouts, exercises, and recovery like sleep and food around training. Ask me about any of those.";
+
 export const coachSendSchema = z.strictObject({
   requestId: z.uuid(),
   threadId: z.uuid(),

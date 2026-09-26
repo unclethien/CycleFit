@@ -5,8 +5,8 @@ type Day = { id: string; dayOffset: number; name: string | null; isRest: boolean
 const START = "2026-09-07";
 const EVERY_WEEKDAY = [0, 1, 2, 3, 4, 5, 6];
 
-function daysWithWorkouts(offsets: number[]): Day[] {
-  return Array.from({ length: 14 }, (_, dayOffset) => ({
+function daysWithWorkouts(offsets: number[], length = 14): Day[] {
+  return Array.from({ length }, (_, dayOffset) => ({
     id: `day-${dayOffset}`,
     dayOffset,
     name: dayOffset === 0 ? null : `Workout ${dayOffset}`,
@@ -246,9 +246,11 @@ describe("same-week rest-day rotation", () => {
   it.each([
     { startsOn: "2026-02-30" },
     { today: "not-a-date" },
-    { days: input().days.slice(0, 13) },
+    // Shorter than any first cycle, and longer than any.
+    { days: input().days.slice(0, 10) },
+    { days: daysWithWorkouts([0, 1, 3], 18) },
     {
-      days: [...input().days, { id: "extra", dayOffset: 14, name: null, isRest: true }],
+      days: [...input().days, { id: "extra", dayOffset: 15, name: null, isRest: true }],
     },
     {
       days: input().days.map((day) => ({
@@ -279,5 +281,75 @@ describe("same-week rest-day rotation", () => {
       ok: false,
       reason: "invalid_schedule",
     });
+  });
+});
+
+describe("rest-day rotation on a first cycle's length", () => {
+  // Wednesday: a twelve-day first cycle, a five-day lead-in week (offsets 0-4,
+  // Wednesday to Sunday) and one full week (5-11).
+  const WEDNESDAY = "2026-09-09";
+  // Friday: seventeen days, a three-day lead-in (0-2) and two full weeks.
+  const FRIDAY = "2026-09-11";
+
+  function firstCycle(startsOn: string, length: number, workouts: number[]) {
+    return {
+      startsOn,
+      days: daysWithWorkouts(workouts, length),
+      availableWeekdays: EVERY_WEEKDAY,
+      startedDayIds: [] as string[],
+    };
+  }
+
+  it("keeps the lead-in Friday's rest day inside its short week", () => {
+    const result = previewRestDayRotation({
+      ...firstCycle(WEDNESDAY, 12, [0, 2, 3, 5, 7, 9]),
+      today: dateAt(2, WEDNESDAY),
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      preview: { weekStartOffset: 0, restDayId: "day-4" },
+    });
+  });
+
+  it("does not borrow the Monday after the lead-in week", () => {
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(WEDNESDAY, 12, [0, 1, 2, 3, 4, 5, 7, 9]),
+        today: dateAt(3, WEDNESDAY),
+      }),
+    ).toEqual({ ok: false, reason: "no_future_rest" });
+  });
+
+  it("counts the full week from its Monday", () => {
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(WEDNESDAY, 12, [0, 2, 5, 7, 9]),
+        today: dateAt(5, WEDNESDAY),
+      }),
+    ).toMatchObject({ ok: true, preview: { weekStartOffset: 5, restDayId: "day-6" } });
+  });
+
+  it("uses a seventeen-day cycle's last week, which ends on its own last date", () => {
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(FRIDAY, 17, [0, 3, 5, 10, 11, 12, 14]),
+        today: dateAt(14, FRIDAY),
+      }),
+    ).toMatchObject({
+      ok: true,
+      preview: { weekStartOffset: 10, restDayId: "day-15" },
+    });
+  });
+
+  it.each([
+    { startsOn: WEDNESDAY, length: 12 },
+    { startsOn: FRIDAY, length: 17 },
+  ])("refuses the day after a $length-day cycle ends", ({ startsOn, length }) => {
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(startsOn, length, [0]),
+        today: dateAt(length, startsOn),
+      }),
+    ).toEqual({ ok: false, reason: "outside_cycle" });
   });
 });

@@ -1,4 +1,4 @@
-import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 
 import { groupByBucket } from "./candidate-pool";
@@ -11,7 +11,7 @@ import {
   type PlannerProfile,
 } from "./contract";
 import { estimateDayMinutes } from "./estimate-duration";
-import { mirrorDays } from "./mirror-week";
+import { layWeekOntoCycle } from "./mirror-week";
 import type { TemplateBucket } from "./pattern-slugs";
 import { firstWeekWorkoutOffsets, UnsupportedScheduleError } from "./workout-schedule";
 
@@ -246,6 +246,8 @@ export function templateFirstCycle(
   profile: PlannerProfile,
   pool: readonly PlanCandidate[],
   startsOn: string,
+  /** The cycle's length: fourteen, or a first cycle's days through Sunday. */
+  dayCount: number = CYCLE_DAY_COUNT,
 ): PlanDraftPayload {
   const warnings: string[] = [];
   const warn = (message: string) => {
@@ -263,10 +265,10 @@ export function templateFirstCycle(
     warn("No exercises matched the equipment on hand, so no sessions were planned.");
   }
 
-  // Week one only. Offsets 7-13 fall on the same weekdays, so mirroring them
-  // keeps the schedule honest and gives the second week the same sessions to
-  // beat — which is what a two-week cycle is for. The same mirror the model's
-  // week goes through, so there is one implementation of "offset + 7".
+  // Week one only. Every later date copies the day on the same weekday, so the
+  // schedule stays honest and each week has the same sessions to beat — which
+  // is what the cycle is for. The same layout the model's week goes through, so
+  // there is one implementation of "the week, repeated across the cycle".
   const firstWeek: PlanDraftDay[] = [];
   let trainingIndex = 0;
 
@@ -304,7 +306,7 @@ export function templateFirstCycle(
     });
   }
 
-  const days = mirrorDays(firstWeek);
+  const days = layWeekOntoCycle(firstWeek, dayCount);
 
   const sessionsPerWeek = firstWeek.filter((day) => !day.isRest).length;
 
@@ -378,10 +380,10 @@ function trimToBudget(
 
 function summarize(label: string, sessionsPerWeek: number): string {
   if (sessionsPerWeek === 0) {
-    return "Two weeks of rest — nothing could be scheduled from the answers given.";
+    return "A cycle of rest — nothing could be scheduled from the answers given.";
   }
 
   const sessions =
     sessionsPerWeek === 1 ? "one session" : `${String(sessionsPerWeek)} sessions`;
-  return `Two weeks of ${label} training, ${sessions} a week. The second week repeats the first, so every session has a number to beat.`;
+  return `Your first cycle of ${label} training, ${sessions} a week. Each week repeats the same sessions, so every session has a number to beat.`;
 }

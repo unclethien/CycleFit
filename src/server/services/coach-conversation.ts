@@ -2,6 +2,7 @@ import "server-only";
 import { uuidv7 } from "uuidv7";
 
 import {
+  COACH_OFF_TOPIC_REPLY,
   COACH_REQUEST_DEADLINE_MS,
   type CoachClientCapability,
   type CoachSend,
@@ -244,6 +245,18 @@ export async function sendCoachMessage(
       return refuse(closed ? status : "cancelled", pending.id);
     }
 
+    if (!result.data.onTopic) {
+      // The coach judged the message not to be about training. Its whole
+      // answer is dropped, proposal and notes too, and the turn keeps only the
+      // fixed refusal, so nothing it wrote about something else is shown.
+      const refused = await completeCoachTurn(userId, threadId, requestId, {
+        text: COACH_OFF_TOPIC_REPLY,
+        ...(isUuid(result.runId) ? { aiRunId: result.runId } : {}),
+      });
+      if (!refused) return refuse("cancelled", pending.id);
+      return { ok: true, replayed: false, message: toView(refused), proposal: null };
+    }
+
     const accepted = acceptProposal(result.data.proposal, offers);
     if (!accepted.ok) {
       await failCoachTurn(userId, threadId, requestId, "failed");
@@ -456,10 +469,10 @@ async function offersFor(
 /**
  * The dates a swap may name, as one offer.
  *
- * The eligible dates rather than the pairs they make: fourteen dates are
- * ninety-one pairs, and the two rules that decide a legal pair — two different
- * dates, not both rest days — are shorter than the enumeration by three orders
- * of magnitude. A date a session already exists on is listed separately rather
+ * The eligible dates rather than the pairs they make: a fortnight's fourteen
+ * dates are ninety-one pairs, and the two rules that decide a legal pair — two
+ * different dates, not both rest days — are shorter than the enumeration by
+ * three orders of magnitude. A date a session already exists on is listed separately rather
  * than dropped, so a coach asked about it can say why instead of pretending the
  * date is not there.
  *

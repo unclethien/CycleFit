@@ -8,7 +8,11 @@ import type {
   ReviewCycleStructure,
   ReviewPlannedExercise,
 } from "@/domain/review/inputs";
-import { buildDeterministicDraft } from "@/domain/review/next-cycle";
+import {
+  buildDeterministicDraft,
+  reviewWindow,
+  rotatePreviousCycle,
+} from "@/domain/review/next-cycle";
 import { toCyclePlan } from "@/domain/planning/validate-first-cycle";
 import type { PlanDraftExercise, PlanDraftPayload } from "@/domain/planning/contract";
 import { cyclePlanSchema } from "@/lib/cycles/plan-input";
@@ -747,3 +751,142 @@ function refreshedDraft(): {
     actions,
   };
 }
+
+describe("the next cycle after a first cycle of another length", () => {
+  /*
+   * Both first cycles end on Sunday 2026-09-06, the day before STARTS_ON, as
+   * the first-cycle rule makes them. The training weekdays are the fixture's:
+   * Monday, Wednesday and Friday. Each stored day has its own group row, as
+   * the database gives it.
+   */
+  const WEEKDAY_TEMPLATE: Record<number, number> = { 1: 0, 3: 2, 5: 4 };
+
+  function firstCycle(startsOn: string, length: number): ReviewCycleStructure {
+    const start = new Date(`${startsOn}T00:00:00.000Z`).getUTCDay();
+    return previousCycle({
+      startsOn,
+      days: Array.from({ length }, (_unused, dayIndex) => {
+        const template = WEEKDAY_TEMPLATE[(start + dayIndex) % 7];
+        const training = template !== undefined;
+        const groupId = uuid(50 + dayIndex);
+        return {
+          workoutDayId: dayId(dayIndex),
+          dayIndex,
+          name: training ? `Workout ${String(template)}` : "Rest",
+          isRest: !training,
+          estimatedMinutes: training ? 45 : null,
+          groups:
+            template === 2
+              ? [
+                  {
+                    id: groupId,
+                    kind: "superset",
+                    label: "A",
+                    rounds: 3,
+                    restSecondsAfter: 120,
+                  },
+                ]
+              : [],
+          exercises: training
+            ? (BY_DAY[template] ?? []).map((exercise) =>
+                exercise.groupId === null ? exercise : { ...exercise, groupId },
+              )
+            : [],
+        };
+      }),
+    });
+  }
+
+  // Friday 2026-08-21 to Sunday 2026-09-06, and Wednesday 2026-08-26 to it.
+  const cases = [
+    { label: "seventeen", previous: () => firstCycle("2026-08-21", 17) },
+    { label: "twelve", previous: () => firstCycle("2026-08-26", 12) },
+  ];
+
+  it.each(cases)(
+    "reads a $label-day cycle as a fourteen-day window ending on its last day",
+    ({ previous }) => {
+      const window = reviewWindow(previous());
+      expect(window.startsOn).toBe("2026-08-24");
+      expect(window.days.map((day) => day.dayIndex)).toEqual([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      // Monday, Wednesday and Friday of both weeks.
+      expect(
+        window.days.filter((day) => !day.isRest).map((day) => day.dayIndex),
+      ).toEqual([0, 2, 4, 7, 9, 11]);
+      const groupIds = window.days.flatMap((day) =>
+        day.groups.map((group) => group.id),
+      );
+      expect(new Set(groupIds).size).toBe(groupIds.length);
+    },
+  );
+
+  it("takes a seventeen-day cycle's last fourteen days as they were trained", () => {
+    const previous = firstCycle("2026-08-21", 17);
+    expect(reviewWindow(previous).days.map((day) => day.workoutDayId)).toEqual(
+      previous.days.slice(3).map((day) => day.workoutDayId),
+    );
+  });
+
+  it("repeats a twelve-day cycle's last full week, re-keying the copy's groups", () => {
+    const previous = firstCycle("2026-08-26", 12);
+    const window = reviewWindow(previous);
+    const lastWeek = previous.days.slice(5).map((day) => day.workoutDayId);
+    expect(window.days.map((day) => day.workoutDayId)).toEqual([
+      ...lastWeek,
+      ...lastWeek,
+    ]);
+
+    const wednesday = window.days[2]!;
+    const again = window.days[9]!;
+    expect(again.groups[0]!.id).toBe(`${wednesday.groups[0]!.id}~2`);
+    expect(
+      again.exercises.filter((row) => row.groupId !== null).map((row) => row.groupId),
+    ).toEqual([`${wednesday.groups[0]!.id}~2`, `${wednesday.groups[0]!.id}~2`]);
+  });
+
+  it("leaves a fourteen-day cycle exactly as it is", () => {
+    const previous = previousCycle();
+    expect(reviewWindow(previous)).toBe(previous);
+  });
+
+  it.each(cases)(
+    "rotates a $label-day cycle onto a Monday start by weekday",
+    ({ previous }) => {
+      const rotated = rotatePreviousCycle(previous(), STARTS_ON);
+      expect(rotated.days.map((day) => day.dayOffset)).toEqual([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      expect(
+        rotated.days.filter((day) => !day.isRest).map((day) => day.dayOffset),
+      ).toEqual([0, 2, 4, 7, 9, 11]);
+    },
+  );
+
+  it.each(cases)(
+    "builds a fourteen-day draft that survives both schemas ($label days)",
+    ({ previous }) => {
+      const cycle = previous();
+      const payload = buildDeterministicDraft({
+        previous: cycle,
+        actions: review(cycle),
+        startsOn: STARTS_ON,
+      });
+
+      expect(payload.days.map((day) => day.dayOffset)).toEqual([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      expect(payload.days.map((day) => day.name)).toEqual(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((offset) =>
+          [0, 2, 4].includes(offset % 7) ? `Workout ${String(offset % 7)}` : "Rest",
+        ),
+      );
+      expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
+      const plan = cyclePlanSchema.safeParse(
+        toCyclePlan(payload, { startsOn: STARTS_ON, newId: minter(5000) }),
+      );
+      expect(plan.error?.message ?? "ok").toBe("ok");
+    },
+  );
+});

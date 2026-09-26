@@ -34,6 +34,7 @@ import {
   PROTECTION_POLICY_VERSION,
   TIME_BUDGET_SELECTOR_VERSION,
 } from "@/domain/workouts/time-budget-variant";
+import { dayCountOf } from "@/lib/cycles/cycle-length";
 import { WORKOUT_PREPARATION_VERSION } from "@/lib/workouts/workout-preparation";
 import { preparationProofFor } from "@/server/workouts/preparation-token";
 import {
@@ -96,6 +97,8 @@ export type SnapshotTodayPlan = {
   cycleId: string;
   planRevision: number;
   cycleStartsOn: string;
+  /** Days the cycle runs, from its own dates: fourteen, or 11-17 for a first cycle. */
+  cycleDayCount: number;
   /** The user's local date, which is what decides "today" (§2). */
   date: string;
   dayOffset: number;
@@ -185,9 +188,6 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   timezone: null,
   upcomingCycleStartsOn: null,
 };
-
-/** Cycles are fourteen days, inclusive of both ends (DATA_MODEL.md). */
-const CYCLE_LENGTH_DAYS = 14;
 
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
 const STREAK_LOOKBACK_DAYS = 53 * 7;
@@ -351,9 +351,11 @@ async function buildTodayPlan(
 
   const dayOffset = daysBetween(cycle.startsOn, today);
   // Before it starts or after it ends there is no "today" in this cycle. The
-  // offset is not clamped: clamping would show day 13's workout every day for
-  // as long as nobody built the next cycle.
-  if (dayOffset < 0 || dayOffset >= CYCLE_LENGTH_DAYS) return null;
+  // offset is not clamped: clamping would show the last day's workout every day
+  // for as long as nobody built the next cycle. The end is the cycle's own —
+  // a first cycle runs eleven to seventeen days (DATA_MODEL.md).
+  if (dayOffset < 0 || dayOffset >= dayCountOf(cycle.startsOn, cycle.endsOn))
+    return null;
 
   const day = await findWorkoutDay(cycle.id, dayOffset, tx);
   if (!day) return null;
@@ -386,6 +388,7 @@ async function buildTodayPlan(
     cycleId: cycle.id,
     planRevision: cycle.revision,
     cycleStartsOn: cycle.startsOn,
+    cycleDayCount: dayCountOf(cycle.startsOn, cycle.endsOn),
     date: today,
     dayOffset,
     workoutDayId: day.id,

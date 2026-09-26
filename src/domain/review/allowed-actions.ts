@@ -12,6 +12,7 @@ import {
 } from "@/domain/progression/policies";
 import { mapStrategy } from "@/domain/progression/strategy-map";
 import type { NOVELTY_PREFERENCES } from "@/lib/onboarding/profile";
+import { planWeekOf } from "@/lib/cycles/cycle-length";
 import { fromKilograms } from "@/lib/workouts/load-units";
 import {
   UNREAD_REFRESH_SIGNALS,
@@ -808,15 +809,22 @@ function scheduledSteps(policy: Policy): boolean {
   return policy !== "off" && DELOAD_AFTER[policy] <= 0;
 }
 
-/** The nearest rest day in the same week of the cycle, or null when there is none. */
+/**
+ * The nearest rest day in the same plan week of the cycle, or null when there
+ * is none. Plan weeks are counted back from the cycle's last day
+ * (`planWeeks`), so a first cycle's short lead-in week is a week of its own
+ * and a fourteen-day cycle keeps its two halves.
+ */
 export function nearestRestDayIndex(
   days: readonly ReviewCycleDay[],
   dayIndex: number,
+  dayCount: number = days.length,
 ): number | null {
-  const weekStart = Math.floor(dayIndex / 7) * 7;
+  const week = planWeekOf(dayIndex, dayCount);
+  if (week === null) return null;
   const candidates = days
     .filter(
-      (day) => day.isRest && day.dayIndex >= weekStart && day.dayIndex < weekStart + 7,
+      (day) => day.isRest && day.dayIndex >= week.first && day.dayIndex <= week.last,
     )
     .map((day) => day.dayIndex)
     .sort((a, b) => Math.abs(a - dayIndex) - Math.abs(b - dayIndex) || a - b);

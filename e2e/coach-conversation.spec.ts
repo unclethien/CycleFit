@@ -2,8 +2,10 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { Pool } from "pg";
 
+import { COACH_OFF_TOPIC_REPLY } from "../src/lib/coach/contracts";
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { editorDayCount, seedEarlierCycle } from "./support/cycle-journey";
 import {
   fillAboutYou,
   fillEquipment,
@@ -45,7 +47,6 @@ test.use({
 });
 
 const STUB = `http://localhost:${String(process.env.MODEL_STUB_PORT ?? 3199)}`;
-const CYCLE_DAYS = 14;
 
 /** What the stub answers with for the rest of this test. */
 async function useScenario(
@@ -135,14 +136,23 @@ async function onboard(page: Page): Promise<void> {
  * The repeated exercise is what makes an edit proposal possible: a target
  * option the engine computed needs a completed working set for the exercise
  * the option is about, and the day it lands on has to be in the future.
+ *
+ * `regularCycle` puts a finished cycle behind the user first, so this one is a
+ * fourteen-day cycle with weeks from today. "Rest today" needs that: a first
+ * cycle starting on a Sunday has today alone in its first plan week.
  */
-async function buildAndActivate(page: Page): Promise<string> {
+async function buildAndActivate(
+  page: Page,
+  options: { regularCycle?: boolean } = {},
+): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   // Onboarding's own generated draft is discarded: a leftover draft is what a
   // replacement planner would reuse, which is not what these journeys assert.
   await page.getByTestId("delete-cycle").click();
   await page.getByTestId("delete-cycle-confirmed").click();
   await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  if (options.regularCycle === true) await seedEarlierCycle();
 
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
@@ -158,9 +168,10 @@ async function buildAndActivate(page: Page): Promise<string> {
     await expect(page.getByTestId(`exercise-row-${String(dayIndex)}-0`)).toBeVisible();
   }
 
+  const dayCount = await editorDayCount(page);
   for (const dayIndex of [
     1,
-    ...Array.from({ length: CYCLE_DAYS - 3 }, (_u, i) => i + 3),
+    ...Array.from({ length: dayCount - 3 }, (_u, i) => i + 3),
   ]) {
     await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
   }
@@ -415,6 +426,43 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("answers a message that is not about training with the fixed refusal only", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Wanderer");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "off_topic",
+        reply: "Here is your essay on the French Revolution.",
+      });
+
+      await askFromPlan(page, "Write my history essay for tomorrow");
+
+      // The model's own text and its proposal are both dropped: the turn shows
+      // the app's fixed refusal and nothing to approve.
+      await expect(page.getByTestId("coach-reply")).toContainText(
+        COACH_OFF_TOPIC_REPLY,
+        {
+          timeout: 60_000,
+        },
+      );
+      await expect(page.getByTestId("coach-reply")).not.toContainText(
+        "French Revolution",
+      );
+      await expect(page.getByTestId("coach-proposal")).toHaveCount(0);
+      expect(await planState(cycleId)).toMatchObject({
+        revision: activated,
+        requests: [],
+      });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("fails the turn when the reply names an option the server never offered", async ({
     page,
   }) => {
@@ -634,7 +682,7 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Stranded");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      const cycleId = await buildAndActivate(page, { regularCycle: true });
       const activated = (await planState(cycleId)).revision;
       await useScenario({ kind: "down" });
 

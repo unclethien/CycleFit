@@ -19,7 +19,7 @@ import { TodaySyncBadge } from "@/features/today/today-sync-badge";
 import { WorkoutCard } from "@/features/today/workout-card";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
@@ -203,12 +203,14 @@ export function TodayScreen() {
 /** Where today sits in the cycle, appended to the date line when there is a plan. */
 function CycleDay() {
   const { snapshot } = useWorkoutSnapshot();
-  const offset = snapshot?.todayPlan?.dayOffset ?? null;
-  if (offset === null || offset < 0 || offset >= CYCLE_DAY_COUNT) return null;
+  const plan = snapshot?.todayPlan ?? null;
+  if (plan === null) return null;
+  const days = cycleDayCountOf(plan);
+  if (plan.dayOffset < 0 || plan.dayOffset >= days) return null;
   return (
     <>
       {" "}
-      · day {offset + 1} of {CYCLE_DAY_COUNT}
+      · day {plan.dayOffset + 1} of {days}
     </>
   );
 }

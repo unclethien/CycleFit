@@ -19,7 +19,7 @@ Three intelligence layers — AI never replaces layers 1-2:
    history, recovery.
 2. **Deterministic training engine**: progression, stalls, deloads, PRs, volume,
    adherence, exercise eligibility, allowed actions.
-3. **AI coach**: 14-day programming, schedule adaptation, exercise selection,
+3. **AI coach**: cycle programming, schedule adaptation, exercise selection,
    inspiration integration, variety, explanations. Selects among layer-2 allowed
    actions; cannot invent progressions or mutate the DB.
 
@@ -31,7 +31,7 @@ App remains fully useful when AI is unavailable.
    preferences, limitations, novelty, and the day the first cycle starts.
 2. Exercise Knowledge Base seeded by Excel import (+ user-created + approved
    inspiration exercises).
-3. User follows a 14-day training cycle, logs workouts.
+3. User follows a training cycle (§12), logs workouts.
 4. Deterministic engine computes progression + review metrics.
 5. End of cycle: engine emits allowed training changes → AI proposes next cycle
    from those options → app validates → user reviews/edits/rejects/regenerates/
@@ -40,7 +40,7 @@ App remains fully useful when AI is unavailable.
 
 ## 3. Differentiators
 
-- **Adaptive 14-day cycles**: reviewed against adherence, set completion, rep/load
+- **Adaptive two-week cycles**: reviewed against adherence, set completion, rep/load
   performance, RIR/RPE, progression status, stalls, deload indicators, duration,
   recovery/energy/soreness, pain flags, schedule/equipment changes, preferences,
   skipped exercises, boredom, novelty preference.
@@ -80,7 +80,7 @@ licensed AGPL-3.0-or-later and credits openGym in `NOTICE.md`.
   and drops its header.
 - **Never fork.** openGym's server, store, router, bundler, native shell,
   service worker, i18n, importers and admin dashboard are not used. CycleFit's
-  data model (14-day cycles, `set_logs`, cycle reviews), backend, offline sync
+  data model (training cycles, `set_logs`, cycle reviews), backend, offline sync
   and AI layers are CycleFit's own.
 - **Data and media are not code.** openGym's exercise dataset is not copied; the
   matched-exercise media pipeline fetches from `hasaneyldrm/exercises-dataset`
@@ -127,7 +127,7 @@ weight, primary goal, training experience, preferred/available days, max workout
 duration, available equipment, preferred/disliked exercises, movement
 restrictions, recovery preferences, novelty preference, RIR-vs-RPE preference,
 notes.
-Cycle length: 14 calendar days.
+Cycle length: 14 calendar days, except the first cycle (§12).
 
 Where each is edited: the display name in Settings → Account (its own
 `PUT /api/settings/account`, because the name is on `users` while the
@@ -140,7 +140,8 @@ scale, days, frequency, session length), equipment and restrictions, then the
 start date and variety — over one form and one save: nothing is written until
 the last step's button. Height and weight are required there, and the start
 date is the one answer that is not part of the profile at all; it names the day
-the first cycle opens on, from today to thirty days out. Body weight is captured
+the first cycle opens on, from today to thirty days out. The step states how
+long that first cycle runs and the Sunday it ends on (§12). Body weight is captured
 at onboarding as the day's first reading and is never edited as a profile field
 afterwards — it changes only through a check-in or a weigh-in, so the series
 keeps one reading per day. The timezone
@@ -198,7 +199,7 @@ demo URLs live in hyperlink relationships, not cell text.
 
 ## 12. Training cycles
 
-Tables per docs/DATA_MODEL.md. Cycle = exactly 14 days, start/end dates, goal,
+Tables per docs/DATA_MODEL.md. A cycle has start/end dates, a goal, an
 optional previous-cycle ref, source metadata, approval required before
 activation. Statuses: draft/active/completed/archived. One active cycle per user.
 Activation always starts the plan the user is looking at, never the last
@@ -217,13 +218,37 @@ opened inside them, each of which is a sheet in its own right — and leaves the
 fields locked until it is done, so nothing can edit the plan between the save
 and the activation; sheets another screen opened are left alone. A plan that
 moved while it was being stored is caught as well, and abandons the activation
-rather than starting a fortnight of something else.
+rather than starting a cycle of something else.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
 **Reset**: an active cycle with no started workout can be replaced. The current
 cycle stays active and usable while the replacement is planned and reviewed; the
 swap happens only when the user approves the draft, and cancelling leaves the
 original untouched. A started workout refuses the reset and says so. Endpoint
 contract: docs/DATA_MODEL.md.
+
+**Cycle length.** Every cycle is 14 days except a user's first. Weeks start on
+Monday, and the first cycle ends on the Sunday nearest its fourteenth day, so
+the second starts on a Monday and every cycle after it lines up with the
+calendar week. With one to three days left in the start week the first cycle
+stretches (Friday 17, Saturday 16, Sunday 15); with four to six it shortens
+(Tuesday 13, Wednesday 12, Thursday 11); a Monday start is 14. Only the first
+cycle adjusts: a cycle started late from a review is still 14 days from that
+day. A first cycle is one with no previous cycle, for a user who has never
+completed one — onboarding's draft, a manual first plan and the replacement
+after a reset alike (`isFirstCycle` in `src/server/repositories/cycle-editor.ts`).
+The rule lives in `src/lib/cycles/cycle-length.ts`; the server refuses a write
+of the wrong length (`wrong_cycle_length`) and derives the end date from the
+days written. Drafts written before the rule existed keep their 14 days and can
+still be started as they are. In the editor, a new start date that changes a
+first-cycle draft's length rebuilds every day by weekday from the plan's last
+week, so edits made only to earlier days are dropped; the editor's length note
+says so before the date is changed.
+
+A cycle's **plan weeks** count back from its end: the last seven days are one
+week, the seven before another, and a shorter remainder at the start is a
+lead-in week. A 14-day cycle is two whole weeks; a first cycle's weeks run
+Monday to Sunday after its lead-in. Take rest today, the weekly-frequency gate
+and the editor's week groups all read these weeks.
 
 ## 13. Workout experience requirements
 
@@ -248,8 +273,8 @@ contract: docs/DATA_MODEL.md.
   between is refused, not applied blind — and neither is offered while the
   offline queue holds work. Offline logging is unaffected.
 - **Swap two days**: exchanges the whole contents of two exact dates in the
-  active fortnight, one time, on those dates only. The two days trade places
-  and the other twelve stay where they are — it is a swap, not a shift. Either
+  active cycle, one time, on those dates only. The two days trade places
+  and every other day stays where it is — it is a swap, not a shift. Either
   date may be in either plan week, and a date that has already passed may be
   named as long as nothing was ever started on it; a day with any recorded
   session is never offered, and the picker says why rather than dropping the
@@ -515,9 +540,12 @@ screen, where the user can edit it or throw it away like any other draft;
 approving it completes the old cycle and activates the new one in one
 transaction. It is refused while the review is stale, and asking twice opens
 the draft that already exists rather than planning a second one. The new cycle
-starts the day after the old one ends, or today when the review is read later;
-each day keeps the weekday it was trained on, so a late start rotates the
-fortnight rather than shifting it onto other days.
+starts the day after the old one ends — a Monday after a first cycle — or today
+when the review is read later, and it is 14 days either way. Each day keeps the
+weekday it was trained on, so a late start rotates the fortnight rather than
+shifting it onto other days. A first cycle of another length is read as the 14
+days ending on its last date: its last 14 when it is longer, its last full week
+twice when it is shorter.
 
 ## 17. Safety rules (enforced independently of AI)
 
@@ -538,15 +566,17 @@ No unrelated private data.
 Output: strict Zod-validated PlanWeek (schemaVersion, cycleTitle, summary, 7 days
 at offsets 0-6, per-day exercises with sets/rep-range/targets/rest/sourceType
 established|progression|inspiration|refresh and an explanation, warnings[]). A
-cycle is one week the app repeats: the server mirrors the answered week onto
-offsets 7-13 at the gateway boundary,
-before validation, so everything downstream still reads a 14-day PlanDraft and a
-model can never hand back two different weeks. Group ids are re-keyed on the
-copy so they stay unique across the fortnight. A hand-edited cycle may still
+cycle is one week the app repeats: at the gateway boundary, before validation,
+the server lays the answered week across the cycle's dates by weekday —
+offsets 7-13 again for a fortnight, each date taking its own weekday's day for
+a first cycle of another length — so everything downstream reads a whole-cycle
+PlanDraft and a model can never hand back two different weeks. Group ids are
+re-keyed on each copy so they stay unique across the cycle. A hand-edited cycle may still
 carry two different weeks; when the previous one does, the next plan is still
 asked of the model, and only a plan the gates refuse is reported as
-`asymmetric_previous`. Validation gate: exactly 14 unique day
-offsets, available days, exercise IDs exist, equipment, restrictions, pain flags,
+`asymmetric_previous`. Validation gate: one day per date of the cycle, with
+unique offsets; the requested sessions in every whole plan week and no more in
+a lead-in week; available days, exercise IDs exist, equipment, restrictions, pain flags,
 modality-appropriate fields, rep/load/duration/RIR/RPE/rest bounds, session
 duration, volume limits, progression caps, allowed-action IDs, inspiration
 eligibility, no historical mutation. Invalid plans cannot activate. Plan review
@@ -565,7 +595,8 @@ for future model comparison; never hardcode one model as best.
 **The next cycle, planned from a review.** Once a cycle is reviewed, a user on
 a deployment with a model can ask for the next fortnight instead of taking the
 deterministic one (§16). What the model is shown is the review's own numbers,
-the fortnight just finished — rotated onto the new start date, so "day one"
+the fortnight just finished (for a first cycle, the 14 days §16 reads) —
+rotated onto the new start date, so "day one"
 means the same thing to the prompt, the gates and the diff, then folded onto the
 one week the model is asked to write, each session on its own weekday, so a
 session trained in only one of the two weeks is still in front of it; the gates

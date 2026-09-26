@@ -10,13 +10,13 @@ import { fetchJson } from "@/lib/query/fetch-json";
 import { cycleKeys } from "@/lib/query/keys";
 
 /**
- * Today's way into a review: the card that appears once a cycle's fourteen
- * days are behind the reader.
+ * Today's way into a review: the card that appears once a cycle's days are
+ * behind the reader.
  *
  * Read from the cycle list rather than from the offline snapshot, and that is
  * forced rather than chosen. The snapshot's cycle block IS today's plan, and
  * `buildTodayPlan` returns null the moment the offset leaves the cycle's
- * fourteen days — deliberately, so day 13's workout is not re-offered forever.
+ * days — deliberately, so the last day's workout is not re-offered forever.
  * An ended cycle therefore has no snapshot block to hang a date on, and the
  * two honest alternatives were a whole new snapshot key (which costs every
  * cached device one "no workout" cold start) or this. It also costs nothing

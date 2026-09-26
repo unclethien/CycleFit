@@ -598,7 +598,9 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
 
     expect(result.outcome).toBe("ok");
     expect(recorded.started[0]?.promptVersion).toBe(PROMPT_VERSION);
-    expect(promptOf(bodies[0])).toContain("first two-week training cycle");
+    expect(promptOf(bodies[0])).toContain(
+      "first training cycle, repeated week by week",
+    );
   });
 
   it("sends the next-cycle prompt, and records it, when a review is being adapted", async () => {
@@ -619,7 +621,7 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     // The prompt the review mode picked, carrying the cycle it adapts.
     expect(prompt).toContain('<user-data label="previous-cycle">');
     expect(prompt).toContain(REVIEW_ACTION_ID);
-    expect(prompt).not.toContain("first two-week training cycle");
+    expect(prompt).not.toContain("first training cycle, repeated week by week");
   });
 
   it("refuses a review it was given no review block for", async () => {
@@ -648,6 +650,7 @@ function validCoachAnswer(reply = "Today is a full-body day. No logs yet."): str
   return JSON.stringify({
     schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
     reply,
+    onTopic: true,
     proposal: null,
     proposalReason: null,
     unsupportedRequest: null,
@@ -685,6 +688,7 @@ describe("OmniRouterGateway.coachReply", () => {
     expect(result.outcome).toBe("ok");
     expect(result.data).toEqual({
       reply: "Today is a full-body day. No logs yet.",
+      onTopic: true,
       proposal: null,
       proposalReason: null,
       unsupportedRequest: null,

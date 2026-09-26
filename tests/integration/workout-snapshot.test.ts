@@ -261,6 +261,41 @@ describe("today's plan", () => {
     expect(snapshot.preferences.upcomingCycleStartsOn).toBeNull();
   });
 
+  it.each([
+    { dayCount: 17, lastOffset: 16 },
+    { dayCount: 11, lastOffset: 10 },
+  ])(
+    "runs a $dayCount-day first cycle to its own last day",
+    async ({ dayCount, lastOffset }) => {
+      const today = localDateIn("America/Chicago");
+      const plan = await seedPlan({
+        userId,
+        catalog,
+        startsOn: addDays(today, -lastOffset),
+        dayCount,
+      });
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+      expect(snapshot.todayPlan?.dayOffset).toBe(lastOffset);
+      expect(snapshot.todayPlan?.workoutDayId).toBe(plan.dayIdByOffset[lastOffset]);
+    },
+  );
+
+  it.each([17, 11])(
+    "has no plan the day after a %i-day cycle ends",
+    async (dayCount) => {
+      await seedPlan({
+        userId,
+        catalog,
+        startsOn: addDays(localDateIn("America/Chicago"), -dayCount),
+        dayCount,
+      });
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+      expect(snapshot.todayPlan).toBeNull();
+    },
+  );
+
   it("names the day a cycle begins while it is still ahead", async () => {
     const startsOn = addDays(localDateIn("America/Chicago"), 3);
     await seedPlan({ userId, catalog, startsOn });

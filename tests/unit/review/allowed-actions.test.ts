@@ -7,6 +7,7 @@ import {
 } from "@/domain/progression/next-prescription";
 import {
   assembleAllowedActions,
+  nearestRestDayIndex,
   type AssembleAllowedActionsInput,
 } from "@/domain/review/allowed-actions";
 import type {
@@ -970,5 +971,41 @@ describe("a rule whose steps arrive on the calendar", () => {
         ?.blockingReasons.find((reason) => reason.reasonCode === "no_change_needed")
         ?.explanation,
     ).toBe("Nothing in this cycle calls for that change.");
+  });
+});
+
+describe("nearestRestDayIndex", () => {
+  function schedule(length: number, rests: number[]): ReviewCycleDay[] {
+    return Array.from({ length }, (_, dayIndex) => ({
+      workoutDayId: `day-${String(dayIndex)}`,
+      dayIndex,
+      name: null,
+      isRest: rests.includes(dayIndex),
+      estimatedMinutes: null,
+      groups: [],
+      exercises: [],
+    }));
+  }
+
+  it("keeps a fourteen-day cycle's two halves", () => {
+    expect(nearestRestDayIndex(schedule(14, [2, 7]), 5)).toBe(2);
+    expect(nearestRestDayIndex(schedule(14, [2, 7]), 8)).toBe(7);
+  });
+
+  it("treats a twelve-day cycle's lead-in as its own week", () => {
+    // Offsets 0-4 are the lead-in (Wednesday to Sunday), 5-11 the full week.
+    expect(nearestRestDayIndex(schedule(12, [5]), 4)).toBeNull();
+    expect(nearestRestDayIndex(schedule(12, [1, 5]), 4)).toBe(1);
+    expect(nearestRestDayIndex(schedule(12, [1, 5]), 6)).toBe(5);
+  });
+
+  it("counts a seventeen-day cycle's weeks back from its last day", () => {
+    // Lead-in 0-2, then 3-9 and 10-16.
+    expect(nearestRestDayIndex(schedule(17, [2, 9, 16]), 3)).toBe(9);
+    expect(nearestRestDayIndex(schedule(17, [2, 9, 16]), 10)).toBe(16);
+  });
+
+  it("finds nothing outside the cycle", () => {
+    expect(nearestRestDayIndex(schedule(12, [5]), 12)).toBeNull();
   });
 });

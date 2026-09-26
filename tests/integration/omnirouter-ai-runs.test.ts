@@ -3,7 +3,8 @@ import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
-import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
+import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { OmniRouterGateway } from "@/server/ai/gateway/omnirouter-gateway";
@@ -212,7 +213,7 @@ describe("a first cycle written through OmniRouter", () => {
       resolvedModel: "anthropic/claude-fable-5",
       provider: "anthropic",
       latencyMs: 2431,
-      promptVersion: "first-cycle-v6",
+      promptVersion: "first-cycle-v7",
       repairAttempted: false,
       validationErrorCount: 0,
       // Nobody has looked at the plan yet.
@@ -231,6 +232,8 @@ describe("a first cycle written through OmniRouter", () => {
         source: trainingCycles.source,
         status: trainingCycles.status,
         planDraftId: trainingCycles.planDraftId,
+        startsOn: trainingCycles.startsOn,
+        endsOn: trainingCycles.endsOn,
       })
       .from(trainingCycles)
       .where(eq(trainingCycles.id, outcome.cycleId));
@@ -255,14 +258,17 @@ describe("a first cycle written through OmniRouter", () => {
     expect(draft).toMatchObject({ status: "draft", aiRunId: runs[0]?.id });
     expect(cycle?.planDraftId).toBe(draft?.id);
 
-    // The model was asked for seven days and the stored plan is a fortnight:
-    // the second week is the app's copy of the first, written before anything
+    // The model was asked for seven days and the stored plan is the whole
+    // first cycle, through the nearest Sunday: every later date is the app's
+    // copy of the week's day on the same weekday, written before anything
     // downstream — gates, diff, draft — ever saw the answer.
     const stored = storedPlanDraftSchema.parse(draft?.payload);
-    expect(stored.days).toHaveLength(CYCLE_DAY_COUNT);
-    for (let dayOffset = 0; dayOffset < WEEK_DAY_COUNT; dayOffset += 1) {
-      expect(withoutGroupIds(stored.days[dayOffset + WEEK_DAY_COUNT])).toEqual(
-        withoutGroupIds(stored.days[dayOffset]),
+    const dayCount = firstCycleDayCount(cycle!.startsOn);
+    expect(stored.days).toHaveLength(dayCount);
+    expect(dayCountOf(cycle!.startsOn, cycle!.endsOn)).toBe(dayCount);
+    for (let dayOffset = WEEK_DAY_COUNT; dayOffset < dayCount; dayOffset += 1) {
+      expect(withoutGroupIds(stored.days[dayOffset])).toEqual(
+        withoutGroupIds(stored.days[dayOffset % WEEK_DAY_COUNT]),
       );
     }
   });

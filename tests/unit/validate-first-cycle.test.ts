@@ -557,3 +557,98 @@ describe("validateFirstCycle", () => {
     expect(gatesOf(result)).toEqual([2, 4]);
   });
 });
+
+describe("a first cycle that ends on the nearest Sunday", () => {
+  const MON_WED: PlannerProfile = {
+    ...PROFILE,
+    availableDays: [1, 3],
+    workoutsPerWeek: 2,
+  };
+
+  /** A cycle of `dayCount` days training on `weekdays`, from `startsOn`. */
+  function weekdayDays(
+    startsOn: string,
+    dayCount: number,
+    weekdays: readonly number[],
+  ): PlanDraftDay[] {
+    return Array.from({ length: dayCount }, (_unused, dayOffset) => {
+      const training = weekdays.includes(weekdayForOffset(startsOn, dayOffset));
+      return {
+        dayOffset,
+        name: training ? "Full body" : "Rest",
+        isRest: !training,
+        exercises: training ? [repExercise(), holdExercise()] : [],
+      };
+    });
+  }
+
+  it.each([
+    ["a Wednesday", "2026-09-09", 12],
+    ["a Thursday", "2026-09-10", 11],
+    ["a Friday", "2026-09-11", 17],
+  ])("passes %s start whose lead-in week holds fewer workouts", (_day, startsOn, n) => {
+    const result = validateFirstCycle(
+      draft(weekdayDays(startsOn, n, [1, 3])),
+      context({ startsOn, dayCount: n, profile: MON_WED }),
+    );
+
+    expect(gatesOf(result)).toEqual([]);
+    expect(result.ok && result.plan.days).toHaveLength(n);
+  });
+
+  it("refuses a full week short of the requested count", () => {
+    const days = weekdayDays("2026-09-09", 12, [1, 3]);
+    // Offset 7 is the Wednesday of the full Monday-to-Sunday week.
+    days[7] = { ...days[7]!, name: "Rest", isRest: true, exercises: [] };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ startsOn: "2026-09-09", dayCount: 12, profile: MON_WED }),
+    );
+
+    expect(gatesOf(result)).toEqual([2]);
+    expect(!result.ok && result.errors[0]?.message).toContain("Week 2 has 1 workouts");
+  });
+
+  it("refuses a lead-in workout on a weekday the user did not offer", () => {
+    const days = weekdayDays("2026-09-09", 12, [1, 3]);
+    // Offset 1 is the Thursday of the lead-in week.
+    days[1] = { ...days[0]!, dayOffset: 1 };
+
+    const result = validateFirstCycle(
+      draft(days),
+      context({ startsOn: "2026-09-09", dayCount: 12, profile: MON_WED }),
+    );
+
+    expect(gatesOf(result)).toEqual([2]);
+    expect(!result.ok && result.errors.map((error) => error.message)).toEqual([
+      "Day 1 falls on a weekday the user did not offer.",
+    ]);
+  });
+
+  it("refuses a draft whose length is not the cycle's", () => {
+    const result = validateFirstCycle(
+      draft(weekdayDays("2026-09-09", 14, [1, 3])),
+      context({ startsOn: "2026-09-09", dayCount: 12, profile: MON_WED }),
+    );
+
+    expect(gatesOf(result)).toContain(1);
+  });
+
+  it("re-checks a stored first cycle against its own length", () => {
+    const result = validateFirstCycle(
+      draft(weekdayDays("2026-09-09", 12, [1, 3])),
+      context({ startsOn: "2026-09-09", dayCount: 12, profile: MON_WED }),
+    );
+    if (!result.ok) throw new Error("the draft should have passed");
+
+    const {
+      startsOn: _startsOn,
+      newId: _newId,
+      ...stored
+    } = context({
+      profile: MON_WED,
+    });
+    expect(revalidateStoredCycle(result.plan, stored)).toEqual([]);
+  });
+});

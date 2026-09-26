@@ -264,6 +264,7 @@ function draftCycle(): EditableCycle {
     source: "manual",
     draft: null,
     previousCycleId: null,
+    firstCycle: false,
     diff: null,
     days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
       dayOffset,

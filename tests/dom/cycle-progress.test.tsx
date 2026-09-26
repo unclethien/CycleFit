@@ -100,6 +100,20 @@ describe("this cycle", () => {
     expect(screen.getByTestId("cycle-streak").textContent).toBe("2 weeks");
   });
 
+  it("counts a first cycle's days on its own length, through its last day", async () => {
+    renderCard(
+      snapshot({
+        ...plan({ sessionsDone: 6, streakWeeks: 3 }),
+        cycleStartsOn: "2026-08-21",
+        date: "2026-09-06",
+        dayOffset: 16,
+        cycleDayCount: 17,
+      }),
+    );
+
+    expect((await screen.findByTestId("cycle-day")).textContent).toBe("17 of 17");
+  });
+
   it("says week, singular, for a streak of one", async () => {
     renderCard(snapshot(plan({ sessionsDone: 1, streakWeeks: 1 })));
 

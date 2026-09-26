@@ -21,7 +21,7 @@ import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
  * was possible.
  */
 
-export const COACH_RESPONSE_SCHEMA_VERSION = 1;
+export const COACH_RESPONSE_SCHEMA_VERSION = 2;
 
 /** A reason or an explanation of a boundary, short enough to sit under a reply. */
 export const MAX_COACH_NOTE_LENGTH = 500;
@@ -52,7 +52,7 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
     /**
      * Two exact dates from the `swap_days` offer's eligible list.
      *
-     * Dates, not weekdays: "Tuesday" names two days of an active fortnight, and
+     * Dates, not weekdays: "Tuesday" names two days of an active cycle, and
      * a proposal that resolved one of them here would be the server guessing
      * which the user meant. The prompt tells the coach to ask instead.
      */
@@ -65,6 +65,12 @@ export const coachResponseSchema = z.strictObject({
   schemaVersion: z.literal(COACH_RESPONSE_SCHEMA_VERSION),
   /** Plain text. Rendered as text, never as HTML or markdown with links. */
   reply: z.string().trim().min(1).max(MAX_COACH_REPLY_LENGTH),
+  /**
+   * Whether the message was about training, as the coach judged it. False
+   * means the server stores the fixed refusal in place of this whole answer,
+   * proposal and notes included; true is the model's word, not a guarantee.
+   */
+  onTopic: z.boolean(),
   proposal: coachProposalSchema.nullable(),
   /** Why the proposal, in the coach's words; null when there is none. */
   proposalReason: z.string().trim().max(MAX_COACH_NOTE_LENGTH).nullable(),

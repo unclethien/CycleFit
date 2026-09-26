@@ -10,6 +10,8 @@ import {
 } from "@/domain/planning/mirror-week";
 import {
   CYCLE_DAY_COUNT,
+  FIRST_CYCLE_MAX_DAYS,
+  FIRST_CYCLE_MIN_DAYS,
   MAX_DAY_NAME_LENGTH,
   MAX_EXERCISES_PER_DAY,
   MAX_GROUPS_PER_DAY,
@@ -199,7 +201,10 @@ const draftDaySchemaOf = <T extends z.ZodType, G extends z.ZodType>(
     exercises: z.array(exercise).max(MAX_EXERCISES_PER_DAY),
   });
 
-const draftSchemaOf = <T extends z.ZodType>(day: T, dayCount: number) =>
+/** An exact day count, or the range a stored draft may hold. */
+type DraftDayCount = number | { min: number; max: number };
+
+const draftSchemaOf = <T extends z.ZodType>(day: T, dayCount: DraftDayCount) =>
   z.strictObject({
     schemaVersion: z.union([z.literal(1), z.literal(PLAN_DRAFT_SCHEMA_VERSION)]),
     cycleTitle: z.string().trim().min(1).max(MAX_CYCLE_TITLE_LENGTH),
@@ -207,7 +212,10 @@ const draftSchemaOf = <T extends z.ZodType>(day: T, dayCount: number) =>
     warnings: z
       .array(z.string().trim().min(1).max(MAX_WARNING_LENGTH))
       .max(MAX_PLAN_DRAFT_WARNINGS),
-    days: z.array(day).length(dayCount),
+    days:
+      typeof dayCount === "number"
+        ? z.array(day).length(dayCount)
+        : z.array(day).min(dayCount.min).max(dayCount.max),
   });
 
 export const planDraftDaySchema = draftDaySchemaOf(
@@ -236,17 +244,38 @@ export const planWeekSchema = draftSchemaOf(planWeekDaySchema, WEEK_DAY_COUNT);
 
 export type PlanWeekPayload = z.infer<typeof planWeekSchema>;
 
-/** The payload as `plan_drafts.payload` holds it, load included. */
+/**
+ * The payload as `plan_drafts.payload` holds it, load included.
+ *
+ * Fourteen days, or a first cycle's eleven to seventeen: the first cycle ends
+ * on the nearest Sunday (`@/lib/cycles/cycle-length`). Whether this draft's
+ * count is the right one for its start date is the gates' question; the shape
+ * only holds every offset from 0 to the last exactly once.
+ */
 export const storedPlanDraftSchema = draftSchemaOf(
-  draftDaySchemaOf(storedPlanDraftExerciseSchema, draftGroupSchema, CYCLE_DAY_COUNT),
-  CYCLE_DAY_COUNT,
-).extend({
-  /**
-   * The app's note that this draft stands in for a model's. Absent on every
-   * draft written before the field existed and on every model-written one.
-   */
-  fallbackReason: z.string().max(40).nullable().default(null),
-});
+  draftDaySchemaOf(
+    storedPlanDraftExerciseSchema,
+    draftGroupSchema,
+    FIRST_CYCLE_MAX_DAYS,
+  ),
+  { min: FIRST_CYCLE_MIN_DAYS, max: FIRST_CYCLE_MAX_DAYS },
+)
+  .extend({
+    /**
+     * The app's note that this draft stands in for a model's. Absent on every
+     * draft written before the field existed and on every model-written one.
+     */
+    fallbackReason: z.string().max(40).nullable().default(null),
+  })
+  .refine(
+    (draft) =>
+      new Set(draft.days.map((day) => day.dayOffset)).size === draft.days.length &&
+      draft.days.every((day) => day.dayOffset < draft.days.length),
+    {
+      error: "A draft's days must run from its start date without gaps.",
+      path: ["days"],
+    },
+  );
 
 export type PlanDraft = z.infer<typeof planDraftSchema>;
 

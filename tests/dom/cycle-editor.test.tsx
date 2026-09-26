@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -48,6 +48,7 @@ function activeCycle(): EditableCycle {
     source: "manual",
     draft: null,
     previousCycleId: null,
+    firstCycle: false,
     diff: null,
     days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
       dayOffset,
@@ -1647,5 +1648,136 @@ describe("starting a draft cycle", () => {
     expect(second?.method).toBe("PUT");
     // One POST, and only one: a second would leave two cycles behind.
     expect(sent.filter((request) => request.url === "/api/cycles")).toHaveLength(1);
+  });
+});
+
+describe("cycle editor on a cycle's real length", () => {
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  function weekdayOf(startsOn: string, dayOffset: number): string {
+    const date = new Date(`${startsOn}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + dayOffset);
+    return WEEKDAYS[date.getUTCDay()] ?? "";
+  }
+
+  /** A first-cycle draft whose every day is named for the weekday it falls on. */
+  function firstCycleDraft(
+    startsOn: string,
+    endsOn: string,
+    dayCount: number,
+  ): EditableCycle {
+    return {
+      ...activeCycle(),
+      status: "draft",
+      startsOn,
+      endsOn,
+      firstCycle: true,
+      days: Array.from({ length: dayCount }, (_, dayOffset) => ({
+        dayOffset,
+        name: weekdayOf(startsOn, dayOffset),
+        isRest: false,
+        estimatedMinutes: null,
+        notes: null,
+        groups: [],
+        exercises: [],
+      })),
+    };
+  }
+
+  function weekHeads(): string[] {
+    return screen
+      .getAllByTestId("plan-week")
+      .map((week) => week.getAttribute("aria-label") ?? "");
+  }
+
+  function weekSizes(): number[] {
+    return screen
+      .getAllByTestId("plan-week")
+      .map((week) => within(week).getAllByTestId(/^day-card-\d+$/).length);
+  }
+
+  it("lays a 17-day first cycle out as its lead-in and two full weeks", () => {
+    renderEditor(firstCycleDraft("2026-08-21", "2026-09-06", 17));
+
+    expect(screen.getByTestId("day-card-16")).toBeDefined();
+    expect(screen.queryByTestId("day-card-17")).toBeNull();
+    expect(weekHeads()).toEqual(["Week 1", "Week 2", "Week 3"]);
+    expect(weekSizes()).toEqual([3, 7, 7]);
+    const note = screen.getByTestId("cycle-length-note").textContent;
+    expect(note).toContain("ends on a Sunday");
+    // A start-date change that resizes the plan rebuilds it from its last week,
+    // so the note says so before the user changes the date.
+    expect(note).toContain("changes made only to earlier days are lost");
+  });
+
+  it("lays an 11-day first cycle out as a four-day lead-in and one full week", () => {
+    renderEditor(firstCycleDraft("2026-08-27", "2026-09-06", 11));
+
+    expect(screen.getByTestId("day-card-10")).toBeDefined();
+    expect(screen.queryByTestId("day-card-11")).toBeNull();
+    expect(weekSizes()).toEqual([4, 7]);
+  });
+
+  it("keeps a later cycle to its two weeks and says how long it runs", () => {
+    renderEditor({ ...activeCycle(), status: "draft" });
+
+    expect(weekSizes()).toEqual([7, 7]);
+    expect(screen.getByTestId("cycle-length-note").textContent).toBe(
+      "14 days from the start date.",
+    );
+  });
+
+  it("re-lays a first-cycle draft by weekday when a new start date changes its length", async () => {
+    const user = userEvent.setup();
+    // Wednesday 2 September runs twelve days to Sunday 13 September.
+    renderEditor(firstCycleDraft("2026-09-02", "2026-09-13", 12));
+    await addExercise(user, 5, SQUAT);
+
+    // Friday 4 September runs seventeen days to Sunday 20 September.
+    fireEvent.change(screen.getByTestId("starts-on-input"), {
+      target: { value: "2026-09-04" },
+    });
+
+    expect(screen.getByTestId("day-card-16")).toBeDefined();
+    expect(weekSizes()).toEqual([3, 7, 7]);
+    for (let dayOffset = 0; dayOffset < 17; dayOffset += 1) {
+      expect(
+        (screen.getByTestId(`day-name-${dayOffset}`) as HTMLInputElement).value,
+      ).toBe(weekdayOf("2026-09-04", dayOffset));
+    }
+
+    await user.click(screen.getByTestId("save-cycle"));
+    await waitFor(() =>
+      expect(sent.some((request) => request.method === "PUT")).toBe(true),
+    );
+
+    const body = sent.find((request) => request.method === "PUT")?.body as {
+      days: { dayOffset: number; exercises: { id: string; exerciseId: string }[] }[];
+    };
+    expect(cyclePlanSchema.safeParse(body).success).toBe(true);
+    expect(body.days).toHaveLength(17);
+
+    // Offset 5 of the Wednesday plan was a Monday; every Monday keeps the squat,
+    // each copy under its own row id.
+    const mondays = body.days.filter(
+      (day) => weekdayOf("2026-09-04", day.dayOffset) === "Mon",
+    );
+    expect(mondays.map((day) => day.exercises[0]?.exerciseId)).toEqual([
+      SQUAT.id,
+      SQUAT.id,
+    ]);
+    expect(new Set(mondays.map((day) => day.exercises[0]?.id)).size).toBe(2);
+  });
+
+  it("leaves the days where they are when a new start date keeps the length", () => {
+    renderEditor(firstCycleDraft("2026-09-02", "2026-09-13", 12));
+
+    // Another Wednesday: still twelve days, so nothing moves.
+    fireEvent.change(screen.getByTestId("starts-on-input"), {
+      target: { value: "2026-09-09" },
+    });
+
+    expect(weekSizes()).toEqual([5, 7]);
+    expect((screen.getByTestId("day-name-0") as HTMLInputElement).value).toBe("Wed");
   });
 });

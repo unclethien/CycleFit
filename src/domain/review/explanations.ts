@@ -22,7 +22,7 @@ export type ExplanationArgs = {
   exerciseName?: string | null | undefined;
   /** The day's own name, e.g. `Upper`. */
   dayName?: string | null | undefined;
-  /** 0-13 within the cycle; rendered as a human day number. */
+  /** The day's offset within the cycle; rendered as a human day number. */
   dayIndex?: number | null | undefined;
   /** Where a never-trained day could move to. */
   restDayIndex?: number | null | undefined;

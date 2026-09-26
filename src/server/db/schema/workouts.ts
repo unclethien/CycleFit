@@ -177,7 +177,7 @@ export const trainingCycles = pgTable(
     status: trainingCycleStatus("status").notNull().default("draft"),
     revision: integer("revision").notNull().default(0),
     startsOn: date("starts_on").notNull(),
-    /** `starts_on + 13` — a fourteen-day cycle, inclusive of both ends. */
+    /** Inclusive: `starts_on + 13` for a fortnight, 10-16 for a first cycle. */
     endsOn: date("ends_on").notNull(),
     goal: text("goal"),
     previousCycleId: uuid("previous_cycle_id").references(

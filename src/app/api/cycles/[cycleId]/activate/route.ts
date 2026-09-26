@@ -10,7 +10,7 @@ import { activateCycle } from "@/server/services/cycle-activation";
  *
  * Its own endpoint rather than a status field on the update, because activation
  * is a transition with its own rules — one active cycle per user, drafts only,
- * fourteen days present — and folding it into a general update would make those
+ * every one of its days present — and folding it into a general update would make those
  * rules reachable by any client that happened to send a status.
  */
 export const dynamic = "force-dynamic";

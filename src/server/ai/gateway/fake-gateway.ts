@@ -266,7 +266,12 @@ export class FakeGateway implements AiGateway {
 
     const plan =
       input.cycleReviewId === null
-        ? templateFirstCycle(input.profile, input.candidates, input.startsOn)
+        ? templateFirstCycle(
+            input.profile,
+            input.candidates,
+            input.startsOn,
+            input.dayCount,
+          )
         : adaptedCycle(input, fault ?? null);
 
     await this.finish(runId, "ok", startedAt, false);
@@ -803,6 +808,9 @@ function fakeAnalyzedExercise(input: MediaAnalysisInput): AnalyzedExercise {
   };
 }
 
+/** Words that make the fake coach judge a message not to be about training. */
+const OFF_TOPIC_MARKERS = /\b(homework|essay|poem|javascript)\b/;
+
 /** A proposal id that parses and names nothing the server offered. */
 const FORGED_OPTION_ID = "forged-option-0000";
 
@@ -906,6 +914,10 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
       logged,
       "FakeGateway reply: deterministic placeholder text, no model was called.",
     ].join(" "),
+    // Off-topic is judged here and nowhere else, and it leaves the proposal
+    // above in place: whether the server drops what an off-topic answer
+    // proposed is the property its tests are after.
+    onTopic: !OFF_TOPIC_MARKERS.test(asked),
     proposal,
     proposalReason,
     unsupportedRequest,

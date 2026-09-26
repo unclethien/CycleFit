@@ -60,7 +60,7 @@ const CHEST_COUNT = 18;
  *
  * The first-cycle template picks by role and `findPlanningCandidates` joins on
  * a rank-1 pattern, so an exercise with none is invisible to planning: without
- * these rows the onboarding journey would land on a cycle of fourteen rest
+ * these rows the onboarding journey would land on a cycle of nothing but rest
  * days. Each half starts on the role its exercises actually look like, so a
  * bench variation reads as a push.
  *
