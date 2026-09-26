@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { Button, TextArea } from "@/components/controls";
+import { Button, TextArea } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { setCoachProposalPending } from "@/features/coach/coach-panel-store";
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
@@ -263,18 +263,19 @@ export function CoachConversation({
         composer out of this scroller is what puts it on screen the moment the
         panel opens, however long the conversation above it has grown.
       */}
-      <div className="coach-scroll">
-        <section className="card" data-testid="coach-disclosure">
-          <p className="small">
-            <Icon name="info" /> {coachName} is an AI, not a coach, physiotherapist or
-            doctor. It only knows what this app has recorded, it can be wrong, and it
-            cannot change your plan — anything it suggests comes to you to approve.
-          </p>
-        </section>
+      <div className="nx-coach-scroll" data-testid="coach-transcript">
+        <p className="nx-coach-disclosure" data-testid="coach-disclosure">
+          <Icon name="info" />
+          <span>
+            {coachName} is an AI, not a coach, physiotherapist or doctor. It only knows
+            what this app has recorded, it can be wrong, and it cannot change your plan
+            — anything it suggests comes to you to approve.
+          </span>
+        </p>
 
         {!aiEnabled ? (
-          <section className="card" data-testid="coach-unavailable">
-            <p className="small">
+          <section className="nx-box" data-testid="coach-unavailable">
+            <p className="nx-coach-boxbody">
               The coach is not available on this deployment. Your plan, your workouts
               and the rest-day and reset controls all still work.
             </p>
@@ -282,7 +283,7 @@ export function CoachConversation({
         ) : null}
 
         {offline ? (
-          <p className="muted small" data-testid="coach-offline">
+          <p className="nx-coach-note" data-testid="coach-offline">
             {availability === "reauth"
               ? "Sign in again to talk to the coach. Your workouts still log offline."
               : "The coach needs a connection. Your workouts still log offline."}
@@ -291,16 +292,20 @@ export function CoachConversation({
 
         {aiEnabled ? (
           <section
-            className="coach-log"
+            className="nx-thread"
             aria-label={`Conversation with ${coachName}`}
             data-testid="coach-messages"
           >
             {conversation.isPending && threadId !== null ? (
-              <p className="muted small">Loading your conversation…</p>
+              <p className="nx-thread-event">
+                <i />
+                Loading your conversation…
+              </p>
             ) : null}
 
             {messages.length === 0 && localQuestion === null ? (
-              <p className="muted small" data-testid="coach-empty">
+              <p className="nx-thread-event" data-testid="coach-empty">
+                <i />
                 Nothing asked yet. Only you can see this conversation.
               </p>
             ) : null}
@@ -310,15 +315,67 @@ export function CoachConversation({
             ))}
 
             {localQuestion !== null ? (
-              <div className="bub me" data-testid="coach-local-question">
+              <Comment who="You" testId="coach-local-question">
                 {localQuestion.text}
-              </div>
+              </Comment>
             ) : null}
 
             {sending !== null || pending !== null ? (
-              <div className="bub coach thinking" aria-busy="true">
-                {coachName} is thinking…
+              <div className="nx-thread-event" data-tone="now">
+                <i />
+                <span aria-busy="true">{coachName} is thinking…</span>
+                {pending !== null ? (
+                  <Button
+                    size="xs"
+                    onClick={() => void stop()}
+                    data-testid="coach-stop"
+                  >
+                    Stop
+                  </Button>
+                ) : null}
               </div>
+            ) : null}
+
+            {/* A failed turn and a proposal arrive on the line, as the merge
+                box does at the foot of a pull request's thread. */}
+            {failure !== null ? (
+              <div
+                className="nx-box nx-coach-failure"
+                data-state={failure.reason === "cancelled" ? undefined : "error"}
+                role={failure.reason === "cancelled" ? "status" : "alert"}
+                data-testid="coach-failure"
+              >
+                <div
+                  className="nx-merge-status"
+                  data-state={failure.reason === "cancelled" ? "blocked" : "error"}
+                >
+                  <span className="nx-merge-icon" aria-hidden="true">
+                    <Icon name="xmark" />
+                  </span>
+                  <p className="nx-merge-title">{failure.message}</p>
+                </div>
+                {failure.retryable ? (
+                  <div className="nx-coach-acts">
+                    <Button
+                      size="sm"
+                      icon="reset"
+                      disabled={busy}
+                      onClick={() => void send(failure.text)}
+                      data-testid="coach-retry"
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {proposal !== null ? (
+              <CoachProposalReview
+                proposal={proposal}
+                coachName={coachName}
+                onSettled={() => settle(proposal.proposalId)}
+              />
             ) : null}
           </section>
         ) : null}
@@ -330,57 +387,16 @@ export function CoachConversation({
         <p
           role="status"
           aria-live="polite"
-          className="small dim"
+          className="nx-coach-note"
           data-testid="coach-status"
         >
           {status}
         </p>
 
-        {pending !== null ? (
-          <Button size="sm" onClick={() => void stop()} data-testid="coach-stop">
-            Stop
-          </Button>
-        ) : null}
-
-        {failure !== null ? (
-          <div
-            className="card"
-            role={failure.reason === "cancelled" ? "status" : "alert"}
-            data-testid="coach-failure"
-          >
-            <p className={failure.reason === "cancelled" ? "small" : "small err"}>
-              {failure.message}
-            </p>
-            {failure.retryable ? (
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => void send(failure.text)}
-                data-testid="coach-retry"
-              >
-                Try again
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {proposal !== null ? (
-          <CoachProposalReview
-            proposal={proposal}
-            coachName={coachName}
-            onSettled={() => settle(proposal.proposalId)}
-          />
-        ) : null}
-
         {aiEnabled && messages.length === 0 ? (
-          <div className="coach-starters" data-testid="coach-starters">
+          <div className="nx-box nx-coach-starters" data-testid="coach-starters">
             {STARTERS.map((starter) => (
-              <button
-                key={starter}
-                type="button"
-                className="starter"
-                onClick={() => applyStarter(starter)}
-              >
+              <button key={starter} type="button" onClick={() => applyStarter(starter)}>
                 {starter}
               </button>
             ))}
@@ -388,15 +404,15 @@ export function CoachConversation({
         ) : null}
       </div>
 
-      <div className="coach-foot">
+      <div className="nx-coach-foot" data-testid="coach-footer">
         <form
-          className="coach-composer"
+          className="nx-coach-composer"
           onSubmit={(event) => {
             event.preventDefault();
             void send(draft);
           }}
         >
-          <label className="small dim" htmlFor="coach-message">
+          <label className="nx-field-label" htmlFor="coach-message">
             Your message
           </label>
           <TextArea
@@ -410,7 +426,7 @@ export function CoachConversation({
             onChange={(event) => setDraft(event.target.value)}
             data-testid="coach-input"
           />
-          <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <div className="nx-coach-acts">
             <Button
               type="submit"
               variant="primary"
@@ -423,6 +439,7 @@ export function CoachConversation({
             </Button>
             {threadId !== null && !confirmDelete ? (
               <Button
+                variant="ghost"
                 size="sm"
                 icon="trash"
                 disabled={busy}
@@ -436,12 +453,12 @@ export function CoachConversation({
         </form>
 
         {confirmDelete ? (
-          <section className="card" data-testid="coach-delete-confirm">
-            <p className="small">
+          <section className="nx-box" data-testid="coach-delete-confirm">
+            <p className="nx-coach-boxbody">
               Delete this conversation and every message in it? Your plan, your workouts
               and any change you already approved stay exactly as they are.
             </p>
-            <div className="row" style={{ gap: 8, marginTop: 8 }}>
+            <div className="nx-coach-acts">
               <Button
                 variant="danger"
                 size="sm"
@@ -465,24 +482,44 @@ export function CoachConversation({
   );
 }
 
+/** One turn of the thread: a comment box, its head naming who said it. */
+function Comment({
+  who,
+  testId,
+  children,
+}: {
+  who: string;
+  testId: string;
+  children: string;
+}) {
+  return (
+    <article className="nx-comment" data-testid={testId}>
+      <p className="nx-comment-head">{who}</p>
+      {/* Plain text by contract: rendered as text, never as HTML or markdown. */}
+      <p className="nx-comment-body">{children}</p>
+    </article>
+  );
+}
+
 function Bubble({ message, coachName }: { message: CoachMessage; coachName: string }) {
   const mine = message.role === "user";
+  // A turn with no reply in it — pending, cancelled, timed out — is an event
+  // on the thread rather than something the coach said.
   if (message.status !== "completed" && !mine)
     return (
-      <div className="bub coach note" data-testid={`coach-message-${message.status}`}>
+      <p className="nx-thread-event" data-testid={`coach-message-${message.status}`}>
+        <i />
         {STATUS_NOTES[message.status]}
-      </div>
+      </p>
     );
 
   return (
-    <div
-      className={mine ? "bub me" : "bub coach"}
-      data-testid={mine ? "coach-question" : "coach-reply"}
+    <Comment
+      who={mine ? "You" : coachName}
+      testId={mine ? "coach-question" : "coach-reply"}
     >
-      {!mine ? <span className="who small dim">{coachName}</span> : null}
-      {/* Plain text by contract: rendered as text, never as HTML or markdown. */}
-      <span className="txt">{message.text}</span>
-    </div>
+      {message.text}
+    </Comment>
   );
 }
 

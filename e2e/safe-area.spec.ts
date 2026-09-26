@@ -191,9 +191,8 @@ test.describe("the top safe-area inset", () => {
     const panelHeaderGap = await page.evaluate(() => {
       const panel = document.createElement("section");
       panel.id = "coach-panel";
-      panel.className = "full";
-      const head = document.createElement("div");
-      head.className = "hd";
+      panel.dataset.presentation = "full";
+      const head = document.createElement("header");
       panel.append(head);
       document.body.append(panel);
       const value = Number.parseFloat(getComputedStyle(head).paddingTop);

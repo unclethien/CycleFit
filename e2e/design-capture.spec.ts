@@ -5,7 +5,14 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
-import { buildAndActivate, onboard, register, withPool } from "./support/cycle-journey";
+import {
+  ageCycle,
+  buildAndActivate,
+  logAndFinishToday,
+  onboard,
+  register,
+  withPool,
+} from "./support/cycle-journey";
 import { resetIdentity } from "./support/reset-database";
 
 /**
@@ -382,5 +389,439 @@ test.describe("today before start", () => {
       timeout: 20_000,
     });
     await capture(page, "today", "before-start");
+  });
+});
+
+test.describe("plan empty", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("plan list empty", async () => {
+    // Onboarding's proposal turned down, which leaves nothing planned.
+    await page.getByTestId("delete-cycle").click();
+    await page.getByTestId("delete-cycle-confirmed").click();
+    await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+    await expect(page.getByTestId("no-cycles")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "plan", "empty");
+  });
+});
+
+test.describe("plan cycles", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    // Onboarding's proposal started, then moved into the past so its window
+    // has closed and it has a review waiting.
+    const activeId = page.url().split("/plan/")[1]!;
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await ageCycle(activeId);
+    // And a next plan started by hand and saved as a draft.
+    await page.goto("/plan/new");
+    await expect(page.getByTestId("cycle-form")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("cycle-goal-input").fill("Strength block");
+    await page.getByTestId("day-name-0").fill("Full body");
+    await page.getByTestId("add-exercise-0").click();
+    await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+    const offered = page.getByTestId(/^pick-exercise-/).first();
+    await expect(offered).toBeVisible({ timeout: 10_000 });
+    await offered.click();
+    await expect(page.getByTestId("exercise-row-0-0")).toBeVisible();
+    await page.getByTestId("save-cycle").click();
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("plan list with cycles", async () => {
+    await page.goto("/plan");
+    await expect(page.getByTestId(/^cycle-review-/)).toBeVisible({ timeout: 20_000 });
+    await capture(page, "plan", "cycles");
+  });
+});
+
+test.describe("plan editor", () => {
+  let page: Page;
+  let started = false;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    // Leaves onboarding's generated draft open on /plan/<id>.
+    await onboard(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  /** The same cycle, started, which locks it and brings its active controls. */
+  async function ensureStarted(): Promise<void> {
+    if (started) return;
+    const cycleId = page.url().split("/plan/")[1]!;
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await page.goto(`/plan/${cycleId}`);
+    await expect(page.getByTestId("cycle-locked-notice")).toBeVisible({
+      timeout: 20_000,
+    });
+    started = true;
+  }
+
+  async function scrollTo(testId: string): Promise<void> {
+    await page
+      .getByTestId(testId)
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
+  }
+
+  test("plan editor draft header", async () => {
+    test.skip(started, "needs the draft before it is started");
+    await expect(page.getByTestId("draft-status")).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(page, "plan-editor", "draft-header");
+  });
+
+  test("plan editor day", async () => {
+    test.skip(started, "needs the draft before it is started");
+    await scrollTo("day-card-0");
+    await capture(page, "plan-editor", "day");
+  });
+
+  test("plan editor actions", async () => {
+    test.skip(started, "needs the draft before it is started");
+    await scrollTo("activate-cycle");
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await capture(page, "plan-editor", "actions");
+  });
+
+  test("plan editor exercise sheet", async () => {
+    test.skip(started, "needs the draft before it is started");
+    await page.getByTestId("exercise-row-0-0").click();
+    await expect(page.getByTestId("exercise-settings")).toBeVisible();
+    await capture(page, "plan-editor", "exercise-sheet");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("plan editor exercise picker", async () => {
+    test.skip(started, "needs the draft before it is started");
+    await page.getByTestId("add-exercise-0").click();
+    await expect(page.getByTestId("exercise-picker")).toBeVisible();
+    await page.getByTestId("exercise-search-input").fill("Bench");
+    await expect(page.getByTestId(/^pick-exercise-/).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await capture(page, "plan-editor", "exercise-picker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("plan editor rest days", async () => {
+    test.skip(started, "needs the draft before it is started");
+    // Two rest days in a row, between workout days, then back as they were so
+    // starting the plan later starts the draft unchanged.
+    for (const day of [1, 2]) await page.getByTestId(`rest-toggle-${day}`).click();
+    await expect(page.getByTestId("day-card-2")).toContainText("Rest day");
+    await scrollTo("day-card-1");
+    await page.evaluate(() => window.scrollBy(0, -120));
+    await capture(page, "plan-editor", "rest-days");
+    for (const day of [1, 2]) await page.getByTestId(`rest-toggle-${day}`).click();
+    await expect(page.getByTestId("day-name-2")).toBeVisible();
+  });
+
+  test("plan editor group", async () => {
+    test.skip(started, "needs the draft before it is started");
+    // The day's first two exercises run as one group.
+    await page.getByTestId("add-group-0").click();
+    // A new group opens its own settings first.
+    await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    for (const row of ["0-0", "0-1"]) {
+      await page.getByTestId(`exercise-row-${row}`).click();
+      await expect(page.getByTestId("exercise-settings")).toBeVisible();
+      await page.getByTestId(`group-${row}`).click();
+      await page
+        .getByTestId(new RegExp(`^pick-group-${row}-(?!none$)`))
+        .first()
+        .click();
+      await page.getByTestId(`exercise-settings-done-${row}`).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+    await expect(page.getByTestId("edit-group-0-0")).toBeVisible();
+    await scrollTo("day-card-0");
+    await capture(page, "plan-editor", "group");
+    // And ungrouped again: this generated draft will not start with a group
+    // added, which is the plan's business rather than the capture's.
+    await page.getByTestId("edit-group-0-0").click();
+    await page.getByTestId(/^remove-group-/).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("edit-group-0-0")).toHaveCount(0);
+  });
+
+  test("plan editor active", async () => {
+    await ensureStarted();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(page, "plan-editor", "active");
+  });
+
+  test("plan editor active controls", async () => {
+    await ensureStarted();
+    await scrollTo("reset-plan");
+    await capture(page, "plan-editor", "active-controls");
+  });
+});
+
+test.describe("review", () => {
+  let page: Page;
+  let computed = false;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    // A fortnight with one workout logged at its target, so the engine has a
+    // move to offer, then moved into the past so its review is waiting.
+    const cycleId = await buildAndActivate(page, {
+      progression: "linear",
+      reps: 8,
+      targetLoadKg: 60,
+    });
+    await logAndFinishToday(page);
+    await ageCycle(cycleId);
+    await page.goto(`/review/${cycleId}`);
+    await expect(page.getByTestId("review-not-computed")).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  async function ensureComputed(): Promise<void> {
+    if (computed) return;
+    await page.getByTestId("compute-review").click();
+    await expect(page.getByTestId("review-tiles")).toBeVisible({ timeout: 30_000 });
+    computed = true;
+  }
+
+  async function scrollTo(testId: string | RegExp): Promise<void> {
+    await page
+      .getByTestId(testId)
+      .first()
+      .evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await page.evaluate(() => window.scrollBy(0, -16));
+  }
+
+  test("review today card", async () => {
+    test.skip(computed, "needs the cycle before it is measured");
+    await page.goto("/today");
+    await expect(page.getByTestId("cycle-ended")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "review", "today");
+    await page.getByTestId("cycle-ended-link").click();
+    await expect(page.getByTestId("review-not-computed")).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test("review ready", async () => {
+    test.skip(computed, "needs the review before it is measured");
+    await capture(page, "review", "ready");
+  });
+
+  test("review top", async () => {
+    await ensureComputed();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await capture(page, "review", "top");
+  });
+
+  test("review exercise", async () => {
+    await ensureComputed();
+    await scrollTo(/^review-exercise-/);
+    await capture(page, "review", "exercise");
+  });
+
+  test("review actions", async () => {
+    await ensureComputed();
+    await scrollTo(/^review-actions-/);
+    await capture(page, "review", "actions");
+  });
+
+  test("review next cycle", async () => {
+    await ensureComputed();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await capture(page, "review", "next");
+  });
+});
+
+test.describe("coach", () => {
+  const AI_BASE_URL = `http://localhost:${String(process.env.E2E_AI_PORT ?? 3101)}`;
+  const STUB = `http://localhost:${String(process.env.MODEL_STUB_PORT ?? 3199)}`;
+  let page: Page;
+
+  /** What the model stub answers with from now on. */
+  async function useScenario(scenario: {
+    kind: string;
+    reply?: string;
+  }): Promise<void> {
+    const response = await fetch(`${STUB}/__scenario`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(scenario),
+    });
+    if (!response.ok) throw new Error("the model stub refused the scenario");
+  }
+
+  /**
+   * The same exercise on day 0 and day 2, the rest rest days, activated so day
+   * 0 is today: with day 0 logged, a step up on day 2 is an option the coach
+   * can propose.
+   */
+  async function buildTwoDayPlan(): Promise<void> {
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+    await page.getByTestId("delete-cycle").click();
+    await page.getByTestId("delete-cycle-confirmed").click();
+    await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+    await page.goto("/plan/new");
+    await expect(page.getByTestId("cycle-form")).toBeVisible();
+    await page.getByTestId("cycle-goal-input").fill("Base building");
+    for (const day of [0, 2]) {
+      await page.getByTestId(`day-name-${String(day)}`).fill("Full body");
+      await page.getByTestId(`add-exercise-${String(day)}`).click();
+      await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
+      const offered = page.getByTestId(/^pick-exercise-/).first();
+      await expect(offered).toBeVisible({ timeout: 10_000 });
+      await offered.click();
+      await expect(page.getByTestId(`exercise-row-${String(day)}-0`)).toBeVisible();
+    }
+    for (const day of [1, ...Array.from({ length: 11 }, (_u, i) => i + 3)]) {
+      await page.getByTestId(`rest-toggle-${String(day)}`).click();
+    }
+    await page.getByTestId("save-cycle").click();
+    await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  }
+
+  async function ask(question: string): Promise<void> {
+    await page.getByTestId("coach-input").fill(question);
+    await page.getByTestId("coach-send").click();
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    await useScenario({ kind: "answer", reply: "Your plan has one workout today." });
+    page = await browser.newPage({
+      baseURL: AI_BASE_URL,
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await buildTwoDayPlan();
+    await logAndFinishToday(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("coach panel empty", async () => {
+    await page.goto("/today");
+    await page.getByTestId("today-coach-entry").click();
+    await expect(page.getByTestId("coach-panel")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("coach-starters")).toBeVisible();
+    await capture(page, "coach", "panel-empty");
+  });
+
+  test("coach panel reply", async () => {
+    await ask("How is my week looking?");
+    await expect(page.getByTestId("coach-reply")).toBeVisible({ timeout: 60_000 });
+    await capture(page, "coach", "panel-reply");
+  });
+
+  test("coach panel proposal", async () => {
+    await useScenario({
+      kind: "propose_option",
+      reply: "Your logged sets support a small step up on the next session.",
+    });
+    await ask("Can I go up next time?");
+    const proposal = page.getByTestId("coach-proposal");
+    await expect(proposal).toBeVisible({ timeout: 60_000 });
+    await proposal.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await capture(page, "coach", "panel-proposal");
+  });
+
+  test("coach full", async () => {
+    await page.goto("/coach");
+    await expect(page.getByTestId("coach-panel")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("coach-reply").first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "coach", "full");
+  });
+
+  test("coach failure", async () => {
+    await useScenario({ kind: "down" });
+    await ask("And the week after?");
+    await expect(page.getByTestId("coach-failure")).toBeVisible({ timeout: 60_000 });
+    // The transcript does not follow the newest turn; bring the failure in.
+    await page.getByTestId("coach-failure").scrollIntoViewIfNeeded();
+    await capture(page, "coach", "failure");
+  });
+
+  test("coach delete", async () => {
+    await page.getByTestId("coach-delete").click();
+    await expect(page.getByTestId("coach-delete-confirm")).toBeVisible();
+    await capture(page, "coach", "delete");
+    await page.getByTestId("coach-delete-keep").click();
+  });
+
+  test("coach thinking", async () => {
+    // The send never answers, so the turn stays on its "thinking" event.
+    await page.route("**/api/coach/threads/*/messages", (route) =>
+      route.request().method() === "POST" ? undefined : route.continue(),
+    );
+    await ask("What about the week after that?");
+    const thinking = page.getByText(/is thinking…/);
+    await expect(thinking).toBeVisible({ timeout: 20_000 });
+    await thinking.scrollIntoViewIfNeeded();
+    await capture(page, "coach", "thinking");
   });
 });

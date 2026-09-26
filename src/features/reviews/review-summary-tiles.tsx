@@ -1,13 +1,12 @@
 "use client";
 
-import { Icon } from "@/components/icon";
 import type { CycleReviewView } from "@/lib/reviews/contract";
 
 /**
- * The cycle in four numbers.
+ * The cycle in four numbers, as one ruled strip: a small label over each
+ * figure, so the four read across like a ledger's column heads.
  *
- * The same `.tiles` grammar the Stats overview uses (DESIGN_SYSTEM §1.4), but
- * its own component rather than `SummaryTiles`: that one is bound to the
+ * Its own component rather than Stats' `SummaryTiles`: that one is bound to the
  * heatmap payload and to the four labels the training window has, and bending
  * it to take either payload would leave one screen reading the other's words.
  *
@@ -21,54 +20,43 @@ export function ReviewSummaryTiles({ review }: { review: CycleReviewView }) {
   const deferredSets = deferredSetsOf(metrics);
 
   return (
-    <div className="tiles" data-testid="review-tiles">
-      <div className="tile">
-        <div className="l">
-          <Icon name="checkCircle" />
-          Adherence
+    <div className="nx-box" data-testid="review-tiles">
+      <dl className="nx-review-nums">
+        <div>
+          <dt>Adherence</dt>
+          <dd data-testid="review-tile-adherence">
+            {Math.round(review.adherencePct)}%
+          </dd>
         </div>
-        <div className="v" data-testid="review-tile-adherence">
-          {Math.round(review.adherencePct)}%
+        <div>
+          <dt>Sets done</dt>
+          <dd data-testid="review-tile-set-completion">
+            {Math.round(review.setCompletionPct)}%
+          </dd>
         </div>
-      </div>
-      <div className="tile">
-        <div className="l">
-          <Icon name="list" />
-          Sets done
+        <div>
+          <dt>Workouts</dt>
+          <dd data-testid="review-tile-workouts">
+            {metrics.completedWorkouts}
+            <span className="nx-review-of"> of {metrics.scheduledWorkouts}</span>
+          </dd>
         </div>
-        <div className="v" data-testid="review-tile-set-completion">
-          {Math.round(review.setCompletionPct)}%
+        <div>
+          <dt>Records</dt>
+          <dd data-testid="review-tile-records">{metrics.records}</dd>
         </div>
-        {/*
-          Why the percentage above can be high on a cycle that did less work.
-          It is measured against the sets this cycle ACCEPTED, and a shorter
-          version of a workout lowers that denominator on purpose — so the
-          volume set aside is reported beside it rather than folded into it.
-        */}
-        {deferredSets === 0 ? null : (
-          <div className="l" data-testid="review-tile-deferred">
-            {deferredSets} sets deferred by time budgets
-          </div>
-        )}
-      </div>
-      <div className="tile">
-        <div className="l">
-          <Icon name="dumbbell" />
-          Workouts
-        </div>
-        <div className="v tile-v-sm" data-testid="review-tile-workouts">
-          {metrics.completedWorkouts} of {metrics.scheduledWorkouts}
-        </div>
-      </div>
-      <div className="tile">
-        <div className="l">
-          <Icon name="trophy" />
-          Records
-        </div>
-        <div className="v" data-testid="review-tile-records">
-          {metrics.records}
-        </div>
-      </div>
+      </dl>
+      {/*
+        Why "Sets done" can be high on a cycle that did less work. It is
+        measured against the sets this cycle ACCEPTED, and a shorter version of
+        a workout lowers that denominator on purpose — so the volume set aside
+        is reported under the strip rather than folded into it.
+      */}
+      {deferredSets === 0 ? null : (
+        <p className="nx-review-deferred" data-testid="review-tile-deferred">
+          {deferredSets} sets deferred by time budgets
+        </p>
+      )}
     </div>
   );
 }

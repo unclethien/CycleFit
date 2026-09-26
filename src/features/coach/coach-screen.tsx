@@ -48,14 +48,16 @@ export function CoachScreen({
   if (route !== null) return null;
 
   return (
-    <main className="page" data-testid="coach-route-loading">
-      <div className="hdr">
+    <main className="nx-page" data-testid="coach-route-loading">
+      <header className="nx-pagehdr">
         <div>
           <h1>{coachName}</h1>
-          <div className="sub">Ask about your plan, your log and what to do next</div>
+          <p className="nx-pagehdr-sub">
+            Ask about your plan, your log and what to do next
+          </p>
         </div>
-      </div>
-      <p className="muted small">Opening your conversation…</p>
+      </header>
+      <p className="nx-coach-note">Opening your conversation…</p>
     </main>
   );
 }

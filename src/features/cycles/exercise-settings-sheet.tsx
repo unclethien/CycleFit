@@ -1,17 +1,8 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/sheets.jsx `ExConfig` and `ProgressionFields`), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the sheet writes straight into
- * the cycle editor's react-hook-form tree instead of holding a local config,
- * the fields are CycleFit's planned-exercise targets (rep range, rest, effort
- * target, group), and there is no bodyweight or per-side switch.
- */
 "use client";
 
 import { useWatch, type UseFormReturn } from "react-hook-form";
 
-import { Button, Segmented, SelectRow, Stepper } from "@/components/controls";
+import { Button, Segmented, SelectRow, Stepper } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { groupTitle, isTimedTarget } from "@/lib/cycles/describe";
 import {
@@ -208,23 +199,23 @@ export function ExerciseSettingsSheet({
   ];
 
   return (
-    <div data-testid="exercise-settings">
-      <h3>{name}</h3>
-      <div className="small dim sheet-sub">Day {dayIndex + 1}</div>
-
-      <div className="q">
-        <Segmented
-          aria-label="Target"
-          testId={`target-mode-${id}`}
-          options={TARGET_MODES}
-          value={timed ? "time" : "reps"}
-          onChange={setMode}
-        />
+    <div className="grid gap-4" data-testid="exercise-settings">
+      <div>
+        <h3>{name}</h3>
+        <p className="nx-sheet-sub">Day {dayIndex + 1}</p>
       </div>
 
-      <div className="row cfgrow">
+      <Segmented
+        aria-label="Target"
+        testId={`target-mode-${id}`}
+        options={TARGET_MODES}
+        value={timed ? "time" : "reps"}
+        onChange={setMode}
+      />
+
+      <div className="grid grid-cols-2 gap-3">
         {exercise.plannedSets ? (
-          <p className="small dim">
+          <p className="nx-sheet-note col-span-2">
             {exercise.plannedSets.items.length} sets — edit the sequence below.
           </p>
         ) : (
@@ -272,9 +263,6 @@ export function ExerciseSettingsSheet({
             />
           </>
         )}
-      </div>
-
-      <div className="row cfgrow">
         <Stepper
           label="Load (kg)"
           testId={`load-${id}`}
@@ -305,11 +293,11 @@ export function ExerciseSettingsSheet({
         }}
       />
       {needsManualSetProgression(exercise.plannedSets) ? (
-        <p className="small dim">{MANUAL_SET_SEQUENCE_REASON}</p>
+        <p className="nx-sheet-note">{MANUAL_SET_SEQUENCE_REASON}</p>
       ) : null}
 
-      <h4 className="sec">Effort target</h4>
-      <div className="row cfgrow">
+      <section className="grid gap-3">
+        <h4 className="nx-sheet-head">Effort target</h4>
         <Segmented
           aria-label="Effort scale"
           testId={`effort-scale-${id}`}
@@ -336,43 +324,47 @@ export function ExerciseSettingsSheet({
             onChange={(value) => form.setValue(`${base}.targetRpe`, value, write)}
           />
         ) : null}
-      </div>
+      </section>
 
-      <h4 className="sec">Progression</h4>
-      <div className="sect-b">
-        <SelectRow
-          icon="chartLine"
-          title="Rule"
-          sheetTitle="Progression"
-          testId={`progression-${id}`}
-          value={strategy}
-          options={ruleOptions}
-          onChange={setStrategy}
-          onOpenSheet={onOpenSheet}
-        />
-        {groupOptions.length > 1 ? (
+      <section className="grid gap-3">
+        <h4 className="nx-sheet-head">Progression</h4>
+        <div className="nx-box">
           <SelectRow
-            icon="link"
-            title="Group"
-            sheetTitle="Group"
-            testId={`group-${id}`}
-            value={exercise.groupId ?? NO_GROUP}
-            options={groupOptions}
-            onChange={(value) =>
-              form.setValue(`${base}.groupId`, value === NO_GROUP ? null : value, write)
-            }
+            icon="chartLine"
+            title="Rule"
+            sheetTitle="Progression"
+            testId={`progression-${id}`}
+            value={strategy}
+            options={ruleOptions}
+            onChange={setStrategy}
             onOpenSheet={onOpenSheet}
           />
+          {groupOptions.length > 1 ? (
+            <SelectRow
+              icon="link"
+              title="Group"
+              sheetTitle="Group"
+              testId={`group-${id}`}
+              value={exercise.groupId ?? NO_GROUP}
+              options={groupOptions}
+              onChange={(value) =>
+                form.setValue(
+                  `${base}.groupId`,
+                  value === NO_GROUP ? null : value,
+                  write,
+                )
+              }
+              onOpenSheet={onOpenSheet}
+            />
+          ) : null}
+        </div>
+        <p className="nx-sheet-note">{PROGRESSION_STRATEGY_HINTS[strategy]}</p>
+        {timed || !carriesLoadedReps ? (
+          <p className="nx-sheet-note">{LOADED_REPS_STRATEGY_NOTE}</p>
         ) : null}
-      </div>
-      <p className="small dim sect-note">{PROGRESSION_STRATEGY_HINTS[strategy]}</p>
-      {timed || !carriesLoadedReps ? (
-        <p className="small dim">{LOADED_REPS_STRATEGY_NOTE}</p>
-      ) : null}
 
-      {usesTrainingMax ? (
-        <>
-          <div className="row cfgrow">
+        {usesTrainingMax ? (
+          <>
             <Stepper
               label="Training max (kg)"
               testId={`training-max-${id}`}
@@ -381,53 +373,56 @@ export function ExerciseSettingsSheet({
               nullable
               onChange={(value) => form.setValue(`${base}.trainingMaxKg`, value, write)}
             />
-          </div>
-          <p className="small dim">{TRAINING_MAX_NOTE}</p>
-        </>
-      ) : null}
+            <p className="nx-sheet-note">{TRAINING_MAX_NOTE}</p>
+          </>
+        ) : null}
 
-      {usesShare ? (
-        <>
-          <div className="sect-b">
-            <SelectRow
-              icon="chartLine"
-              title="Share of max"
-              sheetTitle="Share of max"
-              testId={`percent-of-max-${id}`}
-              value={String(
-                share === null ? DEFAULT_SHARE_PERCENT : Math.round(share * 100),
-              )}
-              options={SHARE_OPTIONS}
-              onChange={(value) =>
-                form.setValue(`${base}.percentOfMax`, Number(value) / 100, write)
-              }
-              onOpenSheet={onOpenSheet}
-            />
-          </div>
-          <p className="small dim sect-note">{PERCENT_OF_MAX_NOTE}</p>
-        </>
-      ) : null}
+        {usesShare ? (
+          <>
+            <div className="nx-box">
+              <SelectRow
+                icon="chartLine"
+                title="Share of max"
+                sheetTitle="Share of max"
+                testId={`percent-of-max-${id}`}
+                value={String(
+                  share === null ? DEFAULT_SHARE_PERCENT : Math.round(share * 100),
+                )}
+                options={SHARE_OPTIONS}
+                onChange={(value) =>
+                  form.setValue(`${base}.percentOfMax`, Number(value) / 100, write)
+                }
+                onOpenSheet={onOpenSheet}
+              />
+            </div>
+            <p className="nx-sheet-note">{PERCENT_OF_MAX_NOTE}</p>
+          </>
+        ) : null}
+      </section>
 
-      <Button
-        variant="primary"
-        icon="check"
-        onClick={close}
-        data-testid={`exercise-settings-done-${id}`}
-      >
-        Done
-      </Button>
-      <div style={{ height: 8 }} />
-      <Button
-        variant="danger"
-        icon="trash"
-        onClick={() => {
-          close();
-          onRemove();
-        }}
-        data-testid={`remove-exercise-${id}`}
-      >
-        Remove from this day
-      </Button>
+      <div className="grid gap-2">
+        <Button
+          variant="primary"
+          icon="check"
+          className="w-full"
+          onClick={close}
+          data-testid={`exercise-settings-done-${id}`}
+        >
+          Done
+        </Button>
+        <Button
+          variant="danger"
+          icon="trash"
+          className="w-full"
+          onClick={() => {
+            close();
+            onRemove();
+          }}
+          data-testid={`remove-exercise-${id}`}
+        >
+          Remove from this day
+        </Button>
+      </div>
     </div>
   );
 }

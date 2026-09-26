@@ -98,9 +98,11 @@ describe("cycle list", () => {
 
     const active = screen.getByTestId("cycle-status-live-1");
     expect(active.textContent).toBe("Active");
-    expect(active.className).toContain("acc");
+    expect(active.getAttribute("data-tone")).toBe("now");
     // The draft is a plain tag: only one cycle can be the live one.
-    expect(screen.getByTestId("cycle-status-draft-1").className).not.toContain("acc");
+    expect(screen.getByTestId("cycle-status-draft-1").hasAttribute("data-tone")).toBe(
+      false,
+    );
   });
 
   it("titles a card by its goal, and names it when there is none", () => {
