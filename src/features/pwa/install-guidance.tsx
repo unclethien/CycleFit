@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-import { Icon } from "@/components/icon";
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 
 import { isIos, useDisplayMode } from "./platform";
 
@@ -66,8 +65,6 @@ function getServerSnapshot(): boolean {
   return true;
 }
 
-const TILE_TINT = { "--tint": "var(--blue)" } as CSSProperties;
-
 export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
   const displayMode = useDisplayMode();
   const dismissed = useSyncExternalStore(subscribe, isDismissed, getServerSnapshot);
@@ -86,19 +83,14 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
   if (!forceOpen && !shouldShow) return null;
 
   return (
-    <aside className="card" data-testid="install-guidance">
-      <div className="row" style={{ gap: 10, marginBottom: 8 }}>
-        <span className="lrow-i" style={TILE_TINT}>
-          <Icon name="download" />
-        </span>
-        <div className="t-head">Install CycleFit</div>
+    <aside className="nx-box" data-testid="install-guidance">
+      <h2 className="nx-box-head">Install CycleFit</h2>
+      <InstallInstructions ios={isIos()} className="nx-box-text" />
+      <div className="nx-box-acts">
+        <Button onClick={dismiss} data-testid="dismiss-install-guidance">
+          Got it
+        </Button>
       </div>
-
-      <InstallInstructions ios={isIos()} />
-
-      <Button onClick={dismiss} data-testid="dismiss-install-guidance">
-        Got it
-      </Button>
     </aside>
   );
 }
@@ -112,12 +104,19 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
  *
  * `ios` is passed in rather than read here so the caller decides how it learned
  * the answer: this card only ever renders after hydration, while the sheet
- * reads it through `usePlatform`.
+ * reads it through `usePlatform`. `className` is the caller's too: the same
+ * sentence is a box's text on Today and a sheet's subtitle in Settings.
  */
-export function InstallInstructions({ ios }: { ios: boolean }) {
+export function InstallInstructions({
+  ios,
+  className,
+}: {
+  ios: boolean;
+  className: string;
+}) {
   if (ios) {
     return (
-      <p className="muted small" style={{ marginBottom: 12 }}>
+      <p className={className}>
         Tap the Share button, then <strong>Add to Home Screen</strong>. Running from the
         Home Screen is what lets your workouts survive with no signal at the gym &mdash;
         a Safari tab doesn&rsquo;t get the same guarantees.
@@ -126,7 +125,7 @@ export function InstallInstructions({ ios }: { ios: boolean }) {
   }
 
   return (
-    <p className="muted small" style={{ marginBottom: 12 }}>
+    <p className={className}>
       Install CycleFit from your browser&rsquo;s menu (look for &ldquo;Install&rdquo; or
       &ldquo;Add to Home Screen&rdquo;) so it opens like an app and works offline.
     </p>

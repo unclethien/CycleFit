@@ -141,6 +141,21 @@ describe("login form", () => {
     expect(documentReplacements()).toEqual([]);
   });
 
+  it("shows a passkey error when the ceremony returns one", async () => {
+    const user = userEvent.setup();
+    ceremony.error = "Passkey sign-in cancelled.";
+    ceremony.authenticate.mockResolvedValue(false);
+    renderForm();
+
+    await user.click(screen.getByTestId("passkey-signin-button"));
+
+    await waitFor(() => expect(ceremony.authenticate).toHaveBeenCalled());
+    expect((await screen.findByTestId("auth-error")).textContent).toBe(
+      "Passkey sign-in cancelled.",
+    );
+    expect(documentReplacements()).toEqual([]);
+  });
+
   it("signs in once when Enter is pressed in the password field", async () => {
     const user = userEvent.setup();
     renderForm();

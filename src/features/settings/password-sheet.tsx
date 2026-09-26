@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, FieldError } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import { PasswordField } from "@/features/auth/password-field";
 import { openSheet, toast, type SheetHandle } from "@/features/ui/sheet-store";
 import { passwordSchema } from "@/lib/auth/password";
@@ -72,15 +72,17 @@ export function PasswordSheet({
     (save.isError && !isStaleAccountError(save.error) ? save.error.message : undefined);
 
   return (
-    <>
-      <h3>{hasPassword ? "Change password" : "Set a password"}</h3>
-      <p className="small dim">
-        Saving signs out every other device. This one stays signed in.
-      </p>
+    <div className="grid gap-4">
+      <div>
+        <h3>{hasPassword ? "Change password" : "Set a password"}</h3>
+        <p className="nx-sheet-sub">
+          Saving signs out every other device. This one stays signed in.
+        </p>
+      </div>
 
       {hasPassword ? (
-        <div className="q">
-          <label className="lbl" htmlFor="current-password-input">
+        <div className="nx-field">
+          <label className="nx-field-label" htmlFor="current-password-input">
             Current password
           </label>
           <PasswordField
@@ -93,8 +95,8 @@ export function PasswordSheet({
         </div>
       ) : null}
 
-      <div className="q">
-        <label className="lbl" htmlFor="new-password-input">
+      <div className="nx-field">
+        <label className="nx-field-label" htmlFor="new-password-input">
           New password
         </label>
         <PasswordField
@@ -105,25 +107,30 @@ export function PasswordSheet({
           testId="new-password-input"
           invalid={Boolean(error)}
         />
-        <span className="dim small">At least 12 characters.</span>
+        <span className="nx-form-note">At least 12 characters.</span>
+        <FieldError message={error} testId="password-error" />
       </div>
 
-      <FieldError message={error} testId="password-error" />
-
-      <div className="actions">
+      <div className="grid gap-2">
         <Button
           variant="primary"
+          className="w-full"
           disabled={save.isPending}
           onClick={submit}
           data-testid="save-password"
         >
           {save.isPending ? "Saving…" : "Save password"}
         </Button>
-        <Button variant="ghost" onClick={close} data-testid="cancel-password">
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={close}
+          data-testid="cancel-password"
+        >
           Cancel
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 

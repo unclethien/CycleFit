@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { Row, Section, Switch, TextField } from "@/components/controls";
+import { Row, Section, Switch, TextField } from "@/components/nx";
 import {
   activeAccount,
   assertAccountCurrent,
@@ -121,7 +121,6 @@ export function NotificationsSection() {
       >
         <Row
           icon="bellSlash"
-          iconTint="var(--grey)"
           title="Not available here"
           subtitle="Open CycleFit in a browser that supports Web Push to turn these on."
           testId="push-unsupported"
@@ -139,7 +138,6 @@ export function NotificationsSection() {
       >
         <Row
           icon="bellSlash"
-          iconTint="var(--grey)"
           title="Install CycleFit first"
           subtitle="Share → Add to Home Screen, then open it from there and come back."
           testId="push-install-first"
@@ -287,7 +285,6 @@ export function NotificationsSection() {
     >
       <Row
         icon={subscribed ? "bell" : "bellSlash"}
-        iconTint="var(--orange)"
         title="Enable notifications"
         subtitle={
           subscribed
@@ -307,20 +304,30 @@ export function NotificationsSection() {
       </Row>
 
       {preferences.isError ? (
-        <p className="small err" role="alert" data-testid="push-load-error">
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="push-load-error"
+        >
           {preferences.error.message}
         </p>
       ) : null}
 
       {state === "denied" ? (
-        <p className="small dim" data-testid="push-denied">
+        <p className="nx-box-text" data-testid="push-denied">
           This browser has notifications blocked for CycleFit. Allow them in its site
           settings, then try again.
         </p>
       ) : null}
 
       {state === "error" && message !== null ? (
-        <p className="small err" role="alert" data-testid="push-error">
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="push-error"
+        >
           {message}
         </p>
       ) : null}
@@ -350,7 +357,6 @@ export function NotificationsSection() {
           <TextField
             id="push-reminder-time"
             type="time"
-            style={{ width: "40%", minWidth: 0 }}
             defaultValue={current.reminderLocalTime ?? ""}
             data-testid="push-reminder-time"
             onBlur={(event) => {
@@ -361,7 +367,12 @@ export function NotificationsSection() {
       ) : null}
 
       {save.isError ? (
-        <p className="small err" role="alert" data-testid="push-save-error">
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="push-save-error"
+        >
           {save.error.message}
         </p>
       ) : null}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, FieldError } from "@/components/controls";
+import { Button, FieldError } from "@/components/nx";
 import {
   allSlugs,
   bucketLabel,
@@ -54,90 +54,88 @@ export function EquipmentPicker({
   }
 
   return (
-    <section className="sect" data-testid="equipment-picker">
-      <h2 className="sect-t">What equipment can you reach?</h2>
-      <div className="card">
-        <p className="small dim">
-          Pick your gym, then correct it. Picking another one starts over.
-        </p>
+    <section className="nx-box" data-testid="equipment-picker">
+      <h2 className="nx-box-head">What equipment can you reach?</h2>
+      <p className="nx-box-text">
+        Pick your gym, then correct it. Picking another one starts over.
+      </p>
 
-        <div className="gymtypes" role="group" aria-label="Gym type">
-          {GYM_TYPES.map((type) => {
-            const on = active?.id === type.id;
-            return (
-              <Button
-                key={type.id}
-                variant="tinted"
-                size="sm"
-                className={on ? "on" : ""}
-                aria-pressed={on}
-                onClick={() => onChange(gymTypeSelection(type, catalog))}
-                data-testid={`equipment-gym-${type.id}`}
-              >
-                <>
-                  <span>{type.label}</span>
-                  <span className="gymtype-hint">{type.hint}</span>
-                </>
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="eqbar">
-          <span className="small" data-testid="equipment-count">
-            {selected.length} of {catalog.length} selected
-          </span>
-          <div className="acts">
-            <Button
-              size="xs"
-              onClick={() => onChange(allSlugs(catalog))}
-              data-testid="equipment-select-all"
-            >
-              Select all
-            </Button>
-            <Button
-              size="xs"
-              onClick={() => onChange([])}
-              data-testid="equipment-clear-all"
-            >
-              Clear all
-            </Button>
-          </div>
-        </div>
-
-        {[...groups].map(([bucket, items]) => {
-          const count = counts.get(bucket);
+      <div className="nx-gymtypes" role="group" aria-label="Gym type">
+        {GYM_TYPES.map((type) => {
+          const on = active?.id === type.id;
           return (
-            <div key={bucket ?? "other"}>
-              <h4 className="sec" data-testid={`equipment-group-${bucket ?? "other"}`}>
-                {bucketLabel(bucket)}
-                {count ? (
-                  <span className="dim">{` · ${String(count.selected)}/${String(count.total)}`}</span>
-                ) : null}
-              </h4>
-              <div className="eqchips">
-                {items.map((item) => {
-                  const on = selected.includes(item.slug);
-                  return (
-                    <button
-                      key={item.slug}
-                      type="button"
-                      className={on ? "chip on" : "chip"}
-                      aria-pressed={on}
-                      onClick={() => toggle(item.slug)}
-                      data-testid={`pick-equipment-${item.slug}`}
-                    >
-                      {item.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <button
+              key={type.id}
+              type="button"
+              className="nx-gymtype"
+              aria-pressed={on}
+              onClick={() => onChange(gymTypeSelection(type, catalog))}
+              data-testid={`equipment-gym-${type.id}`}
+            >
+              <span className="nx-gymtype-name">{type.label}</span>
+              <span className="nx-gymtype-hint">{type.hint}</span>
+            </button>
           );
         })}
-
-        <FieldError message={error} testId="equipment-error" />
       </div>
+
+      <div className="nx-eqbar">
+        <span data-testid="equipment-count">
+          {selected.length} of {catalog.length} selected
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange(allSlugs(catalog))}
+          data-testid="equipment-select-all"
+        >
+          Select all
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange([])}
+          data-testid="equipment-clear-all"
+        >
+          Clear all
+        </Button>
+      </div>
+
+      {[...groups].map(([bucket, items]) => {
+        const count = counts.get(bucket);
+        return (
+          <div key={bucket ?? "other"} className="nx-eqgroup">
+            <h3
+              className="nx-eqgroup-head"
+              data-testid={`equipment-group-${bucket ?? "other"}`}
+            >
+              {bucketLabel(bucket)}
+              {count ? (
+                <span className="nx-eqgroup-count">{` · ${String(count.selected)}/${String(count.total)}`}</span>
+              ) : null}
+            </h3>
+            <div className="nx-picks">
+              {items.map((item) => {
+                const on = selected.includes(item.slug);
+                return (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    className="nx-pick"
+                    aria-pressed={on}
+                    onClick={() => toggle(item.slug)}
+                    data-testid={`pick-equipment-${item.slug}`}
+                  >
+                    <span>{item.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+
+      <FieldError message={error} testId="equipment-error" />
     </section>
   );
 }

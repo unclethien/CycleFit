@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 
 /**
@@ -11,17 +11,20 @@ import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
  */
 export function LicenceSheet({ notice, close }: { notice: string; close: () => void }) {
   return (
-    <>
+    <div className="grid gap-4">
       <h3>Licence</h3>
-      <pre className="licence-text" data-testid="licence-text">
+      <pre className="nx-licence" data-testid="licence-text">
         {notice}
       </pre>
-      <div className="actions">
-        <Button variant="ghost" onClick={close} data-testid="close-licence">
-          Close
-        </Button>
-      </div>
-    </>
+      <Button
+        variant="ghost"
+        className="w-full"
+        onClick={close}
+        data-testid="close-licence"
+      >
+        Close
+      </Button>
+    </div>
   );
 }
 

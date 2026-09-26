@@ -2,7 +2,7 @@
 
 import { useWatch, type UseFormReturn } from "react-hook-form";
 
-import { FieldError, TextField } from "@/components/controls";
+import { FieldError, TextField } from "@/components/nx";
 import { ChoiceSection } from "@/features/onboarding/choice-section";
 import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
 import { NOVELTY_PREFERENCE_LABELS } from "@/lib/onboarding/labels";
@@ -41,31 +41,35 @@ export function StartStep({
 
   return (
     <>
-      <div className="card">
-        <div className="q">
-          <label className="lbl" htmlFor="onboarding-starts-on">
-            When should your first cycle start?
-          </label>
-          <TextField
-            id="onboarding-starts-on"
-            type="date"
-            min={today}
-            max={shiftDate(today, MAX_START_OFFSET_DAYS)}
-            data-testid="onboarding-starts-on"
-            aria-invalid={error === null ? "false" : "true"}
-            aria-describedby={error === null ? undefined : "onboarding-starts-on-error"}
-            value={startsOn}
-            onChange={(event) => onStartsOnChange(event.target.value)}
-          />
+      <div className="nx-box">
+        <div className="nx-box-body">
+          <div className="nx-field">
+            <label className="nx-field-label" htmlFor="onboarding-starts-on">
+              When should your first cycle start?
+            </label>
+            <TextField
+              id="onboarding-starts-on"
+              type="date"
+              min={today}
+              max={shiftDate(today, MAX_START_OFFSET_DAYS)}
+              data-testid="onboarding-starts-on"
+              aria-invalid={error === null ? "false" : "true"}
+              aria-describedby={
+                error === null ? undefined : "onboarding-starts-on-error"
+              }
+              value={startsOn}
+              onChange={(event) => onStartsOnChange(event.target.value)}
+            />
+            <FieldError
+              id="onboarding-starts-on-error"
+              message={error ?? undefined}
+              testId="onboarding-starts-on-error"
+            />
+            <p className="nx-form-note">
+              Fourteen days from that day. Today is fine — nothing is planned before it.
+            </p>
+          </div>
         </div>
-        <FieldError
-          id="onboarding-starts-on-error"
-          message={error ?? undefined}
-          testId="onboarding-starts-on-error"
-        />
-        <p className="muted small">
-          Fourteen days from that day. Today is fine — nothing is planned before it.
-        </p>
       </div>
 
       <ChoiceSection

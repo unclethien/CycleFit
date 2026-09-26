@@ -1,20 +1,11 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Login.jsx, the centred mark, name, lead and sign-in
- * button), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted: no guest or
- * demo path, registration is its own route rather than a sheet because it
- * carries an invite token in the URL, and a passkey is offered beneath the
- * password as a second way in.
- */
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { Button, TextField } from "@/components/controls";
-import { Icon } from "@/components/icon";
+import { Button, TextField } from "@/components/nx";
+import { FortnightMark } from "@/components/nx/fortnight-mark";
 import { fetchJson } from "@/lib/query/fetch-json";
 
 import { useAccountCoordinator } from "./account-provider";
@@ -90,63 +81,73 @@ export function LoginForm() {
     signIn.mutate({ username, password });
   }
 
-  const error = signIn.isError ? signIn.error.message : (ceremony.error ?? null);
+  /**
+   * One message at a time, under the door it is about: a refused password
+   * under the password box, a failed passkey under the passkey button, so
+   * neither reads as the other's problem.
+   */
+  const passwordError = signIn.isError ? signIn.error.message : null;
+  const passkeyError = passwordError === null ? (ceremony.error ?? null) : null;
 
   return (
-    <main className="page auth">
-      <div className="auth-mark" aria-hidden="true">
-        <Icon name="dumbbell" />
-      </div>
-      <h1>CycleFit</h1>
-      <p className="muted lead">Sign in to keep training.</p>
+    <main className="nx-page nx-entry">
+      <header className="nx-entry-head">
+        <FortnightMark />
+        <h1>CycleFit</h1>
+        <p className="nx-entry-lead">Sign in to keep training.</p>
+      </header>
 
-      <form onSubmit={handleSubmit} data-testid="signin-form">
-        <div className="q">
-          <label className="lbl" htmlFor="username">
-            Username
-          </label>
-          <TextField
-            id="username"
-            type="text"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            autoComplete="username"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={32}
-            data-testid="username-input"
-          />
-        </div>
+      <section className="nx-box">
+        <form className="nx-box-body" onSubmit={handleSubmit} data-testid="signin-form">
+          <div className="nx-field">
+            <label className="nx-field-label" htmlFor="username">
+              Username
+            </label>
+            <TextField
+              id="username"
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={32}
+              data-testid="username-input"
+            />
+          </div>
 
-        <div className="q">
-          <label className="lbl" htmlFor="password">
-            Password
-          </label>
-          <PasswordField
-            id="password"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-            testId="password-input"
-          />
-        </div>
+          <div className="nx-field">
+            <label className="nx-field-label" htmlFor="password">
+              Password
+            </label>
+            <PasswordField
+              id="password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+              testId="password-input"
+            />
+          </div>
 
-        <Button
-          variant="primary"
-          icon="person"
-          type="submit"
-          disabled={busy}
-          data-testid="signin-button"
-        >
-          {signIn.isPending ? "Signing in…" : "Sign in"}
-        </Button>
-      </form>
+          <Button
+            variant="primary"
+            type="submit"
+            className="w-full"
+            disabled={busy}
+            data-testid="signin-button"
+          >
+            {signIn.isPending ? "Signing in…" : "Sign in"}
+          </Button>
+        </form>
+      </section>
+      {passwordError === null ? null : <AuthError message={passwordError} />}
 
-      <p className="dim small">or</p>
+      <p className="nx-auth-or">or</p>
 
       <Button
         icon="key"
+        className="w-full"
         onClick={() => void handlePasskeySignIn()}
         disabled={busy}
         data-testid="passkey-signin-button"
@@ -154,15 +155,23 @@ export function LoginForm() {
         {ceremony.pending ? "Waiting for passkey…" : "Sign in with a passkey"}
       </Button>
 
-      {error ? (
-        <p role="alert" data-testid="auth-error" className="small err field-err">
-          {error}
-        </p>
-      ) : null}
+      {passkeyError === null ? null : <AuthError message={passkeyError} />}
 
-      <p className="dim small foot">
-        Have an invite? <Link href="/register">Create your account</Link>.
+      <p className="nx-auth-foot">
+        Have an invite?{" "}
+        <Link className="nx-link" href="/register">
+          Create your account
+        </Link>
+        .
       </p>
     </main>
+  );
+}
+
+function AuthError({ message }: { message: string }) {
+  return (
+    <p role="alert" data-testid="auth-error" className="nx-box-foot" data-tone="error">
+      {message}
+    </p>
   );
 }

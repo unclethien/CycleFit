@@ -4,14 +4,15 @@
  * Generating takes long enough to need its own state rather than a relabelled
  * button: under a minute with a quick planner, up to two when one call has to
  * be repaired. The week the planner writes is seven days, so the wait is drawn
- * as seven day columns of placeholder rows that the plan will fill — a
- * skeleton of the thing being made, not a spinner about nothing.
+ * as seven days of the training graph filling in turn, each over two
+ * placeholder rows — a skeleton of the thing being made, not a spinner about
+ * nothing.
  *
  * The copy does the honest work: it says what is being written and how long
  * that usually takes, changes after a while so a long wait does not look like
  * a hung one, and says so when the connection has already given up and the
  * screen is reading the list back to see whether the plan landed anyway. The
- * columns pulse in turn; under `prefers-reduced-motion` the global rule stops
+ * days fill in turn; under `prefers-reduced-motion` the world's rule stops
  * them and the words carry the state on their own.
  */
 
@@ -53,17 +54,18 @@ export function PlanWaiting({ mood }: { mood: PlanWaitingMood }) {
 
   return (
     <section
-      className="planwait"
+      className="nx-planwait"
       role="status"
       aria-live="polite"
       data-testid="plan-waiting"
       data-mood={mood}
     >
-      <ol className="planwait-week" aria-hidden="true">
+      <ol className="nx-planwait-week" aria-hidden="true">
         {DAYS.map((day) => (
           <li
             key={day}
-            className="planwait-day"
+            className="nx-planwait-day"
+            data-testid="planwait-day"
             style={{ "--i": String(day) } as CSSProperties}
           >
             <i />
@@ -72,10 +74,10 @@ export function PlanWaiting({ mood }: { mood: PlanWaitingMood }) {
           </li>
         ))}
       </ol>
-      <h2 className="t-title2" tabIndex={-1} ref={heading}>
+      <h2 tabIndex={-1} ref={heading}>
         {copy.title}
       </h2>
-      <p className="muted">{copy.body}</p>
+      <p>{copy.body}</p>
     </section>
   );
 }

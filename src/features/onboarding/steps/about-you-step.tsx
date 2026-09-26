@@ -10,7 +10,7 @@ import {
   Section,
   Segmented,
   TextField,
-} from "@/components/controls";
+} from "@/components/nx";
 import { ChoiceSection } from "@/features/onboarding/choice-section";
 import { HeightFields } from "@/features/onboarding/height-fields";
 import {
@@ -86,27 +86,12 @@ export function AboutYouStep({
               message={errors.unitSystem?.message}
               testId="unit-system-error"
             />
-            {heightError ? (
-              <span
-                id="height-error"
-                className="err"
-                role="alert"
-                data-testid="height-error"
-              >
-                {heightError}
-              </span>
-            ) : null}
-            {heightError && weightError ? " " : null}
-            {weightError ? (
-              <span
-                id="bodyweight-error"
-                className="err"
-                role="alert"
-                data-testid="bodyweight-error"
-              >
-                {weightError}
-              </span>
-            ) : null}
+            <FieldError id="height-error" message={heightError} testId="height-error" />
+            <FieldError
+              id="bodyweight-error"
+              message={weightError}
+              testId="bodyweight-error"
+            />
             {(heightError ?? weightError) ? null : (
               <>
                 Switching units later changes the labels, not the numbers you have
@@ -116,14 +101,8 @@ export function AboutYouStep({
           </>
         }
       >
-        <Row
-          icon="scale"
-          iconTint="var(--teal)"
-          title="Units"
-          subtitle={UNIT_SYSTEM_LABELS[unitSystem]}
-        >
+        <Row icon="scale" title="Units" subtitle={UNIT_SYSTEM_LABELS[unitSystem]}>
           <Segmented
-            className="seg-inline"
             aria-label="Units"
             testId="unit-system"
             options={UNIT_OPTIONS}
@@ -136,7 +115,7 @@ export function AboutYouStep({
           is re-seeded from the stored value once per toggle rather than
           converted back and forth while someone types.
         */}
-        <Row icon="person" iconTint="var(--blue)" title="Height">
+        <Row icon="person" title="Height">
           <HeightFields
             key={unitSystem}
             testIdPrefix="height"
@@ -146,7 +125,7 @@ export function AboutYouStep({
             onChange={(cm) => writeMeasurement("heightCm", cm)}
           />
         </Row>
-        <Row icon="figureStrength" iconTint="var(--green)" title="Weight">
+        <Row icon="figureStrength" title="Weight">
           <BodyweightField
             key={unitSystem}
             unitSystem={unitSystem}
@@ -157,22 +136,24 @@ export function AboutYouStep({
         </Row>
       </Section>
 
-      <div className="card">
-        <div className="q">
-          <label className="lbl" htmlFor="primary-goal">
-            What are you training for?
-          </label>
-          <TextField
-            id="primary-goal"
-            type="text"
-            maxLength={MAX_GOAL_LENGTH}
-            placeholder="e.g. Squat 405, or just feel stronger"
-            data-testid="goal-input"
-            aria-invalid={errors.primaryGoal ? "true" : "false"}
-            {...form.register("primaryGoal")}
-          />
+      <div className="nx-box">
+        <div className="nx-box-body">
+          <div className="nx-field">
+            <label className="nx-field-label" htmlFor="primary-goal">
+              What are you training for?
+            </label>
+            <TextField
+              id="primary-goal"
+              type="text"
+              maxLength={MAX_GOAL_LENGTH}
+              placeholder="e.g. Squat 405, or just feel stronger"
+              data-testid="goal-input"
+              aria-invalid={errors.primaryGoal ? "true" : "false"}
+              {...form.register("primaryGoal")}
+            />
+            <FieldError message={errors.primaryGoal?.message} testId="goal-error" />
+          </div>
         </div>
-        <FieldError message={errors.primaryGoal?.message} testId="goal-error" />
       </div>
 
       <ChoiceSection
@@ -215,14 +196,13 @@ function BodyweightField({
   );
 
   return (
-    <div className="row" style={{ gap: 8 }}>
+    <span className="nx-measure">
       <NumberField
         aria-label={`Weight in ${unit === "kg" ? "kilograms" : "pounds"}`}
         aria-invalid={invalid}
         aria-describedby={invalid ? "bodyweight-error" : undefined}
         nullable
-        className="field"
-        style={{ width: 88 }}
+        className="nx-input"
         data-testid="bodyweight-input"
         value={entered}
         onChange={(value) => {
@@ -230,7 +210,7 @@ function BodyweightField({
           onChange(value === null ? undefined : toKilograms(value, unit));
         }}
       />
-      <span className="muted small">{unit}</span>
-    </div>
+      <span className="nx-measure-unit">{unit}</span>
+    </span>
   );
 }
