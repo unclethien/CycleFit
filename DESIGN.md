@@ -1,0 +1,521 @@
+---
+name: CycleFit
+description: A gym logbook for 14-day training cycles, drawn as a contribution graph.
+colors:
+  bg: "#0d1117"
+  surface: "#151b23"
+  raised: "#1b222c"
+  border: "#30363d"
+  fg: "#f0f6fc"
+  muted: "#9198a1"
+  faint: "#6e7681"
+  backdrop: "rgb(1 4 9 / 0.6)"
+  now: "#4493f8"
+  now-tint: "#121d2f"
+  attn: "#d29922"
+  del-bg: "#25171c"
+  del-fg: "#f85149"
+  danger: "var(--nx-del-fg)"
+  c0: "var(--nx-surface)"
+  c1: "#033a16"
+  c2: "#196c2e"
+  c3: "#2ea043"
+  c4: "#56d364"
+  ok: "#238636"
+  ok-fg: "#3fb950"
+  on-ok: "#ffffff"
+  ok-press: "var(--nx-c2)"
+  ok-hover: "color-mix(in srgb, var(--nx-ok) 85%, var(--nx-bg))"
+  on-acc: "#0d1117"
+  add-bg: "#12261e"
+  add-fg: "var(--nx-ok-fg)"
+  s1: "#3fb950"
+  s2: "#4493f8"
+  s3: "#db6d28"
+  s4: "#ab7df8"
+  s5: "#db61a2"
+  s6: "#39c5cf"
+  s7: "#d29922"
+  s8: "#8b949e"
+  s9: "#a5d6ff"
+  body-0: "#262c36"
+  body-inert: "#1b222c"
+  media-ground: "#ffffff"
+  bg-light: "#fcfcfd"
+  surface-light: "#f6f8fa"
+  raised-light: "#eff2f5"
+  border-light: "#d1d9e0"
+  fg-light: "#1f2328"
+  muted-light: "#59636e"
+  faint-light: "#818b98"
+  backdrop-light: "rgb(31 35 40 / 0.5)"
+  now-light: "#0969da"
+  now-tint-light: "#eef5fe"
+  attn-light: "#9a6700"
+  del-bg-light: "#ffebe9"
+  del-fg-light: "#b3202b"
+  c0-light: "#eff2f5"
+  c1-light: "#aceebb"
+  c2-light: "#4ac26b"
+  c3-light: "#2da44e"
+  c4-light: "#116329"
+  ok-light: "#1f883d"
+  ok-fg-light: "#1a7f37"
+  on-ok-light: "#ffffff"
+  ok-press-light: "color-mix(in srgb, var(--nx-ok) 70%, var(--nx-fg))"
+  ok-hover-light: "color-mix(in srgb, var(--nx-ok) 85%, var(--nx-fg))"
+  on-acc-light: "#ffffff"
+  add-bg-light: "#dafbe1"
+  s1-light: "#1a7f37"
+  s2-light: "#0969da"
+  s3-light: "#bc4c00"
+  s4-light: "#8250df"
+  s5-light: "#bf3989"
+  s6-light: "#1b7c83"
+  s7-light: "#9a6700"
+  s8-light: "#6e7781"
+  s9-light: "#0a3069"
+  body-0-light: "#dde3e9"
+  body-inert-light: "#eaeef2"
+typography:
+  body:
+    fontFamily: 'var(--font-mona-sans, "Mona Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+    fontSize: "17px"
+    lineHeight: 1.29
+    letterSpacing: "-0.01em"
+  display:
+    fontSize: "56px"
+    fontWeight: 700
+    lineHeight: 1
+    letterSpacing: "-0.02em"
+  entry-title:
+    fontSize: "28px"
+    fontWeight: 700
+    lineHeight: 1.15
+    letterSpacing: "-0.015em"
+  today-title:
+    fontSize: "26px"
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: "-0.01em"
+  headline:
+    fontSize: "24px"
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: "-0.01em"
+  live-figure:
+    fontSize: "22px"
+    fontWeight: 700
+    lineHeight: 1.1
+  title:
+    fontSize: "17px"
+    fontWeight: 700
+    lineHeight: 1.3
+  row-title:
+    fontSize: "15px"
+    fontWeight: 500
+    lineHeight: 1.3
+  box-head:
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: 1.3
+  button:
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: 1.2
+  input:
+    fontSize: "16px"
+  secondary:
+    fontSize: "13px"
+    lineHeight: 1.3
+  label:
+    fontSize: "12px"
+    fontWeight: 600
+  tab:
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1
+rounded:
+  nx-r: "6px"
+  nx-r-overlay: "12px"
+spacing:
+  bottom-nav-height: "3.5rem"
+  safe-bottom: "env(safe-area-inset-bottom, 0px)"
+  safe-top: "env(safe-area-inset-top, 0px)"
+components:
+  button:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.fg}"
+    typography: "{typography.button}"
+    rounded: "{rounded.nx-r}"
+    padding: "0 14px"
+    height: "44px"
+  button-press:
+    backgroundColor: "{colors.raised}"
+  button-primary:
+    backgroundColor: "{colors.ok}"
+    textColor: "{colors.on-ok}"
+    rounded: "{rounded.nx-r}"
+    padding: "0 14px"
+    height: "44px"
+  button-primary-press:
+    backgroundColor: "{colors.ok-press}"
+  button-primary-hover:
+    backgroundColor: "{colors.ok-hover}"
+  button-tinted:
+    backgroundColor: "{colors.add-bg}"
+    textColor: "{colors.fg}"
+  button-danger:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.danger}"
+  button-ghost:
+    backgroundColor: "transparent"
+    textColor: "{colors.fg}"
+  button-sm:
+    padding: "0 10px"
+    height: "44px"
+  button-xs:
+    padding: "0 8px"
+    height: "44px"
+  icon-button:
+    textColor: "{colors.fg}"
+    rounded: "{rounded.nx-r}"
+    width: "44px"
+    height: "44px"
+  link:
+    textColor: "{colors.now}"
+    height: "44px"
+  input:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.fg}"
+    typography: "{typography.input}"
+    rounded: "{rounded.nx-r}"
+    padding: "0 12px"
+    height: "44px"
+  box:
+    rounded: "{rounded.nx-r}"
+  box-head:
+    backgroundColor: "{colors.surface}"
+    typography: "{typography.box-head}"
+    padding: "10px 12px"
+  row:
+    textColor: "{colors.fg}"
+    padding: "8px 12px"
+    height: "52px"
+  row-press:
+    backgroundColor: "{colors.raised}"
+  row-danger:
+    textColor: "{colors.danger}"
+  label:
+    textColor: "{colors.muted}"
+    typography: "{typography.label}"
+    rounded: "99px"
+    padding: "0 8px"
+    height: "22px"
+  chip:
+    textColor: "{colors.muted}"
+    typography: "{typography.label}"
+    rounded: "99px"
+    padding: "0 7px"
+    height: "20px"
+  chip-up:
+    backgroundColor: "{colors.add-bg}"
+    textColor: "{colors.ok-fg}"
+  count:
+    backgroundColor: "{colors.raised}"
+    textColor: "{colors.muted}"
+    rounded: "99px"
+    padding: "0 8px"
+  check:
+    rounded: "{rounded.nx-r}"
+    size: "24px"
+  check-done:
+    backgroundColor: "{colors.ok}"
+    textColor: "{colors.on-ok}"
+  switch-track:
+    backgroundColor: "{colors.raised}"
+    rounded: "99px"
+    width: "40px"
+    height: "22px"
+  switch-track-on:
+    backgroundColor: "{colors.ok}"
+  segmented:
+    backgroundColor: "{colors.raised}"
+    rounded: "{rounded.nx-r}"
+    padding: "2px"
+  segmented-selected:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.fg}"
+  stepper:
+    backgroundColor: "{colors.surface}"
+    typography: "{typography.live-figure}"
+    rounded: "{rounded.nx-r}"
+    height: "48px"
+  tab:
+    textColor: "{colors.muted}"
+    typography: "{typography.tab}"
+    height: "44px"
+  tab-active:
+    textColor: "{colors.fg}"
+  tab-pill:
+    backgroundColor: "{colors.ok}"
+    textColor: "{colors.on-ok}"
+    rounded: "99px"
+    width: "52px"
+    height: "30px"
+  sheet:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.nx-r-overlay}"
+    padding: "0 16px"
+  dialog:
+    backgroundColor: "{colors.bg}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.nx-r-overlay}"
+    padding: "16px"
+    width: "min(88vw, 320px)"
+  toast:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.fg}"
+    rounded: "{rounded.nx-r}"
+    padding: "10px 14px"
+  graph-square:
+    backgroundColor: "{colors.c0}"
+    rounded: "2px"
+  diff-was:
+    backgroundColor: "{colors.del-bg}"
+    textColor: "{colors.del-fg}"
+    rounded: "3px"
+    padding: "0 4px"
+  diff-now:
+    backgroundColor: "{colors.add-bg}"
+    textColor: "{colors.add-fg}"
+    rounded: "3px"
+    padding: "0 4px"
+  page:
+    width: "560px"
+    padding: "calc(var(--sat) + 8px) 16px 24px"
+---
+
+# Design System: CycleFit
+
+## Overview
+
+**Creative North Star: "Contribution log"**
+
+Training is drawn as a contribution graph. Every trained day is a square and every finished set deepens it one level, so the history is the interface. The screens sit on neutral grounds and are built from one structural piece: a box with a 1px border, 6px corners and a grey header over its rows. Colour carries three meanings and nothing else. One four-level ramp means work done. Blue (`now`) means where you are now: today's square, the current set, the text caret and keyboard focus. Red appears as the old value in a diff and for errors and danger; the one exception is the chip that marks a deload week (Chips).
+
+The world is dense and quiet. It is read at arm's length between sets, one-handed, with a few seconds of attention, so every control is at least 44px tall and every value sits in a row a thumb can hit. Planning, review, stats and settings use the same boxes and rows at the same density. Dark and light themes both ship. Eight accents are kept, each a four-shade ramp that re-tunes only the ramp, never the grounds; lime is the default.
+
+The app mark is "The fortnight": two weeks of seven days, each a square shaded on the ramp, drawn from the same tokens as the graph so it follows the accent and the theme. It depends on no letter of the product name.
+
+**Key Characteristics:**
+
+- Neutral grounds, 1px bordered boxes with 6px corners (12px for overlays), a grey header over each box's rows.
+- One four-level ramp for work done; blue for now; red only for the old value, errors and danger.
+- Eight accents, each re-tuning only the ramp; lime by default; dark and light themes.
+- Mona Sans throughout, sentence case throughout, proportional figures inside pages.
+- 44px minimum tap height on everything a finger reaches.
+- Motion for state changes only, and none under prefers-reduced-motion.
+
+## Colors
+
+A GitHub-like neutral palette with one working ramp, one "now" blue and red held back for loss and danger.
+
+### Primary
+
+- **Lime work ramp** (`c0` to `c4`): the four levels of work done, plus `c0` for an empty day. Fills the graph's squares, the cycle strip on the workout header, the fortnight mark and a day's square as its sets go in. A level is a measure of work, never decoration.
+- **Filled control green** (`ok`): the one filled control per view: the primary button, a done check, a switch that is on, the centre tab pill. Text on it is `on-ok`. Under a finger it takes `ok-press`; under a pointer, `ok-hover`.
+- **Ramp as text** (`ok-fg`): the ramp colour used as text on a ground: links in running text, a "go" icon button, a row's check mark, the slider fill. `on-acc` is text on an `ok-fg` fill.
+- **Added value** (`add-bg`, `add-fg`): the new value in a diff, the tinted button and the "up" chip.
+
+### Secondary
+
+- **Now blue** (`now`, `now-tint`): where you are now. Today's square and the current set carry a 2px ring of it; the caret, the keyboard focus ring, a text link, the pressed underline tab and the recording ring on the centre tab pill use it. `now-tint` is its quiet wash behind a note that speaks to the current moment.
+- **Waiting amber** (`attn`): something waiting on you, such as a run that needs a file or a review. It is a state marker, not an accent.
+
+### Tertiary
+
+- **Old value red** (`del-bg`, `del-fg`): the value that goes in the engine's two-line diff. `danger` points at the same red for destructive actions and error text, so the choice is made once.
+- **Chart series** (`s1` to `s9`): the data hues for a chart that stacks categories (the volume trend's regions), each 3:1 or better on the chart ground in both themes. The set carries no red.
+- **Body map grounds** (`body-0`, `body-inert`): an untrained muscle region, and the parts that carry no training at all.
+
+### Neutral
+
+- **Ground** (`bg`): the page, sheets, dialogs, inputs, the tab bar and the workout header.
+- **Box header grey** (`surface`): box headers, a button at rest, the stepper, toasts.
+- **Pressed grey** (`raised`): the pressed state, pills, counts, tracks, the segmented control's well.
+- **Line** (`border`): every 1px box border, row divider and bar rule.
+- **Ink** (`fg`) and **Secondary ink** (`muted`): text and secondary text; `muted` clears 4.5:1 on every ground.
+- **Faint outline** (`faint`): outlines of empty controls (an unchecked box, an off switch) and scrollbars. Never text.
+- **Backdrop** (`backdrop`): the dim behind a sheet or dialog.
+- **Media ground** (`media-ground`): white behind the exercise animations, which are drawn on white.
+
+Every light value is the `-light` key of the same name, switched on `:root[data-theme="light"]`.
+
+### Named Rules
+
+**The Three Meanings Rule.** The ramp means work done, blue means now, red means the old value or danger (the deload chip is the one exception). Outside the waiting amber, the chart series and the body map, no other colour appears on the screen.
+
+**The Ramp-Only Accent Rule.** Each of the eight accents (lime, sky, orange, violet, pink, red, teal, gold) keeps lime's lightness at every level and swaps only the hue. Only `c1` to `c4`, `ok`, `ok-fg`, `on-ok`, `on-acc` and `add-bg` move; the grounds stay the same under every accent, and so does "now" except under sky, where it falls back to the ink. Under red, the diff's old line goes neutral and `danger` takes the ramp's text colour.
+
+**The One Filled Control Rule.** Only `ok` fills a control. Everything else is a ground, a line or ink.
+
+## Typography
+
+**Display Font:** Mona Sans (with -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)
+**Body Font:** Mona Sans
+**Label/Mono Font:** ui-monospace, "SF Mono", Menlo, monospace, only for text that must show every character distinctly: a pasted token, the invite link, the licence text and a failed operation's payload.
+
+**Character:** One grotesque at every size, weight doing the hierarchy. Tight tracking (-0.01em) on the body and the headings keeps it compact at arm's length.
+
+### Hierarchy
+
+- **Display** (700, 56px, 1): the running work timer's clock. Nothing else is this big.
+- **Entry title** (700, 28px, 1.15): the heading under the mark on sign-in, register and install.
+- **Today title** (700, 26px, 1.2): the greeting on Today.
+- **Headline** (700, 24px, 1.2): a page's `h1` and the workout header's session name.
+- **Live figure** (700, 22px): a stepper's value and the rest clock.
+- **Title** (700, 17px, 1.3): a sheet's or dialog's heading.
+- **Body** (17px, 1.29, -0.01em): the page base.
+- **Row title** (500, 15px, 1.3) and **Secondary** (13px, 1.3, muted): a row's two lines.
+- **Box head** (600, 14px, 1.3) and **Button** (600, 14px, 1.2).
+- **Input** (16px): text fields, which keeps iOS from zooming on focus.
+- **Label** (600, 12px): pill labels, chips, stepper labels.
+- **Tab** (500, 11px, 1; 600 when current): the tab bar's names.
+
+### Named Rules
+
+**The Sentence Case Rule.** The app uses sentence case throughout: buttons, headings, labels, box heads, tabs. No Title Case, and no uppercase labels.
+
+**The Proportional Figures Rule.** Inside pages, sheets and toasts, figures are proportional by default; Mona Sans draws its tabular zero dotted, which reads as code in a sentence. Only numbers that change in place or line up in columns (clocks, set cells, the set count, diff values) opt into tabular figures. Chrome outside a page (the bars, the coach) lines its figures up.
+
+## Layout
+
+A single column, `560px` at most, centred, padded 16px at the sides, 8px below the top safe area and 24px at the bottom. The same column holds the tab bar row, the rest dock and the coach panel, so every screen has one edge. Long text measures 65ch at most.
+
+Boxes stack in the column, typically 12px apart; inside a box, rows are divided by a 1px line and padded 8px to 12px at the sides. Gaps step through 2, 4, 6, 8, 10 and 12px; 8px is the common one.
+
+The tab bar is fixed at the bottom, `bottom-nav-height` tall plus the bottom safe area, five equal columns. While a rest is owed, the rest dock sits on top of it as one strip, and the page pads itself so its last line clears both. The workout header is sticky and owns the top safe area itself.
+
+Wider screens keep the column. At 600px and up the library's facets and lists spread; at 48rem the coach panel changes shape; at 1000px sheets become a 640px centred panel with side borders and the dialog widens to 360px. Hover styles apply only where there is a pointer (`hover: hover`); a finger gets the press state instead.
+
+## Elevation & Depth
+
+The world is flat. Depth is carried by lines and three grey steps (`bg`, `surface`, `raised`), not by shadow. The one shadow, `0 8px 24px` at low alpha (`--nx-shadow`), belongs to things that float over the page: the dialog, the toast, the coach bubble and panel, and the chart tooltip. A sheet rises over a backdrop with a top border and no shadow; the coach panel, which floats without a backdrop, keeps both.
+
+Rings are not elevation: today's square, the current set and the recording tab pill draw a 1px gap in the ground colour and then a ring of `now`.
+
+### Shadow Vocabulary
+
+- **Float** (`box-shadow: var(--nx-shadow)`): the dialog, the toast, the coach bubble and panel, and the chart tooltip only.
+
+### Named Rules
+
+**The Line Before Shadow Rule.** A box is separated from the page by its 1px border. A shadow means the thing floats over the page; a box in the page's flow never takes one.
+
+## Shapes
+
+Corners are 6px (`nx-r`) on boxes, buttons, inputs, checks, the stepper, the segmented control and focus rings; 12px (`nx-r-overlay`) on overlays: the dialog and the top corners of a sheet. The graph's squares and the fortnight mark's cells are 2px, the diff's inline values 3px. Pills (labels, chips, counts, the tab pill, the switch track, the sheet grab) are fully round (99px); knobs and dots are circles.
+
+Borders are 1px `border`. Buttons, labels and chips draw theirs as an inset line so a filled control can drop it. Lines that draw a box are 1px. 2px is kept for state: the focus ring, the current-day ring, the pressed underline tab, a focused field's or stepper's inset ring, the recording tab pill's ring, and a missed or failed mark.
+
+## Components
+
+Precise and plain: a control looks like a box or a line until it is on, and on is the one green fill.
+
+### Buttons
+
+- **Shape:** gently squared (6px), 44px tall at every size.
+- **Default:** header grey with an inset 1px line, ink text, 14px semibold, 14px sides. Pressed: pressed grey.
+- **Primary:** filled green (`ok`) with `on-ok` text and no line; `ok-press` under a finger, `ok-hover` under a pointer. One per view.
+- **Tinted:** the added-value wash with a 40% ramp line, for a secondary positive action.
+- **Danger:** default shape with `danger` text.
+- **Ghost:** no ground and no line, pressed grey when pressed, for Edit and inline actions.
+- **Small / extra small:** 13px or 12px type, 10px or 8px sides, the same 44px target.
+- **Icon button:** 44px square, 20px icon; the "go" variant draws the icon in `ok-fg` at a heavier stroke.
+- **Disabled:** half opacity.
+
+### Chips
+
+- **Label:** a 22px pill with an inset line, muted 12px semibold, optionally led by an 8px ring dot that fills with `now` while sending.
+- **Chip:** a 20px pill for a set's kind or a change's kind. The "up" chip takes the added-value wash; the partner chip is pressed grey in ink; the warn chip takes the removed-value wash and marks a removed item or a deload week.
+- **Count:** a pressed-grey pill with a muted number.
+
+### Cards / Containers
+
+- **Corner Style:** 6px.
+- **Background:** the page ground; the header is header grey.
+- **Shadow Strategy:** none (see Elevation & Depth).
+- **Border:** 1px `border`, content clipped to the corners.
+- **Internal Padding:** header 10px 12px, 14px semibold; rows 8px 12px, at least 52px tall. A footer note sits under the box in 13px muted.
+- **Rows:** an optional 28px icon tile on pressed grey, a title and a muted subtitle, then a muted value, a chevron or an `ok-fg` check. A row that navigates is a link, a row that acts is a button, and a tappable row takes pressed grey. A danger row is `danger` text.
+
+### Inputs / Fields
+
+- **Style:** the page ground, 1px line, 6px corners, 44px tall, 16px text, muted placeholder. Text areas start at 88px. Search puts a 16px muted magnifier inside the left edge and its own 44px clear button on the right.
+- **Focus:** the line turns `now` and doubles with an inset 1px ring.
+- **Error / Disabled:** the line turns `danger` with a 13px `danger` message under the field; disabled is half opacity.
+- **Stepper:** header grey, 56px minus and plus cells divided by lines, a 22px bold value and a 12px muted unit; the value's focus is an inset 2px `now` ring.
+- **Segmented:** a pressed-grey well with 2px padding; the chosen segment is the page ground with an inset line, ink and semibold.
+- **Check:** a 24px square in a 44px target, a 1.5px `faint` outline when empty, filled `ok` with an `on-ok` tick when done.
+- **Switch:** a 40 by 22px pill track, `faint` outline when off, `ok` when on, the knob sliding 18px.
+- **Slider:** a 6px pressed-grey track with an `ok-fg` fill and a 20px ink knob.
+
+### Navigation
+
+- **Tab bar:** five tabs, 11px medium muted with a 22px icon; the current tab is ink, semibold, with a 2px stroke. The centre tab is a 52 by 30px green pill (start or resume the workout), carrying a `now` ring while a workout is under way.
+- **Underline tabs:** a view switch inside a bar (Focus and Overview on the workout) marks the pressed view with a 2px `now` underline.
+- **Page header:** a 24px bold title with actions on the right; the workout header is sticky, with the session name, the elapsed clock, labels and the cycle strip.
+- **Links:** `now` blue, 14px semibold, underlined at a 2px offset; the underline thickens to 2px under a pointer. Links in running text take `ok-fg` with no underline.
+
+### Sheets, dialogs, toasts
+
+Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a 32 by 4px grab and a 17px bold heading. Dialogs are a 12px-cornered bordered box with the float shadow, 16px padding. Toasts are a header-grey bordered box above the tab bar, 14px medium, fading and lifting 4px in 150ms.
+
+### Contribution graph (signature)
+
+A square a day, a column a week, six months across, oldest on the left. Squares are 2px-cornered, filled from `c0` to `c4` by the work they held; this cycle's squares carry a muted inset outline, future days are empty, and today carries the `now` ring. The same squares, 10px, make the fourteen-day cycle strip on the workout header, where today fills up the ramp as its sets go in.
+
+### The diff (signature)
+
+A changed load reads as the lines of a diff with its reason: the old value on the old-value red wash, the new value on the added-value wash, both 3px-cornered and in tabular figures, the reason in muted text beneath.
+
+### The fortnight mark
+
+Two rows of seven 10px cells with 3px gaps and 2px corners, rest days raised a step off the ground with a 1px line, work days on the ramp. It heads the entry screens at 110px wide and is the app icon.
+
+### Entry and set-up screens
+
+Sign-in and register are a narrow 400px column under the mark: the entry title, a muted lead, and their fields in a box that deliberately has no box head. That is the entry screens' choice, not an omission. The onboarding flow ends in an "answers" box, headed "Your answers", listing each finished step as a row with its summary and a ghost Edit button per step.
+
+### Icons
+
+One stroke-based set on a 24px grid, round caps and joins, stroke width 1.7 by default (2 to 2.4 where a control is on or small), sized 1em and coloured by the text around it. No emoji anywhere in the chrome.
+
+### Motion
+
+State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets and the rest dock rise over 220ms (`--nx-med`), all on `cubic-bezier(0.25, 1, 0.5, 1)`. Marking a set done fills its check and deepens today's square in one 150ms fill. No entrance or loading choreography. Under prefers-reduced-motion every animation and transition is off.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** build every screen from bordered boxes: 1px `border`, 6px corners, a header-grey head over rows divided by 1px lines.
+- **Do** keep every tappable control at least 44px tall, whatever its type size.
+- **Do** use the ramp only for work done, `now` only for where the user is, and red only for the old value, errors and danger.
+- **Do** draw keyboard focus as the 2px `now` outline at a 2px offset. Inside a box that clips its rows, draw it inset (`outline-offset: -2px`) as the run links and the coach starters do; the rows that still ring outside their box are a known gap.
+- **Do** write buttons, headings, labels and box heads in sentence case.
+- **Do** set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.
+- **Do** make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.
+- **Do** keep motion to state changes (150ms or 220ms) and turn it all off under prefers-reduced-motion.
+
+### Don't:
+
+- **Don't** let an accent touch the grounds, the lines or "now"; an accent re-tunes the ramp and nothing else.
+- **Don't** fill any control but the one `ok` control, and don't add a hue beyond the ramp, now, the old-value red, the waiting amber and the chart series.
+- **Don't** use `faint` for text.
+- **Don't** put a shadow on anything at rest; shadow is for what floats: the dialog, the toast, the coach bubble and panel, and the chart tooltip.
+- **Don't** use Title Case or uppercase labels.
+- **Don't** add a box head to the sign-in or register screens.
+- **Don't** use emoji or text glyphs as icons.

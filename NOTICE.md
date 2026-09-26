@@ -5,10 +5,11 @@ CycleFit — Copyright (C) 2026 CycleFit contributors. Licensed under the
 
 ## Derived from openGym
 
-CycleFit's frontend design system (design tokens, component CSS, icon paths,
-form controls, sheet and toast behaviour, tab bar and rest-timer bar) and its
-progression module are derived from **openGym**, Copyright (C) 2026 Duarte
-Santos, licensed under the GNU AGPL v3.0.
+CycleFit's progression module, and a few other files (the Stats heatmap grid
+and muscle-region model, the icon paths, the body map, the sheet store, applying
+the appearance, and four screens' markup), are derived from **openGym**,
+Copyright (C) 2026 Duarte Santos, licensed under the GNU AGPL v3.0. CycleFit's
+visual design is its own and copies nothing from openGym's.
 
 - Source: `github.com/arvids-unavailable/openGym` (a mirror; the original
   `DuarteSantos8/openGym` no longer resolves)
@@ -26,8 +27,8 @@ naming the openGym path and this commit, for example:
 ```
 
 The unit test `tests/unit/derived-file-headers.test.ts` enforces that
-convention. The inventory of what is copied lives in
-[`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md). CycleFit is not a fork of
+convention and pins the list of derived files; why each one is still derived is
+in [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) §7. CycleFit is not a fork of
 openGym: it keeps its own server, data model, offline sync and AI layers.
 
 ## Body diagram geometry (MuscleMap)

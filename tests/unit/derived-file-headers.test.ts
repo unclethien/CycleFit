@@ -30,19 +30,8 @@ const LICENCE = /AGPL-3\.0/;
  * so a derivation cannot appear unannounced either.
  */
 const DERIVED_FILES = [
-  "src/app/globals.css",
   "src/components/body-map.tsx",
   "src/components/body-paths.ts",
-  "src/components/controls/button.tsx",
-  "src/components/controls/check.tsx",
-  "src/components/controls/list.tsx",
-  "src/components/controls/number-field.tsx",
-  "src/components/controls/segmented.tsx",
-  "src/components/controls/select-row.tsx",
-  "src/components/controls/slider.tsx",
-  "src/components/controls/stepper.tsx",
-  "src/components/controls/switch.tsx",
-  "src/components/controls/text-field.tsx",
   "src/components/icon.tsx",
   "src/components/nx/media.tsx",
   "src/domain/muscles/body-regions.ts",
