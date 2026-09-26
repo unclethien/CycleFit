@@ -11,6 +11,7 @@ import {
 } from "@/features/onboarding/onboarding-form";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
+import { dayDate } from "@/lib/cycles/describe";
 import { MAX_START_OFFSET_DAYS, shiftDate } from "@/lib/cycles/start-date";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { onboardingSchema } from "@/lib/onboarding/profile";
@@ -535,6 +536,41 @@ describe("onboarding form", () => {
     ).toMatchObject({ startsOn: shiftDate(todayLocalDate(), 7) });
   });
 
+  it("says how long the first cycle runs and where it ends", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await fillValidForm(user);
+
+    /** The first date after today that falls on this Sunday-based weekday. */
+    function next(weekday: number): string {
+      for (let days = 1; ; days += 1) {
+        const date = shiftDate(todayLocalDate(), days);
+        if (new Date(`${date}T00:00:00Z`).getUTCDay() === weekday) return date;
+      }
+    }
+
+    const cases = [
+      { startsOn: next(3), days: 12, explained: true },
+      { startsOn: next(5), days: 17, explained: true },
+      { startsOn: next(1), days: 14, explained: false },
+    ];
+
+    for (const { startsOn, days, explained } of cases) {
+      fireEvent.change(screen.getByTestId("onboarding-starts-on"), {
+        target: { value: startsOn },
+      });
+
+      const note = screen.getByTestId("onboarding-cycle-length").textContent ?? "";
+      const sunday = shiftDate(startsOn, days - 1);
+      expect(new Date(`${sunday}T00:00:00Z`).getUTCDay()).toBe(0);
+      expect(note).toContain(
+        `Your first cycle runs ${String(days)} days, through ${dayDate(startsOn, days - 1)}`,
+      );
+      expect(note.includes("so the next one starts on a Monday")).toBe(explained);
+      expect(note).toContain("Today is fine");
+    }
+  });
+
   it("refuses a start date in the past, and sends nothing", async () => {
     const user = userEvent.setup();
     renderForm();
@@ -618,13 +654,20 @@ describe("onboarding form", () => {
 
   it("onboards without a zone when the device will not report one", async () => {
     const user = userEvent.setup();
-    // A browser whose Intl gives nothing usable. The field is optional so the
+    // A browser whose Intl reports no zone. The field is optional so the
     // deployment default registration wrote stands, rather than blocking setup.
-    const formatter = vi
-      .spyOn(Intl, "DateTimeFormat")
-      .mockImplementation(
-        () => ({ resolvedOptions: () => ({ timeZone: "" }) }) as Intl.DateTimeFormat,
-      );
+    // It still formats dates, which the start step's copy does.
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+    const formatter = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) {
+      const real = new RealDateTimeFormat(locales, options);
+      return {
+        format: (date?: Date | number) => real.format(date),
+        resolvedOptions: () => ({ ...real.resolvedOptions(), timeZone: "" }),
+      } as Intl.DateTimeFormat;
+    });
 
     try {
       renderForm();

@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { firstCycleDayCount } from "@/lib/cycles/cycle-length";
 import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
@@ -178,8 +179,8 @@ describe("POST /api/cycles/generate", () => {
       .from(trainingCycles)
       .where(eq(trainingCycles.id, body.cycleId));
     expect(cycle?.startsOn).toBe(startsOn);
-    // Fourteen days inclusive of both ends.
-    expect(cycle?.endsOn).toBe(daysFromToday(20));
+    // A first cycle runs through the nearest Sunday, both ends included.
+    expect(cycle?.endsOn).toBe(daysFromToday(6 + firstCycleDayCount(startsOn)));
   });
 
   it("starts today when the caller names no day", async () => {

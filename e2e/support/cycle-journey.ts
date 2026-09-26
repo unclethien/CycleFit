@@ -13,8 +13,8 @@ import { E2E_DATABASE_URL } from "./reset-database";
 
 /**
  * The steps every review journey needs before there is anything to review:
- * a registered user, a profile, a fortnight of plan with one workout logged
- * against it, and a way to move that fortnight into the past.
+ * a registered user, a profile, a cycle of plan with one workout logged
+ * against it, and a way to move that cycle into the past.
  *
  * Shared between the deterministic review journey and the model-planned one
  * because they are the same setup — a second copy would drift on the fixture
@@ -22,14 +22,11 @@ import { E2E_DATABASE_URL } from "./reset-database";
  * two different cycles while claiming to compare deployments.
  *
  * Each helper drives the browser the way a person would; the only thing done
- * behind the app's back is ageing the cycle, which is a fortnight of calendar
- * no form can enter.
+ * behind the app's back is ageing the cycle, which is weeks of calendar no
+ * form can enter.
  */
 
-export const CYCLE_DAYS = 14;
 export const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
-/** One day past the cycle's last, so its window is closed and not merely over. */
-export const AGE_DAYS = 15;
 
 export async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
@@ -41,34 +38,89 @@ export async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> 
 }
 
 /**
- * Moves a cycle and everything logged against it `AGE_DAYS` back.
+ * How long a first cycle starting on `startsOn` runs: through the nearest
+ * Sunday, so the next one starts on a Monday.
+ *
+ * Written out as a table on purpose, so the browser journeys check the app's
+ * rule against the product decision rather than against the app's own code.
+ */
+export function expectedFirstCycleDays(startsOn: string): number {
+  // Sunday first, as getUTCDay counts.
+  const DAYS_BY_START_WEEKDAY = [15, 14, 13, 12, 11, 17, 16];
+  return DAYS_BY_START_WEEKDAY[new Date(`${startsOn}T00:00:00Z`).getUTCDay()]!;
+}
+
+/**
+ * How many days the plan in the editor has.
+ *
+ * A first cycle ends on the nearest Sunday, so its length depends on the
+ * weekday the suite runs on (11 to 17 days). Journeys count the day cards the
+ * editor rendered rather than assuming a fortnight.
+ */
+export async function editorDayCount(page: Page): Promise<number> {
+  const cards = page.getByTestId(/^day-card-\d+$/);
+  await expect(cards.first()).toBeVisible({ timeout: 20_000 });
+  return cards.count();
+}
+
+/**
+ * Moves a cycle and everything logged against it back by its own length plus
+ * one day, so its window is closed and not merely over.
  *
  * The whole history moves together. Shifting only the window would leave
  * today's session outside it, and the review reads sessions by the local date
- * they started on — the cycle would come back measured as fourteen empty days,
+ * they started on — the cycle would come back measured as empty days,
  * which is a different journey from the ones these helpers serve.
  */
 export async function ageCycle(cycleId: string): Promise<void> {
   await withPool(async (pool) => {
+    const { rows } = await pool.query<{ shift: number }>(
+      "select (ends_on - starts_on) + 2 as shift from training_cycles where id = $1",
+      [cycleId],
+    );
+    const shift = rows[0]?.shift;
+    if (shift === undefined) throw new Error(`No cycle ${cycleId} to age`);
+
     await pool.query(
       `update training_cycles
           set starts_on = starts_on - $2::int, ends_on = ends_on - $2::int
         where id = $1`,
-      [cycleId, AGE_DAYS],
+      [cycleId, shift],
     );
     await pool.query(
       `update workout_sessions
           set started_at = started_at - make_interval(days => $2::int),
               completed_at = completed_at - make_interval(days => $2::int)
         where cycle_id = $1`,
-      [cycleId, AGE_DAYS],
+      [cycleId, shift],
     );
     // Records are counted inside the window too, so they follow their sets.
     await pool.query(
       `update personal_records
           set achieved_at = achieved_at - make_interval(days => $1::int)`,
-      [AGE_DAYS],
+      [shift],
     );
+  });
+}
+
+/**
+ * Gives the signed-in user a finished cycle ten weeks back, so the next plan
+ * they build is a regular fourteen-day cycle whatever weekday it starts on.
+ *
+ * For journeys about a control whose rules read plan weeks, such as "rest
+ * today". A first cycle ends on a Sunday, so a Saturday or Sunday start has a
+ * lead-in week of one or two days with no later day to take a rest day from,
+ * and those journeys would pass or fail by the weekday the suite runs on.
+ */
+export async function seedEarlierCycle(): Promise<void> {
+  await withPool(async (pool) => {
+    const { rowCount } = await pool.query(
+      `insert into training_cycles (id, user_id, status, starts_on, ends_on, goal, source)
+       select gen_random_uuid(), id, 'completed', current_date - 70, current_date - 57,
+              'Earlier cycle', 'manual'
+         from users`,
+    );
+    if (rowCount !== 1) throw new Error("seedEarlierCycle expects exactly one user");
   });
 }
 
@@ -121,6 +173,7 @@ export type ExerciseTargets = {
 
 /**
  * A manual cycle with one workout on day 0 and rest for the rest of it,
+ * however many days the first cycle runs for the weekday it starts on,
  * activated so that day 0 is today.
  *
  * Onboarding's own generated proposal is discarded first. That is not
@@ -132,15 +185,24 @@ export type ExerciseTargets = {
  * picker leaves a new exercise on manual progression with no weight, and the
  * engine is never consulted about a manual row, so the fortnight it plans next
  * is the same fortnight again.
+ *
+ * `regularCycle` puts a finished cycle behind the user first (`seedEarlierCycle`),
+ * so this one is fourteen days from today. A journey about the next cycle needs
+ * that: the next cycle reads the fourteen days ending on this one's last date,
+ * and on a first cycle of any other length day 0 — the only workout here —
+ * falls outside them.
  */
 export async function buildAndActivate(
   page: Page,
   targets: ExerciseTargets = {},
+  options: { regularCycle?: boolean } = {},
 ): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   await page.getByTestId("delete-cycle").click();
   await page.getByTestId("delete-cycle-confirmed").click();
   await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  if (options.regularCycle === true) await seedEarlierCycle();
 
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
@@ -186,7 +248,8 @@ export async function buildAndActivate(
     await page.getByTestId("exercise-settings-done-0-0").click();
   }
 
-  for (let dayIndex = 1; dayIndex < CYCLE_DAYS; dayIndex += 1) {
+  const dayCount = await editorDayCount(page);
+  for (let dayIndex = 1; dayIndex < dayCount; dayIndex += 1) {
     await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
   }
 

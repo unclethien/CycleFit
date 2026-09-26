@@ -71,7 +71,7 @@ test.describe("rotating an exercise the user does not enjoy", () => {
     try {
       await register(page, "Rotator");
       await onboard(page, { novelty: "fresh" });
-      const cycleId = await buildAndActivate(page, TARGETS);
+      const cycleId = await buildAndActivate(page, TARGETS, { regularCycle: true });
 
       // --- the user says so on the library entry itself ---------------------
       await page.goto(`/library/${ACCESSORY.slug}`);
@@ -143,7 +143,7 @@ test.describe("rotating an exercise the user does not enjoy", () => {
     try {
       await register(page, "Creature of Habit");
       await onboard(page, { novelty: "consistent" });
-      const cycleId = await buildAndActivate(page, TARGETS);
+      const cycleId = await buildAndActivate(page, TARGETS, { regularCycle: true });
 
       await page.goto(`/library/${ACCESSORY.slug}`);
       await page.getByTestId("exercise-disliked").click();

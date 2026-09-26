@@ -257,7 +257,9 @@ external_id text, unique(source_id, entity_type, external_id).
 ## Domain: training cycles & planning (M2 manual, M4 AI)
 
 **training_cycles** — id, user_id FK, status enum(`draft`,`active`,`completed`,
-`archived`), starts_on date, ends_on date (= starts_on + 13), goal text,
+`archived`), starts_on date, ends_on date (the last date the cycle's days
+cover: starts_on + 13 for a fortnight, a Sunday 10 to 16 days on for a first
+cycle — PRODUCT_SPEC §12; written from the days, never recomputed), goal text,
 previous_cycle_id FK nullable, source enum(`manual`,`deterministic`,`ai`),
 plan_draft_id FK plan_drafts nullable (plan_drafts ships in the same phase —
 the AI first cycle moved ai_runs/plan_drafts into M2), approved_at
@@ -312,7 +314,7 @@ restores logging against approved historical evidence, not authority to change
 the current plan. This distinction keeps read access from becoming implicit
 training-change authorization.
 
-**workout_days** — id, cycle_id FK, day_offset int (0-13,
+**workout_days** — id, cycle_id FK, day_offset int (0 to the cycle's last,
 unique(cycle_id, day_offset)), name text, is_rest bool, estimated_minutes int,
 notes text.
 
@@ -549,7 +551,7 @@ older version is recomputed rather than read: a review is cheap to rebuild from
 the logs and a half-understood one is worse than none. One review per cycle
 (unique on cycle_id) because a late-recovered log makes the existing row stale
 and it is replaced in place — a second row would leave the screen choosing
-between two answers about the same fourteen days. Index (user_id).
+between two answers about the same days. Index (user_id).
 Deterministic only; AI never computes these.
 
 **allowed_actions** — id, cycle_review_id FK (cascade), action enum(`keep`,

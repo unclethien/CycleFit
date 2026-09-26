@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cycleDayCountOf,
   workoutSnapshotSchema,
   SNAPSHOT_KEYS,
   type WorkoutSnapshotPayload,
@@ -40,12 +41,17 @@ type Extends<A, B> = A extends B ? true : false;
  * accident without anything noticing.
  */
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
-// Legacy caches may omit provenance, the zone the copy was built for and the
-// day a waiting cycle begins. Every new server snapshot supplies all three.
+// Legacy caches may omit provenance, the cycle's length, the zone the copy was
+// built for and the day a waiting cycle begins. Every new server snapshot
+// supplies all four.
 type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan" | "preferences"> & {
   todayPlan:
-    | (Omit<NonNullable<WorkoutSnapshot["todayPlan"]>, "planRevision"> & {
+    | (Omit<
+        NonNullable<WorkoutSnapshot["todayPlan"]>,
+        "planRevision" | "cycleDayCount"
+      > & {
         planRevision?: number | undefined;
+        cycleDayCount?: number | undefined;
       })
     | null;
   preferences: Omit<
@@ -112,6 +118,7 @@ const populated: WorkoutSnapshot = {
     preparation: "cHJlcGFyYXRpb24tYm9keQ.c2lnbmF0dXJl",
     cycleId: "018f9c3a-0000-7000-8000-000000000002",
     cycleStartsOn: "2026-08-24",
+    cycleDayCount: 14,
     date: "2026-08-25",
     dayOffset: 1,
     workoutDayId: "018f9c3a-0000-7000-8000-000000000003",
@@ -257,6 +264,18 @@ describe("the snapshot wire contract", () => {
         todayPlan: { ...legacy, planRevision: 0 },
       }).todayPlan?.planRevision,
     ).toBe(0);
+  });
+  it("carries a first cycle's length and reads an older cache as fourteen days", () => {
+    const seventeen = workoutSnapshotSchema.parse({
+      ...populated,
+      todayPlan: { ...populated.todayPlan!, cycleDayCount: 17 },
+    }).todayPlan!;
+    expect(cycleDayCountOf(seventeen)).toBe(17);
+
+    const { cycleDayCount: _omitted, ...legacy } = populated.todayPlan!;
+    const cached = workoutSnapshotSchema.parse({ ...populated, todayPlan: legacy });
+    expect(cached.todayPlan).not.toHaveProperty("cycleDayCount");
+    expect(cycleDayCountOf(cached.todayPlan!)).toBe(14);
   });
   it("retains individual targets through JSON caching and falls back for unknown versions", () => {
     const wire = JSON.parse(JSON.stringify(populated));

@@ -8,11 +8,13 @@ import {
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
 import { sameBundle, type TargetBundle } from "@/domain/planning/edit-permissions";
+import { WEEK_TWO_GROUP_SUFFIX } from "@/domain/planning/mirror-week";
 import type { Unit } from "@/domain/progression/policies";
 import {
   needsManualSetProgression,
   type PlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
+import { CYCLE_DAY_COUNT, cycleEndDate, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { toKilograms } from "@/lib/workouts/load-units";
 import { setVariantFor, variantHasField } from "@/lib/workouts/modality";
 import type {
@@ -236,11 +238,13 @@ type DraftCounts = {
   refreshed: number;
 };
 
-const CYCLE_DAYS = 14;
-
 /** One reviewed day, on the offset it occupies in the cycle that follows. */
 export type RotatedPreviousDay = ReviewCycleDay & {
-  /** 0-13 within the new fortnight; `dayIndex` stays the old cycle's own. */
+  /**
+   * 0-13 within the new fortnight. `dayIndex` is the day's place in the
+   * reviewed window (`reviewWindow`), which is the old cycle's own offset
+   * whenever that cycle was fourteen days.
+   */
   dayOffset: number;
 };
 
@@ -254,6 +258,64 @@ export type RotatedPreviousCycle = {
 };
 
 /**
+ * The fourteen days of the reviewed cycle the next one is built from.
+ *
+ * A first cycle runs 11 to 17 days so that it ends on a Sunday; every cycle
+ * after it is a fortnight. The window always ends on the reviewed cycle's last
+ * day: its last fourteen days when it has at least fourteen, or its last full
+ * week twice when it is shorter, the second copy re-keying its groups (`~2`) so
+ * a draft's group ids stay unique. Its `startsOn` is the window's own first
+ * date and its `dayIndex` values run 0-13, so the weekday rotation below reads
+ * it exactly like a fortnight. A fourteen-day cycle is its own window.
+ */
+export function reviewWindow(previous: ReviewCycleStructure): ReviewCycleStructure {
+  const length = previous.days.length;
+  if (length === CYCLE_DAY_COUNT) return previous;
+
+  const days = [...previous.days].sort((a, b) => a.dayIndex - b.dayIndex);
+  // Days the window starts after the cycle does: negative for a short cycle,
+  // whose window reaches back before its first date.
+  const lead = length - CYCLE_DAY_COUNT;
+  const startsOn = cycleEndDate(previous.startsOn, lead + 1);
+
+  if (lead > 0) {
+    return {
+      ...previous,
+      startsOn,
+      days: days.slice(lead).map((day) => ({ ...day, dayIndex: day.dayIndex - lead })),
+    };
+  }
+
+  const lastWeek = days.slice(length - WEEK_DAY_COUNT);
+  return {
+    ...previous,
+    startsOn,
+    days: [
+      ...lastWeek.map((day, index) => ({ ...day, dayIndex: index })),
+      ...lastWeek.map((day, index) => repeatedReviewDay(day, index + WEEK_DAY_COUNT)),
+    ],
+  };
+}
+
+/** The window's second copy of a day, its groups re-keyed like the mirror's. */
+function repeatedReviewDay(day: ReviewCycleDay, dayIndex: number): ReviewCycleDay {
+  const own = new Set(day.groups.map((group) => group.id));
+  return {
+    ...day,
+    dayIndex,
+    groups: day.groups.map((group) => ({
+      ...group,
+      id: `${group.id}${WEEK_TWO_GROUP_SUFFIX}`,
+    })),
+    exercises: day.exercises.map((exercise) =>
+      exercise.groupId !== null && own.has(exercise.groupId)
+        ? { ...exercise, groupId: `${exercise.groupId}${WEEK_TWO_GROUP_SUFFIX}` }
+        : exercise,
+    ),
+  };
+}
+
+/**
  * The reviewed fortnight on the new cycle's day offsets.
  *
  * A day is defined by its weekday as much as by its contents: Monday's push day
@@ -262,6 +324,9 @@ export type RotatedPreviousCycle = {
  * offered — so the fortnight is rotated by the phase difference instead. The
  * first days of the new cycle are then the days that would have fallen this
  * week, and nothing waits for a matching calendar date.
+ *
+ * The fortnight is the reviewed cycle's `reviewWindow`, so a first cycle of any
+ * length rotates the same way.
  *
  * Exported because four things have to agree about where a day landed: the
  * deterministic draft, the prompt the model is given, the gates that judge what
@@ -272,15 +337,16 @@ export function rotatePreviousCycle(
   previous: ReviewCycleStructure,
   startsOn: string,
 ): RotatedPreviousCycle {
-  const shift = phaseShift(previous.startsOn, startsOn);
+  const window = reviewWindow(previous);
+  const shift = phaseShift(window.startsOn, startsOn);
 
   return {
     startsOn,
-    unit: previous.unit,
-    days: previous.days
+    unit: window.unit,
+    days: window.days
       .map((day) => ({
         ...day,
-        dayOffset: (day.dayIndex - shift + CYCLE_DAYS) % CYCLE_DAYS,
+        dayOffset: (day.dayIndex - shift + CYCLE_DAY_COUNT) % CYCLE_DAY_COUNT,
       }))
       .sort((a, b) => a.dayOffset - b.dayOffset),
   };

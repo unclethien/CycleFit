@@ -4,7 +4,11 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
-import { buildAndActivate } from "./support/cycle-journey";
+import {
+  buildAndActivate,
+  editorDayCount,
+  expectedFirstCycleDays,
+} from "./support/cycle-journey";
 import {
   continueOnboarding,
   fillAboutYou,
@@ -44,7 +48,6 @@ test.use({
 });
 
 const WEEKDAY_COUNT = 7;
-const CYCLE_DAYS = 14;
 
 test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
@@ -111,7 +114,7 @@ async function onboard(page: Page): Promise<Set<number>> {
   return days;
 }
 
-/** The weekday each of the cycle's fourteen offsets falls on. */
+/** The weekday each of the cycle's offsets falls on. */
 function weekdayOf(startsOn: string, dayOffset: number): number {
   const start = new Date(`${startsOn}T00:00:00Z`);
   return (start.getUTCDay() + dayOffset) % WEEKDAY_COUNT;
@@ -138,13 +141,13 @@ test.describe("onboarding and planning", () => {
       // No model behind this deployment, so there is nothing else to ask.
       await expect(page.getByTestId("regenerate-cycle")).toHaveCount(0);
 
-      // --- fourteen days, and sessions only on the days that were offered --
-      await expect(
-        page.getByTestId(`day-card-${String(CYCLE_DAYS - 1)}`),
-      ).toBeVisible();
+      // --- through the nearest Sunday, with sessions only on offered days --
       const startsOn = await page.getByTestId("starts-on-input").inputValue();
+      const dayCount = await editorDayCount(page);
+      expect(dayCount).toBe(expectedFirstCycleDays(startsOn));
+      expect(weekdayOf(startsOn, dayCount - 1)).toBe(0);
 
-      for (let dayOffset = 0; dayOffset < CYCLE_DAYS; dayOffset += 1) {
+      for (let dayOffset = 0; dayOffset < dayCount; dayOffset += 1) {
         const card = page.getByTestId(`day-card-${String(dayOffset)}`);
         if (days.has(weekdayOf(startsOn, dayOffset))) {
           await expect(card).not.toContainText("Rest day");
@@ -287,7 +290,11 @@ test.describe("onboarding and planning", () => {
 
       await page.getByTestId("new-cycle-link").click();
       await expect(page.getByTestId("cycle-form")).toBeVisible();
-      await expect(page.getByTestId("day-card-13")).toBeVisible();
+      // A manual first plan runs to the nearest Sunday too.
+      const manualDayCount = await editorDayCount(page);
+      expect(manualDayCount).toBe(
+        expectedFirstCycleDays(await page.getByTestId("starts-on-input").inputValue()),
+      );
       // Nothing to review: this one is the user's own from the first keystroke.
       await expect(page.getByTestId("draft-banner")).toHaveCount(0);
 
@@ -338,7 +345,7 @@ test.describe("onboarding and planning", () => {
       await page.goto("/plan");
       const card = page.getByTestId(/^cycle-card-/).first();
       await expect(card).toContainText("Active");
-      await expect(card).toContainText("14 days");
+      await expect(card).toContainText(`${String(manualDayCount)} days`);
 
       await card.click();
       await expect(page.getByTestId("cycle-locked-notice")).toBeVisible();

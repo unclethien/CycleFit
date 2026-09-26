@@ -3,6 +3,7 @@ import {
   cyclePlanSchema,
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
+import { planWeeks } from "@/lib/cycles/cycle-length";
 import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
@@ -51,6 +52,12 @@ export type GateError = {
 export type GateContext = {
   /** ISO local date of day offset 0. */
   startsOn: string;
+  /**
+   * How many days this cycle must have: fourteen, or a first cycle's length
+   * through its nearest Sunday (`cycleDayCount`). Absent means fourteen, which
+   * is every next cycle's.
+   */
+  dayCount?: number;
   profile: PlannerProfile;
   /** The pool the draft was generated from, by exercise id. */
   candidatesById: ReadonlyMap<string, PlanCandidate>;
@@ -193,7 +200,7 @@ export function validateFirstCycle(
     errors.push({ gate, path, message });
   };
 
-  checkShape(draft, fail);
+  checkShape(draft, context.dayCount ?? CYCLE_DAY_COUNT, fail);
   checkGeneratedGroups(draft, fail);
   checkSchedule(draft.days, context, fail);
   checkExercises(draft.days, context, fail);
@@ -225,22 +232,27 @@ export function validateFirstCycle(
  * whether it is still safe to make live.
  *
  * Gates 1 and 8 are absent because the caller has already run them — the stored
- * tree is parsed with `cyclePlanSchema`, which is what gate 8 is, and which
- * counts the fourteen days that gate 1 counts. Re-running them here would only
- * assert the parse twice.
+ * tree is parsed with `cyclePlanSchema`, which is what gate 8 is, and the day
+ * count was checked against the start date when the cycle was written. Re-running
+ * them here would only assert the parse twice.
  */
 export function revalidateStoredCycle(
   plan: CyclePlan,
-  context: Omit<GateContext, "startsOn">,
+  context: Omit<GateContext, "startsOn" | "dayCount">,
 ): GateError[] {
   const errors: GateError[] = [];
   const fail = (gate: GateId, path: string, message: string) => {
     errors.push({ gate, path, message });
   };
 
-  // The stored plan carries the date it was written for; the schedule gate has
-  // to read weekdays against that, not against the day of the approval.
-  const scoped: GateContext = { ...context, startsOn: plan.startsOn };
+  // The stored plan carries the date it was written for and its own length;
+  // the schedule gate reads weekdays and plan weeks against those, not against
+  // the day of the approval.
+  const scoped: GateContext = {
+    ...context,
+    startsOn: plan.startsOn,
+    dayCount: plan.days.length,
+  };
 
   checkSchedule(plan.days, scoped, fail);
   checkGroupLayout(plan.days, fail);
@@ -309,24 +321,24 @@ function checkGroupLayout(days: readonly GateDay[], fail: Fail): void {
 
 type Fail = (gate: GateId, path: string, message: string) => void;
 
-/** Gate 1: exactly fourteen distinct offsets, 0-13. */
-function checkShape(draft: PlanDraftPayload, fail: Fail): void {
-  if (draft.days.length !== CYCLE_DAY_COUNT) {
+/** Gate 1: exactly `dayCount` distinct offsets, 0 to `dayCount - 1`. */
+function checkShape(draft: PlanDraftPayload, dayCount: number, fail: Fail): void {
+  if (draft.days.length !== dayCount) {
     fail(
       1,
       "days",
-      `A cycle is ${String(CYCLE_DAY_COUNT)} days; this one has ${String(draft.days.length)}.`,
+      `This cycle is ${String(dayCount)} days; the draft has ${String(draft.days.length)}.`,
     );
     return;
   }
 
   const offsets = new Set(draft.days.map((day) => day.dayOffset));
-  if (offsets.size !== CYCLE_DAY_COUNT) {
+  if (offsets.size !== dayCount) {
     fail(1, "days", "Two days share a day offset.");
   }
 
   for (const [index, day] of draft.days.entries()) {
-    if (day.dayOffset < 0 || day.dayOffset >= CYCLE_DAY_COUNT) {
+    if (day.dayOffset < 0 || day.dayOffset >= dayCount) {
       fail(
         1,
         `days[${String(index)}].dayOffset`,
@@ -336,7 +348,14 @@ function checkShape(draft: PlanDraftPayload, fail: Fail): void {
   }
 }
 
-/** Gate 2: offered weekdays and an explicit requested count in each cycle week. */
+/**
+ * Gate 2: offered weekdays and an explicit requested count in each plan week.
+ *
+ * Plan weeks come from `planWeeks`, counted back from the cycle's last day. A
+ * full week holds exactly the requested count. A first cycle's short lead-in
+ * week is the tail of the planned week — the Wednesday-to-Sunday of it, for a
+ * Wednesday start — so it holds at most that many and may hold none.
+ */
 function checkSchedule(
   days: readonly GateDay[],
   context: GateContext,
@@ -350,16 +369,18 @@ function checkSchedule(
   // approvable until the user explicitly chooses a frequency.
   const requested = context.profile.workoutsPerWeek;
   if (requested != null && !issue) {
-    for (let week = 0; week < CYCLE_DAY_COUNT / 7; week += 1) {
+    const dayCount = context.dayCount ?? CYCLE_DAY_COUNT;
+    for (const [index, week] of planWeeks(dayCount).entries()) {
       const actual = days.filter(
         (day) =>
-          !day.isRest && day.dayOffset >= week * 7 && day.dayOffset < (week + 1) * 7,
+          !day.isRest && day.dayOffset >= week.first && day.dayOffset <= week.last,
       ).length;
-      if (actual !== requested) {
+      const leadIn = week.last - week.first + 1 < 7;
+      if (leadIn ? actual > requested : actual !== requested) {
         fail(
           2,
           "days",
-          `Week ${String(week + 1)} has ${String(actual)} workouts; your schedule requests exactly ${String(requested)}. Regenerate or edit the draft to match your current schedule.`,
+          `Week ${String(index + 1)} has ${String(actual)} workouts; your schedule requests ${leadIn ? "at most" : "exactly"} ${String(requested)}. Regenerate or edit the draft to match your current schedule.`,
         );
       }
     }

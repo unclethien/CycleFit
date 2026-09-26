@@ -11,10 +11,10 @@ import { z } from "zod";
 import { Icon } from "@/components/icon";
 import { Button, FieldError, TextField } from "@/components/nx";
 import { getUiState, openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { cycleDayCount, planWeeks, type PlanWeek } from "@/lib/cycles/cycle-length";
 import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_STATUS_LABELS } from "@/lib/cycles/labels";
 import {
-  CYCLE_DAY_COUNT,
   cycleEndDate,
   cyclePlanSchema,
   emptyCyclePlan,
@@ -23,6 +23,7 @@ import {
   type CyclePlanInput,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
+import { relayWeekByWeekday } from "@/lib/cycles/relay-week";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -39,9 +40,9 @@ import { PlanDiffPanel } from "./plan-diff-panel";
 /**
  * The manual cycle builder (PRODUCT_SPEC §13).
  *
- * One `useForm` over the whole fourteen-day tree, because the schema's rules
- * are cross-day — exactly fourteen distinct offsets — and cannot be checked a
- * day at a time. `FormProvider` is what keeps that from turning into twenty
+ * One `useForm` over the whole cycle's tree, because the schema's rules are
+ * cross-day — one distinct offset per date, without gaps — and cannot be
+ * checked a day at a time. `FormProvider` is what keeps that from turning into twenty
  * props threaded through every card.
  *
  * Validation runs through `cyclePlanSchema`, the same module the Route Handler
@@ -189,21 +190,27 @@ function DiscardConfirm({
   );
 }
 
-/** The seven dates a week of the cycle covers, or null while the date is unreadable. */
-function weekRange(startsOn: string | undefined, week: number): string | null {
-  if (!startsOn) return null;
-  const day = new Date(`${startsOn}T00:00:00Z`);
-  if (Number.isNaN(day.getTime())) return null;
-  day.setUTCDate(day.getUTCDate() + week * 7);
-  const first = day.toISOString().slice(0, 10);
-  day.setUTCDate(day.getUTCDate() + 6);
-  return formatDateRange(first, day.toISOString().slice(0, 10));
+/** The dates one plan week covers, or null while the start date is unreadable. */
+function weekRange(startsOn: string | undefined, week: PlanWeek): string | null {
+  if (!startsOn || !isLocalDate(startsOn)) return null;
+  return formatDateRange(
+    cycleEndDate(startsOn, week.first + 1),
+    cycleEndDate(startsOn, week.last + 1),
+  );
 }
 
-/** The fourteen day indexes as two weeks of seven. */
-const WEEKS = [0, 1].map((week) =>
-  Array.from({ length: CYCLE_DAY_COUNT / 2 }, (_, day) => week * 7 + day),
-);
+/** The day indexes one plan week holds, in order. */
+function dayIndexes(week: PlanWeek): number[] {
+  return Array.from(
+    { length: week.last - week.first + 1 },
+    (_, day) => week.first + day,
+  );
+}
+
+/** Whether the start date input holds a whole date yet. */
+function isLocalDate(value: string): boolean {
+  return z.iso.date().safeParse(value).success;
+}
 
 export function CycleEditor({
   cycle,
@@ -212,8 +219,14 @@ export function CycleEditor({
   resetControl = null,
   swapControl = null,
   coachEntry = null,
+  firstCycle = cycle?.firstCycle ?? false,
 }: {
   cycle?: EditableCycle;
+  /**
+   * Whether a new plan is sized as a first cycle, through the nearest Sunday.
+   * A saved cycle carries its own answer; only `/plan/new` passes this.
+   */
+  firstCycle?: boolean;
   /** Whether asking a model again is on the table; see the banner. */
   aiEnabled?: boolean;
   /**
@@ -258,7 +271,10 @@ export function CycleEditor({
     resolver: zodResolver(cyclePlanSchema),
     defaultValues:
       cycle === undefined
-        ? (emptyCyclePlan(todayLocalDate()) as CyclePlanInput)
+        ? (emptyCyclePlan(
+            todayLocalDate(),
+            cycleDayCount(todayLocalDate(), { first: firstCycle }),
+          ) as CyclePlanInput)
         : toFormValues(cycle),
   });
 
@@ -292,6 +308,47 @@ export function CycleEditor({
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
   const isDraft = cycle === undefined || cycle.status === "draft";
+
+  /**
+   * How many days the plan has, kept beside the form rather than watched from
+   * it: watching `days` would re-render the whole editor on every keystroke in
+   * any card, and the count only moves when the days are laid again below.
+   */
+  const [dayCount, setDayCount] = useState(() => form.getValues("days").length);
+
+  /**
+   * Bumped whenever the days are laid again, so every card remounts on the new
+   * days instead of keeping its field arrays from the old ones.
+   */
+  const [layout, setLayout] = useState(0);
+
+  /** The start date the days on screen are laid out for. */
+  const [laidFrom, setLaidFrom] = useState(() => form.getValues("startsOn"));
+
+  /**
+   * A first-cycle draft runs to the nearest Sunday, so a new start date can
+   * change its length. When it does, the days are laid again by weekday from
+   * the plan's last full week, so Monday's workout stays on a Monday. When the
+   * length stays the same the days keep their places, as they always have.
+   */
+  function startDateChanged(next: string) {
+    if (!isLocalDate(next)) return;
+    const previous = laidFrom;
+    setLaidFrom(next);
+    if (!firstCycle || !isDraft || !isLocalDate(previous)) return;
+
+    const nextCount = cycleDayCount(next, { first: true });
+    const days = form.getValues("days");
+    if (nextCount === days.length) return;
+
+    form.setValue("days", relayWeekByWeekday(days, previous, next, nextCount), {
+      shouldDirty: true,
+    });
+    setDayCount(nextCount);
+    setLayout((current) => current + 1);
+  }
+
+  const weeks = planWeeks(dayCount);
 
   /**
    * The cycle this editor is saving into, which a first save can create.
@@ -413,7 +470,8 @@ export function CycleEditor({
     },
   });
 
-  const endsOn = startsOn ? cycleEndDate(startsOn) : null;
+  const endsOn =
+    startsOn && isLocalDate(startsOn) ? cycleEndDate(startsOn, dayCount) : null;
 
   /** Whether the screen is showing something the server has not been told about. */
   const unsaved = form.formState.isDirty;
@@ -422,7 +480,7 @@ export function CycleEditor({
    * A start that stopped because the plan moved while it was being saved.
    *
    * The edits are kept and nothing is activated: the alternative is to begin a
-   * fortnight of a plan the user can see they have already changed.
+   * cycle of a plan the user can see they have already changed.
    */
   const [staleStart, setStaleStart] = useState(false);
 
@@ -529,7 +587,7 @@ export function CycleEditor({
          * The editor is locked while this runs, but a sheet opened before the
          * tap renders outside it and writes through `setValue` regardless. If
          * one did, the saved cycle is no longer what the screen shows, and
-         * activating it would start the wrong fortnight.
+         * activating it would start the wrong plan.
          */
         if (planFingerprint(form.getValues()) !== planFingerprint(values)) {
           setStaleStart(true);
@@ -573,7 +631,7 @@ export function CycleEditor({
    */
   const previousCycleId = cycle?.previousCycleId ?? null;
   const diff = cycle?.diff ?? null;
-  /** A draft the user is being asked to accept in place of the last fortnight. */
+  /** A draft the user is being asked to accept in place of the last cycle. */
   const reviewDraft = isDraft && previousCycleId !== null;
 
   return (
@@ -585,7 +643,9 @@ export function CycleEditor({
         <div>
           <h1>{cycle === undefined ? "New cycle" : "Cycle"}</h1>
           <p className="nx-pagehdr-sub">
-            {startsOn && endsOn ? formatDateRange(startsOn, endsOn) : "Fourteen days"}
+            {startsOn && endsOn
+              ? formatDateRange(startsOn, endsOn)
+              : `${dayCount} days`}
           </p>
         </div>
         {/* Said on the draft itself, so "start" reads as the thing that has
@@ -707,7 +767,11 @@ export function CycleEditor({
                       id="starts-on-input"
                       type="date"
                       data-testid="starts-on-input"
-                      {...form.register("startsOn")}
+                      {...form.register("startsOn", {
+                        onChange: (event: { target: { value: string } }) => {
+                          startDateChanged(event.target.value);
+                        },
+                      })}
                     />
                     <FieldError
                       message={form.formState.errors.startsOn?.message}
@@ -726,28 +790,33 @@ export function CycleEditor({
                       {...form.register("goal")}
                     />
                   </div>
-                  <p className="nx-form-note">Fourteen days from the start date.</p>
+                  <p className="nx-form-note" data-testid="cycle-length-note">
+                    {firstCycle && isDraft
+                      ? "A first cycle ends on a Sunday, so the next one starts on a Monday. If a new start date changes its length, every day is rebuilt from the plan's last week, and changes made only to earlier days are lost."
+                      : `${dayCount} days from the start date.`}
+                  </p>
                 </div>
               </section>
 
-              {/* The fortnight as a history read top to bottom: each week a
+              {/* The cycle as a history read top to bottom: each plan week a
                   rail, each day a node on it, the workout days boxes off it. */}
-              {WEEKS.map((days, week) => {
+              {weeks.map((week, index) => {
                 const range = weekRange(startsOn, week);
                 return (
                   <section
-                    key={week}
+                    key={`${layout}-${week.first}`}
                     className="nx-week"
-                    aria-label={`Week ${week + 1}`}
+                    aria-label={`Week ${index + 1}`}
+                    data-testid="plan-week"
                   >
                     <h2 className="nx-week-head">
-                      Week {week + 1}
+                      Week {index + 1}
                       {range === null ? null : <span> · {range}</span>}
                     </h2>
                     <ol className="nx-rail">
-                      {days.map((dayIndex) => (
+                      {dayIndexes(week).map((dayIndex) => (
                         <DayCard
-                          key={dayIndex}
+                          key={`${layout}-${dayIndex}`}
                           dayIndex={dayIndex}
                           startsOn={startsOn ?? ""}
                           exerciseNames={exerciseNames}

@@ -67,7 +67,8 @@ export type ReviewPlannedExercise = {
 /**
  * One day of the reviewed cycle, in the shape the next cycle repeats.
  *
- * `dayIndex` is `workout_days.day_offset` — 0-13 — under the name the review
+ * `dayIndex` is `workout_days.day_offset` — 0 to the cycle's length less one,
+ * 0-13 for every cycle but a first one — under the name the review
  * uses for it, because a review talks about the cycle's days and a draft talks
  * about offsets from a start date, and they are the same integer.
  */
@@ -92,7 +93,10 @@ export type ReviewCycleStructure = {
   startsOn: string;
   /** The unit every load in this structure and in every bundle is expressed in. */
   unit: Unit;
-  /** All fourteen days, in `dayIndex` order. */
+  /**
+   * Every day of the cycle, in `dayIndex` order: fourteen, or 11-17 for a first
+   * cycle. The next cycle reads fourteen of them through `reviewWindow`.
+   */
   days: readonly ReviewCycleDay[];
 };
 

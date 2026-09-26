@@ -16,8 +16,7 @@ import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 
 /**
- * What the fortnight being offered does differently from the one just
- * finished.
+ * What the cycle being offered does differently from the one just finished.
  *
  * Pure presentation over the diff stored on the draft. Nothing here compares
  * two plans, counts a change or decides what a change means: that was settled
@@ -50,7 +49,7 @@ const FALLBACK_COPY: Record<string, string | undefined> = {
   failed_gates:
     "The model's plan failed the safety checks, so this is the engine's plan.",
   asymmetric_previous:
-    "Your last cycle's two weeks were different, so this is the engine's plan.",
+    "Your last cycle's weeks differed, so this is the engine's plan.",
 };
 
 /** A reason this build does not have copy for still gets a line. */

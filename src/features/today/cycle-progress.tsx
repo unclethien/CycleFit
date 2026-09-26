@@ -2,7 +2,7 @@
 
 import { Icon } from "@/components/icon";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 
 /**
  * Where the user is in the cycle: the day, the sessions finished, the run of
@@ -29,7 +29,7 @@ export function CycleProgress() {
         <div>
           <dt>Day</dt>
           <dd data-testid="cycle-day">
-            {plan.dayOffset + 1} of {CYCLE_DAY_COUNT}
+            {plan.dayOffset + 1} of {cycleDayCountOf(plan)}
           </dd>
         </div>
         <div>

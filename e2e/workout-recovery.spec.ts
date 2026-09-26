@@ -4,6 +4,7 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { editorDayCount, seedEarlierCycle } from "./support/cycle-journey";
 import {
   fillAboutYou,
   fillEquipment,
@@ -36,8 +37,6 @@ test.use({
   extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.workoutRecovery),
 });
 
-const CYCLE_DAYS = 14;
-
 test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
@@ -56,12 +55,20 @@ async function onboard(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
 }
 
-/** Workouts on the first two days, rest after them, activated as of today. */
+/**
+ * Workouts on the first two days, rest after them, activated as of today.
+ *
+ * A finished cycle goes behind the user first, so this one is fourteen days
+ * with weeks from today: device B takes a rest day from later in today's week,
+ * and a first cycle starting on a Saturday or Sunday has none there.
+ */
 async function buildAndActivate(page: Page): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   await page.getByTestId("delete-cycle").click();
   await page.getByTestId("delete-cycle-confirmed").click();
   await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  await seedEarlierCycle();
 
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
@@ -77,7 +84,8 @@ async function buildAndActivate(page: Page): Promise<string> {
     await expect(page.getByTestId(`exercise-row-${String(dayIndex)}-0`)).toBeVisible();
   }
 
-  for (let dayIndex = 2; dayIndex < CYCLE_DAYS; dayIndex += 1) {
+  const dayCount = await editorDayCount(page);
+  for (let dayIndex = 2; dayIndex < dayCount; dayIndex += 1) {
     await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
   }
 

@@ -383,6 +383,34 @@ describe("the header cycle strip", () => {
     expect(squares.length).toBe(14);
   });
 
+  it("draws a 17-day first cycle in its plan weeks, today its last square", async () => {
+    const payload = snapshot({ setCount: 2, completed: 0 });
+    if (payload.todayPlan === null) throw new Error("the fixture has a plan");
+    await cache({
+      ...payload,
+      todayPlan: {
+        ...payload.todayPlan,
+        cycleStartsOn: "2026-08-21",
+        date: "2026-09-06",
+        dayOffset: 16,
+        cycleDayCount: 17,
+      },
+    });
+    renderLogger();
+
+    const strip = await screen.findByTestId("workout-cycle-strip");
+    const squares = [...strip.querySelectorAll("i")];
+    expect(squares).toHaveLength(17);
+    expect(squares[16]?.getAttribute("data-day")).toBe("now");
+    expect(strip.getAttribute("aria-label")).toBe("Cycle day 17 of 17");
+    // The lead-in Friday to Sunday, then two Monday-to-Sunday weeks.
+    expect(
+      squares.flatMap((square, day) =>
+        square.hasAttribute("data-week-end") ? [day] : [],
+      ),
+    ).toEqual([2, 9]);
+  });
+
   it("cycle strip today square shows data-day=now", async () => {
     await cache(snapshot({ setCount: 2, completed: 0 }));
     renderLogger();

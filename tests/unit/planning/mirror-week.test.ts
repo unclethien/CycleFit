@@ -12,6 +12,8 @@ import {
 import {
   foldFortnight,
   isSymmetricFortnight,
+  isWholeWeek,
+  layWeekOntoCycle,
   mirrorWeek,
 } from "@/domain/planning/mirror-week";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
@@ -139,7 +141,78 @@ function week(): PlanDraftPayload {
   };
 }
 
+describe("layWeekOntoCycle", () => {
+  it("is the mirror for a fourteen-day cycle", () => {
+    expect(layWeekOntoCycle(week().days, 14)).toEqual(mirrorWeek(week()).days);
+  });
+
+  it("lays a Wednesday week onto a twelve-day first cycle by weekday", () => {
+    // 2026-09-30 is a Wednesday; twelve days run to Sunday 2026-10-11.
+    const days = layWeekOntoCycle(week().days, 12);
+
+    expect(days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: 12 }, (_unused, index) => index),
+    );
+    expect(days[0]?.name).toBe("Lower");
+    expect(days[7]?.name).toBe("Lower");
+    expect(days[2]?.name).toBe("Upper");
+    expect(days[9]?.name).toBe("Upper");
+    for (const day of days) {
+      expect(weekdayForOffset("2026-09-30", day.dayOffset)).toBe(
+        weekdayForOffset("2026-09-30", day.dayOffset % 7),
+      );
+    }
+  });
+
+  it("copies a weekday a third time on a seventeen-day cycle with its own group ids", () => {
+    const days = layWeekOntoCycle(week().days, 17);
+
+    expect(days).toHaveLength(17);
+    expect(days[14]?.name).toBe("Lower");
+    expect(days[0]?.groups?.map((group) => group.id)).toEqual(["pair-a"]);
+    expect(days[7]?.groups?.map((group) => group.id)).toEqual(["pair-a~2"]);
+    expect(days[14]?.groups?.map((group) => group.id)).toEqual(["pair-a~3"]);
+    for (const row of days[14]?.exercises ?? []) expect(row.groupId).toBe("pair-a~3");
+
+    const ids = days.flatMap((day) => day.groups ?? []).map((group) => group.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(days[15]?.isRest).toBe(true);
+    expect(days[16]?.name).toBe("Upper");
+  });
+
+  it("reads the week from a shifted start when the cycle opens on another weekday", () => {
+    // The cycle starts two weekdays after the week did, so its day 0 is the
+    // week's day 2.
+    const days = layWeekOntoCycle(week().days, 11, 2);
+
+    expect(days[0]?.name).toBe("Upper");
+    expect(days[5]?.name).toBe("Lower");
+    expect(days[7]?.name).toBe("Upper");
+  });
+
+  it("knows a whole week from a broken one", () => {
+    expect(isWholeWeek(week().days)).toBe(true);
+    expect(isWholeWeek(week().days.slice(0, 6))).toBe(false);
+    expect(isWholeWeek(week().days.map((day) => ({ ...day, dayOffset: 0 })))).toBe(
+      false,
+    );
+  });
+});
+
 describe("mirrorWeek", () => {
+  it("lays a whole week across a first cycle's real length", () => {
+    const laid = mirrorWeek(week(), 12);
+    expect(laid.days).toEqual(layWeekOntoCycle(week().days, 12));
+  });
+
+  it("mirrors a week with a hole in it, so the shape gate names the model's mistake", () => {
+    const holed = { ...week(), days: week().days.slice(0, 6) };
+    expect(mirrorWeek(holed, 12).days).toHaveLength(12);
+    expect(mirrorWeek(holed, 12).days.map((day) => day.dayOffset)).toEqual([
+      0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12,
+    ]);
+  });
+
   it("turns seven days into fourteen, one per offset and in order", () => {
     const mirrored = mirrorWeek(week());
 

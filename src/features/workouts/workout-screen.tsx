@@ -30,7 +30,7 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { planWeeks } from "@/lib/cycles/cycle-length";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import type { PendingOp } from "@/lib/offline/db";
 import {
@@ -42,6 +42,7 @@ import { entryUnitFor } from "@/lib/workouts/load-units";
 import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
+import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 import { durationFrom } from "@/lib/workouts/work-timer";
 import {
   blockSetProgress,
@@ -534,7 +535,7 @@ function ActiveWorkout() {
     todayPlan !== null &&
     active.workoutDayId !== null &&
     todayPlan.workoutDayId === active.workoutDayId
-      ? todayPlan.dayOffset
+      ? { offset: todayPlan.dayOffset, days: cycleDayCountOf(todayPlan) }
       : null;
 
   /**
@@ -710,7 +711,8 @@ function ActiveWorkout() {
             )}
             {cycleDay === null ? null : (
               <CycleStrip
-                dayOffset={cycleDay}
+                dayOffset={cycleDay.offset}
+                dayCount={cycleDay.days}
                 level={todayLevel(doneSets, totalSets)}
               />
             )}
@@ -898,26 +900,38 @@ function todayLevel(done: number, total: number): number {
 }
 
 /**
- * The cycle as a row of days, two weeks of seven: behind, today ringed and
- * filling as its sets go in, and ahead. Days behind are one neutral tone
+ * The cycle as a row of days, one group per plan week: behind, today ringed
+ * and filling as its sets go in, and ahead. Days behind are one neutral tone
  * because the snapshot says where the cycle is, not what happened on each day
- * of it, and a green square for a day nobody trained would be a lie.
+ * of it, and a green square for a day nobody trained would be a lie. A first
+ * cycle's short lead-in week is a group of its own, so every later group is a
+ * Monday-to-Sunday week.
  */
-function CycleStrip({ dayOffset, level }: { dayOffset: number; level: number }) {
-  if (dayOffset < 0 || dayOffset >= CYCLE_DAY_COUNT) return null;
+function CycleStrip({
+  dayOffset,
+  dayCount,
+  level,
+}: {
+  dayOffset: number;
+  dayCount: number;
+  level: number;
+}) {
+  if (dayOffset < 0 || dayOffset >= dayCount) return null;
+  const weekEnds = new Set(planWeeks(dayCount).map((week) => week.last));
 
   return (
     <span
       className="nx-days"
       role="img"
-      aria-label={`Cycle day ${String(dayOffset + 1)} of ${String(CYCLE_DAY_COUNT)}`}
+      aria-label={`Cycle day ${String(dayOffset + 1)} of ${String(dayCount)}`}
       data-testid="workout-cycle-strip"
     >
-      {Array.from({ length: CYCLE_DAY_COUNT }, (_, day) => (
+      {Array.from({ length: dayCount }, (_, day) => (
         <i
           key={day}
           data-day={day < dayOffset ? "past" : day === dayOffset ? "now" : "next"}
           data-level={day === dayOffset ? level : undefined}
+          data-week-end={(weekEnds.has(day) && day < dayCount - 1) || undefined}
         />
       ))}
     </span>

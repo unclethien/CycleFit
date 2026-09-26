@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
 import {
@@ -12,6 +11,7 @@ import {
   summarizeHeatmap,
   type HeatmapCell,
 } from "@/lib/stats/heatmap-grid";
+import { cycleDayCountOf } from "@/lib/workouts/snapshot";
 import type { HeatmapDay } from "@/server/stats/repository";
 
 type HeatmapResponse = { weeks: number; since: string; days: HeatmapDay[] };
@@ -30,8 +30,8 @@ const EMPTY_DAYS: HeatmapDay[] = [];
 
 /**
  * Training days of the last half year, under the greeting: the contribution
- * graph the world is named for, with this cycle's fourteen days outlined and
- * today ringed.
+ * graph the world is named for, with this cycle's days outlined and today
+ * ringed.
  *
  * Only ever an addition. It needs the server, so offline and when it fails
  * it is simply not there, and nothing else on Today waits for it. While it
@@ -43,7 +43,9 @@ const EMPTY_DAYS: HeatmapDay[] = [];
  */
 export function TodayGraph({ enabled }: { enabled: boolean }) {
   const { snapshot } = useWorkoutSnapshot();
-  const cycleStartsOn = snapshot?.todayPlan?.cycleStartsOn ?? null;
+  const todayPlan = snapshot?.todayPlan ?? null;
+  const cycleStartsOn = todayPlan?.cycleStartsOn ?? null;
+  const cycleDays = todayPlan === null ? 0 : cycleDayCountOf(todayPlan);
 
   const heatmap = useQuery({
     queryKey: statsKeys.heatmap(GRAPH_WEEKS),
@@ -64,7 +66,10 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
     };
   }, [days]);
 
-  const cycle = useMemo(() => cycleDates(cycleStartsOn), [cycleStartsOn]);
+  const cycle = useMemo(
+    () => cycleDates(cycleStartsOn, cycleDays),
+    [cycleStartsOn, cycleDays],
+  );
 
   if (!enabled || heatmap.isError || grid === null) return null;
 
@@ -121,13 +126,13 @@ function cellState(cell: HeatmapCell, cycle: ReadonlySet<string>) {
   };
 }
 
-/** The cycle's fourteen `YYYY-MM-DD` dates, read at noon UTC so no zone moves one. */
-function cycleDates(startsOn: string | null): ReadonlySet<string> {
+/** The cycle's `YYYY-MM-DD` dates, read at noon UTC so no zone moves one. */
+function cycleDates(startsOn: string | null, dayCount: number): ReadonlySet<string> {
   const dates = new Set<string>();
   if (startsOn === null) return dates;
   const day = new Date(`${startsOn}T12:00:00Z`);
   if (Number.isNaN(day.getTime())) return dates;
-  for (let offset = 0; offset < CYCLE_DAY_COUNT; offset++) {
+  for (let offset = 0; offset < dayCount; offset++) {
     dates.add(day.toISOString().slice(0, 10));
     day.setUTCDate(day.getUTCDate() + 1);
   }

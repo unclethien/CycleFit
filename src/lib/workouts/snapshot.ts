@@ -6,6 +6,11 @@ import {
 } from "@/domain/workouts/exercise-target-snapshot";
 import { sessionStartContextSchema } from "@/domain/workouts/session-start-context";
 import { readPlannedSets } from "@/domain/workouts/planned-set-prescription";
+import {
+  CYCLE_DAY_COUNT,
+  FIRST_CYCLE_MAX_DAYS,
+  FIRST_CYCLE_MIN_DAYS,
+} from "@/lib/cycles/plan-input";
 import { MAX_PREPARATION_TOKEN_LENGTH } from "./workout-preparation";
 
 import { POLICIES, PRESCRIPTION_KINDS } from "@/domain/progression/policies";
@@ -198,6 +203,13 @@ const snapshotTodayPlan = z.object({
   /** Missing on old cached snapshots means unknown, never baseline zero. */
   planRevision: z.int().min(0).optional(),
   cycleStartsOn: localDate,
+  /**
+   * How many days the cycle runs: fourteen, or 11-17 for a first cycle, which
+   * ends on a Sunday. Optional so a snapshot cached before it existed still
+   * reads; `cycleDayCountOf` reads that as fourteen, which every cycle such a
+   * snapshot describes was.
+   */
+  cycleDayCount: z.int().min(FIRST_CYCLE_MIN_DAYS).max(FIRST_CYCLE_MAX_DAYS).optional(),
   /** The user's local date, which is what decides "today" (§2). */
   date: localDate,
   dayOffset: z.int(),
@@ -365,6 +377,13 @@ export const workoutSnapshotSchema = z.object({
 export type WorkoutSnapshotPayload = z.infer<typeof workoutSnapshotSchema>;
 export type SnapshotActiveSessionPayload = z.infer<typeof snapshotActiveSession>;
 export type SnapshotTodayPlanPayload = z.infer<typeof snapshotTodayPlan>;
+
+/** Days today's cycle runs, fourteen when the snapshot predates the field. */
+export function cycleDayCountOf(
+  plan: Pick<SnapshotTodayPlanPayload, "cycleDayCount">,
+): number {
+  return plan.cycleDayCount ?? CYCLE_DAY_COUNT;
+}
 export type SnapshotCycleProgressPayload = z.infer<typeof snapshotCycleProgress>;
 export type SnapshotExerciseNamePayload = z.infer<typeof snapshotExerciseName>;
 export type SnapshotPreferencesPayload = z.infer<typeof snapshotPreferences>;

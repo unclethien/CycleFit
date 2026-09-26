@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "@/app/api/cycles/generate/route";
+import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 
 const stubs = vi.hoisted(() => ({ generate: vi.fn() }));
 vi.mock("@/server/services/first-cycle-generation", () => ({
@@ -34,6 +35,18 @@ describe("first-cycle generation route", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: { code: "conflict", message } });
     expect(stubs.generate).toHaveBeenCalledWith("user-id", { regenerate: true });
+  });
+
+  it("answers a first cycle whose length went stale before the write as a bad request", async () => {
+    stubs.generate.mockRejectedValue(new WrongCycleLengthError(14, 12));
+    const response = await POST(request());
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "bad_request",
+        details: { reason: "wrong_cycle_length", expectedDays: 14 },
+      },
+    });
   });
 
   it("does not mislabel an unexpected application failure as a schedule conflict", async () => {

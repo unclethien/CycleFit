@@ -60,12 +60,19 @@ const WEEKDAY_NAMES = [
  * Numbered 1 to 5. Each prompt supplies its own rule 6, about where a load
  * comes from, and its own rule 10, about where a row's targets come from;
  * every other number names the same rule in both prompts.
+ *
+ * `repeats` is how rule 1 says what the week becomes: the next-cycle prompt's
+ * fortnight by default, and the first-cycle prompt's own words for a cycle
+ * that runs to the nearest Sunday.
  */
-export function scheduleAndTargetRules(profile: PlannerProfile): string[] {
+export function scheduleAndTargetRules(
+  profile: PlannerProfile,
+  repeats = "The app repeats this week to make the user's two-week cycle, so plan a week that is worth doing twice.",
+): string[] {
   const effortField = profile.effortScale === "rir" ? "targetRir" : "targetRpe";
 
   return [
-    `1. Return exactly ${String(WEEK_DAY_COUNT)} days, one per dayOffset 0 to ${String(WEEK_DAY_COUNT - 1)}, in order. The app repeats this week to make the user's two-week cycle, so plan a week that is worth doing twice.`,
+    `1. Return exactly ${String(WEEK_DAY_COUNT)} days, one per dayOffset 0 to ${String(WEEK_DAY_COUNT - 1)}, in order. ${repeats}`,
     `2. Schedule workouts only on the day offsets listed as trainable. Every other offset must be a rest day with an empty exercise list. Schedule exactly ${String(requestedWorkouts(profile))} non-rest workouts in the week. Available weekdays are options, not a request to train on every one. Choose the workout dates before choosing the training split, and give each workout a non-empty exercise list.`,
     "3. Name only exercises from the candidate list, by their exact id. You may not invent, rename, or substitute an exercise, and an id that is not in the list voids the plan.",
     "4. Give each exercise only the target fields its candidate line permits. Set every other target field to null.",
@@ -146,8 +153,8 @@ export const COMPACT_JSON_NOTE =
  * model to derive from a start date and a list of weekday numbers.
  *
  * The planned week only: the model writes offsets 0 to 6 and the app repeats
- * them, and offset `k + 7` falls on the same weekday as offset `k`, so the
- * second week cannot land on a weekday nobody offered.
+ * them by weekday across the cycle's dates, so no later date can land on a
+ * weekday nobody offered.
  */
 export function trainableOffsets(startsOn: string, availableDays: number[]): string {
   const available = new Set(availableDays);

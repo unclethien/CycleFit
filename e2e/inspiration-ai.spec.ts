@@ -87,7 +87,7 @@ test.describe("an approved inspiration exercise reaches the next cycle", () => {
     try {
       await register(page, "Curator");
       await onboard(page);
-      const cycleId = await buildAndActivate(page, TARGETS);
+      const cycleId = await buildAndActivate(page, TARGETS, { regularCycle: true });
 
       // --- the clip is analysed, and the analysis is a proposal --------------
       await useScenario({ kind: "media_analysis" });

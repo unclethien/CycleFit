@@ -20,7 +20,7 @@ import { openExerciseSettings } from "./exercise-settings-sheet";
 import { openGroupSettings } from "./group-settings-sheet";
 
 /**
- * One of the fourteen days, as a node on its week's rail.
+ * One of the cycle's days, as a node on its plan week's rail.
  *
  * A workout day is a box hanging off the rail: its date and Rest switch in the
  * grey header, then its name, its exercises one row each, and what can be
@@ -33,7 +33,7 @@ import { openGroupSettings } from "./group-settings-sheet";
  *
  * Reads the form through context rather than taking twenty props: the editor is
  * a single `useForm` over the whole plan, because the schema's cross-day rules
- * (fourteen distinct offsets) can only be validated against the whole tree. The
+ * (one distinct offset per date) can only be validated against the whole tree. The
  * sheets render outside this tree (they mount in the app layout), so they
  * receive the form object itself and write through `setValue`.
  */

@@ -10,6 +10,7 @@ import {
   type ExerciseGroupKind,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
+import { cycleDayCount } from "@/lib/cycles/cycle-length";
 import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
@@ -127,6 +128,12 @@ export type EditableCycle = {
   draft: PlanDraftDigest | null;
   /** The cycle this one follows, when it was planned from that cycle's review. */
   previousCycleId: string | null;
+  /**
+   * Whether this cycle is sized as a first cycle — through the nearest Sunday
+   * rather than fourteen days (`isFirstCycle`). The editor sizes a start-date
+   * change by it; the server checks the same rule on every write.
+   */
+  firstCycle: boolean;
   /**
    * What this plan changes about that cycle, as it was computed when the draft
    * was written. Null for a plan that follows nothing, and null for a stored
@@ -294,8 +301,13 @@ export async function findEditableCycle(
             .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
         ]);
 
+  const firstCycle = await isFirstCycle(db, userId, {
+    previousCycleId: cycleRow.previousCycleId,
+  });
+
   return {
     ...cycleRow,
+    firstCycle,
     draft: readDraftDigest(draftPayload),
     diff: readPlanDiff(draftDiff),
     days: days.map((day) => ({
@@ -347,6 +359,67 @@ export class CycleNotEditableError extends Error {
   }
 }
 
+/** The plan's day count is not the one its start date and history call for. */
+export class WrongCycleLengthError extends Error {
+  constructor(
+    readonly expectedDays: number,
+    readonly actualDays: number,
+  ) {
+    super(
+      `A cycle starting on this date is ${String(expectedDays)} days; this plan has ${String(actualDays)}.`,
+    );
+    this.name = "WrongCycleLengthError";
+  }
+}
+
+/**
+ * Whether a cycle is a first cycle, and so ends on the nearest Sunday instead
+ * of after fourteen days (`@/lib/cycles/cycle-length`).
+ *
+ * A first cycle follows nothing — no `previous_cycle_id` — for a user who has
+ * never finished one. That covers the onboarding draft, a hand-built first
+ * plan and the replacement after resetting an untouched first cycle, which is
+ * created with no previous cycle and only stamped with the old one's id at
+ * approval. A cycle planned from a review always names the one it follows.
+ * Nothing but `completed` counts as finished: an archived cycle was reset
+ * before anything was trained on it.
+ */
+export async function isFirstCycle(
+  runner: TransactionRunner | typeof db,
+  userId: string,
+  cycle: { previousCycleId: string | null },
+): Promise<boolean> {
+  if (cycle.previousCycleId !== null) return false;
+
+  const [completed] = await runner
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(
+      and(eq(trainingCycles.userId, userId), eq(trainingCycles.status, "completed")),
+    )
+    .limit(1);
+
+  return completed === undefined;
+}
+
+/**
+ * The one write-side check on a cycle's length: fourteen days, or a first
+ * cycle's days through its nearest Sunday. Every writer comes through here —
+ * the builder, both generators and the next-cycle planner — so a stale client
+ * cannot store a length the rule does not give.
+ */
+async function assertCycleLength(
+  runner: TransactionRunner,
+  userId: string,
+  plan: CyclePlan,
+  previousCycleId: string | null,
+): Promise<void> {
+  const first = await isFirstCycle(runner, userId, { previousCycleId });
+  const expected = cycleDayCount(plan.startsOn, { first });
+  if (plan.days.length !== expected)
+    throw new WrongCycleLengthError(expected, plan.days.length);
+}
+
 /**
  * Where a cycle came from.
  *
@@ -385,6 +458,7 @@ export async function createCycle(
   const cycleId = uuidv7();
 
   const write = async (tx: TransactionRunner): Promise<void> => {
+    await assertCycleLength(tx, userId, plan, origin.previousCycleId ?? null);
     await assertExercisesExist(tx, plan);
 
     await tx.insert(trainingCycles).values({
@@ -392,7 +466,7 @@ export async function createCycle(
       userId,
       status: "draft",
       startsOn: plan.startsOn,
-      endsOn: cycleEndDate(plan.startsOn),
+      endsOn: cycleEndDate(plan.startsOn, plan.days.length),
       goal: plan.goal,
       source: origin.source,
       planDraftId: origin.planDraftId,
@@ -428,7 +502,10 @@ export async function replaceCyclePlan(
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     const [cycle] = await tx
-      .select({ status: trainingCycles.status })
+      .select({
+        status: trainingCycles.status,
+        previousCycleId: trainingCycles.previousCycleId,
+      })
       .from(trainingCycles)
       .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)))
       // Holds the row for the length of the transaction so a concurrent
@@ -465,6 +542,7 @@ export async function replaceCyclePlan(
     if (!merged.success) throw new IncompatiblePrescriptionError();
     plan = merged.data;
 
+    await assertCycleLength(tx, userId, plan, cycle.previousCycleId);
     await assertExercisesExist(tx, plan);
 
     await captureCycleRevision(tx, userId, cycleId);
@@ -476,7 +554,7 @@ export async function replaceCyclePlan(
       .update(trainingCycles)
       .set({
         startsOn: plan.startsOn,
-        endsOn: cycleEndDate(plan.startsOn),
+        endsOn: cycleEndDate(plan.startsOn, plan.days.length),
         goal: plan.goal,
       })
       .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)));

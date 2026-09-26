@@ -11,11 +11,11 @@ import { WorkoutDurationControl } from "@/features/today/workout-duration-contro
 import { startWorkout } from "@/features/workouts/start-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { dayDate } from "@/lib/cycles/describe";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
-import type {
-  SnapshotTodayPlanPayload,
-  WorkoutSnapshotPayload,
+import {
+  cycleDayCountOf,
+  type SnapshotTodayPlanPayload,
+  type WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
@@ -111,7 +111,7 @@ export function PlannedToday({
       <section className="nx-box" data-testid="today-workout-none">
         <DayHead title="Nothing planned today" />
         <div className="nx-day-body">
-          <p>Build a fourteen-day cycle and today’s workout shows up here.</p>
+          <p>Build a cycle and today’s workout shows up here.</p>
           <Link href="/plan" className="nx-link" data-testid="today-plan-link">
             Plan a cycle
           </Link>
@@ -142,7 +142,7 @@ export function PlannedToday({
       <section className="nx-box" data-testid="today-workout-rest">
         <DayHead
           title="Rest day"
-          meta={`Day ${String(plan.dayOffset + 1)} of ${String(CYCLE_DAY_COUNT)}`}
+          meta={`Day ${String(plan.dayOffset + 1)} of ${String(cycleDayCountOf(plan))}`}
         />
         <div className="nx-day-body">
           <p>Nothing to log. Recovery is part of the cycle.</p>

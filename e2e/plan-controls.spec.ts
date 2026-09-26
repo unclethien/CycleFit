@@ -4,6 +4,7 @@ import { Pool } from "pg";
 
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { editorDayCount, seedEarlierCycle } from "./support/cycle-journey";
 import {
   fillAboutYou,
   fillEquipment,
@@ -41,7 +42,6 @@ test.use({
 });
 
 const WEEKDAY_COUNT = 7;
-const CYCLE_DAYS = 14;
 const ALL_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
 
 /** The civil date `offset` days after a plan's start, as the swap picker names it. */
@@ -95,10 +95,16 @@ async function addExercise(page: Page, dayIndex: number): Promise<void> {
  *
  * Returns the cycle's id and the start date the server gave it, so a journey
  * can prove afterwards that a move changed the schedule and not the dates.
+ *
+ * A first cycle runs to the nearest Sunday, so its length and its plan weeks
+ * follow the weekday the suite runs on. `regularCycle` puts a finished cycle
+ * behind the user first, which makes this one fourteen days with weeks from
+ * today, for the journeys that take a rest day from later in today's week.
  */
 async function buildAndActivate(
   page: Page,
   dayNames: string[],
+  options: { regularCycle?: boolean } = {},
 ): Promise<{ cycleId: string; startsOn: string }> {
   /*
    * Onboarding leaves its generated proposal open, and these journeys build
@@ -110,6 +116,8 @@ async function buildAndActivate(
   await page.getByTestId("delete-cycle").click();
   await page.getByTestId("delete-cycle-confirmed").click();
   await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+
+  if (options.regularCycle === true) await seedEarlierCycle();
 
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
@@ -126,7 +134,8 @@ async function buildAndActivate(
    * plan has no rest day anywhere and every journey below fails on the same
    * unrelated reason.
    */
-  for (let dayIndex = dayNames.length; dayIndex < CYCLE_DAYS; dayIndex += 1) {
+  const dayCount = await editorDayCount(page);
+  for (let dayIndex = dayNames.length; dayIndex < dayCount; dayIndex += 1) {
     await page.getByTestId(`rest-toggle-${String(dayIndex)}`).click();
     await expect(page.getByTestId(`day-card-${String(dayIndex)}`)).toContainText(
       "Rest day",
@@ -157,10 +166,11 @@ test.describe("plan controls in a browser", () => {
     try {
       await register(page, "Rester");
       await onboard(page, ALL_WEEKDAYS);
-      const { cycleId, startsOn } = await buildAndActivate(page, [
-        "Full body A",
-        "Full body B",
-      ]);
+      const { cycleId, startsOn } = await buildAndActivate(
+        page,
+        ["Full body A", "Full body B"],
+        { regularCycle: true },
+      );
 
       // --- today has a session, and offers the control ---------------------
       await expect(page.getByTestId("today-workout")).toBeVisible({
@@ -221,7 +231,9 @@ test.describe("plan controls in a browser", () => {
       const available = [today, (today + 1) % WEEKDAY_COUNT];
       const unavailable = (today + 2) % WEEKDAY_COUNT;
       await onboard(page, available);
-      await buildAndActivate(page, ["Full body A", "Full body B"]);
+      await buildAndActivate(page, ["Full body A", "Full body B"], {
+        regularCycle: true,
+      });
 
       await expect(page.getByTestId("today-workout")).toBeVisible({
         timeout: 20_000,
@@ -260,8 +272,9 @@ test.describe("plan controls in a browser", () => {
     try {
       await register(page, "Booked");
       await onboard(page, ALL_WEEKDAYS);
-      // Every day of the first plan week is a workout, so there is nothing to
-      // bring forward without crossing into the second week.
+      // Seven workouts from today fill the rest of today's plan week, whether
+      // that is a whole week or a first cycle's shorter lead-in, so there is
+      // nothing to bring forward without crossing into the next one.
       const { cycleId } = await buildAndActivate(page, [
         "Day one",
         "Day two",
@@ -424,7 +437,9 @@ test.describe("plan controls in a browser", () => {
     try {
       await register(page, "Doubled");
       await onboard(page, ALL_WEEKDAYS);
-      const { cycleId } = await buildAndActivate(page, ["Full body A", "Full body B"]);
+      const { cycleId } = await buildAndActivate(page, ["Full body A", "Full body B"], {
+        regularCycle: true,
+      });
 
       await expect(page.getByTestId("today-workout")).toBeVisible({
         timeout: 20_000,
@@ -752,7 +767,7 @@ test.describe("plan controls in a browser", () => {
       await expect(
         page.getByTestId(`pick-swap-first-${planDate(startsOn, 0)}`),
       ).toHaveCount(0);
-      // The rest of the fortnight is still on offer.
+      // The rest of the cycle is still on offer.
       await expect(
         page.getByTestId(`pick-swap-first-${planDate(startsOn, 1)}`),
       ).toBeVisible();

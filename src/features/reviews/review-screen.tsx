@@ -184,7 +184,7 @@ export function ReviewScreen({
           <h1>Cycle review</h1>
           <p className="nx-pagehdr-sub">
             {measured === null
-              ? "The last fourteen days"
+              ? "The cycle just ended"
               : formatDateRange(measured.startsOn, measured.endsOn)}
           </p>
         </div>
@@ -232,8 +232,8 @@ export function ReviewScreen({
           <h2 className="nx-box-head">Ready to review</h2>
           <div className="nx-review-body">
             <p>
-              This cycle&rsquo;s fourteen days are done. Measuring it finishes the cycle
-              and shows you what moved.
+              Every day of this cycle is done. Measuring it finishes the cycle and shows
+              you what moved.
             </p>
             <Button
               variant="primary"

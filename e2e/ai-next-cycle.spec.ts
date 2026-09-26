@@ -78,7 +78,7 @@ test.beforeEach(async () => {
  * journeys start asking for a next fortnight from.
  */
 async function reviewFinishedCycle(page: Page): Promise<{ cycleId: string }> {
-  const cycleId = await buildAndActivate(page, TARGETS);
+  const cycleId = await buildAndActivate(page, TARGETS, { regularCycle: true });
   await logAndFinishToday(page);
   await ageCycle(cycleId);
 

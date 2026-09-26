@@ -25,6 +25,7 @@ import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { loadPlanningContext } from "@/server/services/planning-context";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
+import { dayCountOf, firstCycleDayCount, planWeeks } from "@/lib/cycles/cycle-length";
 import {
   EQUIPMENT_ITEMS,
   resetCatalog,
@@ -184,11 +185,11 @@ describe("generateFirstCycle", () => {
     expect(cycle?.planDraftId).toBe(drafted?.id);
   });
 
-  it("plans fourteen days and trains only on the weekdays the user offered", async () => {
+  it("plans through the nearest Sunday and trains only on the weekdays the user offered", async () => {
     const cycleId = await generate();
 
     const [row] = await db
-      .select({ startsOn: trainingCycles.startsOn })
+      .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
       .from(trainingCycles)
       .where(eq(trainingCycles.id, cycleId));
     const days = await db
@@ -196,21 +197,57 @@ describe("generateFirstCycle", () => {
       .from(workoutDays)
       .where(eq(workoutDays.cycleId, cycleId));
 
-    expect(days).toHaveLength(14);
-    expect(new Set(days.map((day) => day.dayOffset)).size).toBe(14);
+    // Whatever weekday the suite runs on, the first cycle ends on a Sunday.
+    const dayCount = firstCycleDayCount(row?.startsOn as string);
+    expect(days).toHaveLength(dayCount);
+    expect(new Set(days.map((day) => day.dayOffset)).size).toBe(dayCount);
+    expect(dayCountOf(row?.startsOn as string, row?.endsOn as string)).toBe(dayCount);
+    expect(new Date(`${row?.endsOn as string}T00:00:00Z`).getUTCDay()).toBe(0);
 
     const training = days.filter((day) => !day.isRest);
-    for (const weekStart of [0, 7]) {
-      expect(
-        training.filter(
-          (day) => day.dayOffset >= weekStart && day.dayOffset < weekStart + 7,
-        ),
-      ).toHaveLength(AVAILABLE_DAYS.length);
+    for (const week of planWeeks(dayCount)) {
+      const inWeek = training.filter(
+        (day) => day.dayOffset >= week.first && day.dayOffset <= week.last,
+      ).length;
+      if (week.last - week.first === 6) expect(inWeek).toBe(AVAILABLE_DAYS.length);
+      else expect(inWeek).toBeLessThanOrEqual(AVAILABLE_DAYS.length);
     }
     for (const day of training) {
       const weekday = weekdayForOffset(row?.startsOn as string, day.dayOffset);
       expect(AVAILABLE_DAYS).toContain(weekday);
     }
+  });
+
+  describe("a chosen start date sets the first cycle's length", () => {
+    beforeEach(() => {
+      // A Saturday; only the Date is faked, the pool's driver needs real timers.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-09-26T12:00:00Z"));
+    });
+
+    it.each([
+      ["a Monday", "2026-09-28", 14, "2026-10-11"],
+      ["a Wednesday", "2026-09-30", 12, "2026-10-11"],
+      ["a Friday", "2026-10-02", 17, "2026-10-18"],
+    ])(
+      "%s start stores %i days ending %s",
+      async (_day, startsOn, dayCount, endsOn) => {
+        const outcome = await generateFirstCycle(userId, { startsOn });
+        if (!outcome.ok) throw new Error(`generation refused: ${outcome.reason}`);
+
+        const [row] = await db
+          .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
+          .from(trainingCycles)
+          .where(eq(trainingCycles.id, outcome.cycleId));
+        const days = await db
+          .select({ dayOffset: workoutDays.dayOffset, isRest: workoutDays.isRest })
+          .from(workoutDays)
+          .where(eq(workoutDays.cycleId, outcome.cycleId));
+
+        expect(row).toEqual({ startsOn, endsOn });
+        expect(days).toHaveLength(dayCount);
+      },
+    );
   });
 
   it("starts the cycle on the user's calendar day, not on UTC's", async () => {

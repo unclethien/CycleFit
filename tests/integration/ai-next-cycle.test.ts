@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
@@ -58,7 +58,11 @@ import {
   seedCatalog,
   type SeededCatalog,
 } from "../fixtures/exercise-catalog";
-import { addDays, resetWorkouts } from "../fixtures/workout-plan";
+import {
+  addDays,
+  resetWorkouts,
+  seedEarlierCompletedCycle,
+} from "../fixtures/workout-plan";
 
 /**
  * The model-written next cycle, against real Postgres.
@@ -330,6 +334,8 @@ beforeEach(async () => {
     EQUIPMENT_ITEMS[2].slug,
   );
 
+  // A later cycle, so it is fourteen days on any weekday this suite runs.
+  await seedEarlierCompletedCycle(userId, TODAY);
   const generated = await generateFirstCycle(userId);
   if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
   previousCycleId = generated.cycleId;
@@ -1447,4 +1453,86 @@ describe("rotating a stale accessory into the next cycle", () => {
     expect((await cycleRow(drafted.cycleId)).status).toBe("active");
     expect(reviewId).not.toBe("");
   });
+});
+
+describe("the model's fortnight after a first cycle of another length", () => {
+  /*
+   * The same window the engine plans from (deterministic-next-cycle has the
+   * engine's side): a first cycle ending on Sunday 2026-09-06, read on the
+   * Monday after, with the clock pinned to dates before the real today.
+   */
+  const REVIEW_DAY = "2026-09-07";
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function firstCycleFrom(startsOn: string): Promise<void> {
+    await resetWorkouts();
+    await equip(
+      EQUIPMENT_ITEMS[0].slug,
+      EQUIPMENT_ITEMS[1].slug,
+      EQUIPMENT_ITEMS[2].slug,
+    );
+    await db
+      .update(userProfiles)
+      .set({ availableDays: [1, 3, 5] })
+      .where(eq(userProfiles.userId, userId));
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${startsOn}T12:00:00.000Z`));
+    const generated = await generateFirstCycle(userId);
+    if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
+    const activated = await activateCycle(userId, generated.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+
+    const cycle = await cycleRow(generated.cycleId);
+    previousCycleId = cycle.id;
+    previousStartsOn = cycle.startsOn;
+    previousEndsOn = cycle.endsOn;
+    vi.setSystemTime(new Date(`${REVIEW_DAY}T12:00:00.000Z`));
+  }
+
+  it.each([
+    { startsOn: "2026-08-26", length: 12 },
+    { startsOn: "2026-08-21", length: 17 },
+  ])(
+    "shows the planner the window's week and writes fourteen days ($length-day cycle)",
+    async ({ startsOn }) => {
+      await firstCycleFrom(startsOn);
+      expect(previousEndsOn).toBe("2026-09-06");
+      await trainAndReview();
+
+      const gateway = new CapturingGateway({ runs: aiRunWriter });
+      setAiGatewayForTests(gateway);
+      const outcome = await generateNextCycle(userId, previousCycleId);
+      if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+      expect(outcome.source).toBe("ai");
+
+      // One week, Monday first, trained Monday, Wednesday and Friday, and the
+      // same both weeks: the window repeats a week the first cycle planned.
+      const [shown] = gateway.reviews;
+      expect(shown?.previousCycle.days.map((day) => day.dayOffset)).toEqual([
+        0, 1, 2, 3, 4, 5, 6,
+      ]);
+      expect(
+        shown?.previousCycle.days
+          .filter((day) => !day.isRest)
+          .map((day) => day.dayOffset),
+      ).toEqual([0, 2, 4]);
+      expect(shown?.previousWeeksDiffer).toBe(false);
+
+      const next = await cycleRow(outcome.cycleId);
+      expect(next.startsOn).toBe(REVIEW_DAY);
+      expect(next.endsOn).toBe(addDays(REVIEW_DAY, 13));
+
+      const [draft] = await draftsOf();
+      const stored = storedPlanDraftSchema.parse(draft?.payload);
+      expect(
+        stored.days.filter((day) => !day.isRest).map((day) => day.dayOffset),
+      ).toEqual([0, 2, 4, 7, 9, 11]);
+      const diff = planDiffSchema.safeParse(draft?.diff);
+      expect(diff.success && diff.data.days).toHaveLength(CYCLE_DAY_COUNT);
+    },
+  );
 });

@@ -6,7 +6,7 @@ import { Row } from "@/components/nx";
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle-button";
 import { formatDateRange } from "@/lib/cycles/describe";
-import { CYCLE_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
@@ -66,7 +66,7 @@ export function CycleList({
             {/* An unfilled fortnight: what a cycle will look like once there is one. */}
             <span className="nx-days" aria-hidden="true">
               {Array.from({ length: CYCLE_DAY_COUNT }, (_, day) => (
-                <i key={day} />
+                <i key={day} data-week-end={day === WEEK_DAY_COUNT - 1 || undefined} />
               ))}
             </span>
             <h2 className="nx-plan-empty-title">No cycles yet</h2>

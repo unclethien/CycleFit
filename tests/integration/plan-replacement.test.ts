@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { and, asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { resetAiGateway } from "@/server/ai/gateway";
+import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
 import { db, pool } from "@/server/db/client";
 import {
   cycleRevisions,
@@ -256,6 +257,12 @@ describe("planning the replacement", () => {
     expect(replacement?.status).toBe("draft");
     expect((await storedRequest(requestId)).draftId).toBe(replacement?.planDraftId);
     expect((await storedRequest(requestId)).status).toBe("pending");
+    // Nothing was finished before the reset, so the replacement is still a
+    // first cycle and ends on the nearest Sunday.
+    expect(
+      dayCountOf(replacement?.startsOn as string, replacement?.endsOn as string),
+    ).toBe(firstCycleDayCount(replacement?.startsOn as string));
+    expect(new Date(`${replacement?.endsOn as string}T00:00:00Z`).getUTCDay()).toBe(0);
   });
 
   it("hands back the waiting replacement unless asked to plan again", async () => {

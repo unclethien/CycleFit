@@ -24,6 +24,7 @@ function response(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: COACH_RESPONSE_SCHEMA_VERSION,
     reply: "Today is a full-body day with one squat movement.",
+    onTopic: true,
     proposal: null,
     proposalReason: null,
     unsupportedRequest: null,
@@ -151,8 +152,24 @@ describe("coachResponseSchema", () => {
   });
 
   it("refuses a schema version it does not speak", () => {
-    expect(coachResponseSchema.safeParse(response({ schemaVersion: 2 })).success).toBe(
+    for (const schemaVersion of [
+      COACH_RESPONSE_SCHEMA_VERSION - 1,
+      COACH_RESPONSE_SCHEMA_VERSION + 1,
+    ]) {
+      expect(coachResponseSchema.safeParse(response({ schemaVersion })).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("needs the coach to say whether the message was about training", () => {
+    const { onTopic: _onTopic, ...withoutJudgement } = response();
+    expect(coachResponseSchema.safeParse(withoutJudgement).success).toBe(false);
+    expect(coachResponseSchema.safeParse(response({ onTopic: "no" })).success).toBe(
       false,
+    );
+    expect(coachResponseSchema.safeParse(response({ onTopic: false })).success).toBe(
+      true,
     );
   });
 });

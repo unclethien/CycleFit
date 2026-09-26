@@ -379,10 +379,36 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v4 describes the person as well as the plan, and adds the
-    // swap capability — including the rule that a cross-week pair of exact
-    // dates is now offered rather than refused.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v4");
+    // produced it. v5 limits the coach to training and recovery around it, asks
+    // for its onTopic judgement, and stops counting a plan's dates.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v5");
+  });
+
+  it("limits the coach to training and asks it to say when a message is not", () => {
+    const content = buildCoachMessages(coachReplyInput()).find(
+      (entry) => entry.role === "system",
+    )?.content;
+    const system = typeof content === "string" ? content : "";
+    const scope = system.split("\n").find((line) => line.startsWith("10. Scope:"));
+
+    // The allowed topics come first, so a training question is not refused
+    // for mentioning something else; medical questions stay with rule 1.
+    expect(scope).toContain("you help only with training");
+    expect(scope).toContain("recovery, sleep and food around training");
+    expect(scope).toContain("set onTopic false");
+    expect(scope).toContain("proposal, proposalReason and unsupportedRequest to null");
+    expect(scope).toContain("A mixed message asking for training help is on-topic");
+    expect(scope).toContain("Medical questions follow rule 1.");
+    expect(system).toContain("reply, onTopic, proposal (or null)");
+  });
+
+  it("bounds a moved day by the plan's own dates, whatever its length", () => {
+    // A first cycle runs 11 to 17 days, so the rule names no count of dates.
+    const system = buildCoachMessages(coachReplyInput()).find(
+      (entry) => entry.role === "system",
+    );
+    expect(system?.content).toContain("moving a day outside this plan's dates");
+    expect(system?.content).not.toContain("fourteen dates");
   });
 
   it("writes the four numbers and no fifth key", () => {

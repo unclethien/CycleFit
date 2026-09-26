@@ -1,4 +1,4 @@
-import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
+import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 
 import type {
   PlanDraftDay,
@@ -50,18 +50,90 @@ export const WEEK_TWO_GROUP_SUFFIX = `${WEEK_TWO_GROUP_MARKER}2`;
  * so a group id repeated on two days of the week is still repaired per day.
  */
 export function mirrorDays(days: readonly PlanDraftDay[]): PlanDraftDay[] {
-  return [...days, ...days.map(secondWeekCopy)];
+  return [
+    ...days,
+    ...days.map((day) => repeatedDay(day, day.dayOffset + WEEK_DAY_COUNT, 1)),
+  ];
 }
 
-/** The model's week, as the fortnight every caller below the gateway reads. */
-export function mirrorWeek(week: PlanDraftPayload): PlanDraftPayload {
+/**
+ * The model's week, as the cycle every caller below the gateway reads: the
+ * fortnight, or a first cycle's `dayCount` dates laid out by weekday.
+ *
+ * A week that is not a whole week cannot be laid out and is mirrored as it
+ * came, so the shape gate names the model's own mistake.
+ */
+export function mirrorWeek(
+  week: PlanDraftPayload,
+  dayCount: number = CYCLE_DAY_COUNT,
+): PlanDraftPayload {
+  if (dayCount !== CYCLE_DAY_COUNT && isWholeWeek(week.days)) {
+    return { ...week, days: layWeekOntoCycle(week.days, dayCount) };
+  }
   return { ...week, days: mirrorDays(week.days) };
 }
 
-function secondWeekCopy(day: PlanDraftDay): PlanDraftDay {
+/**
+ * Whether `days` is one whole week: exactly the offsets 0 to 6, once each.
+ *
+ * `layWeekOntoCycle` needs one, and a model's answer is not always one. Such an
+ * answer is left mirrored as it came, so the shape gate names the model's own
+ * mistake rather than a hole the layout made.
+ */
+export function isWholeWeek(days: readonly PlanDraftDay[]): boolean {
+  const offsets = new Set(days.map((day) => day.dayOffset));
+  return (
+    days.length === WEEK_DAY_COUNT &&
+    offsets.size === WEEK_DAY_COUNT &&
+    days.every((day) => day.dayOffset >= 0 && day.dayOffset < WEEK_DAY_COUNT)
+  );
+}
+
+/**
+ * The planned week laid onto a cycle of `dayCount` days, by weekday.
+ *
+ * The same idea as the mirror, for a cycle that is not two whole weeks: each
+ * date of the cycle carries the week's day for its own weekday. `shift` is how
+ * many weekdays the cycle's start sits ahead of the week's first day — zero
+ * when the week was written from the cycle's own start, which is what both
+ * first-cycle writers do — so offset `j` reads the week's day `(j + shift) % 7`.
+ *
+ * A weekday met for the n-th time is the n-th copy of that day, and every copy
+ * after the first re-keys its groups (`~2`, `~3`) so a draft's group ids stay
+ * unique across the whole cycle. With `dayCount` fourteen and no shift this is
+ * exactly `mirrorDays`.
+ *
+ * `days` must be a whole week (`isWholeWeek`); callers check.
+ */
+export function layWeekOntoCycle(
+  days: readonly PlanDraftDay[],
+  dayCount: number,
+  shift = 0,
+): PlanDraftDay[] {
+  const byOffset = new Map(days.map((day) => [day.dayOffset, day]));
+
+  return Array.from({ length: dayCount }, (_unused, dayOffset) => {
+    const source = byOffset.get((dayOffset + shift) % WEEK_DAY_COUNT);
+    if (source === undefined) {
+      throw new Error("layWeekOntoCycle needs a whole week");
+    }
+    return repeatedDay(source, dayOffset, Math.floor(dayOffset / WEEK_DAY_COUNT));
+  });
+}
+
+/**
+ * A copy of a week's day on `dayOffset`. The first time a weekday appears
+ * (`copy` 0) it keeps its group ids; every later copy suffixes them with its
+ * own number so they never collide with an earlier copy's.
+ */
+function repeatedDay(day: PlanDraftDay, dayOffset: number, copy: number): PlanDraftDay {
+  if (copy === 0) return { ...day, dayOffset };
+
+  const suffix =
+    copy === 1 ? WEEK_TWO_GROUP_SUFFIX : `${WEEK_TWO_GROUP_MARKER}${String(copy + 1)}`;
   const groups = day.groups?.map((group) => ({
     ...group,
-    id: `${group.id}${WEEK_TWO_GROUP_SUFFIX}`,
+    id: `${group.id}${suffix}`,
   }));
 
   const mirrored = new Set((day.groups ?? []).map((group) => group.id));
@@ -69,14 +141,14 @@ function secondWeekCopy(day: PlanDraftDay): PlanDraftDay {
   return {
     ...day,
     ...(groups === undefined ? {} : { groups }),
-    dayOffset: day.dayOffset + WEEK_DAY_COUNT,
+    dayOffset,
     exercises: day.exercises.map((exercise) => ({
       ...exercise,
       // A `groupId` naming no group on this day is left alone rather than
       // invented into one: it is already a plan the group gate refuses, and
       // renaming it would hide which row is wrong.
       ...(exercise.groupId != null && mirrored.has(exercise.groupId)
-        ? { groupId: `${exercise.groupId}${WEEK_TWO_GROUP_SUFFIX}` }
+        ? { groupId: `${exercise.groupId}${suffix}` }
         : {}),
     })),
   };

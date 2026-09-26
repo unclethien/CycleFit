@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
@@ -15,6 +15,7 @@ const stubs = vi.hoisted(() => ({
   waiting: vi.fn(),
   insert: vi.fn(),
   create: vi.fn(),
+  first: vi.fn(),
   supersede: vi.fn(),
   transaction: vi.fn(),
 }));
@@ -28,7 +29,10 @@ vi.mock("@/server/repositories/plan-drafts", () => ({
   insertDraft: stubs.insert,
   supersede: stubs.supersede,
 }));
-vi.mock("@/server/repositories/cycle-editor", () => ({ createCycle: stubs.create }));
+vi.mock("@/server/repositories/cycle-editor", () => ({
+  createCycle: stubs.create,
+  isFirstCycle: stubs.first,
+}));
 vi.mock("@/server/db/client", () => ({
   db: {
     select: () => ({ from: () => ({ where: () => ({ limit: stubs.active }) }) }),
@@ -86,6 +90,9 @@ beforeEach(() => {
   stubs.waiting.mockResolvedValue(null);
   stubs.insert.mockResolvedValue("draft-id");
   stubs.create.mockResolvedValue("cycle-id");
+  // Fourteen days whatever weekday the suite runs on; the first-cycle length
+  // has its own tests below.
+  stubs.first.mockResolvedValue(false);
 });
 
 describe("first-cycle frequency generation", () => {
@@ -207,6 +214,72 @@ describe("first-cycle frequency generation", () => {
       validationErrors: expect.arrayContaining([expect.objectContaining({ gate: 2 })]),
     });
     expect(stubs.insert.mock.calls[1]![0]).toMatchObject({ status: "draft" });
+  });
+
+  describe("a first cycle ends on the nearest Sunday", () => {
+    beforeEach(() => {
+      // A Saturday, so both starts below are within the thirty-day window.
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-26T12:00:00Z") });
+      stubs.first.mockResolvedValue(true);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ["2026-09-28", 14],
+      ["2026-09-30", 12],
+      ["2026-10-02", 17],
+    ])("a template plan starting %s stores %i days", async (startsOn, dayCount) => {
+      expect(await generateFirstCycle("user-id", { startsOn })).toMatchObject({
+        ok: true,
+        source: "deterministic",
+      });
+      const plan = stubs.create.mock.calls[0]![1] as {
+        startsOn: string;
+        days: { dayOffset: number; isRest: boolean }[];
+      };
+      expect(plan.startsOn).toBe(startsOn);
+      expect(plan.days).toHaveLength(dayCount);
+      expect(stubs.insert.mock.calls[0]![0].payload.days).toHaveLength(dayCount);
+      // Mondays, Wednesdays and Fridays only, as the profile offers.
+      for (const day of plan.days.filter((day) => !day.isRest)) {
+        const weekday = new Date(`${startsOn}T00:00:00Z`);
+        weekday.setUTCDate(weekday.getUTCDate() + day.dayOffset);
+        expect([1, 3, 5]).toContain(weekday.getUTCDay());
+      }
+    });
+
+    it("asks the model for the cycle's real length", async () => {
+      const model = vi.fn(
+        async (input: {
+          startsOn: string;
+          dayCount?: number;
+          profile: PlannerProfile;
+        }) => ({
+          outcome: "ok",
+          runId: "run-id",
+          data: templateFirstCycle(
+            input.profile,
+            [BENCH],
+            input.startsOn,
+            input.dayCount,
+          ),
+        }),
+      );
+      stubs.gateway.mockReturnValue({ generateWorkoutPlan: model });
+      expect(
+        await generateFirstCycle("user-id", { startsOn: "2026-09-30" }),
+      ).toMatchObject({ ok: true, source: "ai" });
+      expect(model.mock.calls[0]![0]).toMatchObject({ dayCount: 12 });
+      expect(stubs.create.mock.calls[0]![1].days).toHaveLength(12);
+    });
+
+    it("plans fourteen days once the user has finished a cycle", async () => {
+      stubs.first.mockResolvedValue(false);
+      await generateFirstCycle("user-id", { startsOn: "2026-09-30" });
+      expect(stubs.create.mock.calls[0]![1].days).toHaveLength(14);
+    });
   });
 
   it("leaves active cycles untouched even when the requested schedule is unsupported", async () => {

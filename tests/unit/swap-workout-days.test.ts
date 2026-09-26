@@ -18,8 +18,8 @@ import {
 const START = "2026-09-07";
 const EVERY_WEEKDAY = [0, 1, 2, 3, 4, 5, 6];
 
-function daysWithWorkouts(offsets: number[]): SwapDay[] {
-  return Array.from({ length: 14 }, (_, dayOffset) => ({
+function daysWithWorkouts(offsets: number[], length = 14): SwapDay[] {
+  return Array.from({ length }, (_, dayOffset) => ({
     id: `day-${String(dayOffset)}`,
     dayOffset,
     name: offsets.includes(dayOffset) ? `Workout ${String(dayOffset)}` : null,
@@ -202,9 +202,14 @@ describe("previewWorkoutDaySwap", () => {
     ).toEqual({ ok: false, reason: "invalid_schedule" });
   });
 
-  it("refuses a schedule that is not fourteen distinct days", () => {
-    const short = daysWithWorkouts(WORKOUTS).slice(0, 13);
-    expect(previewWorkoutDaySwap(input({ days: short }))).toEqual({
+  it("refuses a schedule that is not a whole cycle of distinct days", () => {
+    for (const length of [10, 18]) {
+      expect(
+        previewWorkoutDaySwap(input({ days: daysWithWorkouts(WORKOUTS, length) })),
+      ).toEqual({ ok: false, reason: "invalid_schedule" });
+    }
+    const holed = daysWithWorkouts(WORKOUTS).filter((day) => day.dayOffset !== 5);
+    expect(previewWorkoutDaySwap(input({ days: holed }))).toEqual({
       ok: false,
       reason: "invalid_schedule",
     });
@@ -324,5 +329,55 @@ describe("swapDayOptions", () => {
         startedDayIds: [],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("swaps on a first cycle's length", () => {
+  // Thursday starts eleven days and Friday seventeen, both ending on a Sunday.
+  it.each([
+    { startsOn: "2026-09-10", length: 11 },
+    { startsOn: "2026-09-11", length: 17 },
+  ])(
+    "exchanges the cycle's last date and refuses the day after ($length days)",
+    ({ startsOn, length }) => {
+      const days = daysWithWorkouts([0, 2, 4], length);
+      const within = previewWorkoutDaySwap(
+        input({
+          startsOn,
+          today: startsOn,
+          days,
+          dates: [dateAt(0, startsOn), dateAt(length - 1, startsOn)],
+        }),
+      );
+      expect(within).toMatchObject({ ok: true });
+      if (!within.ok) throw new Error("Expected a swap preview");
+      expect(within.preview.moves).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ workoutDayId: "day-0", toOffset: length - 1 }),
+        ]),
+      );
+
+      expect(
+        previewWorkoutDaySwap(
+          input({
+            startsOn,
+            today: startsOn,
+            days,
+            dates: [dateAt(0, startsOn), dateAt(length, startsOn)],
+          }),
+        ),
+      ).toEqual({ ok: false, reason: "outside_cycle" });
+    },
+  );
+
+  it("offers every date of a seventeen-day cycle", () => {
+    const options = swapDayOptions({
+      startsOn: "2026-09-11",
+      today: "2026-09-11",
+      days: daysWithWorkouts([0, 2, 4], 17),
+      startedDayIds: [],
+    });
+    expect(options).toHaveLength(17);
+    expect(options.at(-1)).toMatchObject({ dayOffset: 16, date: "2026-09-27" });
   });
 });

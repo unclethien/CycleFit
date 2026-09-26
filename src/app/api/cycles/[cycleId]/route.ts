@@ -12,6 +12,7 @@ import {
   replaceCyclePlan,
   UnknownExerciseError,
   InvalidPlanEstimateError,
+  WrongCycleLengthError,
 } from "@/server/repositories/cycle-editor";
 
 /** One cycle: read the whole tree, replace it, or throw a draft away. */
@@ -53,6 +54,10 @@ export async function PUT(request: Request, context: Context): Promise<NextRespo
   } catch (error) {
     if (error instanceof InvalidPlanEstimateError)
       return apiError("bad_request", error.message);
+    if (error instanceof WrongCycleLengthError)
+      return apiError("bad_request", error.message, {
+        details: { reason: "wrong_cycle_length", expectedDays: error.expectedDays },
+      });
     if (
       error instanceof CycleNotEditableError ||
       error instanceof IncompatiblePrescriptionError

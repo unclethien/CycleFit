@@ -28,6 +28,16 @@ import {
 export const CYCLE_DAY_COUNT = 14;
 
 /**
+ * The bounds of a first cycle, which ends on the nearest Sunday rather than on
+ * its fourteenth day (`@/lib/cycles/cycle-length`): a Thursday start is four
+ * days plus a week, a Friday start three days plus two. Every other cycle is
+ * `CYCLE_DAY_COUNT`; the schema accepts the range and the write path checks
+ * which length a given cycle must have.
+ */
+export const FIRST_CYCLE_MIN_DAYS = CYCLE_DAY_COUNT - 3;
+export const FIRST_CYCLE_MAX_DAYS = CYCLE_DAY_COUNT + 3;
+
+/**
  * The planned week the cycle is two of.
  *
  * A cycle is a week written once and repeated: the template builds one week and
@@ -250,7 +260,7 @@ const workoutDay = z
     dayOffset: z
       .int()
       .min(0)
-      .max(CYCLE_DAY_COUNT - 1),
+      .max(FIRST_CYCLE_MAX_DAYS - 1),
     name: z.string().trim().max(MAX_DAY_NAME_LENGTH).nullable().default(null),
     isRest: z.boolean().default(false),
     estimatedMinutes: estimatedMinutesSchema,
@@ -283,18 +293,22 @@ export const cyclePlanSchema = z
   .object({
     startsOn: localDate,
     goal: z.string().trim().max(MAX_NOTE_LENGTH).nullable().default(null),
-    days: z.array(workoutDay).length(CYCLE_DAY_COUNT),
+    days: z.array(workoutDay).min(FIRST_CYCLE_MIN_DAYS).max(FIRST_CYCLE_MAX_DAYS),
   })
   .refine(
-    (plan) => new Set(plan.days.map((day) => day.dayOffset)).size === CYCLE_DAY_COUNT,
+    (plan) =>
+      new Set(plan.days.map((day) => day.dayOffset)).size === plan.days.length &&
+      plan.days.every((day) => day.dayOffset < plan.days.length),
     {
       /**
-       * Exactly fourteen distinct offsets, 0-13. `workout_days` has a unique
-       * key on (cycle, day_offset), so a duplicate would be a constraint
-       * violation surfacing as a 500 rather than a message the user can act on
-       * — and a gap would leave a cycle that /today cannot schedule.
+       * One day per offset, 0 to the last, with no gaps. `workout_days` has a
+       * unique key on (cycle, day_offset), so a duplicate would be a
+       * constraint violation surfacing as a 500 rather than a message the user
+       * can act on — and a gap would leave a cycle that /today cannot
+       * schedule. How many days a particular cycle must have is the write
+       * path's question (`cycleDayCount`), not the shape's.
        */
-      error: "A cycle needs exactly fourteen distinct days.",
+      error: "A cycle's days must run from its start date without gaps.",
       path: ["days"],
     },
   );
@@ -315,19 +329,26 @@ export type CyclePlanDay = CyclePlan["days"][number];
 export type CyclePlanExercise = CyclePlanDay["exercises"][number];
 export type CyclePlanGroup = CyclePlanDay["groups"][number];
 
-/** `starts_on + 13`, inclusive of both ends, matching `training_cycles.ends_on`. */
-export function cycleEndDate(startsOn: string): string {
+/**
+ * The last day of a cycle of `dayCount` days, inclusive of both ends, matching
+ * `training_cycles.ends_on`. Fourteen unless the cycle is a first cycle
+ * (`@/lib/cycles/cycle-length`).
+ */
+export function cycleEndDate(startsOn: string, dayCount = CYCLE_DAY_COUNT): string {
   const start = new Date(`${startsOn}T00:00:00Z`);
-  start.setUTCDate(start.getUTCDate() + CYCLE_DAY_COUNT - 1);
+  start.setUTCDate(start.getUTCDate() + dayCount - 1);
   return start.toISOString().slice(0, 10);
 }
 
-/** An empty fourteen-day cycle — what `/plan/new` starts the editor from. */
-export function emptyCyclePlan(startsOn: string): CyclePlan {
+/** An empty cycle — what `/plan/new` starts the editor from. */
+export function emptyCyclePlan(
+  startsOn: string,
+  dayCount: number = CYCLE_DAY_COUNT,
+): CyclePlan {
   return {
     startsOn,
     goal: null,
-    days: Array.from({ length: CYCLE_DAY_COUNT }, (_, dayOffset) => ({
+    days: Array.from({ length: dayCount }, (_, dayOffset) => ({
       dayOffset,
       name: null,
       isRest: false,

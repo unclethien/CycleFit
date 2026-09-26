@@ -13,8 +13,10 @@
  * fourteen-day cycle with a log behind every exercise is most of the prompt,
  * and the fixed parts (system rules, schema, repair reserve) are about ten
  * kilobytes before a single day is listed. At this rate the budget is
- * 72 kB of counted bytes, roughly 18k real tokens — small for every model the
- * gateway routes to.
+ * 73.5 kB of counted bytes, roughly 18.4k real tokens — small for every model
+ * the gateway routes to. It was 72 kB until the coach's topic rule (about half
+ * a kilobyte of system prompt) left the varied dense plan below no room; the
+ * half-kilobyte raise pays for that rule, not for offer fan-out.
  *
  * It is not a promise that every legal plan fits, and it was once written here
  * as one. What grows fastest is not the plan but what the server offers on it:
@@ -42,7 +44,7 @@
  * worse than one that says it cannot answer this turn.
  */
 
-export const COACH_INPUT_TOKEN_BUDGET = 24_000;
+export const COACH_INPUT_TOKEN_BUDGET = 24_500;
 export const COACH_BYTES_PER_TOKEN = 3;
 export const COACH_INPUT_BYTE_BUDGET = COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN;
 

@@ -9,13 +9,14 @@ import {
   validateFirstCycle,
   type FirstCycleContext,
 } from "@/domain/planning/validate-first-cycle";
+import { cycleDayCount } from "@/lib/cycles/cycle-length";
 import type { CyclePlan } from "@/lib/cycles/plan-input";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
 import { db } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
-import { createCycle } from "@/server/repositories/cycle-editor";
+import { createCycle, isFirstCycle } from "@/server/repositories/cycle-editor";
 import {
   findGeneratedDraftCycle,
   insertDraft,
@@ -30,8 +31,9 @@ import { localDate, resolveTimeZone } from "@/server/time/zone";
  *
  * The ladder is the whole design: ask the model, and take the deterministic
  * template whenever the model is off, unreachable, slow, incoherent or wrong.
- * Every rung ends in the same place — a fourteen-day draft that passed the
- * gates. If the template cannot fill the requested frequency, the user
+ * Every rung ends in the same place — a draft of the cycle's real length that
+ * passed the gates: through the nearest Sunday for a first cycle
+ * (`@/lib/cycles/cycle-length`), fourteen days otherwise. If the template cannot fill the requested frequency, the user
  * gets an actionable schedule adjustment message. The app otherwise keeps
  * working with no key, no network and no provider.
  *
@@ -94,7 +96,7 @@ export async function generateFirstCycle(
      */
     replacement?: boolean;
     /**
-     * The day the fortnight opens on, as the user picked it at onboarding.
+     * The day the cycle opens on, as the user picked it at onboarding.
      * Today in the profile's zone when absent, which is every other caller.
      */
     startsOn?: string;
@@ -132,10 +134,15 @@ export async function generateFirstCycle(
     return { ok: false, reason: "invalid_start_date", message: issue };
 
   const startsOn = options.startsOn ?? today;
+  // Generated plans follow nothing, so this is a first cycle unless the user
+  // has finished one — a reset after a completed cycle plans fourteen days.
+  const first = await isFirstCycle(db, userId, { previousCycleId: null });
+  const dayCount = cycleDayCount(startsOn, { first });
   const context: FirstCycleContext = {
     ...planning.gates,
     profile,
     startsOn,
+    dayCount,
     newId: uuidv7,
   };
 
@@ -143,7 +150,7 @@ export async function generateFirstCycle(
   try {
     chosen =
       (await askTheModel(userId, startsOn, profile, pool, context)) ??
-      fromTemplate(profile, pool, startsOn, context);
+      fromTemplate(profile, pool, startsOn, dayCount, context);
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {
       return { ok: false, reason: "unsupported_schedule", message: error.message };
@@ -222,6 +229,7 @@ async function askTheModel(
     // previous cycle to review and no engine action to choose among.
     cycleReviewId: null,
     startsOn,
+    dayCount: context.dayCount,
     profile,
     candidates: pool.candidates,
     allowedActions: [],
@@ -256,9 +264,10 @@ function fromTemplate(
   profile: PlannerProfile,
   pool: PlanningCandidatePool,
   startsOn: string,
+  dayCount: number,
   context: FirstCycleContext,
 ): Accepted {
-  const payload = templateFirstCycle(profile, pool.candidates, startsOn);
+  const payload = templateFirstCycle(profile, pool.candidates, startsOn, dayCount);
   const gated = validateFirstCycle(payload, context);
 
   if (!gated.ok) {

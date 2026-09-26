@@ -3,6 +3,8 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-a3e635?style=flat-square)](LICENSE)
 
 Self-hosted, offline-first workout tracker built around 14-day training cycles.
+The first cycle runs to the nearest Sunday, so every cycle after it starts on a
+Monday.
 Logs sets at a gym with no signal, reviews the cycle deterministically from your
 own data, and uses AI only to choose among moves the engine already approved.
 

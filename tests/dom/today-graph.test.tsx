@@ -29,7 +29,7 @@ function daysAgo(days: number): string {
   return isoDay(date);
 }
 
-function snapshot() {
+function snapshot(plan: Record<string, unknown> = {}) {
   return {
     activeSession: null,
     todayPlan: {
@@ -45,6 +45,7 @@ function snapshot() {
       groups: [],
       plannedExercises: [],
       progress: { sessionsDone: 2, streakWeeks: 1 },
+      ...plan,
     },
     exerciseNames: [],
     preferences: {
@@ -77,9 +78,11 @@ function json(body: unknown, status = 200): Response {
 function renderGraph({
   enabled = true,
   heatmap = "ok",
+  plan = {},
 }: {
   enabled?: boolean;
   heatmap?: "ok" | "error";
+  plan?: Record<string, unknown>;
 } = {}) {
   const fetchMock = vi.fn((url: string) => {
     if (url.startsWith("/api/stats/heatmap")) {
@@ -90,7 +93,7 @@ function renderGraph({
     if (url.startsWith("/api/workouts/ops")) {
       return Promise.reject(new TypeError("Failed to fetch"));
     }
-    return Promise.resolve(json(snapshot()));
+    return Promise.resolve(json(snapshot(plan)));
   });
   vi.stubGlobal("fetch", fetchMock);
 
@@ -153,6 +156,28 @@ describe("the training graph on today", () => {
       screen.getByTestId(`today-graph-day-${daysAgo(6)}`).hasAttribute("data-cycle"),
     ).toBe(false);
     expect(graph.textContent).toContain("Outlined: this cycle");
+  });
+
+  it("outlines every day of a 17-day first cycle on its last day", async () => {
+    renderGraph({
+      plan: { cycleStartsOn: daysAgo(16), dayOffset: 16, cycleDayCount: 17 },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`today-graph-day-${daysAgo(16)}`).getAttribute("data-cycle"),
+      ).toBe("true"),
+    );
+    for (let days = 0; days <= 16; days += 1) {
+      expect(
+        screen
+          .getByTestId(`today-graph-day-${daysAgo(days)}`)
+          .getAttribute("data-cycle"),
+      ).toBe("true");
+    }
+    expect(
+      screen.getByTestId(`today-graph-day-${daysAgo(17)}`).hasAttribute("data-cycle"),
+    ).toBe(false);
   });
 
   it("holds its place, empty and hidden, while the answer is on its way", async () => {

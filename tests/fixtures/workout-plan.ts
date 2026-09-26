@@ -88,6 +88,30 @@ export async function resetWorkouts(): Promise<void> {
 }
 
 /**
+ * A finished fortnight with no days, long before `before`.
+ *
+ * A user with a completed cycle is past their first one, so the next cycle
+ * they generate is the ordinary fourteen days whatever weekday it starts on.
+ * Suites that follow a fortnight with a fortnight seed this before generating,
+ * rather than depending on the weekday the run falls on.
+ */
+export async function seedEarlierCompletedCycle(
+  userId: string,
+  before: string,
+): Promise<void> {
+  const startsOn = addDays(before, -10 * 7);
+  await db.insert(trainingCycles).values({
+    id: uuidv7(),
+    userId,
+    status: "completed",
+    startsOn,
+    endsOn: addDays(startsOn, CYCLE_DAYS - 1),
+    goal: "Earlier fixture cycle",
+    source: "manual",
+  });
+}
+
+/**
  * Seeds one cycle, its fourteen days and their planned exercises.
  *
  * `status` defaults to `active` because that is what the snapshot read and the
@@ -99,16 +123,19 @@ export async function seedPlan(input: {
   catalog: SeededCatalog;
   status?: "draft" | "active" | "completed" | "archived";
   startsOn?: string;
+  /** Fourteen, or a first cycle's 11-17; the training offsets past it are dropped. */
+  dayCount?: number;
 }): Promise<SeededPlan> {
   const cycleId = uuidv7();
   const startsOn = input.startsOn ?? "2026-08-24";
+  const dayCount = input.dayCount ?? CYCLE_DAYS;
 
   await db.insert(trainingCycles).values({
     id: cycleId,
     userId: input.userId,
     status: input.status ?? "active",
     startsOn,
-    endsOn: addDays(startsOn, CYCLE_DAYS - 1),
+    endsOn: addDays(startsOn, dayCount - 1),
     goal: "Fixture cycle",
     source: "manual",
   });
@@ -116,7 +143,7 @@ export async function seedPlan(input: {
   const dayIdByOffset: string[] = [];
   const planned: SeededPlannedExercise[] = [];
 
-  for (let offset = 0; offset < CYCLE_DAYS; offset += 1) {
+  for (let offset = 0; offset < dayCount; offset += 1) {
     const isTrainingDay = TRAINING_DAY_OFFSETS.includes(
       offset as (typeof TRAINING_DAY_OFFSETS)[number],
     );

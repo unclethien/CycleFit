@@ -69,7 +69,7 @@ describe("fitHistoryToBudget", () => {
     expect(COACH_INPUT_BYTE_BUDGET).toBe(
       COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN,
     );
-    expect(COACH_INPUT_TOKEN_BUDGET).toBe(24_000);
+    expect(COACH_INPUT_TOKEN_BUDGET).toBe(24_500);
   });
 });
 

@@ -8,6 +8,7 @@ import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import {
   ageCycle,
   buildAndActivate,
+  editorDayCount,
   logAndFinishToday,
   onboard,
   register,
@@ -633,7 +634,7 @@ test.describe("review", () => {
     });
     await register(page, "Capture");
     await onboard(page);
-    // A fortnight with one workout logged at its target, so the engine has a
+    // A cycle with one workout logged at its target, so the engine has a
     // move to offer, then moved into the past so its review is waiting.
     const cycleId = await buildAndActivate(page, {
       progression: "linear",
@@ -749,7 +750,8 @@ test.describe("coach", () => {
       await offered.click();
       await expect(page.getByTestId(`exercise-row-${String(day)}-0`)).toBeVisible();
     }
-    for (const day of [1, ...Array.from({ length: 11 }, (_u, i) => i + 3)]) {
+    const dayCount = await editorDayCount(page);
+    for (const day of [1, ...Array.from({ length: dayCount - 3 }, (_u, i) => i + 3)]) {
       await page.getByTestId(`rest-toggle-${String(day)}`).click();
     }
     await page.getByTestId("save-cycle").click();

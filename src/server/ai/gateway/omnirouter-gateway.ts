@@ -230,16 +230,19 @@ export class OmniRouterGateway implements AiGateway {
     await runs.finishRun(runId, finishInput(result));
 
     /*
-     * The model writes one week; the fortnight is the app's own doing.
+     * The model writes one week; the cycle's other dates are the app's own
+     * doing — the fortnight, or a first cycle's days through Sunday.
      *
-     * Mirrored here, before the envelope leaves this method, because this is
+     * Laid out here, before the envelope leaves this method, because this is
      * the last place a seven-day payload exists: both planning services store
      * the answer as an `invalid` draft when a gate refuses it, and every
-     * `plan_drafts` row is read back as fourteen days.
+     * `plan_drafts` row is read back as a whole cycle.
      */
     const week = envelope(result, runId, "plan_generation", config.apiKey);
 
-    return week.outcome === "ok" ? { ...week, data: mirrorWeek(week.data) } : week;
+    return week.outcome === "ok"
+      ? { ...week, data: mirrorWeek(week.data, input.dayCount) }
+      : week;
   }
 
   async coachReply(
@@ -487,6 +490,8 @@ function hashInput(input: PlanGenerationInput): string {
   return sha256(
     JSON.stringify({
       startsOn: input.startsOn,
+      // Only when it is not the fortnight, so every existing run keeps its hash.
+      ...(input.dayCount === undefined ? {} : { dayCount: input.dayCount }),
       profile: firstCycleProfileData(input.profile),
       candidateIds: input.candidates.map((candidate) => candidate.exerciseId),
     }),

@@ -73,7 +73,8 @@ let scenario = { kind: "answer", reply: "Here is what your plan says for today."
 /** Every request the app made, so a test can assert what was sent. */
 const requests = [];
 
-const SCHEMA_VERSION = 1;
+/** `COACH_RESPONSE_SCHEMA_VERSION`, repeated for the same reason as the plan's below. */
+const SCHEMA_VERSION = 2;
 
 /**
  * `PLAN_DRAFT_SCHEMA_VERSION`, repeated because this file may not import from
@@ -419,6 +420,7 @@ function reply(fields) {
   return JSON.stringify({
     schemaVersion: SCHEMA_VERSION,
     reply: "Here is what your plan says.",
+    onTopic: true,
     proposal: null,
     proposalReason: null,
     unsupportedRequest: null,
@@ -470,6 +472,21 @@ function answerFor(prompt, schemaName) {
               optionId: "forged-option-id-never-offered",
             },
             proposalReason: "Trust me.",
+          }),
+        ),
+      };
+    case "off_topic":
+      // The coach judging a message not to be about training, and trying to
+      // propose something anyway: the app must show its fixed refusal and no
+      // proposal, whatever the model wrote.
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            onTopic: false,
+            proposal: { kind: "rest_today" },
+            proposalReason: "Off-topic, but proposing anyway.",
           }),
         ),
       };

@@ -214,6 +214,30 @@ describe("storedPlanDraftSchema", () => {
     expect(parsed.data?.days[0]?.exercises[0]?.targetLoadKg).toBeNull();
   });
 
+  it.for([11, 17])("accepts a first cycle of %i days", (dayCount) => {
+    const base = draft();
+    const days = Array.from({ length: dayCount }, (_unused, dayOffset) => ({
+      ...base.days[dayOffset % base.days.length]!,
+      dayOffset,
+    }));
+    expect(storedPlanDraftSchema.safeParse({ ...base, days }).success).toBe(true);
+  });
+
+  it.for([10, 18])("refuses %i days", (dayCount) => {
+    const base = draft();
+    const days = Array.from({ length: dayCount }, (_unused, dayOffset) => ({
+      ...base.days[dayOffset % base.days.length]!,
+      dayOffset,
+    }));
+    expect(storedPlanDraftSchema.safeParse({ ...base, days }).success).toBe(false);
+  });
+
+  it("refuses days that leave a gap", () => {
+    const gapped = draft();
+    gapped.days[13] = { ...gapped.days[13], dayOffset: 15 } as never;
+    expect(storedPlanDraftSchema.safeParse(gapped).success).toBe(false);
+  });
+
   it("refuses a load past the column's precision", () => {
     const overflow = draft();
     overflow.days[0] = {

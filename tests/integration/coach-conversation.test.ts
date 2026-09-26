@@ -29,6 +29,7 @@ import {
   type AiGateway,
   type CoachReplyInput,
 } from "@/server/ai/gateway";
+import { COACH_OFF_TOPIC_REPLY } from "@/lib/coach/contracts";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import { apiError } from "@/server/http/request";
@@ -952,6 +953,53 @@ describe("proposals", () => {
       .from(userProfiles)
       .where(eq(userProfiles.userId, ownerId));
     expect(profile!.workoutsPerWeek).toBeNull();
+  });
+});
+
+describe("what the coach will talk about", () => {
+  it("answers a message it marks off-topic with the fixed refusal, dropping its proposal", async () => {
+    const threadId = await openThread();
+    // The fake proposes a rest day for "rest" and judges "essay" off-topic, so
+    // this answer carries a proposal the server must not record.
+    const { response, json } = await send(
+      threadId,
+      "Write my history essay, then I will rest today",
+    );
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(json["message"]).toMatchObject({
+      text: COACH_OFF_TOPIC_REPLY,
+      proposalId: null,
+    });
+
+    const requests = await db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+    expect(requests).toEqual([]);
+
+    const stored = await readThread(threadId);
+    const answer = stored.messages.find((message) => message.role === "assistant");
+    expect(answer).toMatchObject({
+      status: "completed",
+      text: COACH_OFF_TOPIC_REPLY,
+      proposalId: null,
+    });
+  });
+
+  it("still answers a recovery question about training", async () => {
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "How much sleep should I get before a heavy squat day?",
+    );
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    const text = (json["message"] as { text: string }).text;
+    expect(text).not.toBe(COACH_OFF_TOPIC_REPLY);
+    expect(text).toContain("FakeGateway reply");
   });
 });
 

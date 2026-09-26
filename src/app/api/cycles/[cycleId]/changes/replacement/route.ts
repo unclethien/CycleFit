@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
+import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 import {
   generateReplacementCycle,
   replacementGenerationSchema,
@@ -44,7 +45,18 @@ export async function POST(
   if (!body.ok) return body.response;
   const { cycleId } = await context.params;
 
-  const outcome = await generateReplacementCycle(auth.user.id, cycleId, body.data);
+  let outcome;
+  try {
+    outcome = await generateReplacementCycle(auth.user.id, cycleId, body.data);
+  } catch (error) {
+    // The replacement's length is chosen before the write and checked again at
+    // it, so this only fires when the user's cycle history changed in between.
+    if (error instanceof WrongCycleLengthError)
+      return apiError("conflict", error.message, {
+        details: { reason: "wrong_cycle_length", expectedDays: error.expectedDays },
+      });
+    throw error;
+  }
   if (!outcome.ok) {
     return apiError(
       outcome.reason === "not_found" ? "not_found" : "conflict",
