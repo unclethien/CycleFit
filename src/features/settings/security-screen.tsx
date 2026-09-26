@@ -1,12 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Settings.jsx, the account rows, and
- * frontend/src/sheets.jsx, the rename and confirm sheets), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: the rows list passkeys and (for
- * administrators) invite links, which are CycleFit's own; tapping a passkey
- * opens a sheet that renames or removes it.
- */
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, Row, Section, TextField } from "@/components/controls";
+import { Button, Row, Section, TextField } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { signOut } from "@/features/auth/sign-out";
 import { usePasskeyCeremony } from "@/features/auth/use-passkey-ceremony";
@@ -168,152 +159,154 @@ export function SecurityScreen({
   }
 
   return (
-    <main className="page">
-      <div className="hdr back">
+    <main className="nx-page">
+      <header className="nx-pagehdr">
         <Link
           href="/settings"
-          className="iconbtn"
+          className="nx-iconbtn"
           aria-label="Back to settings"
           data-testid="settings-back-link"
         >
           <Icon name="chevronLeft" />
         </Link>
-        <div className="grow">
+        <div>
           <h1>Security</h1>
-          <div className="sub">
+          <p className="nx-pagehdr-sub">
             Signed in as {displayName}
             {isAdmin ? " · administrator" : ""}
-          </div>
+          </p>
         </div>
-      </div>
+      </header>
 
-      <Section title="Sign-in">
-        <Row
-          icon="person"
-          iconTint="var(--grey)"
-          title="Username"
-          subtitle="Used to sign in — can't be changed"
-          value={username}
-          testId="username-row"
-        />
-        <Row
-          icon="lock"
-          iconTint="var(--blue)"
-          title="Password"
-          value={hasPassword ? "Set" : "Not set"}
-          accessory="chevron"
-          onClick={() => {
-            setActionError(null);
-            openPasswordSheet(hasPassword);
-          }}
-          testId="password-row"
-        />
-      </Section>
-
-      <Section
-        title="Passkeys"
-        footer="You can remove your last passkey once a password is set; without one it stays, or you'd be locked out."
-      >
-        {passkeys.isPending ? (
-          <Row title={<span className="dim">Loading…</span>} />
-        ) : null}
-        {passkeys.data?.passkeys.map((passkey) => (
+      <div className="grid gap-4">
+        <Section title="Sign-in">
           <Row
-            key={passkey.id}
-            icon="key"
-            iconTint="var(--indigo)"
-            title={passkey.label ?? "Passkey"}
-            subtitle={describePasskey(passkey)}
-            accessory="chevron"
-            onClick={() => openPasskey(passkey)}
-            testId="passkey-row"
+            icon="person"
+            title="Username"
+            subtitle="Used to sign in — can't be changed"
+            value={username}
+            testId="username-row"
           />
-        ))}
-        <Row
-          icon="plus"
-          iconTint="var(--green)"
-          title={ceremony.pending ? "Waiting for passkey…" : "Add a passkey"}
-          onClick={() => void handleAddPasskey()}
-          testId="add-passkey-button"
-        />
-      </Section>
+          <Row
+            icon="lock"
+            title="Password"
+            value={hasPassword ? "Set" : "Not set"}
+            accessory="chevron"
+            onClick={() => {
+              setActionError(null);
+              openPasswordSheet(hasPassword);
+            }}
+            testId="password-row"
+          />
+        </Section>
 
-      {ceremony.error ? (
-        <p className="small err" role="alert">
-          {ceremony.error}
-        </p>
-      ) : null}
-
-      {isAdmin ? (
-        <>
-          {freshInviteUrl ? (
-            <div className="card" data-testid="fresh-invite">
-              <p className="small">Copy this now — it isn&rsquo;t shown again.</p>
-              <code className="invite-url">{freshInviteUrl}</code>
-            </div>
+        <Section
+          title="Passkeys"
+          footer="You can remove your last passkey once a password is set; without one it stays, or you'd be locked out."
+        >
+          {passkeys.isPending ? (
+            <Row title={<span className="nx-row-sub">Loading…</span>} />
           ) : null}
-
-          <Section
-            title="Invites"
-            footer="Registration is invite-only. Links expire after 7 days and work once."
-          >
-            {invites.data?.invites.map((invite) => (
-              <Row
-                key={invite.id}
-                icon="link"
-                iconTint="var(--blue)"
-                title={invite.label ?? "Invite"}
-                subtitle={
-                  invite.usedAt
-                    ? `Used ${formatDate(invite.usedAt)}`
-                    : `Expires ${formatDate(invite.expiresAt)}`
-                }
-                testId="invite-row"
-              >
-                {invite.usedAt ? null : (
-                  <Button
-                    variant="danger"
-                    size="xs"
-                    onClick={() => revokeInvite.mutate(invite.id)}
-                    disabled={
-                      revokeInvite.isPending && revokeInvite.variables === invite.id
-                    }
-                    aria-label={`Revoke ${invite.label ?? "invite"}`}
-                  >
-                    Revoke
-                  </Button>
-                )}
-              </Row>
-            ))}
+          {passkeys.data?.passkeys.map((passkey) => (
             <Row
-              icon="plus"
-              iconTint="var(--green)"
-              title={createInvite.isPending ? "Creating…" : "Create invite link"}
-              onClick={() => {
-                if (!createInvite.isPending) createInvite.mutate();
-              }}
-              testId="create-invite-button"
+              key={passkey.id}
+              icon="key"
+              title={passkey.label ?? "Passkey"}
+              subtitle={describePasskey(passkey)}
+              accessory="chevron"
+              onClick={() => openPasskey(passkey)}
+              testId="passkey-row"
             />
-          </Section>
-        </>
-      ) : null}
+          ))}
+          <Row
+            icon="plus"
+            title={ceremony.pending ? "Waiting for passkey…" : "Add a passkey"}
+            onClick={() => void handleAddPasskey()}
+            testId="add-passkey-button"
+          />
+        </Section>
 
-      {actionError ? (
-        <p role="alert" className="small err" data-testid="security-error">
-          {actionError}
-        </p>
-      ) : null}
+        {ceremony.error ? (
+          <p className="nx-boxnote" data-tone="error" role="alert">
+            {ceremony.error}
+          </p>
+        ) : null}
 
-      <Section>
-        <Row
-          icon="signOut"
-          iconTint="var(--red)"
-          title="Sign out"
-          danger
-          onClick={() => void signOut(router)}
-          testId="sign-out"
-        />
-      </Section>
+        {isAdmin ? (
+          <>
+            {freshInviteUrl ? (
+              <section className="nx-box" data-testid="fresh-invite">
+                <p className="nx-box-text">
+                  Copy this now — it isn&rsquo;t shown again.
+                </p>
+                <code className="nx-invite-url">{freshInviteUrl}</code>
+              </section>
+            ) : null}
+
+            <Section
+              title="Invites"
+              footer="Registration is invite-only. Links expire after 7 days and work once."
+            >
+              {invites.data?.invites.map((invite) => (
+                <Row
+                  key={invite.id}
+                  icon="link"
+                  title={invite.label ?? "Invite"}
+                  subtitle={
+                    invite.usedAt
+                      ? `Used ${formatDate(invite.usedAt)}`
+                      : `Expires ${formatDate(invite.expiresAt)}`
+                  }
+                  testId="invite-row"
+                >
+                  {invite.usedAt ? null : (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => revokeInvite.mutate(invite.id)}
+                      disabled={
+                        revokeInvite.isPending && revokeInvite.variables === invite.id
+                      }
+                      aria-label={`Revoke ${invite.label ?? "invite"}`}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </Row>
+              ))}
+              <Row
+                icon="plus"
+                title={createInvite.isPending ? "Creating…" : "Create invite link"}
+                onClick={() => {
+                  if (!createInvite.isPending) createInvite.mutate();
+                }}
+                testId="create-invite-button"
+              />
+            </Section>
+          </>
+        ) : null}
+
+        {actionError ? (
+          <p
+            role="alert"
+            className="nx-boxnote"
+            data-tone="error"
+            data-testid="security-error"
+          >
+            {actionError}
+          </p>
+        ) : null}
+
+        <Section>
+          <Row
+            icon="signOut"
+            title="Sign out"
+            danger
+            onClick={() => void signOut(router)}
+            testId="sign-out"
+          />
+        </Section>
+      </div>
     </main>
   );
 }
@@ -342,14 +335,17 @@ function PasskeySheet({
   function confirmRemove() {
     openSheet(
       (closeConfirm) => (
-        <>
-          <h3>Remove this passkey?</h3>
-          <p className="small dim">
-            The device that holds it will no longer be able to sign in.
-          </p>
-          <div className="actions">
+        <div className="grid gap-4">
+          <div>
+            <h3>Remove this passkey?</h3>
+            <p className="nx-sheet-sub">
+              The device that holds it will no longer be able to sign in.
+            </p>
+          </div>
+          <div className="grid gap-2">
             <Button
               variant="danger"
+              className="w-full"
               onClick={() => {
                 onRemove();
                 closeConfirm();
@@ -361,6 +357,7 @@ function PasskeySheet({
             </Button>
             <Button
               variant="ghost"
+              className="w-full"
               onClick={closeConfirm}
               data-autofocus
               data-testid="cancel-remove-passkey"
@@ -368,18 +365,20 @@ function PasskeySheet({
               Cancel
             </Button>
           </div>
-        </>
+        </div>
       ),
       { kind: "center" },
     );
   }
 
   return (
-    <>
-      <h3>{passkey.label ?? "Passkey"}</h3>
-      <p className="small dim">{describePasskey(passkey)}</p>
-      <div className="q">
-        <label className="lbl" htmlFor="passkey-label">
+    <div className="grid gap-4">
+      <div>
+        <h3>{passkey.label ?? "Passkey"}</h3>
+        <p className="nx-sheet-sub">{describePasskey(passkey)}</p>
+      </div>
+      <div className="nx-field">
+        <label className="nx-field-label" htmlFor="passkey-label">
           Name
         </label>
         <TextField
@@ -390,9 +389,10 @@ function PasskeySheet({
           data-testid="passkey-label-input"
         />
       </div>
-      <div className="actions">
+      <div className="grid gap-2">
         <Button
           variant="primary"
+          className="w-full"
           disabled={trimmed === "" || unchanged}
           onClick={() => {
             onRename(trimmed);
@@ -402,13 +402,18 @@ function PasskeySheet({
         >
           Save name
         </Button>
-        <Button variant="danger" onClick={confirmRemove} data-testid="remove-passkey">
+        <Button
+          variant="danger"
+          className="w-full"
+          onClick={confirmRemove}
+          data-testid="remove-passkey"
+        >
           Remove passkey
         </Button>
-        <Button variant="ghost" onClick={close}>
+        <Button variant="ghost" className="w-full" onClick={close}>
           Cancel
         </Button>
       </div>
-    </>
+    </div>
   );
 }

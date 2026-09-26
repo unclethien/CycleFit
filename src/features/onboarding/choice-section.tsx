@@ -1,6 +1,6 @@
 "use client";
 
-import { FieldError } from "@/components/controls";
+import { FieldError } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import type { ChoiceLabel } from "@/lib/onboarding/labels";
 
@@ -29,25 +29,26 @@ export function ChoiceSection<Value extends string>({
   error?: string | undefined;
 }) {
   return (
-    <section className="sect" role="group" aria-label={title} data-testid={testId}>
-      <h2 className="sect-t">{title}</h2>
-      <div className="sect-b">
+    <section className="nx-box" role="group" aria-label={title} data-testid={testId}>
+      <h2 className="nx-box-head">{title}</h2>
+      <div>
         {options.map((option) => {
           const selected = option.value === value;
           return (
             <button
               key={option.value}
               type="button"
-              className="lrow tap"
+              className="nx-row"
+              data-tappable="true"
               aria-pressed={selected}
               onClick={() => onChange(option.value)}
               data-testid={`${testId}-${option.value}`}
             >
-              <span className="lrow-m">
-                <span className="lrow-t">{option.label}</span>
-                <span className="lrow-s">{option.description}</span>
+              <span className="nx-row-main">
+                <span className="nx-row-title">{option.label}</span>
+                <span className="nx-row-sub">{option.description}</span>
               </span>
-              {selected ? <Icon name="check" className="lrow-k" /> : null}
+              {selected ? <Icon name="check" className="nx-row-mark" /> : null}
             </button>
           );
         })}

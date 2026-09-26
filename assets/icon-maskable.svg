@@ -1,27 +1,31 @@
 <!--
-  Maskable variant (purpose: "maskable").
+  Maskable variant (purpose: "maskable"), also the Home Screen icon on iOS.
 
   Android crops maskable icons to an arbitrary shape, so everything meaningful
-  must sit inside the safe zone: a centred circle of 80% width. Same mark as
-  icon.svg, scaled to ~62% and centred, on a full-bleed background with no
-  rounded corners of its own — the launcher supplies the shape.
+  must sit inside the safe zone: a centred circle of 80% width. The fortnight
+  is drawn at icon.svg's size, 376 by 101, a diagonal of about 389 against the
+  zone's 410, on a full-bleed background with no rounded corners of its own:
+  the launcher, or iOS, supplies the shape.
+
+  The mark: one fortnight of training, two weeks of seven days, each square
+  shaded by how much work the day held, as the training graph draws them (the
+  dark theme's default ramp). The same pattern is drawn by FortnightMark
+  (src/components/nx/fortnight-mark.tsx); change both together.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" fill="#0b0f14"/>
-
-  <g transform="translate(256 256) scale(0.62) translate(-256 -256)">
-    <path
-      d="M 256 96 A 160 160 0 1 0 396 176"
-      fill="none"
-      stroke="#4ade80"
-      stroke-width="34"
-      stroke-linecap="round"/>
-    <path
-      d="M 330 92 L 404 168 L 322 186 Z"
-      fill="#4ade80"/>
-
-    <rect x="146" y="240" width="220" height="32" rx="16" fill="#f8fafc"/>
-    <rect x="120" y="208" width="34" height="96" rx="14" fill="#f8fafc"/>
-    <rect x="358" y="208" width="34" height="96" rx="14" fill="#f8fafc"/>
-  </g>
+  <rect width="512" height="512" fill="#0d1117"/>
+  <rect x="69.5" y="207" width="43" height="43" rx="6.5" fill="#1b222c" stroke="#30363d" stroke-width="3"/>
+  <rect x="123" y="205.5" width="46" height="46" rx="8" fill="#2ea043"/>
+  <rect x="178" y="205.5" width="46" height="46" rx="8" fill="#56d364"/>
+  <rect x="234.5" y="207" width="43" height="43" rx="6.5" fill="#1b222c" stroke="#30363d" stroke-width="3"/>
+  <rect x="288" y="205.5" width="46" height="46" rx="8" fill="#196c2e"/>
+  <rect x="343" y="205.5" width="46" height="46" rx="8" fill="#56d364"/>
+  <rect x="399.5" y="207" width="43" height="43" rx="6.5" fill="#1b222c" stroke="#30363d" stroke-width="3"/>
+  <rect x="69.5" y="262" width="43" height="43" rx="6.5" fill="#1b222c" stroke="#30363d" stroke-width="3"/>
+  <rect x="123" y="260.5" width="46" height="46" rx="8" fill="#56d364"/>
+  <rect x="178" y="260.5" width="46" height="46" rx="8" fill="#196c2e"/>
+  <rect x="234.5" y="262" width="43" height="43" rx="6.5" fill="#1b222c" stroke="#30363d" stroke-width="3"/>
+  <rect x="288" y="260.5" width="46" height="46" rx="8" fill="#2ea043"/>
+  <rect x="343" y="260.5" width="46" height="46" rx="8" fill="#56d364"/>
+  <rect x="398" y="260.5" width="46" height="46" rx="8" fill="#033a16"/>
 </svg>

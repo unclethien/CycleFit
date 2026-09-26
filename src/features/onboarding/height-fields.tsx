@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { NumberField } from "@/components/controls";
+import { NumberField } from "@/components/nx";
 import {
   INCHES_PER_FOOT,
   fromCentimetres,
@@ -54,21 +54,20 @@ export function HeightFields({
 
   if (unitSystem === "metric") {
     return (
-      <div className="row" style={{ gap: 8 }}>
+      <span className="nx-measure">
         <NumberField
           aria-label="Height in centimetres"
           aria-invalid={invalid}
           aria-describedby={describedBy}
           decimal={false}
           nullable
-          className="field"
-          style={{ width: 88 }}
+          className="nx-input"
           data-testid={`${testIdPrefix}-cm`}
           value={heightCm ?? null}
           onChange={(value) => onChange(value ?? undefined)}
         />
-        <span className="muted small">cm</span>
-      </div>
+        <span className="nx-measure-unit">cm</span>
+      </span>
     );
   }
 
@@ -93,33 +92,31 @@ export function HeightFields({
   };
 
   return (
-    <div className="row" style={{ gap: 8 }}>
+    <span className="nx-measure" data-imperial="">
       <NumberField
         aria-label="Height in feet"
         aria-invalid={invalid}
         aria-describedby={describedBy}
         decimal={false}
         nullable
-        className="field"
-        style={{ width: 64 }}
+        className="nx-input"
         data-testid={`${testIdPrefix}-feet`}
         value={imperial.feet}
         onChange={(value) => write({ ...imperial, feet: value })}
       />
-      <span className="muted small">ft</span>
+      <span className="nx-measure-unit">ft</span>
       <NumberField
         aria-label="Height in inches"
         aria-invalid={invalid}
         aria-describedby={describedBy}
         decimal={false}
         nullable
-        className="field"
-        style={{ width: 64 }}
+        className="nx-input"
         data-testid={`${testIdPrefix}-inches`}
         value={imperial.inches}
         onChange={(value) => write({ ...imperial, inches: value })}
       />
-      <span className="muted small">in</span>
-    </div>
+      <span className="nx-measure-unit">in</span>
+    </span>
   );
 }

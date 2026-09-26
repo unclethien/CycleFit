@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { TextField } from "@/components/controls";
+import { TextField } from "@/components/nx";
 
 /**
  * A password input with a Show/Hide toggle.
@@ -42,11 +42,10 @@ export function PasswordField({
   const [visible, setVisible] = useState(false);
 
   return (
-    <div className="relative flex items-center">
+    <div className="nx-password">
       <TextField
         id={id}
         type={visible ? "text" : "password"}
-        className="pr-16"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         autoComplete={autoComplete}
@@ -60,7 +59,7 @@ export function PasswordField({
       />
       <button
         type="button"
-        className="absolute right-3 small dim"
+        className="nx-password-toggle"
         aria-pressed={visible}
         aria-label={visible ? "Hide password" : "Show password"}
         onClick={() => setVisible((shown) => !shown)}

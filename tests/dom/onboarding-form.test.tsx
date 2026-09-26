@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -679,6 +679,7 @@ describe("onboarding form", () => {
 
     const failure = await screen.findByTestId("planning-error");
     expect(failure.textContent).toContain("Could not reach the plan.");
+    expect(failure.textContent).not.toContain("plan..");
     // The way out is offered rather than left to the browser's back button.
     expect(failure.querySelector('a[href="/plan/new"]')).not.toBeNull();
     expect(screen.queryByTestId("submit-error")).toBeNull();
@@ -915,10 +916,109 @@ describe("onboarding form", () => {
     // Still on the last step, with every answer where it was left.
     expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
     await user.click(screen.getByTestId("onboarding-back"));
+    // The refusal is still in sight off the answers box it was raised in.
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
+    expect(screen.getByTestId("submit-error")).toBeDefined();
     await user.click(screen.getByTestId("onboarding-back"));
     await user.click(screen.getByTestId("onboarding-back"));
     expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe("Squat 405");
     expect(screen.getByTestId<HTMLInputElement>("height-feet").value).toBe("5");
+  });
+
+  it("reads every finished step back on the last one, and Edit returns to it", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+
+    const answers = screen.getByTestId("onboarding-answers");
+    expect(answers.textContent).toContain(
+      "5 ft 10 in · 176 lb · A few years in · Squat 405",
+    );
+    expect(answers.textContent).toContain("Mon Thu");
+    expect(answers.textContent).toContain("75 min");
+    expect(answers.textContent).toContain("no restrictions");
+
+    await user.click(screen.getByRole("button", { name: "Edit Your week" }));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+    // Nothing was lost on the way back, and one Continue returns to the answers
+    // rather than walking through Equipment again.
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
+      "75",
+    );
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+    expect(screen.getByTestId("onboarding-answers")).toBeDefined();
+  });
+
+  it("walks the steps again once Back leaves the step Edit opened", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    await user.click(screen.getByRole("button", { name: "Edit Equipment" }));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
+
+    // Back is a move of its own: the shortcut to the answers is given up.
+    await user.click(screen.getByTestId("onboarding-back"));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 3 of 4");
+  });
+
+  it("an edited step that is refused, then fixed, still returns to the last step", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    // Now on step 4 with answers displayed
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+
+    // Edit Your week (step 2)
+    await user.click(screen.getByRole("button", { name: "Edit Your week" }));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+
+    // Break the step by removing all days (invalid: need at least 2)
+    await user.click(screen.getByTestId("pick-day-1"));
+    await user.click(screen.getByTestId("pick-day-4"));
+    expect(screen.getByTestId<HTMLInputElement>("max-minutes-input-value").value).toBe(
+      "75",
+    );
+
+    // Try to continue - should fail
+    await continueStep(user);
+    expect(await screen.findByTestId("day-error")).toBeDefined();
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 2 of 4");
+
+    // Fix it by adding two days
+    await user.click(screen.getByTestId("pick-day-1"));
+    await user.click(screen.getByTestId("pick-day-4"));
+    await waitFor(() => expect(screen.queryByTestId("day-error")).toBeNull());
+
+    // Continue - should go back to step 4 (the last step), not step 3
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+    expect(screen.getByTestId("onboarding-answers")).toBeDefined();
+  });
+
+  it("Edit on About you returns to the last step after one Continue", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+
+    // Edit About you (step 1)
+    await user.click(screen.getByRole("button", { name: "Edit About you" }));
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 1 of 4");
+
+    // Verify the data is still there
+    expect(screen.getByTestId<HTMLInputElement>("goal-input").value).toBe("Squat 405");
+
+    // One Continue should return to step 4, not walk through steps 2 and 3
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-step").textContent).toContain("Step 4 of 4");
+    expect(screen.getByTestId("onboarding-answers")).toBeDefined();
   });
 
   it("replaces the Continue button rather than relabelling it", async () => {
@@ -1019,8 +1119,8 @@ describe("onboarding form", () => {
     expect(screen.queryByTestId("onboarding-step")).toBeNull();
     expect(screen.queryByTestId("onboarding-starts-on")).toBeNull();
     expect(screen.queryByTestId("save-onboarding")).toBeNull();
-    // Seven day columns: the shape of what is being written.
-    expect(waiting.querySelectorAll(".planwait-day")).toHaveLength(7);
+    // Seven days: the shape of what is being written.
+    expect(within(waiting).getAllByTestId("planwait-day")).toHaveLength(7);
 
     release();
     await waitFor(() =>
@@ -1119,7 +1219,10 @@ describe("onboarding form", () => {
     await submitForm(user);
 
     const failure = await screen.findByTestId("planning-error");
-    expect(failure.textContent).toContain("Request failed (524)");
+    // The status line ends its own sentence before "Your answers are saved."
+    expect(failure.textContent).toContain(
+      "Request failed (524). Your answers are saved.",
+    );
     expect(failure.querySelector('a[href="/plan/new"]')).not.toBeNull();
     // One read decided to generate; the pace's worth of reads looked for the plan.
     expect(cyclesReads).toBe(1 + QUICK_PACE.attempts);

@@ -2,7 +2,7 @@
 
 import { useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 
-import { FieldError, Row, Section, SelectRow, TextField } from "@/components/controls";
+import { FieldError, Row, Section, SelectRow, TextField } from "@/components/nx";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
 import type { OnboardingCatalogs } from "@/features/onboarding/onboarding-form";
 import {
@@ -59,8 +59,8 @@ export function EquipmentStep({
         footer="Movements to keep out of your plans. Leave it empty if there are none."
       >
         {restrictions.fields.map((field, index) => (
-          <div key={field.id} className="restriction">
-            <div className="lrow col">
+          <div key={field.id} className="nx-restriction">
+            <div className="nx-restriction-text">
               <TextField
                 type="text"
                 maxLength={MAX_RESTRICTION_LENGTH}
@@ -93,7 +93,6 @@ export function EquipmentStep({
             />
             <Row
               icon="trash"
-              iconTint="var(--red)"
               title="Remove this restriction"
               danger
               onClick={() => restrictions.remove(index)}
@@ -104,7 +103,6 @@ export function EquipmentStep({
         {restrictions.fields.length < MAX_RESTRICTIONS ? (
           <Row
             icon="plus"
-            iconTint="var(--green)"
             title="Add a restriction"
             onClick={() => restrictions.append({ description: "" })}
             testId="add-restriction"

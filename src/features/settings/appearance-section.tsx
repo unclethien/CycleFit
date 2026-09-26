@@ -1,14 +1,6 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Settings.jsx, the Appearance section, with the swatch
- * colours from frontend/src/lib/format.js `ACCENTS`), licensed
- * AGPL-3.0-or-later; see NOTICE.md. Adapted: controlled by the settings form
- * rather than a store, and the swatches are a radio group.
- */
 "use client";
 
-import { Row, Section, Segmented, type SegmentedOption } from "@/components/controls";
+import { Row, Section, Segmented, type SegmentedOption } from "@/components/nx";
 import {
   ACCENTS,
   ACCENT_LABELS,
@@ -18,26 +10,21 @@ import {
 } from "@/lib/settings/appearance";
 
 /**
- * What each swatch is painted. These are the dark-theme accent values, fixed
- * on purpose: a swatch is a label for a choice, not a sample of the current
- * theme, and eight discs that recoloured themselves as you switched theme
- * would read as the choice changing under you.
+ * Theme and accent, previewed as they are picked.
+ *
+ * An accent is a whole ramp, not one colour: it shades every trained day on
+ * the graph, from a light session to a heavy one. So each swatch draws its
+ * four shades, read from the same tokens the graph uses (the swatch carries
+ * `data-accent`, which `world.css` resolves for the current theme), and a
+ * pick shows what the graph will look like rather than a single chip.
  */
-const SWATCHES: Record<Accent, string> = {
-  lime: "#30d158",
-  sky: "#0a84ff",
-  orange: "#ff9f0a",
-  violet: "#bf5af2",
-  pink: "#ff375f",
-  red: "#ff453a",
-  teal: "#40c8e0",
-  gold: "#ffd60a",
-};
 
 const THEME_OPTIONS: readonly SegmentedOption<Theme>[] = [
   { value: "dark", label: THEME_LABELS.dark, icon: "moon" },
   { value: "light", label: THEME_LABELS.light, icon: "sun" },
 ];
+
+const SHADES = [1, 2, 3, 4] as const;
 
 export function AppearanceSection({
   theme,
@@ -56,9 +43,8 @@ export function AppearanceSection({
       footer="Previewed here as you pick; saved with the rest of your settings and applied wherever you sign in."
       testId="appearance"
     >
-      <Row icon="moon" iconTint="var(--indigo)" title="Theme">
+      <Row icon="moon" title="Theme">
         <Segmented
-          className="seg-inline"
           aria-label="Theme"
           testId="theme"
           options={THEME_OPTIONS}
@@ -66,12 +52,9 @@ export function AppearanceSection({
           onChange={onThemeChange}
         />
       </Row>
-      <div
-        className="lrow"
-        style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
-      >
-        <span className="lrow-t">Accent colour</span>
-        <div className="swatches" role="radiogroup" aria-label="Accent colour">
+      <div className="nx-accents">
+        <span className="nx-accents-title">Accent colour</span>
+        <div className="nx-swatches" role="radiogroup" aria-label="Accent colour">
           {ACCENTS.map((name) => (
             <button
               key={name}
@@ -79,11 +62,20 @@ export function AppearanceSection({
               role="radio"
               aria-checked={name === accent}
               aria-label={ACCENT_LABELS[name]}
-              className={name === accent ? "swatch on" : "swatch"}
-              style={{ background: SWATCHES[name] }}
+              className="nx-swatch"
+              data-accent={name}
               data-testid={`pick-accent-${name}`}
               onClick={() => onAccentChange(name)}
-            />
+            >
+              <span className="nx-swatch-ramp" aria-hidden="true">
+                {SHADES.map((shade) => (
+                  <i key={shade} data-level={shade} />
+                ))}
+              </span>
+              <span className="nx-swatch-name" aria-hidden="true">
+                {ACCENT_LABELS[name]}
+              </span>
+            </button>
           ))}
         </div>
       </div>

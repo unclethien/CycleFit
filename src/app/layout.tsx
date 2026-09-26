@@ -31,6 +31,16 @@ export const metadata: Metadata = {
     capable: true,
     title: "CycleFit",
     statusBarStyle: "black-translucent",
+    // The launch image for the iPhone 16 and 15 portrait, drawn from
+    // assets/splash.svg. iOS picks a launch image by exact screen size, so any
+    // other device matches no query and launches on the manifest colour.
+    startupImage: [
+      {
+        url: "/icons/apple-splash-1179x2556.png",
+        media:
+          "(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)",
+      },
+    ],
   },
   icons: {
     icon: [

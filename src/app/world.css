@@ -136,11 +136,26 @@
 }
 
 /* ---------------------------------------------------------------- accents -- */
+/* The default ramp is lime, set on :root above; a swatch previewing it under
+   another accent needs it spelled out, as every other ramp is below. */
+.nx-swatch[data-accent="lime"] {
+  --nx-c1: #033a16;
+  --nx-c2: #196c2e;
+  --nx-c3: #2ea043;
+  --nx-c4: #56d364;
+}
+:root[data-theme="light"] .nx-swatch[data-accent="lime"] {
+  --nx-c1: #aceebb;
+  --nx-c2: #4ac26b;
+  --nx-c3: #2da44e;
+  --nx-c4: #116329;
+}
 /* Each accent keeps lime's lightness at every level and swaps the hue, with
    chroma reduced until the colour is inside sRGB (out/nx-ramps.mts made these
    and checked every text pair at 4.5:1). Only the ramp moves; the grounds and
    "now" are the same under every accent. */
-:root[data-accent="sky"] {
+:root[data-accent="sky"],
+.nx-swatch[data-accent="sky"] {
   --nx-c1: #0d2f57;
   --nx-c2: #225a9d;
   --nx-c3: #3587e8;
@@ -151,7 +166,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #172230;
 }
-:root[data-theme="light"][data-accent="sky"] {
+:root[data-theme="light"][data-accent="sky"],
+:root[data-theme="light"] .nx-swatch[data-accent="sky"] {
   --nx-c1: #c5defe;
   --nx-c2: #64a9ff;
   --nx-c3: #3c8bea;
@@ -162,7 +178,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #e9f2fe;
 }
-:root[data-accent="orange"] {
+:root[data-accent="orange"],
+.nx-swatch[data-accent="orange"] {
   --nx-c1: #4b2301;
   --nx-c2: #8a4502;
   --nx-c3: #cb6800;
@@ -173,7 +190,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #2d1d13;
 }
-:root[data-theme="light"][data-accent="orange"] {
+:root[data-theme="light"][data-accent="orange"],
+:root[data-theme="light"] .nx-swatch[data-accent="orange"] {
   --nx-c1: #ffd0b2;
   --nx-c2: #f3862a;
   --nx-c3: #d06c04;
@@ -184,7 +202,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #ffede2;
 }
-:root[data-accent="violet"] {
+:root[data-accent="violet"],
+.nx-swatch[data-accent="violet"] {
   --nx-c1: #392250;
   --nx-c2: #6b4591;
   --nx-c3: #9f68d6;
@@ -195,7 +214,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #251e2d;
 }
-:root[data-theme="light"][data-accent="violet"] {
+:root[data-theme="light"][data-accent="violet"],
+:root[data-theme="light"] .nx-swatch[data-accent="violet"] {
   --nx-c1: #e5d1fe;
   --nx-c2: #bf89f8;
   --nx-c3: #a26dd8;
@@ -206,7 +226,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #f5edff;
 }
-:root[data-accent="pink"] {
+:root[data-accent="pink"],
+.nx-swatch[data-accent="pink"] {
   --nx-c1: #4d1a31;
   --nx-c2: #8d385e;
   --nx-c3: #d0548c;
@@ -217,7 +238,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #2d1b22;
 }
-:root[data-theme="light"][data-accent="pink"] {
+:root[data-theme="light"][data-accent="pink"],
+:root[data-theme="light"] .nx-swatch[data-accent="pink"] {
   --nx-c1: #fecbdd;
   --nx-c2: #f375ac;
   --nx-c3: #d35a8f;
@@ -228,7 +250,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #feebf2;
 }
-:root[data-accent="red"] {
+:root[data-accent="red"],
+.nx-swatch[data-accent="red"] {
   --nx-c1: #511b17;
   --nx-c2: #933932;
   --nx-c3: #d9564d;
@@ -239,7 +262,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #2e1c19;
 }
-:root[data-theme="light"][data-accent="red"] {
+:root[data-theme="light"][data-accent="red"],
+:root[data-theme="light"] .nx-swatch[data-accent="red"] {
   --nx-c1: #ffcec7;
   --nx-c2: #fd786c;
   --nx-c3: #db5c52;
@@ -250,7 +274,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #ffece9;
 }
-:root[data-accent="teal"] {
+:root[data-accent="teal"],
+.nx-swatch[data-accent="teal"] {
   --nx-c1: #033737;
   --nx-c2: #036868;
   --nx-c3: #009a9b;
@@ -261,7 +286,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #0d2626;
 }
-:root[data-theme="light"][data-accent="teal"] {
+:root[data-theme="light"][data-accent="teal"],
+:root[data-theme="light"] .nx-swatch[data-accent="teal"] {
   --nx-c1: #89f0ef;
   --nx-c2: #0ebebe;
   --nx-c3: #029e9f;
@@ -272,7 +298,8 @@
   --nx-on-acc: #ffffff;
   --nx-add-bg: #ccfcfb;
 }
-:root[data-accent="gold"] {
+:root[data-accent="gold"],
+.nx-swatch[data-accent="gold"] {
   --nx-c1: #3c2d00;
   --nx-c2: #705601;
   --nx-c3: #a68105;
@@ -283,7 +310,8 @@
   --nx-on-acc: #0d1117;
   --nx-add-bg: #272010;
 }
-:root[data-theme="light"][data-accent="gold"] {
+:root[data-theme="light"][data-accent="gold"],
+:root[data-theme="light"] .nx-swatch[data-accent="gold"] {
   --nx-c1: #f6d890;
   --nx-c2: #cd9f00;
   --nx-c3: #ab8508;
@@ -4571,6 +4599,533 @@
     padding-top: 0;
   }
 
+  /* ------------------------------------------------- settings, set-up -- */
+  /* An error inside a box sits on the box's inset, not on its border. */
+  .nx-box > .nx-field-error {
+    margin: 0;
+    padding: 8px 12px 10px;
+  }
+  .nx-box-foot > .nx-field-error {
+    margin-top: 0;
+  }
+  .nx-box-foot[data-tone="error"] {
+    color: var(--nx-danger);
+  }
+  .nx-row > .nx-seg {
+    flex: none;
+  }
+  .nx-row > .nx-seg > button {
+    flex: none;
+    min-width: 52px;
+    padding: 0 12px;
+  }
+  .nx-row > .nx-input {
+    flex: 0 1 60%;
+    min-width: 0;
+  }
+  /* A stepper in a row keeps its own width, so the row's title stays on one
+     line at phone widths; its buttons narrow to the 44px floor so a
+     three-digit value still fits beside its unit. */
+  .nx-row > .nx-stepper {
+    flex: 0 0 160px;
+    grid-template-columns: 44px 1fr 44px;
+  }
+  .nx-row > .nx-stepper .nx-stepper-unit {
+    margin-right: 4px;
+  }
+  .nx-row > .nx-input[type="time"] {
+    flex-basis: 40%;
+  }
+  .nx-measure {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .nx-measure > .nx-input {
+    width: 88px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .nx-measure[data-imperial] > .nx-input {
+    width: 64px;
+  }
+  .nx-measure-unit {
+    font-size: 13px;
+    color: var(--nx-muted);
+  }
+  /* The week as seven day cells, drawn like a row of the training graph: an
+     available day is filled from the ramp, the rest stay empty squares. */
+  .nx-weekpick {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    padding: 8px;
+  }
+  .nx-weekpick-day {
+    display: grid;
+    min-width: 0;
+    border-radius: var(--nx-r);
+  }
+  .nx-weekpick-day > span {
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--nx-muted);
+    background: var(--nx-c0);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition:
+      background-color var(--nx-fast) var(--nx-ease),
+      color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-weekpick-day[aria-pressed="true"] > span {
+    font-weight: 600;
+    color: var(--nx-fg);
+    background: var(--nx-c2);
+    box-shadow: none;
+  }
+  .nx-gymtypes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-gymtype {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    min-height: 56px;
+    padding: 8px 10px;
+    text-align: left;
+    background: var(--nx-bg);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-gymtype-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--nx-fg);
+  }
+  .nx-gymtype-hint {
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--nx-muted);
+  }
+  .nx-gymtype[aria-pressed="true"] {
+    background: var(--nx-add-bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-ok-fg) 40%, transparent);
+  }
+  .nx-gymtype[aria-pressed="true"] > .nx-gymtype-name {
+    color: var(--nx-ok-fg);
+  }
+  .nx-eqbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 4px 4px 12px;
+    font-size: 13px;
+    color: var(--nx-muted);
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-eqbar > span {
+    flex: 1 1 auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .nx-eqgroup + .nx-eqgroup {
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-eqgroup-head {
+    padding: 10px 12px 0;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .nx-eqgroup-count {
+    font-weight: 400;
+    color: var(--nx-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .nx-eqgroup > .nx-picks {
+    padding-bottom: 8px;
+  }
+
+  /* Each accent as its four graph shades; the pick is ringed in the
+     foreground, since the ramp itself is what is being chosen. */
+  .nx-accents {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+  }
+  .nx-accents-title {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+  .nx-swatches {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .nx-swatch {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px;
+    background: var(--nx-bg);
+    border-radius: var(--nx-r);
+    box-shadow: inset 0 0 0 1px var(--nx-border);
+    transition: background-color var(--nx-fast) var(--nx-ease);
+  }
+  .nx-swatch-ramp {
+    display: grid;
+    grid-template-columns: repeat(4, 12px);
+    gap: 3px;
+  }
+  .nx-swatch-ramp > i {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--nx-c1);
+  }
+  .nx-swatch-ramp > i[data-level="2"] {
+    background: var(--nx-c2);
+  }
+  .nx-swatch-ramp > i[data-level="3"] {
+    background: var(--nx-c3);
+  }
+  .nx-swatch-ramp > i[data-level="4"] {
+    background: var(--nx-c4);
+  }
+  .nx-swatch-name {
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--nx-muted);
+  }
+  .nx-swatch[aria-checked="true"] {
+    box-shadow: inset 0 0 0 2px var(--nx-fg);
+  }
+  .nx-swatch[aria-checked="true"] > .nx-swatch-name {
+    font-weight: 600;
+    color: var(--nx-fg);
+  }
+
+  .nx-invite-url {
+    display: block;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .nx-licence {
+    max-height: 60vh;
+    overflow: auto;
+    padding: 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    color: var(--nx-muted);
+    border: 1px solid var(--nx-border);
+    border-radius: var(--nx-r);
+  }
+  /* Show / Hide sits inside the field, a full-height target at its end. */
+  .nx-password {
+    position: relative;
+  }
+  .nx-password > .nx-input {
+    padding-right: 64px;
+  }
+  .nx-password-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    min-width: 56px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-radius: 0 var(--nx-r) var(--nx-r) 0;
+  }
+
+  /* A link inside a sentence: the sentence's line, not a 44px control. */
+  .nx-textlink {
+    font-weight: 600;
+    color: var(--nx-now);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  /* Set-up progress: four squares, done on the ramp, the current one ringed
+     in now-blue, beside the step line. */
+  .nx-setup-prog {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .nx-setup-prog > ol {
+    display: flex;
+    gap: 3px;
+    flex: none;
+  }
+  .nx-setup-prog li {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-setup-prog li[data-state="done"] {
+    background: var(--nx-c3);
+    box-shadow: none;
+  }
+  .nx-setup-prog li[data-state="now"] {
+    box-shadow: inset 0 0 0 2px var(--nx-now);
+  }
+  .nx-setup-prog > p {
+    font-size: 13px;
+    color: var(--nx-muted);
+  }
+  /* Back and Continue: Continue takes the larger share, and the whole row
+     when it stands alone on the first step. */
+  .nx-setup-nav {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: 8px;
+  }
+  .nx-setup-nav > .nx-btn:only-child {
+    grid-column: 1 / -1;
+  }
+  /* The merge box: finished steps as passing checks, the save as its action. */
+  .nx-setup-answers > .nx-setup-nav {
+    padding: 12px;
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-setup-answers > ul > .nx-row:last-child {
+    border-bottom: 0;
+  }
+  .nx-setup-answers > .nx-box-text {
+    border-top: 1px solid var(--nx-border);
+    border-bottom: 0;
+  }
+  .nx-setup-check {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--nx-c3);
+  }
+  .nx-setup-answers .nx-row-sub {
+    overflow-wrap: anywhere;
+  }
+
+  /* One restriction: its words, the pattern it rules out, and its removal,
+     ruled off from the next as a group. */
+  .nx-restriction {
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-restriction:last-child {
+    border-bottom: 0;
+  }
+  .nx-restriction-text {
+    padding: 10px 12px 2px;
+  }
+  .nx-restriction-text + .nx-row {
+    border-top: 0;
+  }
+
+  /* The first week being written: seven graph days filling in turn, each
+     over two placeholder rows. */
+  .nx-planwait {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 40px 16px 8px;
+    text-align: center;
+  }
+  .nx-planwait-week {
+    display: grid;
+    grid-template-columns: repeat(7, 36px);
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .nx-planwait-day {
+    display: grid;
+    gap: 4px;
+  }
+  .nx-planwait-day > i {
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--nx-c0);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-border) 55%, transparent);
+  }
+  .nx-planwait-day > i:first-child {
+    height: 36px;
+    margin-bottom: 2px;
+    border-radius: 4px;
+    animation: nx-planfill 2.8s var(--nx-ease) infinite;
+    animation-delay: calc(var(--i) * 200ms);
+  }
+  .nx-planwait h2 {
+    font-size: 18px;
+    line-height: 1.3;
+    font-weight: 600;
+    text-wrap: balance;
+  }
+  .nx-planwait p {
+    max-width: 34ch;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+    text-wrap: pretty;
+  }
+
+  /* -------------------------------------------------------------- entry -- */
+  /* Sign-in, register and install: a narrow column under the mark. */
+  .nx-entry {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    max-width: 400px;
+    padding-top: calc(var(--sat) + 48px);
+  }
+  .nx-entry-head {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .nx-entry-head > .nx-mark {
+    margin-bottom: 10px;
+  }
+  .nx-entry-head h1 {
+    font-size: 28px;
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  .nx-entry-lead {
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--nx-muted);
+  }
+  .nx-auth-or {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--nx-muted);
+  }
+  .nx-auth-or::before,
+  .nx-auth-or::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--nx-border);
+  }
+  .nx-auth-foot {
+    font-size: 14px;
+    color: var(--nx-muted);
+  }
+  /* Install steps: numbered in the box's inset, the numbers muted. */
+  .nx-steps {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px 10px 32px;
+    font-size: 14px;
+    line-height: 1.45;
+    list-style: decimal;
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-steps:last-child {
+    border-bottom: 0;
+  }
+  .nx-steps > li::marker {
+    color: var(--nx-muted);
+  }
+  .nx-install-text {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  /* Another device's steps, folded: the head is the toggle, a chevron turns
+     when it opens, and the head's rule appears only once there is a body. */
+  .nx-fold > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    border-bottom: 0;
+    cursor: pointer;
+    list-style: none;
+  }
+  .nx-fold > summary::-webkit-details-marker {
+    display: none;
+  }
+  .nx-fold > summary::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    margin-right: 4px;
+    border-right: 2px solid var(--nx-muted);
+    border-bottom: 2px solid var(--nx-muted);
+    transform: rotate(45deg);
+    transition: transform var(--nx-fast) var(--nx-ease);
+  }
+  .nx-fold[open] > summary {
+    border-bottom: 1px solid var(--nx-border);
+  }
+  .nx-fold[open] > summary::after {
+    transform: rotate(-135deg);
+  }
+  .nx-offline {
+    min-height: 100dvh;
+  }
+  a.nx-btn {
+    text-decoration: none;
+  }
+  /* A pasted token: every character distinct, so a mistyped one can be found. */
+  .nx-input-code {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 14px;
+  }
+
+  /* The mark: a fortnight on the ramp, drawn from the same tokens as the
+     graph so it follows the accent and the theme. */
+  .nx-mark {
+    display: block;
+    width: 110px;
+    height: auto;
+  }
+  /* A rest day is raised a step off the ground, so the two weeks still read
+     as a grid at icon size and not as scattered green squares. */
+  .nx-mark rect[data-level="0"] {
+    fill: var(--nx-raised);
+    stroke: var(--nx-border);
+    stroke-width: 1;
+  }
+  .nx-mark rect[data-level="1"] {
+    fill: var(--nx-c1);
+  }
+  .nx-mark rect[data-level="2"] {
+    fill: var(--nx-c2);
+  }
+  .nx-mark rect[data-level="3"] {
+    fill: var(--nx-c3);
+  }
+  .nx-mark rect[data-level="4"] {
+    fill: var(--nx-c4);
+  }
+
   /* -------------------------------------------------------------- hover -- */
   /* Only where there is a pointer; a finger gets the :active press instead. */
   @media (hover: hover) {
@@ -4585,9 +5140,19 @@
         .nx-row[data-tappable="true"],
         .nx-run-link,
         .nx-coach-starters > button,
-        .nx-facet,
-        .nx-pick:not([aria-pressed="true"]) > span
+        .nx-facet
       ):hover:not(:disabled) {
+      background: var(--nx-raised);
+    }
+    /* Kept out of the list above: an :is() takes its most specific entry's
+       weight, and these would lift the whole list over the primary and
+       tinted hovers below, greying a primary button under the pointer. */
+    :is(
+      .nx-pick:not([aria-pressed="true"]) > span,
+      .nx-gymtype:not([aria-pressed="true"]),
+      .nx-weekpick-day:not([aria-pressed="true"]) > span,
+      .nx-swatch:not([aria-checked="true"])
+    ):hover {
       background: var(--nx-raised);
     }
     .nx-facet:hover {
@@ -4607,11 +5172,13 @@
       box-shadow: inset 0 0 0 1.5px var(--nx-muted);
     }
     .nx-seg > button:not([aria-pressed="true"]):hover,
+    .nx-password-toggle:hover,
     .nx-tab:hover,
     .nx-failed-summary:hover {
       color: var(--nx-fg);
     }
-    .nx-link:hover {
+    .nx-link:hover,
+    .nx-textlink:hover {
       text-decoration-thickness: 2px;
     }
     .nx-file:hover::file-selector-button {
@@ -4640,6 +5207,10 @@
     .nx-scale-cells > button,
     .nx-failed-summary,
     .nx-facet,
+    .nx-gymtype,
+    .nx-weekpick-day,
+    .nx-swatch,
+    .nx-password-toggle,
     #coach-bubble
   ):focus-visible {
     outline: 2px solid var(--nx-now);
@@ -4652,6 +5223,15 @@
   }
 }
 
+@keyframes nx-planfill {
+  0%,
+  100% {
+    background-color: var(--nx-c0);
+  }
+  50% {
+    background-color: var(--nx-c2);
+  }
+}
 @keyframes nx-fade {
   from {
     opacity: 0;

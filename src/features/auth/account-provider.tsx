@@ -312,8 +312,8 @@ export function AccountProvider({
 /** Shown in place of everything while one account's screens make way for the next. */
 function AccountSwitchNotice() {
   return (
-    <main className="app-shell">
-      <p role="status" className="muted">
+    <main className="nx-page">
+      <p role="status" className="nx-boxnote">
         Checking which account is signed in…
       </p>
     </main>

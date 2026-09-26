@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { Button, FieldError, TextField } from "@/components/controls";
+import { Button, FieldError, TextField } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { displayNameSchema } from "@/lib/auth/display-name";
 import { fetchJson } from "@/lib/query/fetch-json";
@@ -62,11 +62,15 @@ export function AccountNameSheet({
   const error = invalid ?? (save.isError ? save.error.message : undefined);
 
   return (
-    <>
-      <h3>Your name</h3>
-      <p className="small dim">What CycleFit calls you, on Today and in Settings.</p>
-      <div className="q">
-        <label className="lbl" htmlFor="account-name-input">
+    <div className="grid gap-4">
+      <div>
+        <h3>Your name</h3>
+        <p className="nx-sheet-sub">
+          What CycleFit calls you, on Today and in Settings.
+        </p>
+      </div>
+      <div className="nx-field">
+        <label className="nx-field-label" htmlFor="account-name-input">
           Name
         </label>
         <TextField
@@ -78,22 +82,28 @@ export function AccountNameSheet({
           onChange={(event) => setName(event.target.value)}
           data-testid="account-name-input"
         />
+        <FieldError message={error} testId="account-name-error" />
       </div>
-      <FieldError message={error} testId="account-name-error" />
-      <div className="actions">
+      <div className="grid gap-2">
         <Button
           variant="primary"
+          className="w-full"
           disabled={save.isPending}
           onClick={submit}
           data-testid="save-account-name"
         >
           {save.isPending ? "Saving…" : "Save name"}
         </Button>
-        <Button variant="ghost" onClick={close} data-testid="cancel-account-name">
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={close}
+          data-testid="cancel-account-name"
+        >
           Cancel
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 

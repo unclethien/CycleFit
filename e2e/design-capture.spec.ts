@@ -1263,3 +1263,353 @@ test.describe("inspiration", () => {
     await capture(page, "inspiration", "review-failed");
   });
 });
+
+test.describe("settings", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  async function scrollTo(testId: string): Promise<void> {
+    await page.getByTestId(testId).first().scrollIntoViewIfNeeded();
+  }
+
+  /**
+   * Settings is the one screen that shows which theme is on, so its light
+   * captures pick Light for real, and the picker reads pressed, then go back.
+   */
+  async function captureSettingsLight(surface: string, state: string): Promise<void> {
+    const picker = page.getByTestId("pick-theme-light");
+    const keep = await page.evaluate(() => window.scrollY);
+    await picker.click();
+    await expect(picker).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate((y) => window.scrollTo(0, y), keep);
+    await capture(page, surface, `${state}-light`);
+    await page.getByTestId("pick-theme-dark").click();
+    await page.evaluate((y) => window.scrollTo(0, y), keep);
+  }
+
+  test("settings top", async () => {
+    await page.goto("/settings");
+    await expect(page.getByTestId("preferences-form")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "settings", "top");
+    await captureSettingsLight("settings", "top");
+  });
+
+  test("settings sections", async () => {
+    await scrollTo("preferences-experience");
+    await capture(page, "settings", "profile");
+    await scrollTo("training-setup-link");
+    await capture(page, "settings", "training");
+    // The longest rest the field takes, unsaved: the widest value in the row.
+    await page.getByTestId("preferences-rest-seconds-value").fill("3600");
+    await scrollTo("appearance");
+    await capture(page, "settings", "appearance");
+    await captureSettingsLight("settings", "appearance");
+    await scrollTo("save-preferences");
+    await capture(page, "settings", "footer");
+  });
+
+  test("settings accent picked", async () => {
+    // Picking previews at once: the swatch is checked and the page takes its ramp.
+    await scrollTo("appearance");
+    await page.getByTestId("pick-accent-violet").click();
+    await expect(page.getByTestId("pick-accent-violet")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await capture(page, "settings", "accent-violet");
+    await captureSettingsLight("settings", "accent-violet");
+    await page.getByTestId("pick-accent-lime").click();
+  });
+
+  test("settings errors", async () => {
+    await scrollTo("preferences-rest-seconds");
+    await page.getByTestId("preferences-rest-seconds-value").fill("0");
+    await page.getByTestId("save-preferences").click();
+    await expect(page.getByTestId("rest-seconds-error")).toBeVisible({
+      timeout: 10_000,
+    });
+    await scrollTo("rest-seconds-error");
+    await capture(page, "settings", "errors");
+    await page.reload();
+  });
+
+  test("settings sheets", async () => {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByTestId("account-name").click();
+    await expect(page.getByTestId("account-name-input")).toBeVisible();
+    await capture(page, "settings", "account-name-sheet");
+    await page.getByTestId("cancel-account-name").click();
+    await scrollTo("licence-row");
+    await page.getByTestId("licence-row").first().click();
+    await expect(page.getByTestId("licence-text")).toBeVisible();
+    await capture(page, "settings", "licence-sheet");
+    await page.getByTestId("close-licence").click();
+    await page.getByTestId("install-help-row").click();
+    await expect(page.getByTestId("close-install-help")).toBeVisible();
+    await capture(page, "entry", "install-help-sheet");
+    await page.getByTestId("close-install-help").click();
+  });
+
+  test("security top", async () => {
+    await page.goto("/settings/security");
+    await expect(page.getByTestId("password-row")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "security", "top");
+    await captureLight(page, "security", "top");
+  });
+
+  test("security invite", async () => {
+    await page.getByTestId("create-invite-button").click();
+    await expect(page.getByTestId("fresh-invite")).toBeVisible({ timeout: 10_000 });
+    await scrollTo("fresh-invite");
+    await capture(page, "security", "invite");
+  });
+
+  test("security password sheet", async () => {
+    await page.getByTestId("password-row").click();
+    await expect(page.getByTestId("save-password")).toBeVisible();
+    await capture(page, "security", "password-sheet");
+    await page.getByTestId("cancel-password").click();
+  });
+
+  test("entry today card", async () => {
+    // The walkthrough's Continue silenced the card; clear that to see it.
+    await page.goto("/today");
+    await page.evaluate(() =>
+      window.localStorage.removeItem("cyclefit:a2hs-dismissed"),
+    );
+    await page.reload();
+    await expect(page.getByTestId("install-guidance")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("install-guidance").scrollIntoViewIfNeeded();
+    await capture(page, "entry", "today-card");
+  });
+});
+
+test.describe("auth", () => {
+  let page: Page;
+  let invite = "";
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("auth register first user", async () => {
+    await page.goto("/register");
+    await expect(page.getByRole("heading", { name: "Set up CycleFit" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "auth", "register-bootstrap");
+    await captureLight(page, "auth", "register-bootstrap");
+  });
+
+  test("auth register error", async () => {
+    await page.getByTestId("username-input").fill("Not Valid");
+    await page.getByTestId("register-button").click();
+    await expect(page.getByTestId("auth-error")).toBeVisible();
+    await capture(page, "auth", "register-error");
+  });
+
+  test("entry install", async () => {
+    await page.getByTestId("username-input").fill("capture");
+    await page.getByTestId("display-name-input").fill("Capture");
+    await page.getByTestId("password-input").fill("correct horse battery");
+    await page.getByTestId("register-button").click();
+    await expect(page.getByTestId("install-continue")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "entry", "install");
+    await captureLight(page, "entry", "install");
+    await page.getByTestId("install-steps-ios").locator("summary").click();
+    await capture(page, "entry", "install-open");
+    await page.getByTestId("install-continue").click();
+    await expect(page).toHaveURL(/\/(today|onboarding)/, { timeout: 20_000 });
+  });
+
+  test("entry offline", async () => {
+    await page.goto("/~offline");
+    await expect(page.getByRole("heading", { name: /offline/ })).toBeVisible();
+    await capture(page, "entry", "offline");
+    await captureLight(page, "entry", "offline");
+  });
+
+  test("auth sign-in", async () => {
+    await page.goto("/settings/security");
+    await page.getByTestId("create-invite-button").click();
+    await expect(page.getByTestId("fresh-invite")).toBeVisible({ timeout: 10_000 });
+    const link =
+      (await page.getByTestId("fresh-invite").locator("code").textContent()) ?? "";
+    invite = new URL(link.trim()).searchParams.get("invite") ?? "";
+    await page.context().clearCookies();
+    await page.goto("/login");
+    await expect(page.getByTestId("signin-form")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "auth", "sign-in");
+    await captureLight(page, "auth", "sign-in");
+  });
+
+  test("auth sign-in error", async () => {
+    await page.getByTestId("username-input").fill("capture");
+    await page.getByTestId("password-input").fill("not the password");
+    await page.getByTestId("signin-button").click();
+    await expect(page.getByTestId("auth-error")).toBeVisible({ timeout: 10_000 });
+    await capture(page, "auth", "sign-in-error");
+  });
+
+  test("auth register invite", async () => {
+    await page.goto(`/register?invite=${encodeURIComponent(invite)}`);
+    await expect(page.getByTestId("invite-input")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "auth", "register-invite");
+  });
+});
+
+test.describe("onboarding", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await expect(page).toHaveURL(/\/onboarding/, { timeout: 20_000 });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("onboarding step one", async () => {
+    await expect(page.getByTestId("onboarding-form")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "onboarding", "about-you");
+    await captureLight(page, "onboarding", "about-you");
+  });
+
+  test("onboarding step one errors", async () => {
+    await page.getByTestId("onboarding-next").click();
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    await capture(page, "onboarding", "about-you-errors");
+  });
+
+  test("onboarding your week", async () => {
+    await page.getByTestId("pick-unit-system-imperial").click();
+    await page.getByTestId("height-feet").fill("5");
+    await page.getByTestId("height-inches").fill("10");
+    await page.getByTestId("bodyweight-input").fill("176");
+    await page.getByTestId("goal-input").fill("Squat 405");
+    await page.getByTestId("experience-select-intermediate").click();
+    await page.getByTestId("onboarding-next").click();
+    await expect(page.getByTestId("onboarding-step")).toContainText("Step 2 of 4");
+    await capture(page, "onboarding", "your-week-empty");
+    await page.getByTestId("pick-effort-scale-rir").click();
+    for (const weekday of [1, 3, 5]) {
+      await page.getByTestId(`pick-day-${String(weekday)}`).click();
+    }
+    // The longest session the field takes: the widest value the stepper holds.
+    await page.getByTestId("max-minutes-input-value").fill("240");
+    await capture(page, "onboarding", "your-week");
+    await captureLight(page, "onboarding", "your-week");
+    await page.getByTestId("onboarding-next").click();
+  });
+
+  test("onboarding equipment", async () => {
+    await expect(page.getByTestId("onboarding-step")).toContainText("Step 3 of 4");
+    await page.getByTestId("equipment-select-all").click();
+    await page.getByTestId("add-restriction").click();
+    await page
+      .getByTestId("restriction-description-0")
+      .fill("Left shoulder, no overhead pressing");
+    await capture(page, "onboarding", "equipment");
+    await page.getByTestId("onboarding-next").click();
+  });
+
+  test("onboarding answers", async () => {
+    await expect(page.getByTestId("onboarding-answers")).toBeVisible();
+    await capture(page, "onboarding", "start");
+    await captureLight(page, "onboarding", "start");
+    await page.getByTestId("onboarding-answers").scrollIntoViewIfNeeded();
+    await capture(page, "onboarding", "answers");
+    await captureLight(page, "onboarding", "answers");
+  });
+
+  test("onboarding save error", async () => {
+    await page.route("**/api/onboarding", (route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Could not save your answers." }),
+          })
+        : route.fallback(),
+    );
+    await page.getByTestId("save-onboarding").click();
+    await expect(page.getByTestId("submit-error")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("onboarding-answers").scrollIntoViewIfNeeded();
+    await capture(page, "onboarding", "submit-error");
+    await page.unroute("**/api/onboarding");
+  });
+
+  test("onboarding planning error", async () => {
+    await page.route("**/api/cycles/generate", (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "The planner could not write a plan." }),
+      }),
+    );
+    await page.getByTestId("save-onboarding").click();
+    await expect(page.getByTestId("planning-error")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("onboarding-answers").scrollIntoViewIfNeeded();
+    await capture(page, "onboarding", "planning-error");
+    await page.unroute("**/api/cycles/generate");
+  });
+
+  test("onboarding plan waiting", async () => {
+    // Held until the waiting screen is taken, then let through to the planner.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/cycles/generate", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.getByTestId("save-onboarding").click();
+    await expect(page.getByTestId("plan-waiting")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "onboarding", "plan-waiting");
+    await captureLight(page, "onboarding", "plan-waiting");
+    release();
+    await expect(page).toHaveURL(/\/plan\//, { timeout: 30_000 });
+    await page.unroute("**/api/cycles/generate");
+  });
+
+  test("onboarding returning", async () => {
+    await page.goto("/onboarding");
+    await expect(
+      page.getByRole("heading", { name: "Your training setup" }),
+    ).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "onboarding", "returning");
+  });
+});

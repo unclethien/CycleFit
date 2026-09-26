@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 
-import { Button } from "@/components/controls";
-import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
+import { FortnightMark } from "@/components/nx/fortnight-mark";
 
 import { DISMISSED_KEY } from "./install-guidance";
 import { useDisplayMode, usePlatform } from "./platform";
@@ -25,7 +25,7 @@ import { useInstallPrompt } from "./use-install-prompt";
  */
 
 function Steps({ children }: { children: ReactNode }) {
-  return <ol className="muted small mt-3 list-decimal pl-5">{children}</ol>;
+  return <ol className="nx-steps">{children}</ol>;
 }
 
 /**
@@ -45,16 +45,16 @@ function StepSection({
 }) {
   if (collapsed) {
     return (
-      <details className="card mt-3" data-testid={testId}>
-        <summary className="t-head">{title}</summary>
+      <details className="nx-box nx-fold" data-testid={testId}>
+        <summary className="nx-box-head">{title}</summary>
         {children}
       </details>
     );
   }
 
   return (
-    <section className="card mt-3" data-testid={testId}>
-      <h2 className="t-head">{title}</h2>
+    <section className="nx-box" data-testid={testId}>
+      <h2 className="nx-box-head">{title}</h2>
       {children}
     </section>
   );
@@ -91,17 +91,17 @@ export function InstallWalkthrough() {
   }
 
   return (
-    <main className="page">
-      <div className="auth-mark" aria-hidden="true">
-        <Icon name="download" />
-      </div>
-      <h1 className="t-title">Install CycleFit</h1>
-      <p className="muted mt-2">
-        Installing puts it on your Home Screen and keeps your workouts safe offline.
-      </p>
+    <main className="nx-page nx-entry">
+      <header className="nx-entry-head">
+        <FortnightMark />
+        <h1>Install CycleFit</h1>
+        <p className="nx-entry-lead">
+          Installing puts it on your Home Screen and keeps your workouts safe offline.
+        </p>
+      </header>
 
       {onPhone ? null : (
-        <p className="dim small mt-3" data-testid="install-phone-note">
+        <p className="nx-boxnote" data-testid="install-phone-note">
           This is meant for the phone you train with — open CycleFit there to install
           it. The steps for both are below.
         </p>
@@ -114,17 +114,17 @@ export function InstallWalkthrough() {
           collapsed={!onPhone}
         >
           <Steps>
-            <li className="mt-1">
+            <li>
               Tap the <strong>Share</strong> button in the Safari toolbar.
             </li>
-            <li className="mt-1">
+            <li>
               Choose <strong>Add to Home Screen</strong>.
             </li>
-            <li className="mt-1">
+            <li>
               Tap <strong>Add</strong>.
             </li>
           </Steps>
-          <p className="dim small mt-3">
+          <p className="nx-box-text">
             The Home Screen app opens signed out. Sign in there with your username and
             password.
           </p>
@@ -138,8 +138,8 @@ export function InstallWalkthrough() {
           collapsed={!onPhone}
         >
           {install.available ? (
-            <div className="mt-3">
-              <p className="muted small">Chrome can install it from here.</p>
+            <div className="nx-box-body">
+              <p className="nx-install-text">Chrome can install it from here.</p>
               <Button
                 variant="primary"
                 icon="download"
@@ -151,22 +151,25 @@ export function InstallWalkthrough() {
             </div>
           ) : (
             <Steps>
-              <li className="mt-1">Open the Chrome menu.</li>
-              <li className="mt-1">
+              <li>Open the Chrome menu.</li>
+              <li>
                 Choose <strong>Install app</strong> or{" "}
                 <strong>Add to Home screen</strong>.
               </li>
-              <li className="mt-1">Confirm.</li>
+              <li>Confirm.</li>
             </Steps>
           )}
         </StepSection>
       )}
 
-      <div className="mt-6">
-        <Button variant="primary" onClick={goOn} data-testid="install-continue">
-          Continue
-        </Button>
-      </div>
+      <Button
+        variant="primary"
+        className="w-full"
+        onClick={goOn}
+        data-testid="install-continue"
+      >
+        Continue
+      </Button>
     </main>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 
 import { InstallInstructions } from "./install-guidance";
@@ -28,27 +28,29 @@ function InstallHelpSheet({ close }: { close: () => void }) {
   const install = useInstallPrompt();
 
   return (
-    <>
-      <h3>Install CycleFit</h3>
+    <div className="grid gap-4">
+      <div className="grid gap-2">
+        <h3>Install CycleFit</h3>
 
-      {displayMode === "standalone" ? (
-        <p className="muted small" data-testid="install-help-installed">
-          You are already running the installed app, so your workouts have the storage a
-          browser tab does not get.
-        </p>
-      ) : (
-        <>
-          <InstallInstructions ios={platform === "ios"} />
-          {platform === "unknown" ? null : (
-            <p className="dim small" data-testid="install-help-why">
-              An installed app keeps its offline queue when the browser starts
-              reclaiming space. A tab does not.
-            </p>
-          )}
-        </>
-      )}
+        {displayMode === "standalone" ? (
+          <p className="nx-form-note" data-testid="install-help-installed">
+            You are already running the installed app, so your workouts have the storage
+            a browser tab does not get.
+          </p>
+        ) : (
+          <>
+            <InstallInstructions ios={platform === "ios"} className="nx-install-text" />
+            {platform === "unknown" ? null : (
+              <p className="nx-form-note" data-testid="install-help-why">
+                An installed app keeps its offline queue when the browser starts
+                reclaiming space. A tab does not.
+              </p>
+            )}
+          </>
+        )}
+      </div>
 
-      <div className="actions">
+      <div className="grid gap-2">
         {/*
           Chrome's captured prompt, kept here as well as in the walkthrough: it
           is the one platform that can install from a button, and someone
@@ -58,17 +60,23 @@ function InstallHelpSheet({ close }: { close: () => void }) {
           <Button
             variant="primary"
             icon="download"
+            className="w-full"
             onClick={() => void install.prompt()}
             data-testid="install-help-native-button"
           >
             Install
           </Button>
         )}
-        <Button variant="ghost" onClick={close} data-testid="close-install-help">
+        <Button
+          variant="ghost"
+          className="w-full"
+          onClick={close}
+          data-testid="close-install-help"
+        >
           Close
         </Button>
       </div>
-    </>
+    </div>
   );
 }
 

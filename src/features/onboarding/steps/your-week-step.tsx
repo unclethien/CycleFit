@@ -2,7 +2,7 @@
 
 import { useWatch, type UseFormReturn } from "react-hook-form";
 
-import { FieldError, Row, Section, Segmented, Stepper } from "@/components/controls";
+import { FieldError, Row, Section, Segmented, Stepper } from "@/components/nx";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
 import { EFFORT_SCALE_LABELS } from "@/lib/onboarding/labels";
 import {
@@ -57,12 +57,10 @@ export function YourWeekStep({
       >
         <Row
           icon="flame"
-          iconTint="var(--purple)"
           title="Effort per set"
           subtitle={EFFORT_SCALE_LABELS[effortScale]}
         >
           <Segmented
-            className="seg-inline"
             aria-label="Effort per set"
             testId="effort-scale"
             options={EFFORT_OPTIONS}
@@ -97,7 +95,7 @@ export function YourWeekStep({
           )
         }
       >
-        <Row icon="timer" iconTint="var(--orange)" title="Session length">
+        <Row icon="timer" title="Session length">
           <Stepper
             ariaLabel="Session length, in minutes"
             unit="min"

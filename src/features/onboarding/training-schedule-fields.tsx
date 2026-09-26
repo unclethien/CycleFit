@@ -1,6 +1,6 @@
 "use client";
 
-import { FieldError, Section, SelectRow } from "@/components/controls";
+import { FieldError, Section, SelectRow } from "@/components/nx";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 
 const DAY_LABELS = [
@@ -44,33 +44,35 @@ export function TrainingScheduleFields({
 
   return (
     <>
-      <section className="sect" role="group" aria-label="Which days can you train?">
-        <h2 className="sect-t">Which days can you train?</h2>
-        <div className="chips days">
-          {DAY_LABELS.map((label, day) => {
-            const selected = availableDays.includes(day);
-            return (
-              <button
-                key={label}
-                type="button"
-                className={selected ? "chip on" : "chip"}
-                aria-pressed={selected}
-                aria-label={label}
-                onClick={() =>
-                  onDaysChange(
-                    selected
-                      ? availableDays.filter((entry) => entry !== day)
-                      : [...availableDays, day],
-                  )
-                }
-                data-testid={`${testIdPrefix}pick-day-${String(day)}`}
-              >
-                {label.slice(0, 3)}
-              </button>
-            );
-          })}
+      <section role="group" aria-label="Which days can you train?">
+        <div className="nx-box">
+          <h2 className="nx-box-head">Which days can you train?</h2>
+          <div className="nx-weekpick">
+            {DAY_LABELS.map((label, day) => {
+              const selected = availableDays.includes(day);
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className="nx-weekpick-day"
+                  aria-pressed={selected}
+                  aria-label={label}
+                  onClick={() =>
+                    onDaysChange(
+                      selected
+                        ? availableDays.filter((entry) => entry !== day)
+                        : [...availableDays, day],
+                    )
+                  }
+                  data-testid={`${testIdPrefix}pick-day-${String(day)}`}
+                >
+                  <span>{label.slice(0, 3)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <p className="sect-f">
+        <p className="nx-box-foot">
           <FieldError message={dayError} testId={`${testIdPrefix}day-error`} />
           {dayError
             ? null

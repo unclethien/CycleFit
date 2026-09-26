@@ -1,13 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Settings.jsx, the section-and-row layout with inline
- * segmented controls and steppers, and frontend/src/components/ui.jsx
- * `SelectRow` for the checked option list), licensed AGPL-3.0-or-later; see
- * NOTICE.md. Adapted: the rows are bound to a React Hook Form validated by the
- * onboarding schema and saved with one explicit PUT; the questions, the day
- * chips, the equipment picker and the restrictions are CycleFit's own.
- */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -15,10 +5,15 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch, type UseFormReturn } from "react-hook-form";
 
-import { Button } from "@/components/controls";
+import { Button } from "@/components/nx";
 import { PlanWaiting, type PlanWaitingMood } from "@/features/onboarding/plan-waiting";
+import {
+  aboutYouSummary,
+  equipmentSummary,
+  yourWeekSummary,
+} from "@/features/onboarding/setup-summary";
 import { AboutYouStep } from "@/features/onboarding/steps/about-you-step";
 import { EquipmentStep } from "@/features/onboarding/steps/equipment-step";
 import { StartStep } from "@/features/onboarding/steps/start-step";
@@ -114,6 +109,15 @@ export const WAITING_PACE: WaitingPace = {
   intervalMs: 5_000,
 };
 
+/**
+ * A server message ends its own sentence before ours starts: "Request failed
+ * (500)" arrives without a full stop, and would otherwise run into the next.
+ */
+function asSentence(message: string): string {
+  const text = message.trim();
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
 export function OnboardingForm({
   state,
   catalogs,
@@ -166,6 +170,12 @@ export function OnboardingForm({
    * validates as you type. Cleared on every move so the next step starts quiet.
    */
   const [refused, setRefused] = useState(false);
+  /**
+   * Set by Edit on the read-back: the step was already answered once, so its
+   * Continue goes straight back to the answers instead of through the steps
+   * after it, which passed their checks on the way there.
+   */
+  const [editing, setEditing] = useState(false);
   const [startsOn, setStartsOn] = useState(today);
   const [startsOnIssue, setStartsOnIssue] = useState<string | null>(null);
   const sending = useRef(false);
@@ -300,7 +310,8 @@ export function OnboardingForm({
       return;
     }
     setRefused(false);
-    setStep(step + 1);
+    setStep(editing ? last : step + 1);
+    setEditing(false);
   }
 
   function goBack(): void {
@@ -308,6 +319,7 @@ export function OnboardingForm({
     // Continue, since `shouldValidate` is off again while nothing is refused.
     form.clearErrors(STEPS[step]!.fields);
     setRefused(false);
+    setEditing(false);
     setStep(step - 1);
   }
 
@@ -339,27 +351,83 @@ export function OnboardingForm({
     }
   }
 
+  /** Back to a finished step from the read-back, quiet like any other move. */
+  function editStep(target: number): void {
+    form.clearErrors(STEPS[step]!.fields);
+    setRefused(false);
+    setEditing(true);
+    setStep(target);
+  }
+
+  const back = (
+    <Button key="back" disabled={busy} onClick={goBack} data-testid="onboarding-back">
+      Back
+    </Button>
+  );
+
+  const saveFailed = save.isError && !isStaleAccountError(save.error);
+  const landFailed = land.isError && !isStaleAccountError(land.error);
+  const errors = (
+    <>
+      {saveFailed ? (
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="submit-error"
+        >
+          {save.error.message}
+        </p>
+      ) : null}
+
+      {landFailed ? (
+        <p
+          className="nx-box-text"
+          data-tone="error"
+          role="alert"
+          data-testid="planning-error"
+        >
+          {asSentence(land.error.message)} Your answers are saved. Try again, or{" "}
+          <Link className="nx-textlink" href="/plan/new">
+            plan manually
+          </Link>{" "}
+          instead.
+        </p>
+      ) : null}
+    </>
+  );
+
   return (
-    <main className="page">
-      <div className="hdr">
+    <main className="nx-page">
+      <header className="nx-pagehdr">
         <div>
           <h1>
             {state.onboardedAt === null ? "Set up CycleFit" : "Your training setup"}
           </h1>
-          <div className="sub">
+          <p className="nx-pagehdr-sub">
             Enough to plan a cycle around you. You can change any of it later in{" "}
-            <Link href="/settings">Settings</Link>.
-          </div>
+            <Link className="nx-textlink" href="/settings">
+              Settings
+            </Link>
+            .
+          </p>
         </div>
-      </div>
+      </header>
 
-      <div className="wprog">
-        <i style={{ width: `${String(((step + 1) / STEPS.length) * 100)}%` }} />
-      </div>
       {land.isPending ? null : (
-        <p className="muted small" data-testid="onboarding-step">
-          Step {step + 1} of {STEPS.length} · {STEPS[step]!.title}
-        </p>
+        <div className="nx-setup-prog">
+          <ol aria-hidden="true">
+            {STEPS.map((entry, index) => (
+              <li
+                key={entry.title}
+                data-state={index < step ? "done" : index === step ? "now" : "todo"}
+              />
+            ))}
+          </ol>
+          <p data-testid="onboarding-step">
+            Step {step + 1} of {STEPS.length} · {STEPS[step]!.title}
+          </p>
+        </div>
       )}
 
       {/*
@@ -370,6 +438,9 @@ export function OnboardingForm({
       */}
       <form
         noValidate
+        // One column that never grows past the page: a row wider than a 320px
+        // phone squeezes inside it instead of pushing the footer off screen.
+        className="grid grid-cols-1 gap-4"
         data-testid="onboarding-form"
         aria-busy={land.isPending}
         onKeyDown={(event) => {
@@ -413,40 +484,23 @@ export function OnboardingForm({
           />
         ) : null}
 
-        {save.isError && !isStaleAccountError(save.error) ? (
-          <p className="small err" role="alert" data-testid="submit-error">
-            {save.error.message}
-          </p>
-        ) : null}
-
-        {land.isError && !isStaleAccountError(land.error) ? (
-          <p className="small err" role="alert" data-testid="planning-error">
-            {land.error.message} Your answers are saved. Try again, or{" "}
-            <Link href="/plan/new">plan manually</Link> instead.
-          </p>
-        ) : null}
-
         {/*
-          The three buttons are keyed because two of them share a slot. Without
-          keys React reuses one `<button>` element across the step change and
-          only rewrites its attributes — so the element a finger is still on
-          turns into the submit button, and the browser, which decides what a
-          click did after the handlers have run, submits the form. Pressing
-          Continue on the third step would save the profile.
+          The buttons are keyed because two of them share a slot. Without keys
+          React reuses one `<button>` element across the step change and only
+          rewrites its attributes — so the element a finger is still on turns
+          into the submit button, and the browser, which decides what a click
+          did after the handlers have run, submits the form. Pressing Continue
+          on the third step would save the profile.
         */}
-        {land.isPending ? null : (
-          <div className="wiznav">
-            {step > 0 ? (
-              <Button
-                key="back"
-                disabled={busy}
-                onClick={goBack}
-                data-testid="onboarding-back"
-              >
-                Back
-              </Button>
-            ) : null}
-            {step < last ? (
+        {land.isPending ? null : step < last ? (
+          <>
+            {/*
+              A failed save stays in sight on the way back through the steps,
+              not only in the answers box it was raised in.
+            */}
+            {saveFailed || landFailed ? <div className="nx-box">{errors}</div> : null}
+            <div className="nx-setup-nav">
+              {step > 0 ? back : null}
               <Button
                 key="next"
                 variant="primary"
@@ -455,7 +509,13 @@ export function OnboardingForm({
               >
                 Continue
               </Button>
-            ) : (
+            </div>
+          </>
+        ) : (
+          <SetupAnswers form={form} onEdit={editStep}>
+            {errors}
+            <div className="nx-setup-nav">
+              {back}
               <Button
                 key="save"
                 variant="primary"
@@ -465,10 +525,61 @@ export function OnboardingForm({
               >
                 {save.isPending ? "Saving…" : "Generate my plan"}
               </Button>
-            )}
-          </div>
+            </div>
+          </SetupAnswers>
         )}
       </form>
     </main>
+  );
+}
+
+/**
+ * The last step's merge box: every finished step read back as a done check
+ * with its answers on one line, and the save beneath them.
+ *
+ * `Edit` returns to that step; its answers are in the one form, so nothing is
+ * lost on the way there and Continue brings the person back here.
+ */
+function SetupAnswers({
+  form,
+  onEdit,
+  children,
+}: {
+  form: UseFormReturn<OnboardingInput, unknown, Onboarding>;
+  onEdit: (step: number) => void;
+  children: React.ReactNode;
+}) {
+  const answers = useWatch({ control: form.control }) as Partial<OnboardingInput>;
+  const lines = [
+    aboutYouSummary(answers),
+    yourWeekSummary(answers),
+    equipmentSummary(answers),
+  ];
+
+  return (
+    <section className="nx-box nx-setup-answers" data-testid="onboarding-answers">
+      <h2 className="nx-box-head">Your answers</h2>
+      <ul>
+        {lines.map((line, index) => (
+          <li key={STEPS[index]!.title} className="nx-row">
+            <i className="nx-setup-check" aria-hidden="true" />
+            <span className="nx-row-main">
+              <span className="nx-row-title">{STEPS[index]!.title}</span>
+              <span className="nx-row-sub">{line}</span>
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Edit ${STEPS[index]!.title}`}
+              onClick={() => onEdit(index)}
+              data-testid={`onboarding-edit-${String(index)}`}
+            >
+              Edit
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {children}
+    </section>
   );
 }

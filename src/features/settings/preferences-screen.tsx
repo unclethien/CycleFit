@@ -1,13 +1,3 @@
-/*
- * Derived from openGym
- * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
- * frontend/src/views/Settings.jsx, the section layout: Account, General with
- * the unit segmented, During a workout with the rest timer and keep-awake
- * switch, Appearance), licensed AGPL-3.0-or-later; see NOTICE.md. Adapted:
- * the rows are bound to a React Hook Form seeded from the server and saved
- * with one explicit PUT; the equipment set and an About section are
- * CycleFit's own.
- */
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -18,6 +8,7 @@ import { useForm, useWatch } from "react-hook-form";
 
 import {
   Button,
+  FieldError,
   Row,
   Section,
   SelectRow,
@@ -25,7 +16,7 @@ import {
   Stepper,
   Switch,
   TextField,
-} from "@/components/controls";
+} from "@/components/nx";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { signOut } from "@/features/auth/sign-out";
 import { EquipmentPicker } from "@/features/onboarding/equipment-picker";
@@ -134,97 +125,100 @@ export function PreferencesScreen({
   });
 
   return (
-    <main className="page">
-      <div className="hdr">
+    <main className="nx-page">
+      <header className="nx-pagehdr">
         <div>
           <h1>Settings</h1>
-          <div className="sub">Manage your training setup and workout preferences.</div>
+          <p className="nx-pagehdr-sub">
+            Manage your training setup and workout preferences.
+          </p>
         </div>
-      </div>
+      </header>
 
-      <Section title="Account">
-        <Row
-          icon="personCircle"
-          iconTint="var(--grey)"
-          title={displayName}
-          subtitle="Signed in with a passkey · tap to rename"
-          accessory="chevron"
-          onClick={() => openAccountNameSheet(displayName)}
-          testId="account-name"
-        />
-        <Row
-          icon="key"
-          iconTint="var(--indigo)"
-          title="Passkeys and invites"
-          href="/settings/security"
-          accessory="chevron"
-          testId="security-link"
-        />
-        <Row
-          icon="signOut"
-          iconTint="var(--red)"
-          title="Sign out"
-          danger
-          onClick={() => void signOut(router)}
-          testId="sign-out"
-        />
-      </Section>
+      <div className="grid gap-4">
+        <Section title="Account">
+          <Row
+            icon="personCircle"
+            title={displayName}
+            subtitle="Signed in with a passkey · tap to rename"
+            accessory="chevron"
+            onClick={() => openAccountNameSheet(displayName)}
+            testId="account-name"
+          />
+          <Row
+            icon="key"
+            title="Passkeys and invites"
+            href="/settings/security"
+            accessory="chevron"
+            testId="security-link"
+          />
+          <Row
+            icon="signOut"
+            title="Sign out"
+            danger
+            onClick={() => void signOut(router)}
+            testId="sign-out"
+          />
+        </Section>
 
-      {query.isPending ? (
-        <p className="small dim">Loading…</p>
-      ) : query.isError ? (
-        <p role="alert" className="small err" data-testid="preferences-load-error">
-          {query.error.message}
-        </p>
-      ) : (
-        <PreferencesForm
-          initial={query.data.preferences}
-          equipment={query.data.equipment}
-        />
-      )}
+        {query.isPending ? (
+          <p className="nx-boxnote">Loading…</p>
+        ) : query.isError ? (
+          <p
+            role="alert"
+            className="nx-boxnote"
+            data-tone="error"
+            data-testid="preferences-load-error"
+          >
+            {query.error.message}
+          </p>
+        ) : (
+          <PreferencesForm
+            initial={query.data.preferences}
+            equipment={query.data.equipment}
+          />
+        )}
 
-      {/*
+        {/*
         Outside the form on purpose: consent saves the moment a switch moves,
         because a notification setting the user believes they turned off must
         not be waiting on a Save button they never pressed.
       */}
-      {pushEnabled ? <NotificationsSection /> : null}
+        {pushEnabled ? <NotificationsSection /> : null}
 
-      <Section title="About">
-        {/*
+        <Section title="About">
+          {/*
           Outside the preferences form on purpose, and a sheet rather than a
           link: re-reading the install steps must not discard a half-edited
           Settings page or re-run the post-registration walkthrough.
         */}
-        <Row
-          icon="download"
-          iconTint="var(--blue)"
-          title="How to install CycleFit"
-          subtitle="Home Screen install keeps offline workouts safe."
-          accessory="chevron"
-          onClick={openInstallHelpSheet}
-          testId="install-help-row"
-        />
-        <Row icon="info" iconTint="var(--blue)" title="Version" value={version} />
-        {notice === null ? (
           <Row
-            icon="shield"
-            iconTint="var(--teal)"
-            title="Licence"
-            subtitle="AGPL-3.0-or-later · derived from openGym"
-          />
-        ) : (
-          <Row
-            icon="shield"
-            iconTint="var(--teal)"
-            title="Licence"
-            subtitle="AGPL-3.0-or-later · derived from openGym"
+            icon="download"
+            title="How to install CycleFit"
+            subtitle="Home Screen install keeps offline workouts safe."
             accessory="chevron"
-            onClick={() => openLicenceSheet(notice)}
-            testId="licence-row"
+            onClick={openInstallHelpSheet}
+            testId="install-help-row"
           />
-        )}
-      </Section>
+          <Row icon="info" title="Version" value={version} />
+          {notice === null ? (
+            <Row
+              icon="shield"
+              title="Licence"
+              subtitle="AGPL-3.0-or-later · derived from openGym"
+            />
+          ) : (
+            <Row
+              icon="shield"
+              title="Licence"
+              subtitle="AGPL-3.0-or-later · derived from openGym"
+              accessory="chevron"
+              onClick={() => openLicenceSheet(notice)}
+              testId="licence-row"
+            />
+          )}
+        </Section>
+      </div>
     </main>
   );
 }
@@ -346,6 +340,7 @@ function PreferencesForm({
   return (
     <form
       noValidate
+      className="grid gap-4"
       data-testid="preferences-form"
       onSubmit={(event) => {
         // The `.catch` discards the rejection at this call site only; the
@@ -360,22 +355,12 @@ function PreferencesForm({
         footer={
           (goalError ?? heightError) ? (
             <>
-              {goalError ? (
-                <span className="err" role="alert" data-testid="goal-error">
-                  {goalError}
-                </span>
-              ) : null}
-              {goalError && heightError ? " " : null}
-              {heightError ? (
-                <span
-                  id="height-error"
-                  className="err"
-                  role="alert"
-                  data-testid="height-error"
-                >
-                  {heightError}
-                </span>
-              ) : null}
+              <FieldError message={goalError} testId="goal-error" />
+              <FieldError
+                id="height-error"
+                message={heightError}
+                testId="height-error"
+              />
             </>
           ) : (
             "What the planner builds around. Your time zone decides which day is today for your plan; leave the goal or your height blank to keep what is stored."
@@ -385,7 +370,6 @@ function PreferencesForm({
         <Row title={<label htmlFor="primary-goal">Training for</label>}>
           <TextField
             id="primary-goal"
-            style={{ width: "60%", minWidth: 0 }}
             maxLength={MAX_GOAL_LENGTH}
             autoComplete="off"
             placeholder="e.g. Squat 405"
@@ -403,8 +387,6 @@ function PreferencesForm({
           />
         </Row>
         <SelectRow
-          icon="flame"
-          iconTint="var(--purple)"
           title="Experience"
           sheetTitle="How long have you been training?"
           value={trainingExperience ?? "beginner"}
@@ -428,8 +410,6 @@ function PreferencesForm({
           />
         </Row>
         <SelectRow
-          icon="timer"
-          iconTint="var(--blue)"
           title="Time zone"
           sheetTitle="Time zone"
           value={timezone ?? ""}
@@ -446,7 +426,6 @@ function PreferencesForm({
         <Row title={<label htmlFor="coach-name">Coach name</label>}>
           <TextField
             id="coach-name"
-            style={{ width: "60%", minWidth: 0 }}
             maxLength={40}
             autoComplete="off"
             aria-invalid={Boolean(coachNameError)}
@@ -454,11 +433,11 @@ function PreferencesForm({
             {...form.register("coachName")}
           />
         </Row>
-        {coachNameError ? (
-          <p id="coach-name-error" className="small err" role="alert">
-            {coachNameError}
-          </p>
-        ) : null}
+        <FieldError
+          id="coach-name-error"
+          message={coachNameError}
+          testId="coach-name-error"
+        />
         <SelectRow
           title="Personality"
           sheetTitle="Coach personality"
@@ -470,7 +449,6 @@ function PreferencesForm({
         <Row title="Response length">
           <Segmented
             aria-label="Coach response length"
-            className="seg-inline"
             value={coachResponseLength ?? "concise"}
             options={COACH_LENGTH_OPTIONS}
             onChange={(value) => form.setValue("coachResponseLength", value, write)}
@@ -483,14 +461,8 @@ function PreferencesForm({
         title="Training"
         footer="Switching units changes the labels, not the numbers you have logged."
       >
-        <Row
-          icon="scale"
-          iconTint="var(--teal)"
-          title="Units"
-          subtitle={UNIT_SYSTEM_LABELS[unitSystem]}
-        >
+        <Row icon="scale" title="Units" subtitle={UNIT_SYSTEM_LABELS[unitSystem]}>
           <Segmented
-            className="seg-inline"
             aria-label="Units"
             testId="preferences-unit-system"
             options={UNIT_OPTIONS}
@@ -500,12 +472,10 @@ function PreferencesForm({
         </Row>
         <Row
           icon="flame"
-          iconTint="var(--purple)"
           title="Effort per set"
           subtitle={EFFORT_SCALE_LABELS[effortScale]}
         >
           <Segmented
-            className="seg-inline"
             aria-label="Effort per set"
             testId="preferences-effort-scale"
             options={EFFORT_OPTIONS}
@@ -515,23 +485,18 @@ function PreferencesForm({
         </Row>
       </Section>
 
-      <section className="sect">
-        <h2 className="sect-t">Training schedule</h2>
-        <p className="sect-f">
-          Schedule changes apply to future drafts only. Your active cycles stay
-          unchanged.
-        </p>
-        {/*
+      <section>
+        <div className="nx-box">
+          <h2 className="nx-box-head">Training schedule</h2>
+          {/*
           Always here, not only for a profile that never answered. Onboarding
           promises the answers can be changed later in Settings, and session
           length, variety and restrictions are only editable there — a link that
           disappeared the moment someone finished onboarding took the rest of
           their setup with it.
         */}
-        <div className="sect-b">
           <Row
             icon="calendar"
-            iconTint="var(--indigo)"
             title={
               availableDays == null
                 ? "Set up your training schedule"
@@ -547,12 +512,20 @@ function PreferencesForm({
             testId="training-setup-link"
           />
         </div>
+        <p className="nx-box-foot">
+          Schedule changes apply to future drafts only. Your active cycles stay
+          unchanged.
+        </p>
         {/*
           Said rather than silently risked: training setup is its own route, so
           anything typed here and not saved does not travel with it.
         */}
         {form.formState.isDirty ? (
-          <p className="sect-f err" data-testid="training-setup-unsaved">
+          <p
+            className="nx-box-foot"
+            data-tone="error"
+            data-testid="training-setup-unsaved"
+          >
             Save this page first. Unsaved changes here are not carried into training
             setup.
           </p>
@@ -578,15 +551,13 @@ function PreferencesForm({
         title="During a workout"
         footer={
           restError ? (
-            <span className="err" role="alert" data-testid="rest-seconds-error">
-              {restError}
-            </span>
+            <FieldError message={restError} testId="rest-seconds-error" />
           ) : (
             `Rest defaults to this many seconds (${String(MIN_REST_SECONDS)}–${String(MAX_REST_SECONDS)}) unless an exercise sets its own.`
           )
         }
       >
-        <Row icon="timer" iconTint="var(--orange)" title="Rest timer">
+        <Row icon="timer" title="Rest timer">
           <Stepper
             ariaLabel="Rest timer default, in seconds"
             unit="s"
@@ -600,8 +571,7 @@ function PreferencesForm({
           />
         </Row>
         <Row
-          icon="sun"
-          iconTint="var(--yellow)"
+          icon="lightbulb"
           title="Keep screen awake"
           subtitle="A convenience for the logger; it never changes what gets logged."
         >
@@ -635,13 +605,18 @@ function PreferencesForm({
       />
 
       {save.isError ? (
-        <p className="small err" role="alert" data-testid="submit-error">
+        <p
+          className="nx-boxnote"
+          data-tone="error"
+          role="alert"
+          data-testid="submit-error"
+        >
           {save.error.message}
         </p>
       ) : null}
 
       {save.isSuccess ? (
-        <p className="small dim" data-testid="preferences-saved">
+        <p className="nx-boxnote" data-testid="preferences-saved">
           Saved. Workout preferences apply the next time the workout screen loads.
           Schedule changes apply to future drafts only; active cycles stay unchanged.
         </p>
@@ -650,7 +625,7 @@ function PreferencesForm({
       <Button
         variant="primary"
         type="submit"
-        className="formsubmit"
+        className="w-full"
         disabled={save.isPending}
         data-testid="save-preferences"
       >
