@@ -253,6 +253,72 @@ describe("CoachScreen", () => {
     expect(screen.getByTestId("coach-retry")).toBeTruthy();
   });
 
+  it("reports a failed turn once, in the coach's own name", async () => {
+    let failed = false;
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({
+          thread: thread(),
+          messages: failed
+            ? [question("Should I deadlift?"), { ...reply(""), status: "failed" }]
+            : [],
+        });
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST") {
+        failed = true;
+        return json(
+          {
+            error: {
+              code: "unavailable",
+              message:
+                "The coach could not answer this time. Send the message again to retry.",
+              details: { reason: "failed", messageId: REPLY },
+            },
+          },
+          503,
+        );
+      }
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Should I deadlift?");
+    await user.click(send());
+
+    expect((await screen.findByTestId("coach-failure")).textContent).toContain(
+      "Kai could not answer this time.",
+    );
+    // The thread read after the failure holds the failed row; the box already
+    // says so, so the thread does not say it a second time.
+    await screen.findByTestId("coach-question");
+    expect(screen.queryByTestId("coach-message-failed")).toBeNull();
+  });
+
+  it("mentions stopping only once there is a reply to stop", async () => {
+    stubNetwork((url, method) => {
+      if (url === "/api/coach/threads" && method === "GET")
+        return json({ threads: [thread()] });
+      if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+        return json({ thread: thread(), messages: [] });
+      // The send never answers and no pending reply is recorded yet.
+      if (url === `/api/coach/threads/${THREAD}/messages` && method === "POST")
+        return new Promise<Response>(() => undefined);
+      throw new Error(`unexpected ${method} ${url}`);
+    });
+    const user = renderScreen();
+
+    await user.type(input(), "Long one?");
+    await user.click(send());
+
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-status").textContent).toBe(
+        "Kai is working on an answer.",
+      ),
+    );
+    expect(screen.queryByTestId("coach-stop")).toBeNull();
+  });
+
   it("does not offer a retry for a deployment with no coach behind it", async () => {
     stubNetwork((url, method) => {
       if (url === "/api/coach/threads" && method === "GET")

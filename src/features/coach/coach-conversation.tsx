@@ -74,8 +74,21 @@ const STATUS_NOTES: Record<Exclude<CoachMessage["status"], "completed">, string>
 type Failure = {
   message: string;
   reason: CoachFailure | null;
+  /** The assistant row the failed turn left behind, when the server named one. */
+  messageId: string | null;
   retryable: boolean;
   text: string;
+};
+
+/**
+ * The failures the model itself caused, in the coach's own name. The server
+ * words them generically because the name is the owner's choice, held here.
+ */
+const NAMED_FAILURES: Partial<Record<CoachFailure, (name: string) => string>> = {
+  failed: (name) =>
+    `${name} could not answer this time. Send the message again to retry.`,
+  timeout: (name) =>
+    `${name} took too long to answer. Send the message again to retry.`,
 };
 
 export function CoachConversation({
@@ -174,11 +187,14 @@ export function CoachConversation({
       });
     } catch (caught) {
       const refusal = caught instanceof CoachError ? caught : null;
+      const named = refusal?.reason ? NAMED_FAILURES[refusal.reason] : undefined;
       setFailure({
         message:
+          named?.(coachName) ??
           refusal?.message ??
-          "The coach could not be reached. Your message is still here.",
+          `${coachName} could not be reached. Your message is still here.`,
         reason: refusal?.reason ?? null,
+        messageId: refusal?.messageId ?? null,
         retryable: refusal?.retryable ?? true,
         text: trimmed,
       });
@@ -236,6 +252,7 @@ export function CoachConversation({
             ? caught.message
             : "The conversation could not be deleted.",
         reason: null,
+        messageId: null,
         retryable: true,
         text: draft,
       });
@@ -255,6 +272,10 @@ export function CoachConversation({
   }
 
   const status = statusLine({ coachName, sending, pending, offline, aiEnabled });
+  const reportedId =
+    failure !== null && (failure.reason === "failed" || failure.reason === "timeout")
+      ? failure.messageId
+      : null;
 
   return (
     <>
@@ -310,9 +331,13 @@ export function CoachConversation({
               </p>
             ) : null}
 
-            {messages.map((message) => (
-              <Bubble key={message.id} message={message} coachName={coachName} />
-            ))}
+            {messages.map((message) =>
+              // The failure box below already reports this turn; its row
+              // stays in the thread as history once the box is gone.
+              message.id === reportedId ? null : (
+                <Bubble key={message.id} message={message} coachName={coachName} />
+              ),
+            )}
 
             {localQuestion !== null ? (
               <Comment who="You" testId="coach-local-question">
@@ -538,7 +563,9 @@ function statusLine({
 }): string {
   if (!aiEnabled) return "The coach is off on this deployment.";
   if (offline) return "Offline — the coach cannot be reached.";
-  if (sending !== null || pending !== null)
+  // Stop exists only once the server has named the reply it would cancel.
+  if (pending !== null)
     return `${coachName} is working on an answer. You can stop waiting at any time.`;
+  if (sending !== null) return `${coachName} is working on an answer.`;
   return "";
 }
