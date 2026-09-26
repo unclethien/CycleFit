@@ -27,11 +27,10 @@ import { resetUi } from "@/features/ui/sheet-store";
 /**
  * The Contribution log control set.
  *
- * Each control keeps the API of the one it will replace, so what is pinned
- * here is behaviour a screen relies on when it switches imports: the roles and
- * states assistive tech reads, the keys that move a choice, the number parsing
- * a set logger depends on, and which element a row becomes. Sizes and colours
- * are CSS, measured in the browser by e2e/bridge-contrast.spec.ts.
+ * What is pinned here is behaviour the screens rely on: the roles and states
+ * assistive tech reads, the keys that move a choice, the number parsing a set
+ * logger depends on, and which element a row becomes. Sizes and contrast are
+ * CSS, measured in the browser by e2e/world-stylesheet.spec.ts.
  */
 
 vi.mock("next/link", () => ({

@@ -175,7 +175,7 @@ Per ARCHITECTURE.md "Table views": TanStack Table only for data-heavy admin
 surfaces — import preview/errors, candidate matching (M5), AI run history,
 desktop history. Never for logger, Today, plan review, calendar, onboarding
 (PRODUCT_SPEC §13: logger is "NOT a generic table"). The exercise library is
-not a table either: it is a list in the openGym grammar (search, facet chips
+not a table either: it is a list (search, facet chips
 that open sheets, "Show more"), but it follows the same pattern below with the
 list's param object in place of table state.
 

@@ -1,7 +1,6 @@
 /**
- * The Contribution log control set. Each control keeps the public API of its
- * counterpart in `@/components/controls`, so a screen moves to the world by
- * changing where it imports from; the old set stays until every screen has.
+ * The Contribution log control set: `(value, onChange)` controls with 44px
+ * hit targets, styled by the `nx-*` classes in `src/app/world.css`.
  */
 export {
   Button,

@@ -68,8 +68,8 @@ available_days int[], workouts_per_week int nullable, max_workout_minutes int, r
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
 effort_scale enum(`rir`,`rpe`), wake_lock_enabled bool default true,
 rest_timer_default_seconds int default 120, theme text default 'dark' (check
-`dark`|`light`), accent text default 'lime' (check on the eight openGym accent
-names, DESIGN_SYSTEM.md §1), notes text, onboarded_at timestamptz
+`dark`|`light`), accent text default 'lime' (check on the eight accent
+names, DESIGN_SYSTEM.md §1.2), notes text, onboarded_at timestamptz
 nullable, updated_at. (`onboarded_at` is stamped when onboarding is submitted —
 an explicit marker rather than a derivation from whether the answers happen to be
 populated, so clearing a goal in settings later does not read as "never

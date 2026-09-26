@@ -10,19 +10,19 @@ Product authority: [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md).
 Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Design system: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md).
 
-CycleFit's look and its progression engine are derived from
+CycleFit's look is its own, the Contribution log world ([`DESIGN.md`](DESIGN.md)).
+Its progression engine is derived from
 [openGym](https://github.com/arvids-unavailable/openGym) (Duarte Santos, AGPL-3.0):
-the design tokens, component styles, icons, controls, sheets and tab bar are
-copied from a pinned openGym commit and ported to TypeScript, and openGym's
-progression policies are translated one for one. Every derived file carries an
-origin header; [`NOTICE.md`](NOTICE.md) records the commit and the third-party
-notices. CycleFit is not a fork: the server, data model, offline sync and AI
-layers are its own.
+openGym's progression policies are translated one for one from a pinned commit,
+along with a few other files (`docs/DESIGN_SYSTEM.md` §7). Every derived file
+carries an origin header; [`NOTICE.md`](NOTICE.md) records the commit and the
+third-party notices. CycleFit is not a fork: the server, data model, offline
+sync and AI layers are its own.
 
 > **Status:** Phases 1 and 2 are complete. Phase 3 logs, resumes, finishes and
 > reads workouts back, including the automated offline cold-start journey. The
-> frontend is being rebuilt in openGym's design language before dogfooding
-> (`plans/260903-0934-opengym-look-on-cyclefit/plan.md`, a local planning record);
+> frontend has been rebuilt in CycleFit's own visual world
+> (`plans/260925-0938-impeccable-frontend-redesign/plan.md`, a local planning record);
 > AI first-cycle generation and real-device/TrueNAS dogfooding remain. See
 > `plans/260824-1805-cyclefit-whole-app-implementation/plan.md` (local; the `plans/` directory is not tracked).
 
