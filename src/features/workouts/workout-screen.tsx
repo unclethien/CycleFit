@@ -619,6 +619,7 @@ function ActiveWorkout() {
         name={exercise?.name ?? "Unnamed exercise"}
         mediaGifPath={exercise?.mediaGifPath ?? null}
         mediaImagePath={exercise?.mediaImagePath ?? null}
+        demoVideos={exercise?.demoVideos ?? []}
         modality={exercise?.modality ?? "strength"}
         laterality={exercise?.laterality ?? null}
         partnerLabel={entry.partnerLabel}

@@ -724,6 +724,26 @@
     cursor: not-allowed;
   }
 
+  /* ------------------------------------------------------------ youtube -- */
+  /* YouTube's play mark in its own red: the third-party brand exception to
+     the Three Meanings Rule (DESIGN.md). The red stays inside the mark; the
+     button or row around it is an ordinary one. */
+  .nx-yt-mark {
+    display: block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  .nx-row > .nx-yt-mark {
+    width: 24px;
+    height: 24px;
+  }
+  .nx-yt-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   /* -------------------------------------------------------------- check -- */
   .nx-check {
     display: grid;
@@ -2370,9 +2390,12 @@
     font-size: 14px;
     color: var(--nx-muted);
   }
-  .nx-daylist > li:has(> .nx-daylist-more) {
+  /* A row that opens its exercise, and the "N more" row, fill their line so
+     the whole line is the 44px tap. */
+  .nx-daylist > li:has(> :is(.nx-daylist-row, .nx-daylist-more)) {
     padding: 0;
   }
+  .nx-daylist-row,
   .nx-daylist-more {
     display: flex;
     align-items: baseline;
@@ -2387,6 +2410,23 @@
     background: none;
     border: 0;
     cursor: pointer;
+  }
+  .nx-daylist-row {
+    color: var(--nx-fg);
+  }
+  /* The chevron says the row opens; the name takes the slack so the numbers
+     stay beside it. */
+  .nx-daylist-row > .nx-daylist-name {
+    flex: 1;
+  }
+  .nx-daylist-row > .icn {
+    align-self: center;
+    margin-left: -4px;
+    font-size: 14px;
+    color: var(--nx-muted);
+  }
+  .nx-daylist-row:active {
+    background: var(--nx-raised);
   }
   .nx-daylist-more > .nx-daylist-name {
     color: var(--nx-now);
@@ -5240,6 +5280,7 @@
         .nx-set-go,
         .nx-stepper > button,
         .nx-row[data-tappable="true"],
+        .nx-daylist-row,
         .nx-run-link,
         .nx-coach-starters > button,
         .nx-facet

@@ -42,9 +42,19 @@ type Extends<A, B> = A extends B ? true : false;
  */
 const serverFitsClient: Extends<WorkoutSnapshot, WorkoutSnapshotPayload> = true;
 // Legacy caches may omit provenance, the cycle's length, the zone the copy was
-// built for and the day a waiting cycle begins. Every new server snapshot
-// supplies all four.
-type LegacyCompatibleSnapshot = Omit<WorkoutSnapshot, "todayPlan" | "preferences"> & {
+// built for, the day a waiting cycle begins, and an exercise's slug and demo
+// videos. Every new server snapshot supplies all six.
+type LegacyCompatibleSnapshot = Omit<
+  WorkoutSnapshot,
+  "todayPlan" | "preferences" | "exerciseNames"
+> & {
+  exerciseNames: (Omit<
+    WorkoutSnapshot["exerciseNames"][number],
+    "slug" | "demoVideos"
+  > & {
+    slug?: string | undefined;
+    demoVideos?: WorkoutSnapshot["exerciseNames"][number]["demoVideos"] | undefined;
+  })[];
   todayPlan:
     | (Omit<
         NonNullable<WorkoutSnapshot["todayPlan"]>,
@@ -208,6 +218,8 @@ const populated: WorkoutSnapshot = {
       substitutionFor: [],
       mediaGifPath: null,
       mediaImagePath: null,
+      slug: "back-squat",
+      demoVideos: [{ url: "https://youtu.be/5jDEulwWs04", position: 1 }],
     },
   ],
   preferences: {

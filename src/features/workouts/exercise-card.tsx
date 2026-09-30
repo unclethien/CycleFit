@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, Media } from "@/components/nx";
+import { YoutubeLinks } from "@/features/exercises/youtube-links";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
 import { flagPain } from "@/features/workouts/exercise-operations";
@@ -28,6 +29,7 @@ import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modalit
 import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
 import type { EffortScale } from "@/lib/workouts/set-entry";
+import type { DemoVideo } from "@/lib/exercises/youtube-links";
 import type { PendingOp } from "@/lib/offline/db";
 import type {
   SnapshotActiveSessionPayload,
@@ -77,6 +79,7 @@ export function ExerciseCard({
   name,
   mediaGifPath,
   mediaImagePath,
+  demoVideos,
   modality,
   laterality,
   partnerLabel,
@@ -105,6 +108,8 @@ export function ExerciseCard({
   mediaGifPath: string | null;
   /** Its still frame, shown when the animation is paused. */
   mediaImagePath: string | null;
+  /** The catalog's YouTube demonstrations, from the snapshot; often none. */
+  demoVideos: readonly DemoVideo[];
   /** Picks which cells every set line in this box shows (`modality.ts`). */
   modality: string;
   /** Decides whether an added set is one line or a left/right pair. */
@@ -610,6 +615,14 @@ export function ExerciseCard({
             >
               Substitute
             </Button>
+
+            {/* The exercise now in the slot, so a substitute offers its own videos. */}
+            <YoutubeLinks
+              exerciseName={name}
+              videos={demoVideos}
+              variant="ghost"
+              testIdPrefix={`youtube-${log.id}`}
+            />
           </div>
         </div>
       </section>

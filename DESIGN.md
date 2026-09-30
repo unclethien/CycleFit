@@ -355,7 +355,7 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 
 ### Named Rules
 
-**The Three Meanings Rule.** The ramp means work done, blue means now, red means the old value or danger (the deload chip is the one exception). Outside the waiting amber, the chart series and the body map, no other colour appears on the screen.
+**The Three Meanings Rule.** The ramp means work done, blue means now, red means the old value or danger (the deload chip is the one exception). Outside the waiting amber, the chart series and the body map, no other colour appears on the screen. A third-party brand mark keeps its own colours and is not counted: YouTube's red play logo marks the exercise video buttons, and its red stays inside the mark while the button around it is an ordinary one.
 
 **The Ramp-Only Accent Rule.** Each of the eight accents (lime, sky, orange, violet, pink, red, teal, gold) keeps lime's lightness at every level and swaps only the hue. Only `c1` to `c4`, `ok`, `ok-fg`, `on-ok`, `on-acc` and `add-bg` move; the grounds stay the same under every accent, and so does "now" except under sky, where it falls back to the ink. Under red, the diff's old line goes neutral and `danger` takes the ramp's text colour.
 
@@ -491,7 +491,7 @@ Sign-in and register are a narrow 400px column under the mark: the entry title, 
 
 ### Icons
 
-One stroke-based set on a 24px grid, round caps and joins, stroke width 1.7 by default (2 to 2.4 where a control is on or small), sized 1em and coloured by the text around it. No emoji anywhere in the chrome.
+One stroke-based set on a 24px grid, round caps and joins, stroke width 1.7 by default (2 to 2.4 where a control is on or small), sized 1em and coloured by the text around it. No emoji anywhere in the chrome. The one filled glyph is YouTube's play mark (`nx-yt-mark`, 20px, 24px in a row), drawn in YouTube's colours as a brand mark rather than as part of the set.
 
 ### Motion
 
@@ -513,7 +513,7 @@ State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets 
 ### Don't:
 
 - **Don't** let an accent touch the grounds, the lines or "now"; an accent re-tunes the ramp and nothing else.
-- **Don't** fill any control but the one `ok` control, and don't add a hue beyond the ramp, now, the old-value red, the waiting amber and the chart series.
+- **Don't** fill any control but the one `ok` control, and don't add a hue beyond the ramp, now, the old-value red, the waiting amber and the chart series (a third-party brand mark such as YouTube's logo keeps its own).
 - **Don't** use `faint` for text.
 - **Don't** put a shadow on anything at rest; shadow is for what floats: the dialog, the toast, the coach bubble and panel, and the chart tooltip.
 - **Don't** use Title Case or uppercase labels.

@@ -8,6 +8,7 @@ import {
   equipment,
   exerciseEquipment,
   exerciseGroups,
+  exerciseMedia,
   exerciseMovementPatterns,
   exerciseMuscles,
   exercises,
@@ -595,6 +596,55 @@ describe("cycle progress", () => {
 });
 
 describe("exercise names", () => {
+  it("carries an exercise's https YouTube demos in catalog order, and nothing else", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const exerciseId = plannedForDay(plan, 0)[0]!.exerciseId;
+    // The catalog is shared across files, so these rows are removed however
+    // the assertions go.
+    const inserted = await db
+      .insert(exerciseMedia)
+      .values([
+        {
+          exerciseId,
+          kind: "external_demo_url",
+          externalUrl: "https://youtu.be/deep",
+          position: 2,
+        },
+        {
+          exerciseId,
+          kind: "external_demo_url",
+          externalUrl: "https://youtu.be/demo",
+          position: 1,
+        },
+        {
+          exerciseId,
+          kind: "external_demo_url",
+          externalUrl: "javascript:alert(1)",
+          position: 3,
+        },
+        // A stored file is media the app serves, not a video link.
+        { exerciseId, kind: "image", storagePath: "exercises/still.jpg", position: 1 },
+      ])
+      .returning({ id: exerciseMedia.id });
+
+    try {
+      const snapshot = await getWorkoutSnapshot(userId, NOW);
+      const row = snapshot.exerciseNames.find((name) => name.id === exerciseId);
+
+      expect(row?.demoVideos).toEqual([
+        { url: "https://youtu.be/demo", position: 1 },
+        { url: "https://youtu.be/deep", position: 2 },
+      ]);
+    } finally {
+      await db.delete(exerciseMedia).where(
+        inArray(
+          exerciseMedia.id,
+          inserted.map((media) => media.id),
+        ),
+      );
+    }
+  });
+
   it("names today's plan and nothing more of the catalog", async () => {
     const plan = await seedPlanStartingSoThat(0);
     const snapshot = await getWorkoutSnapshot(userId, NOW);
@@ -608,6 +658,19 @@ describe("exercise names", () => {
     expect(snapshot.exerciseNames.length).toBeLessThan(10);
     expect(snapshot.exerciseNames[0]?.name).toBeTypeOf("string");
     expect(snapshot.exerciseNames[0]?.modality).toBeTypeOf("string");
+    // The Today preview links each exercise to its library page by slug.
+    expect(snapshot.exerciseNames.every((row) => typeof row.slug === "string")).toBe(
+      true,
+    );
+    // Demo videos are always an array, empty for an exercise the catalog has
+    // none for, and only ever https links.
+    for (const row of snapshot.exerciseNames) {
+      expect(Array.isArray(row.demoVideos)).toBe(true);
+      for (const video of row.demoVideos) {
+        expect(video.url.startsWith("https://")).toBe(true);
+        expect(video.position).toBeTypeOf("number");
+      }
+    }
     // This user owns no equipment, so nothing is offered as a substitute and
     // the list is the plan's own exercises exactly. The case below is the one
     // that bounds it once there ARE candidates — without it, this assertion
@@ -643,6 +706,10 @@ describe("exercise names", () => {
     for (const row of snapshot.exerciseNames) {
       if (plannedIds.includes(row.id)) continue;
       expect(row.substitutionFor.length).toBeGreaterThan(0);
+      // A substitute read by the raw candidate query still carries its slug
+      // and its demo videos, parsed from JSON rather than left as text.
+      expect(row.slug).toBeTypeOf("string");
+      expect(Array.isArray(row.demoVideos)).toBe(true);
     }
   });
 

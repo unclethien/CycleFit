@@ -294,6 +294,21 @@ const snapshotExerciseName = z.object({
    */
   mediaGifPath: z.string().nullable().default(null),
   mediaImagePath: z.string().nullable().default(null),
+  /**
+   * The catalog address, so a preview can link to `/library/[slug]` and the
+   * demonstrations listed there. Optional rather than defaulted: a snapshot
+   * cached by an earlier build has none, and the only thing it costs is that
+   * link, which the preview then leaves out.
+   */
+  slug: z.string().optional(),
+  /**
+   * The catalog's YouTube demonstrations (`exercise_media` rows of kind
+   * `external_demo_url`), as links only — docs/DATA_SOURCES.md forbids
+   * rehosting them. `position` says which is which: 1 the short demo, 2 the
+   * in-depth explanation. Optional for the same reason as `slug`: a snapshot
+   * cached before it existed simply offers no video button until it refreshes.
+   */
+  demoVideos: z.array(z.object({ url: z.string(), position: z.int() })).optional(),
 });
 
 /**

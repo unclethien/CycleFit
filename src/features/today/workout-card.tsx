@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { RestTodayControl } from "@/features/today/rest-today-control";
+import { ExercisePreview } from "@/features/today/exercise-preview";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
+import { openSheet } from "@/features/ui/sheet-store";
 import { startWorkout } from "@/features/workouts/start-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { dayDate } from "@/lib/cycles/describe";
@@ -22,7 +25,8 @@ type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
 
 /**
  * Today's workout, as one box: the day's name and size in its header, the
- * exercises as its rows, and under it the one way in.
+ * exercises as its rows (each opens a preview of that exercise), and under it
+ * the one way in.
  *
  * A session already under way replaces all of it with the way back, because
  * starting a second one is never what the person opened Today for. Everything
@@ -80,7 +84,7 @@ export function PlannedToday({
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
-  const firstRevealed = useRef<HTMLLIElement>(null);
+  const firstRevealed = useRef<HTMLButtonElement>(null);
 
   // The "N more" button leaves the page as it opens; focus goes to the first
   // row it revealed, so a keyboard or screen reader carries on from there
@@ -205,20 +209,43 @@ export function PlannedToday({
         <ul className="nx-daylist" data-testid="today-exercise-list">
           {shown.map((exercise, index) => {
             const load = targetLoad(exercise, unit);
+            const name = exerciseName(exercise, exerciseNames);
+            const target = [setsAndReps(exercise), load]
+              .filter((part): part is string => part !== null)
+              .join(" · ");
             const revealed = listOpen && index === FOLD_AFTER;
+            // A row opens the exercise before anything starts: the one place
+            // Today shows what a movement looks like and what it did last time.
+            const preview = (): void => {
+              openSheet((close) => (
+                <ExercisePreview
+                  exercise={exercise}
+                  row={
+                    exerciseNames.find((row) => row.id === exercise.exerciseId) ?? null
+                  }
+                  name={name}
+                  target={target}
+                  unit={unit}
+                  close={close}
+                />
+              ));
+            };
             return (
-              <li
-                key={exercise.id}
-                ref={revealed ? firstRevealed : undefined}
-                tabIndex={revealed ? -1 : undefined}
-              >
-                <span className="nx-daylist-name">
-                  {exerciseName(exercise, exerciseNames)}
-                </span>
-                <span className="nx-daylist-what tabular-nums">
-                  <span>{setsAndReps(exercise)}</span>
-                  {load === null ? null : <span> · {load}</span>}
-                </span>
+              <li key={exercise.id}>
+                <button
+                  type="button"
+                  className="nx-daylist-row"
+                  ref={revealed ? firstRevealed : undefined}
+                  data-testid={`today-exercise-${exercise.id}`}
+                  onClick={preview}
+                >
+                  <span className="nx-daylist-name">{name}</span>
+                  <span className="nx-daylist-what tabular-nums">
+                    <span>{setsAndReps(exercise)}</span>
+                    {load === null ? null : <span> · {load}</span>}
+                  </span>
+                  <Icon name="chevronRight" />
+                </button>
               </li>
             );
           })}

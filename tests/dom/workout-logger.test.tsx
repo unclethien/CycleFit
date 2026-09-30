@@ -208,6 +208,7 @@ function snapshot(
         substitutionFor: [],
         mediaGifPath: null,
         mediaImagePath: null,
+        demoVideos: [{ url: "https://youtu.be/5jDEulwWs04", position: 1 }],
       },
     ],
     preferences: {
@@ -275,6 +276,24 @@ describe("logging a set", () => {
     // The queue group is the session, so the drain sends a workout's operations
     // in the order they were made and behind the start that created their rows.
     expect(op?.queueGroup).toBe(`session:${sessionId}`);
+  });
+
+  it("offers the exercise's demo and a YouTube search, in new tabs", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    // The exercise's own demo, one tap from the set being logged.
+    expect(
+      (await screen.findByTestId(`youtube-${logId}-video-1`)).getAttribute("href"),
+    ).toBe("https://youtu.be/5jDEulwWs04");
+
+    const link = screen.getByTestId(`youtube-${logId}-search`);
+    const url = new URL(link.getAttribute("href") ?? "");
+
+    expect(url.hostname).toBe("www.youtube.com");
+    expect(url.searchParams.get("search_query")).toBe("Back Squat exercise");
+    // A new tab, so the workout in progress stays where it was.
+    expect(link.getAttribute("target")).toBe("_blank");
   });
 
   it("shows the set completed while its operation is still queued", async () => {
