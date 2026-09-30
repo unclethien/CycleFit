@@ -129,6 +129,11 @@ test.describe("exercise library", () => {
       );
       await expect(page.getByTestId("detail-muscles")).toContainText("Chest");
       await expect(page.getByTestId("detail-equipment")).toContainText("Barbell");
+      // A seeded row has no workbook demo link, and the search is offered anyway.
+      await expect(page.getByTestId("detail-youtube-search")).toHaveAttribute(
+        "href",
+        /^https:\/\/www\.youtube\.com\/results\?search_query=/,
+      );
       // docs/DATA_SOURCES.md makes attribution a per-row obligation, so the
       // detail page showing it is a licence requirement, not a nicety.
       await expect(page.getByTestId("detail-source")).toContainText(

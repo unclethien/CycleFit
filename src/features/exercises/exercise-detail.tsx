@@ -3,6 +3,12 @@ import type { ReactNode } from "react";
 
 import { Icon } from "@/components/icon";
 import { Media, Row, Section, Thumb } from "@/components/nx";
+import { YoutubeMark } from "@/features/exercises/youtube-links";
+import {
+  demoVideoLabel,
+  safeYoutubeUrl,
+  youtubeSearchUrl,
+} from "@/lib/exercises/youtube-links";
 import { ExercisePreferenceToggle } from "./exercise-preference-toggle";
 import type { ExerciseDetail } from "@/server/repositories/exercises";
 
@@ -213,23 +219,48 @@ export function ExerciseDetailView({
           </Section>
         ) : null}
 
-        {media.links.length > 0 ? (
-          <Section title="Demonstrations" testId="detail-media">
-            {media.links.map((item) => {
-              const key = `${item.kind}-${String(item.position)}`;
-              return item.externalUrl ? (
+        {/* Always drawn: past the workbook's own links, a search is always
+            there to offer. */}
+        <Section title="Demonstrations" testId="detail-media">
+          {media.links.map((item) => {
+            const key = `${item.kind}-${String(item.position)}`;
+            // A YouTube demonstration reads as what it is, under YouTube's mark;
+            // a URL that is not an https YouTube address is not drawn as one.
+            const video =
+              item.kind === "external_demo_url" && item.externalUrl
+                ? safeYoutubeUrl(item.externalUrl)
+                : null;
+            if (video !== null) {
+              return (
                 <OutboundRow
                   key={key}
-                  href={item.externalUrl}
-                  title={item.kind}
+                  href={video}
+                  leading={<YoutubeMark />}
+                  title={demoVideoLabel(item.position)}
                   subtitle={item.attribution}
+                  testId={`detail-youtube-video-${String(item.position)}`}
                 />
-              ) : (
-                <Row key={key} title={item.kind} subtitle={item.attribution} />
               );
-            })}
-          </Section>
-        ) : null}
+            }
+            return item.externalUrl ? (
+              <OutboundRow
+                key={key}
+                href={item.externalUrl}
+                title={item.kind}
+                subtitle={item.attribution}
+              />
+            ) : (
+              <Row key={key} title={item.kind} subtitle={item.attribution} />
+            );
+          })}
+          <OutboundRow
+            href={youtubeSearchUrl(exercise.name)}
+            leading={<YoutubeMark />}
+            title="Search YouTube"
+            subtitle="More videos of this movement"
+            testId="detail-youtube-search"
+          />
+        </Section>
 
         {/* The workbook's licence asks for attribution on every row that came
             from it (docs/DATA_SOURCES.md): leaving this out breaks the licence. */}
@@ -270,11 +301,16 @@ function OutboundRow({
   title,
   subtitle,
   value,
+  leading,
+  testId,
 }: {
   href: string;
+  /** A mark before the title, such as the YouTube logo on a video row. */
+  leading?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
   value?: ReactNode;
+  testId?: string;
 }) {
   return (
     <a
@@ -283,7 +319,9 @@ function OutboundRow({
       rel="noreferrer noopener"
       className="nx-row"
       data-tappable="true"
+      data-testid={testId}
     >
+      {leading}
       <span className="nx-row-main">
         <span className="nx-row-title">{title}</span>
         {subtitle ? <span className="nx-row-sub">{subtitle}</span> : null}

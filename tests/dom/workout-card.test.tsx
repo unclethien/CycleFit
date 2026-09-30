@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,8 @@ import {
   SyncEngineProvider,
 } from "@/features/offline/sync-engine-provider";
 import { WorkoutCard } from "@/features/today/workout-card";
+import { resetUi } from "@/features/ui/sheet-store";
+import { Sheets } from "@/features/ui/sheets";
 import { getOfflineDb } from "@/lib/offline/db";
 import { listAllOps } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
@@ -128,6 +130,7 @@ function renderCard(body: unknown): void {
     <QueryClientProvider client={queryClient}>
       <SyncEngineProvider userId={userId}>
         <WorkoutCard />
+        <Sheets />
       </SyncEngineProvider>
     </QueryClientProvider>,
   );
@@ -142,6 +145,7 @@ afterEach(() => {
   // No delete: each test owns a differently-named database, so there is nothing
   // to clean up between them — and Dexie's delete is asynchronous enough that
   // tearing one down here landed inside the next test instead.
+  resetUi();
   resetSyncEngine();
   vi.unstubAllGlobals();
 });
@@ -399,6 +403,162 @@ describe("today's workout card", () => {
     expect(card.textContent).toContain("2 exercises");
   });
 
+  describe("the exercise preview", () => {
+    const GIF = "exercises/back-squat.gif";
+
+    function withCatalogRow(row: Record<string, unknown>, planned = {}) {
+      return snapshot({
+        todayPlan: {
+          ...snapshot().todayPlan,
+          plannedExercises: [{ ...plannedExercise(), targetLoadKg: "100", ...planned }],
+        },
+        exerciseNames: [
+          { id: EXERCISE_ID, name: "Back Squat", modality: "strength", ...row },
+        ],
+      });
+    }
+
+    async function openPreview(): Promise<HTMLElement> {
+      const list = await screen.findByTestId("today-exercise-list");
+      await userEvent.click(within(list).getByRole("button", { name: /Back Squat/ }));
+      return screen.findByTestId("exercise-preview");
+    }
+
+    it("opens an exercise from its row before any workout starts", async () => {
+      renderCard(
+        withCatalogRow(
+          { slug: "back-squat", mediaGifPath: GIF, mediaImagePath: null },
+          {
+            previousPerformance: {
+              exerciseId: EXERCISE_ID,
+              sessionId: newOperationId(),
+              performedAt: "2026-08-22T15:00:00.000Z",
+              sets: [1, 2, 3].map((setNumber) => ({
+                setNumber,
+                side: "both",
+                isWarmup: false,
+                loadKg: "95",
+                addedLoadKg: null,
+                assistedLoadKg: null,
+                bodyweightKg: null,
+                reps: 6,
+                durationSeconds: null,
+                distanceM: null,
+                speedKmh: null,
+                inclinePct: null,
+                rir: null,
+                rpe: null,
+                effortScale: null,
+                entryUnit: null,
+              })),
+            },
+          },
+        ),
+      );
+
+      const sheet = await openPreview();
+
+      expect(within(sheet).getByRole("heading", { name: "Back Squat" })).toBeDefined();
+      // The same line the row shows, so the two cannot disagree.
+      const rowLine = screen
+        .getByTestId("today-exercise-list")
+        .querySelector(".nx-daylist-what")?.textContent;
+      expect(rowLine).toMatch(/^3 × 5-8 · .+ lb$/);
+      expect(within(sheet).getByTestId("exercise-preview-target").textContent).toBe(
+        rowLine,
+      );
+      expect(within(sheet).getByTestId("exercise-preview-media")).toBeDefined();
+      expect(
+        within(sheet).getByTestId("exercise-preview-previous").textContent,
+      ).toMatch(/^Last time: /);
+      // Previewing is not starting: nothing may reach the queue.
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
+    it("puts the exercise's own videos first, then a search, all in new tabs", async () => {
+      renderCard(
+        withCatalogRow({
+          slug: "back-squat",
+          demoVideos: [
+            { url: "https://youtu.be/in-depth-id", position: 2 },
+            { url: "https://youtu.be/demo-id?si=abc", position: 1 },
+          ],
+        }),
+      );
+
+      const sheet = await openPreview();
+      const buttons = within(within(sheet).getByTestId("exercise-preview-youtube"))
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]);
+
+      // Catalog order, the short demo before the long one, and the search last.
+      expect(buttons.map(([label]) => label)).toEqual([
+        "Watch demo",
+        "Watch in-depth",
+        "Search YouTube",
+      ]);
+      expect(buttons[0]?.[1]).toBe("https://youtu.be/demo-id?si=abc");
+      expect(buttons[1]?.[1]).toBe("https://youtu.be/in-depth-id");
+
+      const youtube = within(sheet).getByTestId("exercise-preview-youtube-search");
+      const search = new URL(youtube.getAttribute("href") ?? "");
+
+      expect(search.hostname).toBe("www.youtube.com");
+      expect(search.searchParams.get("search_query")).toBe("Back Squat exercise");
+      expect(youtube.getAttribute("target")).toBe("_blank");
+      expect(youtube.getAttribute("rel")).toContain("noopener");
+      expect(
+        within(sheet).getByTestId("exercise-preview-library").getAttribute("href"),
+      ).toBe("/library/back-squat");
+    });
+
+    it("leaves out the library link when a cached snapshot carries no slug", async () => {
+      // An earlier build's snapshot: no slug, no media, no history.
+      renderCard(snapshot());
+
+      const sheet = await openPreview();
+
+      // No demo videos cached either, and the search is still there.
+      expect(
+        within(sheet).getByTestId("exercise-preview-youtube-search"),
+      ).toBeDefined();
+      expect(
+        within(sheet).queryByTestId(/^exercise-preview-youtube-video-/),
+      ).toBeNull();
+      expect(within(sheet).queryByTestId("exercise-preview-library")).toBeNull();
+      expect(within(sheet).queryByTestId("exercise-preview-media")).toBeNull();
+      expect(within(sheet).queryByTestId("exercise-preview-previous")).toBeNull();
+    });
+
+    it("never draws a demo link that is not an https YouTube address", async () => {
+      renderCard(
+        withCatalogRow({
+          demoVideos: [{ url: "javascript:alert(1)", position: 1 }],
+        }),
+      );
+
+      const sheet = await openPreview();
+
+      expect(
+        within(sheet).queryByTestId("exercise-preview-youtube-video-1"),
+      ).toBeNull();
+      expect(
+        within(sheet).getByTestId("exercise-preview-youtube-search"),
+      ).toBeDefined();
+    });
+
+    it("closes on Done and leaves Start where it was", async () => {
+      renderCard(snapshot());
+
+      const sheet = await openPreview();
+      await userEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+
+      await waitFor(() => expect(screen.queryByTestId("exercise-preview")).toBeNull());
+      expect(screen.getByTestId("start-workout")).toBeDefined();
+    });
+  });
+
   describe("the exercise list", () => {
     const NAMES = ["Back Squat", "Bench Press", "Row", "Overhead Press", "Curl"];
 
@@ -450,7 +610,7 @@ describe("today's workout card", () => {
       expect(listed()).toEqual(NAMES);
       expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
       // The button is gone, so focus carries on from the first row it revealed.
-      expect(document.activeElement?.tagName).toBe("LI");
+      expect(document.activeElement?.tagName).toBe("BUTTON");
       expect(document.activeElement?.textContent).toContain(NAMES[3]);
     });
 

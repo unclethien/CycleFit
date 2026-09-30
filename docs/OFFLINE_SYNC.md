@@ -184,10 +184,16 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   performance, then scalar fallback; tempo stays display-only. Existing queued
   payloads and their replay semantics are unchanged. Keep these tolerant readers
   and the omission-preserving server during rollback; do not clear queues.
-- `key = 'exerciseNames'` — `{id, name, modality, laterality, substitutionFor}[]`.
+- `key = 'exerciseNames'` —
+  `{id, name, modality, laterality, substitutionFor, mediaGifPath, mediaImagePath, slug?, demoVideos?}[]`.
   `modality` picks which controls a set row shows and `laterality` decides
   whether a set is one row or a left/right pair, so both have to be on the device
-  before the network goes.
+  before the network goes. The media paths, `slug` and `demoVideos` (the
+  catalog's https YouTube demonstration links, `{url, position}`, never the
+  videos themselves) feed the exercise preview Today opens from a row before a
+  workout starts, and the logger's video buttons. `slug` and `demoVideos` are
+  optional because a snapshot cached before them has neither; the preview then
+  omits the library link and offers only the YouTube search.
   Rows cover the exercises today's plan references, the exercises the active
   session references (a substitution puts one in the workout the plan never
   mentioned), and a server-decided shortlist of substitutes — at most twelve per

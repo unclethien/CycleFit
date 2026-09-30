@@ -128,6 +128,10 @@ export type SnapshotExerciseName = {
   mediaGifPath: string | null;
   /** The still frame a paused animation falls back to. */
   mediaImagePath: string | null;
+  /** The catalog address, for the preview's link to `/library/[slug]`. */
+  slug: string;
+  /** The catalog's YouTube demonstrations, links only; see snapshot.ts. */
+  demoVideos: { url: string; position: number }[];
 };
 
 /**
@@ -519,6 +523,28 @@ function mediaPath(kind: "gif" | "image"): SQL<string | null> {
   )`;
 }
 
+/**
+ * An exercise's YouTube demonstrations as a JSON array, `[]` when it has none.
+ * Only https rows are sent: the column is importer-filled text, and the client
+ * checks the host again before drawing a link.
+ *
+ * `exerciseId` is raw SQL naming the outer row, as in `mediaPath`: an
+ * interpolated Drizzle column renders unqualified here, and inside this
+ * subquery a bare `"id"` would bind to `exercise_media.id` and match nothing.
+ */
+function demoVideos(exerciseId: SQL): SQL<{ url: string; position: number }[]> {
+  return sql<{ url: string; position: number }[]>`coalesce((
+    select json_agg(
+      json_build_object('url', em.external_url, 'position', em.position)
+      order by em.position, em.id
+    )
+    from exercise_media em
+    where em.exercise_id = ${exerciseId}
+      and em.kind = 'external_demo_url'
+      and em.external_url like 'https://%'
+  ), '[]'::json)`;
+}
+
 async function findExerciseNames(
   ids: string[],
   tx: SnapshotReader,
@@ -529,6 +555,7 @@ async function findExerciseNames(
     .select({
       id: exercises.id,
       name: exercises.name,
+      slug: exercises.slug,
       modality: exercises.modality,
       laterality: exercises.laterality,
       // Correlated subqueries rather than two joins: `exercise_media` holds
@@ -536,6 +563,7 @@ async function findExerciseNames(
       // joining would multiply the name rows this query exists to produce.
       mediaGifPath: mediaPath("gif"),
       mediaImagePath: mediaPath("image"),
+      demoVideos: demoVideos(sql`exercises.id`),
     })
     .from(exercises)
     .where(inArray(exercises.id, ids))
@@ -631,6 +659,8 @@ async function findSubstitutionCandidates(
     laterality: string | null;
     media_gif_path: string | null;
     media_image_path: string | null;
+    slug: string;
+    demo_videos: { url: string; position: number }[];
   }>(sql`
     with anchor as (
       select
@@ -775,7 +805,9 @@ async function findSubstitutionCandidates(
           and em.storage_path is not null
         order by em.position, em.id
         limit 1
-      ) as media_image_path
+      ) as media_image_path,
+      (select x.slug from exercises x where x.id = ranked.id) as slug,
+      ${demoVideos(sql`ranked.id`)} as demo_videos
     from ranked
     where rn <= ${SUBSTITUTION_CANDIDATES_PER_EXERCISE}
     order by anchor_id, rn
@@ -791,6 +823,8 @@ async function findSubstitutionCandidates(
       substitutionFor: [],
       mediaGifPath: row.media_gif_path,
       mediaImagePath: row.media_image_path,
+      slug: row.slug,
+      demoVideos: row.demo_videos,
     },
   }));
 }

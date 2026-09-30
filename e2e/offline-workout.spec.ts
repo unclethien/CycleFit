@@ -172,11 +172,38 @@ test.describe("logging a workout offline and reading it back", () => {
 
       // --- journey 7: start today's workout ------------------------------
       await expect(page.getByTestId("today-workout")).toBeVisible();
+
+      // Before starting, a row opens its exercise, and nothing is started.
+      await page
+        .getByTestId(/^today-exercise-/)
+        .first()
+        .click();
+      const preview = page.getByTestId("exercise-preview");
+      await expect(preview).toBeVisible();
+      await expect(
+        preview.getByTestId("exercise-preview-youtube-search"),
+      ).toHaveAttribute(
+        "href",
+        /^https:\/\/www\.youtube\.com\/results\?search_query=.+exercise$/,
+      );
+      await expect(preview.getByTestId("exercise-preview-library")).toHaveAttribute(
+        "href",
+        /^\/library\//,
+      );
+      await preview.getByRole("button", { name: "Done" }).click();
+      await expect(preview).toHaveCount(0);
+      await expect(page).toHaveURL(/\/today/);
+
       await page.getByTestId("start-workout").click();
       await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
 
       const rows = page.getByTestId(/^set-row-/);
       await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+      // The same search, one tap from the exercise being logged.
+      await expect(page.getByTestId(/^youtube-/).first()).toHaveAttribute(
+        "target",
+        "_blank",
+      );
 
       // --- journey 8: log a strength set, online -------------------------
       const firstRow = rows.first();
