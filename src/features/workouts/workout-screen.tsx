@@ -12,10 +12,12 @@ import {
   type SheetHandle,
   type SheetRender,
 } from "@/features/ui/sheet-store";
-import { PlannedToday } from "@/features/today/workout-card";
+import { PlannedToday, startablePlan } from "@/features/today/workout-card";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
+import { CycleStrip } from "@/features/workouts/cycle-strip";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { StartBriefing } from "@/features/workouts/start-briefing";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
 import type { StoppedWork } from "@/features/workouts/set-row";
 import { TimerBar } from "@/features/workouts/timer-bar";
@@ -30,7 +32,6 @@ import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
-import { planWeeks } from "@/lib/cycles/cycle-length";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import type { PendingOp } from "@/lib/offline/db";
 import {
@@ -452,6 +453,13 @@ function ActiveWorkout() {
   }
 
   if (active === null) {
+    // A day to start gets the whole screen as a briefing; every other day
+    // (rest, done, nothing planned, a cycle not begun) is the shared chooser.
+    const startable = startablePlan(snapshot);
+    if (startable !== null) {
+      return <StartBriefing plan={startable} snapshot={snapshot} ops={ops} />;
+    }
+
     return (
       <Shell>
         {/*
@@ -466,13 +474,13 @@ function ActiveWorkout() {
         {/*
           The Start tab lands here, so this is the chooser, not a dead end.
           `PlannedToday` is the surface Today draws below its own session check,
-          and it already answers every case this screen has to: a planned day
-          with its durable start, a rest day, a completed day, and nothing
-          planned at all. Reused rather than restated so the two entry points
-          cannot drift into disagreeing about what today is, or into two start
-          paths with one set of duplicate guards between them. It takes the
-          snapshot this screen already resolved — asking for it a second time
-          from inside a branch gated on that same answer never settles.
+          and it answers every day that is not a workout to start: a rest day,
+          a completed day, a cycle not begun, and nothing planned at all. A
+          startable day is the briefing above, which starts through the same
+          `useStartToday` as Today's card, so the two entry points cannot drift
+          into two start paths. Both take the snapshot this screen already
+          resolved — asking for it a second time from inside a branch gated on
+          that same answer never settles.
 
           The testid stays on the wrapper: what these tests are really asserting
           is that the logger has no session under way, and that is still exactly
@@ -898,45 +906,6 @@ function syncLabelFor({
 function todayLevel(done: number, total: number): number {
   if (done === 0 || total === 0) return 0;
   return Math.min(4, Math.max(1, Math.ceil((done / total) * 4)));
-}
-
-/**
- * The cycle as a row of days, one group per plan week: behind, today ringed
- * and filling as its sets go in, and ahead. Days behind are one neutral tone
- * because the snapshot says where the cycle is, not what happened on each day
- * of it, and a green square for a day nobody trained would be a lie. A first
- * cycle's short lead-in week is a group of its own, so every later group is a
- * Monday-to-Sunday week.
- */
-function CycleStrip({
-  dayOffset,
-  dayCount,
-  level,
-}: {
-  dayOffset: number;
-  dayCount: number;
-  level: number;
-}) {
-  if (dayOffset < 0 || dayOffset >= dayCount) return null;
-  const weekEnds = new Set(planWeeks(dayCount).map((week) => week.last));
-
-  return (
-    <span
-      className="nx-days"
-      role="img"
-      aria-label={`Cycle day ${String(dayOffset + 1)} of ${String(dayCount)}`}
-      data-testid="workout-cycle-strip"
-    >
-      {Array.from({ length: dayCount }, (_, day) => (
-        <i
-          key={day}
-          data-day={day < dayOffset ? "past" : day === dayOffset ? "now" : "next"}
-          data-level={day === dayOffset ? level : undefined}
-          data-week-end={(weekEnds.has(day) && day < dayCount - 1) || undefined}
-        />
-      ))}
-    </span>
-  );
 }
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { materializeSession } from "@/lib/workouts/materialize-session";
+import { materializeSession, openingTargets } from "@/lib/workouts/materialize-session";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { newOperationId } from "@/lib/offline/uuid";
 import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
@@ -377,4 +377,43 @@ it("freezes the displayed progression target separately from blank actuals and a
     }).duration,
   ).toBe(51);
   expect(frozen.sets[0]!.values.durationSeconds).toBe(50);
+});
+
+describe("openingTargets", () => {
+  /*
+   * The Start tab prints these before anything starts, so they are only worth
+   * printing if they are what the start then freezes into the log.
+   */
+  it("gives exactly the targets a start freezes, for either laterality", () => {
+    const prescribed = plannedExercise({
+      prescription: {
+        policy: "linear",
+        kind: "up",
+        unit: "kg",
+        weight: 67.5,
+        reps: 8,
+        sets: 3,
+        seconds: null,
+        why: ["Up to {0} kg.", 67.5],
+      },
+    });
+    const single = plannedExercise({ position: 1, targetRir: 2 });
+
+    for (const laterality of ["bilateral", "unilateral"]) {
+      const session = materializeSession(plan([prescribed, single]), {
+        now: NOW,
+        timezone: "UTC",
+        exerciseNames: [
+          { id: prescribed.exerciseId, laterality },
+          { id: single.exerciseId, laterality },
+        ],
+      });
+      const [first, second] = session.payload.exerciseLogs;
+
+      expect(openingTargets(prescribed, laterality)).toEqual(
+        first?.targetSnapshot?.sets,
+      );
+      expect(openingTargets(single, laterality)).toEqual(second?.targetSnapshot?.sets);
+    }
+  });
 });

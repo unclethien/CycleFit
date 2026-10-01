@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -247,5 +247,139 @@ describe("the logger with no workout in progress", () => {
 
     expect(start.isConnected).toBe(true);
     expect(screen.queryByText("Loading your workout…")).toBeNull();
+  });
+});
+
+/**
+ * The Start tab's own layout of a day to start: the whole day, nothing folded,
+ * with where it sits in the cycle and what the engine decided for each lift.
+ */
+describe("the Start tab's briefing", () => {
+  const OTHER_ID = "01936b3c-0000-7000-8000-0000000000c3";
+
+  function longDay() {
+    const names = [
+      "Back Squat",
+      "Romanian Deadlift",
+      "Walking Lunge",
+      "Leg Press",
+      "Seated Leg Curl",
+      "Standing Calf Raise",
+    ];
+    const ids = names.map((_, index) =>
+      index === 0
+        ? EXERCISE_ID
+        : `01936b3c-0000-7000-8000-0000000001${String(index).padStart(2, "0")}`,
+    );
+    return snapshot({
+      todayPlan: {
+        ...snapshot().todayPlan,
+        progress: { sessionsDone: 2, streakWeeks: 2 },
+        plannedExercises: ids.map((exerciseId, position) => ({
+          ...plannedExercise(),
+          exerciseId,
+          position,
+        })),
+      },
+      exerciseNames: ids.map((id, index) => ({
+        id,
+        name: names[index],
+        modality: "strength",
+      })),
+    });
+  }
+
+  it("titles the page with the day and lists every exercise, unfolded", async () => {
+    renderLogger(longDay());
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Lower A" }),
+    ).toBeDefined();
+    expect(screen.getByTestId("start-meta").textContent).toBe(
+      "~55 min · 6 exercises · 18 sets",
+    );
+    expect(screen.getAllByTestId(/^today-exercise-(?!list)/)).toHaveLength(6);
+    expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+  });
+
+  it("says where the day sits in the cycle, from the snapshot's progress", async () => {
+    renderLogger(longDay());
+
+    const cycle = await screen.findByTestId("start-cycle");
+    expect(within(cycle).getByTestId("start-cycle-day").textContent).toBe("6 of 14");
+    expect(within(cycle).getByTestId("start-cycle-session").textContent).toBe(
+      "3 this cycle",
+    );
+    expect(within(cycle).getByTestId("start-cycle-streak").textContent).toBe("2 weeks");
+    // Decorative here: the Day line beside it is what assistive tech reads.
+    const strip = within(cycle).getByTestId("start-cycle-strip");
+    expect(strip.getAttribute("aria-hidden")).toBe("true");
+    expect(strip.children).toHaveLength(14);
+  });
+
+  it("leaves the streak out until there is one", async () => {
+    renderLogger(snapshot());
+
+    const cycle = await screen.findByTestId("start-cycle");
+    expect(within(cycle).getByTestId("start-cycle-session").textContent).toBe(
+      "1 this cycle",
+    );
+    expect(within(cycle).queryByTestId("start-cycle-streak")).toBeNull();
+  });
+
+  it("prints the engine's verdict and the target the logger will open with", async () => {
+    const base = snapshot();
+    const up = {
+      ...plannedExercise(),
+      prescription: {
+        policy: "linear",
+        kind: "up",
+        unit: "lb",
+        weight: 225,
+        reps: 5,
+        sets: 3,
+        seconds: null,
+        why: ["Up to {0} lb.", 225],
+      },
+    };
+    const plain = { ...plannedExercise(), exerciseId: OTHER_ID, position: 1 };
+    renderLogger(
+      snapshot({
+        todayPlan: { ...base.todayPlan, plannedExercises: [up, plain] },
+        exerciseNames: [
+          { id: EXERCISE_ID, name: "Back Squat", modality: "strength" },
+          { id: OTHER_ID, name: "Leg Press", modality: "strength" },
+        ],
+      }),
+    );
+
+    const upRow = await screen.findByTestId(`today-exercise-${up.id}`);
+    expect(within(upRow).getByTestId(`start-kind-${up.id}`).textContent).toBe("↑ Up");
+    expect(upRow.textContent).toContain("3 × 5 · 225 lb");
+    expect(screen.getByTestId("start-kinds").textContent).toBe("1 up");
+
+    // No verdict, no chip: the plan's own opening numbers.
+    const plainRow = screen.getByTestId(`today-exercise-${plain.id}`);
+    expect(within(plainRow).queryByTestId(`start-kind-${plain.id}`)).toBeNull();
+    expect(plainRow.textContent).toContain("3 × 5");
+
+    // The preview repeats the row's numbers rather than restating the plan.
+    await userEvent.click(upRow);
+    const preview = await screen.findByTestId("exercise-preview");
+    expect(
+      within(preview).getByTestId("exercise-preview-target").textContent,
+    ).toContain("3 × 5 · 225 lb");
+  });
+
+  it("pins Start in the dock, ahead of the alternatives", async () => {
+    renderLogger(longDay());
+
+    const dock = await screen.findByTestId("start-dock");
+    const start = within(dock).getByTestId("start-workout");
+    expect(start.textContent).toBe("Start workout");
+    expect(
+      start.compareDocumentPosition(screen.getByTestId("workout-duration-open")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

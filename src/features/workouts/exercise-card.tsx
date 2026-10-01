@@ -65,7 +65,7 @@ const COMPACT_FIELD_LIMIT = 3;
  * a deload is set apart without a hue of its own, since red is reserved for
  * the diff's old value.
  */
-const CHIP_CLASS: Record<PrescriptionKind, string> = {
+export const CHIP_CLASS: Record<PrescriptionKind, string> = {
   first: "nx-chip",
   up: "nx-chip nx-chip-up",
   hold: "nx-chip",

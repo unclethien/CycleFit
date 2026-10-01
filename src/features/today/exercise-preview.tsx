@@ -37,7 +37,7 @@ export function ExercisePreview({
   /** The catalog row; null when the snapshot names no such exercise. */
   row: ExerciseName | null;
   name: string;
-  /** The row's own line on Today, "3 × 8 · 135 lb", so the two read alike. */
+  /** The line of the row that opened it, "3 × 8 · 135 lb", so the two read alike. */
   target: string;
   unit: EntryUnit;
   close: () => void;
