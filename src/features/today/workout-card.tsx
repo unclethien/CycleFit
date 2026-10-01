@@ -6,12 +6,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
-import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { RestTodayControl } from "@/features/today/rest-today-control";
 import { ExercisePreview } from "@/features/today/exercise-preview";
+import { useStartToday } from "@/features/today/use-start-today";
 import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
 import { openSheet } from "@/features/ui/sheet-store";
-import { startWorkout } from "@/features/workouts/start-workout";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { dayDate } from "@/lib/cycles/describe";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
@@ -79,20 +78,6 @@ export function PlannedToday({
 }: {
   snapshot: WorkoutSnapshotPayload | null;
 }) {
-  const router = useRouter();
-  const { engine, db } = useSyncEngine();
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [listOpen, setListOpen] = useState(false);
-  const firstRevealed = useRef<HTMLButtonElement>(null);
-
-  // The "N more" button leaves the page as it opens; focus goes to the first
-  // row it revealed, so a keyboard or screen reader carries on from there
-  // instead of starting over at the top.
-  useEffect(() => {
-    if (listOpen) firstRevealed.current?.focus();
-  }, [listOpen]);
-
   const plan = snapshot?.todayPlan ?? null;
   const upcoming = snapshot?.preferences.upcomingCycleStartsOn ?? null;
 
@@ -155,21 +140,47 @@ export function PlannedToday({
     );
   }
 
-  const today = plan;
+  return <PlannedDay today={plan} snapshot={snapshot} />;
+}
+
+/**
+ * The plan when today is a workout to start, and null for every other day:
+ * nothing planned, a cycle not begun, a day already done, a rest day. The
+ * logger's Start tab asks this before drawing its own layout of the day, so
+ * both screens agree on which days are startable.
+ */
+export function startablePlan(
+  snapshot: WorkoutSnapshotPayload | null,
+): SnapshotTodayPlanPayload | null {
+  const plan = snapshot?.todayPlan ?? null;
+  if (plan === null || plan.completedSessionId || plan.isRest) return null;
+  return plan;
+}
+
+/** A day to start, as Today's compact box: folded when long, Start under it. */
+function PlannedDay({
+  today,
+  snapshot,
+}: {
+  today: SnapshotTodayPlanPayload;
+  snapshot: WorkoutSnapshotPayload | null;
+}) {
   const exerciseNames = snapshot?.exerciseNames ?? [];
+  const { start, starting, error } = useStartToday(today, exerciseNames);
+  const [listOpen, setListOpen] = useState(false);
+  const firstRevealed = useRef<HTMLButtonElement>(null);
+
+  // The "N more" button leaves the page as it opens; focus goes to the first
+  // row it revealed, so a keyboard or screen reader carries on from there
+  // instead of starting over at the top.
+  useEffect(() => {
+    if (listOpen) firstRevealed.current?.focus();
+  }, [listOpen]);
+
   const unit = entryUnitFor(snapshot?.preferences.unitSystem ?? "imperial");
-  // By the plan's own position, not array order: the logger's Start tab
-  // draws this list too, and position is what the server stores.
-  const exercises = [...today.plannedExercises].sort((a, b) => a.position - b.position);
+  const exercises = orderedExercises(today);
   const exerciseCount = exercises.length;
-  const setCount = exercises.reduce((sum, exercise) => sum + (exercise.sets ?? 1), 0);
-  const meta = [
-    today.estimatedMinutes === null ? null : `~${String(today.estimatedMinutes)} min`,
-    `${String(exerciseCount)} ${exerciseCount === 1 ? "exercise" : "exercises"}`,
-    `${String(setCount)} ${setCount === 1 ? "set" : "sets"}`,
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" · ");
+  const meta = dayMeta(today);
 
   // A long day folds to its first few rows so the way in stays on the first
   // screen; the rest is one tap away, and all of it is in the logger.
@@ -177,30 +188,6 @@ export function PlannedToday({
   const shown = folded ? exercises.slice(0, FOLD_AFTER) : exercises;
   const hidden = exercises.slice(FOLD_AFTER);
   const hiddenSets = hidden.reduce((sum, exercise) => sum + (exercise.sets ?? 1), 0);
-
-  async function start(): Promise<void> {
-    if (starting) return;
-    setError(null);
-    if (db === null) {
-      setError("This device cannot start a workout offline.");
-      return;
-    }
-
-    setStarting(true);
-    try {
-      await startWorkout(db, today, { exerciseNames });
-    } catch {
-      setError("This device could not start the workout. Nothing was recorded.");
-      setStarting(false);
-      return;
-    }
-
-    // The session is on disk; let the engine see it before anything reads its
-    // state, and let the drain carry it without waiting for it here.
-    await engine?.refreshState();
-    void engine?.triggerDrain();
-    router.push("/workout");
-  }
 
   return (
     <section className="grid gap-2" data-testid="today-workout">
@@ -217,18 +204,7 @@ export function PlannedToday({
             // A row opens the exercise before anything starts: the one place
             // Today shows what a movement looks like and what it did last time.
             const preview = (): void => {
-              openSheet((close) => (
-                <ExercisePreview
-                  exercise={exercise}
-                  row={
-                    exerciseNames.find((row) => row.id === exercise.exerciseId) ?? null
-                  }
-                  name={name}
-                  target={target}
-                  unit={unit}
-                  close={close}
-                />
-              ));
+              openExercisePreview({ exercise, exerciseNames, name, target, unit });
             };
             return (
               <li key={exercise.id}>
@@ -296,6 +272,57 @@ export function PlannedToday({
 /** Rows a long day shows before folding the rest into one "N more" row. */
 const FOLD_AFTER = 3;
 
+/**
+ * The day's exercises by the plan's own position, not array order: position
+ * is what the server stores, and both screens that draw the day list it.
+ */
+export function orderedExercises(plan: SnapshotTodayPlanPayload): PlannedExercise[] {
+  return [...plan.plannedExercises].sort((a, b) => a.position - b.position);
+}
+
+/** "~53 min · 6 exercises · 19 sets": the day's size in one line. */
+export function dayMeta(plan: SnapshotTodayPlanPayload): string {
+  const exerciseCount = plan.plannedExercises.length;
+  const setCount = plan.plannedExercises.reduce(
+    (sum, exercise) => sum + (exercise.sets ?? 1),
+    0,
+  );
+  return [
+    plan.estimatedMinutes === null ? null : `~${String(plan.estimatedMinutes)} min`,
+    `${String(exerciseCount)} ${exerciseCount === 1 ? "exercise" : "exercises"}`,
+    `${String(setCount)} ${setCount === 1 ? "set" : "sets"}`,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
+}
+
+/** Opens a planned exercise's preview sheet, before anything has started. */
+export function openExercisePreview({
+  exercise,
+  exerciseNames,
+  name,
+  target,
+  unit,
+}: {
+  exercise: PlannedExercise;
+  exerciseNames: WorkoutSnapshotPayload["exerciseNames"];
+  name: string;
+  target: string;
+  unit: "kg" | "lb";
+}): void {
+  const row = exerciseNames.find((entry) => entry.id === exercise.exerciseId) ?? null;
+  openSheet((close) => (
+    <ExercisePreview
+      exercise={exercise}
+      row={row}
+      name={name}
+      target={target}
+      unit={unit}
+      close={close}
+    />
+  ));
+}
+
 /** A day box's header: what the day is, and its size or place in the cycle. */
 function DayHead({ title, meta }: { title: string; meta?: string }) {
   return (
@@ -306,7 +333,7 @@ function DayHead({ title, meta }: { title: string; meta?: string }) {
   );
 }
 
-function exerciseName(
+export function exerciseName(
   exercise: PlannedExercise,
   names: WorkoutSnapshotPayload["exerciseNames"],
 ): string {
@@ -316,7 +343,7 @@ function exerciseName(
 }
 
 /** "3 × 8", "3 × 6-8", "3 × 45 s", or "3 sets" when the plan names no target. */
-function setsAndReps(exercise: PlannedExercise): string {
+export function setsAndReps(exercise: PlannedExercise): string {
   const sets = String(exercise.sets ?? 1);
   const { repMin, repMax, targetDurationSeconds } = exercise;
 
@@ -332,7 +359,10 @@ function setsAndReps(exercise: PlannedExercise): string {
 }
 
 /** The planned load in the user's unit, or null when the plan sets none. */
-function targetLoad(exercise: PlannedExercise, unit: "kg" | "lb"): string | null {
+export function targetLoad(
+  exercise: PlannedExercise,
+  unit: "kg" | "lb",
+): string | null {
   if (exercise.targetLoadKg === null) return null;
   const kg = Number(exercise.targetLoadKg);
   if (!Number.isFinite(kg) || kg <= 0) return null;

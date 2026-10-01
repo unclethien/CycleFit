@@ -88,6 +88,11 @@ typography:
     fontWeight: 700
     lineHeight: 1
     letterSpacing: "-0.02em"
+  briefing-title:
+    fontSize: "32px"
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: "-0.015em"
   entry-title:
     fontSize: "28px"
     fontWeight: 700
@@ -372,6 +377,7 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 ### Hierarchy
 
 - **Display** (700, 56px, 1): the running work timer's clock. Nothing else is this big.
+- **Briefing title** (700, 32px, 1.1): the day's name heading the Start tab when there is a workout to start.
 - **Entry title** (700, 28px, 1.15): the heading under the mark on sign-in, register and install.
 - **Today title** (700, 26px, 1.2): the greeting on Today.
 - **Headline** (700, 24px, 1.2): a page's `h1` and the workout header's session name.
@@ -396,7 +402,7 @@ A single column, `560px` at most, centred, padded 16px at the sides, 8px below t
 
 Boxes stack in the column, typically 12px apart; inside a box, rows are divided by a 1px line and padded 8px to 12px at the sides. Gaps step through 2, 4, 6, 8, 10 and 12px; 8px is the common one.
 
-The tab bar is fixed at the bottom, `bottom-nav-height` tall plus the bottom safe area, five equal columns. While a rest is owed, the rest dock sits on top of it as one strip, and the page pads itself so its last line clears both. The workout header is sticky and owns the top safe area itself.
+The tab bar is fixed at the bottom, `bottom-nav-height` tall plus the bottom safe area, five equal columns. While a rest is owed, the rest dock sits on top of it as one strip, and the page pads itself so its last line clears both. The Start tab's briefing docks its Start button there the same way, as the start dock, so the way in is on the first screen however long the day is; its page pads itself and keeps a keyboard's scroll clear of the dock. The workout header is sticky and owns the top safe area itself.
 
 Wider screens keep the column. At 600px and up the library's facets and lists spread; at 48rem the coach panel changes shape; at 1000px sheets become a 640px centred panel with side borders and the dialog widens to 360px. Hover styles apply only where there is a pointer (`hover: hover`); a finger gets the press state instead.
 
@@ -466,7 +472,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 
 - **Tab bar:** five tabs, 11px medium muted with a 22px icon; the current tab is ink, semibold, with a 2px stroke. The centre tab is a 52 by 30px green pill (start or resume the workout), carrying a `now` ring while a workout is under way.
 - **Underline tabs:** a view switch inside a bar (Focus and Overview on the workout) marks the pressed view with a 2px `now` underline.
-- **Page header:** a 24px bold title with actions on the right; the workout header is sticky, with the session name, the elapsed clock, labels and the cycle strip.
+- **Page header:** a 24px bold title with actions on the right (the Start tab's briefing takes the 32px briefing title, with the day's size in 15px muted under it); the workout header is sticky, with the session name, the elapsed clock, labels and the cycle strip.
 - **Links:** `now` blue, 14px semibold, underlined at a 2px offset; the underline thickens to 2px under a pointer. Links in running text take `ok-fg` with no underline.
 
 ### Sheets, dialogs, toasts
@@ -475,7 +481,7 @@ Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a
 
 ### Contribution graph (signature)
 
-A square a day, a column a week, six months across, oldest on the left. Squares are 2px-cornered, filled from `c0` to `c4` by the work they held; this cycle's squares carry a muted inset outline, future days are empty, and today carries the `now` ring. The same squares, 10px, make the fourteen-day cycle strip on the workout header, where today fills up the ramp as its sets go in.
+A square a day, a column a week, six months across, oldest on the left. Squares are 2px-cornered, filled from `c0` to `c4` by the work they held; this cycle's squares carry a muted inset outline, future days are empty, and today carries the `now` ring. The same squares, 10px, make the fourteen-day cycle strip on the workout header, where today fills up the ramp as its sets go in. The Start tab's briefing draws that strip across its box, each square sharing the width up to 36px, with the days ahead filled `c0` rather than outlined, which at that size would read as checkboxes.
 
 ### The diff (signature)
 

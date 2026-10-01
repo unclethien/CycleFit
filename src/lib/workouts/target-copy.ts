@@ -53,7 +53,7 @@ export function capturedTargetSummary(
  * null means there is nothing all the sets share.
  */
 export function targetLine(
-  snapshot: ExerciseTargetSnapshot | null | undefined,
+  snapshot: Pick<ExerciseTargetSnapshot, "sets"> | null | undefined,
   unit: EntryUnit,
 ): string | null {
   const working = (snapshot?.sets ?? []).filter(

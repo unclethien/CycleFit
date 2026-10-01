@@ -1,5 +1,6 @@
 import { freezePreviousPerformance } from "./freeze-previous-performance";
 import { resolveDisplayedTargets } from "./set-entry";
+import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
 import { needsManualSetProgression } from "@/domain/workouts/planned-set-prescription";
 import { renderWhy } from "@/lib/progression/why-copy";
 /**
@@ -158,14 +159,7 @@ export function materializeSession(
             previousSessionId: planned.previousPerformance?.sessionId ?? null,
             ...freezePreviousPerformance(planned.previousPerformance),
             displayPrescription: structuredClone(planned.prescription),
-            sets: setLogs.map((set) =>
-              resolveDisplayedTargets({
-                planned,
-                setNumber: set.setNumber,
-                side: set.side ?? "both",
-                isWarmup: set.isWarmup ?? false,
-              }),
-            ),
+            sets: targetsFor(planned, setLogs),
           },
           setLogs,
         }
@@ -243,6 +237,40 @@ export function materializeSession(
 }
 
 /**
+ * The targets each of a planned exercise's sets opens with, exactly as a start
+ * freezes them into the log, without starting anything. The Start tab prints
+ * them so the numbers it promises are the numbers the logger opens with. No
+ * ids are minted: nothing here becomes a row.
+ */
+export function openingTargets(
+  planned: SnapshotTodayPlanPayload["plannedExercises"][number],
+  laterality: string | null | undefined,
+): TargetSet[] {
+  return targetsFor(
+    planned,
+    setRowShapes(planned.sets, sidesFor(laterality), planned.plannedSets),
+  );
+}
+
+function targetsFor(
+  planned: SnapshotTodayPlanPayload["plannedExercises"][number],
+  rows: readonly {
+    setNumber: number;
+    isWarmup?: boolean | undefined;
+    side?: "both" | "left" | "right" | undefined;
+  }[],
+): TargetSet[] {
+  return rows.map((set) =>
+    resolveDisplayedTargets({
+      planned,
+      setNumber: set.setNumber,
+      side: set.side ?? "both",
+      isWarmup: set.isWarmup ?? false,
+    }),
+  );
+}
+
+/**
  * Empty rows, one per planned set.
  *
  * Deliberately carrying no measurements: the plan's targets are what the logger
@@ -255,15 +283,32 @@ function materializeSetLogs(
   sides: readonly ("both" | "left" | "right")[],
   plannedSets?: PlannedSets | null,
 ): StartSessionPayload["exerciseLogs"][number]["setLogs"] {
+  return setRowShapes(sets, sides, plannedSets).map((shape) => ({
+    id: newOperationId(),
+    ...shape,
+  }));
+}
+
+type SetRowShape = {
+  setNumber: number;
+  isWarmup?: true;
+  side?: "left" | "right";
+};
+
+/** Which rows a planned exercise gets, before any of them has an id. */
+function setRowShapes(
+  sets: number | null,
+  sides: readonly ("both" | "left" | "right")[],
+  plannedSets?: PlannedSets | null,
+): SetRowShape[] {
   const budget = Math.max(1, Math.floor(MAX_SET_ROWS_PER_EXERCISE / sides.length));
   const count = Math.min(Math.max(sets ?? DEFAULT_SET_COUNT, 1), budget);
 
   return Array.from({ length: count }, (_unused, index) =>
     sides.map((side) => ({
-      id: newOperationId(),
       setNumber: index + 1,
       ...(plannedSetFor(plannedSets, index + 1)?.role === "warmup"
-        ? { isWarmup: true }
+        ? { isWarmup: true as const }
         : {}),
       // Omitted for a bilateral row: the column defaults to `both`, and saying
       // so explicitly would put a field on every ordinary set that means

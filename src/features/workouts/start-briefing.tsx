@@ -1,0 +1,261 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+
+import { Icon } from "@/components/icon";
+import { Button } from "@/components/nx";
+import { RestTodayControl } from "@/features/today/rest-today-control";
+import { useStartToday } from "@/features/today/use-start-today";
+import {
+  dayMeta,
+  exerciseName,
+  openExercisePreview,
+  orderedExercises,
+  setsAndReps,
+  targetLoad,
+} from "@/features/today/workout-card";
+import { WorkoutDurationControl } from "@/features/today/workout-duration-control";
+import { CycleStrip } from "@/features/workouts/cycle-strip";
+import { CHIP_CLASS } from "@/features/workouts/exercise-card";
+import { FailedOperations } from "@/features/workouts/failed-operations";
+import type { PrescriptionKind } from "@/domain/progression/next-prescription";
+import type { PendingOp } from "@/lib/offline/db";
+import { KIND_CHIP } from "@/lib/progression/why-copy";
+import { entryUnitFor } from "@/lib/workouts/load-units";
+import { openingTargets } from "@/lib/workouts/materialize-session";
+import {
+  cycleDayCountOf,
+  type SnapshotTodayPlanPayload,
+  type WorkoutSnapshotPayload,
+} from "@/lib/workouts/snapshot";
+import { targetLine } from "@/lib/workouts/target-copy";
+
+/**
+ * The Start tab when today is a workout to start: the whole day as a briefing,
+ * with Start pinned above the tab bar.
+ *
+ * Today's card is a compact way in beside everything else Today holds, so it
+ * folds a long day. Here the day is the page, so nothing folds: the day's name
+ * as the title, where it sits in the cycle, and every exercise with the target
+ * it opens with and the engine's verdict on it. The energy is the lifter's own
+ * numbers, not decoration.
+ *
+ * Started through `useStartToday`, the same path Today's card uses, and drawn
+ * from the snapshot alone, so it works in airplane mode.
+ */
+export function StartBriefing({
+  plan,
+  snapshot,
+  ops,
+}: {
+  plan: SnapshotTodayPlanPayload;
+  snapshot: WorkoutSnapshotPayload | null;
+  ops: PendingOp[];
+}) {
+  const exerciseNames = useMemo(() => snapshot?.exerciseNames ?? [], [snapshot]);
+  const { start, starting, error } = useStartToday(plan, exerciseNames);
+  const unit = entryUnitFor(snapshot?.preferences.unitSystem ?? "imperial");
+
+  const rows = useMemo(() => {
+    const laterality = new Map(exerciseNames.map((row) => [row.id, row.laterality]));
+    return orderedExercises(plan).map((exercise) => {
+      const load = targetLoad(exercise, unit);
+      // What the logger opens with, which is the engine's target where it set
+      // one; the plan's own line when no set shares a number worth printing.
+      const target =
+        targetLine(
+          { sets: openingTargets(exercise, laterality.get(exercise.exerciseId)) },
+          unit,
+        ) ??
+        [setsAndReps(exercise), load]
+          .filter((part): part is string => part !== null)
+          .join(" · ");
+      return {
+        exercise,
+        name: exerciseName(exercise, exerciseNames),
+        kind: exercise.prescription?.kind ?? null,
+        target,
+      };
+    });
+  }, [plan, exerciseNames, unit]);
+
+  const dayCount = cycleDayCountOf(plan);
+  // The strip draws nothing for a day outside the cycle; neither does its line.
+  const dayInCycle = plan.dayOffset >= 0 && plan.dayOffset < dayCount;
+  const { sessionsDone, streakWeeks } = plan.progress;
+  const kinds = kindSummary(rows.map((row) => row.kind));
+
+  return (
+    <main className="nx-page nx-workout nx-brief">
+      <header className="nx-pagehdr nx-brief-hdr">
+        <div className="nx-brief-title">
+          <h1>{plan.name ?? "Today’s workout"}</h1>
+          <p className="nx-brief-meta" data-testid="start-meta">
+            {dayMeta(plan)}
+          </p>
+        </div>
+        <Link href="/today" className="nx-iconbtn" aria-label="Back to today">
+          <Icon name="house" />
+        </Link>
+      </header>
+
+      <div className="grid gap-3">
+        {/* Over every group, as on the logger's other states: see WorkoutScreen. */}
+        <FailedOperations ops={ops} />
+
+        <div data-testid="workout-none">
+          <section className="grid gap-3" data-testid="today-workout">
+            <section
+              className="nx-box nx-brief-cycle"
+              aria-label="This cycle"
+              data-testid="start-cycle"
+            >
+              <div className="nx-brief-strip">
+                <CycleStrip
+                  dayOffset={plan.dayOffset}
+                  dayCount={dayCount}
+                  level={0}
+                  testId="start-cycle-strip"
+                  decorative
+                />
+              </div>
+              <dl className="nx-cycleline">
+                {dayInCycle ? (
+                  <div>
+                    <dt>Day</dt>
+                    <dd data-testid="start-cycle-day">
+                      {plan.dayOffset + 1} of {dayCount}
+                    </dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>Session</dt>
+                  <dd data-testid="start-cycle-session">
+                    {sessionsDone + 1} this cycle
+                  </dd>
+                </div>
+                {/* A run to keep going, so only once there is one. */}
+                {streakWeeks === 0 ? null : (
+                  <div data-active>
+                    <dt>
+                      <Icon name="flame" />
+                      Streak
+                    </dt>
+                    <dd data-testid="start-cycle-streak">
+                      {streakWeeks} {streakWeeks === 1 ? "week" : "weeks"}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+
+            <div className="nx-box">
+              <div className="nx-box-head nx-brief-boxhead">
+                <h2>Exercises</h2>
+                {kinds === null ? null : (
+                  <span className="nx-day-meta" data-testid="start-kinds">
+                    {kinds}
+                  </span>
+                )}
+              </div>
+              <ul className="nx-daylist" data-testid="today-exercise-list">
+                {rows.map(({ exercise, name, kind, target }) => {
+                  const chip = kind === null ? null : KIND_CHIP[kind];
+                  return (
+                    <li key={exercise.id}>
+                      <button
+                        type="button"
+                        className="nx-brief-row"
+                        data-testid={`today-exercise-${exercise.id}`}
+                        onClick={() =>
+                          openExercisePreview({
+                            exercise,
+                            exerciseNames,
+                            name,
+                            target,
+                            unit,
+                          })
+                        }
+                      >
+                        <span className="nx-brief-row-text">
+                          <span className="nx-brief-row-name">{name}</span>
+                          <span className="nx-brief-row-target">
+                            {kind === null || chip === null ? null : (
+                              <span
+                                className={CHIP_CLASS[kind]}
+                                data-testid={`start-kind-${exercise.id}`}
+                              >
+                                {chip}
+                              </span>
+                            )}
+                            <span>{target}</span>
+                          </span>
+                        </span>
+                        <Icon name="chevronRight" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {plan.notes ? <p className="nx-day-note">{plan.notes}</p> : null}
+            </div>
+
+            {/*
+              In the page rather than the dock, so a two-line message cannot
+              grow the dock over the rows the page padded itself to clear.
+            */}
+            {error === null ? null : (
+              <p className="nx-field-error" role="alert">
+                {error}
+              </p>
+            )}
+
+            {/*
+              Pinned on the tab bar so the way in is on the first screen however
+              long the day is; the page pads itself so the last row clears it.
+              Before the alternatives in the document, so a keyboard reaches it
+              straight after the exercises, as on Today.
+            */}
+            <div className="nx-startdock" data-testid="start-dock">
+              <div className="nx-startdock-in">
+                <Button
+                  variant="primary"
+                  className="nx-go"
+                  icon="play"
+                  disabled={starting}
+                  data-testid="start-workout"
+                  onClick={() => void start()}
+                >
+                  {starting ? "Starting…" : "Start workout"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="nx-day-alt">
+              <WorkoutDurationControl plan={plan} exerciseNames={exerciseNames} />
+              <RestTodayControl plan={plan} />
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** "2 up · 3 hold · 1 first session", counting only verdicts the day has. */
+function kindSummary(kinds: readonly (PrescriptionKind | null)[]): string | null {
+  const count = (kind: PrescriptionKind) =>
+    kinds.filter((each) => each === kind).length;
+  const up = count("up");
+  const hold = count("hold");
+  const deload = count("deload");
+  const first = count("first");
+  const parts = [
+    up > 0 ? `${String(up)} up` : null,
+    hold > 0 ? `${String(hold)} hold` : null,
+    deload > 0 ? `${String(deload)} deload` : null,
+    first > 0 ? `${String(first)} first ${first === 1 ? "session" : "sessions"}` : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
+}

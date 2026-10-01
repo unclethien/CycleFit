@@ -2392,7 +2392,7 @@
   }
   /* A row that opens its exercise, and the "N more" row, fill their line so
      the whole line is the 44px tap. */
-  .nx-daylist > li:has(> :is(.nx-daylist-row, .nx-daylist-more)) {
+  .nx-daylist > li:has(> :is(.nx-daylist-row, .nx-daylist-more, .nx-brief-row)) {
     padding: 0;
   }
   .nx-daylist-row,
@@ -2442,6 +2442,130 @@
     width: 100%;
     min-height: 48px;
     font-size: 16px;
+  }
+
+  /* ------------------------------------------------------ start briefing -- */
+  /* The Start tab with a day to start: the day's name as the title, the cycle
+     it sits in, every exercise, and Start docked on the tab bar. The page pads
+     itself by the dock's height so the last row scrolls clear of it. */
+  .nx-page.nx-brief {
+    padding-bottom: calc(24px + 72px + var(--sab));
+  }
+  /* A row or field reached by keyboard scrolls clear of the dock and bar. */
+  html:has(.nx-brief) {
+    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--sab) + 72px);
+  }
+  .nx-brief-hdr {
+    align-items: flex-start;
+  }
+  .nx-brief-title {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .nx-brief-hdr h1 {
+    font-size: 32px;
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .nx-brief-meta {
+    font-size: 15px;
+    line-height: 1.3;
+    color: var(--nx-muted);
+  }
+  /* The cycle strip at the width of the box: one square a day, sized to fit
+     a first cycle's seventeen days at 375px and held at 36px beyond that. */
+  .nx-brief-strip {
+    padding: 12px 12px 4px;
+  }
+  .nx-brief-strip > .nx-days {
+    margin-left: 0;
+    gap: 4px;
+  }
+  .nx-brief-strip > .nx-days > i {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 36px;
+    width: auto;
+    height: auto;
+    aspect-ratio: 1;
+  }
+  /* Ahead is the graph's empty level rather than an outline, which at this
+     size would read as a row of checkboxes. */
+  .nx-brief-strip > .nx-days > i[data-day="next"] {
+    background: var(--nx-c0);
+  }
+  .nx-brief-strip > .nx-days > i[data-week-end] {
+    margin-right: 6px;
+  }
+  .nx-brief-boxhead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  /* An exercise as a two-line row: its name, then the engine's verdict and
+     the target it opens with. The whole row is the tap. */
+  .nx-brief-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 60px;
+    padding: 10px 12px;
+    font: inherit;
+    color: var(--nx-fg);
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .nx-brief-row:active {
+    background: var(--nx-raised);
+  }
+  .nx-brief-row-text {
+    display: grid;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .nx-brief-row-name {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  /* The numbers the day asks for, in ink: they are the briefing's point. */
+  .nx-brief-row-target {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 4px;
+    font-size: 14px;
+    line-height: 1.3;
+    color: var(--nx-fg);
+  }
+  .nx-brief-row > .icn {
+    font-size: 14px;
+    color: var(--nx-muted);
+  }
+  /* Docked on the tab bar, as the rest dock is while a rest is owed. */
+  .nx-startdock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--bottom-nav-height) + var(--sab));
+    z-index: 60;
+    background: var(--nx-bg);
+    border-top: 1px solid var(--nx-border);
+  }
+  .nx-startdock-in {
+    display: grid;
+    gap: 8px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 8px 16px;
   }
   /* Short on time? and Take rest today side by side; either one's panel opens
      across both, under them. */
@@ -5281,6 +5405,7 @@
         .nx-stepper > button,
         .nx-row[data-tappable="true"],
         .nx-daylist-row,
+        .nx-brief-row,
         .nx-run-link,
         .nx-coach-starters > button,
         .nx-facet
