@@ -226,6 +226,16 @@ swap happens only when the user approves the draft, and cancelling leaves the
 original untouched. A started workout refuses the reset and says so. Endpoint
 contract: docs/DATA_MODEL.md.
 
+**End and delete**: an active cycle can be ended at any time except while a
+workout on it is in progress. Ending archives it: its logged workouts stay in the
+history, it never gets a review, and the next plan follows nothing, so a user who
+has never finished a cycle plans a week-aligned first cycle again. A cycle nobody
+trained on — no session of any status, abandoned ones included — can be deleted
+instead, whether active or already ended; a completed cycle and a trained one
+cannot. Both ask for confirmation, wait for the device's queue like the other
+plan controls, and withdraw the cycle's pending changes, discarding a reset's
+drafted replacement and any next plan already drafted from it.
+
 **Cycle length.** Every cycle is 14 days except a user's first. Weeks start on
 Monday, and the first cycle ends on the Sunday nearest its fourteenth day, so
 the second starts on a Monday and every cycle after it lines up with the

@@ -218,6 +218,7 @@ export function CycleEditor({
   unitSystem = "imperial",
   resetControl = null,
   swapControl = null,
+  exitControl = null,
   coachEntry = null,
   firstCycle = cycle?.firstCycle ?? false,
 }: {
@@ -244,6 +245,12 @@ export function CycleEditor({
    * reason the reset one is: it needs the offline queue's provider.
    */
   swapControl?: ReactNode;
+  /**
+   * End and delete for a live or ended plan, mounted by the page: it knows
+   * whether anything was logged on the plan, and the control needs the offline
+   * queue's provider.
+   */
+  exitControl?: ReactNode;
   /** The coach entry point, when this deployment has a coach to enter. */
   coachEntry?: ReactNode;
 }) {
@@ -716,6 +723,10 @@ export function CycleEditor({
         {cycle?.status === "active" ? resetControl : null}
 
         {cycle?.status === "active" ? swapControl : null}
+
+        {cycle?.status === "active" || cycle?.status === "archived"
+          ? exitControl
+          : null}
 
         <FormProvider {...form}>
           <form

@@ -7,15 +7,15 @@ import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request
 import {
   CycleNotEditableError,
   IncompatiblePrescriptionError,
-  deleteDraftCycle,
   findEditableCycle,
   replaceCyclePlan,
   UnknownExerciseError,
   InvalidPlanEstimateError,
   WrongCycleLengthError,
 } from "@/server/repositories/cycle-editor";
+import { deleteCycle } from "@/server/services/plan-ending";
 
-/** One cycle: read the whole tree, replace it, or throw a draft away. */
+/** One cycle: read the whole tree, replace it, or delete a plan nobody trained on. */
 export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ cycleId: string }> };
@@ -82,11 +82,25 @@ export async function DELETE(
   if (!auth.ok) return auth.response;
 
   const { cycleId } = await context.params;
-  const deleted = await deleteDraftCycle(auth.user.id, cycleId);
+  const outcome = await deleteCycle(auth.user.id, cycleId);
 
-  // A cycle that exists but is not a draft is history; refusing to say which of
-  // the two it was keeps this from being a probe for another user's ids.
-  if (!deleted) return apiError("not_found", "That draft does not exist.");
+  // Someone else's cycle is "not found" like a missing one; the refusals below
+  // are only ever reached for a cycle the caller owns.
+  if (!outcome.ok) {
+    const [code, message] = DELETE_FAILURES[outcome.reason];
+    return outcome.reason === "not_found"
+      ? apiError(code, message)
+      : apiError(code, message, { details: { reason: outcome.reason } });
+  }
 
   return NextResponse.json({ cycleId });
 }
+
+const DELETE_FAILURES = {
+  not_found: ["not_found", "That cycle does not exist."],
+  has_workouts: [
+    "conflict",
+    "Workouts were logged on this plan, so it can only be ended, not deleted.",
+  ],
+  finished: ["conflict", "A finished plan stays in your history."],
+} as const;

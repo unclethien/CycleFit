@@ -315,6 +315,24 @@ export async function cancelPlanChange(
   );
 }
 
+const endResponseSchema = z.object({
+  cycleId: z.uuid(),
+  status: z.literal("archived"),
+});
+const deleteResponseSchema = z.object({ cycleId: z.uuid() });
+
+/** Archives the active plan; its workouts stay, and it gets no review. */
+export async function endPlan(cycleId: string): Promise<void> {
+  endResponseSchema.parse(await post(`/api/cycles/${cycleId}/end`, {}));
+}
+
+/** Deletes a plan nobody trained on; the server refuses one with any workout. */
+export async function deletePlan(cycleId: string): Promise<void> {
+  deleteResponseSchema.parse(
+    await fetchJson<unknown>(`/api/cycles/${cycleId}`, { method: "DELETE" }),
+  );
+}
+
 /**
  * Whether this device may offer a plan control right now.
  *
