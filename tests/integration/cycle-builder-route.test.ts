@@ -961,13 +961,13 @@ describe("DELETE /api/cycles/[cycleId]", () => {
     expect(await db.select().from(trainingCycles)).toEqual([]);
   });
 
-  it("refuses to delete a live cycle", async () => {
+  it("deletes a live cycle nobody trained on", async () => {
     const cycleId = await createPlan(planWithSuperset());
     await activateRoute(json("/", "POST"), context(cycleId));
 
     const response = await deleteCycleRoute(json("/", "DELETE"), context(cycleId));
-    expect(response.status).toBe(404);
-    expect(await db.select().from(trainingCycles)).toHaveLength(1);
+    expect(response.status).toBe(200);
+    expect(await db.select().from(trainingCycles)).toEqual([]);
   });
 
   it("refuses to delete another user's draft", async () => {

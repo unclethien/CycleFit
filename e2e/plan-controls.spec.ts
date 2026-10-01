@@ -776,6 +776,100 @@ test.describe("plan controls in a browser", () => {
     }
   });
 
+  test("a trained plan can be ended and a new one started in its place", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Ender");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId } = await buildAndActivate(page, ["Full body A"]);
+
+      await expect(page.getByTestId("today-workout")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+
+      // --- a workout under way holds the plan, and the screen says why ------
+      await page.goto(`/plan/${cycleId}`);
+      await page.getByTestId("plan-end-begin").click();
+      await page.getByTestId("plan-end-confirmed").click();
+      await expect(page.getByTestId("plan-exit-error")).toContainText(
+        "workout in progress",
+      );
+
+      // --- once it is finished the plan can be ended, but not deleted -------
+      await page.goto("/today");
+      await page.getByTestId("resume-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+      await page.getByTestId("finish-workout").click();
+      await page.getByTestId("finish-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("plan-delete-begin")).toHaveCount(0);
+      await page.getByTestId("plan-end-begin").click();
+      await expect(page.getByTestId("plan-end-confirm")).toContainText(
+        "won't get a review",
+      );
+      await page.getByTestId("plan-end-confirmed").click();
+      await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveText("Archived");
+
+      // --- nothing is planned today until a new plan starts -----------------
+      await page.goto("/today");
+      await expect(page.getByTestId("today-workout-none")).toBeVisible({
+        timeout: 20_000,
+      });
+
+      await page.goto("/plan/new");
+      await expect(page.getByTestId("cycle-form")).toBeVisible();
+      await page.getByTestId("cycle-goal-input").fill("Fresh start");
+      await page.getByTestId("day-name-0").fill("Full body B");
+      await addExercise(page, 0);
+      await page.getByTestId("save-cycle").click();
+      await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+      const nextId = page.url().split("/plan/")[1]!;
+      expect(nextId).not.toBe(cycleId);
+      await page.getByTestId("activate-cycle").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      await page.goto("/plan");
+      await expect(page.getByTestId(`cycle-status-${nextId}`)).toHaveText("Active");
+      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveText("Archived");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a plan nobody trained on can be deleted outright", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Deleter");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId } = await buildAndActivate(page, ["Full body A"]);
+
+      await page.goto(`/plan/${cycleId}`);
+      await page.getByTestId("plan-delete-begin").click();
+      await expect(page.getByTestId("plan-delete-confirm")).toContainText(
+        "can't be undone",
+      );
+      await page.getByTestId("plan-delete-confirmed").click();
+      await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
+      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveCount(0);
+
+      await page.goto("/today");
+      await expect(page.getByTestId("today-workout-none")).toBeVisible({
+        timeout: 20_000,
+      });
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
   test("with no model behind the deployment the coach says so and the rest still works", async ({
     page,
   }) => {

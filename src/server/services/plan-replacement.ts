@@ -232,32 +232,48 @@ export async function cancelPlanChange(
       return { ok: true, status: "cancelled", discardedCycleId: null };
     if (recorded.status !== "pending") return { ok: false, reason: "not_pending" };
 
-    let discardedCycleId: string | null = null;
-    if (recorded.draftId !== null) {
-      const [discarded] = await tx
-        .delete(trainingCycles)
-        .where(
-          and(
-            eq(trainingCycles.planDraftId, recorded.draftId),
-            eq(trainingCycles.userId, userId),
-            eq(trainingCycles.status, "draft"),
-          ),
-        )
-        .returning({ id: trainingCycles.id });
-      if (discarded) {
-        discardedCycleId = discarded.id;
-        await markDecided(tx, userId, recorded.draftId, "rejected");
-      }
-      // An edit's draft is the proposal envelope itself: withdrawn with the request.
-      if (recorded.kind === "edit")
-        await markDecided(tx, userId, recorded.draftId, "rejected");
-    }
-    await tx
-      .update(planChangeRequests)
-      .set({ status: "cancelled", decidedAt: now })
-      .where(eq(planChangeRequests.id, recorded.id));
+    const discardedCycleId = await withdrawPendingRequest(tx, userId, recorded, now);
     return { ok: true, status: "cancelled", discardedCycleId };
   });
+}
+
+/**
+ * Cancels one pending request the caller already holds, in its transaction,
+ * and throws away what it generated: a reset's replacement draft cycle is
+ * deleted and its run recorded as declined, and an edit's proposal envelope is
+ * declined with it. Returns the discarded draft cycle's id, if there was one.
+ */
+export async function withdrawPendingRequest(
+  tx: TransactionRunner,
+  userId: string,
+  recorded: Pick<RecordedPlanChange, "id" | "kind" | "draftId">,
+  now: Date,
+): Promise<string | null> {
+  let discardedCycleId: string | null = null;
+  if (recorded.draftId !== null) {
+    const [discarded] = await tx
+      .delete(trainingCycles)
+      .where(
+        and(
+          eq(trainingCycles.planDraftId, recorded.draftId),
+          eq(trainingCycles.userId, userId),
+          eq(trainingCycles.status, "draft"),
+        ),
+      )
+      .returning({ id: trainingCycles.id });
+    if (discarded) {
+      discardedCycleId = discarded.id;
+      await markDecided(tx, userId, recorded.draftId, "rejected");
+    }
+    // An edit's draft is the proposal envelope itself: withdrawn with the request.
+    if (recorded.kind === "edit")
+      await markDecided(tx, userId, recorded.draftId, "rejected");
+  }
+  await tx
+    .update(planChangeRequests)
+    .set({ status: "cancelled", decidedAt: now })
+    .where(eq(planChangeRequests.id, recorded.id));
+  return discardedCycleId;
 }
 
 async function findResetRequest(

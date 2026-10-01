@@ -580,26 +580,33 @@ export async function deleteDraftCycle(
   userId: string,
   cycleId: string,
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const [deleted] = await tx
-      .delete(trainingCycles)
-      .where(
-        and(
-          eq(trainingCycles.id, cycleId),
-          eq(trainingCycles.userId, userId),
-          eq(trainingCycles.status, "draft"),
-        ),
-      )
-      .returning({ planDraftId: trainingCycles.planDraftId });
+  return db.transaction((tx) => deleteDraftCycleWithin(tx, userId, cycleId));
+}
 
-    if (!deleted) return false;
+/** `deleteDraftCycle` inside a transaction the caller already holds. */
+export async function deleteDraftCycleWithin(
+  tx: TransactionRunner,
+  userId: string,
+  cycleId: string,
+): Promise<boolean> {
+  const [deleted] = await tx
+    .delete(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.id, cycleId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+      ),
+    )
+    .returning({ planDraftId: trainingCycles.planDraftId });
 
-    if (deleted.planDraftId !== null) {
-      await markDecided(tx, userId, deleted.planDraftId, "rejected");
-    }
+  if (!deleted) return false;
 
-    return true;
-  });
+  if (deleted.planDraftId !== null) {
+    await markDecided(tx, userId, deleted.planDraftId, "rejected");
+  }
+
+  return true;
 }
 
 /**

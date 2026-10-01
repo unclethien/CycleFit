@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
+import { PlanExitControls } from "@/features/cycles/plan-exit-controls";
 import { ResetPlanControl } from "@/features/cycles/reset-plan-control";
 import { SwapDaysControl } from "@/features/cycles/swap-days-control";
 import { withCoachDefaults } from "@/lib/coach/preferences";
@@ -11,6 +12,7 @@ import { env } from "@/server/env";
 import { findEditableCycle } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 import { readSwapDayOptions } from "@/server/services/plan-controls";
+import { hasLoggedWorkouts } from "@/server/services/plan-ending";
 
 export const metadata: Metadata = { title: "Cycle" };
 export const dynamic = "force-dynamic";
@@ -45,6 +47,11 @@ export default async function CyclePage({
       ? await readSwapDayOptions(user.id, cycle.id, cycle.revision)
       : null;
 
+  // Delete is offered only for a plan nobody trained on; the server asks again
+  // when the tap arrives, in case a workout started elsewhere since.
+  const exitable = cycle.status === "active" || cycle.status === "archived";
+  const canDelete = exitable && !(await hasLoggedWorkouts(user.id, cycle.id));
+
   // Whether a second opinion is available is a server fact; the banner only
   // offers Regenerate when there is a model behind it to ask.
   return (
@@ -72,6 +79,15 @@ export default async function CyclePage({
             cycleId={cycle.id}
             revision={cycle.revision}
             aiEnabled={env.ENABLE_AI}
+          />
+        ) : null
+      }
+      exitControl={
+        exitable ? (
+          <PlanExitControls
+            cycleId={cycle.id}
+            canEnd={cycle.status === "active"}
+            canDelete={canDelete}
           />
         ) : null
       }
