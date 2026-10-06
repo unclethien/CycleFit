@@ -173,6 +173,15 @@ export const onboardingSchema = z
       .min(MIN_WORKOUT_MINUTES, "That is too short to fit a workout.")
       .max(MAX_WORKOUT_MINUTES, "That is longer than a session should run."),
 
+    /**
+     * Thirty minutes of cardio after the lifting on every training day, a
+     * low-impact one on a leg day. Kept even when the session is too short to plan it into: the
+     * planner reads it alongside the minutes, and says when it was left off.
+     * Absent means preserve, as with the height: a client that predates the
+     * toggle must not turn it off.
+     */
+    includeCardio: z.boolean().optional(),
+
     equipmentSlugs: equipmentSlugsSchema,
 
     restrictions: z.array(restriction).max(MAX_RESTRICTIONS).default([]),

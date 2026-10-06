@@ -73,6 +73,7 @@ const BLANK_STATE: OnboardingState = {
   trainingExperience: null,
   availableDays: null,
   maxWorkoutMinutes: null,
+  includeCardio: false,
   equipmentSlugs: [],
   restrictions: [],
 };
@@ -1354,5 +1355,119 @@ describe("onboarding form", () => {
     );
     // The server answered; nothing is being written, so nothing is waited for.
     expect(cyclesReads).toBe(1);
+  });
+});
+
+describe("cardio after lifting", () => {
+  const cardioSwitch = (): HTMLElement => screen.getByTestId("include-cardio");
+
+  /** The Cardio section's footer is the only explanation the switch carries. */
+  const cardioFooter = (): string =>
+    cardioSwitch().closest("section")?.querySelector(".nx-box-foot")?.textContent ?? "";
+
+  async function setMinutes(user: User, minutes: number): Promise<void> {
+    await user.clear(screen.getByTestId("max-minutes-input-value"));
+    await user.type(screen.getByTestId("max-minutes-input-value"), String(minutes));
+  }
+
+  it("sends no cardio when the switch is left alone", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillValidForm(user);
+    expect(screen.getByTestId("onboarding-answers").textContent).not.toContain(
+      "cardio",
+    );
+    await submitForm(user);
+
+    await waitFor(() => expect(sent[0]).toBeDefined());
+    expect(sent[0]?.body).toMatchObject({ includeCardio: false });
+  });
+
+  it("sends cardio once it is switched on in a session long enough for it", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(cardioSwitch().hasAttribute("disabled")).toBe(false);
+    expect(cardioFooter()).toContain("The lifting fills the other 45 minutes");
+
+    await user.click(
+      screen.getByRole("switch", { name: "Add 30 min cardio after lifting" }),
+    );
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Low-impact on leg days")).toBeDefined();
+
+    await continueStep(user);
+    await continueStep(user);
+    expect(screen.getByTestId("onboarding-answers").textContent).toContain(
+      "75 min · 30 min cardio",
+    );
+    await submitForm(user);
+
+    await waitFor(() => expect(sent[0]).toBeDefined());
+    expect(sent[0]?.body).toMatchObject({ maxWorkoutMinutes: 75, includeCardio: true });
+  });
+
+  it("shows a saved cardio answer switched on", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      ...BLANK_STATE,
+      availableDays: [1, 4],
+      maxWorkoutMinutes: 90,
+      includeCardio: true,
+    });
+
+    await fillAboutYou(user);
+    await continueStep(user);
+
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(cardioFooter()).toContain("The lifting fills the other 60 minutes");
+  });
+
+  it("holds the switch off below the minimum session and gives the answer back when it lengthens", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      ...BLANK_STATE,
+      availableDays: [1, 4],
+      maxWorkoutMinutes: 90,
+      includeCardio: true,
+    });
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await setMinutes(user, 60);
+
+    expect(cardioSwitch().hasAttribute("disabled")).toBe(true);
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(cardioFooter()).toContain("Needs a session of at least 75 minutes");
+
+    await setMinutes(user, 80);
+
+    expect(cardioSwitch().hasAttribute("disabled")).toBe(false);
+    // The answer was kept underneath, so it comes back as it was saved.
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(cardioFooter()).toContain("The lifting fills the other 50 minutes");
+  });
+
+  it("cannot be switched on while the session is too short", async () => {
+    const user = userEvent.setup();
+    renderForm();
+
+    await fillAboutYou(user);
+    await continueStep(user);
+    await fillYourWeek(user);
+    await setMinutes(user, 60);
+
+    await user.click(cardioSwitch());
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
+
+    await setMinutes(user, 75);
+    expect(cardioSwitch().hasAttribute("disabled")).toBe(false);
+    expect(cardioSwitch().getAttribute("aria-checked")).toBe("false");
   });
 });

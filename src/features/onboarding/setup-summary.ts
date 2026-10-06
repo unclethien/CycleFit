@@ -1,3 +1,7 @@
+import {
+  CARDIO_BLOCK_MINUTES,
+  MIN_MINUTES_FOR_CARDIO,
+} from "@/domain/planning/day-kind";
 import { TRAINING_EXPERIENCE_LABELS } from "@/lib/onboarding/labels";
 import type { OnboardingInput } from "@/lib/onboarding/profile";
 import { fromCentimetres } from "@/lib/workouts/height-units";
@@ -65,6 +69,11 @@ export function yourWeekSummary(answers: Answers): string {
     answers.maxWorkoutMinutes === undefined
       ? null
       : `${String(answers.maxWorkoutMinutes)} min`,
+    answers.includeCardio === true &&
+    answers.maxWorkoutMinutes !== undefined &&
+    answers.maxWorkoutMinutes >= MIN_MINUTES_FOR_CARDIO
+      ? `${String(CARDIO_BLOCK_MINUTES)} min cardio`
+      : null,
   ]);
 }
 

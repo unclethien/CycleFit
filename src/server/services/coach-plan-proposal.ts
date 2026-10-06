@@ -151,6 +151,8 @@ type PlannedRow = {
   workoutDayId: string;
   exerciseId: string;
   exerciseName: string;
+  /** The row's own exercise's, which a pool reshaped since may no longer hold. */
+  exerciseModality: string;
   sets: number | null;
   repMin: number | null;
   repMax: number | null;
@@ -243,6 +245,7 @@ async function loadEditInputs(
           workoutDayId: plannedExercises.workoutDayId,
           exerciseId: plannedExercises.exerciseId,
           exerciseName: exercises.name,
+          exerciseModality: exercises.modality,
           sets: plannedExercises.sets,
           repMin: plannedExercises.repMin,
           repMax: plannedExercises.repMax,
@@ -354,14 +357,24 @@ function permissionFor(
   return { permission, dayOffset: day.dayOffset };
 }
 
-/** Substitutes from the pool sharing the exercise's pattern; the pool already honours equipment and restrictions. */
+/**
+ * Substitutes from the pool sharing the exercise's pattern; the pool already
+ * honours equipment and restrictions. Cardio and lifts share the locomotion
+ * pattern, so each is only offered for its own kind.
+ */
 const MAX_SUBSTITUTES = 6;
 
 function substitutesFor(inputs: EditInputs, row: PlannedRow) {
   const pattern = inputs.patternByExercise.get(row.exerciseId);
   if (pattern === undefined) return [];
+  const rowIsCardio = row.exerciseModality === "cardio";
   return inputs.pool.candidates
-    .filter((c) => c.patternSlug === pattern && c.exerciseId !== row.exerciseId)
+    .filter(
+      (c) =>
+        c.patternSlug === pattern &&
+        c.exerciseId !== row.exerciseId &&
+        (c.modality === "cardio") === rowIsCardio,
+    )
     .slice(0, MAX_SUBSTITUTES)
     .map((c) => ({ exerciseId: c.exerciseId, name: c.name }));
 }

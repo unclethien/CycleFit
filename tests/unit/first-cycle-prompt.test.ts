@@ -118,7 +118,25 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v7");
+    expect(PROMPT_VERSION).toBe("first-cycle-v8");
+  });
+
+  it("asks for a trainer's day: compound first, pyramid mains, arm superset, core circuit", () => {
+    const { system } = messagesFor(profileWith());
+
+    expect(system).toContain(
+      "flat press, incline press, decline or close-grip press, then a fly",
+    );
+    expect(system).toContain(
+      "A pull day runs a vertical pull, a row, then a rack pull",
+    );
+    expect(system).toContain("A leg day runs a sumo or conventional deadlift, a squat");
+    expect(system).toContain("Name the exact lift");
+    expect(system).toContain("plannedSets of 15, 12, 10 and 10 working reps");
+    expect(system).toContain("progressionStrategy manual");
+    expect(system).toContain("superset of 4 rounds");
+    expect(system).toContain("core circuit");
+    expect(system).not.toContain("rule 10 wins");
   });
 
   it("offers every candidate exactly once", () => {

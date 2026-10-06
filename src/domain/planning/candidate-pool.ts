@@ -1,6 +1,12 @@
 import type { EXERCISE_DIFFICULTIES } from "@/lib/exercises/list-params";
 
 import type { PlanCandidate, PlannerProfile, PlannerRestriction } from "./contract";
+import {
+  benchAngleOf,
+  hingeStyleOf,
+  kneeStyleOf,
+  variationPenalty,
+} from "./exercise-name-traits";
 import { bucketFor } from "./pattern-slugs";
 
 /**
@@ -117,25 +123,135 @@ export function selectCandidates(
     .filter((row) => withinCeiling(row, ceiling))
     .sort(compareCandidates);
 
-  const takenPerPattern = new Map<string, number>();
   const seen = new Set<string>();
-  const pool: PlanCandidate[] = [];
+  const byPattern = new Map<string, PlanCandidate[]>();
+  const unique: PlanCandidate[] = [];
+  const chosen = new Set<PlanCandidate>();
 
   for (const row of eligible) {
     // An exercise may carry more than one primary equipment row, so the same
     // id can arrive twice. Naming it twice in one pool would let it fill two
     // slots of the same day.
     if (seen.has(row.exerciseId)) continue;
-
-    const taken = takenPerPattern.get(row.patternSlug) ?? 0;
-    if (taken >= MAX_CANDIDATES_PER_PATTERN) continue;
-
-    takenPerPattern.set(row.patternSlug, taken + 1);
     seen.add(row.exerciseId);
-    pool.push(row);
+    unique.push(row);
+
+    // Cardio is never drawn into a lift's slot; the cardio block picks one by
+    // equipment. The few cardio rows stay out of the cap, so the locomotion
+    // lifts that share their pattern cannot crowd them out.
+    if (row.modality === "cardio") {
+      chosen.add(row);
+      continue;
+    }
+
+    const pattern = byPattern.get(row.patternSlug);
+    if (pattern) pattern.push(row);
+    else byPattern.set(row.patternSlug, [row]);
   }
 
-  return pool;
+  for (const rowsOfPattern of byPattern.values()) {
+    for (const row of pickVaried(rowsOfPattern)) chosen.add(row);
+  }
+
+  // Emitted in the deterministic order above, whatever order they were picked in.
+  return unique.filter((row) => chosen.has(row));
+}
+
+/** The style of a lift that is not one the pool names: it only fills leftover room. */
+const UNNAMED_STYLE = "other";
+
+/**
+ * What kind of lift a row is within its pattern, read from its name.
+ *
+ * A press is told apart by bench angle, a hinge by which hinge it is, and a
+ * knee-dominant lift by squat, split squat or lunge. Every other pattern falls
+ * back to the bench angle, which is harmless: it tells apart the few incline
+ * and decline variants and leaves the rest as one style.
+ */
+function styleOf(row: PlanCandidate): string {
+  if (row.patternSlug === "hip-hinge") return hingeStyleOf(row.name);
+  if (row.patternSlug === "knee-dominant") return kneeStyleOf(row.name);
+  return benchAngleOf(row.name);
+}
+
+/** Groups by key, in the order each key first appears. */
+function groupInOrder<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
+/** One from each queue in turn, so no queue gets a second before all have a first. */
+function interleave<T>(queues: readonly (readonly T[])[]): T[] {
+  const out: T[] = [];
+  for (let round = 0; queues.some((queue) => round < queue.length); round += 1) {
+    for (const queue of queues) {
+      const item = queue[round];
+      if (item !== undefined) out.push(item);
+    }
+  }
+  return out;
+}
+
+/**
+ * Up to the cap from one pattern, chosen for spread rather than alphabet.
+ *
+ * Taking the first twelve of an alphabetical list filled the horizontal-push
+ * pattern with "Alternating Double Dumbbell …" and "Alternating Double
+ * Kettlebell …" variants and left out the plain barbell bench press, so no
+ * planner could build a flat-then-incline-then-decline chest day from it. The
+ * same cap would leave the hip-hinge pattern with its cleans and swings and no
+ * sumo deadlift, and the knee-dominant one, which has 1,300 exercises, with
+ * only lunges.
+ *
+ * Plain lifts come first: every exercise without a variation marker is offered
+ * before any with one. Within that tier the picks rotate across style first —
+ * bench angle for a press, which hinge for a hinge, squat or split squat or
+ * lunge for a knee lift — and across equipment within a style, so twelve slots
+ * hold one of each kind before a second of any. Lifts of no style the pool
+ * names (a clean, a leg curl) take only the room the named styles leave.
+ * `rows` arrives in the deterministic easiest-first order, which settles every
+ * tie the same way on every call.
+ */
+function pickVaried(rows: readonly PlanCandidate[]): PlanCandidate[] {
+  if (rows.length <= MAX_CANDIDATES_PER_PATTERN) return [...rows];
+
+  const tiers = new Map<number, PlanCandidate[]>();
+  for (const row of rows) {
+    const penalty = variationPenalty(row.name);
+    const tier = tiers.get(penalty);
+    if (tier) tier.push(row);
+    else tiers.set(penalty, [row]);
+  }
+
+  const picked: PlanCandidate[] = [];
+  for (const penalty of [...tiers.keys()].sort((a, b) => a - b)) {
+    const styles = groupInOrder(tiers.get(penalty) ?? [], styleOf);
+    const spreadByEquipment = (styleRows: readonly PlanCandidate[]) =>
+      interleave([...groupInOrder(styleRows, (row) => row.equipmentSlug).values()]);
+
+    const named = [...styles].filter(([style]) => style !== UNNAMED_STYLE);
+    const unnamed = styles.get(UNNAMED_STYLE) ?? [];
+
+    const ordered = [
+      ...interleave(named.map(([, styleRows]) => spreadByEquipment(styleRows))),
+      ...spreadByEquipment(unnamed),
+    ];
+    for (const row of ordered) {
+      picked.push(row);
+      if (picked.length === MAX_CANDIDATES_PER_PATTERN) return picked;
+    }
+  }
+
+  return picked;
 }
 
 /** The pool grouped by the template role each candidate's pattern plays. */

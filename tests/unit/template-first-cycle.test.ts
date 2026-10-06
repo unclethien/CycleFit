@@ -11,6 +11,12 @@ import {
   slugsForBucket,
   type TemplateBucket,
 } from "@/domain/planning/pattern-slugs";
+import {
+  LOW_IMPACT_CARDIO_EXPLANATION,
+  cardioRow,
+} from "@/domain/planning/cardio-block";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { budgetFloorMinutes, timedDay } from "@/domain/planning/fill-to-budget";
 import { templateFirstCycle, weekShape } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
@@ -210,13 +216,30 @@ describe("templateFirstCycle", () => {
 
   it("repeats week one in week two", () => {
     const draft = templateFirstCycle(profile(), POOL, STARTS_ON);
+    // Week two's groups are re-keyed so ids stay unique across the cycle.
+    const unmarked = (id: string | null | undefined) => id?.replace(/~2$/, "") ?? id;
 
     for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
       const first = draft.days[dayOffset];
       const second = draft.days[dayOffset + 7];
 
       expect(second?.dayOffset).toBe(dayOffset + 7);
-      expect({ ...second, dayOffset }).toEqual(first);
+      expect({
+        ...second,
+        dayOffset,
+        exercises: second?.exercises.map((exercise) => ({
+          ...exercise,
+          groupId: unmarked(exercise.groupId),
+        })),
+        ...(second?.groups
+          ? {
+              groups: second.groups.map((group) => ({
+                ...group,
+                id: unmarked(group.id) as string,
+              })),
+            }
+          : {}),
+      }).toEqual(first);
     }
   });
 
@@ -253,8 +276,176 @@ describe("templateFirstCycle", () => {
     const buckets = (pushDay?.exercises ?? []).map((exercise) =>
       bucketFor(byId.get(exercise.exerciseId)?.patternSlug ?? ""),
     );
-    expect(buckets).toEqual(["push", "push", "push", "arms", "core"]);
+    expect(buckets).toEqual([
+      "push",
+      "push",
+      "push",
+      "push",
+      "arms",
+      "arms",
+      "core",
+      "core",
+      "core",
+    ]);
   });
+
+  it("orders a push day overall chest, upper chest, lower chest, then a fly", () => {
+    const chest: PlanCandidate[] = [
+      ["Barbell Decline Bench Press", "horizontal-push"],
+      ["Double Cable Chest Fly", "horizontal-adduction"],
+      ["Barbell Incline Bench Press", "horizontal-push"],
+      ["Barbell Bench Press", "horizontal-push"],
+    ].map(([name, patternSlug]) => ({
+      exerciseId: nextExerciseId(),
+      name: name as string,
+      modality: "strength",
+      laterality: "bilateral",
+      difficulty: "beginner",
+      patternSlug: patternSlug as string,
+      equipmentSlug: "barbell",
+    }));
+    const pool = [...chest, ...POOL];
+    const input = profile({ availableDays: WEEKDAYS.slice(0, 6) });
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+    const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+    const pushDay = draft.days.find((day) => day.name === "Push");
+
+    expect(
+      (pushDay?.exercises ?? [])
+        .slice(0, 4)
+        .map((exercise) => byId.get(exercise.exerciseId)?.name),
+    ).toEqual([
+      "Barbell Bench Press",
+      "Barbell Incline Bench Press",
+      "Barbell Decline Bench Press",
+      "Double Cable Chest Fly",
+    ]);
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("opens with a 15, 12, 10, 10 pyramid the user loads by hand", () => {
+    const draft = templateFirstCycle(profile(), POOL, STARTS_ON);
+    const [first, second] = draft.days[0]?.exercises ?? [];
+
+    for (const main of [first, second]) {
+      const reps = main?.plannedSets?.items.map((item) => item.reps) ?? [];
+      expect(reps.slice(0, 4)).toEqual([15, 12, 10, 10]);
+      // A set added to fill the session repeats the last one.
+      expect(reps.slice(4).every((rep) => rep === 10)).toBe(true);
+      expect(main?.sets).toBe(reps.length);
+      expect(main?.progressionStrategy).toBe("manual");
+      expect(main?.groupId ?? null).toBeNull();
+    }
+  });
+
+  it("pairs the arm work as a superset and finishes on a core circuit", () => {
+    const draft = templateFirstCycle(
+      profile({ availableDays: WEEKDAYS.slice(0, 6) }),
+      POOL,
+      STARTS_ON,
+    );
+    const pushDay = draft.days.find((day) => day.name === "Push");
+    const groups = pushDay?.groups ?? [];
+
+    expect(groups.map((group) => [group.kind, group.label])).toEqual([
+      ["superset", "Triceps"],
+      ["circuit", "Core"],
+    ]);
+    for (const group of groups) {
+      const members = (pushDay?.exercises ?? []).filter(
+        (exercise) => exercise.groupId === group.id,
+      );
+      expect(members.length).toBeGreaterThanOrEqual(2);
+      for (const member of members) {
+        expect(member.sets).toBe(group.rounds);
+        expect(member.restSeconds).toBe(0);
+      }
+    }
+    expect(pushDay?.exercises.at(-1)?.groupId).toBe(groups.at(-1)?.id);
+  });
+
+  it("never hands cardio a carry slot", () => {
+    const treadmill: PlanCandidate = {
+      exerciseId: nextExerciseId(),
+      name: "Treadmill Walk",
+      modality: "cardio",
+      laterality: "bilateral",
+      difficulty: "beginner",
+      patternSlug: "locomotion",
+      equipmentSlug: "treadmill",
+    };
+    const pool = [
+      treadmill,
+      ...POOL.filter((candidate) => bucketFor(candidate.patternSlug) !== "carry"),
+    ];
+    const draft = templateFirstCycle(
+      profile({ availableDays: WEEKDAYS.slice(0, 4) }),
+      pool,
+      STARTS_ON,
+    );
+
+    expect(
+      draft.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),
+    ).not.toContain(treadmill.exerciseId);
+    expect(draft.warnings).toContain(
+      "No carry exercises are available with the equipment on hand.",
+    );
+  });
+
+  for (const budget of [45, 60, 90, 120]) {
+    for (let workoutsPerWeek = 2; workoutsPerWeek <= 6; workoutsPerWeek += 1) {
+      it(`fills ${String(workoutsPerWeek)} workouts toward a ${String(budget)}-minute session without going over`, () => {
+        const input = profile({
+          availableDays: WEEKDAYS.slice(0, 6),
+          workoutsPerWeek,
+          maxWorkoutMinutes: budget,
+        });
+        const draft = templateFirstCycle(input, POOL, STARTS_ON);
+
+        for (const day of trainingDays(draft)) {
+          const minutes = estimateDayMinutes(timedDay(day, POOL));
+          expect(minutes).toBeLessThanOrEqual(budget);
+          if (minutes < budgetFloorMinutes(budget)) {
+            expect(draft.warnings.some((warning) => warning.startsWith(day.name))).toBe(
+              true,
+            );
+          }
+        }
+        expect(validateFirstCycle(draft, contextFor(input)).ok).toBe(true);
+      });
+    }
+  }
+
+  it("fills a 90-minute full-body day into the band", () => {
+    const draft = templateFirstCycle(
+      profile({ maxWorkoutMinutes: 90 }),
+      POOL,
+      STARTS_ON,
+    );
+
+    for (const day of trainingDays(draft)) {
+      expect(estimateDayMinutes(timedDay(day, POOL))).toBeGreaterThanOrEqual(77);
+    }
+    expect(draft.warnings).toEqual([]);
+  });
+
+  for (const experience of ["beginner", "intermediate", "advanced"] as const) {
+    for (const dayCount of [3, 4, 6]) {
+      it(`builds a ${experience} ${String(dayCount)}-day week the gates accept at 90 minutes`, () => {
+        const input = profile({
+          experience,
+          availableDays: WEEKDAYS.slice(0, dayCount),
+          maxWorkoutMinutes: 90,
+        });
+        const draft = templateFirstCycle(input, POOL, STARTS_ON);
+
+        expect(planDraftSchema.safeParse(draft).success).toBe(true);
+        const result = validateFirstCycle(draft, contextFor(input));
+        if (!result.ok) expect(result.errors).toEqual([]);
+        expect(result.ok).toBe(true);
+      });
+    }
+  }
 
   it("holds a core slot for time and presses a push slot for reps", () => {
     const draft = templateFirstCycle(profile(), POOL, STARTS_ON);
@@ -276,8 +467,8 @@ describe("templateFirstCycle", () => {
     expect(core?.targetRir).toBeNull();
     expect(core?.progressionStrategy).toBe("time_progression");
 
-    expect(push?.repMin).toBe(8);
-    expect(push?.repMax).toBe(12);
+    expect(push?.repMin).toBe(10);
+    expect(push?.repMax).toBe(15);
     expect(push?.targetRir).toBe(2);
     expect(push?.targetDurationSeconds).toBeNull();
   });
@@ -363,6 +554,189 @@ describe("templateFirstCycle", () => {
   });
 });
 
+describe("templateFirstCycle naming the exact lift", () => {
+  const lift = (
+    name: string,
+    patternSlug: string,
+    equipmentSlug = "barbell",
+  ): PlanCandidate => ({
+    exerciseId: nextExerciseId(),
+    name,
+    modality: "strength",
+    laterality: "bilateral",
+    difficulty: "beginner",
+    patternSlug,
+    equipmentSlug,
+  });
+
+  /** What a commercial gym's pool holds for the lower body, listed squat-first. */
+  const lowerBody = () => [
+    lift("Barbell High Bar Back Squat", "knee-dominant"),
+    lift("Barbell Front Rack Squat", "knee-dominant"),
+    lift("Dumbbell Goblet Squat", "knee-dominant", "dumbbell"),
+    lift("Barbell Back Rack Cossack Squat", "knee-dominant"),
+    lift("Barbell Back Rack Split Squat", "knee-dominant"),
+    lift("Barbell Lunge", "knee-dominant"),
+    lift("Dumbbell Step Up", "knee-dominant", "dumbbell"),
+    lift("Barbell Good Morning", "hip-hinge"),
+    lift("Barbell Sumo Deadlift", "hip-hinge"),
+    lift("Barbell Conventional Deadlift", "hip-hinge"),
+    lift("Barbell Romanian Deadlift", "hip-hinge"),
+    lift("Barbell Rack Pull", "hip-hinge"),
+    lift("Barbell Hip Thrust", "hip-extension"),
+  ];
+
+  const namesOn = (
+    draft: PlanDraftPayload,
+    pool: readonly PlanCandidate[],
+    dayName: string,
+  ) => {
+    const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+    return (draft.days.find((day) => day.name === dayName)?.exercises ?? []).map(
+      (exercise) => byId.get(exercise.exerciseId)?.name,
+    );
+  };
+
+  /** Whether `expected` appears in `names` in that order; filling a day may add rows between. */
+  const inOrder = (names: readonly (string | undefined)[], expected: string[]) => {
+    let from = 0;
+    return expected.every((name) => {
+      const at = names.indexOf(name, from);
+      from = at + 1;
+      return at !== -1;
+    });
+  };
+
+  const split = (days: number) =>
+    profile({ availableDays: WEEKDAYS.slice(0, days), maxWorkoutMinutes: 60 });
+
+  it("runs a leg day sumo deadlift, squat, Romanian deadlift, hip extension, then a split squat superset", () => {
+    const pool = [...lowerBody(), ...POOL];
+    const input = split(6);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+
+    const names = namesOn(draft, pool, "Legs");
+    expect(
+      inOrder(names, [
+        "Barbell Sumo Deadlift",
+        "Barbell High Bar Back Squat",
+        "Barbell Romanian Deadlift",
+        "Barbell Hip Thrust",
+        "Barbell Back Rack Split Squat",
+        "Barbell Lunge",
+      ]),
+    ).toBe(true);
+    // The superset closes the day, split squat first.
+    expect(names.slice(-2)).toEqual(["Barbell Back Rack Split Squat", "Barbell Lunge"]);
+    const legs = draft.days.find((day) => day.name === "Legs");
+    expect(legs?.groups?.map((group) => [group.kind, group.label])).toEqual([
+      ["superset", "Legs"],
+    ]);
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("keeps a leg day to knee and hinge work", () => {
+    const pool = [...lowerBody(), ...POOL];
+    const draft = templateFirstCycle(split(6), pool, STARTS_ON);
+    const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+    const legs = draft.days.find((day) => day.name === "Legs");
+
+    for (const exercise of legs?.exercises ?? []) {
+      expect(["knee", "hinge"]).toContain(
+        bucketFor(byId.get(exercise.exerciseId)?.patternSlug ?? ""),
+      );
+    }
+  });
+
+  it("opens a leg day on a conventional deadlift when the pool has no sumo", () => {
+    const pool = [
+      ...lowerBody().filter((candidate) => !candidate.name.includes("Sumo")),
+      ...POOL,
+    ];
+    const draft = templateFirstCycle(split(6), pool, STARTS_ON);
+
+    expect(namesOn(draft, pool, "Legs").slice(0, 2)).toEqual([
+      "Barbell Conventional Deadlift",
+      "Barbell High Bar Back Squat",
+    ]);
+  });
+
+  it("opens on a loaded lift rather than a bodyweight one listed first", () => {
+    const pool = [
+      {
+        ...lift("Bodyweight Face the Wall Squat", "knee-dominant", "bodyweight"),
+        modality: "bodyweight",
+      },
+      // Filed as strength by the importer, but it takes no weight either.
+      lift("Bodyweight Squat to Bench", "knee-dominant", "bodyweight"),
+      ...lowerBody(),
+      ...POOL,
+    ];
+    const draft = templateFirstCycle(split(4), pool, STARTS_ON);
+    const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+    const openers = draft.days
+      .filter((day) => day.name === "Lower")
+      .map((day) => byId.get(day.exercises[0]?.exerciseId ?? "")?.name);
+
+    expect(openers.length).toBeGreaterThan(1);
+    expect(openers).not.toContain("Bodyweight Face the Wall Squat");
+    expect(openers).not.toContain("Bodyweight Squat to Bench");
+  });
+
+  it("still gives a leg day a hinge when no deadlift is on hand", () => {
+    const pool = [
+      ...lowerBody().filter((candidate) => !/Sumo|Conventional/.test(candidate.name)),
+      ...POOL,
+    ];
+    const input = split(6);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+    const names = namesOn(draft, pool, "Legs");
+
+    expect(names.length).toBeGreaterThanOrEqual(6);
+    expect(names).toContain("Barbell Romanian Deadlift");
+    expect(new Set(names).size).toBe(names.length);
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("closes a pull day's compounds on a rack pull, or a conventional deadlift without one", () => {
+    const pool = [...lowerBody(), ...POOL];
+    const withRackPull = templateFirstCycle(split(6), pool, STARTS_ON);
+    expect(namesOn(withRackPull, pool, "Pull")[2]).toBe("Barbell Rack Pull");
+
+    const noRackPull = [
+      ...lowerBody().filter((candidate) => !candidate.name.includes("Rack Pull")),
+      ...POOL,
+    ];
+    const draft = templateFirstCycle(split(6), noRackPull, STARTS_ON);
+    expect(namesOn(draft, noRackPull, "Pull")[2]).toBe("Barbell Conventional Deadlift");
+  });
+
+  it("runs a lower day squat, deadlift, split squat, Romanian deadlift", () => {
+    const pool = [...lowerBody(), ...POOL];
+    const input = split(4);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+
+    expect(namesOn(draft, pool, "Lower").slice(0, 4)).toEqual([
+      "Barbell High Bar Back Squat",
+      "Barbell Conventional Deadlift",
+      "Barbell Back Rack Split Squat",
+      "Barbell Romanian Deadlift",
+    ]);
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("names a squat and a Romanian deadlift on a full-body day", () => {
+    const pool = [...lowerBody(), ...POOL];
+    const input = split(3);
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+    const names = namesOn(draft, pool, "Full body A");
+
+    expect(names[0]).toBe("Barbell High Bar Back Squat");
+    expect(names[2]).toBe("Barbell Romanian Deadlift");
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+});
+
 describe("templateFirstCycle for a first cycle through the nearest Sunday", () => {
   it.each([
     ["2026-09-09", 12],
@@ -400,5 +774,159 @@ describe("templateFirstCycle for a first cycle through the nearest Sunday", () =
     );
     expect(draft.summary).toMatch(/^Your first cycle of /);
     expect(draft.summary).not.toContain("Two weeks");
+  });
+});
+
+describe("templateFirstCycle with cardio after lifting", () => {
+  const treadmill: PlanCandidate = {
+    exerciseId: nextExerciseId(),
+    name: "Treadmill Walk",
+    modality: "cardio",
+    laterality: "bilateral",
+    difficulty: "beginner",
+    patternSlug: "locomotion",
+    equipmentSlug: "treadmill",
+  };
+  const inclineWalk: PlanCandidate = {
+    ...treadmill,
+    exerciseId: nextExerciseId(),
+    name: "Incline Treadmill Walk (12-3-30)",
+  };
+  const withTreadmill = [...POOL, treadmill, inclineWalk];
+  const byId = new Map(
+    withTreadmill.map((candidate) => [candidate.exerciseId, candidate]),
+  );
+  const isCardio = (exerciseId: string) => byId.get(exerciseId)?.modality === "cardio";
+  const minutes = (day: PlanDraftPayload["days"][number]) =>
+    estimateDayMinutes(timedDay(day, withTreadmill));
+
+  const sixDays = (overrides: Partial<PlannerProfile> = {}) =>
+    profile({
+      availableDays: WEEKDAYS.slice(0, 6),
+      maxWorkoutMinutes: 90,
+      includeCardio: true,
+      ...overrides,
+    });
+
+  it("ends every training day with one cardio block, a low-impact one on the leg day", () => {
+    expect(weekShape(6).label).toBe("push, pull, legs");
+    const input = sixDays();
+    const draft = templateFirstCycle(input, withTreadmill, STARTS_ON);
+    expect(new Set(trainingDays(draft).map((day) => day.name))).toEqual(
+      new Set(["Push", "Pull", "Legs"]),
+    );
+
+    for (const day of trainingDays(draft)) {
+      const cardio = day.exercises.filter((exercise) => isCardio(exercise.exerciseId));
+      const total = minutes(day);
+      expect(total).toBeLessThanOrEqual(90);
+
+      expect(cardio).toEqual([
+        day.name === "Legs"
+          ? cardioRow(inclineWalk, LOW_IMPACT_CARDIO_EXPLANATION)
+          : cardioRow(treadmill),
+      ]);
+      // After every lift and superset, ahead of nothing but a closing circuit.
+      const at = day.exercises.findIndex((exercise) => isCardio(exercise.exerciseId));
+      const circuits = new Set(
+        (day.groups ?? [])
+          .filter((group) => group.kind === "circuit")
+          .map((group) => group.id),
+      );
+      for (const after of day.exercises.slice(at + 1)) {
+        expect(circuits.has(after.groupId ?? "")).toBe(true);
+      }
+      for (const before of day.exercises.slice(0, at)) {
+        expect(circuits.has(before.groupId ?? "")).toBe(false);
+      }
+
+      if (total < budgetFloorMinutes(90)) {
+        expect(draft.warnings.some((warning) => warning.startsWith(day.name))).toBe(
+          true,
+        );
+      } else {
+        expect(total).toBeGreaterThanOrEqual(77);
+      }
+    }
+
+    expect(planDraftSchema.safeParse(draft).success).toBe(true);
+    const result = validateFirstCycle(draft, contextFor(input, withTreadmill));
+    if (!result.ok) expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("fits every day's lifting into the hour the cardio leaves", () => {
+    const draft = templateFirstCycle(sixDays(), withTreadmill, STARTS_ON);
+
+    for (const day of trainingDays(draft)) {
+      const lifting = {
+        ...day,
+        exercises: day.exercises.filter((exercise) => !isCardio(exercise.exerciseId)),
+      };
+      expect(minutes(lifting)).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it("leaves a leg day without cardio, and says so, when nothing low-impact is on hand", () => {
+    const pool = [...POOL, treadmill];
+    const input = sixDays();
+    const draft = templateFirstCycle(input, pool, STARTS_ON);
+    const isRunning = (exerciseId: string) => exerciseId === treadmill.exerciseId;
+
+    for (const day of trainingDays(draft)) {
+      const count = day.exercises.filter((exercise) => isRunning(exercise.exerciseId));
+      expect(count).toHaveLength(day.name === "Legs" ? 0 : 1);
+    }
+    expect(draft.warnings).toContain(
+      "Cardio was left off Legs: no low-impact cardio suits your equipment.",
+    );
+    expect(validateFirstCycle(draft, contextFor(input, pool)).ok).toBe(true);
+  });
+
+  it("plans no cardio anywhere when the toggle is off", () => {
+    for (const includeCardio of [false, undefined]) {
+      const input = sixDays({ includeCardio });
+      const draft = templateFirstCycle(input, withTreadmill, STARTS_ON);
+
+      expect(
+        draft.days.flatMap((day) =>
+          day.exercises.filter((exercise) => isCardio(exercise.exerciseId)),
+        ),
+      ).toEqual([]);
+      expect(validateFirstCycle(draft, contextFor(input, withTreadmill)).ok).toBe(true);
+    }
+  });
+
+  it("leaves cardio off a session too short for it, and says so", () => {
+    const input = sixDays({ maxWorkoutMinutes: 60 });
+    const draft = templateFirstCycle(input, withTreadmill, STARTS_ON);
+
+    expect(
+      draft.days.flatMap((day) =>
+        day.exercises.filter((exercise) => isCardio(exercise.exerciseId)),
+      ),
+    ).toEqual([]);
+    expect(draft.warnings).toContain(
+      "Cardio was left off: it needs a session of at least 75 minutes, and yours is 60.",
+    );
+  });
+
+  it("never draws cardio into a carry slot, only into the block", () => {
+    const input = sixDays({ availableDays: WEEKDAYS.slice(0, 4) });
+    const draft = templateFirstCycle(input, withTreadmill, STARTS_ON);
+
+    expect(new Set(trainingDays(draft).map((day) => day.name))).toEqual(
+      new Set(["Upper", "Lower"]),
+    );
+    for (const day of trainingDays(draft)) {
+      const cardio = day.exercises.filter((exercise) => isCardio(exercise.exerciseId));
+      // The lower day is a leg day, so its block is the low-impact one.
+      expect(cardio).toEqual([
+        day.name === "Upper"
+          ? cardioRow(treadmill)
+          : cardioRow(inclineWalk, LOW_IMPACT_CARDIO_EXPLANATION),
+      ]);
+    }
+    expect(validateFirstCycle(draft, contextFor(input, withTreadmill)).ok).toBe(true);
   });
 });

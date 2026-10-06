@@ -410,6 +410,82 @@ describe("edit offers", () => {
     expect(substitutes.map((c) => c.exerciseId)).not.toContain(lungeId);
   });
 
+  it("never offers cardio as a substitute for a lift of the same pattern", async () => {
+    const cardioId = uuidv7();
+    await db.insert(exercises).values({
+      id: cardioId,
+      slug: `edit-cardio-${cardioId}`,
+      name: "Edit cardio fixture",
+      modality: "cardio",
+      difficulty: "beginner",
+      createdBy: ownerId,
+    });
+    await db
+      .insert(exerciseMovementPatterns)
+      .values({ exerciseId: cardioId, movementPatternId: patternId, rank: 1 });
+    await db
+      .insert(exerciseEquipment)
+      .values({ exerciseId: cardioId, equipmentId, role: "primary" });
+
+    const substitutes = (await offers()).substitutesByPlanned.get(plannedFuture) ?? [];
+    expect(substitutes.map((c) => c.exerciseId)).toContain(altSquatId);
+    expect(substitutes.map((c) => c.exerciseId)).not.toContain(cardioId);
+  });
+
+  it("offers a cardio row only cardio, though its own machine has left the pool", async () => {
+    const [unownedCardioId, ownedCardioId, machineId] = [uuidv7(), uuidv7(), uuidv7()];
+    await db.insert(equipment).values({
+      id: machineId,
+      slug: `edit-machine-${machineId}`,
+      name: `Edit machine ${machineId}`,
+    });
+    await db.insert(exercises).values(
+      [unownedCardioId, ownedCardioId].map((exerciseId) => ({
+        id: exerciseId,
+        slug: `edit-cardio-${exerciseId}`,
+        name: `Edit cardio ${exerciseId}`,
+        modality: "cardio" as const,
+        difficulty: "beginner" as const,
+        createdBy: ownerId,
+      })),
+    );
+    await db.insert(exerciseMovementPatterns).values(
+      [unownedCardioId, ownedCardioId].map((exerciseId) => ({
+        exerciseId,
+        movementPatternId: patternId,
+        rank: 1,
+      })),
+    );
+    await db.insert(exerciseEquipment).values([
+      { exerciseId: unownedCardioId, equipmentId: machineId, role: "primary" },
+      { exerciseId: ownedCardioId, equipmentId, role: "primary" },
+    ]);
+    await db
+      .update(plannedExercises)
+      .set({
+        exerciseId: unownedCardioId,
+        sets: 1,
+        repMin: null,
+        repMax: null,
+        targetLoadKg: null,
+        targetDurationSeconds: 1800,
+        restSeconds: 0,
+        progressionStrategy: "manual",
+      })
+      .where(eq(plannedExercises.id, plannedFuture));
+
+    try {
+      const substitutes =
+        (await offers()).substitutesByPlanned.get(plannedFuture) ?? [];
+      expect(substitutes.map((c) => c.exerciseId)).toEqual([ownedCardioId]);
+    } finally {
+      // The machine is this test's alone; the afterEach clears only the shared kit.
+      await db.delete(plannedExercises).where(eq(plannedExercises.id, plannedFuture));
+      await db.delete(exercises).where(eq(exercises.id, unownedCardioId));
+      await db.delete(equipment).where(eq(equipment.id, machineId));
+    }
+  });
+
   it("returns nothing for a cycle the user does not own", async () => {
     const [otherCycle] = await db
       .select()

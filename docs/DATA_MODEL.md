@@ -64,7 +64,8 @@ valid unexpired invite token (admin-generated link).
 unit_system enum(`imperial`,`metric`), height_cm int nullable (check: null or
 120-260), primary_goal text, training_experience
 enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
-available_days int[], workouts_per_week int nullable, max_workout_minutes int, recovery_preference text,
+available_days int[], workouts_per_week int nullable, max_workout_minutes int,
+include_cardio bool default false, recovery_preference text,
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
 effort_scale enum(`rir`,`rpe`), wake_lock_enabled bool default true,
 rest_timer_default_seconds int default 120, theme text default 'dark' (check
@@ -74,6 +75,12 @@ nullable, updated_at. (`onboarded_at` is stamped when onboarding is submitted �
 an explicit marker rather than a derivation from whether the answers happen to be
 populated, so clearing a goal in settings later does not read as "never
 onboarded".)
+
+`include_cardio` is the onboarding answer to "add thirty minutes of cardio after
+lifting" (migration `0025`). The stored value is the preference as given;
+whether a plan actually carries cardio also depends on the session length, and
+[`wantsCardio`](../src/domain/planning/day-kind.ts) is the one place that
+decides.
 
 Availability is a set of possible weekdays; desired frequency is a separate
 choice. The existing product range remains 2–7 workouts, bounded by distinct
@@ -138,6 +145,18 @@ exercise_sources nullable, external_source_id text, source_version text,
 attribution text, license text, created_at, updated_at.
 Note: unilateral is `laterality`, not a modality; `assisted` expressed via
 set-level assisted_load. Modality enum extension = additive migration.
+
+Built-in cardio (migration `0025`): the workbook has no cardio rows, so the
+migration adds the Locomotion movement pattern, the Treadmill, Stationary Bike,
+Rowing Machine and Bodyweight equipment, and four `cardio` exercises (treadmill
+walk or run, stationary bike, rowing machine, brisk walk or easy jog) under
+their own `CycleFit built-in` source. They are the only exercises the cardio
+block can place (PRODUCT_SPEC §7); every insert is idempotent. Migration `0026`
+adds the low-impact rows a leg day's block prefers under the same source: the
+12-3-30 incline treadmill walk, the elliptical, a brisk flat walk and the arm
+ergometer, with Elliptical and Arm Ergometer equipment. Each description holds
+the prescription and how to do it. See
+EXERCISE_IMPORT for how the importer treats them.
 
 **exercise_muscles** — exercise_id FK, muscle_id FK, role
 enum(`target`,`primary`,`secondary`,`tertiary`), PK(exercise_id, muscle_id, role).

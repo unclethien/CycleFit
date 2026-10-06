@@ -8,6 +8,7 @@ import type {
   PlannerProfile,
   PreviousCyclePromptData,
 } from "@/domain/planning/contract";
+import { cardioRow } from "@/domain/planning/cardio-block";
 import { foldFortnight } from "@/domain/planning/mirror-week";
 import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
 import {
@@ -1357,3 +1358,62 @@ function reviewInputWithRefresh() {
     },
   };
 }
+
+describe("validateNextCycle on the app's cardio block", () => {
+  /** Thursday of week one: its previous day carried the press and the pull only. */
+  const THURSDAY_OFFSET = 3;
+  const thursdayWith = (extra: PlanDraftExercise) =>
+    withDay(THURSDAY_OFFSET, [repRow(), rowRow({ sets: 4 }), extra]);
+
+  it("lets the block onto a day whose previous cycle had no cardio", () => {
+    expect(errorsOf(thursdayWith(cardioRow(JUMP_ROPE)))).toEqual([]);
+  });
+
+  it("lets the block onto every training day of the cycle", () => {
+    const days = compliantDays().map((day) =>
+      day.isRest
+        ? day
+        : { ...day, exercises: [...day.exercises, cardioRow(JUMP_ROPE)] },
+    );
+
+    expect(errorsOf(draft(days))).toEqual([]);
+  });
+
+  it("refuses a cardio row of any other length the review did not ask for", () => {
+    const errors = errorsOf(
+      thursdayWith({ ...cardioRow(JUMP_ROPE), targetDurationSeconds: 1200 }),
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.gate).toBe(11);
+    expect(errors[0]?.path).toBe(
+      `days[${String(THURSDAY_OFFSET)}].exercises[2].allowedActionId`,
+    );
+  });
+
+  it("refuses the block's shape on a strength exercise before the review gates", () => {
+    // Thirty minutes is not a target a strength exercise can record, so the
+    // gates every draft passes catch it first.
+    const errors = errorsOf(thursdayWith(cardioRow(CHEST_SUPPORTED_ROW)));
+
+    expect(errors.map((error) => [error.gate, error.path])).toEqual([
+      [7, `days[${String(THURSDAY_OFFSET)}].exercises[2]`],
+    ]);
+  });
+
+  it("refuses the block's shape on a held exercise the review did not ask for", () => {
+    const errors = errorsOf(thursdayWith(cardioRow(SIDE_PLANK)));
+
+    expect(errors.map((error) => [error.gate, error.path])).toEqual([
+      [11, `days[${String(THURSDAY_OFFSET)}].exercises[2].allowedActionId`],
+    ]);
+  });
+
+  it("refuses the block when it claims a review action", () => {
+    const errors = errorsOf(
+      thursdayWith({ ...cardioRow(JUMP_ROPE), allowedActionId: PLANK_HELD.id }),
+    );
+
+    expect(errors.map((error) => error.gate)).toContain(12);
+  });
+});

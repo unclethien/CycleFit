@@ -25,6 +25,21 @@ import {
 
 const MIGRATION = readFileSync("drizzle/0010_categorise-equipment.sql", "utf8");
 
+/**
+ * The cardio machines, which arrived after the curation pass with their
+ * category written on the insert: `(id, 'Name', 'slug', 'category')`.
+ */
+const CARDIO_EQUIPMENT = [
+  "drizzle/0025_cardio-catalog-and-profile-toggle.sql",
+  "drizzle/0026_low-impact-cardio-catalog.sql",
+]
+  .flatMap((file) => [
+    ...readFileSync(file, "utf8").matchAll(
+      /\(gen_random_uuid\(\), '[^']+', '([a-z-]+)', '([a-z-]+)'\)/g,
+    ),
+  ])
+  .map((match) => ({ slug: match[1] as string, category: match[2] as string }));
+
 const CATALOG: EquipmentCatalogItem[] = [
   { slug: "dumbbell", name: "Dumbbell", category: "commercial-gym" },
   { slug: "barbell", name: "Barbell", category: "commercial-gym" },
@@ -47,11 +62,12 @@ function gymType(id: GymTypeId) {
  * are slugs — and `bodyweight` is both, so filtering the bucket names out of
  * one flat match would delete the one slug every gym type has.
  */
-const REAL_SLUGS = new Set(
-  MIGRATION.split("--> statement-breakpoint").flatMap((statement) =>
+const REAL_SLUGS = new Set([
+  ...MIGRATION.split("--> statement-breakpoint").flatMap((statement) =>
     (statement.match(/'[a-z-]+'/g) ?? []).slice(1).map((quoted) => quoted.slice(1, -1)),
   ),
-);
+  ...CARDIO_EQUIPMENT.map((item) => item.slug),
+]);
 
 describe("curation migration pinned against the bucket list", () => {
   it("writes every known bucket exactly once and nothing else", () => {
@@ -60,6 +76,20 @@ describe("curation migration pinned against the bucket list", () => {
     );
 
     expect([...written].sort()).toEqual([...EQUIPMENT_CATEGORIES].sort());
+  });
+
+  it("files the cardio machines under a bucket the picker knows", () => {
+    expect(CARDIO_EQUIPMENT.map((item) => item.slug)).toEqual([
+      "treadmill",
+      "stationary-bike",
+      "rowing-machine",
+      "bodyweight",
+      "elliptical",
+      "arm-ergometer",
+    ]);
+    for (const item of CARDIO_EQUIPMENT) {
+      expect(EQUIPMENT_CATEGORIES as readonly string[]).toContain(item.category);
+    }
   });
 
   it("assigns the counts the accepted design settled on", () => {
@@ -84,7 +114,7 @@ describe("curation migration pinned against the bucket list", () => {
 describe("gym types", () => {
   it("name kit the catalog actually has", () => {
     // Pinned so a broken parse cannot turn the loop below into a no-op.
-    expect(REAL_SLUGS.size).toBe(39);
+    expect(REAL_SLUGS.size).toBe(44);
 
     // A typo here would ship a chip that ticks nothing and quietly shrink the
     // planner's candidate pool for anyone who pressed that gym.
@@ -105,15 +135,15 @@ describe("gym types", () => {
 
   it("hold the sizes the accepted design settled on", () => {
     expect(Object.fromEntries(GYM_TYPES.map((t) => [t.id, t.slugs.length]))).toEqual({
-      commercial: 26,
+      commercial: 31,
       home: 20,
-      hotel: 7,
+      hotel: 8,
       minimal: 6,
     });
   });
 
   it("select their kit, sorted, and only what this catalog carries", () => {
-    // The fixture holds five of the commercial gym's twenty-six slugs; the
+    // The fixture holds five of the commercial gym's thirty-one slugs; the
     // rest of its kit is absent from this catalog and must not reach the
     // selection just because the gym type names it.
     expect(gymTypeSelection(gymType("commercial"), CATALOG)).toEqual([

@@ -132,6 +132,7 @@ export async function findPlannerProfile(
       noveltyPreference: userProfiles.noveltyPreference,
       unitSystem: userProfiles.unitSystem,
       heightCm: userProfiles.heightCm,
+      includeCardio: userProfiles.includeCardio,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))
@@ -204,6 +205,7 @@ export type OnboardingState = {
   availableDays: number[] | null;
   workoutsPerWeek?: number | null;
   maxWorkoutMinutes: number | null;
+  includeCardio: boolean;
   equipmentSlugs: string[];
   restrictions: { description: string; movementPatternSlug: string | null }[];
 };
@@ -216,6 +218,7 @@ export async function findOnboardingState(
       onboardedAt: userProfiles.onboardedAt,
       unitSystem: userProfiles.unitSystem,
       heightCm: userProfiles.heightCm,
+      includeCardio: userProfiles.includeCardio,
       effortScale: userProfiles.effortScale,
       noveltyPreference: userProfiles.noveltyPreference,
       primaryGoal: userProfiles.primaryGoal,
@@ -509,6 +512,9 @@ export async function saveOnboarding(
         ...(input.heightCm === undefined ? {} : { heightCm: input.heightCm }),
         ...merged,
         maxWorkoutMinutes: input.maxWorkoutMinutes,
+        ...(input.includeCardio === undefined
+          ? {}
+          : { includeCardio: input.includeCardio }),
         onboardedAt,
         // Set explicitly rather than by `$onUpdate`, matching the rest of the
         // repository layer, so the stamp does not depend on Drizzle's hook

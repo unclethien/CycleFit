@@ -1,6 +1,7 @@
 import type { Unit } from "@/domain/progression/policies";
 import type { AllowedActionKind } from "@/lib/reviews/contract";
 
+import { isCardioBlockRow } from "./cardio-block";
 import type { PlanDraftPayload } from "./contract";
 import type { TargetBundle } from "./edit-permissions";
 import {
@@ -267,6 +268,20 @@ export function validateNextCycle(
           `${path}.sourceType`,
           `Exercise ${row.exerciseId} has source type "${row.sourceType}"; a planned cycle may only carry established, progression, inspiration or refresh exercises.`,
         );
+      }
+
+      /*
+       * The app's cardio block answers to the user's toggle rather than to the
+       * review: it is placed afresh on every cycle, so turning cardio on adds
+       * a row no previous day had. Only its exact shape on a cardio exercise
+       * passes here, with no action claimed; any other unrequested row is still
+       * the substitution it would have been.
+       */
+      if (
+        row.allowedActionId === null &&
+        isCardioBlockRow(row, context.candidatesById.get(row.exerciseId))
+      ) {
+        continue;
       }
 
       if (row.allowedActionId === null) {

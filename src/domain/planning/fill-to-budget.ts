@@ -1,0 +1,361 @@
+import type {
+  PlanCandidate,
+  PlanDraftDay,
+  PlanDraftExercise,
+  PlannerProfile,
+} from "./contract";
+import { strengthBudgetMinutes } from "./day-kind";
+import { estimateDayMinutes } from "./estimate-duration";
+import { bucketFor } from "./pattern-slugs";
+import { planExercise } from "./prescribe-exercise";
+
+/**
+ * Brings a short training day up to the time the user said they have.
+ *
+ * Gate 9 is a ceiling, and the planners only ever trimmed toward it, so a
+ * 90-minute session came back as 55 to 65 minutes of work and the user filled
+ * the rest themselves. A day now aims for a band — 85% of the budget up to the
+ * whole of it — and this is what holds the floor: it runs after a model or the
+ * template has written the day and before the gates judge it, so a short draft
+ * is topped up rather than thrown away.
+ *
+ * It only ever adds, and only in ways the gates already accept: one more set
+ * on a row, one more round on a superset or circuit (every member at once, so
+ * sets still equal rounds), and a few more accessories from the same pool the
+ * day was drawn from. It fills the way a trainer would: every row up to four
+ * sets first, then more exercises, and only then a fifth set. The estimator is
+ * the only ruler, the same one gate 9 uses, so nothing filled here can be
+ * refused there for running long.
+ *
+ * A day it cannot bring into the band is left as it is with a warning. A
+ * shortfall is the honest answer when the pool is thin; a gate error would
+ * throw away a plan that is merely short.
+ */
+
+/** The share of the budget a training day aims for at the least. */
+export const BUDGET_FLOOR_SHARE = 0.85;
+
+/** Sets a row or rounds a group grows to before the day gets another exercise. */
+export const TRAINER_SETS = 4;
+
+/** Sets a row or rounds a group may grow to. Past five, more of the same is not a better day. */
+export const MAX_FILLED_SETS = 5;
+
+/** Accessories a short day may gain. Past three, the day is a different day. */
+export const MAX_ADDED_ACCESSORIES = 3;
+
+/** The bottom of the band, in whole minutes: 77 for a 90-minute budget. */
+export function budgetFloorMinutes(maxWorkoutMinutes: number): number {
+  return Math.ceil(maxWorkoutMinutes * BUDGET_FLOOR_SHARE);
+}
+
+/** A day's rows and groups as the estimator reads them, with each row's laterality. */
+export function timedDay(
+  day: Pick<PlanDraftDay, "exercises" | "groups">,
+  pool: readonly PlanCandidate[],
+) {
+  return {
+    exercises: day.exercises.map((exercise) => ({
+      ...exercise,
+      laterality: pool.find((candidate) => candidate.exerciseId === exercise.exerciseId)
+        ?.laterality,
+    })),
+    groups: day.groups,
+  };
+}
+
+function minutesOf(day: PlanDraftDay, pool: readonly PlanCandidate[]): number {
+  return estimateDayMinutes(timedDay(day, pool));
+}
+
+/**
+ * One more set on a row; a planned-set sequence repeats its last working set,
+ * so a sequence that happens to end on a warm-up does not grow another one.
+ */
+function withExtraSet(exercise: PlanDraftExercise): PlanDraftExercise {
+  const items = exercise.plannedSets?.items ?? [];
+  const last = items.findLast((item) => item.role === "working") ?? items.at(-1);
+
+  return {
+    ...exercise,
+    sets: exercise.sets + 1,
+    ...(exercise.plannedSets && last
+      ? {
+          plannedSets: {
+            ...exercise.plannedSets,
+            items: [...items, { ...last, setNumber: items.length + 1 }],
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * What can grow, in the day's order: each ungrouped row on its own, and each
+ * group as one unit. Day order is priority order — the main lifts open the day,
+ * so they take the first extra set, and the cardio block trims from the end.
+ */
+export function growthUnits(
+  day: PlanDraftDay,
+): { groupId: string | null; index: number }[] {
+  const groupIds = new Set((day.groups ?? []).map((group) => group.id));
+  const seen = new Set<string>();
+  const units: { groupId: string | null; index: number }[] = [];
+
+  day.exercises.forEach((exercise, index) => {
+    const groupId = exercise.groupId ?? null;
+    if (groupId === null || !groupIds.has(groupId)) {
+      units.push({ groupId: null, index });
+    } else if (!seen.has(groupId)) {
+      seen.add(groupId);
+      units.push({ groupId, index });
+    }
+  });
+
+  return units;
+}
+
+/** The day with one more set or round on a unit, or null when it is already at `cap`. */
+function grow(
+  day: PlanDraftDay,
+  unit: { groupId: string | null; index: number },
+  cap: number,
+): PlanDraftDay | null {
+  if (unit.groupId === null) {
+    const exercise = day.exercises[unit.index] as PlanDraftExercise;
+    if (exercise.sets >= cap) return null;
+
+    return {
+      ...day,
+      exercises: day.exercises.map((row, index) =>
+        index === unit.index ? withExtraSet(row) : row,
+      ),
+    };
+  }
+
+  const group = day.groups?.find((candidate) => candidate.id === unit.groupId);
+  if (!group || group.rounds >= cap) return null;
+
+  return {
+    ...day,
+    groups: day.groups?.map((candidate) =>
+      candidate.id === group.id
+        ? { ...candidate, rounds: candidate.rounds + 1 }
+        : candidate,
+    ),
+    exercises: day.exercises.map((row) =>
+      row.groupId === group.id ? withExtraSet(row) : row,
+    ),
+  };
+}
+
+/**
+ * Adds sets and rounds one at a time, a pass over the day at a time, until the
+ * day reaches the floor or nothing more fits under the ceiling.
+ *
+ * A pass gives every unit one more before any gets a second, so the extra time
+ * spreads across the day instead of piling five sets onto the opening lift.
+ */
+function addSets(
+  day: PlanDraftDay,
+  budget: number,
+  floor: number,
+  pool: readonly PlanCandidate[],
+  cap: number,
+): PlanDraftDay {
+  let current = day;
+  let minutes = minutesOf(current, pool);
+  let grew = true;
+
+  while (minutes < floor && grew) {
+    grew = false;
+
+    for (const unit of growthUnits(current)) {
+      const next = grow(current, unit, cap);
+      if (next === null) continue;
+
+      const nextMinutes = minutesOf(next, pool);
+      if (nextMinutes > budget) continue;
+
+      current = next;
+      minutes = nextMinutes;
+      grew = true;
+      if (minutes >= floor) break;
+    }
+  }
+
+  return current;
+}
+
+/**
+ * The buckets a day's own lifts come from, most-used first, earliest first on
+ * a tie: a push day leans on push, a full-body day on squat, press, hinge and
+ * row in the order it trains them.
+ */
+function bucketsOf(day: PlanDraftDay, pool: readonly PlanCandidate[]): string[] {
+  const byId = new Map(pool.map((candidate) => [candidate.exerciseId, candidate]));
+  const counts = new Map<string, number>();
+
+  for (const exercise of day.exercises.filter((row) => ungrouped(day, row))) {
+    const candidate = byId.get(exercise.exerciseId);
+    if (!candidate) continue;
+    const bucket = bucketFor(candidate.patternSlug);
+    if (bucket === "other") continue;
+    counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+  }
+
+  return [...counts.entries()].sort(([, a], [, b]) => b - a).map(([bucket]) => bucket);
+}
+
+function ungrouped(day: PlanDraftDay, exercise: PlanDraftExercise): boolean {
+  return (
+    exercise.groupId == null ||
+    !(day.groups ?? []).some((group) => group.id === exercise.groupId)
+  );
+}
+
+/**
+ * One more accessory, from a bucket the day already trains.
+ *
+ * `turn` rotates through the day's buckets, so a full-body day gains a squat,
+ * then a press, then a hinge, rather than three squats; a push day gains more
+ * pressing. The row goes in after the last ungrouped row, ahead of the
+ * superset and the circuit, which is where a trainer would put it. Cardio is
+ * never added: it is placed as its own block, not drawn as a lift.
+ */
+function addAccessory(
+  day: PlanDraftDay,
+  buckets: readonly string[],
+  turn: number,
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): PlanDraftDay | null {
+  const used = new Set(day.exercises.map((exercise) => exercise.exerciseId));
+
+  for (let step = 0; step < buckets.length; step += 1) {
+    const bucket = buckets[(turn + step) % buckets.length];
+
+    for (const candidate of pool) {
+      if (candidate.modality === "cardio") continue;
+      if (used.has(candidate.exerciseId)) continue;
+      if (bucketFor(candidate.patternSlug) !== bucket) continue;
+
+      const planned = planExercise(candidate, profile, "accessory");
+      if (!planned) continue;
+
+      const firstGrouped = day.exercises.findIndex(
+        (exercise) => !ungrouped(day, exercise),
+      );
+      const at = firstGrouped === -1 ? day.exercises.length : firstGrouped;
+      return {
+        ...day,
+        exercises: [
+          ...day.exercises.slice(0, at),
+          { ...planned, groupId: null },
+          ...day.exercises.slice(at),
+        ],
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The day brought as close to the band as the pool allows, never over the
+ * budget. A rest day, an empty day, or one already in the band is returned as
+ * it came.
+ */
+export function fillDayToBudget(
+  day: PlanDraftDay,
+  budget: number,
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): PlanDraftDay {
+  if (day.isRest || day.exercises.length === 0) return day;
+
+  const floor = budgetFloorMinutes(budget);
+  if (minutesOf(day, pool) >= floor) return day;
+
+  let current = addSets(day, budget, floor, pool, TRAINER_SETS);
+  const buckets = bucketsOf(day, pool);
+
+  for (
+    let turn = 0;
+    turn < MAX_ADDED_ACCESSORIES && minutesOf(current, pool) < floor;
+    turn += 1
+  ) {
+    const widened = addAccessory(current, buckets, turn, profile, pool);
+    if (widened === null || minutesOf(widened, pool) > budget) break;
+    current = addSets(widened, budget, floor, pool, TRAINER_SETS);
+  }
+
+  return addSets(current, budget, floor, pool, MAX_FILLED_SETS);
+}
+
+const SHORTFALL =
+  / plans about \d+ of (?:your|the) \d+ minutes(?: left for lifting)?; add an exercise of your own to use the rest\.$/;
+
+/** Whether a warning is one `shortfallWarning` wrote, so a re-fill can replace it. */
+export function isShortfallWarning(warning: string): boolean {
+  return SHORTFALL.test(warning);
+}
+
+/**
+ * What a day that is still short says to the user, or null when it is in the
+ * band. `liftingOnly` names the budget as what the cardio leaves, so a user
+ * with a 90-minute session is not told their day has 60.
+ *
+ * It does not say why: a thin pool and the caps on sets and added exercises
+ * stop a fill alike, and either way the answer is the user's own exercise.
+ */
+export function shortfallWarning(
+  day: PlanDraftDay,
+  budget: number,
+  pool: readonly PlanCandidate[],
+  liftingOnly = false,
+): string | null {
+  if (day.isRest || day.exercises.length === 0) return null;
+
+  const minutes = minutesOf(day, pool);
+  if (minutes >= budgetFloorMinutes(budget)) return null;
+
+  const of = liftingOnly
+    ? `the ${String(budget)} minutes left for lifting`
+    : `your ${String(budget)} minutes`;
+  return `${day.name} plans about ${String(minutes)} of ${of}; add an exercise of your own to use the rest.`;
+}
+
+/**
+ * Every training day filled to its lifting budget — the whole session with
+ * cardio off, the session less the cardio block when it is on — with a warning
+ * for each one still short.
+ *
+ * The days are expected without the cardio block: it is placed after the
+ * fill, into the time the budget left for it.
+ *
+ * Warnings are deduplicated by their words, so a week repeated across the
+ * cycle says each short day once.
+ */
+export function fillDaysToBudget(
+  days: readonly PlanDraftDay[],
+  profile: PlannerProfile,
+  pool: readonly PlanCandidate[],
+): { days: PlanDraftDay[]; warnings: string[] } {
+  const warnings = new Set<string>();
+  const budget = strengthBudgetMinutes(profile);
+
+  const filled = days.map((day) => {
+    const result = fillDayToBudget(day, budget, profile, pool);
+    const warning = shortfallWarning(
+      result,
+      budget,
+      pool,
+      budget < profile.maxWorkoutMinutes,
+    );
+    if (warning) warnings.add(warning);
+    return result;
+  });
+
+  return { days: filled, warnings: [...warnings] };
+}

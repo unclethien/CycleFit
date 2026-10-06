@@ -77,7 +77,16 @@ approval):
 8. All numeric fields within bounds: rep min/max, load, duration, distance,
    RIR/RPE, rest seconds, sets — sane domain ranges, never AI-suggested
    values outside what the deterministic engine would ever configure.
-9. Per-day estimated duration within the user's `max_workout_minutes`.
+9. Per-day estimated duration within the user's `max_workout_minutes`. This is
+   a ceiling and only a ceiling. The planners aim a training day at 85 to 100
+   percent of it, but the floor is held by the fill that runs before the gates
+   ([`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts)), not by
+   this gate: a day the fill cannot bring into the band is stored short with a
+   warning, since a gate error would throw away a plan that is merely short.
+   The prompt states the band as its rule 9. The fill is a first-cycle step; a
+   next cycle is not filled, because gates 11 and 12 cap each row at what the
+   review offered, and the next-cycle prompt says its rule 10 wins over the
+   band's floor.
 10. Volume limits — **deferred, deliberately not a separate gate.** What bounds
     volume is gate 11: a row may carry only the numbers its named action
     proposed, or last cycle's where the action proposes none, and a replacement
@@ -141,6 +150,21 @@ approval):
 14. No historical mutation: validation runs against a plan targeting future
     `training_cycles`/`workout_days` only; nothing in the pipeline can write
     to a completed session, log, or past cycle.
+
+One exception runs through gates 11-13 on a next cycle: the app's own cardio
+block. It answers to the user's toggle rather than to the review, and it is
+placed afresh on every cycle, so turning cardio on adds a row no previous day
+had. A row that names no action and matches the block's exact shape on a
+cardio-modality exercise (`isCardioBlockRow` in
+[`cardio-block.ts`](../src/domain/planning/cardio-block.ts): one set of 1800
+seconds, no reps, effort or load, no rest, ungrouped, manual progression)
+passes the row checks in
+[`validate-next-cycle.ts`](../src/domain/planning/validate-next-cycle.ts)
+without a baseline. The exemption is the shape and nothing wider: change any
+target and the row is an ordinary unrequested one, which is still the
+substitution gate 11 refuses. Dropping a row was already legal, so a day that
+loses its cardio needs no exemption. The block is never offered to the model,
+and the app strips and re-places it after the model answers.
 
 Gates 11-13 apply only to a plan drafted from a cycle review. A first cycle has
 no previous fortnight to hold a target to and no `allowed_actions` to name, so
@@ -451,7 +475,9 @@ server itself will fetch. Both are checked before anything is stored.
   rather than their text.
 - **Planner input allowlist.** `generateWorkoutPlan` input is limited to the
   fields PRODUCT_SPEC §18 lists: goal, experience, schedule, equipment,
-  session length, height in centimetres, the last seven weigh-ins in
+  session length, whether the app adds cardio (`includeCardio`, sent as
+  whether cardio is actually planned, so a session too short for it reads as
+  off), height in centimetres, the last seven weigh-ins in
   kilograms, previous cycle, cycle review, progression state, allowed
   actions, pain flags, recovery, history, preferences, approved inspiration,
   novelty. The profile half of that list is named field by field in

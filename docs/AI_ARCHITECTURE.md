@@ -216,6 +216,41 @@ it is shown and lays it out;
 `planDraftJsonSchema` is kept as the converter's reference and is no longer sent
 to anyone.
 
+Between a planner's answer and the gates the draft passes one more app-owned
+step, [`finish-draft.ts`](../src/domain/planning/finish-draft.ts): the app's
+own cardio rows are taken out, a first cycle's short training days are filled
+toward the session length
+([`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts)), and the
+cardio block is placed again after the lifting
+([`cardio-block.ts`](../src/domain/planning/cardio-block.ts)). The order is the
+point: the model is asked for lifting only, and the gates judge the plan as it
+will be stored. The template runs the same fill and placement itself, and the
+model-written and deterministic next cycles run the same step with the fill off,
+because their gates cap each row at what the review offered (a day may then
+finish short of the band; the next-cycle prompt says rule 10 wins over the
+band's floor). Cardio exercises are withheld from the candidate list the model
+sees (`liftingCandidates`) and from the previous cycle it is shown, so it is
+never invited to plan or keep one; the profile block says whether cardio is
+actually planned, and the minute-budget line gives the model the lifting
+budget. The user-facing rules for the toggle and the day shape are in
+[PRODUCT_SPEC §7](./PRODUCT_SPEC.md); the gate consequences are in
+[AI safety](./AI_SAFETY.md).
+
+How a lifting day is shaped is a prompt rule as well as a template one
+(`dayStructureRules` in `plan-rules.ts`, rule 16 in both prompts): compound
+first, then the same muscle from another angle, then isolation; main lifts as
+4-set 15/12/10/10 pyramids on manual progression; arm isolation as a superset;
+a core circuit to close every day except a dedicated leg day. The rule spells
+out a push, a pull and a leg day in order, and asks the model to name the exact
+lift (squat, deadlift, sumo deadlift, Romanian deadlift, rack pull), never two
+of the same lift on one day. The candidate pool spreads its hinge and knee
+picks across those styles (`hingeStyleOf` and `kneeStyleOf` in
+[`exercise-name-traits.ts`](../src/domain/planning/exercise-name-traits.ts)) so
+each is on offer. It is guidance, not a gate. The template's version of the same shape is
+[`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts)
+with its per-row prescriptions in
+[`prescribe-exercise.ts`](../src/domain/planning/prescribe-exercise.ts).
+
 The same module answers the question backwards: `isSymmetricFortnight` reads
 whether a fortnight already trained was one week repeated. It changes nothing
 about whether the model is called — it never is skipped — and only names the
@@ -228,7 +263,7 @@ sentence the plan screen shows the user.
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle, always fourteen days, and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v5`; the filename is historical), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v6`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked

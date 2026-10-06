@@ -26,6 +26,7 @@ import {
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
+import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
 import {
   EQUIPMENT_ITEMS,
   resetCatalog,
@@ -86,6 +87,7 @@ type PlannedRow = {
   targetDurationSeconds: number | null;
   laterality: string | null;
   modality: string;
+  progressionStrategy: string;
 };
 
 async function equip(...slugs: string[]): Promise<void> {
@@ -114,6 +116,7 @@ async function planOf(cycleId: string): Promise<PlannedRow[]> {
       targetDurationSeconds: plannedExercises.targetDurationSeconds,
       laterality: exercises.laterality,
       modality: exercises.modality,
+      progressionStrategy: plannedExercises.progressionStrategy,
     })
     .from(plannedExercises)
     .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
@@ -393,8 +396,10 @@ describe("planning the next cycle from a review", () => {
      * and every set of the two days trained was taken to the top of its range
      * at 60 kg. So the next cycle is the first plan in this user's history to
      * state a load, and it states one above what was lifted. An exercise
-     * nobody trained still has nothing to read, and a movement the body is the
-     * load for never acquires a weight at all.
+     * nobody trained still has nothing to read, a movement the body is the
+     * load for never acquires a weight at all, and a main lift the user loads
+     * set by set — manual progression — is held as it was written wherever
+     * it appears.
      *
      * Trained is a property of the exercise, not of the day: the second week
      * repeats the first, and one exercise has one progression decision however
@@ -404,6 +409,13 @@ describe("planning the next cycle from a review", () => {
     const trained = new Set(
       oldPlan
         .filter((row) => trainedOffsets.has(row.dayOffset))
+        .map((row) => row.exerciseId),
+    );
+    // One decision per exercise: an exercise that is a manual main lift on
+    // any day is held on every day it appears.
+    const heldByHand = new Set(
+      oldPlan
+        .filter((row) => row.progressionStrategy === "manual")
         .map((row) => row.exerciseId),
     );
     const oldAt = (row: PlannedRow) =>
@@ -425,7 +437,11 @@ describe("planning the next cycle from a review", () => {
       const old = oldAt(row);
       expect(old?.targetLoadKg).toBeNull();
 
-      if (row.modality !== "strength" || !trained.has(row.exerciseId)) {
+      if (
+        row.modality !== "strength" ||
+        !trained.has(row.exerciseId) ||
+        heldByHand.has(row.exerciseId)
+      ) {
         expect(row.targetLoadKg).toBeNull();
         continue;
       }
@@ -606,6 +622,36 @@ describe("activating the cycle that follows another", () => {
       .where(eq(planDrafts.id, next.planDraftId!));
     expect(draft?.status).toBe("approved");
     expect(draft?.decidedAt).not.toBeNull();
+  });
+
+  it("adds the cardio block once the user turns it on, and approval accepts it", async () => {
+    const { exerciseId: treadmillId } = await seedOwnedTreadmill(userId);
+    await db
+      .update(userProfiles)
+      .set({ includeCardio: true })
+      .where(eq(userProfiles.userId, userId));
+    await trainAndReview();
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok) throw new Error(`planning refused: ${created.reason}`);
+
+    // The fixture catalog trains no squat or hinge, so no day is a leg day.
+    const plan = await planOf(created.cycleId);
+    const trainingDays = new Set(plan.map((row) => row.dayOffset));
+    const cardio = plan.filter((row) => row.exerciseId === treadmillId);
+    expect(cardio.map((row) => row.dayOffset).sort((a, b) => a - b)).toEqual(
+      [...trainingDays].sort((a, b) => a - b),
+    );
+    for (const row of cardio) {
+      expect(row).toMatchObject({ sets: 1, targetDurationSeconds: 1800 });
+    }
+
+    await db
+      .update(trainingCycles)
+      .set({ status: "active" })
+      .where(eq(trainingCycles.id, previousCycleId));
+    const activated = await activateCycle(userId, created.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
   });
 
   it("refuses while the fortnight it succeeds is still running", async () => {

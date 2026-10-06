@@ -136,6 +136,30 @@ describe("selectCandidates", () => {
     expect(ids(pool)).toContain("push-04");
   });
 
+  it("keeps every cardio exercise however many lifts share its pattern", () => {
+    const lifts = Array.from({ length: MAX_CANDIDATES_PER_PATTERN + 4 }, (_, index) =>
+      candidate({
+        exerciseId: `sled-${String(index).padStart(2, "0")}`,
+        name: `Sled Push ${String(index).padStart(2, "0")}`,
+        patternSlug: "locomotion",
+      }),
+    );
+    const cardio = candidate({
+      exerciseId: "walk",
+      name: "Zz Brisk Walk",
+      modality: "cardio",
+      patternSlug: "locomotion",
+      equipmentSlug: "bodyweight",
+    });
+
+    const pool = selectCandidates([...lifts, cardio], filters());
+
+    expect(ids(pool)).toContain("walk");
+    expect(pool.filter((entry) => entry.modality === "strength")).toHaveLength(
+      MAX_CANDIDATES_PER_PATTERN,
+    );
+  });
+
   it("caps per pattern rather than across the pool", () => {
     const rows = [
       ...Array.from({ length: MAX_CANDIDATES_PER_PATTERN + 3 }, (_unused, n) =>
@@ -174,6 +198,205 @@ describe("selectCandidates", () => {
     ];
 
     expect(ids(selectCandidates(rows, filters()))).toEqual(["e", "a", "b", "z"]);
+  });
+
+  it("offers the plain bench press at every angle before alphabetical variations", () => {
+    // The catalog's horizontal-push pattern, as a commercial gym sees it. Taken
+    // alphabetically, the "Alternating …" variants alone filled all twelve
+    // places and no plain press reached the planner.
+    const names: [string, string][] = [
+      ["Alternating Double Dumbbell Bench Press", "dumbbell"],
+      ["Alternating Double Dumbbell Decline Bench Press", "dumbbell"],
+      ["Alternating Double Dumbbell Floor Press", "dumbbell"],
+      ["Alternating Double Dumbbell Incline Bench Press", "dumbbell"],
+      ["Alternating Double Dumbbell Top Down Bench Press", "dumbbell"],
+      ["Alternating Double Dumbbell Top Down Decline Bench Press", "dumbbell"],
+      ["Alternating Double Dumbbell Top Down Incline Bench Press", "dumbbell"],
+      ["Alternating Double Kettlebell Bottoms Up Bench Press", "kettlebell"],
+      ["Alternating Double Kettlebell Bottoms Up Decline Bench Press", "kettlebell"],
+      ["Alternating Double Kettlebell Bottoms Up Floor Press", "kettlebell"],
+      ["Alternating Double Kettlebell Bottoms Up Incline Bench Press", "kettlebell"],
+      ["Alternating Double Kettlebell Decline Bench Press", "kettlebell"],
+      ["Barbell Bench Press", "barbell"],
+      ["Barbell Close Grip Bench Press", "barbell"],
+      ["Barbell Decline Bench Press", "barbell"],
+      ["Barbell Incline Bench Press", "barbell"],
+      ["Double Dumbbell Bench Press", "dumbbell"],
+      ["Double Dumbbell Decline Bench Press", "dumbbell"],
+      ["Double Dumbbell Incline Bench Press", "dumbbell"],
+      ["Single Arm Dumbbell Incline Bench Press", "dumbbell"],
+    ];
+    const rows = names.map(([name, equipmentSlug]) =>
+      candidate({ exerciseId: name, name, equipmentSlug }),
+    );
+
+    const pool = ids(
+      selectCandidates(
+        rows,
+        filters({ equipmentSlugs: new Set(["barbell", "dumbbell", "kettlebell"]) }),
+      ),
+    );
+
+    expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+    for (const plain of [
+      "Barbell Bench Press",
+      "Barbell Incline Bench Press",
+      "Barbell Decline Bench Press",
+      "Barbell Close Grip Bench Press",
+      "Double Dumbbell Bench Press",
+      "Double Dumbbell Incline Bench Press",
+      "Double Dumbbell Decline Bench Press",
+    ]) {
+      expect(pool).toContain(plain);
+    }
+  });
+
+  it("spreads its picks across equipment and angle within a tier", () => {
+    const rows = [
+      ...Array.from({ length: MAX_CANDIDATES_PER_PATTERN }, (_unused, n) =>
+        candidate({
+          exerciseId: `barbell-${String(n).padStart(2, "0")}`,
+          name: `Barbell Press ${String(n).padStart(2, "0")}`,
+        }),
+      ),
+      candidate({
+        exerciseId: "cable",
+        name: "Cable Press",
+        equipmentSlug: "dumbbell",
+      }),
+      candidate({ exerciseId: "incline", name: "Barbell Incline Press" }),
+    ];
+
+    const pool = ids(selectCandidates(rows, filters()));
+
+    expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+    expect(pool).toContain("cable");
+    expect(pool).toContain("incline");
+  });
+
+  it("keeps every kind of hinge under the cap, ahead of cleans and swings", () => {
+    const names = [
+      "Alternating Single Arm Kettlebell Clean",
+      "Alternating Single Arm Kettlebell Snatch",
+      "Barbell Hang Power Clean",
+      "Barbell Hang Power Snatch",
+      "Barbell Power Clean",
+      "Barbell Power Snatch",
+      "Barbell Split Clean",
+      "Double Kettlebell Clean",
+      "Double Kettlebell Snatch",
+      "Barbell Block Pull Deadlift",
+      "Barbell Conventional Deadlift",
+      "Barbell Deficit Deadlift",
+      "Barbell Good Morning",
+      "Barbell Rack Pull",
+      "Barbell Romanian Deadlift",
+      "Barbell Stiff Legged Deadlift",
+      "Barbell Sumo Deadlift",
+      "Double Dumbbell Romanian Deadlift",
+      "Kettlebell Sumo Deadlift",
+      "Trap Bar Deadlift",
+    ];
+    const rows = names.map((name) =>
+      candidate({
+        exerciseId: name,
+        name,
+        patternSlug: "hip-hinge",
+        equipmentSlug: name.startsWith("Barbell") ? "barbell" : "dumbbell",
+      }),
+    );
+
+    const pool = ids(selectCandidates(rows, filters()));
+
+    expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+    for (const lift of [
+      "Barbell Sumo Deadlift",
+      "Barbell Romanian Deadlift",
+      "Barbell Rack Pull",
+      "Barbell Conventional Deadlift",
+    ]) {
+      expect(pool).toContain(lift);
+    }
+    // One per style and equipment before a second of any, so a second
+    // equipment's pick of a style is in before a style's second barbell lift.
+    expect(pool).toContain("Double Dumbbell Romanian Deadlift");
+    expect(pool).toContain("Barbell Block Pull Deadlift");
+    expect(pool).toContain("Trap Bar Deadlift");
+  });
+
+  it("keeps bilateral squats, split squats and lunges under the cap", () => {
+    const names: [string, string][] = [
+      ...Array.from({ length: 20 }, (_unused, n): [string, string] => [
+        `Barbell Back Rack Cossack Squat ${String(n).padStart(2, "0")}`,
+        "barbell",
+      ]),
+      ...Array.from({ length: 20 }, (_unused, n): [string, string] => [
+        `Barbell Lunge ${String(n).padStart(2, "0")}`,
+        "barbell",
+      ]),
+      ["Barbell Back Rack Split Squat", "barbell"],
+      ["Barbell Front Rack Bulgarian Split Squat", "barbell"],
+      ["Double Dumbbell Split Squat", "dumbbell"],
+      ["Barbell Box Back Squat", "barbell"],
+      ["Barbell High Bar Back Squat", "barbell"],
+      ["Barbell Front Rack Squat", "barbell"],
+      ["Dumbbell Goblet Squat", "dumbbell"],
+      ["Dumbbell Step Up", "dumbbell"],
+    ];
+    const rows = names.map(([name, equipmentSlug]) =>
+      candidate({
+        exerciseId: name,
+        name,
+        patternSlug: "knee-dominant",
+        equipmentSlug,
+      }),
+    );
+
+    const pool = ids(selectCandidates(rows, filters()));
+
+    expect(pool).toHaveLength(MAX_CANDIDATES_PER_PATTERN);
+    for (const lift of [
+      "Barbell Box Back Squat",
+      "Barbell High Bar Back Squat",
+      "Dumbbell Goblet Squat",
+      "Barbell Back Rack Split Squat",
+      "Double Dumbbell Split Squat",
+      "Dumbbell Step Up",
+    ]) {
+      expect(pool).toContain(lift);
+    }
+    expect(pool.some((name) => name.startsWith("Barbell Lunge"))).toBe(true);
+    // Cossack squats are no style the pool names, so they take only what is left.
+    expect(pool.filter((name) => name.includes("Cossack"))).toEqual([]);
+  });
+
+  it("spreads across style before equipment, then offers plain lifts before variations", () => {
+    const rows = [
+      ...Array.from({ length: 14 }, (_unused, n) =>
+        candidate({
+          exerciseId: `rdl-${String(n).padStart(2, "0")}`,
+          name: `Barbell Romanian Deadlift ${String(n).padStart(2, "0")}`,
+          patternSlug: "hip-hinge",
+        }),
+      ),
+      candidate({
+        exerciseId: "sumo",
+        name: "Kettlebell Sumo Deadlift",
+        patternSlug: "hip-hinge",
+        equipmentSlug: "dumbbell",
+      }),
+      candidate({
+        exerciseId: "single-leg",
+        name: "Barbell Single Leg Sumo Deadlift",
+        patternSlug: "hip-hinge",
+      }),
+    ];
+
+    const pool = ids(selectCandidates(rows, filters()));
+
+    expect(pool).toContain("sumo");
+    // A marked variation waits behind the plain lifts of the pool.
+    expect(pool).not.toContain("single-leg");
   });
 
   it("is a pure function of its input", () => {

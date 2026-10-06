@@ -159,11 +159,23 @@ test.describe("onboarding and planning", () => {
         }
       }
 
+      // --- each session opens on a main lift written set by set ------------
+      // A 15, 12, 10, 10 pyramid, which the row spells out rather than
+      // folding into one sets-by-reps figure. Filling the day toward its
+      // minutes may add more sets of ten after it, never change these.
+      await expect(page.getByTestId("exercise-row-0-0")).toContainText(
+        "15 reps / 12 reps / 10 reps / 10 reps",
+      );
+
       // --- the plan is the user's to change before they agree to it --------
-      await page.getByTestId("exercise-row-0-0").click();
-      await page.getByTestId("sets-0-0-value").fill("5");
-      await page.getByTestId("exercise-settings-done-0-0").click();
-      await expect(page.getByTestId("exercise-row-0-0")).toContainText("5 ×");
+      // The third row is the day's first accessory: one set count, edited
+      // with the stepper. Two sets is fewer than the template ever writes, so
+      // the row can only read "2 ×" because of this edit, and a shorter day
+      // cannot run past the session's minutes when the plan is saved.
+      await page.getByTestId("exercise-row-0-2").click();
+      await page.getByTestId("sets-0-2-value").fill("2");
+      await page.getByTestId("exercise-settings-done-0-2").click();
+      await expect(page.getByTestId("exercise-row-0-2")).toContainText("2 ×");
 
       // --- and starting it is one action, not two --------------------------
       // Started straight from the edit, with no save first: the draft says
@@ -185,11 +197,11 @@ test.describe("onboarding and planning", () => {
       await expect(card).toContainText("Starter template");
 
       // --- and the edit made just before starting is what went live --------
-      // The whole point of saving before activating: five sets is what the
-      // user last asked for, so five sets is what the fortnight begins on.
+      // The whole point of saving before activating: two sets is what the
+      // user last asked for, so two sets is what the cycle begins on.
       await card.click();
       await expect(page.getByTestId("cycle-locked-notice")).toBeVisible();
-      await expect(page.getByTestId("exercise-row-0-0")).toContainText("5 ×");
+      await expect(page.getByTestId("exercise-row-0-2")).toContainText("2 ×");
 
       // --- the name Today greets by is the user's to change ----------------
       await page.goto("/settings");
@@ -224,17 +236,29 @@ test.describe("onboarding and planning", () => {
       await expect(page.getByTestId("cycle-form")).toBeVisible();
 
       // --- a rule is offered only where the exercise can carry it ----------
-      // The starter plan opens on bodyweight work, which logs reps and an
-      // added load, so there is no weight for a percentage to be taken of.
+      // The opening lift's targets change set by set, so no rule can grow it
+      // from one repeated target: manual is the only rule on offer.
       await page.getByTestId("exercise-row-0-0").click();
       await page.getByTestId("progression-0-0").click();
-      await expect(page.getByTestId("pick-progression-0-0-training_max")).toHaveCount(
+      await expect(page.getByTestId("pick-progression-0-0-manual")).toBeVisible();
+      await expect(
+        page.getByTestId("pick-progression-0-0-double_progression"),
+      ).toHaveCount(0);
+      // Escape closes the top sheet, so twice returns to the plan itself.
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("exercise-settings")).toHaveCount(0);
+
+      // The day's first accessory is bodyweight work, which logs reps and an
+      // added load, so there is no weight for a percentage to be taken of.
+      await page.getByTestId("exercise-row-0-2").click();
+      await page.getByTestId("progression-0-2").click();
+      await expect(page.getByTestId("pick-progression-0-2-training_max")).toHaveCount(
         0,
       );
       await expect(
-        page.getByTestId("pick-progression-0-0-double_progression"),
+        page.getByTestId("pick-progression-0-2-double_progression"),
       ).toBeVisible();
-      // Escape closes the top sheet, so twice returns to the plan itself.
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("exercise-settings")).toHaveCount(0);

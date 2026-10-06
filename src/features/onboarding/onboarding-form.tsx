@@ -77,7 +77,13 @@ const STEPS = [
   },
   {
     title: "Your week",
-    fields: ["effortScale", "availableDays", "workoutsPerWeek", "maxWorkoutMinutes"],
+    fields: [
+      "effortScale",
+      "availableDays",
+      "workoutsPerWeek",
+      "maxWorkoutMinutes",
+      "includeCardio",
+    ],
   },
   { title: "Equipment", fields: ["equipmentSlugs", "restrictions"] },
   { title: "Start", fields: ["noveltyPreference"] },
@@ -154,6 +160,7 @@ export function OnboardingForm({
       availableDays: state.availableDays ?? [],
       workoutsPerWeek: state.workoutsPerWeek ?? null,
       maxWorkoutMinutes: state.maxWorkoutMinutes ?? 60,
+      includeCardio: state.includeCardio,
       equipmentSlugs: state.equipmentSlugs,
       restrictions: state.restrictions.map((restriction) => ({
         description: restriction.description,

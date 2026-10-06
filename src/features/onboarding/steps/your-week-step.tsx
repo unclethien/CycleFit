@@ -2,7 +2,11 @@
 
 import { useWatch, type UseFormReturn } from "react-hook-form";
 
-import { FieldError, Row, Section, Segmented, Stepper } from "@/components/nx";
+import { FieldError, Row, Section, Segmented, Stepper, Switch } from "@/components/nx";
+import {
+  CARDIO_BLOCK_MINUTES,
+  MIN_MINUTES_FOR_CARDIO,
+} from "@/domain/planning/day-kind";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
 import { EFFORT_SCALE_LABELS } from "@/lib/onboarding/labels";
 import {
@@ -15,7 +19,8 @@ import {
 
 /**
  * The week the plan is built into: how effort is recorded, which days are
- * available, how many of them are trained and how long a session may run.
+ * available, how many of them are trained, how long a session may run and
+ * whether it ends with cardio.
  */
 
 const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
@@ -37,6 +42,12 @@ export function YourWeekStep({
   const availableDays = useWatch({ control: form.control, name: "availableDays" });
   const workoutsPerWeek = useWatch({ control: form.control, name: "workoutsPerWeek" });
   const maxMinutes = useWatch({ control: form.control, name: "maxWorkoutMinutes" });
+  const includeCardio = useWatch({ control: form.control, name: "includeCardio" });
+  /**
+   * Below the minimum the switch is shown off and cannot be turned on, but the
+   * stored answer is kept: lengthening the session brings it back as it was.
+   */
+  const roomForCardio = maxMinutes >= MIN_MINUTES_FOR_CARDIO;
 
   const write = { shouldValidate: form.formState.isSubmitted || refused };
   const errors = form.formState.errors;
@@ -104,6 +115,29 @@ export function YourWeekStep({
             testId="max-minutes-input"
             value={maxMinutes}
             onChange={(value) => form.setValue("maxWorkoutMinutes", value ?? 0, write)}
+          />
+        </Row>
+      </Section>
+
+      <Section
+        title="Cardio"
+        footer={
+          roomForCardio
+            ? `The lifting fills the other ${String(maxMinutes - CARDIO_BLOCK_MINUTES)} minutes. Leg days get an incline walk, a bike or an elliptical.`
+            : `Needs a session of at least ${String(MIN_MINUTES_FOR_CARDIO)} minutes, so ${String(MIN_MINUTES_FOR_CARDIO - CARDIO_BLOCK_MINUTES)} are left for lifting.`
+        }
+      >
+        <Row
+          icon="figureRun"
+          title={`Add ${String(CARDIO_BLOCK_MINUTES)} min cardio after lifting`}
+          subtitle="Low-impact on leg days"
+        >
+          <Switch
+            checked={roomForCardio && includeCardio === true}
+            disabled={!roomForCardio}
+            aria-label={`Add ${String(CARDIO_BLOCK_MINUTES)} min cardio after lifting`}
+            data-testid="include-cardio"
+            onChange={(checked) => form.setValue("includeCardio", checked, write)}
           />
         </Row>
       </Section>

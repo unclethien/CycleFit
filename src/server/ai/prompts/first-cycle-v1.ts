@@ -3,15 +3,18 @@ import {
   type PlanGenerationInput,
   type PlannerProfile,
 } from "@/domain/planning/contract";
+import { wantsCardio } from "@/domain/planning/day-kind";
 import { CYCLE_DAY_COUNT, cycleEndDate } from "@/lib/cycles/plan-input";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import {
   bodyRules,
+  dayStructureRules,
   candidatesBlock,
   COMPACT_JSON_NOTE,
   lengthLimitRules,
+  minuteBudgetLine,
   scheduleAndTargetRules,
   setAndBudgetRules,
   strategyAndLanguageRules,
@@ -23,6 +26,14 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
 /**
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
+ *
+ * Version eight adds rule 16, the shape a personal trainer gives a lifting
+ * day: compound first, then the same muscle from another angle, then
+ * isolation; main lifts as a 15, 12, 10, 10 pyramid; arm work as a superset;
+ * and a core circuit to finish. Nothing it asks for is a new gate. Rule 9
+ * also stops being only a ceiling: a day is asked to land between 85% and
+ * 100% of the budget, and the user message states that band in minutes,
+ * because 90-minute sessions were coming back as an hour of work.
  *
  * Version seven stops calling the cycle a fortnight. A first cycle ends on the
  * nearest Sunday, so it runs eleven to seventeen days; the model still writes
@@ -59,7 +70,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v7";
+export const PROMPT_VERSION = "first-cycle-v8";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -84,6 +95,9 @@ export function firstCycleProfileData(
     availableDays: profile.availableDays,
     workoutsPerWeek: requestedWorkouts(profile),
     maxWorkoutMinutes: profile.maxWorkoutMinutes,
+    // Whether the app adds cardio, not merely whether it was asked for: a
+    // session too short to hold it is planned without it.
+    includeCardio: wantsCardio(profile),
     effortScale: profile.effortScale,
     noveltyPreference: profile.noveltyPreference,
     unitSystem: profile.unitSystem,
@@ -118,6 +132,7 @@ function systemMessage(profile: PlannerProfile): string {
     ...strategyAndLanguageRules(),
     ...lengthLimitRules(),
     ...bodyRules(),
+    ...dayStructureRules(),
     "",
     UNTRUSTED_DATA_NOTE,
     "",
@@ -136,7 +151,7 @@ function userMessage(input: PlanGenerationInput): string {
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),
     "",
-    `Minute budget for a training day: ${String(profile.maxWorkoutMinutes)}.`,
+    minuteBudgetLine(profile),
     "",
     `${BLOCK.open} label="profile">`,
     JSON.stringify(firstCycleProfileData(profile), null, 2),

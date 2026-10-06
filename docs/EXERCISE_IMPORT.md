@@ -267,6 +267,16 @@ Derivation rules, in order:
    `modality = 'isometric'`.
 3. Otherwise → `modality = 'strength'` (default).
 
+The one place `cardio` exists in the catalog is outside this importer: a
+migration (`drizzle/0025_cardio-catalog-and-profile-toggle.sql`) inserts four
+built-in cardio exercises, the Locomotion pattern and the machine equipment,
+and `drizzle/0026_low-impact-cardio-catalog.sql` adds four low-impact ones
+under a `CycleFit built-in` source of their own, so a plan can end a session with
+cardio. The importer has no step that deactivates or deletes an exercise, and the
+workbook carries no cardio rows to match them, so a re-import leaves them as they
+are. Add further cardio the same way, by migration under that source, rather than
+by teaching the importer to guess a modality.
+
 Rules 1 and 2 are deterministic (both observed as reliable, high-count
 signals in v2.9), so there is no "low confidence" tier for modality itself —
 rows only need review flagging when an _upstream_ field used elsewhere is

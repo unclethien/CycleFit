@@ -136,6 +136,12 @@ export type PlannerProfile = {
    * is.
    */
   bodyweightHistory?: BodyweightLog[] | undefined;
+  /**
+   * Thirty minutes of cardio after the lifting on every training day, a
+   * low-impact one on a dedicated leg day. Optional for the same reason
+   * `heightCm` is; an absent answer is off.
+   */
+  includeCardio?: boolean | undefined;
 };
 
 /**
@@ -154,6 +160,7 @@ export const PLANNER_PROFILE_FIELDS = [
   "availableDays",
   "workoutsPerWeek",
   "maxWorkoutMinutes",
+  "includeCardio",
   "effortScale",
   "noveltyPreference",
   "unitSystem",
@@ -178,6 +185,7 @@ export type PlannerProfileColumns = {
   unitSystem: PlannerProfile["unitSystem"];
   /** Nullable in the column and nullable here: an older profile never answered. */
   heightCm: number | null;
+  includeCardio?: boolean | undefined;
 };
 
 /**
@@ -223,6 +231,7 @@ export function toPlannerProfile(
     restrictions,
     heightCm: columns.heightCm,
     bodyweightHistory,
+    includeCardio: columns.includeCardio ?? false,
   };
 }
 

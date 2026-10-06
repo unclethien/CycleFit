@@ -17,6 +17,7 @@ import {
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
 import { diffPlans } from "@/domain/planning/diff-plan";
+import { finishDraft } from "@/domain/planning/finish-draft";
 import {
   validateFirstCycle,
   type FirstCycleContext,
@@ -33,7 +34,10 @@ import type {
   NextCycleFallbackReason,
 } from "@/lib/reviews/contract";
 import { toKilograms } from "@/lib/workouts/load-units";
-import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
+import {
+  MAX_PLAN_DRAFT_WARNINGS,
+  storedPlanDraftSchema,
+} from "@/server/ai/schemas/plan-draft";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
 import { createCycle } from "@/server/repositories/cycle-editor";
@@ -136,6 +140,20 @@ export type PlannedNextCycle =
   | { ok: false; message: string };
 
 /**
+ * The previous fortnight carried onto the new start with the review's actions
+ * applied, before the cardio block is placed: the user's own rows, cardio
+ * included, exactly as they left them.
+ */
+export function carriedOverDraft(context: NextCyclePlanContext): PlanDraftPayload {
+  return buildDeterministicDraft({
+    previous: context.evidence.structure,
+    actions: context.review.actions,
+    startsOn: context.startsOn,
+    reviewId: context.review.id,
+  });
+}
+
+/**
  * The engine's own fortnight, checked before it can become a draft.
  *
  * Shared with the model-written path, which falls back to exactly this when the
@@ -144,12 +162,18 @@ export type PlannedNextCycle =
  * instead" would offer a third thing neither path wrote.
  */
 export function buildNextCyclePayload(context: NextCyclePlanContext): PlannedNextCycle {
-  const payload = buildDeterministicDraft({
-    previous: context.evidence.structure,
-    actions: context.review.actions,
-    startsOn: context.startsOn,
-    reviewId: context.review.id,
-  });
+  /*
+   * The cardio block is placed afresh on the carried-over days, so turning it
+   * on or off changes this very cycle. The days are not filled: the review's
+   * actions decide their sets, and the next-cycle gates hold them to it.
+   */
+  const payload = finishDraft(
+    carriedOverDraft(context),
+    context.planning.gates.profile,
+    [...context.planning.gates.candidatesById.values()],
+    MAX_PLAN_DRAFT_WARNINGS,
+    { fill: false },
+  );
 
   /*
    * The payload is checked against the schema that reads a stored draft before

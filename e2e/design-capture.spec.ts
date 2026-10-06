@@ -581,31 +581,40 @@ test.describe("plan editor", () => {
 
   test("plan editor group", async () => {
     test.skip(started, "needs the draft before it is started");
-    // The day's first two exercises run as one group.
+    // The generated day already closes on its own superset and circuit, so
+    // the capture adds one more: the day's two accessories, which follow the
+    // main lifts ungrouped, run as a new group. It is the day's last group.
+    await expect(page.getByTestId("day-card-0")).toBeVisible({ timeout: 20_000 });
+    const existing = await page.getByTestId(/^edit-group-0-\d+$/).count();
+    const added = page.getByTestId(`edit-group-0-${String(existing)}`);
     await page.getByTestId("add-group-0").click();
     // A new group opens its own settings first.
     await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    for (const row of ["0-0", "0-1"]) {
+    await expect(added).toContainText("no exercises yet");
+    for (const row of ["0-2", "0-3"]) {
       await page.getByTestId(`exercise-row-${row}`).click();
       await expect(page.getByTestId("exercise-settings")).toBeVisible();
       await page.getByTestId(`group-${row}`).click();
       await page
         .getByTestId(new RegExp(`^pick-group-${row}-(?!none$)`))
-        .first()
+        .last()
         .click();
       await page.getByTestId(`exercise-settings-done-${row}`).click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
     }
-    await expect(page.getByTestId("edit-group-0-0")).toBeVisible();
+    // Its bracket now opens on a row rather than standing empty.
+    await expect(added).toBeVisible();
+    await expect(added).not.toContainText("no exercises yet");
     await scrollTo("day-card-0");
     await capture(page, "plan-editor", "group");
     // And ungrouped again: this generated draft will not start with a group
     // added, which is the plan's business rather than the capture's.
-    await page.getByTestId("edit-group-0-0").click();
+    await added.click();
     await page.getByTestId(/^remove-group-/).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page.getByTestId("edit-group-0-0")).toHaveCount(0);
+    await expect(added).toHaveCount(0);
+    await expect(page.getByTestId(/^edit-group-0-\d+$/)).toHaveCount(existing);
   });
 
   test("plan editor active", async () => {

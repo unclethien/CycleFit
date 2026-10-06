@@ -522,6 +522,33 @@ describe("PUT /api/onboarding", () => {
     expect(entries[0]?.weightKg).toBe("81.00");
   });
 
+  it("keeps the cardio toggle when a submission does not mention it", async () => {
+    expect(
+      (await PUT(put(validInput({ maxWorkoutMinutes: 90, includeCardio: true }))))
+        .status,
+    ).toBe(200);
+    const { includeCardio: _cardio, ...without } = validInput({
+      maxWorkoutMinutes: 90,
+    });
+    expect((await PUT(put(without))).status).toBe(200);
+
+    const [row] = await db
+      .select({ includeCardio: userProfiles.includeCardio })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(row?.includeCardio).toBe(true);
+
+    expect(
+      (await PUT(put(validInput({ maxWorkoutMinutes: 90, includeCardio: false }))))
+        .status,
+    ).toBe(200);
+    const [off] = await db
+      .select({ includeCardio: userProfiles.includeCardio })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    expect(off?.includeCardio).toBe(false);
+  });
+
   it("refuses a submission carrying neither, without writing", async () => {
     const { heightCm: _height, bodyweightKg: _weight, ...without } = validInput();
 
