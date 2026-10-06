@@ -3,7 +3,9 @@
  *
  * Browser-safe: onboarding and settings render the picker on the client, so
  * nothing here may import Drizzle. The bucket values are the literals
- * `drizzle/0010_categorise-equipment.sql` writes into `equipment.category`;
+ * `drizzle/0010_categorise-equipment.sql` writes into `equipment.category`
+ * (and `drizzle/0025_cardio-catalog-and-profile-toggle.sql` and
+ * `drizzle/0026_low-impact-cardio-catalog.sql` for the cardio machines);
  * `tests/unit/equipment-presets.test.ts` pins the two together the same way the
  * onboarding enums are pinned against their Postgres types.
  *
@@ -79,6 +81,7 @@ export const GYM_TYPES = [
       // gymnastics kit (rings, parallettes, rope), which stay one tick away
       // under their own headings.
       "ab-wheel",
+      "arm-ergometer",
       "barbell",
       "battle-ropes",
       "bench-decline",
@@ -87,6 +90,7 @@ export const GYM_TYPES = [
       "bodyweight",
       "cable",
       "dumbbell",
+      "elliptical",
       "ez-bar",
       "kettlebell",
       "landmine",
@@ -95,13 +99,16 @@ export const GYM_TYPES = [
       "plyo-box",
       "pull-up-bar",
       "resistance-band",
+      "rowing-machine",
       "slam-ball",
       "sled",
       "sliders",
       "stability-ball",
+      "stationary-bike",
       "superband",
       "suspension-trainer",
       "trap-bar",
+      "treadmill",
       "wall-ball",
       "weight-plate",
     ],
@@ -150,6 +157,8 @@ export const GYM_TYPES = [
       "miniband",
       "resistance-band",
       "stability-ball",
+      // Hotels nearly always have one, and it is all a cardio block needs.
+      "treadmill",
     ],
   },
   {

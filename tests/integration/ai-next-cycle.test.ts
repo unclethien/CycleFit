@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type { ReviewPromptData } from "@/domain/planning/contract";
@@ -51,6 +51,7 @@ import { createDeterministicNextCycle } from "@/server/services/deterministic-pl
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { sidesFor } from "@/lib/workouts/modality";
+import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
 import {
   CATALOG,
   EQUIPMENT_ITEMS,
@@ -367,7 +368,9 @@ async function trainDay(dayOffset: number): Promise<void> {
     // In the measurement the exercise is logged in: a load and reps for
     // weights, reps alone for bodyweight work, seconds for a hold.
     const measured =
-      row.modality === "isometric" || row.modality === "timed"
+      row.modality === "isometric" ||
+      row.modality === "timed" ||
+      row.modality === "cardio"
         ? { durationSeconds: row.targetDurationSeconds ?? 60 }
         : row.modality === "bodyweight"
           ? { reps: row.repMax ?? 12 }
@@ -796,6 +799,9 @@ describe("the week the model is asked for", () => {
         and(
           eq(workoutDays.cycleId, previousCycleId),
           gte(workoutDays.dayOffset, WEEK_DAY_COUNT),
+          // A row with a planned sequence numbers each set; dropping one from
+          // `sets` alone would leave a row no planner could carry.
+          isNull(plannedExercises.plannedSets),
         ),
       )
       .orderBy(asc(workoutDays.dayOffset), asc(plannedExercises.position));
@@ -1013,6 +1019,78 @@ describe("approving a plan drafted from a review", () => {
     expect((await cycleRow(previousCycleId)).status).toBe("completed");
     expect((await cycleRow(outcome.cycleId)).status).toBe("active");
     expect((await draftsOf())[0]?.status).toBe("approved");
+  });
+
+  it("keeps the model's plan with the cardio block the user turned on, and approves it", async () => {
+    const { exerciseId: treadmillId } = await seedOwnedTreadmill(userId);
+    await db
+      .update(userProfiles)
+      .set({ includeCardio: true })
+      .where(eq(userProfiles.userId, userId));
+    await trainAndReview();
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    // The fixture catalog trains no squat or hinge, so no day is a leg day.
+    const plan = await planOf(outcome.cycleId);
+    const trainingDays = [...new Set(plan.map((row) => row.dayOffset))];
+    const cardio = plan.filter((row) => row.exerciseId === treadmillId);
+    expect(cardio).toHaveLength(trainingDays.length);
+    for (const row of cardio) {
+      expect(row).toMatchObject({ sets: 1, targetDurationSeconds: 1800 });
+    }
+
+    await db
+      .update(trainingCycles)
+      .set({ status: "active" })
+      .where(eq(trainingCycles.id, previousCycleId));
+    const activated = await activateCycle(userId, outcome.cycleId);
+    if (!activated.ok) throw new Error(`activation refused: ${activated.reason}`);
+  });
+
+  it("keeps the cardio the user swapped into the block, though the model never saw it", async () => {
+    const { exerciseId: treadmillId, inclineWalkId } = await seedOwnedTreadmill(userId);
+    await db
+      .update(userProfiles)
+      .set({ includeCardio: true })
+      .where(eq(userProfiles.userId, userId));
+    // The block on every training day of the last cycle, swapped by the user
+    // from the treadmill walk to the incline walk.
+    const previousPlan = await planOf(previousCycleId);
+    for (const workoutDayId of new Set(previousPlan.map((row) => row.workoutDayId))) {
+      const last = Math.max(
+        ...previousPlan
+          .filter((row) => row.workoutDayId === workoutDayId)
+          .map((row) => row.position),
+      );
+      await db.insert(plannedExercises).values({
+        workoutDayId,
+        exerciseId: inclineWalkId,
+        position: last + 1,
+        sets: 1,
+        targetDurationSeconds: 1800,
+        restSeconds: 0,
+        progressionStrategy: "manual",
+      });
+    }
+    await trainAndReview();
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const plan = await planOf(outcome.cycleId);
+    const trainingDays = [...new Set(plan.map((row) => row.dayOffset))];
+    expect(plan.filter((row) => row.exerciseId === inclineWalkId)).toHaveLength(
+      trainingDays.length,
+    );
+    expect(plan.some((row) => row.exerciseId === treadmillId)).toBe(false);
   });
 
   it("refuses a plan the review no longer authorises", async () => {

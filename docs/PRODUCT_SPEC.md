@@ -136,7 +136,7 @@ height and timezone in Settings → Profile, travelling in the preferences PUT.
 Height is captured at onboarding and editable there afterwards, entered in the
 unit system on screen and stored as whole centimetres. Onboarding asks in four
 steps — about you (units, height, weight, goal, experience), your week (effort
-scale, days, frequency, session length), equipment and restrictions, then the
+scale, days, frequency, session length, optional cardio), equipment and restrictions, then the
 start date and variety — over one form and one save: nothing is written until
 the last step's button. Height and weight are required there, and the start
 date is the one answer that is not part of the profile at all; it names the day
@@ -149,6 +149,44 @@ is captured from the device at onboarding — the deployment default applies onl
 when the device reports no usable zone — and it decides which calendar day the
 snapshot, the planner, the rest-day rotation and the coach call "today", so a
 change moves which day is today from the next read on.
+
+**Optional cardio.** The "your week" step offers thirty minutes of cardio after
+the lifting (`includeCardio`, default off). The switch is disabled below a
+75-minute session, because thirty minutes of cardio must still leave forty-five
+of lifting (`MIN_MINUTES_FOR_CARDIO` in
+[`day-kind.ts`](../src/domain/planning/day-kind.ts)). When it is on, every
+training day ends with one thirty-minute cardio row and its lifting is planned
+to the session less thirty minutes. The app places the row, never a planner. On
+most days it is the first of the machines the user owns (treadmill, stationary
+bike, rowing machine) and otherwise a brisk walk or easy jog. A dedicated leg
+day gets low-impact cardio instead, because the legs have already done the
+work: the 12-3-30 incline treadmill walk first, then the stationary bike, the
+elliptical, a brisk flat walk and the arm ergometer; with none of those on hand
+the leg day goes without and says so. A cardio exercise the user swapped into
+the block is kept on the next plan when it still suits the day. The row is
+placed again on every plan, first cycle or next, so the user's current answer
+reaches the very next plan. If the lifting would not leave room, the lifting is
+trimmed from its end rather than the cardio. [`cardio-block.ts`](../src/domain/planning/cardio-block.ts)
+owns the placement rules and the row's exact shape.
+
+**The shape of a planned day.** Generated plans are written the way a personal
+trainer writes a session. A day runs compound, then the same muscle from other
+angles, then isolation; the opening lifts are four sets pyramided 15, 12, 10, 10
+reps, with arm isolation as a superset and a core circuit to close every day but
+a leg day. The lifts are named exactly: a squat, a conventional deadlift, a
+sumo deadlift, a Romanian deadlift and a rack pull are different lifts, so a leg
+day opens on a sumo deadlift, then a squat, a Romanian deadlift, a hip
+extension and a split-squat superset, and a pull day carries a rack pull; the
+opening pyramid lifts are loaded lifts whenever the pool has one. A training day aims for 85 to 100 percent of the session length the
+user gave: a first cycle that comes back short is topped up with sets and a few
+more accessories rather than left for the user to fill, and a day the pool
+cannot fill carries a warning saying so. A next cycle is not topped up, because
+its sets are what the review offered. The session-length gate stays a ceiling
+(AI_SAFETY, gate 9). The shapes and the fill live in
+[`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts) and
+[`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts). Today's
+"short on time" choice (§13) is unchanged and sets aside whole blocks from the
+end of the day, so it gives up the core circuit first and then the cardio.
 
 ## 8. Novelty preference
 
@@ -566,7 +604,8 @@ modified; AI cannot bypass progression limits.
 
 ## 18. AI planner contract
 
-Input: goal, experience, schedule, equipment, session length, height in
+Input: goal, experience, schedule, equipment, session length, whether the app
+adds cardio (a yes or no, not the preference as typed), height in
 centimetres, recent bodyweight history (the last seven weigh-ins, newest first,
 in kilograms), previous cycle, cycle review, progression state, allowed actions,
 pain flags, recovery, history, preferences, approved inspiration, novelty. The

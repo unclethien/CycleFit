@@ -9,6 +9,7 @@ import { buildFirstCycleMessages } from "@/server/ai/prompts/first-cycle-v1";
 import {
   COMPACT_JSON_NOTE,
   MAX_GROUP_LABEL_LENGTH,
+  minuteBudgetLine,
 } from "@/server/ai/prompts/plan-rules";
 import { planWeekJsonSchema } from "@/server/ai/schemas/plan-draft";
 
@@ -209,15 +210,67 @@ describe("the minute-budget rule", () => {
   });
 });
 
+describe("the minute budget", () => {
+  it("asks for a day between 85% and 100% of the budget and states the band in minutes", () => {
+    const { system, user } = messagesFor([candidate(1)]);
+
+    expect(system).toContain("9. Plan every training day to between 85% and 100%");
+    expect(user).toContain(
+      "Minute budget for a training day: 45. Plan each training day to 39 to 45 minutes.",
+    );
+    expect(minuteBudgetLine({ maxWorkoutMinutes: 90 })).toContain("77 to 90 minutes");
+  });
+
+  it("gives every training day the session less cardio, a leg day included", () => {
+    const line = minuteBudgetLine({ maxWorkoutMinutes: 90, includeCardio: true });
+
+    expect(line).toBe(
+      "Minute budget for a training day: 90. The app adds 30 minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), so plan every training day to 51 to 60 minutes. Plan no cardio yourself.",
+    );
+    expect(line).not.toContain("77");
+  });
+
+  it("states one budget when the session is too short to hold the cardio", () => {
+    expect(minuteBudgetLine({ maxWorkoutMinutes: 60, includeCardio: true })).toBe(
+      "Minute budget for a training day: 60. Plan each training day to 51 to 60 minutes.",
+    );
+  });
+});
+
+describe("the trainer's day", () => {
+  it("spells out the pull day and the leg day the way it does the chest day", () => {
+    const { system } = messagesFor([candidate(1)]);
+
+    expect(system).toContain(
+      "A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a biceps superset.",
+    );
+    expect(system).toContain(
+      "A leg day runs a sumo or conventional deadlift, a squat, a Romanian deadlift, then a single-leg superset such as a split squat with a lunge.",
+    );
+  });
+
+  it("asks for the exact lift, never two of the same on a day", () => {
+    const { system } = messagesFor([candidate(1)]);
+
+    expect(system).toContain(
+      "squats, deadlifts, sumo deadlifts, Romanian deadlifts and rack pulls are different lifts",
+    );
+    expect(system).toContain("never two of the same lift on one day");
+    expect(system).toContain(
+      "Finish every day except a dedicated leg day with a core circuit",
+    );
+  });
+});
+
 describe("the first-cycle rule list", () => {
-  it("numbers its rules 1 to 15 once each and asks for a compact answer", () => {
+  it("numbers its rules 1 to 16 once each and asks for a compact answer", () => {
     const { system } = messagesFor([candidate(1)]);
     const numbers = system
       .split("\n")
       .flatMap((line) => /^(\d+)\. /.exec(line)?.[1] ?? [])
       .map(Number);
 
-    expect(numbers).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
+    expect(numbers).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
     expect(system).toContain(COMPACT_JSON_NOTE);
   });
 });

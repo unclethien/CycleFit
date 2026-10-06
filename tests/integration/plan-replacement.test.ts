@@ -6,6 +6,7 @@ import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
 import { db, pool } from "@/server/db/client";
 import {
   cycleRevisions,
+  exercises,
   planChangeRequests,
   planDrafts,
   plannedExercises,
@@ -26,6 +27,7 @@ import {
   generateReplacementCycle,
 } from "@/server/services/plan-replacement";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { sidesFor } from "@/lib/workouts/modality";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 import {
   EQUIPMENT_ITEMS,
@@ -153,8 +155,10 @@ async function startSessionOperation() {
       id: plannedExercises.id,
       exerciseId: plannedExercises.exerciseId,
       sets: plannedExercises.sets,
+      laterality: exercises.laterality,
     })
     .from(plannedExercises)
+    .innerJoin(exercises, eq(exercises.id, plannedExercises.exerciseId))
     .where(eq(plannedExercises.workoutDayId, day!.id))
     .orderBy(asc(plannedExercises.position));
   return workoutOperationSchema.options[0].parse({
@@ -171,10 +175,14 @@ async function startSessionOperation() {
         plannedExerciseId: exercise.id,
         exerciseId: exercise.exerciseId,
         position,
-        setLogs: Array.from({ length: exercise.sets ?? 1 }, (_, index) => ({
-          id: uuidv7(),
-          setNumber: index + 1,
-        })),
+        // A one-sided exercise logs each set once per side, as the phone mints it.
+        setLogs: Array.from({ length: exercise.sets ?? 1 }, (_, index) =>
+          sidesFor(exercise.laterality).map((side) => ({
+            id: uuidv7(),
+            setNumber: index + 1,
+            ...(side === "both" ? {} : { side }),
+          })),
+        ).flat(),
       })),
     },
   });

@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
+import { liftingCandidates } from "@/domain/planning/cardio-block";
+import { finishDraft } from "@/domain/planning/finish-draft";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
@@ -14,6 +16,7 @@ import type { CyclePlan } from "@/lib/cycles/plan-input";
 import { startDateIssue } from "@/lib/cycles/start-date";
 import { requestedWorkouts } from "@/lib/onboarding/training-schedule";
 import { getAiGateway } from "@/server/ai/gateway";
+import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
 import { db } from "@/server/db/client";
 import { trainingCycles } from "@/server/db/schema";
 import { createCycle, isFirstCycle } from "@/server/repositories/cycle-editor";
@@ -231,19 +234,29 @@ async function askTheModel(
     startsOn,
     dayCount: context.dayCount,
     profile,
-    candidates: pool.candidates,
+    candidates: liftingCandidates(pool.candidates),
     allowedActions: [],
   });
 
   if (result.outcome !== "ok") return null;
 
-  const gated = validateFirstCycle(result.data, context);
+  // A model's day that comes in short is topped up rather than thrown away,
+  // and the cardio block is placed after the lifting; the gates then judge
+  // the plan as it will be stored.
+  const payload = finishDraft(
+    result.data,
+    profile,
+    pool.candidates,
+    MAX_PLAN_DRAFT_WARNINGS,
+    { fill: true },
+  );
+  const gated = validateFirstCycle(payload, context);
 
   if (!gated.ok) {
     await insertDraft({
       userId,
       aiRunId: result.runId,
-      payload: result.data,
+      payload,
       status: "invalid",
       validationErrors: gated.errors,
     });
@@ -251,7 +264,7 @@ async function askTheModel(
   }
 
   return {
-    payload: result.data,
+    payload,
     plan: gated.plan,
     warnings: gated.warnings,
     source: "ai",

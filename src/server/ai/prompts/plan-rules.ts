@@ -1,7 +1,12 @@
 import "server-only";
 
 import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
+import { CARDIO_BLOCK_MINUTES, wantsCardio } from "@/domain/planning/day-kind";
 import { SECONDS_PER_REP, WARM_UP_MINUTES } from "@/domain/planning/estimate-duration";
+import {
+  BUDGET_FLOOR_SHARE,
+  budgetFloorMinutes,
+} from "@/domain/planning/fill-to-budget";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { LOADED_REPS_STRATEGIES } from "@/domain/progression/strategy-map";
 import {
@@ -80,13 +85,41 @@ export function scheduleAndTargetRules(
   ];
 }
 
-/** How groups, individual sets and the minute budget are written and measured: rules 7 to 9. */
-export function setAndBudgetRules(): string[] {
+/**
+ * How groups, individual sets and the minute budget are written and measured:
+ * rules 7 to 9. `budgetPrecedence` follows rule 9 where another rule may keep a
+ * day below the band.
+ */
+export function setAndBudgetRules(budgetPrecedence?: string): string[] {
   return [
     "7. Use groups only for meaningful supersets or circuits. Group IDs must be unique across all days. Members must be consecutive, on the same day, and each member's sets must equal group rounds. Rest days have no groups. Use groupId null for ungrouped exercises and groups [] when unnecessary.",
     "8. Use plannedSets null for ordinary rep ranges. For an explicit individual-set sequence, use version 1 and items with contiguous setNumber 1 through sets (maximum 20), role warmup or working, exactly one of reps or durationSeconds, and nullable tempo. Tempo has four phases: eccentric, bottom pause, concentric, top pause; e.g. 3010 or 30X0. X means explosive concentric. Never add loads. Do not turn a rep range into an exact sequence without a reason. Warm-ups or varying per-set targets require manual progression with an explanation.",
-    `9. Keep every training day inside the user's minute budget, measured as ${String(WARM_UP_MINUTES)} minutes of warm-up plus, for each exercise, sets x (work + rest) where work is targetDurationSeconds or repMax x ${String(SECONDS_PER_REP)} seconds. For plannedSets sum the work of each item instead: seconds, or reps multiplied by tempo phase seconds (X uses the existing ${String(SECONDS_PER_REP)}-second allowance). For a unilateral exercise, both the work and the rest are counted twice, once for each side; a bilateral or unspecified-laterality exercise counts once. Group members have no rest until the final member, which uses group rest. Final rest also covers transition; no extra setup allowance is invented. Estimates are approximate.`,
+    `9. Plan every training day to between ${String(Math.round(BUDGET_FLOOR_SHARE * 100))}% and 100% of the user's minute budget: fill the time the user has, never more. A day is measured as ${String(WARM_UP_MINUTES)} minutes of warm-up plus, for each exercise, sets x (work + rest) where work is targetDurationSeconds or repMax x ${String(SECONDS_PER_REP)} seconds. For plannedSets sum the work of each item instead: seconds, or reps multiplied by tempo phase seconds (X uses the existing ${String(SECONDS_PER_REP)}-second allowance). For a unilateral exercise, both the work and the rest are counted twice, once for each side; a bilateral or unspecified-laterality exercise counts once. Group members have no rest until the final member, which uses group rest. Final rest also covers transition; no extra setup allowance is invented. Estimates are approximate.${budgetPrecedence === undefined ? "" : ` ${budgetPrecedence}`}`,
   ];
+}
+
+function band(minutes: number): string {
+  return `${String(budgetFloorMinutes(minutes))} to ${String(minutes)} minutes`;
+}
+
+/**
+ * The budget as both prompts state it: the ceiling, and the band rule 9 asks
+ * the day to land in, worked out here rather than left to the model.
+ *
+ * With cardio on, the app adds the cardio block itself after the model
+ * answers, so the model is given the lifting budget and told to leave cardio
+ * out. Every training day gets one, a dedicated leg day included (a low-impact
+ * one there), so the budget is the same on every day.
+ */
+export function minuteBudgetLine(
+  profile: Pick<PlannerProfile, "maxWorkoutMinutes" | "includeCardio">,
+): string {
+  const max = profile.maxWorkoutMinutes;
+  const ceiling = `Minute budget for a training day: ${String(max)}.`;
+  if (!wantsCardio(profile))
+    return `${ceiling} Plan each training day to ${band(max)}.`;
+
+  return `${ceiling} The app adds ${String(CARDIO_BLOCK_MINUTES)} minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), so plan every training day to ${band(max - CARDIO_BLOCK_MINUTES)}. Plan no cardio yourself.`;
 }
 
 /** The strategy vocabulary and the language limit: rules 11 and 12. */
@@ -130,6 +163,34 @@ export function bodyRules(): string[] {
   return [
     "14. Height is in centimetres and every bodyweight is in kilograms, whatever unit system the profile states. bodyweightHistory is the user's own weigh-ins, newest first, at most the last seven, and it may be empty.",
     "15. Use these numbers only as context for relative strength, for whether bodyweight movements suit this person, and for the direction their weight is moving. Never use them to prescribe a load, and never write a body weight goal, a diet, or a comment on their weight.",
+  ];
+}
+
+/**
+ * How a personal trainer shapes a lifting day: rule 16.
+ *
+ * None of this is a gate. It is the difference between a plan that passes and
+ * one that reads like a trainer wrote it — the chest worked flat, then from
+ * above, then from below, then isolated, rather than four presses in whatever
+ * order the candidate list happened to hold them. The pyramid is spelled out
+ * field by field because rule 8 requires manual progression for varying set
+ * targets, and a model told only "15, 12, 10, 10" would write a draft the
+ * planned-set check refuses.
+ *
+ * `precedence` lets the next-cycle prompt say which rule wins when an
+ * exercise is already fixed by the previous cycle.
+ */
+export function dayStructureRules(precedence?: string): string[] {
+  return [
+    [
+      "16. Shape each lifting day the way a personal trainer writes one.",
+      "Order the work muscle group by muscle group: the heaviest compound first, then the same muscle from another angle or grip, then isolation. A chest day runs flat press, incline press, decline or close-grip press, then a fly. A pull day runs a vertical pull, a row, then a rack pull or deadlift, a second row or pullover, then a biceps superset. A leg day runs a sumo or conventional deadlift, a squat, a Romanian deadlift, then a single-leg superset such as a split squat with a lunge.",
+      "Name the exact lift: squats, deadlifts, sumo deadlifts, Romanian deadlifts and rack pulls are different lifts, so pick the specific one from the candidate list for each slot, and never two of the same lift on one day.",
+      "Open the day with two to four main lifts whose candidate line permits repMin+repMax: 4 sets each, written as plannedSets of 15, 12, 10 and 10 working reps, with repMin 10, repMax 15, progressionStrategy manual, and an explanation that says to add weight each set.",
+      "Pair two arm isolation exercises as a superset of 4 rounds.",
+      "Finish every day except a dedicated leg day with a core circuit of 3 to 5 core moves for 3 rounds, when core candidates exist.",
+      ...(precedence ? [precedence] : []),
+    ].join(" "),
   ];
 }
 

@@ -24,8 +24,12 @@ import { findPreferences, savePreferences } from "@/server/repositories/profile"
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { loadPlanningContext } from "@/server/services/planning-context";
+import type { PlanDraftPayload } from "@/domain/planning/contract";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { budgetFloorMinutes, timedDay } from "@/domain/planning/fill-to-budget";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { dayCountOf, firstCycleDayCount, planWeeks } from "@/lib/cycles/cycle-length";
+import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
 import {
   EQUIPMENT_ITEMS,
   resetCatalog,
@@ -323,6 +327,123 @@ describe("the fallback ladder", () => {
 
     const [drafted] = await draftsOf();
     expect(drafted).toMatchObject({ status: "draft", aiRunId: run?.id });
+  });
+
+  it("tops up a model's short days instead of throwing the plan away", async () => {
+    setAiGatewayForTests(
+      new FakeGateway({ runs: aiRunWriter, failWith: "short_days" }),
+    );
+
+    const outcome = await generateFirstCycle(userId);
+    if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+    expect(outcome.source).toBe("ai");
+    const [drafted] = await draftsOf();
+    expect(drafted).toMatchObject({ status: "draft" });
+
+    const [stored] = await db
+      .select({ payload: planDrafts.payload })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, drafted?.id ?? ""));
+    const payload = stored?.payload as PlanDraftPayload;
+    const pool = (await loadPlanningContext(userId))?.pool.candidates ?? [];
+    const short = payload.days.filter(
+      (day) =>
+        !day.isRest && estimateDayMinutes(timedDay(day, pool)) < budgetFloorMinutes(60),
+    );
+
+    for (const day of payload.days.filter((candidate) => !candidate.isRest)) {
+      expect(day.exercises.length).toBeGreaterThan(2);
+      expect(estimateDayMinutes(timedDay(day, pool))).toBeLessThanOrEqual(60);
+    }
+    // A day the pool could not fill says so rather than passing as full.
+    for (const day of short) {
+      expect(payload.warnings.some((warning) => warning.startsWith(day.name))).toBe(
+        true,
+      );
+    }
+  });
+
+  describe("with cardio after lifting", () => {
+    let treadmillId: string;
+
+    beforeEach(async () => {
+      ({ exerciseId: treadmillId } = await seedOwnedTreadmill(userId));
+      await db
+        .update(userProfiles)
+        .set({ includeCardio: true, maxWorkoutMinutes: 90 })
+        .where(eq(userProfiles.userId, userId));
+    });
+
+    /** The stored draft's training days, with each day's minutes. */
+    async function storedTrainingDays() {
+      const [drafted] = await draftsOf();
+      const [stored] = await db
+        .select({ payload: planDrafts.payload })
+        .from(planDrafts)
+        .where(eq(planDrafts.id, drafted?.id ?? ""));
+      const pool = (await loadPlanningContext(userId))?.pool.candidates ?? [];
+      return (stored?.payload as PlanDraftPayload).days
+        .filter((day) => !day.isRest)
+        .map((day) => ({ day, minutes: estimateDayMinutes(timedDay(day, pool)) }));
+    }
+
+    it.each([
+      ["the template", null],
+      ["a model", "fake"],
+    ] as const)(
+      "ends every training day with thirty minutes of cardio from %s",
+      async (_, gateway) => {
+        if (gateway) setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+
+        const cycleId = await generate();
+        const days = await storedTrainingDays();
+
+        expect(days.length).toBeGreaterThan(0);
+        // The fixture catalog trains no squat or hinge, so no day is a leg day.
+        for (const { day, minutes } of days) {
+          const cardio = day.exercises.filter((row) => row.exerciseId === treadmillId);
+          expect(cardio).toEqual([
+            expect.objectContaining({
+              sets: 1,
+              targetDurationSeconds: 1800,
+              restSeconds: 0,
+            }),
+          ]);
+          expect(minutes).toBeLessThanOrEqual(90);
+        }
+
+        const activated = await activateCycle(userId, cycleId);
+        expect(activated.ok).toBe(true);
+      },
+    );
+
+    it("never offers the model a cardio exercise to plan as a lift", async () => {
+      const gateway = new FakeGateway({ runs: aiRunWriter });
+      const asked = vi.spyOn(gateway, "generateWorkoutPlan");
+      setAiGatewayForTests(gateway);
+
+      await generate();
+
+      const candidates = asked.mock.calls[0]?.[0].candidates ?? [];
+      expect(candidates.length).toBeGreaterThan(0);
+      expect(candidates.map((candidate) => candidate.exerciseId)).not.toContain(
+        treadmillId,
+      );
+    });
+
+    it("plans no cardio once the toggle is off", async () => {
+      await db
+        .update(userProfiles)
+        .set({ includeCardio: false })
+        .where(eq(userProfiles.userId, userId));
+
+      await generate();
+
+      for (const { day } of await storedTrainingDays()) {
+        expect(day.exercises.map((row) => row.exerciseId)).not.toContain(treadmillId);
+      }
+    });
   });
 
   it("falls back to the template when the response will not validate", async () => {

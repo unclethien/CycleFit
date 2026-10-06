@@ -234,6 +234,15 @@ session rather than reimplementing the rules.
 - `DELOAD_AFTER.wave` is zero because the wave deloads on schedule, which reads
   as "stalled" to `allowed-actions.ts` — it offers a rep-range change on a wave
   exercise that has not stalled at all.
+- Generated opening lifts are a 15, 12, 10, 10 pyramid, and varying set targets
+  require `manual` progression (the planned-set rule above); the app's
+  thirty-minute cardio row is `manual` as well, so it carries over unchanged
+  ([`prescribe-exercise.ts`](../src/domain/planning/prescribe-exercise.ts),
+  [`cardio-block.ts`](../src/domain/planning/cardio-block.ts)). The review
+  therefore holds each of them with a `keep` whose reason is `progression_off`,
+  and the engine sets no next-cycle load for them: the user adds weight set by
+  set, as a main lift's own explanation tells them. This is a trade-off, not
+  an oversight: a pyramid cannot be driven by one repeated target.
 
 ## Tests
 

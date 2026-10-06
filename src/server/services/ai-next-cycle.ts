@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 
 import { applyActionLoads } from "@/domain/planning/apply-action-loads";
+import { isCardioBlockRow, liftingCandidates } from "@/domain/planning/cardio-block";
 import type {
   AllowedAction,
   OfferedActionPrompt,
@@ -10,6 +11,7 @@ import type {
   PreviousCyclePromptData,
   ReviewPromptData,
 } from "@/domain/planning/contract";
+import { finishDraft } from "@/domain/planning/finish-draft";
 import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import {
@@ -30,6 +32,7 @@ import type {
   NextCycleFallbackReason,
 } from "@/lib/reviews/contract";
 import { getAiGateway, type AiGateway } from "@/server/ai/gateway";
+import { MAX_PLAN_DRAFT_WARNINGS } from "@/server/ai/schemas/plan-draft";
 import { db } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
 import { notifyLater } from "@/server/push/notify";
@@ -42,6 +45,7 @@ import {
 } from "@/server/services/inspirations";
 import {
   buildNextCyclePayload,
+  carriedOverDraft,
   gateActionsOf,
   gateContextOf,
   gateNextCycle,
@@ -274,7 +278,7 @@ async function askTheModel(
     cycleReviewId: context.review.id,
     startsOn: context.startsOn,
     profile: context.planning.profile,
-    candidates: context.planning.pool.candidates,
+    candidates: liftingCandidates(context.planning.pool.candidates),
     allowedActions: offeredActions(context.review.actions),
     review: reviewPromptData(context, offer, refresh, previousIsSymmetric),
   });
@@ -314,8 +318,20 @@ async function askTheModel(
    * action is not one of them. It is still checked before it is stored — the
    * bounds gate reads the payload as it will actually be written, so a load the
    * column could not hold is refused here rather than at the insert.
+   *
+   * The cardio block is placed with it, as on every planner's draft, the
+   * lifting trimmed from its end when the block would not otherwise fit. The
+   * days are not filled: the next-cycle gates cap each row at what the review
+   * offered. The model never saw the block, so a cardio exercise the user
+   * swapped into it is looked for in the carried-over days instead.
    */
-  const loaded = applyActionLoads(result.data, actions, previous);
+  const loaded = finishDraft(
+    applyActionLoads(result.data, actions, previous),
+    context.planning.profile,
+    [...gates.candidatesById.values()],
+    MAX_PLAN_DRAFT_WARNINGS,
+    { fill: false, previous: carriedOverDraft(context).days },
+  );
   const bounded = validateFirstCycle(loaded, gates);
 
   if (!bounded.ok) {
@@ -481,28 +497,40 @@ function previousCyclePrompt(context: NextCyclePlanContext): PreviousCyclePrompt
           name: day.name ?? `Day ${String(day.dayIndex + 1)}`,
           isRest: day.isRest,
           groups,
-          exercises: (day.isRest ? [] : day.exercises).map((exercise) => ({
-            exerciseId: exercise.exerciseId,
-            name: exercise.name,
-            sets: exercise.sets,
-            repMin: exercise.repMin,
-            repMax: exercise.repMax,
-            targetDurationSeconds: exercise.targetDurationSeconds,
-            targetRir: exercise.targetRir,
-            targetRpe: exercise.targetRpe,
-            restSeconds: exercise.restSeconds,
-            progressionStrategy: exercise.progressionStrategy,
-            // A pairing the day no longer carries must not be referenced, or
-            // the plan that copies the reference back fails the group gate.
-            groupId:
-              exercise.groupId !== null && groupIds.has(exercise.groupId)
-                ? exercise.groupId
-                : null,
-            // An exercise the fortnight planned but nobody trained has no
-            // verdict of its own; `first` is what the engine calls that.
-            status: statuses.get(exercise.exerciseId) ?? "first",
-            offeredActions: offers.get(exercise.exerciseId) ?? [],
-          })),
+          exercises: (day.isRest ? [] : day.exercises)
+            // The app places its cardio block itself; shown it, a model would
+            // carry it as a lift it was told to keep.
+            .filter(
+              (exercise) =>
+                !isCardioBlockRow(
+                  { ...exercise, targetLoadKg: exercise.targetLoad },
+                  exercise.modality === undefined
+                    ? context.planning.gates.candidatesById.get(exercise.exerciseId)
+                    : { modality: exercise.modality },
+                ),
+            )
+            .map((exercise) => ({
+              exerciseId: exercise.exerciseId,
+              name: exercise.name,
+              sets: exercise.sets,
+              repMin: exercise.repMin,
+              repMax: exercise.repMax,
+              targetDurationSeconds: exercise.targetDurationSeconds,
+              targetRir: exercise.targetRir,
+              targetRpe: exercise.targetRpe,
+              restSeconds: exercise.restSeconds,
+              progressionStrategy: exercise.progressionStrategy,
+              // A pairing the day no longer carries must not be referenced, or
+              // the plan that copies the reference back fails the group gate.
+              groupId:
+                exercise.groupId !== null && groupIds.has(exercise.groupId)
+                  ? exercise.groupId
+                  : null,
+              // An exercise the fortnight planned but nobody trained has no
+              // verdict of its own; `first` is what the engine calls that.
+              status: statuses.get(exercise.exerciseId) ?? "first",
+              offeredActions: offers.get(exercise.exerciseId) ?? [],
+            })),
         };
       }),
     ),

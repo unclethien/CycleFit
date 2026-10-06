@@ -102,6 +102,12 @@ export type FakeGatewayFault =
    */
   | "refresh_declined"
   /**
+   * A first cycle whose training days hold only their first two exercises: a
+   * valid plan that is far short of the user's minutes, which the server tops
+   * up before the gates rather than discarding.
+   */
+  | "short_days"
+  /**
    * An analysis that saw no exercise at all. A valid answer, and the one the
    * ingestion service turns into a review with no candidates, so it is an
    * output fault rather than a failure.
@@ -119,6 +125,7 @@ type FakeGatewayOutputFault =
   | "forged_inspiration"
   | "forged_refresh"
   | "refresh_declined"
+  | "short_days"
   | "empty_analysis";
 
 type FakeGatewayTransportFault = Exclude<FakeGatewayFault, FakeGatewayOutputFault>;
@@ -130,6 +137,7 @@ const OUTPUT_FAULTS = [
   "forged_inspiration",
   "forged_refresh",
   "refresh_declined",
+  "short_days",
   "empty_analysis",
 ] as const satisfies readonly FakeGatewayOutputFault[];
 
@@ -182,6 +190,7 @@ function misbehaved(
 ): PlanDraftPayload {
   if (fault === "outside_pool") return withPhantomExercise(plan);
   if (fault === "over_cap") return withExtraSet(plan);
+  if (fault === "short_days") return withShortDays(plan);
   return plan;
 }
 
@@ -233,6 +242,24 @@ function withExtraSet(plan: PlanDraftPayload): PlanDraftPayload {
         ),
       };
     }),
+  };
+}
+
+/** The same plan with each training day cut to its first two rows and no groups. */
+function withShortDays(plan: PlanDraftPayload): PlanDraftPayload {
+  return {
+    ...plan,
+    days: plan.days.map((day) =>
+      day.isRest
+        ? day
+        : {
+            ...day,
+            groups: [],
+            exercises: day.exercises
+              .slice(0, 2)
+              .map((exercise) => ({ ...exercise, groupId: null })),
+          },
+    ),
   };
 }
 

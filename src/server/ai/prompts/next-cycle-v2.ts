@@ -11,9 +11,11 @@ import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import { firstCycleProfileData } from "@/server/ai/prompts/first-cycle-v1";
 import {
   bodyRules,
+  dayStructureRules,
   candidatesBlock,
   COMPACT_JSON_NOTE,
   lengthLimitRules,
+  minuteBudgetLine,
   scheduleAndTargetRules,
   setAndBudgetRules,
   strategyAndLanguageRules,
@@ -43,6 +45,12 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version six adds the shared rule 16, the shape a personal trainer gives a
+ * lifting day, with a sentence saying rule 10 wins wherever the previous cycle
+ * already fixes an exercise or its targets — the rule orders and groups the
+ * day, it does not override an action the progression engine offered. Rule 9
+ * asks for a day between 85% and 100% of the budget, stated in minutes.
+ *
  * Version five fixes the candidate table header to name every column the rows
  * actually carry (laterality was missing), states the schema's own length
  * ceilings so a model can stay inside them instead of paying for a repair,
@@ -68,7 +76,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v5";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v6";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;
@@ -93,7 +101,9 @@ function systemMessage(profile: PlannerProfile): string {
     "Rules. Every one of these is checked after you answer, and a plan that breaks any of them is discarded:",
     ...scheduleAndTargetRules(profile),
     "6. Never prescribe a weight, a load, or a distance. The app carries the weight over from the action you name, so a number here would be discarded at best and wrong at worst.",
-    ...setAndBudgetRules(),
+    ...setAndBudgetRules(
+      "Rule 10 wins over the bottom of the band: never add sets, rounds or exercises it does not offer to reach it, and a day may finish short.",
+    ),
     "10. Keep the exercises from the previous cycle. For each one, set allowedActionId to one of the ids in that exercise's offeredActions, and copy that action's proposed targets exactly; where the action proposes nothing, repeat the previous cycle's targets unchanged.",
     "Replace an exercise only where its offeredActions include substitute_exercise: name a candidate in its place, set that row's allowedActionId to null, and give it no more sets and no wider a rep range than the exercise it replaces.",
     'Where an inspiration block is given, you may also add one of its exercises to one training day in the week: use its exerciseId, set that row\'s allowedActionId to the actionId in the block, set sourceType to "inspiration", copy the sets and the rep range the block states for it, and give it no duration.',
@@ -102,6 +112,9 @@ function systemMessage(profile: PlannerProfile): string {
     ...strategyAndLanguageRules(),
     ...lengthLimitRules(),
     ...bodyRules(),
+    ...dayStructureRules(
+      "Where rule 10 keeps an exercise or fixes its targets, rule 10 wins; this rule then decides only the order and grouping of the day.",
+    ),
     "",
     UNTRUSTED_DATA_NOTE,
     "",
@@ -121,7 +134,7 @@ function userMessage(input: PlanGenerationInput, review: ReviewPromptData): stri
     "Trainable day offsets (every other offset must be a rest day):",
     trainableOffsets(startsOn, profile.availableDays),
     "",
-    `Minute budget for a training day: ${String(profile.maxWorkoutMinutes)}.`,
+    minuteBudgetLine(profile),
     "",
     `${BLOCK.open} label="profile">`,
     JSON.stringify(firstCycleProfileData(profile), null, 2),

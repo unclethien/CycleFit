@@ -279,19 +279,43 @@ function untrustedBlock(prompt: string, label: string): string | null {
 
 describe("the next-cycle prompt", () => {
   it("is versioned, because a rejected draft is traced back through this string", () => {
-    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v5");
+    expect(NEXT_CYCLE_PROMPT_VERSION).toBe("next-cycle-v6");
   });
 
-  it("numbers its rules 1 to 15 once each, with the shared length limits and compact answer", () => {
+  it("numbers its rules 1 to 16 once each, with the shared length limits and compact answer", () => {
     const { system } = messagesFor();
     const numbers = system
       .split("\n")
       .flatMap((line) => /^(\d+)\. /.exec(line)?.[1] ?? [])
       .map(Number);
 
-    expect(numbers).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
+    expect(numbers).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
     for (const rule of lengthLimitRules()) expect(system).toContain(rule);
     expect(system).toContain(COMPACT_JSON_NOTE);
+  });
+
+  it("shapes the day like a trainer without overriding an offered action", () => {
+    const { system } = messagesFor();
+
+    expect(system).toContain(
+      "flat press, incline press, decline or close-grip press, then a fly",
+    );
+    expect(system).toContain(
+      "A pull day runs a vertical pull, a row, then a rack pull",
+    );
+    expect(system).toContain("A leg day runs a sumo or conventional deadlift, a squat");
+    expect(system).toContain("Name the exact lift");
+    expect(system).toContain(
+      "Where rule 10 keeps an exercise or fixes its targets, rule 10 wins",
+    );
+  });
+
+  it("lets a day the review holds finish below the band rather than grow", () => {
+    const { system } = messagesFor();
+
+    expect(system).toMatch(
+      /9\. Plan every training day .*Rule 10 wins over the bottom of the band/,
+    );
   });
 
   it("carries the same body block the first cycle carried, in kilograms", () => {

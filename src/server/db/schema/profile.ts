@@ -69,6 +69,11 @@ export const userProfiles = pgTable(
     availableDays: integer("available_days").array(),
     workoutsPerWeek: integer("workouts_per_week"),
     maxWorkoutMinutes: integer("max_workout_minutes"),
+    /**
+     * Thirty minutes of cardio after the lifting on every training day, a
+     * low-impact one on a dedicated leg day. Off until the user asks for it.
+     */
+    includeCardio: boolean("include_cardio").notNull().default(false),
     recoveryPreference: text("recovery_preference"),
     noveltyPreference: noveltyPreference("novelty_preference")
       .notNull()

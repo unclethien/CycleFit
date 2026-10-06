@@ -85,4 +85,29 @@ describe("setup summary", () => {
       }),
     ).toBe("0 items · no restrictions");
   });
+
+  it("adds the cardio block only when it was asked for and the session has room", () => {
+    const week: Parameters<typeof yourWeekSummary>[0] = {
+      effortScale: "rir",
+      availableDays: [1, 4],
+      workoutsPerWeek: null,
+    };
+
+    expect(
+      yourWeekSummary({ ...week, maxWorkoutMinutes: 75, includeCardio: true }),
+    ).toBe("RIR · Mon Thu · every available day · 75 min · 30 min cardio");
+    expect(
+      yourWeekSummary({ ...week, maxWorkoutMinutes: 90, includeCardio: false }),
+    ).toBe("RIR · Mon Thu · every available day · 90 min");
+    expect(yourWeekSummary({ ...week, maxWorkoutMinutes: 90 })).toBe(
+      "RIR · Mon Thu · every available day · 90 min",
+    );
+    // A kept answer under a session too short for it is not read back.
+    expect(
+      yourWeekSummary({ ...week, maxWorkoutMinutes: 70, includeCardio: true }),
+    ).toBe("RIR · Mon Thu · every available day · 70 min");
+    expect(yourWeekSummary({ ...week, includeCardio: true })).toBe(
+      "RIR · Mon Thu · every available day",
+    );
+  });
 });

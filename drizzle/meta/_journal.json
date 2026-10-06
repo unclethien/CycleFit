@@ -176,6 +176,20 @@
       "when": 1790268465407,
       "tag": "0024_import-record-set-log-index",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1791242812706,
+      "tag": "0025_cardio-catalog-and-profile-toggle",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1791246262590,
+      "tag": "0026_low-impact-cardio-catalog",
+      "breakpoints": true
     }
   ]
 }

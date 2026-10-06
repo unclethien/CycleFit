@@ -144,6 +144,51 @@ describe("removing whole units from the end", () => {
   });
 });
 
+describe("a day that ends with cardio", () => {
+  it("defers the core circuit and then the cardio block, keeping the lifting", () => {
+    const slots = [
+      slot({ id: "press", position: 0, patternBucket: "push" }),
+      slot({ id: "row", position: 1, patternBucket: "pull" }),
+      // The app's cardio block: one 30-minute set, filed under carry.
+      slot({
+        id: "cardio",
+        position: 2,
+        sets: 1,
+        repMin: null,
+        repMax: null,
+        targetDurationSeconds: 1800,
+        restSeconds: 0,
+        patternBucket: "carry",
+      }),
+      slot({
+        id: "plank",
+        position: 3,
+        groupId: "core",
+        groupPosition: 0,
+        patternBucket: "core",
+      }),
+      slot({
+        id: "crunch",
+        position: 4,
+        groupId: "core",
+        groupPosition: 1,
+        patternBucket: "core",
+      }),
+    ];
+    const groups: TimeBudgetGroup[] = [
+      { id: "core", kind: "circuit", restSecondsAfter: 60, position: 3 },
+    ];
+
+    const selection = selectTimeBudgetVariant({ slots, groups, budgetMinutes: 15 });
+
+    expect(selection).toMatchObject({
+      status: "variant",
+      retainedUnitIds: ["press", "row"],
+      deferredUnitIds: expect.arrayContaining(["cardio", "core"]),
+    });
+  });
+});
+
 describe("what the selector will not defer", () => {
   it("protects the day's first unit", () => {
     const selection = selectTimeBudgetVariant({
