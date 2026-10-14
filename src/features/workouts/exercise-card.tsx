@@ -543,6 +543,7 @@ export function ExerciseCard({
               <SetRow
                 key={set.id}
                 set={set}
+                siblings={sets}
                 target={capturedTargetFor(log.targetSnapshot, set)}
                 planned={planned}
                 variant={variant}

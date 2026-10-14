@@ -42,6 +42,7 @@ export const CLIENT_ADDRESS = {
   swPrivateCache: "192.0.2.19",
   timeBudget: "192.0.2.16",
   workoutRecovery: "192.0.2.7",
+  workoutWeightCarry: "192.0.2.40",
 } as const;
 
 /** Headers presenting `address` as the client a trusted proxy forwarded. */

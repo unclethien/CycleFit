@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { newOperationId } from "@/lib/offline/uuid";
-import { setEntryFor } from "@/lib/workouts/set-entry";
+import type {
+  TargetSet,
+  TargetValues,
+} from "@/domain/workouts/exercise-target-snapshot";
+import { carriedLoadFor, setEntryFor } from "@/lib/workouts/set-entry";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -408,6 +412,214 @@ describe("setEntryFor", () => {
           effortScale: "rir",
         }).reps,
       ).toBe(7);
+    });
+  });
+
+  /**
+   * The weight just lifted is the best guess for the next empty set. It is a
+   * draft only: it sits below anything recorded and above the plan and last
+   * session, which describe the user's intent rather than what they just did.
+   */
+  describe("carrying the last weight forward", () => {
+    const input = { unit: "lb" as const, effortScale: "rir" as const };
+
+    it("carries the last checked weight to the next empty set", () => {
+      const done = setLog({ setNumber: 3, completed: true, loadKg: "61.23", reps: 6 });
+      const next = setLog({ setNumber: 4 });
+      const entry = setEntryFor({
+        ...input,
+        set: next,
+        siblings: [done, next],
+        planned: withPrevious([
+          previousSet({ setNumber: 4, loadKg: "50.00", reps: 8 }),
+        ]),
+      });
+
+      expect(entry.load).toBe(135);
+      // Reps keep their own chain: only the weight carries.
+      expect(entry.reps).toBe(8);
+      expect(carriedLoadFor([done, next], next)).toMatchObject({ loadKg: "61.23" });
+    });
+
+    it("beats the prescription and the captured target, which are the same on every set", () => {
+      const done = setLog({ setNumber: 1, completed: true, loadKg: "61.23" });
+      const next = setLog({ setNumber: 2 });
+      const entry = setEntryFor({
+        ...input,
+        set: next,
+        siblings: [done, next],
+        planned: {
+          ...plannedExercise(),
+          prescription: { ...prescribed, unit: "lb", weight: 100 },
+        },
+        target: {
+          setNumber: 2,
+          side: "both",
+          isWarmup: false,
+          values: { loadKg: 40 } as TargetValues,
+          sources: {} as TargetSet["sources"],
+        },
+      });
+
+      expect(entry.load).toBe(135);
+    });
+
+    it("lets a recorded value beat the carried one", () => {
+      const done = setLog({ setNumber: 1, completed: true, loadKg: "61.23" });
+      const recorded = setLog({ setNumber: 2, loadKg: "45.36" });
+      const entry = setEntryFor({
+        ...input,
+        set: recorded,
+        siblings: [done, recorded],
+        planned: null,
+      });
+
+      expect(entry.load).toBe(100);
+      expect(carriedLoadFor([done, recorded], recorded)).toBeNull();
+    });
+
+    it("never carries a warm-up weight into a working set, or the reverse", () => {
+      const warmup = setLog({
+        setNumber: 1,
+        isWarmup: true,
+        completed: true,
+        loadKg: "20.41",
+      });
+      const working = setLog({ setNumber: 2 });
+      expect(
+        setEntryFor({
+          ...input,
+          set: working,
+          siblings: [warmup, working],
+          planned: null,
+        }).load,
+      ).toBeNull();
+
+      const heavy = setLog({ setNumber: 1, completed: true, loadKg: "61.23" });
+      const nextWarmup = setLog({ setNumber: 2, isWarmup: true });
+      expect(
+        setEntryFor({
+          ...input,
+          set: nextWarmup,
+          siblings: [heavy, nextWarmup],
+          planned: null,
+        }).load,
+      ).toBeNull();
+    });
+
+    it("takes the nearest earlier checked set, and ignores unchecked and later ones", () => {
+      const first = setLog({ setNumber: 1, completed: true, loadKg: "45.36" });
+      const second = setLog({ setNumber: 2, completed: true, loadKg: "61.23" });
+      const skipped = setLog({ setNumber: 3 });
+      const target = setLog({ setNumber: 4 });
+      const later = setLog({ setNumber: 5, completed: true, loadKg: "90.72" });
+      const sets = [first, second, skipped, target, later];
+
+      expect(
+        setEntryFor({ ...input, set: target, siblings: sets, planned: null }).load,
+      ).toBe(135);
+      // An unchecked set before it never supplies a weight.
+      expect(carriedLoadFor([skipped, target], target)).toBeNull();
+    });
+
+    it("carries each side from its own side", () => {
+      const left = setLog({
+        setNumber: 1,
+        side: "left",
+        completed: true,
+        loadKg: "27.22",
+      });
+      const right = setLog({
+        setNumber: 1,
+        side: "right",
+        completed: true,
+        loadKg: "31.75",
+      });
+      const nextLeft = setLog({ setNumber: 2, side: "left" });
+      const nextRight = setLog({ setNumber: 2, side: "right" });
+      const sets = [left, right, nextLeft, nextRight];
+
+      expect(
+        setEntryFor({ ...input, set: nextLeft, siblings: sets, planned: null }).load,
+      ).toBe(60);
+      expect(
+        setEntryFor({ ...input, set: nextRight, siblings: sets, planned: null }).load,
+      ).toBe(70);
+    });
+
+    it("falls back to any side when its own side has nothing checked yet", () => {
+      const both = setLog({
+        setNumber: 1,
+        side: "both",
+        completed: true,
+        loadKg: "27.22",
+      });
+      const left = setLog({ setNumber: 2, side: "left" });
+
+      expect(
+        setEntryFor({ ...input, set: left, siblings: [both, left], planned: null })
+          .load,
+      ).toBe(60);
+    });
+
+    it("leaves a side's first set to its own history rather than the other side's same-numbered set", () => {
+      const left = setLog({
+        setNumber: 1,
+        side: "left",
+        completed: true,
+        loadKg: "27.22",
+      });
+      const right = setLog({ setNumber: 1, side: "right" });
+      const planned = withPrevious([previousSet({ side: "right", loadKg: "31.75" })]);
+
+      expect(
+        setEntryFor({ ...input, set: right, siblings: [left, right], planned }).load,
+      ).toBe(70);
+    });
+
+    it("falls back to last session when no set has been checked yet", () => {
+      const first = setLog({ setNumber: 1 });
+      const entry = setEntryFor({
+        ...input,
+        set: first,
+        siblings: [first, setLog({ setNumber: 2 })],
+        planned: withPrevious([previousSet({ loadKg: "61.23" })]),
+      });
+
+      expect(entry.load).toBe(135);
+    });
+
+    it("carries added and assisted loads the same way", () => {
+      const done = setLog({
+        setNumber: 1,
+        completed: true,
+        addedLoadKg: "11.34",
+        assistedLoadKg: "22.68",
+      });
+      const next = setLog({ setNumber: 2 });
+      const entry = setEntryFor({
+        ...input,
+        set: next,
+        siblings: [done, next],
+        planned: null,
+      });
+
+      expect(entry.addedLoad).toBe(25);
+      expect(entry.assistedLoad).toBe(50);
+    });
+
+    it("does not carry onto a set that is already recorded", () => {
+      const done = setLog({ setNumber: 1, completed: true, loadKg: "61.23" });
+      const bodyweight = setLog({ setNumber: 2, completed: true, reps: 10 });
+
+      expect(
+        setEntryFor({
+          ...input,
+          set: bodyweight,
+          siblings: [done, bodyweight],
+          planned: null,
+        }).load,
+      ).toBeNull();
     });
   });
 
