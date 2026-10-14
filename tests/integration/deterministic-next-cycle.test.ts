@@ -294,7 +294,11 @@ beforeEach(async () => {
     primaryGoal: "Get stronger",
     trainingExperience: "advanced",
     availableDays: AVAILABLE_DAYS,
-    maxWorkoutMinutes: 90,
+    // Wide enough that every day of the first cycle is filled to the same set
+    // caps: the review keeps one set count per exercise, so a fixture whose
+    // shared exercises were filled to different counts on different days would
+    // be testing the fill, not the next cycle.
+    maxWorkoutMinutes: 120,
     onboardedAt: new Date(),
   });
   await equip(
@@ -517,6 +521,61 @@ describe("planning the next cycle from a review", () => {
       .from(trainingCycles)
       .where(eq(trainingCycles.status, "draft"));
     expect(drafts).toEqual([{ id: first.cycleId }]);
+  });
+
+  it("ends a day sooner rather than refusing it when the carried-over day now runs past the session", async () => {
+    await trainAndReview();
+
+    // The fortnight was planned for a longer session than the one the user now
+    // has, which is what a plan written under a more generous estimate looks
+    // like to the gates: every training day carries more than it can hold.
+    const SESSION = 60;
+    await db
+      .update(userProfiles)
+      .set({ maxWorkoutMinutes: SESSION })
+      .where(eq(userProfiles.userId, userId));
+    const oldDays = await db
+      .select({ minutes: workoutDays.estimatedMinutes })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, previousCycleId));
+    expect(Math.max(...oldDays.map((day) => day.minutes ?? 0))).toBeGreaterThan(
+      SESSION,
+    );
+
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok)
+      throw new Error(`planning refused: ${created.reason} ${created.message ?? ""}`);
+
+    const next = await db
+      .select({ minutes: workoutDays.estimatedMinutes, isRest: workoutDays.isRest })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, created.cycleId));
+    for (const day of next.filter((entry) => !entry.isRest)) {
+      expect(day.minutes).toBeLessThanOrEqual(SESSION);
+    }
+
+    const [oldPlan, newPlan] = await Promise.all([
+      planOf(previousCycleId),
+      planOf(created.cycleId),
+    ]);
+    expect(newPlan.length).toBeLessThan(oldPlan.length);
+
+    const [cycle, draft] = await Promise.all([
+      cycleRow(created.cycleId),
+      db
+        .select({ payload: planDrafts.payload })
+        .from(trainingCycles)
+        .innerJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
+        .where(eq(trainingCycles.id, created.cycleId)),
+    ]);
+    expect(cycle.status).toBe("draft");
+    expect(JSON.stringify(draft[0]?.payload)).toContain(
+      `to fit your ${String(SESSION)} minutes`,
+    );
+
+    // The draft is one a person can approve: the gates run again there.
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok).toBe(true);
   });
 
   it("refuses without a review, and while one is stale", async () => {

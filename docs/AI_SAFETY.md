@@ -166,6 +166,16 @@ substitution gate 11 refuses. Dropping a row was already legal, so a day that
 loses its cardio needs no exemption. The block is never offered to the model,
 and the app strips and re-places it after the model answers.
 
+Gate 9 still refuses a next-cycle day over the user's session, and a carried-over
+day can be over it with no change of the user's: rows planned before the
+estimator priced setup, warm-ups and default rest read longer than they did.
+Neither planner may lengthen a day or edit a row's sets outside a review action,
+so both end such a day sooner instead: the engine's carry-over and the model's
+draft (before the gates read it) lose whole exercises or groups from the end of
+the day, never the last lifting unit and never the cardio block, and the draft
+carries a warning naming each trimmed day. Without this, a user whose cycle was
+planned close to its budget could not be given a next cycle at all.
+
 Gates 11-13 apply only to a plan drafted from a cycle review. A first cycle has
 no previous fortnight to hold a target to and no `allowed_actions` to name, so
 [`validate-first-cycle.ts`](../src/domain/planning/validate-first-cycle.ts)

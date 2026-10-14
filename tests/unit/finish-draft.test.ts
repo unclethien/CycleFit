@@ -13,8 +13,10 @@ import {
   type PlanDraftPayload,
   type PlannerProfile,
 } from "@/domain/planning/contract";
+import { cardioReserveMinutes } from "@/domain/planning/day-kind";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
+  budgetCeilingMinutes,
   budgetFloorMinutes,
   isShortfallWarning,
   timedDay,
@@ -314,7 +316,78 @@ describe("finishDraft", () => {
       );
 
     expect(liftingMinutes(off)).toBeGreaterThan(60);
-    expect(liftingMinutes(on)).toBeLessThanOrEqual(60);
-    expect(liftingMinutes(on)).toBeGreaterThanOrEqual(budgetFloorMinutes(60));
+    // The band is the session's, less the cardio block: 41 to 49 of 90.
+    const reserve = cardioReserveMinutes(PROFILE);
+    expect(liftingMinutes(on)).toBeLessThanOrEqual(
+      budgetCeilingMinutes(PROFILE.maxWorkoutMinutes, reserve),
+    );
+    expect(liftingMinutes(on)).toBeGreaterThanOrEqual(
+      budgetFloorMinutes(PROFILE.maxWorkoutMinutes, reserve),
+    );
+  });
+
+  describe("a day the estimator now puts over the session, with filling off", () => {
+    const presses = Array.from({ length: 10 }, (_unused, n) =>
+      candidate(21 + n, "horizontal-push"),
+    );
+    const rich = [...THIN_POOL, ...presses];
+    const noCardio = { ...PROFILE, includeCardio: false };
+    const long = () =>
+      draft([
+        day(
+          0,
+          "Push",
+          presses.map((exercise) => row(exercise, { sets: 4 })),
+        ),
+        day(1, "Rest", []),
+        day(2, "Pull", [row(ROW)]),
+      ]);
+    const minutes = (value: PlanDraftDay, pool = rich) =>
+      estimateDayMinutes(timedDay(value, pool));
+
+    it("drops exercises from its end until it fits, and says so", () => {
+      const before = long();
+      expect(minutes(before.days[0]!)).toBeGreaterThan(noCardio.maxWorkoutMinutes);
+
+      const finished = finishDraft(before, noCardio, rich, 10, { fill: false });
+      const push = finished.days[0]!;
+
+      expect(minutes(push)).toBeLessThanOrEqual(noCardio.maxWorkoutMinutes);
+      expect(push.exercises.length).toBeLessThan(10);
+      // From the end: what is left is the front of the day, in order.
+      expect(push.exercises.map((entry) => entry.exerciseId)).toEqual(
+        presses.slice(0, push.exercises.length).map((entry) => entry.exerciseId),
+      );
+      expect(finished.warnings).toEqual([
+        `Push drops its last ${String(10 - push.exercises.length)} exercises to fit your 90 minutes.`,
+      ]);
+    });
+
+    it("leaves a day that already fits exactly as it was", () => {
+      const finished = finishDraft(long(), noCardio, rich, 10, { fill: false });
+
+      expect(finished.days[2]).toEqual(long().days[2]);
+      expect(finished.days[1]).toEqual(long().days[1]);
+    });
+
+    it("does not repeat the warning when the trimmed draft is finished again", () => {
+      const once = finishDraft(long(), noCardio, rich, 10, { fill: false });
+      const twice = finishDraft(once, noCardio, rich, 10, { fill: false });
+
+      expect(twice).toEqual(once);
+    });
+
+    it("keeps the first exercise even when it alone is over the session", () => {
+      const tiny = { ...noCardio, maxWorkoutMinutes: 5 };
+      const finished = finishDraft(long(), tiny, rich, 10, { fill: false });
+
+      expect(finished.days[0]?.exercises).toHaveLength(1);
+    });
+
+    it("does not trim a first cycle's days: its fill and gates own the budget", () => {
+      const finished = finishDraft(long(), noCardio, rich, 10, { fill: true });
+
+      expect(finished.days[0]?.exercises).toHaveLength(10);
+    });
   });
 });

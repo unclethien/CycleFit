@@ -8,6 +8,7 @@ import { Button, FieldError, Row, Switch, TextField } from "@/components/nx";
 import type { SheetHandle } from "@/features/ui/sheet-store";
 import { dayDate, exerciseLine, groupTitle } from "@/lib/cycles/describe";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
 import {
   MAX_EXERCISES_PER_DAY,
@@ -74,6 +75,7 @@ export function DayCard({
   startsOn,
   exerciseNames,
   lateralities,
+  patternSlugs,
   modalities,
   onOpenSheet,
   onNameExercise,
@@ -89,6 +91,12 @@ export function DayCard({
    */
   modalities?: Map<string, string | null>;
   /**
+   * What each exercise's rank-1 movement pattern is, so the estimate can count
+   * warm-up sets the way the server's stored estimate does. Absent for a row the
+   * catalog has not been read for, which earns none.
+   */
+  patternSlugs?: Map<string, string | null>;
+  /**
    * Tells the editor which sheets this day put on the screen.
    *
    * They write into the plan through `setValue` and render outside the form,
@@ -103,6 +111,7 @@ export function DayCard({
     name: string;
     laterality?: string | null;
     modality?: string | null;
+    primaryPatternSlug?: string | null;
   }) => void;
 }) {
   const form = useFormContext<CyclePlanInput>();
@@ -260,6 +269,7 @@ export function DayCard({
           targetDurationSeconds: exercise.targetDurationSeconds ?? null,
           restSeconds: exercise.restSeconds ?? null,
           laterality: lateralities?.get(exercise.exerciseId),
+          patternBucket: bucketForSlug(patternSlugs?.get(exercise.exerciseId)),
         })),
       });
 
@@ -417,7 +427,8 @@ export function DayCard({
                 className="nx-dayedit-estimate"
                 data-testid={`day-estimate-${dayIndex}`}
               >
-                Estimated {minutes} minutes; setup and transitions may vary.
+                Estimated {minutes} minutes, with warm-up and setup; a busy gym may add
+                to it.
               </p>
             </div>
           </>

@@ -35,6 +35,8 @@ export type ExerciseMatch = {
   name: string;
   modality: string;
   laterality?: string | null;
+  /** Rank-1 movement pattern, which decides the exercise's warm-up allowance in the estimate. */
+  primaryPatternSlug?: string | null;
 };
 
 export function ExercisePickerSheet({

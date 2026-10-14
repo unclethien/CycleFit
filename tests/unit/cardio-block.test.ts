@@ -265,7 +265,10 @@ describe("cardioRow", () => {
       plannedSets: null,
       progressionStrategy: "manual",
     });
-    expect(estimateDayMinutes({ exercises: [block] })).toBe(33);
+    // 3 min warm-up + 30 min of walking + 90 s to get on the treadmill.
+    expect(
+      estimateDayMinutes({ exercises: [{ ...block, patternBucket: "carry" }] }),
+    ).toBe(35);
   });
 });
 
@@ -522,15 +525,20 @@ describe("applyCardioBlock", () => {
     expect(placed.exercises.some((exercise) => exercise.groupId === "arms")).toBe(
       false,
     );
-    expect(placed.exercises.map((exercise) => exercise.exerciseId)).toEqual([
-      PRESS.exerciseId,
-      INCLINE.exerciseId,
-      FLY.exerciseId,
-      ROW.exerciseId,
-      SQUAT.exerciseId,
-      TREADMILL.exerciseId,
-    ]);
+    // What stays is the front of the day, in order, with the block after it:
+    // the squat is the one lift that no longer fits beside the cardio.
+    expect(placed.exercises.map((exercise) => exercise.exerciseId)).toEqual(
+      [PRESS, INCLINE, FLY, ROW, TREADMILL].map((exercise) => exercise.exerciseId),
+    );
     expect(minutes(placed)).toBeLessThanOrEqual(PROFILE.maxWorkoutMinutes);
+    // One lift more would not have fit.
+    const oneMore = day([
+      ...[PRESS, INCLINE, FLY, ROW, SQUAT].map((exercise) =>
+        row(exercise, { sets: 5 }),
+      ),
+      cardioRow(TREADMILL),
+    ]);
+    expect(minutes(oneMore)).toBeGreaterThan(PROFILE.maxWorkoutMinutes);
   });
 
   it("keeps a day's lifting whole and goes without when its first lift fills the session", () => {

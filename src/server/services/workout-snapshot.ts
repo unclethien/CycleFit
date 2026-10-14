@@ -28,7 +28,8 @@ import {
 } from "@/server/services/previous-performance";
 import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import { findProfileSnapshotSettings } from "@/server/repositories/profile";
-import { bucketFor } from "@/domain/planning/pattern-slugs";
+import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { bucketFor, bucketForSlug } from "@/domain/planning/pattern-slugs";
 import {
   DURATION_ESTIMATOR_VERSION,
   PROTECTION_POLICY_VERSION,
@@ -388,6 +389,9 @@ async function buildTodayPlan(
     .orderBy(desc(workoutSessions.completedAt), desc(workoutSessions.id))
     .limit(1);
 
+  const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
+  const slugs = await findPatternSlugs(exerciseIds, tx);
+
   return {
     cycleId: cycle.id,
     planRevision: cycle.revision,
@@ -397,13 +401,19 @@ async function buildTodayPlan(
     dayOffset,
     workoutDayId: day.id,
     ...(completed ? { completedSessionId: completed.id } : {}),
-    preparation: await buildPreparationProof(
-      { userId, cycle, dayId: day.id, isRest: day.isRest, today, planned, groups },
-      tx,
-    ),
+    preparation: buildPreparationProof({
+      userId,
+      cycle,
+      dayId: day.id,
+      isRest: day.isRest,
+      today,
+      planned,
+      groups,
+      slugs,
+    }),
     name: day.name,
     isRest: day.isRest,
-    estimatedMinutes: day.estimatedMinutes,
+    estimatedMinutes: await liveEstimatedMinutes(day, planned, groups, slugs, tx),
     notes: day.notes,
     groups,
     plannedExercises: planned.map((row) => ({
@@ -413,6 +423,49 @@ async function buildTodayPlan(
     })),
     progress,
   };
+}
+
+/**
+ * The day's length as today's estimator reads it, rather than the number stored
+ * when the plan was written.
+ *
+ * The stored value was computed by whichever estimator was current then, and a
+ * plan outlives several: showing it would put one number on Today and another
+ * in the shorter-workout chooser, which always scores the plan afresh. A rest
+ * day or a day with nothing planned keeps what is stored.
+ */
+async function liveEstimatedMinutes(
+  day: { estimatedMinutes: number | null },
+  planned: PlannedExerciseRow[],
+  groups: ExerciseGroupRow[],
+  slugs: ReadonlyMap<string, string | null>,
+  tx: SnapshotReader,
+): Promise<number | null> {
+  if (planned.length === 0) return day.estimatedMinutes;
+
+  const lateralities = new Map(
+    (
+      await tx
+        .select({ id: exercises.id, laterality: exercises.laterality })
+        .from(exercises)
+        .where(
+          inArray(exercises.id, [...new Set(planned.map((row) => row.exerciseId))]),
+        )
+    ).map((row) => [row.id, row.laterality]),
+  );
+
+  return estimateDayMinutes({
+    groups: groups.map((group) => ({
+      id: group.id,
+      kind: group.kind,
+      restSecondsAfter: group.restSecondsAfter,
+    })),
+    exercises: planned.map((row) => ({
+      ...row,
+      laterality: lateralities.get(row.exerciseId),
+      patternBucket: bucketForSlug(slugs.get(row.exerciseId)),
+    })),
+  });
 }
 
 /**
@@ -426,24 +479,19 @@ async function buildTodayPlan(
  * two refreshes of the same revision of the same day produce the same bytes and
  * a focus refetch cannot invalidate a preview the user is looking at.
  */
-async function buildPreparationProof(
-  input: {
-    userId: string;
-    cycle: { id: string; revision: number };
-    dayId: string;
-    isRest: boolean;
-    today: string;
-    planned: PlannedExerciseRow[];
-    groups: ExerciseGroupRow[];
-  },
-  tx: SnapshotReader,
-): Promise<string | null> {
+function buildPreparationProof(input: {
+  userId: string;
+  cycle: { id: string; revision: number };
+  dayId: string;
+  isRest: boolean;
+  today: string;
+  planned: PlannedExerciseRow[];
+  groups: ExerciseGroupRow[];
+  slugs: ReadonlyMap<string, string | null>;
+}): string | null {
   if (input.isRest || input.planned.length === 0) return null;
 
-  const slugs = await findPatternSlugs(
-    [...new Set(input.planned.map((row) => row.exerciseId))],
-    tx,
-  );
+  const { slugs } = input;
 
   return preparationProofFor({
     version: WORKOUT_PREPARATION_VERSION,

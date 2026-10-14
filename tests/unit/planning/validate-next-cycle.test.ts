@@ -1402,7 +1402,12 @@ describe("validateNextCycle on the app's cardio block", () => {
   });
 
   it("refuses the block's shape on a held exercise the review did not ask for", () => {
-    const errors = errorsOf(thursdayWith(cardioRow(SIDE_PLANK)));
+    // A side plank is held on both sides, so the block's thirty minutes count
+    // twice: the session is widened so the day's length is not what is refused.
+    const errors = errorsOf(
+      thursdayWith(cardioRow(SIDE_PLANK)),
+      context({ profile: { ...PROFILE, maxWorkoutMinutes: 120 } }),
+    );
 
     expect(errors.map((error) => [error.gate, error.path])).toEqual([
       [11, `days[${String(THURSDAY_OFFSET)}].exercises[2].allowedActionId`],

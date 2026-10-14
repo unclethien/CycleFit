@@ -99,13 +99,15 @@ describe("individual planned sets", () => {
       restSeconds: 60,
       laterality: "unilateral",
       groupId: "a",
+      patternBucket: null,
     };
     // Each exercise: (12*4 + 8*3)*2 =144 seconds. Only last partner rests:2*2*60.
+    // Each also costs its 90 seconds of setup: 3 + (144 + 384 + 180) / 60 = 14.8.
     expect(
       estimateDayMinutes({
         exercises: [exercise, exercise],
         groups: [{ id: "a", kind: "superset", restSecondsAfter: 60 }],
       }),
-    ).toBe(12);
+    ).toBe(15);
   });
 });

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import type { PlannerProfile } from "@/domain/planning/contract";
+import { cardioRow } from "@/domain/planning/cardio-block";
 import {
   CARDIO_BLOCK_MINUTES,
+  CARDIO_SESSION_MINUTES,
+  cardioReserveMinutes,
   isLegDay,
   MIN_MINUTES_FOR_CARDIO,
-  strengthBudgetMinutes,
   wantsCardio,
 } from "@/domain/planning/day-kind";
+import { estimateExerciseMinutes } from "@/domain/planning/estimate-duration";
 
 /**
  * Exercise ids are their pattern slugs here, so a day reads as the movements
@@ -135,14 +138,31 @@ describe("wantsCardio", () => {
   });
 });
 
-describe("strengthBudgetMinutes", () => {
-  it("leaves the lifting the session less thirty minutes, leg days included", () => {
-    expect(strengthBudgetMinutes(profile())).toBe(60);
-    expect(strengthBudgetMinutes(profile({ maxWorkoutMinutes: 75 }))).toBe(45);
+describe("cardioReserveMinutes", () => {
+  it("takes the block's estimated cost off the band, setup included", () => {
+    expect(CARDIO_SESSION_MINUTES).toBe(31.5);
+    expect(cardioReserveMinutes(profile())).toBe(31.5);
+    expect(cardioReserveMinutes(profile({ maxWorkoutMinutes: 75 }))).toBe(31.5);
   });
 
-  it("gives every day the whole session when cardio is off or does not fit", () => {
-    expect(strengthBudgetMinutes(profile({ includeCardio: false }))).toBe(90);
-    expect(strengthBudgetMinutes(profile({ maxWorkoutMinutes: 60 }))).toBe(60);
+  it("matches what the estimator charges the row the planners place", () => {
+    const treadmill = {
+      exerciseId: "00000000-0000-4000-8000-000000000001",
+      name: "Treadmill Walk",
+      modality: "cardio",
+      laterality: "bilateral",
+      difficulty: "beginner",
+      patternSlug: "locomotion",
+      equipmentSlug: "treadmill",
+    } as const;
+
+    expect(
+      estimateExerciseMinutes({ ...cardioRow(treadmill), patternBucket: null }),
+    ).toBe(CARDIO_SESSION_MINUTES);
+  });
+
+  it("reserves nothing when cardio is off or does not fit", () => {
+    expect(cardioReserveMinutes(profile({ includeCardio: false }))).toBe(0);
+    expect(cardioReserveMinutes(profile({ maxWorkoutMinutes: 60 }))).toBe(0);
   });
 });

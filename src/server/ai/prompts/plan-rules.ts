@@ -1,10 +1,24 @@
 import "server-only";
 
 import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
-import { CARDIO_BLOCK_MINUTES, wantsCardio } from "@/domain/planning/day-kind";
-import { SECONDS_PER_REP, WARM_UP_MINUTES } from "@/domain/planning/estimate-duration";
 import {
+  CARDIO_BLOCK_MINUTES,
+  CARDIO_SESSION_MINUTES,
+  cardioReserveMinutes,
+  wantsCardio,
+} from "@/domain/planning/day-kind";
+import {
+  DEFAULT_REST_SECONDS,
+  SECONDS_PER_REP,
+  SETUP_SECONDS,
+  WARM_UP_MINUTES,
+  WARM_UP_SET_COUNT,
+  WARM_UP_SET_REST_SECONDS,
+} from "@/domain/planning/estimate-duration";
+import {
+  BUDGET_CEILING_SHARE,
   BUDGET_FLOOR_SHARE,
+  budgetCeilingMinutes,
   budgetFloorMinutes,
 } from "@/domain/planning/fill-to-budget";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
@@ -94,12 +108,12 @@ export function setAndBudgetRules(budgetPrecedence?: string): string[] {
   return [
     "7. Use groups only for meaningful supersets or circuits. Group IDs must be unique across all days. Members must be consecutive, on the same day, and each member's sets must equal group rounds. Rest days have no groups. Use groupId null for ungrouped exercises and groups [] when unnecessary.",
     "8. Use plannedSets null for ordinary rep ranges. For an explicit individual-set sequence, use version 1 and items with contiguous setNumber 1 through sets (maximum 20), role warmup or working, exactly one of reps or durationSeconds, and nullable tempo. Tempo has four phases: eccentric, bottom pause, concentric, top pause; e.g. 3010 or 30X0. X means explosive concentric. Never add loads. Do not turn a rep range into an exact sequence without a reason. Warm-ups or varying per-set targets require manual progression with an explanation.",
-    `9. Plan every training day to between ${String(Math.round(BUDGET_FLOOR_SHARE * 100))}% and 100% of the user's minute budget: fill the time the user has, never more. A day is measured as ${String(WARM_UP_MINUTES)} minutes of warm-up plus, for each exercise, sets x (work + rest) where work is targetDurationSeconds or repMax x ${String(SECONDS_PER_REP)} seconds. For plannedSets sum the work of each item instead: seconds, or reps multiplied by tempo phase seconds (X uses the existing ${String(SECONDS_PER_REP)}-second allowance). For a unilateral exercise, both the work and the rest are counted twice, once for each side; a bilateral or unspecified-laterality exercise counts once. Group members have no rest until the final member, which uses group rest. Final rest also covers transition; no extra setup allowance is invented. Estimates are approximate.${budgetPrecedence === undefined ? "" : ` ${budgetPrecedence}`}`,
+    `9. Plan every training day to between ${String(Math.round(BUDGET_FLOOR_SHARE * 100))}% and ${String(Math.round(BUDGET_CEILING_SHARE * 100))}% of the user's minute budget: fill the time the user has, and leave the last tenth for the session to run long; never plan past the whole budget. A day is measured as ${String(WARM_UP_MINUTES)} minutes of warm-up plus, for each exercise, ${String(SETUP_SECONDS)} seconds of setup plus sets x (work + rest), where work is targetDurationSeconds or repMax x ${String(SECONDS_PER_REP)} seconds and rest is restSeconds, or ${String(DEFAULT_REST_SECONDS)} seconds when restSeconds is null. For plannedSets sum the work of each item instead: seconds, or reps multiplied by tempo phase seconds (X uses the existing ${String(SECONDS_PER_REP)}-second allowance). For a unilateral exercise, both the work and the rest are counted twice, once for each side, but the setup once; a bilateral or unspecified-laterality exercise counts once. Group members have no rest until the final member, which uses group rest. The first exercise of each push, pull, hinge and knee movement pattern on a day also costs ${String(WARM_UP_SET_COUNT)} warm-up sets, each its reps x ${String(SECONDS_PER_REP)} seconds plus ${String(WARM_UP_SET_REST_SECONDS)} seconds of rest; an exercise that is timed, or whose plannedSets already hold a warm-up, costs none. Estimates are approximate.${budgetPrecedence === undefined ? "" : ` ${budgetPrecedence}`}`,
   ];
 }
 
-function band(minutes: number): string {
-  return `${String(budgetFloorMinutes(minutes))} to ${String(minutes)} minutes`;
+function band(minutes: number, reserveMinutes = 0): string {
+  return `${String(budgetFloorMinutes(minutes, reserveMinutes))} to ${String(budgetCeilingMinutes(minutes, reserveMinutes))} minutes`;
 }
 
 /**
@@ -107,9 +121,10 @@ function band(minutes: number): string {
  * the day to land in, worked out here rather than left to the model.
  *
  * With cardio on, the app adds the cardio block itself after the model
- * answers, so the model is given the lifting budget and told to leave cardio
- * out. Every training day gets one, a dedicated leg day included (a low-impact
- * one there), so the budget is the same on every day.
+ * answers, so the model is given the lifting's share of the band — the
+ * session's band less what the estimator charges the block — and told to leave
+ * cardio out. Every training day gets one, a dedicated leg day included (a
+ * low-impact one there), so the band is the same on every day.
  */
 export function minuteBudgetLine(
   profile: Pick<PlannerProfile, "maxWorkoutMinutes" | "includeCardio">,
@@ -119,7 +134,7 @@ export function minuteBudgetLine(
   if (!wantsCardio(profile))
     return `${ceiling} Plan each training day to ${band(max)}.`;
 
-  return `${ceiling} The app adds ${String(CARDIO_BLOCK_MINUTES)} minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), so plan every training day to ${band(max - CARDIO_BLOCK_MINUTES)}. Plan no cardio yourself.`;
+  return `${ceiling} The app adds ${String(CARDIO_BLOCK_MINUTES)} minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), which the estimate counts as ${String(CARDIO_SESSION_MINUTES)} minutes with its setup, so plan every training day to ${band(max, cardioReserveMinutes(profile))}. Plan no cardio yourself.`;
 }
 
 /** The strategy vocabulary and the language limit: rules 11 and 12. */

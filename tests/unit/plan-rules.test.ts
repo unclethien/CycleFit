@@ -211,28 +211,41 @@ describe("the minute-budget rule", () => {
 });
 
 describe("the minute budget", () => {
-  it("asks for a day between 85% and 100% of the budget and states the band in minutes", () => {
+  it("asks for a day between 80% and 90% of the budget and states the band in minutes", () => {
     const { system, user } = messagesFor([candidate(1)]);
 
-    expect(system).toContain("9. Plan every training day to between 85% and 100%");
+    expect(system).toContain("9. Plan every training day to between 80% and 90%");
     expect(user).toContain(
-      "Minute budget for a training day: 45. Plan each training day to 39 to 45 minutes.",
+      "Minute budget for a training day: 45. Plan each training day to 36 to 40 minutes.",
     );
-    expect(minuteBudgetLine({ maxWorkoutMinutes: 90 })).toContain("77 to 90 minutes");
+    expect(minuteBudgetLine({ maxWorkoutMinutes: 90 })).toContain("72 to 81 minutes");
+  });
+
+  it("measures a day the way a gym session runs: setup, warm-up sets and a default rest", () => {
+    const { system } = messagesFor([candidate(1)]);
+    const rule = system.split("\n").find((line) => line.startsWith("9. ")) ?? "";
+
+    expect(rule).toContain("90 seconds of setup");
+    expect(rule).toContain("restSeconds is null");
+    expect(rule).toContain("push, pull, hinge and knee");
+    expect(rule).toContain("2 warm-up sets");
+    expect(rule).not.toContain("no extra setup allowance is invented");
+    expect(rule).not.toContain("Final rest also covers transition");
   });
 
   it("gives every training day the session less cardio, a leg day included", () => {
     const line = minuteBudgetLine({ maxWorkoutMinutes: 90, includeCardio: true });
 
     expect(line).toBe(
-      "Minute budget for a training day: 90. The app adds 30 minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), so plan every training day to 51 to 60 minutes. Plan no cardio yourself.",
+      "Minute budget for a training day: 90. The app adds 30 minutes of cardio after the last exercise of every training day (low-impact on a dedicated leg day), which the estimate counts as 31.5 minutes with its setup, so plan every training day to 41 to 49 minutes. Plan no cardio yourself.",
     );
-    expect(line).not.toContain("77");
+    expect(line).not.toContain("72 to 81");
+    expect(line).not.toContain("48 to 54");
   });
 
   it("states one budget when the session is too short to hold the cardio", () => {
     expect(minuteBudgetLine({ maxWorkoutMinutes: 60, includeCardio: true })).toBe(
-      "Minute budget for a training day: 60. Plan each training day to 51 to 60 minutes.",
+      "Minute budget for a training day: 60. Plan each training day to 48 to 54 minutes.",
     );
   });
 });

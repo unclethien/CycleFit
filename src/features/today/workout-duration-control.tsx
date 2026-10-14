@@ -145,6 +145,13 @@ export function WorkoutDurationControl({
         slots,
         groups: plan.groups,
         budgetMinutes: minutes,
+        // Scored by the estimator the proof was issued under, so the minutes
+        // shown are the minutes the start will be judged by.
+        versions: {
+          selector: facts.selectorVersion,
+          protection: facts.protectionPolicyVersion,
+          estimator: facts.durationEstimatorVersion,
+        },
       }),
       budgetMinutes: minutes,
       plan: identity(),
@@ -430,12 +437,12 @@ function PreviewResult({
       </div>
 
       {/*
-        The estimate counts work and rest and nothing else, which is the one
-        thing a person reading a minute figure has to know about it.
+        What the figure counts is the one thing a person reading it has to know,
+        and what it leaves out is why it is a guide rather than a promise.
       */}
       <p className="text-nx-muted" data-testid="workout-duration-uncertainty">
-        Estimates cover sets and rest only — setup, changing plates and getting to the
-        gym are not counted.
+        Estimates count sets, rest, warm-up sets and a short setup for each exercise.
+        Getting to the gym and a busy floor are not counted.
       </p>
     </div>
   );

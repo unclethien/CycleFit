@@ -89,14 +89,24 @@ describe("what a proof may state", () => {
   });
 
   it("rejects an implementation version it cannot dispatch", () => {
-    for (const key of [
-      "selectorVersion",
-      "protectionPolicyVersion",
-      "durationEstimatorVersion",
+    for (const [key, version] of [
+      ["selectorVersion", 2],
+      ["protectionPolicyVersion", 2],
+      ["durationEstimatorVersion", 3],
     ] as const)
       expect(
-        workoutPreparationFactsSchema.safeParse({ ...facts(), [key]: 2 }).success,
+        workoutPreparationFactsSchema.safeParse({ ...facts(), [key]: version }).success,
+        key,
       ).toBe(false);
+  });
+
+  it.each([1, 2])("reads a proof issued under estimator %i", (version) => {
+    expect(
+      workoutPreparationFactsSchema.safeParse({
+        ...facts(),
+        durationEstimatorVersion: version,
+      }).success,
+    ).toBe(true);
   });
 
   it("bounds both collections rather than trusting their length", () => {

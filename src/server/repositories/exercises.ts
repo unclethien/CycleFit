@@ -65,6 +65,12 @@ export type ExerciseListRow = {
   equipment: string[];
   movementPatterns: string[];
   /**
+   * The rank-1 pattern's slug, which the plan editor needs to tell whether an
+   * exercise earns warm-up sets in its estimate. Optional on the type so a row
+   * built without the relations (a fixture, a search hit) stays valid.
+   */
+  primaryPatternSlug?: string | null;
+  /**
    * `exercise_media.storage_path` for the still, or null for the great majority
    * of rows that have no picture (docs/DATA_SOURCES.md).
    */
@@ -250,6 +256,7 @@ async function aggregateRelations(
       | "primaryMuscles"
       | "equipment"
       | "movementPatterns"
+      | "primaryPatternSlug"
       | "thumbnailPath"
     >
   >
@@ -283,6 +290,13 @@ async function aggregateRelations(
         join movement_patterns mp on mp.id = emp.movement_pattern_id
         where emp.exercise_id = exercises.id
       )`,
+      primaryPatternSlug: sql<string | null>`(
+        select mp.slug
+        from exercise_movement_patterns emp
+        join movement_patterns mp on mp.id = emp.movement_pattern_id
+        where emp.exercise_id = exercises.id and emp.rank = 1
+        limit 1
+      )`,
       /*
        * The still the row's thumbnail shows. `order by position` then `id` so a
        * row with two stills answers the same way on every page load rather than
@@ -310,6 +324,7 @@ async function aggregateRelations(
         primaryMuscles: row.primaryMuscles,
         equipment: row.equipment,
         movementPatterns: row.movementPatterns,
+        primaryPatternSlug: row.primaryPatternSlug,
         thumbnailPath: row.thumbnailPath,
       },
     ]),
@@ -322,12 +337,14 @@ const EMPTY_RELATIONS: Pick<
   | "primaryMuscles"
   | "equipment"
   | "movementPatterns"
+  | "primaryPatternSlug"
   | "thumbnailPath"
 > = {
   targetMuscles: [],
   primaryMuscles: [],
   equipment: [],
   movementPatterns: [],
+  primaryPatternSlug: null,
   thumbnailPath: null,
 };
 

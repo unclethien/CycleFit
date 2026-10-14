@@ -36,7 +36,8 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
  * rest, and the budget is derived from the plan's own estimate rather than
  * hard-coded: removing a whole exercise saves over four minutes, so a budget
  * three minutes under the full estimate always defers exactly one of them,
- * whatever the estimator's constants become.
+ * whatever the estimator's constants become. Today's figure and the chooser's
+ * "instead of N min" are the same number for the same day.
  */
 
 test.describe.configure({ mode: "serial", timeout: 120_000 });
@@ -167,6 +168,9 @@ test.describe("accepting a one-off shorter workout", () => {
       // The preview is measured with the same ruler the plan was.
       const variant = page.getByTestId("workout-duration-variant");
       await expect(variant).toContainText(`instead of ${String(full)} min`);
+      await expect(page.getByTestId("workout-duration-uncertainty")).toContainText(
+        "setup",
+      );
 
       // Two kept, one set aside — and the one set aside is the last block,
       // which is also the only one with neither protection.

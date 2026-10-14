@@ -27,13 +27,19 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
  *
+ * Version nine measures a day the way a gym session runs: rule 9 now counts a
+ * setup allowance per exercise, warm-up sets on the first lift of each main
+ * pattern and a default rest where none is written, and asks for a day
+ * between 80% and 90% of the budget, which the user message states in
+ * minutes. It no longer says no setup allowance is invented.
+ *
  * Version eight adds rule 16, the shape a personal trainer gives a lifting
  * day: compound first, then the same muscle from another angle, then
  * isolation; main lifts as a 15, 12, 10, 10 pyramid; arm work as a superset;
  * and a core circuit to finish. Nothing it asks for is a new gate. Rule 9
- * also stops being only a ceiling: a day is asked to land between 85% and
- * 100% of the budget, and the user message states that band in minutes,
- * because 90-minute sessions were coming back as an hour of work.
+ * also stops being only a ceiling: a day is asked to land inside a band of
+ * the budget, and the user message states that band in minutes, because
+ * 90-minute sessions were coming back as an hour of work.
  *
  * Version seven stops calling the cycle a fortnight. A first cycle ends on the
  * nearest Sunday, so it runs eleven to seventeen days; the model still writes
@@ -70,7 +76,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v8";
+export const PROMPT_VERSION = "first-cycle-v9";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [

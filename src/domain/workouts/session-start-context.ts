@@ -65,7 +65,7 @@ export const timeBudgetIntentSchema = z.strictObject({
   budgetMinutes: z.int().min(TIME_BUDGET_MIN_MINUTES).max(TIME_BUDGET_MAX_MINUTES),
   selectorVersion: z.literal(1),
   protectionPolicyVersion: z.literal(1),
-  durationEstimatorVersion: z.literal(1),
+  durationEstimatorVersion: z.union([z.literal(1), z.literal(2)]),
   proof: z.string().min(1).max(MAX_PREPARATION_TOKEN_LENGTH),
   baseEstimatedMinutes: z.int().min(0),
   acceptedEstimatedMinutes: z.int().min(0),

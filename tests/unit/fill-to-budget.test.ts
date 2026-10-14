@@ -8,6 +8,7 @@ import type {
 } from "@/domain/planning/contract";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import {
+  budgetCeilingMinutes,
   budgetFloorMinutes,
   fillDayToBudget,
   MAX_FILLED_SETS,
@@ -86,14 +87,42 @@ function day(
 const minutes = (value: PlanDraftDay) => estimateDayMinutes(timedDay(value, POOL));
 
 describe("fillDayToBudget", () => {
-  it("brings a short day into the 85-100% band", () => {
+  it("brings a short day into the 80-90% band", () => {
     const short = day([row(1), row(2)]);
-    expect(minutes(short)).toBeLessThan(budgetFloorMinutes(25));
+    expect(minutes(short)).toBeLessThan(budgetFloorMinutes(40));
 
-    const filled = fillDayToBudget(short, 25, PROFILE, POOL);
+    const filled = fillDayToBudget(short, 40, PROFILE, POOL);
 
-    expect(minutes(filled)).toBeGreaterThanOrEqual(budgetFloorMinutes(25));
-    expect(minutes(filled)).toBeLessThanOrEqual(25);
+    expect(minutes(filled)).toBeGreaterThanOrEqual(budgetFloorMinutes(40));
+    expect(minutes(filled)).toBeLessThanOrEqual(budgetCeilingMinutes(40));
+  });
+
+  it("states the band as 80% to 90% of the budget", () => {
+    expect(budgetFloorMinutes(90)).toBe(72);
+    expect(budgetCeilingMinutes(90)).toBe(81);
+    expect(budgetFloorMinutes(60)).toBe(48);
+    expect(budgetCeilingMinutes(60)).toBe(54);
+  });
+
+  it("stops at the top of the band even when more would still fit the budget", () => {
+    // Each set of this row costs about twelve minutes, so a day of three sets
+    // sits under the floor of 48 and a fourth lands between the ceiling of 54
+    // and the budget of 60. With the whole pool a single press, no accessory
+    // can take its place.
+    const onePress = [POOL[0] as PlanCandidate];
+    const slow = day([row(1, { sets: 3, restSeconds: 700 })]);
+    const refused = day([row(1, { sets: 4, restSeconds: 700 })]);
+    const timed = (value: PlanDraftDay) =>
+      estimateDayMinutes(timedDay(value, onePress));
+
+    expect(timed(slow)).toBeLessThan(budgetFloorMinutes(60));
+    expect(timed(refused)).toBeGreaterThan(budgetCeilingMinutes(60));
+    expect(timed(refused)).toBeLessThanOrEqual(60);
+
+    const filled = fillDayToBudget(slow, 60, PROFILE, onePress);
+
+    expect(filled.exercises[0]?.sets).toBe(3);
+    expect(timed(filled)).toBeLessThanOrEqual(budgetCeilingMinutes(60));
   });
 
   it("leaves a day already in the band alone", () => {
@@ -105,7 +134,7 @@ describe("fillDayToBudget", () => {
 
   it("spreads extra sets across the day, the opening lift first", () => {
     const short = day([row(1), row(2), row(3)]);
-    const filled = fillDayToBudget(short, 30, PROFILE, POOL);
+    const filled = fillDayToBudget(short, 42, PROFILE, POOL);
 
     expect(filled.exercises.map((exercise) => exercise.sets)).toEqual([4, 4, 3]);
   });

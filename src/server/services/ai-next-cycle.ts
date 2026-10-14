@@ -11,7 +11,7 @@ import type {
   PreviousCyclePromptData,
   ReviewPromptData,
 } from "@/domain/planning/contract";
-import { finishDraft } from "@/domain/planning/finish-draft";
+import { finishDraft, trimDraftToBudget } from "@/domain/planning/finish-draft";
 import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
 import {
@@ -298,14 +298,26 @@ async function askTheModel(
     inspiration: inspirationGateOffer(offer),
     refresh: refreshGateOffers(refresh),
   };
-  const judged = validateNextCycle(result.data, gates);
+  /*
+   * The model copies the days it was shown, so a day that now estimates over
+   * the session comes back over it. It is trimmed the way the engine's own
+   * carry-over is before the gates read it, or the one fortnight the gates
+   * refuse is the one the fallback would have written.
+   */
+  const proposed = trimDraftToBudget(
+    result.data,
+    context.planning.profile,
+    [...gates.candidatesById.values()],
+    MAX_PLAN_DRAFT_WARNINGS,
+  );
+  const judged = validateNextCycle(proposed, gates);
 
   if (!judged.ok) {
     await insertDraft({
       userId,
       aiRunId: result.runId,
       cycleReviewId: context.review.id,
-      payload: result.data,
+      payload: proposed,
       status: "invalid",
       validationErrors: judged.errors,
     });
@@ -326,7 +338,7 @@ async function askTheModel(
    * swapped into it is looked for in the carried-over days instead.
    */
   const loaded = finishDraft(
-    applyActionLoads(result.data, actions, previous),
+    applyActionLoads(proposed, actions, previous),
     context.planning.profile,
     [...gates.candidatesById.values()],
     MAX_PLAN_DRAFT_WARNINGS,

@@ -11,7 +11,7 @@ import {
   wantsCardio,
 } from "./day-kind";
 import { estimateDayMinutes } from "./estimate-duration";
-import { growthUnits, timedDay } from "./fill-to-budget";
+import { growthUnits, timedDay, withoutUnit } from "./fill-to-budget";
 
 /**
  * The thirty minutes of cardio a user can ask to end their training days with.
@@ -183,20 +183,7 @@ function minutesOf(day: PlanDraftDay, pool: readonly PlanCandidate[]): number {
 /** The day without its last row or group, and without a group left empty. */
 function withoutLastUnit(day: PlanDraftDay): PlanDraftDay {
   const last = growthUnits(day).at(-1);
-  if (!last) return day;
-
-  if (last.groupId === null) {
-    return {
-      ...day,
-      exercises: day.exercises.filter((_, index) => index !== last.index),
-    };
-  }
-
-  return {
-    ...day,
-    groups: day.groups?.filter((group) => group.id !== last.groupId),
-    exercises: day.exercises.filter((row) => row.groupId !== last.groupId),
-  };
+  return last ? withoutUnit(day, last) : day;
 }
 
 /**

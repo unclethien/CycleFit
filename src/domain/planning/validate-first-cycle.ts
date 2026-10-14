@@ -10,6 +10,7 @@ import { scheduleIssue } from "@/lib/onboarding/training-schedule";
 
 import type { PlanCandidate, PlanDraftPayload, PlannerProfile } from "./contract";
 import { estimateDayMinutes, type TimedExercise } from "./estimate-duration";
+import { bucketForSlug } from "./pattern-slugs";
 
 /**
  * The gate wall between a generated draft and a plan the app will store
@@ -87,7 +88,7 @@ export type FirstCycleResult =
  * approval-time re-check runs the same code rather than a second implementation
  * that would drift from the first one gate at a time.
  */
-export type GateExercise = TimedExercise & {
+export type GateExercise = Omit<TimedExercise, "patternBucket"> & {
   exerciseId: string;
   /** Absent on the drafts that carry no load; a stored row always states one. */
   targetLoadKg?: number | null | undefined;
@@ -154,11 +155,14 @@ export function toCyclePlan(
           ? null
           : estimateDayMinutes({
               ...day,
-              exercises: day.exercises.map((exercise) => ({
-                ...exercise,
-                laterality: context.candidatesById?.get(exercise.exerciseId)
-                  ?.laterality,
-              })),
+              exercises: day.exercises.map((exercise) => {
+                const candidate = context.candidatesById?.get(exercise.exerciseId);
+                return {
+                  ...exercise,
+                  laterality: candidate?.laterality,
+                  patternBucket: bucketForSlug(candidate?.patternSlug),
+                };
+              }),
             }),
         groups: (day.groups ?? []).map((group) => ({
           ...group,
@@ -491,10 +495,14 @@ function checkBudget(days: readonly GateDay[], context: GateContext, fail: Fail)
 
     const minutes = estimateDayMinutes({
       ...day,
-      exercises: day.exercises.map((exercise) => ({
-        ...exercise,
-        laterality: context.candidatesById.get(exercise.exerciseId)?.laterality,
-      })),
+      exercises: day.exercises.map((exercise) => {
+        const candidate = context.candidatesById.get(exercise.exerciseId);
+        return {
+          ...exercise,
+          laterality: candidate?.laterality,
+          patternBucket: bucketForSlug(candidate?.patternSlug),
+        };
+      }),
     });
     if (minutes > context.profile.maxWorkoutMinutes) {
       fail(

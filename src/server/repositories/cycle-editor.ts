@@ -13,8 +13,10 @@ import {
 import { cycleDayCount } from "@/lib/cycles/cycle-length";
 import { planDiffSchema, type PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
+import { findPatternSlugs } from "@/server/repositories/movement-patterns";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
+import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
 import {
   captureCycleRevision,
@@ -71,6 +73,8 @@ export type EditableExercise = {
    * row with both a weight and reps on it.
    */
   modality?: string | null | undefined;
+  /** The rank-1 movement pattern, for the editor's own duration estimate. */
+  primaryPatternSlug?: string | null | undefined;
   id: string;
   exerciseId: string;
   exerciseName: string;
@@ -301,6 +305,10 @@ export async function findEditableCycle(
             .orderBy(asc(plannedExercises.position), asc(plannedExercises.id)),
         ]);
 
+  const patternSlugs = await findPatternSlugs([
+    ...new Set(exerciseRows.map((row) => row.exerciseId)),
+  ]);
+
   const firstCycle = await isFirstCycle(db, userId, {
     previousCycleId: cycleRow.previousCycleId,
   });
@@ -323,6 +331,7 @@ export async function findEditableCycle(
         .filter((exercise) => exercise.workoutDayId === day.id)
         .map(({ workoutDayId: _ignored, progressionConfig, ...exercise }) => ({
           ...exercise,
+          primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
           targetLoadKg: toNumber(exercise.targetLoadKg),
           trainingMaxKg: toNumber(exercise.trainingMaxKg),
           percentOfMax: readPercentOfMax(progressionConfig) ?? null,
@@ -663,6 +672,9 @@ async function writePlanTree(
   const laterality = new Map(
     canonical.map((exercise) => [exercise.id, exercise.laterality]),
   );
+  // The stored estimate counts warm-up sets for the main patterns, so it needs
+  // each exercise's role, read from the same rank-1 pattern the planner uses.
+  const patternSlugs = await findPatternSlugs(canonicalIds, tx);
   const dayIdByOffset = new Map<number, string>();
 
   const dayRows = plan.days.map((day) => {
@@ -680,6 +692,7 @@ async function writePlanTree(
         exercises: day.exercises.map((exercise) => ({
           ...exercise,
           laterality: laterality.get(exercise.exerciseId),
+          patternBucket: bucketForSlug(patternSlugs.get(exercise.exerciseId)),
         })),
       }),
       notes: day.notes ?? null,
