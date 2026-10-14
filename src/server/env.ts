@@ -125,6 +125,22 @@ const envSchema = z
     AI_EMBEDDING_MODEL: z.string().trim().min(1).optional(),
 
     /**
+     * How many tokens of input one coach turn may carry, counted at the rate in
+     * `@/lib/coach/input-budget`. Unset keeps that module's default. A lever for
+     * the operator, not a setting to reach for: the default fits a personal
+     * trainer's second cycle on its first day, and a turn over the budget is
+     * refused rather than truncated. The floor is the fixed part of the prompt
+     * (rules, schema, repair reserve) with room for a plan; the ceiling is well
+     * inside the window the fast role has.
+     */
+    COACH_INPUT_TOKEN_BUDGET: z.coerce
+      .number()
+      .int("COACH_INPUT_TOKEN_BUDGET must be a whole number")
+      .min(8_000, "COACH_INPUT_TOKEN_BUDGET must be at least 8000")
+      .max(100_000, "COACH_INPUT_TOKEN_BUDGET cannot exceed 100000")
+      .optional(),
+
+    /**
      * Embeddings are a SEPARATE boundary from the OmniRouter one above, and a
      * separate switch, because they are a different workload: local, high
      * volume, no reasoning, and needed in Phase 2 while the planner/video/fast

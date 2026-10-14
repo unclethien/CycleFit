@@ -7,6 +7,7 @@ import { Button, TextArea } from "@/components/nx";
 import { Icon } from "@/components/icon";
 import { setCoachProposalPending } from "@/features/coach/coach-panel-store";
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
+import { visibleCoachMessages } from "@/features/coach/visible-messages";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
   cancelCoachReply,
@@ -157,7 +158,7 @@ export function CoachConversation({
   }, [proposal]);
   useEffect(() => () => setCoachProposalPending(false), []);
 
-  const messages = conversation.data?.messages ?? [];
+  const messages = visibleCoachMessages(conversation.data?.messages ?? []);
   const pending =
     [...messages]
       .reverse()

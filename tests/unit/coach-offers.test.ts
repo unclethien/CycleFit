@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { CoachActionOffer } from "@/server/ai/gateway/types";
+import {
+  addDays,
+  limitToEditWindow,
+  remainingCycleDays,
+} from "@/lib/coach/plan-window";
+import type { CoachActionOffer, CoachEditLimit } from "@/server/ai/gateway/types";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import {
   OFFER_LEGEND_START,
@@ -117,5 +122,125 @@ describe("offeredTargetOptionId", () => {
     ]).replace(`["${COACH_OPTION_ID}",`, "[42,");
 
     expect(() => offeredTargetOptionId(prompt)).toThrow(/malformed target option/);
+  });
+});
+
+/**
+ * What the coach is offered to edit, and what it is shown of the plan, is
+ * bounded by the day: edits reach a week ahead, and earlier days are the
+ * history's to tell.
+ */
+
+const START = "2026-10-05";
+const CYCLE = { status: "active", startsOn: START, endsOn: addDays(START, 13) };
+
+const offerOn = (dayOffset: number): CoachActionOffer => ({
+  kind: "target_option",
+  optionId: `opt-${String(dayOffset)}`,
+  plannedExerciseId: `row-${String(dayOffset)}`,
+  exerciseName: "Barbell Back Squat",
+  dayOffset,
+  mode: "keep",
+  summary: "3 sets",
+});
+
+const substituteOn = (dayOffset: number): CoachActionOffer => ({
+  kind: "substitute",
+  plannedExerciseId: `row-${String(dayOffset)}`,
+  exerciseName: "Barbell Back Squat",
+  dayOffset,
+  candidates: [{ exerciseId: "ex-1", name: "Goblet Squat" }],
+});
+
+const limitOn = (dayOffset: number): CoachEditLimit => ({
+  plannedExerciseId: `row-${String(dayOffset)}`,
+  exerciseName: "Barbell Back Squat",
+  dayOffset,
+  reason: "No completed working set is recorded yet.",
+});
+
+const controls: CoachActionOffer[] = [
+  { kind: "rest_today", available: true, reason: null },
+  { kind: "reset_plan", available: true, reason: null },
+];
+const everyDay = Array.from({ length: 14 }, (_unused, offset) => offset);
+
+describe("limitToEditWindow", () => {
+  it("offers no edit past today plus six, and none before today", () => {
+    const today = addDays(START, 3);
+    const narrowed = limitToEditWindow(
+      [...controls, ...everyDay.flatMap((day) => [offerOn(day), substituteOn(day)])],
+      everyDay.map(limitOn),
+      CYCLE,
+      today,
+    );
+
+    const days = (offers: CoachActionOffer[]) => [
+      ...new Set(
+        offers.flatMap((offer) => ("dayOffset" in offer ? [offer.dayOffset] : [])),
+      ),
+    ];
+    // Today is day 3, so the window is days 3 to 9 and nothing else.
+    expect(days(narrowed.offers)).toEqual([3, 4, 5, 6, 7, 8, 9]);
+    expect(narrowed.limits.map((limit) => limit.dayOffset)).toEqual([
+      3, 4, 5, 6, 7, 8, 9,
+    ]);
+  });
+
+  it("keeps every control and the swap, which are not about one day's targets", () => {
+    const swap: CoachActionOffer = {
+      kind: "swap_days",
+      available: true,
+      reason: null,
+      eligibleDates: [{ date: START, name: "Rest", isRest: true }],
+      trainedDates: [],
+    };
+    const narrowed = limitToEditWindow(
+      [...controls, swap, offerOn(13)],
+      [],
+      CYCLE,
+      addDays(START, 2),
+    );
+
+    expect(narrowed.offers.map((offer) => offer.kind)).toEqual([
+      "rest_today",
+      "reset_plan",
+      "swap_days",
+    ]);
+  });
+
+  it("starts the window at the first day for a plan that has not begun", () => {
+    const narrowed = limitToEditWindow(
+      everyDay.map(offerOn),
+      [],
+      CYCLE,
+      addDays(START, -10),
+    );
+
+    // Ten days before the plan, "today plus six" would offer nothing at all.
+    expect(
+      narrowed.offers.map((offer) => ("dayOffset" in offer ? offer.dayOffset : -1)),
+    ).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+});
+
+describe("remainingCycleDays", () => {
+  const days = everyDay.map((offset) => ({ date: addDays(START, offset), offset }));
+
+  it("keeps today and the days after it in an active plan", () => {
+    const left = remainingCycleDays(days, CYCLE, addDays(START, 9));
+
+    expect(left.map((day) => day.offset)).toEqual([9, 10, 11, 12, 13]);
+  });
+
+  it("leaves a plan that is not the one being lived alone", () => {
+    const today = addDays(START, 9);
+
+    expect(remainingCycleDays(days, { ...CYCLE, status: "archived" }, today)).toEqual(
+      days,
+    );
+    // A finished plan has no days left; the whole of it is what happened.
+    expect(remainingCycleDays(days, CYCLE, addDays(START, 20))).toEqual(days);
+    expect(remainingCycleDays(days, CYCLE, addDays(START, -2))).toEqual(days);
   });
 });

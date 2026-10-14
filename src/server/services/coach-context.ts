@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import { groupHistory, loggedWeightKg } from "@/domain/progression/from-cyclefit";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { addDays, remainingCycleDays } from "@/lib/coach/plan-window";
 import {
   entryUnitFor,
   fromKilograms,
@@ -122,21 +123,31 @@ export async function assembleCoachContext(
       : null;
 
   const cycleRow = await selectCycle(tx, userId, requestedCycleId);
-  const cycle = cycleRow ? await readCycle(tx, userId, cycleRow, unit) : null;
+  const wholeCycle = cycleRow ? await readCycle(tx, userId, cycleRow, unit) : null;
 
+  // The log is read for every exercise the cycle names, the days that are over
+  // included: those days reach the coach as history, not as plan.
   const exerciseIds = [
     ...new Set(
-      cycle?.days.flatMap((day) =>
+      wholeCycle?.days.flatMap((day) =>
         day.exercises.map((exercise) => exercise.exerciseId),
       ) ?? [],
     ),
   ];
   const namesById = new Map(
-    cycle?.days.flatMap((day) =>
+    wholeCycle?.days.flatMap((day) =>
       day.exercises.map((exercise) => [exercise.exerciseId, exercise.name] as const),
     ) ?? [],
   );
   const history = await readHistory(tx, userId, exerciseIds, namesById, unit);
+
+  const cycle =
+    wholeCycle && cycleRow
+      ? {
+          ...wholeCycle,
+          days: remainingCycleDays(wholeCycle.days, cycleRow, today),
+        }
+      : null;
 
   return {
     context: {
@@ -360,9 +371,4 @@ async function readHistory(
       painFlagged: last?.painFlag ?? false,
     };
   });
-}
-
-function addDays(date: string, days: number): string {
-  const [year, month, day] = date.split("-").map(Number) as [number, number, number];
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }

@@ -15,7 +15,7 @@ import {
   COACH_OUTPUT_TOKEN_CAP,
   COACH_REQUEST_DEADLINE_MS,
 } from "@/lib/coach/contracts";
-import { COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
+import { coachInputBytes, COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
 import { PROMPT_VERSION } from "@/server/ai/prompts/first-cycle-v1";
 import { MEDIA_PROMPT_VERSION } from "@/server/ai/prompts/media-v1";
 import { NEXT_CYCLE_PROMPT_VERSION } from "@/server/ai/prompts/next-cycle-v2";
@@ -710,6 +710,26 @@ describe("OmniRouterGateway.coachReply", () => {
     });
     expect(recorded.started[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/);
     expect(recorded.finished[0]?.input.status).toBe("succeeded");
+  });
+
+  it("records the bytes the budget counted beside what the provider billed", async () => {
+    const recorded = recorder();
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: stubFetch([completion(validCoachAnswer())]),
+      sleep: () => Promise.resolve(),
+    });
+    const input = coachReplyInput();
+
+    await gateway.coachReply(input);
+
+    // Bytes and billed tokens in one row is what lets the budget's bytes-per-
+    // token rate be checked against what the provider really tokenized.
+    expect(recorded.finished[0]?.input.costMetadata).toMatchObject({
+      usage: { prompt_tokens: 900 },
+      inputBytes: coachInputBytes(input),
+    });
   });
 
   it("hashes the turn without storing it, and the hash follows the message", async () => {

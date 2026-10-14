@@ -96,6 +96,33 @@ describe("env validation", () => {
     await expect(import("@/server/env")).rejects.toThrow(/AI_EMBEDDING_TIMEOUT_MS/);
   });
 
+  it("leaves the coach input budget unset unless an operator sets it", async () => {
+    setEnv({ ...VALID_ENV, COACH_INPUT_TOKEN_BUDGET: "" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.COACH_INPUT_TOKEN_BUDGET).toBeUndefined();
+  });
+
+  it("accepts a bounded coach input budget override", async () => {
+    setEnv({ ...VALID_ENV, COACH_INPUT_TOKEN_BUDGET: "30000" });
+
+    const { env } = await import("@/server/env");
+
+    expect(env.COACH_INPUT_TOKEN_BUDGET).toBe(30_000);
+  });
+
+  it.each([
+    ["too small to hold the fixed part of the prompt", "2000"],
+    ["beyond any window the fast role has", "500000"],
+    ["not a whole number", "30000.5"],
+    ["not numeric", "plenty"],
+  ])("rejects a coach input budget that is %s", async (_label, budget) => {
+    setEnv({ ...VALID_ENV, COACH_INPUT_TOKEN_BUDGET: budget });
+
+    await expect(import("@/server/env")).rejects.toThrow(/COACH_INPUT_TOKEN_BUDGET/);
+  });
+
   it("requires the AI settings when ENABLE_AI is true", async () => {
     setEnv({ ...VALID_ENV, ENABLE_AI: "true" });
 

@@ -342,6 +342,65 @@ describe("CoachScreen", () => {
     expect(screen.queryByTestId("coach-message-failed")).toBeNull();
   });
 
+  describe("a turn that failed before one that worked", () => {
+    const SECOND_REQUEST = "01936b3c-0000-7000-8000-00000000a014";
+
+    /** A second turn, with the ids the first one does not use. */
+    const secondTurn = (status: "completed" | "failed" | "timeout", text: string) => [
+      {
+        ...question(text),
+        id: "01936b3c-0000-7000-8000-00000000a012",
+        requestId: SECOND_REQUEST,
+      },
+      {
+        ...reply(status === "completed" ? `Answer to ${text}` : ""),
+        id: "01936b3c-0000-7000-8000-00000000a013",
+        requestId: SECOND_REQUEST,
+        status,
+      },
+    ];
+
+    function stubThread(messages: unknown[]) {
+      stubNetwork((url, method) => {
+        if (url === "/api/coach/threads" && method === "GET")
+          return json({ threads: [thread()] });
+        if (url === `/api/coach/threads/${THREAD}` && method === "GET")
+          return json({ thread: thread(), messages });
+        throw new Error(`unexpected ${method} ${url}`);
+      });
+    }
+
+    it("leaves the failed turn out of the thread once the retry was answered", async () => {
+      stubThread([
+        question("Should I deadlift?"),
+        { ...reply(""), status: "timeout" },
+        ...secondTurn("completed", "Should I deadlift today?"),
+      ]);
+      renderScreen();
+
+      const questions = await screen.findAllByTestId("coach-question");
+      expect(questions.map((row) => row.textContent)).toEqual([
+        expect.stringContaining("Should I deadlift today?"),
+      ]);
+      expect((await screen.findByTestId("coach-reply")).textContent).toContain(
+        "Answer to Should I deadlift today?",
+      );
+      expect(screen.queryByTestId("coach-message-timeout")).toBeNull();
+    });
+
+    it("still shows a failed turn that nothing answered afterwards", async () => {
+      stubThread([
+        question("What now?"),
+        reply("Squats first."),
+        ...secondTurn("failed", "And after that?"),
+      ]);
+      renderScreen();
+
+      expect(await screen.findByTestId("coach-message-failed")).toBeTruthy();
+      expect((await screen.findAllByTestId("coach-question")).length).toBe(2);
+    });
+  });
+
   it("mentions stopping only once there is a reply to stop", async () => {
     stubNetwork((url, method) => {
       if (url === "/api/coach/threads" && method === "GET")
