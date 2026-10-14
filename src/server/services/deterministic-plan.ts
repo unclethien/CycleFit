@@ -515,6 +515,7 @@ export type GateActionRow = {
   workoutDayId: string | null;
   blocked: boolean;
   proposed: unknown;
+  current: unknown;
 };
 
 /**
@@ -534,6 +535,7 @@ export function gateActionsOf(actions: readonly GateActionRow[]): ReviewAction[]
     if (!kind.success) return [];
 
     const bundle = targetBundleSchema.safeParse(action.proposed);
+    const current = targetBundleSchema.safeParse(action.current);
 
     return [
       {
@@ -543,6 +545,7 @@ export function gateActionsOf(actions: readonly GateActionRow[]): ReviewAction[]
         workoutDayId: action.workoutDayId,
         blocked: action.blocked,
         proposed: bundle.success ? bundle.data : null,
+        current: current.success ? current.data : null,
       },
     ];
   });

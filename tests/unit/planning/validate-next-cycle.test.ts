@@ -456,6 +456,117 @@ describe("validateNextCycle", () => {
     expect(errors[0]?.path).toBe("days[3].exercises[1].sets");
   });
 
+  describe("an exercise trained on two days at different set counts", () => {
+    /*
+     * The review writes one action per exercise from its first appearance, so
+     * a hold's bundle states Monday's three sets and says so in `current` too:
+     * three sets is what the action leaves alone, not a number it hands out.
+     */
+    const ROW_KEPT: ReviewAction = {
+      ...ROW_HELD,
+      current: {
+        sets: 3,
+        repMin: 10,
+        repMax: 15,
+        targetLoad: 40,
+        targetDurationSeconds: null,
+      },
+      proposed: {
+        sets: 3,
+        repMin: 10,
+        repMax: 15,
+        targetLoad: 40,
+        targetDurationSeconds: null,
+      },
+    };
+
+    const keptContext = (overrides: Partial<NextCycleContext> = {}) =>
+      context({
+        actions: ACTIONS.map((action) =>
+          action.id === ROW_HELD.id ? ROW_KEPT : action,
+        ),
+        ...overrides,
+      });
+
+    it("holds each day to its own count under a keep action", () => {
+      expect(errorsOf(draft(), keptContext())).toEqual([]);
+    });
+
+    it("refuses a Thursday that changes its own count", () => {
+      const errors = errorsOf(
+        withDay(3, [repRow(), rowRow({ sets: 5 })]),
+        keptContext(),
+      );
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.gate).toBe(11);
+      expect(errors[0]?.path).toBe("days[3].exercises[1].sets");
+    });
+
+    it("refuses a Thursday that borrows the Monday's count", () => {
+      const errors = errorsOf(
+        withDay(3, [repRow(), rowRow({ sets: 3 })]),
+        keptContext(),
+      );
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.gate).toBe(11);
+      expect(errors[0]?.path).toBe("days[3].exercises[1].sets");
+    });
+
+    it("still moves the target the action moves and holds the counts", () => {
+      const rowUp: ReviewAction = {
+        ...ROW_KEPT,
+        action: "increase_repetitions",
+        proposed: { ...ROW_KEPT.proposed!, repMin: 11, repMax: 16 },
+      };
+      const ctx = keptContext({
+        actions: ACTIONS.map((action) => (action.id === ROW_HELD.id ? rowUp : action)),
+      });
+      const moved = draft(
+        compliantDays().map((day) => ({
+          ...day,
+          exercises: day.exercises.map((exercise) =>
+            exercise.exerciseId === ROW.exerciseId
+              ? {
+                  ...exercise,
+                  repMin: 11,
+                  repMax: 16,
+                  sourceType: "progression" as const,
+                }
+              : exercise,
+          ),
+        })),
+      );
+
+      expect(errorsOf(moved, ctx)).toEqual([]);
+
+      const heldReps = errorsOf(draft(), ctx);
+      expect(heldReps.map((error) => error.path)).toContain(
+        "days[0].exercises[1].repMax",
+      );
+    });
+
+    it("keeps trusting the action's own number when it carries no current", () => {
+      // A stored action whose `current` could not be read still proposes sets:
+      // with nothing saying it leaves them alone, they are what it enacts.
+      const unreadable: ReviewAction = { ...ROW_KEPT, current: null };
+      const errors = errorsOf(
+        draft(),
+        context({
+          actions: ACTIONS.map((action) =>
+            action.id === ROW_HELD.id ? unreadable : action,
+          ),
+        }),
+      );
+
+      expect(errors.map((error) => error.path)).toEqual([
+        "days[3].exercises[1].sets",
+        "days[10].exercises[1].sets",
+      ]);
+    });
+  });
+
   it("carries an exercise the review offered nothing for at last cycle's values", () => {
     // Every action for the row blocked or none issued: the row names no action
     // on any of its days and is held exactly where it was.

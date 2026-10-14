@@ -96,8 +96,12 @@ approval):
     volume the actions did add up to.
 11. Progression caps: for a row naming an action, every gated target (`sets`,
     `repMin`, `repMax`, `targetDurationSeconds`) equals that action's proposed
-    value where it proposes one, and last cycle's value where it proposes none
-    (a swap, a hold, a rep range the review left alone). A row naming **no**
+    value where it moves one, and last cycle's value on that same day where it
+    moves none (a swap, a hold, a rep range the review left alone). A proposed
+    target equal to the action's own `current` is one it leaves alone: the
+    review writes one action per exercise from its first day, and the fill may
+    give another day of the same exercise a different set count, which a hold
+    keeps. A row naming **no**
     action is treated as held: the review offered that exercise nothing it
     could enact, so last cycle's targets are the only ones allowed. Only a row
     with no baseline at all is new, and then it must be a substitution the

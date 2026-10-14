@@ -326,11 +326,10 @@ beforeEach(async () => {
     primaryGoal: "Get stronger",
     trainingExperience: "advanced",
     availableDays: AVAILABLE_DAYS,
-    // Wide enough that every day of the first cycle is filled to the same set
-    // caps: the review keeps one set count per exercise, so a fixture whose
-    // shared exercises were filled to different counts on different days would
-    // be testing the fill, not the next cycle.
-    maxWorkoutMinutes: 120,
+    // A session length a person actually sets: the fill gives the same exercise
+    // a different number of sets on different days, which is what the next
+    // cycle has to carry over day by day.
+    maxWorkoutMinutes: 90,
     onboardedAt: new Date(),
   });
   await equip(
@@ -698,6 +697,48 @@ describe("the model-written next cycle", () => {
       ok: false,
       reason: "not_found",
     });
+  });
+});
+
+describe("an exercise filled to different set counts on different days", () => {
+  it("keeps the model's plan at each day's own count, and approval accepts it", async () => {
+    // The fixture is only worth anything while the fill really does give one
+    // exercise two different counts.
+    const before = await planOf(previousCycleId);
+    const countsOf = (plan: typeof before) => {
+      const byExercise = new Map<string, number[]>();
+      for (const row of plan) {
+        byExercise.set(row.exerciseId, [
+          ...(byExercise.get(row.exerciseId) ?? []),
+          row.sets ?? 0,
+        ]);
+      }
+      return byExercise;
+    };
+    const uneven = [...countsOf(before)].filter(
+      ([, counts]) => new Set(counts).size > 1,
+    );
+    expect(uneven.length).toBeGreaterThan(0);
+
+    await trainAndReview();
+    bindGateway();
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    // The model's fortnight passed the gates rather than being replaced by the
+    // engine's: a held count is the day's own, not one number for the exercise.
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const after = countsOf(await planOf(outcome.cycleId));
+    const kept = uneven.filter(
+      ([exerciseId, counts]) => after.get(exerciseId)?.join() === counts.join(),
+    );
+    expect(kept.length).toBeGreaterThan(0);
+
+    const activated = await activateCycle(userId, outcome.cycleId);
+    expect(activated.ok ? "ok" : activated.reason).toBe("ok");
   });
 });
 

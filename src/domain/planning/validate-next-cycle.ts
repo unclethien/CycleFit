@@ -3,7 +3,7 @@ import type { AllowedActionKind } from "@/lib/reviews/contract";
 
 import { isCardioBlockRow } from "./cardio-block";
 import type { PlanDraftPayload } from "./contract";
-import type { TargetBundle } from "./edit-permissions";
+import { movedTargets, type TargetBundle } from "./edit-permissions";
 import {
   validateFirstCycle,
   type FirstCycleContext,
@@ -61,6 +61,13 @@ export type ReviewAction = {
   blocked: boolean;
   /** Null when the action proposes no targets at all, as a substitution does. */
   proposed: TargetBundle | null;
+  /**
+   * The targets of the exercise's first day, which `proposed` is written
+   * against. A proposed target equal to it is one the action leaves alone, and
+   * a row holds that target at its own day's value. Absent or null when it could
+   * not be read, which makes every proposed target count as moved.
+   */
+  current?: TargetBundle | null | undefined;
 };
 
 /** One row of the reviewed cycle, with the targets it actually carried. */
@@ -389,7 +396,7 @@ type DraftRow = PlanDraftPayload["days"][number]["exercises"][number];
 
 /**
  * Gate 11 for a row that named an action: every gated target is the action's
- * proposal, or last cycle's value where the action proposes nothing.
+ * proposal, or last cycle's value on this day where the action moves nothing.
  *
  * Both halves matter. Without the first, a `increase_sets` action becomes
  * permission to set any number of sets; without the second, an action that
@@ -405,8 +412,20 @@ function checkTargets(args: {
 }): void {
   const { row, path, action, previous, fail } = args;
 
+  /*
+   * Only what the action moves is its to dictate. The rest is held at this
+   * row's own day, because the review's one action per exercise states the
+   * first day's numbers and a second day may legitimately carry others.
+   * With no baseline at all there is no day to hold, so the whole proposal
+   * stands.
+   */
+  const moved =
+    previous === null
+      ? (action?.proposed ?? null)
+      : movedTargets(action?.proposed ?? null, action?.current ?? null);
+
   for (const field of GATED_TARGETS) {
-    const proposed = action?.proposed?.[field] ?? null;
+    const proposed = moved?.[field] ?? null;
     const baseline = previous === null ? null : previous[field];
 
     // Nothing named a value for this target: the action is silent about it and

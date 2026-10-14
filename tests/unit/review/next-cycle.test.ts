@@ -593,6 +593,81 @@ describe("buildDeterministicDraft", () => {
     expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
+  describe("an exercise trained on two days at different set counts", () => {
+    /** The previous cycle with `extra` added to the end of one day. */
+    function withExtra(dayIndex: number, extra: ReviewPlannedExercise) {
+      return previousCycle({
+        days: days().map((day) =>
+          day.dayIndex === dayIndex
+            ? { ...day, exercises: [...day.exercises, extra] }
+            : day,
+        ),
+      });
+    }
+
+    function setsOn(payload: PlanDraftPayload, dayOffset: number, exerciseId: string) {
+      const row = payload.days
+        .find((day) => day.dayOffset === dayOffset)
+        ?.exercises.find((exercise) => exercise.exerciseId === exerciseId);
+      if (!row) throw new Error(`No ${exerciseId} on day ${String(dayOffset)}`);
+      return row;
+    }
+
+    it("holds each day's own count when the review keeps it", () => {
+      // Five sets on day 0 is what the review's one decision is written
+      // against, being the first day the row appears on; day 4 trained it at
+      // three.
+      const previous = withExtra(
+        0,
+        planned({ exerciseId: ROW, name: "Seated Row", sets: 5, repMax: 12 }),
+      );
+      const actions = review(previous);
+      const payload = buildDeterministicDraft({
+        previous,
+        actions,
+        startsOn: STARTS_ON,
+      });
+
+      const first = setsOn(payload, 0, ROW);
+      const second = setsOn(payload, 4, ROW);
+      expect([first.sets, second.sets]).toEqual([5, 3]);
+      expect(first.allowedActionId).toBe(actionId(actions, ROW, "keep"));
+      expect(second.allowedActionId).toBe(first.allowedActionId);
+      expect([first.sourceType, second.sourceType]).toEqual([
+        "established",
+        "established",
+      ]);
+    });
+
+    it("moves the weight on every day and still leaves each day's count", () => {
+      const previous = withExtra(
+        4,
+        planned({
+          exerciseId: BENCH,
+          name: "Barbell Bench Press",
+          sets: 4,
+          repMin: 5,
+          repMax: 5,
+          targetLoad: 60,
+        }),
+      );
+      const payload = buildDeterministicDraft({
+        previous,
+        actions: review(previous),
+        startsOn: STARTS_ON,
+      });
+
+      const first = setsOn(payload, 0, BENCH);
+      const second = setsOn(payload, 4, BENCH);
+      expect([first.targetLoadKg, second.targetLoadKg]).toEqual([62.5, 62.5]);
+      expect([first.sets, second.sets]).toEqual([3, 4]);
+      expect([first.sourceType, second.sourceType]).toEqual([
+        "progression",
+        "progression",
+      ]);
+    });
+  });
+
   it("refuses a review that offers one exercise two contradictory moves", () => {
     const previous = previousCycle();
     const actions = review(previous).map((action) =>
