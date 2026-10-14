@@ -312,6 +312,18 @@ export function CycleEditor({
       ),
   );
 
+  const [patternSlugs, setPatternSlugs] = useState(
+    () =>
+      new Map(
+        (cycle?.days ?? []).flatMap((day) =>
+          day.exercises.map(
+            (exercise) =>
+              [exercise.exerciseId, exercise.primaryPatternSlug ?? null] as const,
+          ),
+        ),
+      ),
+  );
+
   const startsOn = useWatch({ control: form.control, name: "startsOn" });
 
   const isDraft = cycle === undefined || cycle.status === "draft";
@@ -833,6 +845,7 @@ export function CycleEditor({
                           exerciseNames={exerciseNames}
                           lateralities={lateralities}
                           modalities={modalities}
+                          patternSlugs={patternSlugs}
                           onOpenSheet={trackSheet}
                           onNameExercise={(exercise) => {
                             setExerciseNames((current) =>
@@ -848,6 +861,12 @@ export function CycleEditor({
                               new Map(current).set(
                                 exercise.id,
                                 exercise.modality ?? null,
+                              ),
+                            );
+                            setPatternSlugs((current) =>
+                              new Map(current).set(
+                                exercise.id,
+                                exercise.primaryPatternSlug ?? null,
                               ),
                             );
                           }}

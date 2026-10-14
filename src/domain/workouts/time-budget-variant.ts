@@ -1,5 +1,6 @@
 import {
   estimateDayMinutes,
+  estimateDayMinutesV1,
   type TimedExercise,
 } from "@/domain/planning/estimate-duration";
 import type { TemplateBucket } from "@/domain/planning/pattern-slugs";
@@ -36,8 +37,11 @@ export const TIME_BUDGET_MAX_MINUTES = 240;
 export const TIME_BUDGET_SELECTOR_VERSION = 1 as const;
 /** Which units are refused as deferrable. */
 export const PROTECTION_POLICY_VERSION = 1 as const;
-/** Which duration estimator scored them. */
-export const DURATION_ESTIMATOR_VERSION = 1 as const;
+/**
+ * Which duration estimator scored them. Version 2 adds setup time, warm-up sets
+ * and a default rest; version 1 counted work and stated rest alone.
+ */
+export const DURATION_ESTIMATOR_VERSION = 2 as const;
 
 export type TimeBudgetVersions = {
   selector: number;
@@ -54,6 +58,11 @@ export type TimeBudgetVersions = {
  * turns into a conflict nobody can resolve.
  */
 export const SUPPORTED_TIME_BUDGET_VERSIONS: readonly Readonly<TimeBudgetVersions>[] = [
+  {
+    selector: TIME_BUDGET_SELECTOR_VERSION,
+    protection: PROTECTION_POLICY_VERSION,
+    estimator: 1,
+  },
   {
     selector: TIME_BUDGET_SELECTOR_VERSION,
     protection: PROTECTION_POLICY_VERSION,
@@ -165,8 +174,14 @@ export function selectTimeBudgetVariant(input: TimeBudgetInput): TimeBudgetSelec
   const unmeasurable = slots.filter(isUnmeasurable).map((slot) => slot.id);
   if (unmeasurable.length > 0) return { status: "unmeasurable", slotIds: unmeasurable };
 
+  // Chosen by the versions the input carries: a start proved with the first
+  // estimator is judged by it however long after a newer one shipped.
+  const estimator =
+    (input.versions?.estimator ?? DURATION_ESTIMATOR_VERSION) === 1
+      ? estimateDayMinutesV1
+      : estimateDayMinutes;
   const estimate = (members: readonly TimeBudgetSlot[]) =>
-    estimateDayMinutes({ exercises: members.map(timedExercise), groups: input.groups });
+    estimator({ exercises: members.map(timedExercise), groups: input.groups });
 
   const units = buildUnits(slots, input.groups);
   const baseEstimatedMinutes = estimate(slots);
@@ -385,6 +400,7 @@ function timedExercise(slot: TimeBudgetSlot): TimedExercise {
     repMax: slot.repMax,
     targetDurationSeconds: slot.targetDurationSeconds,
     restSeconds: slot.restSeconds,
+    patternBucket: slot.patternBucket,
   };
 }
 

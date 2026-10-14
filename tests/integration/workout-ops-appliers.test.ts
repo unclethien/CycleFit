@@ -2070,6 +2070,11 @@ function previewSelection(
     })),
     groups: today.groups,
     budgetMinutes,
+    versions: {
+      selector: facts.selectorVersion,
+      protection: facts.protectionPolicyVersion,
+      estimator: facts.durationEstimatorVersion,
+    },
   });
 }
 
@@ -2349,5 +2354,76 @@ describe("a shorter workout", () => {
     expect(outcome.status).toBe("rejected");
     if (outcome.status !== "rejected") return;
     expect(outcome.reason).toBe("conflict");
+  });
+
+  /**
+   * The same day, proved by a server that still signed with the first
+   * estimator: what a phone queued offline before a deploy carries.
+   */
+  async function firstEstimatorStart(shaveMinutes: number) {
+    const { snapshot, today, proof } = await cachedToday();
+    const facts = readPreparationFacts(proof);
+    if (!facts) throw new Error("the proof does not read back");
+    const oldProof = signPreparationProof({ ...facts, durationEstimatorVersion: 1 });
+
+    const whole = previewSelection(snapshot, today, oldProof, 240);
+    if (whole.status !== "full-fits") throw new Error(whole.status);
+    const budgetMinutes = whole.estimatedMinutes - shaveMinutes;
+
+    const selection = previewSelection(snapshot, today, oldProof, budgetMinutes);
+    if (selection.status !== "variant")
+      throw new Error(`expected a shorter version, got ${selection.status}`);
+
+    const session = materializeSession(today, {
+      now: SHORTER_NOW,
+      timezone: "America/Chicago",
+      exerciseNames: snapshot.exerciseNames,
+      timeBudget: { selection, budgetMinutes, proof: oldProof },
+    });
+    return {
+      budgetMinutes,
+      selection,
+      operation: {
+        operationId: uuidv7(),
+        kind: "start_session",
+        entityId: session.sessionId,
+        payload: session.payload,
+      } satisfies OperationOf<"start_session">,
+    };
+  }
+
+  it("still accepts a start proved with the first estimator, judged by that estimator", async () => {
+    const { operation, selection, budgetMinutes } = await firstEstimatorStart(1);
+    // The same budget under the current estimator reports different minutes for
+    // the same deferral, which is what makes judging this start by the current
+    // one a conflict: the five reported fields must all agree.
+    const current = await shorterStart(budgetMinutes);
+
+    expect(contextOf(operation).timeBudget.durationEstimatorVersion).toBe(1);
+    expect(current.selection.baseEstimatedMinutes).not.toBe(
+      selection.baseEstimatedMinutes,
+    );
+    expect(current.selection.acceptedEstimatedMinutes).not.toBe(
+      selection.acceptedEstimatedMinutes,
+    );
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+    if (outcome.status === "rejected") throw new Error(outcome.message);
+    expect(outcome.status).toBe("applied");
+  });
+
+  it("refuses a first-estimator claim against a proof issued under the current one", async () => {
+    const base = await baseMinutes();
+    const { operation } = await shorterStart(base - 1);
+    contextOf(operation).timeBudget.durationEstimatorVersion = 1;
+
+    const outcome = await applyWorkoutOperation({ userId, operation });
+
+    expect(outcome).toMatchObject({
+      status: "rejected",
+      reason: "conflict",
+      message:
+        "The time-budget proof describes a different workout. Keep this workout queued.",
+    });
   });
 });

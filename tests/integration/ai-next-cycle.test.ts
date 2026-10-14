@@ -326,7 +326,11 @@ beforeEach(async () => {
     primaryGoal: "Get stronger",
     trainingExperience: "advanced",
     availableDays: AVAILABLE_DAYS,
-    maxWorkoutMinutes: 90,
+    // Wide enough that every day of the first cycle is filled to the same set
+    // caps: the review keeps one set count per exercise, so a fixture whose
+    // shared exercises were filled to different counts on different days would
+    // be testing the fill, not the next cycle.
+    maxWorkoutMinutes: 120,
     onboardedAt: new Date(),
   });
   await equip(
@@ -513,6 +517,51 @@ describe("the model-written next cycle", () => {
     ]);
     expect(newPlan.map((row) => [row.dayOffset, row.exerciseId])).toEqual(
       oldPlan.map((row) => [row.dayOffset, row.exerciseId]),
+    );
+  });
+
+  it("keeps the model's plan, with each day ended sooner, when the days it copied now run past the session", async () => {
+    await trainAndReview();
+    bindGateway();
+
+    // The fortnight was planned for a longer session than the one the user now
+    // has, so the days the model copies each estimate over it.
+    const SESSION = 60;
+    await db
+      .update(userProfiles)
+      .set({ maxWorkoutMinutes: SESSION })
+      .where(eq(userProfiles.userId, userId));
+    const oldDays = await db
+      .select({ minutes: workoutDays.estimatedMinutes })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, previousCycleId));
+    expect(Math.max(...oldDays.map((day) => day.minutes ?? 0))).toBeGreaterThan(
+      SESSION,
+    );
+
+    const outcome = await generateNextCycle(userId, previousCycleId);
+    if (!outcome.ok) throw new Error(`planning refused: ${outcome.reason}`);
+
+    expect(outcome.source).toBe("ai");
+    expect(outcome.fallbackReason).toBeNull();
+
+    const next = await db
+      .select({ minutes: workoutDays.estimatedMinutes, isRest: workoutDays.isRest })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, outcome.cycleId));
+    for (const day of next.filter((entry) => !entry.isRest)) {
+      expect(day.minutes).toBeLessThanOrEqual(SESSION);
+    }
+
+    const [oldPlan, newPlan, drafts] = await Promise.all([
+      planOf(previousCycleId),
+      planOf(outcome.cycleId),
+      draftsOf(),
+    ]);
+    expect(newPlan.length).toBeLessThan(oldPlan.length);
+    expect(drafts.map((draft) => draft.status)).toEqual(["draft"]);
+    expect(JSON.stringify(drafts[0]?.payload)).toContain(
+      `to fit your ${String(SESSION)} minutes`,
     );
   });
 

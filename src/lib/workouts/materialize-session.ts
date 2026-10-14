@@ -29,6 +29,7 @@ import {
   type PlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
 import { newOperationId } from "@/lib/offline/uuid";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import {
   DURATION_ESTIMATOR_VERSION,
   PROTECTION_POLICY_VERSION,
@@ -221,7 +222,12 @@ export function materializeSession(
               budgetMinutes: options.timeBudget.budgetMinutes,
               selectorVersion: TIME_BUDGET_SELECTOR_VERSION,
               protectionPolicyVersion: PROTECTION_POLICY_VERSION,
-              durationEstimatorVersion: DURATION_ESTIMATOR_VERSION,
+              // The estimator the proof was issued under, not today's: a snapshot
+              // cached before an estimator shipped still carries the old one, and
+              // the server judges the start by what the proof says.
+              durationEstimatorVersion:
+                readPreparationFacts(options.timeBudget.proof)
+                  ?.durationEstimatorVersion ?? DURATION_ESTIMATOR_VERSION,
               proof: options.timeBudget.proof,
               baseEstimatedMinutes: options.timeBudget.selection.baseEstimatedMinutes,
               acceptedEstimatedMinutes:

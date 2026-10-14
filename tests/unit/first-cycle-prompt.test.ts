@@ -118,7 +118,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v8");
+    expect(PROMPT_VERSION).toBe("first-cycle-v9");
   });
 
   it("asks for a trainer's day: compound first, pyramid mains, arm superset, core circuit", () => {

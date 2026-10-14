@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DURATION_ESTIMATOR_VERSION,
   selectTimeBudgetVariant,
   UnsupportedTimeBudgetVersionError,
+  type TimeBudgetInput,
   type TimeBudgetGroup,
   type TimeBudgetSlot,
 } from "@/domain/workouts/time-budget-variant";
@@ -48,6 +50,15 @@ function plainDay(): TimeBudgetSlot[] {
 
 const NO_GROUPS: TimeBudgetGroup[] = [];
 
+/**
+ * The selector's own rules are pinned against the first estimator, whose
+ * arithmetic is easy to do by hand; the estimator's versions are exercised
+ * where they are the subject, at the end of this file.
+ */
+const FIRST_ESTIMATOR = { selector: 1, protection: 1, estimator: 1 } as const;
+const select = (input: TimeBudgetInput) =>
+  selectTimeBudgetVariant({ versions: FIRST_ESTIMATOR, ...input });
+
 describe("a budget the selector refuses to read", () => {
   it.each([
     ["a fraction", 12.5],
@@ -59,9 +70,9 @@ describe("a budget the selector refuses to read", () => {
     ["absent", undefined],
     ["null", null],
   ])("refuses %s rather than guessing", (_label, budgetMinutes) => {
-    expect(
-      selectTimeBudgetVariant({ slots: plainDay(), groups: NO_GROUPS, budgetMinutes }),
-    ).toEqual({ status: "invalid-budget" });
+    expect(select({ slots: plainDay(), groups: NO_GROUPS, budgetMinutes })).toEqual({
+      status: "invalid-budget",
+    });
   });
 });
 
@@ -69,17 +80,19 @@ describe("work the estimator cannot measure", () => {
   it("refuses a fitting claim when a slot has no set count", () => {
     const slots = plainDay();
     slots[2] = slot({ id: "c", position: 2, sets: null });
-    expect(
-      selectTimeBudgetVariant({ slots, groups: NO_GROUPS, budgetMinutes: 60 }),
-    ).toEqual({ status: "unmeasurable", slotIds: ["c"] });
+    expect(select({ slots, groups: NO_GROUPS, budgetMinutes: 60 })).toEqual({
+      status: "unmeasurable",
+      slotIds: ["c"],
+    });
   });
 
   it("refuses when a slot states neither reps, duration nor a prescribed set list", () => {
     const slots = plainDay();
     slots[1] = slot({ id: "b", position: 1, repMin: null, repMax: null });
-    expect(
-      selectTimeBudgetVariant({ slots, groups: NO_GROUPS, budgetMinutes: 60 }),
-    ).toEqual({ status: "unmeasurable", slotIds: ["b"] });
+    expect(select({ slots, groups: NO_GROUPS, budgetMinutes: 60 })).toEqual({
+      status: "unmeasurable",
+      slotIds: ["b"],
+    });
   });
 
   it("names every unmeasurable slot, in plan order", () => {
@@ -88,7 +101,7 @@ describe("work the estimator cannot measure", () => {
       slot({ id: "b", position: 1, sets: null }),
       slot({ id: "c", position: 2, repMin: null, repMax: null }),
     ];
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: [...slots].reverse(),
       groups: NO_GROUPS,
       budgetMinutes: 30,
@@ -99,7 +112,7 @@ describe("work the estimator cannot measure", () => {
 
 describe("a budget the whole plan already fits", () => {
   it("reports the fit instead of fabricating a variant", () => {
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: plainDay(),
       groups: NO_GROUPS,
       budgetMinutes: 21,
@@ -113,7 +126,7 @@ describe("a budget the whole plan already fits", () => {
 
 describe("removing whole units from the end", () => {
   it("keeps the front of the day and reports both estimates", () => {
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: plainDay(),
       groups: NO_GROUPS,
       budgetMinutes: 12,
@@ -130,7 +143,7 @@ describe("removing whole units from the end", () => {
 
   it("leaves every retained slot's identity, order and grouping untouched", () => {
     const slots = plainDay();
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots,
       groups: NO_GROUPS,
       budgetMinutes: 12,
@@ -179,7 +192,7 @@ describe("a day that ends with cardio", () => {
       { id: "core", kind: "circuit", restSecondsAfter: 60, position: 3 },
     ];
 
-    const selection = selectTimeBudgetVariant({ slots, groups, budgetMinutes: 15 });
+    const selection = select({ slots, groups, budgetMinutes: 15 });
 
     expect(selection).toMatchObject({
       status: "variant",
@@ -191,7 +204,7 @@ describe("a day that ends with cardio", () => {
 
 describe("what the selector will not defer", () => {
   it("protects the day's first unit", () => {
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: plainDay(),
       groups: NO_GROUPS,
       budgetMinutes: 5,
@@ -206,7 +219,7 @@ describe("what the selector will not defer", () => {
   it("protects a compound pattern wherever it sits", () => {
     const slots = plainDay();
     slots[1] = slot({ id: "b", position: 1, patternBucket: "pull" });
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots,
       groups: NO_GROUPS,
       budgetMinutes: 8,
@@ -221,7 +234,7 @@ describe("what the selector will not defer", () => {
   it("protects a unit whose pattern the catalog never classified", () => {
     const slots = plainDay();
     slots[3] = slot({ id: "d", position: 3, patternBucket: null });
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots,
       groups: NO_GROUPS,
       budgetMinutes: 12,
@@ -256,7 +269,7 @@ describe("what the selector will not defer", () => {
         patternBucket: "hinge",
       }),
     ];
-    const selection = selectTimeBudgetVariant({ slots, groups, budgetMinutes: 9 });
+    const selection = select({ slots, groups, budgetMinutes: 9 });
     expect(selection.status).toBe("infeasible");
     if (selection.status !== "infeasible") return;
     expect(selection.protectedUnitIds).toEqual(["a", "g"]);
@@ -292,7 +305,7 @@ describe("a superset the logger renders in two runs", () => {
   ];
 
   it("treats non-contiguous members as one unit and retains them together", () => {
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: slots(),
       groups,
       budgetMinutes: 15,
@@ -313,7 +326,7 @@ describe("a superset the logger renders in two runs", () => {
   });
 
   it("defers the whole group or nothing, even when only part of it would fit", () => {
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: slots(),
       groups,
       budgetMinutes: 10,
@@ -328,7 +341,7 @@ describe("a superset the logger renders in two runs", () => {
     const normal: TimeBudgetGroup[] = [
       { id: "g", kind: "normal", restSecondsAfter: 90, position: 0 },
     ];
-    const selection = selectTimeBudgetVariant({
+    const selection = select({
       slots: slots(),
       groups: normal,
       budgetMinutes: 240,
@@ -350,8 +363,8 @@ describe("determinism", () => {
       slot({ id: "c", position: 2 }),
       slot({ id: "d", position: 3, groupId: "g", groupPosition: 1 }),
     ];
-    const ordered = selectTimeBudgetVariant({ slots, groups, budgetMinutes: 14 });
-    const shuffled = selectTimeBudgetVariant({
+    const ordered = select({ slots, groups, budgetMinutes: 14 });
+    const shuffled = select({
       slots: [slots[2]!, slots[0]!, slots[3]!, slots[1]!],
       groups: [groups[1]!, groups[0]!],
       budgetMinutes: 14,
@@ -367,7 +380,7 @@ describe("determinism", () => {
       slot({ id: "other", position: 1, patternBucket: "other" }),
     ];
     for (const arrangement of [tied, [...tied].reverse()]) {
-      const selection = selectTimeBudgetVariant({
+      const selection = select({
         slots: arrangement,
         groups: NO_GROUPS,
         budgetMinutes: 8,
@@ -383,7 +396,7 @@ describe("determinism", () => {
 describe("an implementation version this build does not have", () => {
   it("throws rather than re-judging an old choice by today's rules", () => {
     expect(() =>
-      selectTimeBudgetVariant({
+      select({
         slots: plainDay(),
         groups: NO_GROUPS,
         budgetMinutes: 20,
@@ -397,7 +410,7 @@ describe("an implementation version this build does not have", () => {
     { selector: 1, protection: 1, estimator: 4 },
   ])("names the whole triple it refused (%o)", (versions) => {
     expect(() =>
-      selectTimeBudgetVariant({
+      select({
         slots: plainDay(),
         groups: NO_GROUPS,
         budgetMinutes: 20,
@@ -406,26 +419,49 @@ describe("an implementation version this build does not have", () => {
     ).toThrow(/not supported/);
   });
 
-  it("accepts the triple this build implements", () => {
+  it.each([1, 2])("accepts the triple with estimator %i", (estimator) => {
     expect(
-      selectTimeBudgetVariant({
+      select({
         slots: plainDay(),
         groups: NO_GROUPS,
-        budgetMinutes: 21,
-        versions: { selector: 1, protection: 1, estimator: 1 },
+        budgetMinutes: 240,
+        versions: { selector: 1, protection: 1, estimator },
       }).status,
     ).toBe("full-fits");
+  });
+
+  it("scores with the estimator the versions name, and the newest when none is named", () => {
+    expect(DURATION_ESTIMATOR_VERSION).toBe(2);
+    const input = { slots: plainDay(), groups: NO_GROUPS, budgetMinutes: 21 };
+
+    // Work and stated rest alone: 3 + 4 × 4.5 = 21.
+    const first = selectTimeBudgetVariant({
+      ...input,
+      versions: { selector: 1, protection: 1, estimator: 1 },
+    });
+    expect(first.status).toBe("full-fits");
+
+    // Setup per exercise and warm-up sets on the knee lift: 3 + 4 × 6 + 3 = 30.
+    for (const versions of [
+      undefined,
+      { selector: 1, protection: 1, estimator: 2 },
+    ] as const) {
+      const second = selectTimeBudgetVariant({ ...input, versions });
+      expect(second.status).toBe("variant");
+      if (second.status !== "variant") return;
+      expect(second.baseEstimatedMinutes).toBe(30);
+    }
   });
 });
 
 describe("timed, tempo and unilateral work", () => {
   it("charges a unilateral exercise both sides", () => {
-    const bilateral = selectTimeBudgetVariant({
+    const bilateral = select({
       slots: [slot({ id: "a", position: 0 })],
       groups: NO_GROUPS,
       budgetMinutes: 240,
     });
-    const unilateral = selectTimeBudgetVariant({
+    const unilateral = select({
       slots: [slot({ id: "a", position: 0, laterality: "unilateral" })],
       groups: NO_GROUPS,
       budgetMinutes: 240,
@@ -437,7 +473,7 @@ describe("timed, tempo and unilateral work", () => {
   });
 
   it("measures held work from its duration and tempo from the prescribed sets", () => {
-    const held = selectTimeBudgetVariant({
+    const held = select({
       slots: [
         slot({
           id: "a",
@@ -450,7 +486,7 @@ describe("timed, tempo and unilateral work", () => {
       groups: NO_GROUPS,
       budgetMinutes: 240,
     });
-    const tempo = selectTimeBudgetVariant({
+    const tempo = select({
       slots: [
         slot({
           id: "a",

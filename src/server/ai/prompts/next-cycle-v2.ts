@@ -45,11 +45,16 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version seven carries the new rule 9: a day is measured with a setup
+ * allowance per exercise, warm-up sets on the first lift of each main pattern
+ * and a default rest where none is written, and is asked to land between 80%
+ * and 90% of the budget.
+ *
  * Version six adds the shared rule 16, the shape a personal trainer gives a
  * lifting day, with a sentence saying rule 10 wins wherever the previous cycle
  * already fixes an exercise or its targets — the rule orders and groups the
  * day, it does not override an action the progression engine offered. Rule 9
- * asks for a day between 85% and 100% of the budget, stated in minutes.
+ * asks for a day inside a band of the budget, stated in minutes.
  *
  * Version five fixes the candidate table header to name every column the rows
  * actually carry (laterality was missing), states the schema's own length
@@ -76,7 +81,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v6";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v7";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;

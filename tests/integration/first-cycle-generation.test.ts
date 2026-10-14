@@ -26,7 +26,11 @@ import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import { loadPlanningContext } from "@/server/services/planning-context";
 import type { PlanDraftPayload } from "@/domain/planning/contract";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
-import { budgetFloorMinutes, timedDay } from "@/domain/planning/fill-to-budget";
+import {
+  budgetCeilingMinutes,
+  budgetFloorMinutes,
+  timedDay,
+} from "@/domain/planning/fill-to-budget";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { dayCountOf, firstCycleDayCount, planWeeks } from "@/lib/cycles/cycle-length";
 import { seedOwnedTreadmill } from "../fixtures/cardio-catalog";
@@ -354,7 +358,9 @@ describe("the fallback ladder", () => {
 
     for (const day of payload.days.filter((candidate) => !candidate.isRest)) {
       expect(day.exercises.length).toBeGreaterThan(2);
-      expect(estimateDayMinutes(timedDay(day, pool))).toBeLessThanOrEqual(60);
+      expect(estimateDayMinutes(timedDay(day, pool))).toBeLessThanOrEqual(
+        budgetCeilingMinutes(60),
+      );
     }
     // A day the pool could not fill says so rather than passing as full.
     for (const day of short) {

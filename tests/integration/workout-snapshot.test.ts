@@ -17,6 +17,7 @@ import {
   plannedExercises,
   trainingCycles,
   userEquipment,
+  workoutDays,
   userProfiles,
   users,
 } from "@/server/db/schema";
@@ -24,6 +25,8 @@ import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { getWorkoutSnapshot } from "@/server/services/workout-snapshot";
 import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import { bucketFor } from "@/domain/planning/pattern-slugs";
+import { selectTimeBudgetVariant } from "@/domain/workouts/time-budget-variant";
+import { readPreparationFacts } from "@/lib/workouts/workout-preparation";
 import {
   CATALOG,
   resetCatalog,
@@ -1276,6 +1279,75 @@ describe("one cycle at a time", () => {
   });
 });
 
+describe("today's estimated minutes", () => {
+  it("is computed from the plan now, not read back from the stored number", async () => {
+    const plan = await seedPlanStartingSoThat(0);
+    const day = plan.dayIdByOffset[0];
+    if (day === undefined) throw new Error("fixture has no day 0");
+    // The number a plan written under the first estimator would carry.
+    await db
+      .update(workoutDays)
+      .set({ estimatedMinutes: 17 })
+      .where(eq(workoutDays.id, day));
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const minutes = snapshot.todayPlan?.estimatedMinutes;
+
+    expect(minutes).toEqual(expect.any(Number));
+    expect(minutes).not.toBe(17);
+    expect(minutes).toBeGreaterThan(17);
+  });
+
+  it("is the number the shorter-workout chooser starts from", async () => {
+    await seedPlanStartingSoThat(0);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+    const today = snapshot.todayPlan;
+    const facts = today?.preparation ? readPreparationFacts(today.preparation) : null;
+    if (!today || !facts) throw new Error("today's plan carries no proof");
+
+    const buckets = new Map(facts.slots.map((slot) => [slot.id, slot.patternBucket]));
+    const lateralities = new Map(
+      snapshot.exerciseNames.map((name) => [name.id, name.laterality]),
+    );
+    const selection = selectTimeBudgetVariant({
+      slots: today.plannedExercises.map((row) => ({
+        id: row.id,
+        position: row.position,
+        groupId: row.groupId,
+        groupPosition: row.groupPosition,
+        laterality: lateralities.get(row.exerciseId) ?? null,
+        sets: row.sets,
+        repMin: row.repMin,
+        repMax: row.repMax,
+        targetDurationSeconds: row.targetDurationSeconds,
+        restSeconds: row.restSeconds,
+        plannedSets: row.plannedSets ?? null,
+        patternBucket: buckets.get(row.id) ?? null,
+      })),
+      groups: today.groups,
+      budgetMinutes: 240,
+      versions: {
+        selector: facts.selectorVersion,
+        protection: facts.protectionPolicyVersion,
+        estimator: facts.durationEstimatorVersion,
+      },
+    });
+
+    if (selection.status !== "full-fits") throw new Error(selection.status);
+    expect(today.estimatedMinutes).toBe(selection.estimatedMinutes);
+  });
+
+  it("is left alone on a rest day", async () => {
+    await seedPlanStartingSoThat(1);
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan?.isRest ?? true).toBe(true);
+    expect(snapshot.todayPlan?.estimatedMinutes ?? null).toBeNull();
+  });
+});
+
 /**
  * The signed statement of what today's workout is made of, carried in the same
  * cache the logger already works from.
@@ -1322,7 +1394,7 @@ describe("the preparation proof", () => {
       plannedFor: localDateIn("America/Chicago"),
       selectorVersion: 1,
       protectionPolicyVersion: 1,
-      durationEstimatorVersion: 1,
+      durationEstimatorVersion: 2,
     });
     expect(facts?.groups).toEqual([
       { id: groupId, kind: "superset", restSecondsAfter: 90, position: 0 },

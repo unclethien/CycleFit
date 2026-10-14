@@ -226,7 +226,9 @@ const BUCKETS: Record<string, "knee" | "arms" | "core" | "other"> = {
   [SLOT_IDS[3]]: "core",
 };
 
-function goldenFacts(): WorkoutPreparationFacts {
+type Estimator = 1 | 2;
+
+function goldenFacts(estimator: Estimator = 2): WorkoutPreparationFacts {
   const plan = goldenPlan();
   return workoutPreparationFactsSchema.parse({
     version: 1,
@@ -237,7 +239,7 @@ function goldenFacts(): WorkoutPreparationFacts {
     plannedFor: plan.date,
     selectorVersion: 1,
     protectionPolicyVersion: 1,
-    durationEstimatorVersion: 1,
+    durationEstimatorVersion: estimator,
     groups: plan.groups.map((group) => ({
       id: group.id,
       kind: group.kind,
@@ -262,7 +264,7 @@ function unsignedToken(facts: WorkoutPreparationFacts): string {
 }
 
 /** What the duration chooser's preview would compute, from the cached plan. */
-function previewSelection(budgetMinutes: number) {
+function previewSelection(budgetMinutes: number, estimator: Estimator = 2) {
   const plan = goldenPlan();
   const names = goldenNames();
   const slots: TimeBudgetSlot[] = plan.plannedExercises.map((row) => ({
@@ -283,6 +285,7 @@ function previewSelection(budgetMinutes: number) {
     slots,
     groups: plan.groups,
     budgetMinutes,
+    versions: { selector: 1, protection: 1, estimator },
   });
 }
 
@@ -332,131 +335,219 @@ describe("an ordinary start", () => {
   });
 });
 
-describe("an accepted shorter version of the same plan", () => {
-  const BUDGET = 20;
-
-  function accepted(): TimeBudgetVariant {
-    const selection = previewSelection(BUDGET);
-    if (selection.status !== "variant") throw new Error(selection.status);
-    return selection;
-  }
-
-  it("defers the ungrouped slot and keeps the split superset whole", () => {
-    const selection = accepted();
-    expect(selection.baseEstimatedMinutes).toBe(25);
-    expect(selection.acceptedEstimatedMinutes).toBe(20);
-    expect(selection.retainedUnitIds).toEqual([SLOT_IDS[0], GROUP_ID]);
-    expect(selection.deferredUnitIds).toEqual([SLOT_IDS[2]]);
+/**
+ * The same plan, proved under each estimator.
+ *
+ * A workout queued before the second estimator shipped is drained after it,
+ * and carries the first one in both its intent and its signed proof. The two
+ * estimators choose DIFFERENT work for this day at this budget, which is what
+ * makes the first case a real test of version selection: judge it with the
+ * newest estimator and the rerun disagrees with what the user actually did.
+ */
+const ESTIMATOR_CASES = [
+  {
+    estimator: 1 as const,
+    base: 25,
+    accepted: 20,
+    retained: [SLOT_IDS[0], GROUP_ID],
+    deferred: [SLOT_IDS[2]],
     // Position 3 survives because position 1 did, across the gap at position 2.
-    expect(selection.acceptedSlotIds).toEqual([SLOT_IDS[0], SLOT_IDS[1], SLOT_IDS[3]]);
+    slots: [SLOT_IDS[0], SLOT_IDS[1], SLOT_IDS[3]],
+  },
+  {
+    estimator: 2 as const,
+    base: 34,
+    accepted: 16,
+    retained: [SLOT_IDS[0]],
+    deferred: [GROUP_ID, SLOT_IDS[2]],
+    slots: [SLOT_IDS[0]],
+  },
+];
+
+describe("the two estimators disagree about this day", () => {
+  it("choose different work at the same budget", () => {
+    const first = previewSelection(20, 1);
+    const second = previewSelection(20, 2);
+    if (first.status !== "variant" || second.status !== "variant")
+      throw new Error("both estimators should shorten this day");
+    expect(second.deferredUnitIds).not.toEqual(first.deferredUnitIds);
+    expect(second.baseEstimatedMinutes).toBeGreaterThan(first.baseEstimatedMinutes);
   });
 
-  it("materializes logs for the accepted work and base slots for the whole day", () => {
+  it("judges a queued start proved with the old estimator by the old estimator", () => {
+    const first = previewSelection(20, 1);
+    if (first.status !== "variant") throw new Error(first.status);
     const session = materializeSession(goldenPlan(), {
       now: NOW,
       timezone: "America/Chicago",
       exerciseNames: goldenNames(),
       timeBudget: {
-        selection: accepted(),
-        budgetMinutes: BUDGET,
-        proof: unsignedToken(goldenFacts()),
-      },
-    });
-    const context = session.payload.startContext!;
-    expect(context.version).toBe(2);
-    expect(session.payload.exerciseLogs.map((log) => log.plannedExerciseId)).toEqual([
-      SLOT_IDS[0],
-      SLOT_IDS[1],
-      SLOT_IDS[3],
-    ]);
-    expect(context.baseSlots.map((slot) => slot.id)).toEqual([...SLOT_IDS]);
-
-    const deferred = context.baseSlots.find((slot) => slot.id === SLOT_IDS[2])!;
-    expect(deferred.exerciseLogId).toBeNull();
-    // Deferred work still states the sets it would have been: the review has to
-    // be able to say how much was set aside without a log to count.
-    expect(deferred.workingSets).toEqual([
-      { setNumber: 1, sides: ["both"] },
-      { setNumber: 2, sides: ["both"] },
-      { setNumber: 3, sides: ["both"] },
-    ]);
-  });
-
-  it("keeps every retained slot exactly as an ordinary start would have frozen it", () => {
-    const ordinary = materializeSession(goldenPlan(), {
-      now: NOW,
-      timezone: "America/Chicago",
-      exerciseNames: goldenNames(),
-    });
-    counter = 0;
-    const shorter = materializeSession(goldenPlan(), {
-      now: NOW,
-      timezone: "America/Chicago",
-      exerciseNames: goldenNames(),
-      timeBudget: {
-        selection: accepted(),
-        budgetMinutes: BUDGET,
-        proof: unsignedToken(goldenFacts()),
-      },
-    });
-    for (const id of [SLOT_IDS[0], SLOT_IDS[1], SLOT_IDS[3]]) {
-      const before = ordinary.payload.startContext!.baseSlots.find((s) => s.id === id);
-      const after = shorter.payload.startContext!.baseSlots.find((s) => s.id === id);
-      // Ids differ only where the generator ran a different number of times;
-      // everything the plan prescribes is identical.
-      expect({ ...after, exerciseLogId: null }).toEqual({
-        ...before,
-        exerciseLogId: null,
-      });
-    }
-  });
-
-  it("is a valid operation whose context re-parses as version 2", () => {
-    const session = materializeSession(goldenPlan(), {
-      now: NOW,
-      timezone: "America/Chicago",
-      exerciseNames: goldenNames(),
-      timeBudget: {
-        selection: accepted(),
-        budgetMinutes: BUDGET,
-        proof: unsignedToken(goldenFacts()),
-      },
-    });
-    const parsed = workoutOperationSchema.options[0].parse({
-      operationId: "018f0000-0000-7000-8000-0000000000aa",
-      kind: "start_session",
-      entityId: session.sessionId,
-      payload: session.payload,
-    });
-    expect(parsed.payload.startContext).toEqual(session.payload.startContext);
-    expect(readSessionStartContext(session.payload.startContext)).toEqual(
-      session.payload.startContext,
-    );
-  });
-
-  it("re-derives the same choice from the queued context, not from the plan", () => {
-    const session = materializeSession(goldenPlan(), {
-      now: NOW,
-      timezone: "America/Chicago",
-      exerciseNames: goldenNames(),
-      timeBudget: {
-        selection: accepted(),
-        budgetMinutes: BUDGET,
-        proof: unsignedToken(goldenFacts()),
+        selection: first,
+        budgetMinutes: 20,
+        proof: unsignedToken(goldenFacts(1)),
       },
     });
     const context = session.payload.startContext!;
     if (context.version !== 2) throw new Error("expected a shorter-workout context");
+    expect(context.timeBudget.durationEstimatorVersion).toBe(1);
+
     const rerun = selectTimeBudgetVariant(
-      timeBudgetInputFromContext(context, goldenFacts()),
+      timeBudgetInputFromContext(context, goldenFacts(1)),
     );
-    expect(rerun.status).toBe("variant");
-    if (rerun.status !== "variant") return;
+    if (rerun.status !== "variant") throw new Error(rerun.status);
     expect(
       timeBudgetMatchesSelection(context.timeBudget, context.acceptedSlotIds, rerun),
     ).toBe(true);
+
+    // The newest estimator, applied to the same bytes, would not agree.
+    const misjudged = selectTimeBudgetVariant({
+      ...timeBudgetInputFromContext(context, goldenFacts(1)),
+      versions: { selector: 1, protection: 1, estimator: 2 },
+    });
+    if (misjudged.status !== "variant") throw new Error(misjudged.status);
+    expect(
+      timeBudgetMatchesSelection(
+        context.timeBudget,
+        context.acceptedSlotIds,
+        misjudged,
+      ),
+    ).toBe(false);
+  });
+
+  it("stamps a new start with the estimator its proof names", () => {
+    for (const estimator of [1, 2] as const) {
+      const selection = previewSelection(20, estimator);
+      if (selection.status !== "variant") throw new Error(selection.status);
+      const session = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: {
+          selection,
+          budgetMinutes: 20,
+          proof: unsignedToken(goldenFacts(estimator)),
+        },
+      });
+      const context = session.payload.startContext!;
+      if (context.version !== 2) throw new Error("expected a shorter-workout context");
+      expect(context.timeBudget.durationEstimatorVersion).toBe(estimator);
+    }
   });
 });
+
+describe.each(ESTIMATOR_CASES)(
+  "an accepted shorter version of the same plan (estimator $estimator)",
+  (expected) => {
+    const BUDGET = 20;
+
+    function accepted(): TimeBudgetVariant {
+      const selection = previewSelection(BUDGET, expected.estimator);
+      if (selection.status !== "variant") throw new Error(selection.status);
+      return selection;
+    }
+
+    const proof = () => unsignedToken(goldenFacts(expected.estimator));
+
+    it("defers whole units from the end and keeps a split superset whole", () => {
+      const selection = accepted();
+      expect(selection.baseEstimatedMinutes).toBe(expected.base);
+      expect(selection.acceptedEstimatedMinutes).toBe(expected.accepted);
+      expect(selection.retainedUnitIds).toEqual(expected.retained);
+      expect(selection.deferredUnitIds).toEqual(expected.deferred);
+      expect(selection.acceptedSlotIds).toEqual(expected.slots);
+    });
+
+    it("materializes logs for the accepted work and base slots for the whole day", () => {
+      const session = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: { selection: accepted(), budgetMinutes: BUDGET, proof: proof() },
+      });
+      const context = session.payload.startContext!;
+      expect(context.version).toBe(2);
+      expect(session.payload.exerciseLogs.map((log) => log.plannedExerciseId)).toEqual(
+        expected.slots,
+      );
+      expect(context.baseSlots.map((slot) => slot.id)).toEqual([...SLOT_IDS]);
+
+      const deferred = context.baseSlots.find((slot) => slot.id === SLOT_IDS[2])!;
+      expect(deferred.exerciseLogId).toBeNull();
+      // Deferred work still states the sets it would have been: the review has to
+      // be able to say how much was set aside without a log to count.
+      expect(deferred.workingSets).toEqual([
+        { setNumber: 1, sides: ["both"] },
+        { setNumber: 2, sides: ["both"] },
+        { setNumber: 3, sides: ["both"] },
+      ]);
+    });
+
+    it("keeps every retained slot exactly as an ordinary start would have frozen it", () => {
+      const ordinary = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+      });
+      counter = 0;
+      const shorter = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: { selection: accepted(), budgetMinutes: BUDGET, proof: proof() },
+      });
+      for (const id of expected.slots) {
+        const before = ordinary.payload.startContext!.baseSlots.find(
+          (s) => s.id === id,
+        );
+        const after = shorter.payload.startContext!.baseSlots.find((s) => s.id === id);
+        // Ids differ only where the generator ran a different number of times;
+        // everything the plan prescribes is identical.
+        expect({ ...after, exerciseLogId: null }).toEqual({
+          ...before,
+          exerciseLogId: null,
+        });
+      }
+    });
+
+    it("is a valid operation whose context re-parses as version 2", () => {
+      const session = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: { selection: accepted(), budgetMinutes: BUDGET, proof: proof() },
+      });
+      const parsed = workoutOperationSchema.options[0].parse({
+        operationId: "018f0000-0000-7000-8000-0000000000aa",
+        kind: "start_session",
+        entityId: session.sessionId,
+        payload: session.payload,
+      });
+      expect(parsed.payload.startContext).toEqual(session.payload.startContext);
+      expect(readSessionStartContext(session.payload.startContext)).toEqual(
+        session.payload.startContext,
+      );
+    });
+
+    it("re-derives the same choice from the queued context, not from the plan", () => {
+      const session = materializeSession(goldenPlan(), {
+        now: NOW,
+        timezone: "America/Chicago",
+        exerciseNames: goldenNames(),
+        timeBudget: { selection: accepted(), budgetMinutes: BUDGET, proof: proof() },
+      });
+      const context = session.payload.startContext!;
+      if (context.version !== 2) throw new Error("expected a shorter-workout context");
+      const rerun = selectTimeBudgetVariant(
+        timeBudgetInputFromContext(context, goldenFacts(expected.estimator)),
+      );
+      expect(rerun.status).toBe("variant");
+      if (rerun.status !== "variant") return;
+      expect(
+        timeBudgetMatchesSelection(context.timeBudget, context.acceptedSlotIds, rerun),
+      ).toBe(true);
+    });
+  },
+);
 
 describe("the pre-flight before anything is queued", () => {
   const BUDGET = 20;
@@ -485,6 +576,33 @@ describe("the pre-flight before anything is queued", () => {
     };
     expect(queued.operation.entityId).toBe(sessionId);
     expect(queued.operation.payload.startContext?.version).toBe(2);
+  });
+
+  it("queues a shorter workout proved with the old estimator, which only that estimator agrees with", async () => {
+    const first = previewSelection(BUDGET, 1);
+    if (first.status !== "variant") throw new Error(first.status);
+    const sessionId = await startWorkout(db, goldenPlan(), {
+      now: NOW,
+      timezone: "America/Chicago",
+      exerciseNames: goldenNames(),
+      timeBudget: {
+        selection: first,
+        budgetMinutes: BUDGET,
+        proof: unsignedToken(goldenFacts(1)),
+      },
+    });
+    const queued = enqueueOperation.mock.calls[0]![1] as {
+      operation: {
+        entityId: string;
+        payload: {
+          startContext?: { timeBudget?: { durationEstimatorVersion: number } };
+        };
+      };
+    };
+    expect(queued.operation.entityId).toBe(sessionId);
+    expect(
+      queued.operation.payload.startContext?.timeBudget?.durationEstimatorVersion,
+    ).toBe(1);
   });
 
   it("queues nothing when the claimed minutes are not what the selector says", async () => {

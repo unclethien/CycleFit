@@ -85,7 +85,7 @@ export const workoutPreparationFactsSchema = z.strictObject({
   plannedFor: z.iso.date(),
   selectorVersion: z.literal(1),
   protectionPolicyVersion: z.literal(1),
-  durationEstimatorVersion: z.literal(1),
+  durationEstimatorVersion: z.union([z.literal(1), z.literal(2)]),
   groups: z.array(preparationGroupSchema).max(40),
   slots: z.array(preparationSlotSchema).max(40),
 });

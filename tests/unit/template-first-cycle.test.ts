@@ -16,7 +16,11 @@ import {
   cardioRow,
 } from "@/domain/planning/cardio-block";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
-import { budgetFloorMinutes, timedDay } from "@/domain/planning/fill-to-budget";
+import {
+  budgetCeilingMinutes,
+  budgetFloorMinutes,
+  timedDay,
+} from "@/domain/planning/fill-to-budget";
 import { templateFirstCycle, weekShape } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
@@ -264,8 +268,10 @@ describe("templateFirstCycle", () => {
   });
 
   it("fills each slot from the bucket the template asked for", () => {
+    // A budget wide enough for every slot: which slots survive a trim is a
+    // different question from what each one is filled with.
     const draft = templateFirstCycle(
-      profile({ availableDays: WEEKDAYS.slice(0, 6) }),
+      profile({ availableDays: WEEKDAYS.slice(0, 6), maxWorkoutMinutes: 80 }),
       POOL,
       STARTS_ON,
     );
@@ -340,7 +346,7 @@ describe("templateFirstCycle", () => {
 
   it("pairs the arm work as a superset and finishes on a core circuit", () => {
     const draft = templateFirstCycle(
-      profile({ availableDays: WEEKDAYS.slice(0, 6) }),
+      profile({ availableDays: WEEKDAYS.slice(0, 6), maxWorkoutMinutes: 80 }),
       POOL,
       STARTS_ON,
     );
@@ -394,7 +400,7 @@ describe("templateFirstCycle", () => {
 
   for (const budget of [45, 60, 90, 120]) {
     for (let workoutsPerWeek = 2; workoutsPerWeek <= 6; workoutsPerWeek += 1) {
-      it(`fills ${String(workoutsPerWeek)} workouts toward a ${String(budget)}-minute session without going over`, () => {
+      it(`fills ${String(workoutsPerWeek)} workouts into the 80-90% band of a ${String(budget)}-minute session`, () => {
         const input = profile({
           availableDays: WEEKDAYS.slice(0, 6),
           workoutsPerWeek,
@@ -404,7 +410,7 @@ describe("templateFirstCycle", () => {
 
         for (const day of trainingDays(draft)) {
           const minutes = estimateDayMinutes(timedDay(day, POOL));
-          expect(minutes).toBeLessThanOrEqual(budget);
+          expect(minutes).toBeLessThanOrEqual(budgetCeilingMinutes(budget));
           if (minutes < budgetFloorMinutes(budget)) {
             expect(draft.warnings.some((warning) => warning.startsWith(day.name))).toBe(
               true,
@@ -416,7 +422,7 @@ describe("templateFirstCycle", () => {
     }
   }
 
-  it("fills a 90-minute full-body day into the band", () => {
+  it("fills a 90-minute full-body day into the 80-90% band", () => {
     const draft = templateFirstCycle(
       profile({ maxWorkoutMinutes: 90 }),
       POOL,
@@ -424,7 +430,9 @@ describe("templateFirstCycle", () => {
     );
 
     for (const day of trainingDays(draft)) {
-      expect(estimateDayMinutes(timedDay(day, POOL))).toBeGreaterThanOrEqual(77);
+      const minutes = estimateDayMinutes(timedDay(day, POOL));
+      expect(minutes).toBeGreaterThanOrEqual(72);
+      expect(minutes).toBeLessThanOrEqual(81);
     }
     expect(draft.warnings).toEqual([]);
   });
@@ -448,7 +456,11 @@ describe("templateFirstCycle", () => {
   }
 
   it("holds a core slot for time and presses a push slot for reps", () => {
-    const draft = templateFirstCycle(profile(), POOL, STARTS_ON);
+    const draft = templateFirstCycle(
+      profile({ maxWorkoutMinutes: 120 }),
+      POOL,
+      STARTS_ON,
+    );
     const byId = new Map(POOL.map((candidate) => [candidate.exerciseId, candidate]));
     const day = draft.days[0];
 
@@ -840,12 +852,12 @@ describe("templateFirstCycle with cardio after lifting", () => {
         expect(circuits.has(before.groupId ?? "")).toBe(false);
       }
 
+      // The whole day, cardio included, sits in the session's band.
+      expect(total).toBeLessThanOrEqual(budgetCeilingMinutes(90));
       if (total < budgetFloorMinutes(90)) {
         expect(draft.warnings.some((warning) => warning.startsWith(day.name))).toBe(
           true,
         );
-      } else {
-        expect(total).toBeGreaterThanOrEqual(77);
       }
     }
 
@@ -854,6 +866,23 @@ describe("templateFirstCycle with cardio after lifting", () => {
     if (!result.ok) expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
   });
+
+  for (const budget of [75, 90, 120]) {
+    it(`keeps the whole day, cardio included, in the band of a ${String(budget)}-minute session`, () => {
+      const input = sixDays({ maxWorkoutMinutes: budget });
+      const draft = templateFirstCycle(input, withTreadmill, STARTS_ON);
+
+      for (const day of trainingDays(draft)) {
+        const total = minutes(day);
+        expect(total).toBeLessThanOrEqual(budgetCeilingMinutes(budget));
+        if (total < budgetFloorMinutes(budget)) {
+          expect(draft.warnings.some((warning) => warning.startsWith(day.name))).toBe(
+            true,
+          );
+        }
+      }
+    });
+  }
 
   it("fits every day's lifting into the hour the cardio leaves", () => {
     const draft = templateFirstCycle(sixDays(), withTreadmill, STARTS_ON);

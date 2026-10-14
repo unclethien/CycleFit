@@ -19,8 +19,8 @@ import {
   kneeStyleOf,
 } from "./exercise-name-traits";
 import { applyCardioBlock } from "./cardio-block";
-import { strengthBudgetMinutes } from "./day-kind";
-import { fillDaysToBudget, timedDay } from "./fill-to-budget";
+import { cardioReserveMinutes } from "./day-kind";
+import { budgetCeilingMinutes, fillDaysToBudget, timedDay } from "./fill-to-budget";
 import { layWeekOntoCycle } from "./mirror-week";
 import {
   ACCESSORY_REST_SECONDS,
@@ -433,10 +433,14 @@ export function templateFirstCycle(
     trainingIndex += 1;
 
     const blocks = fillDay(template, dayOffset, picker, profile, warn);
-    // The lifting's own budget: the session less the cardio block when cardio
-    // is on. The block is placed after the fill.
-    const liftingMinutes = strengthBudgetMinutes(profile);
-    const trimmed = trimToBudget(blocks, liftingMinutes, pool);
+    // The lifting's own share of the session: the band less the cardio block
+    // when cardio is on. The block is placed after the fill.
+    const trimmed = trimToBudget(
+      blocks,
+      profile.maxWorkoutMinutes,
+      cardioReserveMinutes(profile),
+      pool,
+    );
 
     if (trimmed.exercises.length === 0 && profile.workoutsPerWeek != null) {
       throw new UnsupportedScheduleError(
@@ -552,20 +556,25 @@ function flatten(blocks: readonly BuiltBlock[]): BuiltDay {
  * opens the day is the one worth keeping when there is only time for two
  * things, and the core circuit at the bottom is what a short session loses.
  * Whole blocks, because half a superset is not a superset.
+ *
+ * It trims to the top of the band the fill aims for, not to the budget itself,
+ * so a day is not built to the minute and left no room to run long — but never
+ * trims the last block for that reason alone: a day whose one block sits between
+ * the band and the budget is still a day.
  */
 function trimToBudget(
   blocks: readonly BuiltBlock[],
   maxWorkoutMinutes: number,
+  reserveMinutes: number,
   pool: readonly PlanCandidate[],
 ): BuiltDay {
   const kept = [...blocks];
+  const ceiling = budgetCeilingMinutes(maxWorkoutMinutes, reserveMinutes);
+  const hardCap = maxWorkoutMinutes - reserveMinutes;
+  const minutes = () => estimateDayMinutes(timedDay(flatten(kept), pool));
 
-  while (
-    kept.length > 0 &&
-    estimateDayMinutes(timedDay(flatten(kept), pool)) > maxWorkoutMinutes
-  ) {
-    kept.pop();
-  }
+  while (kept.length > 1 && minutes() > ceiling) kept.pop();
+  while (kept.length > 0 && minutes() > hardCap) kept.pop();
 
   return flatten(kept);
 }

@@ -79,6 +79,13 @@ export function bucketFor(patternSlug: string): TemplateBucket {
   return roles[patternSlug] ?? "other";
 }
 
+/** The role of an exercise's rank-1 pattern slug, or null when it has none. */
+export function bucketForSlug(
+  patternSlug: string | null | undefined,
+): TemplateBucket | null {
+  return typeof patternSlug === "string" ? bucketFor(patternSlug) : null;
+}
+
 /** One representative slug per role — what a fixture or seed needs to cover. */
 export function slugsForBucket(bucket: Exclude<TemplateBucket, "other">): string[] {
   return Object.entries(TEMPLATE_PATTERN_SLUGS)

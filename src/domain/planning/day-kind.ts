@@ -1,4 +1,5 @@
 import type { PlannerProfile } from "./contract";
+import { estimateExerciseMinutes } from "./estimate-duration";
 import { bucketFor } from "./pattern-slugs";
 
 /**
@@ -14,6 +15,20 @@ import { bucketFor } from "./pattern-slugs";
 
 /** Thirty minutes of cardio, as the toggle promises. */
 export const CARDIO_BLOCK_MINUTES = 30;
+
+/**
+ * What the estimator charges the cardio block: its thirty minutes plus the
+ * setup every exercise carries. A day's band is measured on the whole session,
+ * so the lifting's share of it is the band less this, not less thirty.
+ */
+export const CARDIO_SESSION_MINUTES = estimateExerciseMinutes({
+  sets: 1,
+  repMin: null,
+  repMax: null,
+  targetDurationSeconds: CARDIO_BLOCK_MINUTES * 60,
+  restSeconds: 0,
+  patternBucket: null,
+});
 
 /**
  * The shortest session cardio is planned into: thirty minutes of cardio still
@@ -55,13 +70,11 @@ export function isLegDay(
 }
 
 /**
- * The minutes a training day's lifting may use: the whole session with cardio
- * off, and the session less the cardio block with it on — on every training
- * day, leg days included.
+ * The minutes of the session the cardio block takes off the lifting's band:
+ * its estimated cost with cardio on, nothing with it off.
  */
-export function strengthBudgetMinutes(
+export function cardioReserveMinutes(
   profile: Pick<PlannerProfile, "includeCardio" | "maxWorkoutMinutes">,
 ): number {
-  if (!wantsCardio(profile)) return profile.maxWorkoutMinutes;
-  return profile.maxWorkoutMinutes - CARDIO_BLOCK_MINUTES;
+  return wantsCardio(profile) ? CARDIO_SESSION_MINUTES : 0;
 }

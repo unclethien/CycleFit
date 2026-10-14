@@ -326,6 +326,17 @@ describe("the duration chooser", () => {
     expect(screen.queryByTestId("workout-duration-accept")).toBeNull();
   });
 
+  it("scores the day with the estimator its proof was issued under", async () => {
+    // Setup per exercise and warm-up sets for the opening push lift: the same
+    // three exercises are 23 minutes under the second estimator, 16 under the first.
+    renderControl(plan({ preparation: token(facts({ durationEstimatorVersion: 2 })) }));
+    await previewFor("40");
+
+    expect(screen.getByTestId("workout-duration-fits").textContent).toBe(
+      "Everything fits in 23 min — use Start.",
+    );
+  });
+
   it("states the minimum the protected work needs when nothing fits", async () => {
     renderControl();
     await previewFor("5");
