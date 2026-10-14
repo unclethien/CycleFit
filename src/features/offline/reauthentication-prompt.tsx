@@ -220,10 +220,13 @@ function RequiredReauthenticationPrompt({
       data-testid="reauthentication-prompt"
     >
       <div className="nx-box-head">
-        <h2 id="sync-reauthentication-title" className="text-[15px] font-semibold">
+        <h2
+          id="sync-reauthentication-title"
+          className="text-[length:var(--nx-fs-box-head)] font-semibold"
+        >
           Sign in to sync changes
         </h2>
-        <p className="mt-0.5 text-[13px] font-normal text-nx-muted">
+        <p className="mt-0.5 text-[length:var(--nx-fs-secondary)] font-normal text-nx-muted">
           {pendingCount} {pendingCount === 1 ? "change is" : "changes are"} safe on this
           device. Sign in with the same account to sync{" "}
           {pendingCount === 1 ? "it" : "them"}.
@@ -237,7 +240,10 @@ function RequiredReauthenticationPrompt({
           data-testid="reauthenticate-password-form"
         >
           <div className="grid gap-1.5">
-            <label className="text-[13px] font-semibold" htmlFor="reauth-username">
+            <label
+              className="text-[length:var(--nx-fs-label)] font-semibold"
+              htmlFor="reauth-username"
+            >
               Username
             </label>
             <TextField
@@ -255,7 +261,10 @@ function RequiredReauthenticationPrompt({
           </div>
 
           <div className="grid gap-1.5">
-            <label className="text-[13px] font-semibold" htmlFor="reauth-password">
+            <label
+              className="text-[length:var(--nx-fs-label)] font-semibold"
+              htmlFor="reauth-password"
+            >
               Password
             </label>
             <PasswordField
@@ -278,7 +287,9 @@ function RequiredReauthenticationPrompt({
           </Button>
         </form>
 
-        <p className="text-center text-[13px] text-nx-muted">or</p>
+        <p className="text-center text-[length:var(--nx-fs-caption)] text-nx-muted">
+          or
+        </p>
 
         <Button
           icon="key"

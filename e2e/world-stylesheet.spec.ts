@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { ACCENTS, THEMES } from "../src/lib/settings/appearance";
+import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
+import { onboard, register, withPool } from "./support/cycle-journey";
+import { resetIdentity } from "./support/reset-database";
 
 /**
  * The world's stylesheet as the browser applies it, on `/~offline`, which needs
@@ -240,5 +244,159 @@ test.describe("world stylesheet", () => {
   test("ships one stylesheet", async ({ page }) => {
     const sheets = await page.locator('link[rel="stylesheet"]').count();
     expect(sheets).toBe(1);
+  });
+});
+
+/**
+ * The iOS type scale as the stylesheet applies it: each role at its size, the
+ * set row and its check big enough for a sweaty thumb.
+ */
+test.describe("type scale", () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test("each role is drawn at its size", async ({ page }) => {
+    await page.goto("/~offline");
+    const sizes = await page.evaluate(() => {
+      const holder = document.createElement("div");
+      holder.className = "nx-page";
+      holder.innerHTML = `
+        <p class="nx-row-title" data-role="row-title">Row</p>
+        <p class="nx-row-sub" data-role="secondary">Sub</p>
+        <span class="nx-label" data-role="label">Label</span>
+        <button class="nx-btn" data-role="button">Go</button>
+        <button class="nx-btn" data-size="sm" data-role="button-sm">Go</button>
+        <button class="nx-btn" data-size="xs" data-role="button-xs">Go</button>
+        <input class="nx-input" data-role="input" />
+        <a class="nx-tab" href="#" data-role="tab">Today</a>
+        <ul>
+          <li class="nx-set" data-role="set">
+            <div class="nx-set-line">
+              <span class="nx-set-cells">
+                <span class="nx-set-cell"><input class="nx-set-input" data-role="numeral" /></span>
+              </span>
+              <button class="nx-check nx-set-check" data-role="check"><span class="nx-check-box"></span></button>
+            </div>
+          </li>
+        </ul>`;
+      document.body.append(holder);
+      const measure = (role: string) => {
+        const el = holder.querySelector(`[data-role="${role}"]`) as HTMLElement;
+        const box = el.getBoundingClientRect();
+        return {
+          font: parseFloat(getComputedStyle(el).fontSize),
+          w: box.width,
+          h: box.height,
+        };
+      };
+      const line = holder.querySelector(".nx-set-line") as HTMLElement;
+      return {
+        body: parseFloat(getComputedStyle(document.body).fontSize),
+        rowTitle: measure("row-title"),
+        secondary: measure("secondary"),
+        label: measure("label"),
+        button: measure("button"),
+        buttonSm: measure("button-sm"),
+        buttonXs: measure("button-xs"),
+        input: measure("input"),
+        tab: measure("tab"),
+        numeral: measure("numeral"),
+        check: measure("check"),
+        setRowHeight: line.getBoundingClientRect().height,
+      };
+    });
+
+    expect(sizes.body).toBe(17);
+    expect(sizes.rowTitle.font).toBe(17);
+    expect(sizes.secondary.font).toBe(15);
+    expect(sizes.label.font).toBe(13);
+    expect(sizes.button.font).toBe(17);
+    expect(sizes.buttonSm.font).toBe(15);
+    expect(sizes.buttonXs.font).toBe(13);
+    expect(sizes.input.font).toBeGreaterThanOrEqual(16);
+    expect(sizes.tab.font).toBe(13);
+    expect(sizes.numeral.font).toBeGreaterThanOrEqual(20);
+    expect(sizes.check.w).toBeGreaterThanOrEqual(48);
+    expect(sizes.check.h).toBeGreaterThanOrEqual(48);
+    expect(sizes.setRowHeight).toBeGreaterThanOrEqual(56);
+    // The 44px target holds at every button size.
+    for (const button of [sizes.button, sizes.buttonSm, sizes.buttonXs]) {
+      expect(button.h).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  test.describe("on live screens", () => {
+    let page: Page;
+
+    test.beforeAll(async ({ browser }) => {
+      await withPool(resetIdentity);
+      page = await browser.newPage({
+        viewport: { width: 375, height: 812 },
+        timezoneId: "America/Chicago",
+        extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+      });
+      await register(page, "Scale");
+      await onboard(page);
+      await page.getByTestId("activate-cycle").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    });
+
+    test.afterAll(async () => {
+      await page.close();
+    });
+
+    /** Every visible text node's computed size, under 13px, and how many were read. */
+    async function textUnderFloor(): Promise<{ found: string[]; seen: number }> {
+      return page.evaluate(() => {
+        const found: string[] = [];
+        let seen = 0;
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.textContent?.trim();
+          const parent = node.parentElement;
+          if (!text || !parent) continue;
+          if (parent.closest("script, style, noscript, [hidden]")) continue;
+          const style = getComputedStyle(parent);
+          if (style.display === "none" || style.visibility === "hidden") continue;
+          const box = parent.getBoundingClientRect();
+          // Screen-reader-only text is clipped to a pixel.
+          if (box.width <= 1 || box.height <= 1) continue;
+          seen += 1;
+          const size = parseFloat(style.fontSize);
+          if (size < 13) found.push(`${size}px "${text.slice(0, 40)}"`);
+        }
+        return { found, seen };
+      });
+    }
+
+    test("Today has no text under 13px", async () => {
+      await page.goto("/today");
+      await expect(page.getByTestId("bottom-nav")).toBeVisible({ timeout: 20_000 });
+      const text = await textUnderFloor();
+      expect(text.seen).toBeGreaterThan(10);
+      expect(text.found).toEqual([]);
+    });
+
+    test("the workout has no text under 13px and a thumb-sized set row", async () => {
+      await page.goto("/today");
+      await page.getByTestId("start-workout").click();
+      await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
+      const row = page.getByTestId(/^set-row-/).first();
+      await expect(row).toBeVisible({ timeout: 20_000 });
+
+      const text = await textUnderFloor();
+      expect(text.seen).toBeGreaterThan(10);
+      expect(text.found).toEqual([]);
+
+      const line = await row.locator(".nx-set-line").boundingBox();
+      expect(line!.height).toBeGreaterThanOrEqual(56);
+      const check = await row.getByTestId(/^complete-set-/).boundingBox();
+      expect(check!.width).toBeGreaterThanOrEqual(48);
+      expect(check!.height).toBeGreaterThanOrEqual(48);
+      const numeral = await row
+        .locator(".nx-set-input")
+        .first()
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(numeral).toBeGreaterThanOrEqual(20);
+    });
   });
 });

@@ -159,7 +159,7 @@ export function FinishSheet({
     >
       <div>
         <h3>Done for today?</h3>
-        <p className="text-[14px] leading-snug text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
           <span data-testid="finish-set-count">
             {completedSets === 1
               ? "1 set logged"
@@ -334,7 +334,7 @@ export function AbandonConfirm({
           whether the sets they logged go with it, and they do not. Discarding
           has no sets to keep; what matters there is that the day is not spent.
         */}
-        <p className="text-[15px] leading-normal text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
           {discard
             ? "Nothing was logged. This day stays open to swap or train."
             : "Everything you logged is kept — the workout just closes without counting as finished."}

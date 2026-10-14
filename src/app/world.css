@@ -80,6 +80,39 @@
     var(--font-mona-sans, "Mona Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI",
     system-ui, sans-serif;
 
+  /* The type scale: iOS standard, a body of 17, a secondary line of 15 and
+     nothing under 13. A role, not a value, names each size, and a rule reads
+     one of these instead of writing a literal. */
+  --nx-fs-root: 16px; /* the rem base; no text reads it directly */
+  --nx-fs-body: 17px;
+  --nx-fs-title: 17px; /* a sheet's or dialog's heading */
+  --nx-fs-row-title: 17px;
+  --nx-fs-secondary: 15px; /* a row's second line, muted */
+  --nx-fs-box-head: 15px;
+  --nx-fs-button: 17px;
+  --nx-fs-button-sm: 15px;
+  --nx-fs-button-xs: 13px;
+  --nx-fs-input: 17px; /* 16 or more keeps iOS from zooming on focus */
+  --nx-fs-label: 13px; /* pills, chips, stepper labels, column heads */
+  --nx-fs-caption: 13px; /* timestamps, footnotes, chart ticks */
+  --nx-fs-tab: 13px;
+  --nx-fs-numeral: 22px; /* a set's weight and reps, set in 600 */
+  --nx-fs-figure: 22px; /* a stepper's value, the rest clock */
+  --nx-fs-headline: 24px;
+  --nx-fs-today: 26px;
+  --nx-fs-entry: 28px;
+  --nx-fs-readout: 28px;
+  --nx-fs-briefing: 32px;
+  --nx-fs-readout-lg: 40px;
+  --nx-fs-display: 56px;
+  /* An icon is drawn at `1em`, so its size is a font-size too. Not text, so
+     outside the 13px floor. */
+  --nx-icon-xs: 14px; /* beside a 13px line */
+  --nx-icon-sm: 16px; /* beside a 15px line */
+  --nx-icon-md: 18px;
+  --nx-icon-lg: 20px; /* a control's glyph */
+  --nx-icon-xl: 22px;
+
   /* motion: state changes only */
   --nx-ease: cubic-bezier(0.25, 1, 0.5, 1);
   --nx-fast: 150ms;
@@ -399,7 +432,7 @@
    class or utility wins. */
 @layer base {
   html {
-    font-size: 16px;
+    font-size: var(--nx-fs-root);
     background: var(--nx-bg);
     overscroll-behavior: none;
     overflow-x: clip;
@@ -409,7 +442,7 @@
     background: var(--nx-bg);
     color: var(--nx-fg);
     font-family: var(--nx-font);
-    font-size: 17px;
+    font-size: var(--nx-fs-body);
     line-height: 1.29;
     letter-spacing: -0.01em;
     min-height: 100dvh;
@@ -513,7 +546,7 @@
     align-content: center;
     gap: 3px;
     min-height: 44px;
-    font-size: 11px;
+    font-size: var(--nx-fs-tab);
     font-weight: 500;
     line-height: 1;
     color: var(--nx-muted);
@@ -521,7 +554,7 @@
     transition: color var(--nx-fast) var(--nx-ease);
   }
   .nx-tab .icn {
-    font-size: 22px;
+    font-size: var(--nx-icon-xl);
     --icon-stroke: 1.7;
   }
   .nx-tab[aria-current="page"] {
@@ -542,7 +575,7 @@
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
   .nx-tab-pill .icn {
-    font-size: 18px;
+    font-size: var(--nx-icon-md);
     --icon-stroke: 2;
   }
   .nx-tab:active .nx-tab-pill {
@@ -612,7 +645,7 @@
      with a bare <h3>; this is the one rule the world owns for their content. */
   .nx-sheet h3,
   .nx-dialog h3 {
-    font-size: 17px;
+    font-size: var(--nx-fs-title);
     line-height: 1.3;
     font-weight: 700;
     margin: 0 0 12px;
@@ -640,7 +673,7 @@
     max-width: min(88vw, 420px);
     transform: translate(-50%, 4px);
     padding: 10px 14px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 500;
     line-height: 1.35;
     text-align: center;
@@ -672,7 +705,7 @@
     gap: 6px;
     min-height: 44px;
     padding: 0 14px;
-    font-size: 14px;
+    font-size: var(--nx-fs-button);
     font-weight: 600;
     line-height: 1.2;
     color: var(--nx-fg);
@@ -682,7 +715,7 @@
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
   .nx-btn .icn {
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-btn:active {
     background: var(--nx-raised);
@@ -713,11 +746,11 @@
   /* Smaller type, same 44px target. */
   .nx-btn[data-size="sm"] {
     padding: 0 10px;
-    font-size: 13px;
+    font-size: var(--nx-fs-button-sm);
   }
   .nx-btn[data-size="xs"] {
     padding: 0 8px;
-    font-size: 12px;
+    font-size: var(--nx-fs-button-xs);
   }
   .nx-btn:disabled {
     opacity: 0.5;
@@ -765,7 +798,7 @@
       color var(--nx-fast) var(--nx-ease);
   }
   .nx-check-box .icn {
-    font-size: 16px;
+    font-size: var(--nx-icon-md);
     --icon-stroke: 2.4;
   }
   .nx-check[aria-checked="true"] .nx-check-box {
@@ -785,7 +818,7 @@
     min-height: 44px;
     padding: 0 12px;
     /* 16px keeps iOS from zooming the page on focus. */
-    font-size: 16px;
+    font-size: var(--nx-fs-input);
     color: var(--nx-fg);
     background: var(--nx-bg);
     border: 1px solid var(--nx-border);
@@ -821,7 +854,7 @@
     left: 12px;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
     pointer-events: none;
   }
@@ -849,7 +882,7 @@
   .nx-field-error {
     display: block;
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-danger);
   }
@@ -868,7 +901,7 @@
     display: grid;
     place-items: center;
     min-height: 48px;
-    font-size: 20px;
+    font-size: var(--nx-icon-lg);
     color: var(--nx-fg);
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
@@ -893,7 +926,7 @@
     min-width: 0;
     min-height: 44px;
     text-align: center;
-    font-size: 22px;
+    font-size: var(--nx-fs-figure);
     font-weight: 700;
     color: var(--nx-fg);
     background: transparent;
@@ -905,7 +938,7 @@
     box-shadow: inset 0 0 0 2px var(--nx-now);
   }
   .nx-stepper-unit {
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-style: normal;
     color: var(--nx-muted);
     margin-right: 8px;
@@ -913,7 +946,7 @@
   .nx-stepper-label {
     display: block;
     margin-bottom: 6px;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -936,7 +969,7 @@
     min-width: 0;
     min-height: 44px;
     padding: 0 8px;
-    font-size: 13px;
+    font-size: var(--nx-fs-button-sm);
     font-weight: 500;
     color: var(--nx-muted);
     border-radius: calc(var(--nx-r) - 2px);
@@ -1039,14 +1072,14 @@
     padding: 10px 12px;
     background: var(--nx-surface);
     border-bottom: 1px solid var(--nx-border);
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
   .nx-box-foot {
     margin-top: 6px;
     padding: 0 2px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-row {
@@ -1083,7 +1116,7 @@
     color: var(--nx-tint, var(--nx-muted));
   }
   .nx-row-icon .icn {
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-row-main {
     display: grid;
@@ -1092,23 +1125,23 @@
     min-width: 0;
   }
   .nx-row-title {
-    font-size: 15px;
+    font-size: var(--nx-fs-row-title);
     font-weight: 500;
     line-height: 1.3;
   }
   .nx-row-sub {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
     color: var(--nx-muted);
   }
   .nx-row-value {
     flex: none;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   .nx-row > .icn {
     flex: none;
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
   .nx-row > .nx-row-mark {
@@ -1149,7 +1182,7 @@
     align-items: center;
     gap: 4px;
     padding: 2px 8px;
-    font-size: 11px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     color: var(--nx-fg);
     background: var(--nx-bg);
@@ -1157,7 +1190,7 @@
     border-radius: 99px;
   }
   .nx-media-hint .icn {
-    font-size: 11px;
+    font-size: var(--nx-icon-xs);
   }
 
   /* --------------------------------------------------------- page, head -- */
@@ -1187,7 +1220,7 @@
     margin: 4px 0 16px;
   }
   .nx-pagehdr h1 {
-    font-size: 24px;
+    font-size: var(--nx-fs-headline);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -1203,7 +1236,7 @@
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
   .nx-iconbtn .icn {
-    font-size: 20px;
+    font-size: var(--nx-icon-lg);
   }
   .nx-iconbtn:active {
     background: var(--nx-raised);
@@ -1222,7 +1255,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     color: var(--nx-now);
     text-decoration: underline;
@@ -1234,7 +1267,7 @@
     gap: 6px;
     min-height: 22px;
     padding: 0 8px;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
     border-radius: 99px;
@@ -1253,7 +1286,7 @@
   .nx-count {
     flex: none;
     padding: 0 8px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     line-height: 20px;
     color: var(--nx-muted);
@@ -1293,7 +1326,7 @@
   }
   .nx-workhdr-title h1 {
     min-width: 0;
-    font-size: 24px;
+    font-size: var(--nx-fs-headline);
     line-height: 44px;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -1303,14 +1336,14 @@
   }
   .nx-workhdr-clock {
     flex: none;
-    font-size: 20px;
+    font-size: var(--nx-fs-figure);
     font-weight: 600;
     line-height: 44px;
     padding: 0 4px;
   }
   .nx-workhdr-note {
     margin: 2px 2px 0;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -1382,7 +1415,7 @@
     padding: 0 4px;
   }
   .nx-focusbar-title {
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
     overflow: hidden;
@@ -1390,7 +1423,7 @@
     white-space: nowrap;
   }
   .nx-focusbar-sub {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.3;
     color: var(--nx-muted);
   }
@@ -1403,6 +1436,7 @@
     border: 0;
   }
   .nx-focusbar-seg > button {
+    padding: 0 4px;
     border-radius: 0;
     background: transparent;
   }
@@ -1430,13 +1464,13 @@
     gap: 8px;
     min-height: 32px;
     padding: 0 0 6px 2px;
-    font-size: 13px;
+    font-size: var(--nx-fs-label);
     line-height: 1.35;
     color: var(--nx-muted);
   }
   .nx-group-head > .icn {
     flex: none;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-group-what {
     flex: 1 1 auto;
@@ -1451,7 +1485,7 @@
     display: grid;
     place-items: center;
     height: 22px;
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 700;
     color: var(--nx-muted);
   }
@@ -1466,13 +1500,13 @@
     min-width: 0;
   }
   .nx-ex-name {
-    font-size: 17px;
+    font-size: var(--nx-fs-row-title);
     line-height: 1.25;
     font-weight: 700;
   }
   .nx-ex-sub {
     margin-top: 2px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
     color: var(--nx-muted);
   }
@@ -1488,7 +1522,7 @@
     color: var(--nx-on-ok);
   }
   .nx-ex-mark .icn {
-    font-size: 13px;
+    font-size: var(--nx-icon-xs);
     --icon-stroke: 2.6;
   }
   .nx-ex-fold,
@@ -1502,7 +1536,7 @@
     min-height: 44px;
     margin: -8px -6px;
     padding: 0 6px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     color: var(--nx-muted);
     border-radius: var(--nx-r);
@@ -1512,7 +1546,7 @@
   }
   .nx-ex-fold .icn,
   .nx-ex-pick .icn {
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
   }
   /* Folded, a finished exercise is one line of the log: no header band. */
   .nx-ex[data-folded="true"] .nx-ex-head {
@@ -1524,7 +1558,7 @@
     display: none;
   }
   .nx-ex[data-folded="true"] .nx-ex-name {
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
   }
   .nx-ex-media {
@@ -1539,7 +1573,7 @@
     align-items: center;
     margin-right: 6px;
     padding: 0 7px;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     line-height: 20px;
     vertical-align: 2px;
@@ -1566,7 +1600,7 @@
   }
   /* Last time against today, drawn as the lines of a diff. */
   .nx-diff {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     border-bottom: 1px solid var(--nx-border);
   }
@@ -1602,7 +1636,7 @@
     width: 100%;
     min-height: 44px;
     padding: 0 12px 0 22px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     text-align: left;
     color: var(--nx-muted);
@@ -1611,7 +1645,7 @@
   .nx-diff-why .icn {
     flex: none;
     margin-left: auto;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-diff-why:active {
     background: var(--nx-raised);
@@ -1621,7 +1655,7 @@
     align-items: flex-start;
     gap: 6px;
     padding: 8px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
@@ -1629,7 +1663,7 @@
   .nx-ex-note .icn {
     flex: none;
     margin-top: 2px;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-ex-note[data-tone="flag"] {
     color: var(--nx-danger);
@@ -1654,7 +1688,7 @@
   }
   .nx-ex-error {
     margin-top: 6px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-danger);
   }
@@ -1671,13 +1705,13 @@
   }
   .nx-set-cols {
     min-height: 28px;
-    font-size: 11px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
   }
   .nx-set-line {
-    min-height: 48px;
+    min-height: 56px;
   }
   .nx-set-n {
     display: flex;
@@ -1685,16 +1719,16 @@
     gap: 3px;
     flex: none;
     width: 30px;
-    font-size: 15px;
+    font-size: var(--nx-fs-body);
     font-weight: 700;
     color: var(--nx-muted);
   }
   .nx-set-cols .nx-set-n {
-    font-size: 11px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
   }
   .nx-set-side {
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -1723,10 +1757,10 @@
     display: block;
     width: 100%;
     min-width: 0;
-    height: 44px;
+    height: 48px;
     padding: 0 6px;
     text-align: inherit;
-    font-size: 19px;
+    font-size: var(--nx-fs-numeral);
     font-weight: 600;
     color: var(--nx-fg);
     background: transparent;
@@ -1740,7 +1774,7 @@
     color: var(--nx-muted);
   }
   .nx-set-cell[data-col="eff"] .nx-set-input {
-    font-size: 16px;
+    font-size: var(--nx-fs-input);
     font-weight: 500;
     color: var(--nx-muted);
   }
@@ -1768,7 +1802,7 @@
     padding-bottom: 6px;
   }
   .nx-set-line[data-wrap="true"] .nx-set-n {
-    padding-top: 24px;
+    padding-top: 28px;
   }
   .nx-set-line[data-wrap="true"] .nx-set-cells {
     flex-wrap: wrap;
@@ -1782,12 +1816,12 @@
     box-shadow: inset 0 0 0 1px var(--nx-border);
   }
   .nx-set-line[data-wrap="true"] :is(.nx-set-go, .nx-set-check) {
-    margin-top: 16px;
+    margin-top: 19px;
   }
   .nx-set-cell-label {
     display: block;
     margin-bottom: 2px;
-    font-size: 11px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -1795,13 +1829,13 @@
     display: grid;
     place-items: center;
     flex: none;
-    width: 44px;
-    height: 44px;
+    width: 48px;
+    height: 48px;
     color: var(--nx-ok-fg);
     border-radius: var(--nx-r);
   }
   .nx-set-go .icn {
-    font-size: 18px;
+    font-size: var(--nx-icon-lg);
   }
   .nx-set-go[data-timing="true"] {
     color: var(--nx-now);
@@ -1811,7 +1845,8 @@
   }
   .nx-set-check {
     flex: none;
-    width: 44px;
+    width: 48px;
+    height: 48px;
   }
   .nx-set-cols .nx-set-check {
     height: auto;
@@ -1860,7 +1895,7 @@
     padding: 0 10px 10px;
   }
   .nx-set-drawer .nx-stepper > button {
-    font-size: 22px;
+    font-size: var(--nx-icon-xl);
   }
   .nx-set-drawer .nx-stepper > button:disabled {
     opacity: 0.5;
@@ -1869,20 +1904,20 @@
     display: grid;
     place-content: center;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     line-height: 1.15;
     color: var(--nx-muted);
   }
   .nx-set-what b {
     display: block;
-    font-size: 22px;
+    font-size: var(--nx-fs-figure);
     font-weight: 700;
     color: var(--nx-fg);
   }
   .nx-set-note {
     display: block;
     padding: 0 12px 8px 46px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -1915,16 +1950,16 @@
     gap: 8px;
   }
   .nx-restbar-clock {
-    font-size: 22px;
+    font-size: var(--nx-fs-figure);
     font-weight: 700;
     line-height: 1.1;
   }
   .nx-restbar-label {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
   }
   .nx-restbar-of {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-restbar-track {
@@ -1961,13 +1996,13 @@
     text-align: center;
   }
   .nx-worktimer-label {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     line-height: 1.35;
     color: var(--nx-muted);
   }
   .nx-worktimer-clock {
-    font-size: 56px;
+    font-size: var(--nx-fs-display);
     font-weight: 700;
     line-height: 1;
     letter-spacing: -0.02em;
@@ -2003,17 +2038,17 @@
     border-bottom: 1px solid var(--nx-border);
   }
   .nx-tally dt {
-    font-size: 11px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     color: var(--nx-muted);
   }
   .nx-tally dd {
     margin: 0;
-    font-size: 17px;
+    font-size: var(--nx-fs-body);
     font-weight: 700;
   }
   .nx-finish-pr {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     min-height: 44px;
   }
   .nx-finish-pr > .icn {
@@ -2024,7 +2059,7 @@
     align-items: baseline;
     justify-content: center;
     align-self: center;
-    font-size: 28px;
+    font-size: var(--nx-fs-readout);
     font-weight: 700;
   }
   /* One to five as plain cells. No ramp under them: green means work done,
@@ -2043,7 +2078,7 @@
   .nx-scale-cells > button {
     position: relative;
     min-height: 44px;
-    font-size: 16px;
+    font-size: var(--nx-fs-body);
     font-weight: 600;
     color: var(--nx-fg);
     background: var(--nx-surface);
@@ -2064,7 +2099,7 @@
     justify-content: space-between;
     gap: 12px;
     margin-top: 4px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
 
@@ -2082,7 +2117,7 @@
     display: flex;
     align-items: center;
     min-height: 44px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     color: var(--nx-now);
     cursor: pointer;
@@ -2091,7 +2126,7 @@
     max-height: 200px;
     overflow: auto;
     padding: 8px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.4;
     white-space: pre-wrap;
     word-break: break-all;
@@ -2118,7 +2153,7 @@
     align-items: center;
     gap: 10px;
     min-height: 44px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
   }
   .nx-recovery-pick > input {
     width: 18px;
@@ -2150,7 +2185,7 @@
   }
   .nx-todayhdr h1 {
     overflow-wrap: anywhere;
-    font-size: 26px;
+    font-size: var(--nx-fs-today);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -2158,7 +2193,7 @@
   }
   .nx-todayhdr-date {
     margin-top: 4px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -2174,7 +2209,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-fg);
     background: var(--nx-surface);
@@ -2183,7 +2218,7 @@
   }
   .nx-today-note .icn {
     flex: none;
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-now);
   }
   .nx-todaylabels {
@@ -2221,7 +2256,7 @@
     visibility: hidden;
   }
   .nx-graph-title {
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2282,7 +2317,7 @@
   }
   .nx-graph-month,
   .nx-graph-day {
-    font-size: 10px;
+    font-size: var(--nx-fs-caption);
     line-height: 1;
     color: var(--nx-muted);
     white-space: nowrap;
@@ -2300,7 +2335,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-graph-legend {
@@ -2344,12 +2379,12 @@
     gap: 2px;
   }
   .nx-day-name {
-    font-size: 17px;
+    font-size: var(--nx-fs-row-title);
     font-weight: 700;
     line-height: 1.25;
   }
   .nx-day-meta {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 400;
     color: var(--nx-muted);
   }
@@ -2358,7 +2393,7 @@
     justify-items: start;
     gap: 8px;
     padding: 10px 12px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -2374,7 +2409,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 9px 12px;
-    font-size: 15px;
+    font-size: var(--nx-fs-row-title);
     line-height: 1.3;
     border-bottom: 1px solid var(--nx-border);
   }
@@ -2387,7 +2422,7 @@
   }
   .nx-daylist-what {
     flex: none;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   /* A row that opens its exercise, and the "N more" row, fill their line so
@@ -2422,7 +2457,7 @@
   .nx-daylist-row > .icn {
     align-self: center;
     margin-left: -4px;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
   .nx-daylist-row:active {
@@ -2433,7 +2468,7 @@
   }
   .nx-day-note {
     padding: 9px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
     border-top: 1px solid var(--nx-border);
@@ -2441,7 +2476,7 @@
   .nx-btn.nx-go {
     width: 100%;
     min-height: 48px;
-    font-size: 16px;
+    font-size: var(--nx-fs-button);
   }
 
   /* ------------------------------------------------------ start briefing -- */
@@ -2464,14 +2499,14 @@
     min-width: 0;
   }
   .nx-brief-hdr h1 {
-    font-size: 32px;
+    font-size: var(--nx-fs-briefing);
     line-height: 1.1;
     letter-spacing: -0.015em;
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
   .nx-brief-meta {
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
     color: var(--nx-muted);
   }
@@ -2532,7 +2567,7 @@
     min-width: 0;
   }
   .nx-brief-row-name {
-    font-size: 16px;
+    font-size: var(--nx-fs-row-title);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2542,12 +2577,12 @@
     flex-wrap: wrap;
     align-items: center;
     row-gap: 4px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
     color: var(--nx-fg);
   }
   .nx-brief-row > .icn {
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
   /* Docked on the tab bar, as the rest dock is while a rest is owed. */
@@ -2602,19 +2637,19 @@
     padding: 10px 12px;
     background: var(--nx-surface);
     border-bottom: 1px solid var(--nx-border);
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     line-height: 1.3;
   }
   .nx-alt-text {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
   .nx-alt-variant {
     display: grid;
     gap: 10px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
   .nx-alt-acts {
@@ -2640,13 +2675,13 @@
   .nx-checkin-title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
   .nx-checkin-why {
     max-width: 65ch;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-muted);
   }
@@ -2657,7 +2692,7 @@
     gap: 4px 16px;
     margin: 0;
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
   }
   .nx-cycleline > div {
@@ -2678,7 +2713,7 @@
     display: inline-block;
     margin-right: 4px;
     vertical-align: -0.125em;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-faint);
   }
   .nx-cycleline > [data-active] dt > .icn {
@@ -2692,14 +2727,14 @@
     gap: 8px;
   }
   .nx-ready-head > h2 {
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
   }
   .nx-ready-details {
     display: grid;
     gap: 4px;
     padding-left: 18px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     list-style: disc;
   }
 
@@ -2716,7 +2751,7 @@
   .nx-pagehdr-sub {
     margin-top: 2px;
     text-wrap: pretty;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -2730,7 +2765,7 @@
     padding-left: 50px;
   }
   .nx-row.nx-plan-review .nx-row-title {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
   }
   .nx-plan-empty {
@@ -2743,12 +2778,12 @@
     margin: 0 0 4px;
   }
   .nx-plan-empty-title {
-    font-size: 17px;
+    font-size: var(--nx-fs-title);
     font-weight: 700;
     line-height: 1.3;
   }
   .nx-plan-empty-text {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -2759,7 +2794,7 @@
     justify-items: start;
     gap: 8px;
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
   .nx-draft-warnings {
@@ -2788,14 +2823,14 @@
     align-items: flex-start;
     gap: 10px;
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
   .nx-editor-locked > .icn {
     flex: none;
     margin-top: 2px;
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-form {
     display: grid;
@@ -2808,7 +2843,7 @@
     min-width: 0;
   }
   .nx-field-label {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2824,7 +2859,7 @@
     padding-left: 0;
   }
   .nx-form-note {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -2836,7 +2871,7 @@
   }
   .nx-week-head {
     padding: 0 2px;
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2911,7 +2946,7 @@
   }
   .nx-dayedit-title {
     min-width: 0;
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -2923,7 +2958,7 @@
     display: inline-flex;
     align-items: center;
     flex: none;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   /* A rest day is one line on the rail, not an empty box. */
@@ -2967,14 +3002,14 @@
     width: 100%;
     min-height: 36px;
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     text-align: left;
     color: var(--nx-muted);
   }
   .nx-dayedit-group > .icn {
     flex: none;
-    font-size: 14px;
+    font-size: var(--nx-icon-xs);
   }
   .nx-row.nx-dayedit-ex {
     min-height: 48px;
@@ -2984,12 +3019,12 @@
     min-height: 18px;
     margin-left: 6px;
     padding: 0 6px;
-    font-size: 11px;
+    font-size: var(--nx-fs-label);
     vertical-align: 1px;
   }
   .nx-dayedit-empty {
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
   }
@@ -3002,7 +3037,7 @@
   }
   .nx-dayedit-estimate {
     flex: 1 0 100%;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -3080,16 +3115,16 @@
       0 0 0 3px var(--nx-bg);
   }
   .nx-merge-icon > .icn {
-    font-size: 12px;
+    font-size: var(--nx-icon-xs);
   }
   .nx-merge-title {
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 700;
     line-height: 1.3;
   }
   .nx-merge-text {
     margin-top: 2px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -3108,17 +3143,17 @@
   /* ------------------------------------------------------ plan sheets -- */
   .nx-picker-note,
   .nx-sheet-note {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
   .nx-sheet-sub {
     margin-top: -8px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   .nx-sheet-head {
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -3142,7 +3177,7 @@
     display: grid;
     gap: 8px;
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     border-bottom: 1px solid var(--nx-border);
   }
@@ -3154,7 +3189,7 @@
     align-items: center;
     gap: 8px;
     padding: 10px 12px 0;
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
   }
   .nx-change-list {
@@ -3178,20 +3213,20 @@
     margin-right: 0;
   }
   .nx-change-name {
-    font-size: 15px;
+    font-size: var(--nx-fs-row-title);
     font-weight: 600;
     line-height: 1.3;
   }
   .nx-change-sub,
   .nx-change-why {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-muted);
   }
   .nx-change-fields {
     display: grid;
     gap: 2px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
   }
   .nx-change-row {
     display: flex;
@@ -3223,7 +3258,7 @@
   }
   .nx-changes-warnings {
     padding: 10px 12px 10px 30px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-muted);
     list-style: disc;
@@ -3233,17 +3268,17 @@
     display: grid;
     gap: 4px;
     padding-left: 18px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-variant-numeric: tabular-nums;
     list-style: disc;
   }
   .nx-moves-note {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.4;
     color: var(--nx-muted);
   }
   .nx-moves-warn {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-danger);
   }
@@ -3256,7 +3291,7 @@
     min-width: 0;
     margin: 0;
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     border: 0;
   }
@@ -3268,7 +3303,7 @@
   .nx-control-title {
     float: left;
     padding: 0;
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
   }
   /* A ghost button's label lines up with the text above it. */
@@ -3295,7 +3330,7 @@
   }
   .nx-control-done {
     padding: 0 12px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-ok-fg);
   }
   .nx-control > .nx-field-error {
@@ -3314,7 +3349,7 @@
     margin-bottom: 0;
   }
   .nx-review-note {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -3323,7 +3358,7 @@
     justify-items: start;
     gap: 10px;
     padding: 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -3338,7 +3373,7 @@
   /* A figure's trailing words ("of 14", "RIR") step down so the number
      leads the column. */
   .nx-review-of {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     font-weight: 500;
     color: var(--nx-muted);
   }
@@ -3357,7 +3392,7 @@
     border-left: 0;
   }
   .nx-review-nums dt {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     color: var(--nx-muted);
     white-space: nowrap;
@@ -3365,14 +3400,14 @@
   /* Side by side rather than stacked, so the strip's figures stay
      proportional; only the exercise columns line figures up. */
   .nx-review-nums dd {
-    font-size: 22px;
+    font-size: var(--nx-fs-figure);
     font-weight: 700;
     line-height: 1.2;
     white-space: nowrap;
   }
   .nx-review-deferred {
     padding: 8px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
     border-top: 1px solid var(--nx-border);
   }
@@ -3385,11 +3420,11 @@
     gap: 8px;
   }
   .nx-ledger-cols > h2 {
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
   }
   .nx-ledger-cols > span {
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -3408,7 +3443,7 @@
     justify-content: space-between;
     gap: 8px;
     padding: 6px 12px;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
@@ -3432,13 +3467,13 @@
     align-items: center;
     gap: 4px 8px;
     min-width: 0;
-    font-size: 15px;
+    font-size: var(--nx-fs-row-title);
     font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
   .nx-ledger-figs dd {
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     line-height: 1.35;
     font-variant-numeric: tabular-nums;
@@ -3448,7 +3483,7 @@
     justify-items: start;
     gap: 2px;
     margin-top: 6px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -3486,13 +3521,13 @@
     min-width: 0;
   }
   .nx-move-title {
-    font-size: 14px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
   .nx-move-text {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -3532,7 +3567,7 @@
     place-items: center;
     width: 52px;
     height: 52px;
-    font-size: 22px;
+    font-size: var(--nx-icon-xl);
     color: var(--nx-fg);
     /* A raised neutral, not an accent fill: beside the green Start the coach
        is a way in, never the loudest thing on the screen. */
@@ -3613,7 +3648,7 @@
   .nx-coach-name {
     flex: 1;
     min-width: 0;
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3688,23 +3723,23 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
   .nx-coach-disclosure > .icn {
     flex: none;
     margin-top: 2px;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-coach-note {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.45;
     color: var(--nx-muted);
   }
   .nx-coach-boxbody {
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
   /* The failure's red is its head's ringed node, as on a failed merge. */
@@ -3718,7 +3753,7 @@
   .nx-coach-starters > button {
     min-height: 44px;
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.35;
     text-align: left;
     color: var(--nx-fg);
@@ -3772,7 +3807,7 @@
   }
   .nx-comment-head {
     padding: 6px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     line-height: 1.35;
     background: var(--nx-surface);
@@ -3782,7 +3817,7 @@
      a long unbroken token still cannot widen the panel. */
   .nx-comment-body {
     padding: 10px 12px;
-    font-size: 15px;
+    font-size: var(--nx-fs-body);
     line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -3794,7 +3829,7 @@
     gap: 10px;
     min-height: 24px;
     padding-left: 8px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.4;
     color: var(--nx-muted);
   }
@@ -3835,7 +3870,7 @@
     display: grid;
     justify-items: start;
     gap: 8px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
   .nx-merge > .nx-field-error {
@@ -3876,7 +3911,7 @@
   }
   #coach-panel[data-presentation="full"] > header h1 {
     margin-top: 4px;
-    font-size: 24px;
+    font-size: var(--nx-fs-headline);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.01em;
@@ -3899,7 +3934,7 @@
   /* A status line in place of a list or a reading: loading, or it failed. */
   .nx-note {
     padding: 12px 2px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   .nx-note[data-tone="error"] {
@@ -3954,7 +3989,7 @@
     flex: none;
     min-height: 44px;
     padding: 0 10px 0 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 500;
     white-space: nowrap;
     color: var(--nx-muted);
@@ -3969,7 +4004,7 @@
     padding-right: 12px;
   }
   .nx-facet .icn {
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
   }
   .nx-facet[aria-pressed="true"] {
     color: var(--nx-fg);
@@ -4000,7 +4035,7 @@
   }
   .nx-exnote {
     max-width: 65ch;
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.5;
     text-wrap: pretty;
   }
@@ -4012,7 +4047,7 @@
   .nx-exfigure > figcaption {
     max-width: 40ch;
     text-align: center;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.4;
     color: var(--nx-muted);
   }
@@ -4045,7 +4080,7 @@
     gap: 4px;
     min-height: 32px;
     padding: 0 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 500;
     color: var(--nx-fg);
     background: var(--nx-bg);
@@ -4057,7 +4092,7 @@
   }
   .nx-pick > span > .icn {
     margin-left: -4px;
-    font-size: 14px;
+    font-size: var(--nx-icon-sm);
     --icon-stroke: 2.4;
   }
   .nx-pick[aria-pressed="true"] > span {
@@ -4122,7 +4157,7 @@
     overflow-wrap: anywhere;
   }
   .nx-run-step {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   /* Indented to the title, so the prompt reads as part of the run above. */
@@ -4208,7 +4243,7 @@
     display: grid;
     gap: 8px;
     padding: 10px 12px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -4233,7 +4268,7 @@
   /* A line of status in its own bordered box, above what it explains. */
   .nx-boxnote {
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
     border: 1px solid var(--nx-border);
@@ -4249,13 +4284,13 @@
     min-width: 0;
   }
   .nx-sethead h2 {
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
   }
   .nx-sethead p {
     margin-top: 2px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 400;
     color: var(--nx-muted);
   }
@@ -4263,7 +4298,7 @@
      ruled off from what follows. */
   .nx-box-text {
     padding: 10px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
@@ -4303,7 +4338,7 @@
     display: block;
     width: 100%;
     min-height: 44px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   .nx-file::file-selector-button {
@@ -4335,13 +4370,13 @@
     border-top: 1px solid var(--nx-border);
   }
   .nx-imp-name h3 {
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 600;
     line-height: 1.3;
     overflow-wrap: anywhere;
   }
   .nx-imp-name > p {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.4;
     color: var(--nx-muted);
   }
@@ -4353,7 +4388,7 @@
   }
   /* What the day asked for sits back; what was done reads at full strength. */
   .nx-settarget .nx-row-title {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 400;
     color: var(--nx-muted);
   }
@@ -4383,7 +4418,7 @@
     position: relative;
     flex: none;
     padding: 0 10px;
-    font-size: 14px;
+    font-size: var(--nx-fs-button-sm);
     border-radius: var(--nx-r) var(--nx-r) 0 0;
   }
   .nx-seg.nx-undertabs > button[aria-pressed="true"] {
@@ -4416,7 +4451,7 @@
   }
   .nx-headbar > span,
   .nx-box-head .nx-head-aside {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     font-weight: 400;
     color: var(--nx-muted);
   }
@@ -4427,7 +4462,7 @@
   }
   .nx-headbar > .nx-label {
     flex: none;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
   }
   /* A head that carries a button grows to hold it clear of both rules. */
@@ -4473,13 +4508,13 @@
     }
   }
   .nx-fig > dt {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     color: var(--nx-muted);
   }
   .nx-fig > dd > b {
     display: block;
-    font-size: 24px;
+    font-size: var(--nx-fs-headline);
     font-weight: 700;
     line-height: 1.1;
     letter-spacing: -0.01em;
@@ -4522,7 +4557,7 @@
   }
   .nx-table > .nx-tcols {
     min-height: 32px;
-    font-size: 12px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -4530,7 +4565,7 @@
     min-height: 52px;
     padding-block: 8px;
     width: 100%;
-    font-size: 15px;
+    font-size: var(--nx-fs-row-title);
     text-align: left;
     color: var(--nx-fg);
   }
@@ -4553,7 +4588,7 @@
     overflow-wrap: anywhere;
   }
   .nx-tmain > span {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.3;
     color: var(--nx-muted);
   }
@@ -4564,11 +4599,11 @@
     font-variant-numeric: tabular-nums;
   }
   .nx-tsmall {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-trow .icn {
-    font-size: 16px;
+    font-size: var(--nx-icon-sm);
     color: var(--nx-muted);
   }
   .nx-records {
@@ -4612,7 +4647,7 @@
   }
   .nx-chart text {
     font-family: inherit;
-    font-size: 10px;
+    font-size: var(--nx-fs-caption);
     fill: var(--nx-muted);
     font-variant-numeric: tabular-nums;
   }
@@ -4621,7 +4656,7 @@
     top: 4px;
     left: 0;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     font-weight: 600;
     white-space: nowrap;
     color: var(--nx-fg);
@@ -4634,14 +4669,14 @@
   }
   .nx-chart-empty {
     padding: 24px 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     text-align: center;
     color: var(--nx-muted);
   }
   /* A line under a chart: what it measures, its best, how the best was got. */
   .nx-chart-note {
     padding: 0 12px 10px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -4662,26 +4697,26 @@
     padding: 12px 12px 0;
   }
   .nx-bw-now > b {
-    font-size: 40px;
+    font-size: var(--nx-fs-readout-lg);
     font-weight: 700;
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
   }
   .nx-bw-now > span {
-    font-size: 16px;
+    font-size: var(--nx-fs-body);
     font-weight: 600;
     color: var(--nx-muted);
   }
   .nx-bw-since {
     padding: 4px 12px 0;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   .nx-bw-first {
     margin: 4px 12px 12px;
     padding: 8px 10px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
     border: 1px dashed var(--nx-border);
     border-radius: var(--nx-r);
@@ -4696,7 +4731,7 @@
     gap: 10px;
     min-height: 40px;
     padding: 0 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     border-bottom: 1px solid var(--nx-border);
   }
   .nx-bw-row:last-child {
@@ -4708,7 +4743,7 @@
   }
   .nx-bw-row > span:nth-child(2) {
     min-width: 44px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     text-align: right;
     color: var(--nx-muted);
     font-variant-numeric: tabular-nums;
@@ -4731,7 +4766,7 @@
     margin: 0;
   }
   .nx-bodymap figcaption {
-    font-size: 11px;
+    font-size: var(--nx-fs-caption);
     text-align: center;
     color: var(--nx-muted);
   }
@@ -4781,7 +4816,7 @@
     display: flex;
     justify-content: flex-end;
     padding: 10px 12px 0;
-    font-size: 11px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-ranks {
@@ -4794,7 +4829,7 @@
     gap: 10px;
     min-height: 32px;
     padding: 0 12px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
   }
   .nx-rank > span:first-child {
     overflow-wrap: anywhere;
@@ -4827,7 +4862,7 @@
     background: var(--nx-c4);
   }
   .nx-rank > span:last-child {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     text-align: right;
     color: var(--nx-muted);
     font-variant-numeric: tabular-nums;
@@ -4839,7 +4874,7 @@
     border-top: 1px solid var(--nx-border);
   }
   .nx-missed > h3 {
-    font-size: 13px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     color: var(--nx-muted);
   }
@@ -4917,7 +4952,7 @@
     width: 64px;
   }
   .nx-measure-unit {
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   /* The week as seven day cells, drawn like a row of the training graph: an
@@ -4937,7 +4972,7 @@
     display: grid;
     place-items: center;
     min-height: 44px;
-    font-size: 13px;
+    font-size: var(--nx-fs-label);
     font-weight: 500;
     color: var(--nx-muted);
     background: var(--nx-c0);
@@ -4973,13 +5008,13 @@
     transition: background-color var(--nx-fast) var(--nx-ease);
   }
   .nx-gymtype-name {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     font-weight: 600;
     line-height: 1.3;
     color: var(--nx-fg);
   }
   .nx-gymtype-hint {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.35;
     color: var(--nx-muted);
   }
@@ -4995,7 +5030,7 @@
     align-items: center;
     gap: 4px;
     padding: 4px 4px 4px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
     border-bottom: 1px solid var(--nx-border);
   }
@@ -5008,7 +5043,7 @@
   }
   .nx-eqgroup-head {
     padding: 10px 12px 0;
-    font-size: 13px;
+    font-size: var(--nx-fs-label);
     font-weight: 600;
     line-height: 1.3;
   }
@@ -5029,7 +5064,7 @@
     padding: 12px;
   }
   .nx-accents-title {
-    font-size: 15px;
+    font-size: var(--nx-fs-box-head);
     font-weight: 500;
     line-height: 1.3;
   }
@@ -5071,7 +5106,7 @@
     background: var(--nx-c4);
   }
   .nx-swatch-name {
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.2;
     color: var(--nx-muted);
   }
@@ -5086,7 +5121,7 @@
   .nx-invite-url {
     display: block;
     padding: 10px 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     overflow-wrap: anywhere;
     user-select: all;
@@ -5095,7 +5130,7 @@
     max-height: 60vh;
     overflow: auto;
     padding: 12px;
-    font-size: 12px;
+    font-size: var(--nx-fs-caption);
     line-height: 1.5;
     white-space: pre-wrap;
     color: var(--nx-muted);
@@ -5116,7 +5151,7 @@
     bottom: 0;
     min-width: 56px;
     padding: 0 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-button-xs);
     font-weight: 600;
     color: var(--nx-muted);
     border-radius: 0 var(--nx-r) var(--nx-r) 0;
@@ -5158,7 +5193,7 @@
     box-shadow: inset 0 0 0 2px var(--nx-now);
   }
   .nx-setup-prog > p {
-    font-size: 13px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   /* Back and Continue: Continue takes the larger share, and the whole row
@@ -5243,14 +5278,14 @@
     animation-delay: calc(var(--i) * 200ms);
   }
   .nx-planwait h2 {
-    font-size: 18px;
+    font-size: var(--nx-fs-title);
     line-height: 1.3;
     font-weight: 600;
     text-wrap: balance;
   }
   .nx-planwait p {
     max-width: 34ch;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
     text-wrap: pretty;
@@ -5275,13 +5310,13 @@
     margin-bottom: 10px;
   }
   .nx-entry-head h1 {
-    font-size: 28px;
+    font-size: var(--nx-fs-entry);
     line-height: 1.15;
     font-weight: 700;
     letter-spacing: -0.015em;
   }
   .nx-entry-lead {
-    font-size: 15px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     color: var(--nx-muted);
   }
@@ -5289,7 +5324,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--nx-fs-caption);
     color: var(--nx-muted);
   }
   .nx-auth-or::before,
@@ -5300,7 +5335,7 @@
     background: var(--nx-border);
   }
   .nx-auth-foot {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     color: var(--nx-muted);
   }
   /* Install steps: numbered in the box's inset, the numbers muted. */
@@ -5308,7 +5343,7 @@
     display: grid;
     gap: 6px;
     padding: 10px 12px 10px 32px;
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
     list-style: decimal;
     border-bottom: 1px solid var(--nx-border);
@@ -5320,7 +5355,7 @@
     color: var(--nx-muted);
   }
   .nx-install-text {
-    font-size: 14px;
+    font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
   /* Another device's steps, folded: the head is the toggle, a chevron turns
@@ -5362,7 +5397,7 @@
   /* A pasted token: every character distinct, so a mistyped one can be found. */
   .nx-input-code {
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 14px;
+    font-size: var(--nx-fs-input);
   }
 
   /* The mark: a fortnight on the ramp, drawn from the same tokens as the

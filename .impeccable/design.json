@@ -340,6 +340,10 @@
         "displayName": "Live figure",
         "purpose": "A stepper's value and the rest clock; tabular figures, since they change in place."
       },
+      "numeral": {
+        "displayName": "Numeral",
+        "purpose": "A set's weight and reps; tabular figures, since they change in place."
+      },
       "title": {
         "displayName": "Title",
         "purpose": "A sheet's or dialog's heading."
@@ -356,17 +360,29 @@
         "displayName": "Button",
         "purpose": "Every button at the default size."
       },
+      "button-sm": {
+        "displayName": "Small button",
+        "purpose": "Buttons at the small size, 15px."
+      },
+      "button-xs": {
+        "displayName": "Extra small button",
+        "purpose": "Buttons at the extra small size; 13px is the floor."
+      },
       "input": {
         "displayName": "Input",
-        "purpose": "Text fields; 16px keeps iOS from zooming on focus."
+        "purpose": "Text fields; 16px or more keeps iOS from zooming on focus."
       },
       "secondary": {
         "displayName": "Secondary",
         "purpose": "A row's subtitle, footers, field errors; muted ink."
       },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Timestamps, footnotes and chart ticks; muted ink."
+      },
       "label": {
         "displayName": "Label",
-        "purpose": "Pill labels, chips and stepper labels."
+        "purpose": "Pill labels, chips, stepper labels and column heads."
       },
       "tab": {
         "displayName": "Tab",
@@ -646,7 +662,7 @@
       "refersTo": "button",
       "description": "The everyday action: header grey with an inset line.",
       "html": "<button class=\"ds-btn\">Add set</button>",
-      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 14px; font: 600 14px/1.2 var(--nx-font); color: var(--nx-fg); background: var(--nx-surface); border: 0; border-radius: var(--nx-r); box-shadow: inset 0 0 0 1px var(--nx-border); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn:hover, .ds-btn:active { background: var(--nx-raised); } .ds-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 14px; font: 600 17px/1.2 var(--nx-font); color: var(--nx-fg); background: var(--nx-surface); border: 0; border-radius: var(--nx-r); box-shadow: inset 0 0 0 1px var(--nx-border); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn:hover, .ds-btn:active { background: var(--nx-raised); } .ds-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     },
     {
       "name": "Primary Button",
@@ -654,7 +670,7 @@
       "refersTo": "button-primary",
       "description": "The one filled control in a view.",
       "html": "<button class=\"ds-btn-primary\">Start workout</button>",
-      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; font: 600 14px/1.2 var(--nx-font); color: var(--nx-on-ok); background: var(--nx-ok); border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-primary:hover { background: var(--nx-ok-hover); } .ds-btn-primary:active { background: var(--nx-ok-press); } .ds-btn-primary:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; font: 600 17px/1.2 var(--nx-font); color: var(--nx-on-ok); background: var(--nx-ok); border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-primary:hover { background: var(--nx-ok-hover); } .ds-btn-primary:active { background: var(--nx-ok-press); } .ds-btn-primary:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     },
     {
       "name": "Ghost Button",
@@ -662,7 +678,7 @@
       "refersTo": "button-ghost",
       "description": "Inline actions such as Edit on the onboarding answers.",
       "html": "<button class=\"ds-btn-ghost\">Edit</button>",
-      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font: 600 13px/1.2 var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-ghost:hover, .ds-btn-ghost:active { background: var(--nx-raised); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font: 600 17px/1.2 var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-btn-ghost:hover, .ds-btn-ghost:active { background: var(--nx-raised); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     },
     {
       "name": "Text Field",
@@ -670,7 +686,7 @@
       "refersTo": "input",
       "description": "Ground, 1px line, now-blue line on focus.",
       "html": "<input class=\"ds-input\" placeholder=\"Email address\">",
-      "css": ".ds-input { display: block; width: 100%; min-height: 44px; padding: 0 12px; font: 16px var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); transition: border-color var(--nx-fast) var(--nx-ease); } .ds-input::placeholder { color: var(--nx-muted); } .ds-input:focus-visible { outline: none; border-color: var(--nx-now); box-shadow: inset 0 0 0 1px var(--nx-now); }"
+      "css": ".ds-input { display: block; width: 100%; min-height: 44px; padding: 0 12px; font: 17px var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); transition: border-color var(--nx-fast) var(--nx-ease); } .ds-input::placeholder { color: var(--nx-muted); } .ds-input:focus-visible { outline: none; border-color: var(--nx-now); box-shadow: inset 0 0 0 1px var(--nx-now); }"
     },
     {
       "name": "Box of rows",
@@ -678,7 +694,7 @@
       "refersTo": "box",
       "description": "The world's structural piece: bordered box, grey head, rows divided by lines.",
       "html": "<section class=\"ds-box\"><h2 class=\"ds-box-head\">Your answers</h2><div class=\"ds-row\"><span class=\"ds-row-main\"><span class=\"ds-row-title\">Your week</span><span class=\"ds-row-sub\">4 days, 60 minutes</span></span><button class=\"ds-row-btn\">Edit</button></div><div class=\"ds-row\"><span class=\"ds-row-main\"><span class=\"ds-row-title\">Equipment</span><span class=\"ds-row-sub\">Full gym</span></span><button class=\"ds-row-btn\">Edit</button></div></section>",
-      "css": ".ds-box { font-family: var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); overflow: hidden; } .ds-box-head { margin: 0; padding: 10px 12px; font-size: 14px; font-weight: 600; line-height: 1.3; background: var(--nx-surface); border-bottom: 1px solid var(--nx-border); } .ds-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-bottom: 1px solid var(--nx-border); } .ds-row:last-child { border-bottom: 0; } .ds-row-main { display: grid; gap: 2px; flex: 1 1 auto; } .ds-row-title { font-size: 15px; font-weight: 500; line-height: 1.3; } .ds-row-sub { font-size: 13px; line-height: 1.3; color: var(--nx-muted); } .ds-row-btn { min-height: 44px; padding: 0 10px; font: 600 13px var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; } .ds-row-btn:hover { background: var(--nx-raised); } .ds-row-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+      "css": ".ds-box { font-family: var(--nx-font); color: var(--nx-fg); background: var(--nx-bg); border: 1px solid var(--nx-border); border-radius: var(--nx-r); overflow: hidden; } .ds-box-head { margin: 0; padding: 10px 12px; font-size: 15px; font-weight: 600; line-height: 1.3; background: var(--nx-surface); border-bottom: 1px solid var(--nx-border); } .ds-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-bottom: 1px solid var(--nx-border); } .ds-row:last-child { border-bottom: 0; } .ds-row-main { display: grid; gap: 2px; flex: 1 1 auto; } .ds-row-title { font-size: 17px; font-weight: 500; line-height: 1.3; } .ds-row-sub { font-size: 15px; line-height: 1.3; color: var(--nx-muted); } .ds-row-btn { min-height: 44px; padding: 0 10px; font: 600 15px var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; } .ds-row-btn:hover { background: var(--nx-raised); } .ds-row-btn:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     },
     {
       "name": "Pill label",
@@ -686,7 +702,7 @@
       "refersTo": "label",
       "description": "A state label such as Offline or Sending.",
       "html": "<span class=\"ds-label\"><i></i>Offline</span>",
-      "css": ".ds-label { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 8px; font: 600 12px var(--nx-font); color: var(--nx-muted); border-radius: 99px; box-shadow: inset 0 0 0 1px var(--nx-border); } .ds-label > i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; }"
+      "css": ".ds-label { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 8px; font: 600 13px var(--nx-font); color: var(--nx-muted); border-radius: 99px; box-shadow: inset 0 0 0 1px var(--nx-border); } .ds-label > i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; }"
     },
     {
       "name": "Tab bar",
@@ -694,7 +710,7 @@
       "refersTo": "tab",
       "description": "Five tabs; the centre green pill starts or resumes the workout.",
       "html": "<nav class=\"ds-tabbar\"><a class=\"ds-tab\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\"><path d=\"M3.5 10.7 12 3.8l8.5 6.9M5.9 9.4V19a1.4 1.4 0 0 0 1.4 1.4h9.4A1.4 1.4 0 0 0 18.1 19V9.4\"/></svg>Today</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><rect x=\"3.4\" y=\"5.2\" width=\"17.2\" height=\"15.4\" rx=\"3.2\"/><path d=\"M8.2 3.4v3.4M15.8 3.4v3.4M3.4 10.2h17.2\"/></svg>Plan</a><a class=\"ds-tab\"><span class=\"ds-tab-pill\"><svg viewBox=\"0 0 24 24\"><rect x=\"5.9\" y=\"7.9\" width=\"3.2\" height=\"8.2\" rx=\"1.3\"/><rect x=\"14.9\" y=\"7.9\" width=\"3.2\" height=\"8.2\" rx=\"1.3\"/><path d=\"M9.1 12h5.8M3.6 9.9v4.2M20.4 9.9v4.2\"/></svg></span>Start</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><path d=\"M4.5 20.2V13M9.5 20.2V6.4M14.5 20.2v-5.1M19.5 20.2V9.6\"/></svg>Stats</a><a class=\"ds-tab\"><svg viewBox=\"0 0 24 24\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20.5 20.5-4.4-4.4\"/></svg>Library</a></nav>",
-      "css": ".ds-tabbar { display: grid; grid-template-columns: repeat(5, 1fr); height: 3.5rem; padding: 0 4px; font-family: var(--nx-font); background: var(--nx-bg); border-top: 1px solid var(--nx-border); } .ds-tab { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 44px; font-size: 11px; font-weight: 500; line-height: 1; color: var(--nx-muted); text-decoration: none; border-radius: var(--nx-r); transition: color var(--nx-fast) var(--nx-ease); cursor: pointer; } .ds-tab:hover { color: var(--nx-fg); } .ds-tab[aria-current=\"page\"] { color: var(--nx-fg); font-weight: 600; } .ds-tab svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; } .ds-tab[aria-current=\"page\"] svg { stroke-width: 2; } .ds-tab-pill { display: grid; place-items: center; width: 52px; height: 30px; border-radius: 99px; background: var(--nx-ok); color: var(--nx-on-ok); } .ds-tab-pill svg { width: 18px; height: 18px; stroke-width: 2; } .ds-tab:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+      "css": ".ds-tabbar { display: grid; grid-template-columns: repeat(5, 1fr); height: 3.5rem; padding: 0 4px; font-family: var(--nx-font); background: var(--nx-bg); border-top: 1px solid var(--nx-border); } .ds-tab { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 44px; font-size: 13px; font-weight: 500; line-height: 1; color: var(--nx-muted); text-decoration: none; border-radius: var(--nx-r); transition: color var(--nx-fast) var(--nx-ease); cursor: pointer; } .ds-tab:hover { color: var(--nx-fg); } .ds-tab[aria-current=\"page\"] { color: var(--nx-fg); font-weight: 600; } .ds-tab svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; } .ds-tab[aria-current=\"page\"] svg { stroke-width: 2; } .ds-tab-pill { display: grid; place-items: center; width: 52px; height: 30px; border-radius: 99px; background: var(--nx-ok); color: var(--nx-on-ok); } .ds-tab-pill svg { width: 18px; height: 18px; stroke-width: 2; } .ds-tab:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     },
     {
       "name": "Contribution graph",
@@ -710,7 +726,7 @@
       "refersTo": "diff-was",
       "description": "A changed load as a diff: old value on red, new on the ramp wash.",
       "html": "<p class=\"ds-diff\">Load <span class=\"ds-was\">30 kg</span> <span class=\"ds-now\">32.5 kg</span></p>",
-      "css": ".ds-diff { font: 13px var(--nx-font); color: var(--nx-muted); font-variant-numeric: tabular-nums; } .ds-was { padding: 0 4px; border-radius: 3px; color: var(--nx-del-fg); background: var(--nx-del-bg); } .ds-now { padding: 0 4px; border-radius: 3px; color: var(--nx-add-fg); background: var(--nx-add-bg); }"
+      "css": ".ds-diff { font: 15px var(--nx-font); color: var(--nx-muted); font-variant-numeric: tabular-nums; } .ds-was { padding: 0 4px; border-radius: 3px; color: var(--nx-del-fg); background: var(--nx-del-bg); } .ds-now { padding: 0 4px; border-radius: 3px; color: var(--nx-add-fg); background: var(--nx-add-bg); }"
     }
   ],
   "narrative": {
@@ -739,6 +755,11 @@
         "name": "The One Filled Control Rule",
         "body": "Only `ok` fills a control. Everything else is a ground, a line or ink.",
         "section": "colors"
+      },
+      {
+        "name": "The iOS Scale Rule",
+        "body": "Text follows the iOS standard: body 17, a secondary line 15, and nothing below 13. Every size is a role token (`--nx-fs-*`, icons `--nx-icon-*`) declared once in the stylesheet's `:root`; a rule or a component reads a token and never writes a literal. A role that has no token yet gets one before it gets a size.",
+        "section": "typography"
       },
       {
         "name": "The Sentence Case Rule",

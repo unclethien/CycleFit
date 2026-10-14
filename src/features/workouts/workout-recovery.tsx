@@ -177,7 +177,7 @@ export function WorkoutRecovery({
       {review ? (
         <fieldset disabled={disabled} className="nx-recovery">
           <legend className="nx-stepper-label">Original workout</legend>
-          <p className="text-[14px] leading-snug text-nx-muted">
+          <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
             Your pending sets will keep their original IDs. Recovery does not change
             your current plan or finish another active workout.
           </p>
@@ -191,20 +191,26 @@ export function WorkoutRecovery({
               />
               <span>
                 {candidate.plannedFor} · {candidate.dayName ?? "Workout"}{" "}
-                <span className="text-[13px] text-nx-muted">
+                <span className="text-[length:var(--nx-fs-caption)] text-nx-muted">
                   (version {candidate.revision})
                 </span>
               </span>
             </label>
           ))}
           {!review.alreadyApplied && review.candidates.length === 0 ? (
-            <p role="status" className="text-[14px] leading-snug">
+            <p
+              role="status"
+              className="text-[length:var(--nx-fs-secondary)] leading-snug"
+            >
               No preserved schedule matches. Keep this workout queued; nothing has been
               discarded.
             </p>
           ) : null}
           {review.alreadyApplied ? (
-            <p role="status" className="text-[14px] leading-snug">
+            <p
+              role="status"
+              className="text-[length:var(--nx-fs-secondary)] leading-snug"
+            >
               This start is already saved. Retry its remaining queued changes.
             </p>
           ) : null}

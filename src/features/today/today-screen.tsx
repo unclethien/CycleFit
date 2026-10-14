@@ -89,7 +89,9 @@ export function TodayScreen() {
             <h1>Today</h1>
           </div>
         </header>
-        <p className="text-[14px] text-nx-muted">Setting up your training…</p>
+        <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
+          Setting up your training…
+        </p>
       </main>
     );
   }
@@ -148,7 +150,9 @@ export function TodayScreen() {
           </p>
         ) : null}
 
-        {pending ? <p className="text-[14px] text-nx-muted">Loading…</p> : null}
+        {pending ? (
+          <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">Loading…</p>
+        ) : null}
 
         {!pending && !offline && user === null ? (
           <section className="nx-box">

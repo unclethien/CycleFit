@@ -53,7 +53,7 @@ export function ExercisePreview({
       <div>
         <h3>{name}</h3>
         <p
-          className="text-[14px] text-nx-muted tabular-nums"
+          className="text-[length:var(--nx-fs-secondary)] text-nx-muted tabular-nums"
           data-testid="exercise-preview-target"
         >
           {target}
@@ -77,14 +77,16 @@ export function ExercisePreview({
 
       {previous === null ? null : (
         <p
-          className="text-[14px] text-nx-muted tabular-nums"
+          className="text-[length:var(--nx-fs-secondary)] text-nx-muted tabular-nums"
           data-testid="exercise-preview-previous"
         >
           Last time: {previous}
         </p>
       )}
       {exercise.note ? (
-        <p className="text-[14px] text-nx-muted">{exercise.note}</p>
+        <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">
+          {exercise.note}
+        </p>
       ) : null}
 
       {row?.slug ? (

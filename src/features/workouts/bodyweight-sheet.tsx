@@ -105,7 +105,7 @@ export function BodyweightSheet({
     <div className="grid gap-4" data-testid="bodyweight-sheet">
       <div>
         <h3>Quick weigh-in</h3>
-        <p className="text-[14px] leading-snug text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
           {subtitle ??
             "Today has bodyweight sets. Set your weight so they record what actually moved."}
         </p>

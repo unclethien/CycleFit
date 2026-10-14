@@ -180,7 +180,11 @@ function queuedLabel(
 function FieldState({ testId, text }: { testId: string; text: string | null }) {
   if (text === null) return null;
   return (
-    <div className="text-[13px] text-nx-muted" id={testId} data-testid={testId}>
+    <div
+      className="text-[length:var(--nx-fs-caption)] text-nx-muted"
+      id={testId}
+      data-testid={testId}
+    >
       {text}
     </div>
   );
@@ -403,19 +407,22 @@ export function CheckinForm({
     >
       <div>
         <h3>How are you today?</h3>
-        <p className="text-[14px] leading-snug text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
           {formatDate(date)} · answer what you like and skip the rest.
         </p>
       </div>
 
       {anyUnknown && baseline === "loading" ? (
-        <p className="text-[13px] text-nx-muted" data-testid="checkin-loading">
+        <p
+          className="text-[length:var(--nx-fs-secondary)] text-nx-muted"
+          data-testid="checkin-loading"
+        >
           {CHECKIN_COPY.loading}
         </p>
       ) : null}
       {anyUnknown && baseline !== "loading" ? (
         <div className="grid justify-items-start gap-1" data-testid="checkin-partial">
-          <p className="text-[13px] leading-snug text-nx-muted">
+          <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
             {CHECKIN_COPY.unavailable}
           </p>
           <Button

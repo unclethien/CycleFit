@@ -790,7 +790,7 @@ function DiscardConfirm({
       <div className="grid gap-4" data-testid="import-discard-confirm">
         <div>
           <h3>That import is not here</h3>
-          <p className="text-[15px] leading-normal text-nx-muted">
+          <p className="text-[length:var(--nx-fs-secondary)] leading-normal text-nx-muted">
             {run === null
               ? "It may have been discarded already."
               : errorCopy(query.error, "Could not read that import.")}
@@ -816,7 +816,7 @@ function DiscardConfirm({
       <div>
         <h3>Discard this import?</h3>
         <p
-          className="text-[14px] leading-snug text-nx-muted [overflow-wrap:anywhere]"
+          className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted [overflow-wrap:anywhere]"
           data-testid="import-discard-file"
         >
           {run.fileName ?? "Imported file"}
@@ -824,7 +824,7 @@ function DiscardConfirm({
       </div>
       <div className="grid gap-2">
         <p
-          className="text-[15px] leading-normal"
+          className="text-[length:var(--nx-fs-secondary)] leading-normal"
           id={countsId}
           data-testid="import-discard-counts"
         >
@@ -832,7 +832,10 @@ function DiscardConfirm({
             ? "No workouts have been written from it yet."
             : `${countLabel(workouts, "workout")} and ${countLabel(sets, "set")} will be deleted from your history.`}
         </p>
-        <p className="text-[14px] leading-snug text-nx-muted" id={warningId}>
+        <p
+          className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
+          id={warningId}
+        >
           {workouts === 0
             ? "This cannot be undone. Remembered exercise mappings remain."
             : "This cannot be undone. Records they set go back to your next best. Remembered exercise mappings remain."}
