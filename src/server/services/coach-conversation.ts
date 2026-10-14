@@ -7,7 +7,8 @@ import {
   type CoachClientCapability,
   type CoachSend,
 } from "@/lib/coach/contracts";
-import { fitHistoryToBudget } from "@/lib/coach/input-budget";
+import { coachInputByteBudget, fitHistoryToBudget } from "@/lib/coach/input-budget";
+import { limitToEditWindow } from "@/lib/coach/plan-window";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import { getAiGateway } from "@/server/ai/gateway";
@@ -21,6 +22,7 @@ import type {
   CoachTurn,
 } from "@/server/ai/gateway/types";
 import { coachInputBytes } from "@/server/ai/prompts/coach-v1";
+import { env } from "@/server/env";
 import {
   beginCoachTurn,
   cancelCoachMessage as cancelCoachMessageRow,
@@ -213,12 +215,15 @@ export async function sendCoachMessage(
       editLimits: limits,
       message: send.text,
     };
-    const fitted = fitHistoryToBudget(turns, (history) =>
-      coachInputBytes({
-        ...base,
-        history,
-        historyTrimmed: history.length < turns.length,
-      }),
+    const fitted = fitHistoryToBudget(
+      turns,
+      (history) =>
+        coachInputBytes({
+          ...base,
+          history,
+          historyTrimmed: history.length < turns.length,
+        }),
+      coachInputByteBudget(env.COACH_INPUT_TOKEN_BUDGET),
     );
     if (!fitted.ok) {
       await failCoachTurn(userId, threadId, requestId, "failed");
@@ -436,6 +441,15 @@ async function offersFor(
     canSwap ? readSwapDayOptions(userId, cycle.id, cycle.revision, now) : null,
   ]);
 
+  // Edits reach a week ahead; the plan the coach reads is today and what is
+  // left, so a row outside the window has neither an offer nor a reason.
+  const window = limitToEditWindow(
+    [...(edits?.offers ?? [])],
+    [...(edits?.explanations.values() ?? [])],
+    { startsOn: assembled.context.cycle?.startsOn ?? assembled.context.today },
+    assembled.context.today,
+  );
+
   return {
     offers: [
       rest.ok
@@ -458,11 +472,11 @@ async function offersFor(
           },
       ...(swap === null ? [] : [swapOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
-      ...(edits?.offers ?? []).map((offer) => ({ offer, preview: null })),
+      ...window.offers.map((offer) => ({ offer, preview: null })),
     ],
     // A row the engine cannot raise yet is not an offer, but the reason is the
     // answer to "why can't I go up?", and only the server knows it.
-    limits: [...(edits?.explanations.values() ?? [])],
+    limits: window.limits,
   };
 }
 

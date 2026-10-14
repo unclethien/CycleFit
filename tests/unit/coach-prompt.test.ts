@@ -25,6 +25,14 @@ import {
 } from "@/server/ai/prompts/coach-v1";
 import { BLOCK } from "@/server/ai/prompts/user-data-block";
 import { hashPayload } from "@/server/workouts/payload-hash";
+import {
+  HISTORY_SESSIONS,
+  PT_LIFT_NAMES,
+  ptConversation,
+  ptDate,
+  ptInput,
+  ptPlan,
+} from "../fixtures/coach-pt-plan";
 import { coachContext, coachReplyInput } from "../fixtures/coach-reply-input";
 
 /**
@@ -379,9 +387,9 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v6 renames the plan's per-day "started" flag to "trained",
-    // which now means a day with logged work rather than any session row.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v6");
+    // produced it. v7 narrows the plan block to today and the days left, and
+    // says so, so a reply is read against a different set of words than v6's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v7");
   });
 
   it("marks a day trained, never started, in the plan block", () => {
@@ -1058,5 +1066,81 @@ describe("a production-shaped fortnight of offered actions", () => {
     // actually have; it is not a promise that every legal plan fits, and a
     // coach shown half a plan is worse than one that says it cannot answer.
     expect(fitted).toMatchObject({ ok: false, reason: "context_too_large" });
+  });
+});
+
+describe("a second cycle on its first day", () => {
+  it("is a personal-trainer plan with a full look-back behind every exercise", () => {
+    const plan = ptPlan(ptDate(0));
+
+    // The density this stands for, asserted so a later edit cannot make the
+    // plan sparse and call the budget proved.
+    expect(plan.rows).toHaveLength(96);
+    expect(plan.history).toHaveLength(PT_LIFT_NAMES.flat().length + 2);
+    expect(
+      plan.history.every((entry) => entry.completedSessions === HISTORY_SESSIONS),
+    ).toBe(true);
+    expect(
+      plan.offers.filter((offer) => offer.kind === "target_option").length,
+    ).toBeGreaterThan(90);
+    // Today's own eight rows are refused ("only workouts later than today"),
+    // so they carry a limit and no substitutes.
+    expect(plan.offers.filter((offer) => offer.kind === "substitute")).toHaveLength(88);
+  });
+
+  it("is refused when the plan is sent whole, which is what the narrowing is for", () => {
+    const whole = ptInput(ptDate(0), ptConversation(), false);
+
+    // On day 0 there are no earlier days to drop, so the days left are all of
+    // them and the saving is entirely the offers: a fixture that fitted anyway
+    // would not be showing the problem.
+    expect(coachInputBytes(whole)).toBeGreaterThan(COACH_INPUT_BYTE_BUDGET);
+    expect(
+      fitHistoryToBudget([], () => coachInputBytes({ ...whole, history: [] })),
+    ).toMatchObject({ ok: false, reason: "context_too_large" });
+  });
+
+  it("fits the coach budget with a conversation behind it", () => {
+    const turns = ptConversation();
+    const fitted = fitHistoryToBudget(turns, (history) =>
+      coachInputBytes({
+        ...ptInput(ptDate(0), history),
+        historyTrimmed: history.length < turns.length,
+      }),
+    );
+
+    expect(fitted.ok).toBe(true);
+    if (!fitted.ok) return;
+    // Nothing had to be dropped: four turns is not a long conversation.
+    expect(fitted.history).toHaveLength(turns.length);
+    expect(fitted.trimmed).toBe(false);
+  });
+
+  it("sends only today and the days left in the middle of the cycle", () => {
+    const today = ptDate(9);
+    const prompt = userMessage(ptInput(today));
+    const plan = dataBlock(prompt, "plan");
+
+    const dates = [...plan.matchAll(/"date":"(\d{4}-\d{2}-\d{2})"/g)].map(
+      (match) => match[1]!,
+    );
+    expect(dates).toEqual([ptDate(9), ptDate(10), ptDate(11), ptDate(12), ptDate(13)]);
+    // The plan's own start stays, because it bounds what a moved day may be;
+    // what is gone is every day that is over.
+    expect(plan).toContain(`"startsOn":"${ptDate(0)}"`);
+    for (let offset = 0; offset < 9; offset += 1)
+      expect(plan).not.toContain(`"date":"${ptDate(offset)}"`);
+  });
+
+  it("tells the coach the plan is today and the days left, and what the offers cover", () => {
+    const system = buildCoachMessages(ptInput(ptDate(9))).find(
+      (entry) => entry.role === "system",
+    )?.content;
+    const rules = typeof system === "string" ? system : "";
+    const planRule = rules.split("\n").find((line) => line.startsWith("3. "));
+
+    expect(planRule).toContain("today and the days left");
+    expect(planRule).toContain("earlier days are in the history block");
+    expect(rules).toContain("more than a week away");
   });
 });

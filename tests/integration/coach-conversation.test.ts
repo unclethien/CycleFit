@@ -11,8 +11,11 @@ import {
   coachThreads,
   dailyCheckins,
   equipment,
+  exerciseEquipment,
   exerciseLogs,
+  exerciseMovementPatterns,
   exercises,
+  movementPatterns,
   planChangeRequests,
   plannedExercises,
   setLogs,
@@ -547,6 +550,62 @@ describe("what the coach is shown", () => {
     expect(swap.eligibleDates.map((entry) => entry.date)).toContain(addDays(START, 7));
   });
 
+  it("shows today and the days left, not the days that are over", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is left this cycle?");
+
+    const input = capture.seen();
+    // Today is day 1 (the plan began yesterday), so day 0 is for the history.
+    expect(input.context.cycle?.days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: 13 }, (_unused, index) => index + 1),
+    );
+    const prompt = buildCoachMessages(input)
+      .map((message) => message.content)
+      .join("\n");
+    const plan = prompt.slice(
+      prompt.indexOf('label="plan"'),
+      prompt.indexOf('label="history"'),
+    );
+    expect(plan).not.toContain(`"date":"${START}"`);
+    expect(plan).toContain(`"date":"${TODAY}"`);
+  });
+
+  it("offers edits for the next seven days and no further", async () => {
+    const days = await db
+      .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId));
+    // Day 3 is inside the week; days 8 and 10 are past it. Each has a log to
+    // progress from, so a row left out of the offers is left out by the window.
+    await seedCompletedSession(ownerId, exerciseId, daysBefore(3, NOW));
+    await db.insert(plannedExercises).values(
+      [3, 8, 10].map((dayOffset) => ({
+        workoutDayId: days.find((day) => day.dayOffset === dayOffset)!.id,
+        exerciseId,
+        position: 0,
+        sets: 3,
+        repMin: 5,
+        repMax: 8,
+        targetLoadKg: "60.00",
+        restSeconds: 150,
+      })),
+    );
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "Can I add weight anywhere?");
+
+    const input = capture.seen();
+    const offeredDays = new Set(
+      input.offers.flatMap((offer) => ("dayOffset" in offer ? [offer.dayOffset] : [])),
+    );
+    // Today is day 1, so the window is days 1 to 7.
+    expect([...offeredDays].sort()).toEqual([3]);
+    // Today's row says why it cannot be edited and day 3's says why it has no
+    // raise; days 8 and 10 have a reason too, and it is left out with their offers.
+    expect(input.editLimits.map((limit) => limit.dayOffset).sort()).toEqual([1, 3]);
+  });
+
   /**
    * What the coach is told about how the user feels today.
    *
@@ -658,6 +717,216 @@ describe("what the coach is shown", () => {
 
       expect(capture.seen().context.checkin).toBeNull();
     });
+  });
+});
+
+/**
+ * The plan that was refused outright: a second cycle on its first day, written
+ * the way a personal trainer writes one — twelve training days of seven lifts
+ * and a cardio row, with a full look-back behind every exercise and a pool of
+ * same-pattern alternatives to offer for each. Day 0 is the worst moment,
+ * because nothing has passed that the plan could leave out.
+ */
+describe("a second cycle on its first day", () => {
+  const TRAINING_OFFSETS = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12];
+  const LIFT_TEMPLATES = [
+    ["Squat", "Hinge", "Lunge", "Press", "Pull", "Curl", "Calf"],
+    ["Bench", "Row", "Overhead", "Fly", "Raise", "Extension", "Crunch"],
+    ["Pulldown", "Incline", "Face pull", "Hammer", "Shrug", "Dip", "Plank"],
+  ] as const;
+  const CARDIO = ["Easy bike", "Incline walk"] as const;
+  const PATTERNS = 4;
+
+  let patternIds: string[];
+
+  async function seedPersonalTrainerCycle(): Promise<void> {
+    // The first plan is behind the user; this is the one just started.
+    await db
+      .update(trainingCycles)
+      .set({ status: "archived" })
+      .where(eq(trainingCycles.id, cycleId));
+
+    patternIds = Array.from({ length: PATTERNS + 1 }, () => uuidv7());
+    await db.insert(movementPatterns).values(
+      patternIds.map((id) => ({
+        id,
+        slug: `trainer-pattern-${id}`,
+        name: `Trainer pattern ${id}`,
+      })),
+    );
+
+    const names: string[] = [...LIFT_TEMPLATES.flat(), ...CARDIO];
+    const catalog = names.map((name, index) => ({
+      id: uuidv7(),
+      name,
+      cardio: index >= LIFT_TEMPLATES.flat().length,
+      pattern:
+        patternIds[
+          index >= LIFT_TEMPLATES.flat().length ? PATTERNS : index % PATTERNS
+        ]!,
+    }));
+    await db.insert(exercises).values(
+      catalog.map((entry) => ({
+        id: entry.id,
+        slug: `trainer-${entry.id}`,
+        name: `Trainer ${entry.name}`,
+        modality: entry.cardio ? ("cardio" as const) : ("strength" as const),
+        difficulty: "beginner" as const,
+        createdBy: ownerId,
+      })),
+    );
+    await db.insert(exerciseMovementPatterns).values(
+      catalog.map((entry) => ({
+        exerciseId: entry.id,
+        movementPatternId: entry.pattern,
+        rank: 1,
+      })),
+    );
+    await db.insert(exerciseEquipment).values(
+      catalog.map((entry) => ({
+        exerciseId: entry.id,
+        equipmentId,
+        role: "primary" as const,
+      })),
+    );
+
+    const [cycle] = await db
+      .insert(trainingCycles)
+      .values({
+        userId: ownerId,
+        startsOn: TODAY,
+        endsOn: addDays(TODAY, 13),
+        status: "active",
+        goal: "Build strength",
+        source: "ai",
+      })
+      .returning({ id: trainingCycles.id });
+    const dayRows = await db
+      .insert(workoutDays)
+      .values(
+        Array.from({ length: 14 }, (_unused, dayOffset) => ({
+          cycleId: cycle!.id,
+          dayOffset,
+          name: `Day ${String(dayOffset)}`,
+          isRest: !TRAINING_OFFSETS.includes(dayOffset),
+        })),
+      )
+      .returning({ id: workoutDays.id, dayOffset: workoutDays.dayOffset });
+    const byName = new Map(catalog.map((entry) => [entry.name, entry]));
+    await db.insert(plannedExercises).values(
+      TRAINING_OFFSETS.flatMap((dayOffset) => {
+        const template = dayOffset % 3;
+        const rows: string[] = [
+          ...LIFT_TEMPLATES[template]!,
+          ...LIFT_TEMPLATES[(template + 1) % 3]!,
+        ].slice(0, 7);
+        rows.push(CARDIO[dayOffset % 2]!);
+        return rows.map((name, position) => ({
+          workoutDayId: dayRows.find((day) => day.dayOffset === dayOffset)!.id,
+          exerciseId: byName.get(name)!.id,
+          position,
+          progressionStrategy: "double_progression" as const,
+          sets: position === 7 ? 1 : 3,
+          repMin: position === 7 ? null : 8,
+          repMax: position === 7 ? null : 12,
+          targetLoadKg: position === 7 ? null : "60.00",
+          targetDurationSeconds: position === 7 ? 1800 : null,
+          restSeconds: position === 7 ? null : 120,
+          note:
+            position === 7 ? "Stay at a pace where you can hold a conversation." : null,
+        }));
+      }),
+    );
+
+    // Eight finished sessions, each holding every exercise, so each has the
+    // full look-back the engine reads.
+    for (let index = 0; index < 8; index += 1) {
+      const startedAt = daysBefore(30 - index * 3, NOW);
+      const [session] = await db
+        .insert(workoutSessions)
+        .values({
+          userId: ownerId,
+          status: "completed",
+          startedAt,
+          completedAt: startedAt,
+          timezone: "UTC",
+        })
+        .returning({ id: workoutSessions.id });
+      const logs = catalog.map((entry, position) => ({
+        id: uuidv7(),
+        sessionId: session!.id,
+        exerciseId: entry.id,
+        position,
+        exerciseNameSnapshot: `Trainer ${entry.name}`,
+        exerciseSlugSnapshot: `trainer-${entry.id}`,
+        exerciseModalitySnapshot: entry.cardio
+          ? ("cardio" as const)
+          : ("strength" as const),
+        exerciseLateralitySnapshot: "bilateral" as const,
+        cardio: entry.cardio,
+      }));
+      await db.insert(exerciseLogs).values(logs.map(({ cardio: _c, ...log }) => log));
+      await db.insert(setLogs).values(
+        logs.flatMap((log) =>
+          Array.from({ length: log.cardio ? 1 : 4 }, (_unused, setIndex) => ({
+            id: uuidv7(),
+            exerciseLogId: log.id,
+            setNumber: setIndex + 1,
+            completed: true,
+            isWarmup: false,
+            loadKg: log.cardio ? null : String(60 + index),
+            reps: log.cardio ? null : 8,
+            durationSeconds: log.cardio ? 1800 : null,
+            completedAt: startedAt,
+          })),
+        ),
+      );
+    }
+  }
+
+  afterEach(async () => {
+    // The plan's rows hold the catalog rows, so the accounts go first.
+    await db.delete(users).where(inArray(users.id, [ownerId, otherId]));
+    await db.delete(exercises).where(eq(exercises.createdBy, ownerId));
+    if (patternIds)
+      await db.delete(movementPatterns).where(inArray(movementPatterns.id, patternIds));
+  });
+
+  it("answers, where a plan this size was refused before the model was asked", async () => {
+    await seedPersonalTrainerCycle();
+    const capture = captureInput();
+    const threadId = await openThread();
+    // Two earlier exchanges, each a few sentences, as a real conversation has.
+    const talk = "I want to know how this week should feel, and what to keep easy. ";
+    for (const text of [talk.repeat(3), `${talk.repeat(2)}Is that right?`]) {
+      const earlier = await send(threadId, text);
+      expect(earlier.response.status).toBe(200);
+    }
+    const { response, json } = await send(threadId, "How does the first week look?");
+
+    expect(response.status).toBe(200);
+    expect((json["message"] as { status: string }).status).toBe("completed");
+
+    // The plan this stands for is as dense as the refusal needed: ninety-six
+    // rows, a look-back behind each exercise, and alternatives on offer.
+    const input = capture.seen();
+    expect(input.context.cycle?.days).toHaveLength(14);
+    expect(
+      input.context.cycle?.days.reduce((rows, day) => rows + day.exercises.length, 0),
+    ).toBe(96);
+    expect(input.context.history).toHaveLength(23);
+    expect(input.context.history.every((entry) => entry.completedSessions === 8)).toBe(
+      true,
+    );
+    expect(input.offers.some((offer) => offer.kind === "substitute")).toBe(true);
+    expect(
+      input.offers.some(
+        (offer) => offer.kind === "target_option" && offer.mode === "prescribed",
+      ),
+    ).toBe(true);
+    // And nothing was dropped to make it fit: all four earlier turns are there.
+    expect(input.history).toHaveLength(4);
+    expect(input.historyTrimmed).toBe(false);
   });
 });
 

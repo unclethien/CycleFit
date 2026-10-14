@@ -38,6 +38,18 @@
  * factored out. Both leave less room for the conversation than the plan does,
  * so a long one is trimmed from the oldest end.
  *
+ * What the coach is sent is also narrowed before it is measured: the plan block
+ * is today and the days left, and edit offers reach a week ahead
+ * (`./plan-window`). On the first day of a second cycle written the way a
+ * personal trainer writes one — twelve training days of seven lifts and a
+ * cardio row, a full look-back behind every exercise — that is 63 kB counted
+ * against the 75.7 kB the whole plan and every offer came to, which was refused.
+ * The rate was checked against the real fast role: that turn's 57 kB request was
+ * billed as 18.7k prompt tokens, 3.05 bytes per token, and the whole-plan
+ * shape's 70 kB as 24.7k, 2.82 — id-heavy JSON tokenizes worst. Three bytes per
+ * token is right to within a few percent, which the fast role's window absorbs
+ * many times over, so the budget was not raised.
+ *
  * A plan whose every row is a different exercise still will not fit — 90,557
  * bytes, with nothing left to factor — and `fitHistoryToBudget` refuses it
  * rather than sending a truncated one: a coach reasoning from half a plan is
@@ -47,6 +59,18 @@
 export const COACH_INPUT_TOKEN_BUDGET = 24_500;
 export const COACH_BYTES_PER_TOKEN = 3;
 export const COACH_INPUT_BYTE_BUDGET = COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN;
+
+/**
+ * The byte budget for a deployment: the documented one, or an operator's token
+ * figure (`COACH_INPUT_TOKEN_BUDGET`) at the same conservative rate. The
+ * environment is read by the server and handed in, so this module stays
+ * browser-safe.
+ */
+export function coachInputByteBudget(tokenBudget: number | undefined): number {
+  return tokenBudget === undefined
+    ? COACH_INPUT_BYTE_BUDGET
+    : tokenBudget * COACH_BYTES_PER_TOKEN;
+}
 
 /** The most recent turns the coach may be shown, before the byte budget applies. */
 export const COACH_MAX_HISTORY_TURNS = 12;

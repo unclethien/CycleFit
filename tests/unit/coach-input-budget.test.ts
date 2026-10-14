@@ -5,6 +5,7 @@ import {
   COACH_INPUT_BYTE_BUDGET,
   COACH_INPUT_TOKEN_BUDGET,
   COACH_MAX_HISTORY_TURNS,
+  coachInputByteBudget,
   fitHistoryToBudget,
   serializedBytes,
 } from "@/lib/coach/input-budget";
@@ -70,6 +71,16 @@ describe("fitHistoryToBudget", () => {
       COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN,
     );
     expect(COACH_INPUT_TOKEN_BUDGET).toBe(24_500);
+  });
+});
+
+describe("coachInputByteBudget", () => {
+  it("is the documented budget when nothing overrides it", () => {
+    expect(coachInputByteBudget(undefined)).toBe(COACH_INPUT_BYTE_BUDGET);
+  });
+
+  it("converts an operator's token budget at the same conservative rate", () => {
+    expect(coachInputByteBudget(30_000)).toBe(30_000 * COACH_BYTES_PER_TOKEN);
   });
 });
 

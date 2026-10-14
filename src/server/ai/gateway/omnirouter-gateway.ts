@@ -8,7 +8,11 @@ import {
   COACH_OUTPUT_TOKEN_CAP,
   COACH_REQUEST_DEADLINE_MS,
 } from "@/lib/coach/contracts";
-import { buildCoachMessages, COACH_PROMPT_VERSION } from "@/server/ai/prompts/coach-v1";
+import {
+  buildCoachMessages,
+  coachInputBytes,
+  COACH_PROMPT_VERSION,
+} from "@/server/ai/prompts/coach-v1";
 import {
   buildFirstCycleMessages,
   firstCycleProfileData,
@@ -280,7 +284,7 @@ export class OmniRouterGateway implements AiGateway {
       },
     );
 
-    await runs.finishRun(runId, finishInput(result));
+    await runs.finishRun(runId, finishInput(result, coachInputBytes(input)));
 
     const wrapped = envelope(result, runId, "coach_conversation", config.apiKey);
     if (wrapped.outcome !== "ok") return wrapped;
@@ -346,7 +350,10 @@ export class OmniRouterGateway implements AiGateway {
 }
 
 /** What a finished exchange writes to its run row, success or failure. */
-function finishInput(result: StructuredResult<unknown>): FinishRunInput {
+function finishInput(
+  result: StructuredResult<unknown>,
+  inputBytes?: number,
+): FinishRunInput {
   const answered = result.attempts.at(-1) ?? null;
 
   return {
@@ -359,7 +366,7 @@ function finishInput(result: StructuredResult<unknown>): FinishRunInput {
     validationErrorCount: result.validationErrorCount,
     repairAttempted: result.repairAttempted,
     outputHash: result.raw === null ? null : sha256(result.raw),
-    costMetadata: costMetadata(result.attempts),
+    costMetadata: costMetadata(result.attempts, inputBytes),
   };
 }
 
@@ -460,7 +467,7 @@ export function resolveOmniRouterConfig(source: {
  * final one rather than replaced by it; a cost column that quietly dropped half
  * the spend would be worse than no column.
  */
-function costMetadata(attempts: ResponseMetadata[]): unknown {
+function costMetadata(attempts: ResponseMetadata[], inputBytes?: number): unknown {
   const answered = attempts.at(-1);
 
   if (answered === undefined) return null;
@@ -473,9 +480,14 @@ function costMetadata(attempts: ResponseMetadata[]): unknown {
 
   const earlier = attempts.slice(0, -1).map(spend);
 
-  return earlier.length === 0
-    ? spend(answered)
-    : { ...spend(answered), priorAttempts: earlier };
+  const recorded =
+    earlier.length === 0
+      ? spend(answered)
+      : { ...spend(answered), priorAttempts: earlier };
+
+  // What the caller's own budget counted, kept beside what the provider billed
+  // so the bytes-per-token rate the budget assumes can be checked against it.
+  return inputBytes === undefined ? recorded : { ...recorded, inputBytes };
 }
 
 /**
