@@ -104,7 +104,7 @@ export default async function CyclePage({
               dayOffset: option.dayOffset,
               name: option.name,
               isRest: option.isRest,
-              started: option.started,
+              trained: option.trained,
               inPast: option.inPast,
             }))}
           />

@@ -1,15 +1,17 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { resetAiGateway } from "@/server/ai/gateway";
 import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
 import { db, pool } from "@/server/db/client";
 import {
   cycleRevisions,
+  exerciseLogs,
   exercises,
   planChangeRequests,
   planDrafts,
   plannedExercises,
+  setLogs,
   trainingCycles,
   userEquipment,
   userProfiles,
@@ -396,10 +398,30 @@ describe("approving the reset", () => {
     expect((await storedRequest(requestId)).status).toBe("stale");
   });
 
-  it("counts an abandoned session with no sets as a started plan", async () => {
-    const { requestId, approval } = await recordedReset();
-    await generatedReplacement(requestId);
+  async function abandonedSession(options: { loggedSets: number }) {
     const sessionId = await startedSession();
+    if (options.loggedSets > 0) {
+      // The start materialized every planned set unticked; tick some of them.
+      const logs = db
+        .select({ id: exerciseLogs.id })
+        .from(exerciseLogs)
+        .where(eq(exerciseLogs.sessionId, sessionId));
+      const rows = await db
+        .select({ id: setLogs.id })
+        .from(setLogs)
+        .where(inArray(setLogs.exerciseLogId, logs))
+        .limit(options.loggedSets);
+      expect(rows).toHaveLength(options.loggedSets);
+      await db
+        .update(setLogs)
+        .set({ completed: true, reps: 8, completedAt: new Date() })
+        .where(
+          inArray(
+            setLogs.id,
+            rows.map((row) => row.id),
+          ),
+        );
+    }
     const abandon = workoutOperationSchema.parse({
       operationId: uuidv7(),
       kind: "abandon_session",
@@ -414,11 +436,36 @@ describe("approving the reset", () => {
       .from(workoutSessions)
       .where(eq(workoutSessions.id, sessionId));
     expect(session?.status).toBe("abandoned");
+    return sessionId;
+  }
+
+  it("counts an abandoned session with a logged set as a started plan", async () => {
+    const { requestId, approval } = await recordedReset();
+    await generatedReplacement(requestId);
+    await abandonedSession({ loggedSets: 1 });
 
     expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
       ok: false,
       reason: "started_workout",
     });
+  });
+
+  it("resets a plan whose only workout was discarded with nothing logged, keeping the session row", async () => {
+    // Discarded before the reset is recorded: a session appearing afterwards
+    // would change the fingerprint the user approved.
+    const sessionId = await abandonedSession({ loggedSets: 0 });
+    const { requestId, approval } = await recordedReset();
+    const replacementId = await generatedReplacement(requestId);
+
+    const applied = await applyPlanChange(userId, cycleId, approval);
+    if (!applied.ok) throw new Error(`Expected an apply, got ${applied.reason}`);
+    expect((await cycleRow())?.status).toBe("archived");
+    expect((await cycleRow(replacementId))?.status).toBe("active");
+    const rows = await db
+      .select({ id: workoutSessions.id })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, sessionId));
+    expect(rows).toHaveLength(1);
   });
 
   it("refuses when the profile changed after the intent was recorded", async () => {

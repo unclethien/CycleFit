@@ -26,7 +26,7 @@ function input(days = daysWithWorkouts([0, 1, 3, 7, 8, 10])) {
     today: START,
     days,
     availableWeekdays: EVERY_WEEKDAY,
-    startedDayIds: [] as string[],
+    trainedDayIds: [] as string[],
   };
 }
 
@@ -208,9 +208,9 @@ describe("same-week rest-day rotation", () => {
 
   it.each(["day-0", "day-1", "day-2"])(
     "rejects any affected started day: %s",
-    (startedDayId) => {
+    (trainedDayId) => {
       expect(
-        previewRestDayRotation({ ...input(), startedDayIds: [startedDayId] }),
+        previewRestDayRotation({ ...input(), trainedDayIds: [trainedDayId] }),
       ).toEqual({ ok: false, reason: "started_workout" });
     },
   );
@@ -219,7 +219,7 @@ describe("same-week rest-day rotation", () => {
     const days = input().days.reverse();
     const before = structuredClone(days);
     expect(
-      previewRestDayRotation({ ...input(days), startedDayIds: ["day-3", "day-8"] }),
+      previewRestDayRotation({ ...input(days), trainedDayIds: ["day-3", "day-8"] }),
     ).toMatchObject({ ok: true });
     expect(days).toEqual(before);
   });
@@ -296,7 +296,7 @@ describe("rest-day rotation on a first cycle's length", () => {
       startsOn,
       days: daysWithWorkouts(workouts, length),
       availableWeekdays: EVERY_WEEKDAY,
-      startedDayIds: [] as string[],
+      trainedDayIds: [] as string[],
     };
   }
 

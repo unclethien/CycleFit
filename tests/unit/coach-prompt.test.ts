@@ -207,7 +207,7 @@ function fullCycleDays(): CoachContextDay[] {
         date,
         name: "Rest",
         isRest: true,
-        started: false,
+        trained: false,
         exercises: [],
       };
     }
@@ -216,7 +216,7 @@ function fullCycleDays(): CoachContextDay[] {
       date,
       name: `Full body ${String.fromCharCode(65 + (offset % 3))}`,
       isRest: false,
-      started: offset === 0,
+      trained: offset === 0,
       exercises: EXERCISE_NAMES.map((name, slot) => ({
         plannedExerciseId: id(offset * 100 + slot),
         exerciseId: id(9000 + slot),
@@ -379,9 +379,27 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v5 limits the coach to training and recovery around it, asks
-    // for its onTopic judgement, and stops counting a plan's dates.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v5");
+    // produced it. v6 renames the plan's per-day "started" flag to "trained",
+    // which now means a day with logged work rather than any session row.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v6");
+  });
+
+  it("marks a day trained, never started, in the plan block", () => {
+    const base = coachReplyInput();
+    const cycle = base.context.cycle!;
+    const prompt = userMessage({
+      ...base,
+      context: {
+        ...base.context,
+        cycle: {
+          ...cycle,
+          days: cycle.days.map((day, index) => ({ ...day, trained: index === 0 })),
+        },
+      },
+    });
+    const plan = dataBlock(prompt, "plan");
+    expect(plan).toContain('"trained":true');
+    expect(plan).not.toContain('"started"');
   });
 
   it("limits the coach to training and asks it to say when a message is not", () => {
@@ -678,7 +696,7 @@ function denseSwapOffer(): CoachActionOffer {
         : "Rest",
       isRest: !DENSE_TRAINING_DAYS.includes(offset),
     })),
-    startedDates: [],
+    trainedDates: [],
   };
 }
 
@@ -691,7 +709,7 @@ function denseCycleDays(loadFor: LoadShape): CoachContextDay[] {
         date,
         name: "Rest",
         isRest: true,
-        started: false,
+        trained: false,
         exercises: [],
       };
     }
@@ -700,7 +718,7 @@ function denseCycleDays(loadFor: LoadShape): CoachContextDay[] {
       date,
       name: `Full body ${String.fromCharCode(65 + (offset % 3))}`,
       isRest: false,
-      started: false,
+      trained: false,
       exercises: DENSE_NAMES.map((name, slot) => ({
         plannedExerciseId: id(offset * 100 + slot),
         exerciseId: id(9000 + slot),

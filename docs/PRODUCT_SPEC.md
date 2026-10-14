@@ -258,17 +258,29 @@ and the activation; sheets another screen opened are left alone. A plan that
 moved while it was being stored is caught as well, and abandons the activation
 rather than starting a cycle of something else.
 Groups: normal/superset/circuit — grouping independent of exercise identity.
-**Reset**: an active cycle with no started workout can be replaced. The current
+**Trained day.** One rule decides whether a day can still be moved, reset or
+deleted: a day is trained when a workout on it is open or finished, or was
+abandoned after at least one set was logged. A workout started by mistake and
+abandoned with nothing logged is discarded: the header offers "Discard workout"
+while no set is logged ("Abandon" after one), it works offline like any
+abandon, and the day stays open to swap, rotate, edit, reset and delete. The
+session row is never deleted; history shows it as "Discarded" and the cycle
+review does not count it as an abandoned workout. Swap, rest-day rotation, the
+coach's edit permissions, reset, delete and review adherence all read this one
+rule.
+
+**Reset**: an active cycle with no trained day can be replaced. The current
 cycle stays active and usable while the replacement is planned and reviewed; the
 swap happens only when the user approves the draft, and cancelling leaves the
-original untouched. A started workout refuses the reset and says so. Endpoint
+original untouched. A trained day refuses the reset and says so. Endpoint
 contract: docs/DATA_MODEL.md.
 
 **End and delete**: an active cycle can be ended at any time except while a
 workout on it is in progress. Ending archives it: its logged workouts stay in the
 history, it never gets a review, and the next plan follows nothing, so a user who
 has never finished a cycle plans a week-aligned first cycle again. A cycle nobody
-trained on — no session of any status, abandoned ones included — can be deleted
+trained on — no trained day, so a workout discarded empty does not block it,
+and its session row stays in the history — can be deleted
 instead, whether active or already ended; a completed cycle and a trained one
 cannot. Both ask for confirmation, wait for the device's queue like the other
 plan controls, and withdraw the cycle's pending changes, discarding a reset's
@@ -313,7 +325,7 @@ and the editor's week groups all read these weeks.
 - **Take rest today**: brings the nearest later rest day in the same plan week
   forward and shifts the workouts between them by one day, preserving their
   order and the cycle's own dates. It never crosses a plan week, never drops a
-  session and never moves a started workout. When the move would land a workout
+  session and never moves a trained day. When the move would land a workout
   on a weekday the user does not train, it needs an explicit one-off exception;
   when the plan week has no later rest day, it explains that instead of moving
   anything. Both this and **Reset plan** are online-only server operations
@@ -324,8 +336,7 @@ and the editor's week groups all read these weeks.
   active cycle, one time, on those dates only. The two days trade places
   and every other day stays where it is — it is a swap, not a shift. Either
   date may be in either plan week, and a date that has already passed may be
-  named as long as nothing was ever started on it; a day with any recorded
-  session is never offered, and the picker says why rather than dropping the
+  named as long as it was never trained; a trained day is never offered, and the picker says why rather than dropping the
   date. Two rest days are refused, because they would exchange nothing. The
   preview states both directions by date, and states prominently when the
   exchange sends a future workout backwards onto a date that has passed —

@@ -17,6 +17,7 @@ import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { CycleStrip } from "@/features/workouts/cycle-strip";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
+import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import { StartBriefing } from "@/features/workouts/start-briefing";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
 import type { StoppedWork } from "@/features/workouts/set-row";
@@ -386,8 +387,8 @@ function ActiveWorkout() {
    *
    * The records are read off the same session, so the PR tile cannot claim a
    * record for a set the count beside it does not include. `AbandonConfirm` needs
-   * none of this: the one field it reads is the session id, and nothing can
-   * change that while it is open.
+   * none of this: it reads the session id and whether anything is logged, and
+   * neither can change while the confirmation is open.
    */
   const finishRecords =
     active === null
@@ -577,7 +578,13 @@ function ActiveWorkout() {
   function openAbandon(): void {
     openSheet(
       (close) => (
-        <AbandonConfirm session={activeSession} engine={engine} db={db} close={close} />
+        <AbandonConfirm
+          session={activeSession}
+          engine={engine}
+          db={db}
+          close={close}
+          discard={doneSets === 0}
+        />
       ),
       { kind: "center" },
     );
@@ -661,7 +668,7 @@ function ActiveWorkout() {
           <button
             type="button"
             className="nx-iconbtn"
-            aria-label="Abandon workout"
+            aria-label={doneSets === 0 ? "Discard workout" : "Abandon workout"}
             data-testid="abandon-workout"
             onClick={openAbandon}
           >
@@ -877,7 +884,7 @@ function ActiveWorkout() {
 function queuedSetCount(ops: readonly PendingOp[], sessionId: string): number {
   return ops.filter(
     (op) =>
-      op.queueGroup === sessionId &&
+      op.queueGroup === sessionQueueGroup(sessionId) &&
       op.kind === "complete_set" &&
       op.status !== "failed",
   ).length;

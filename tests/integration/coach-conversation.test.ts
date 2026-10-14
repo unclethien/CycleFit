@@ -37,6 +37,7 @@ import { resetRateLimits } from "@/server/http/rate-limit";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { applyPlanChange } from "@/server/services/plan-controls";
 import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
+import { seedSessionWithSets } from "../fixtures/session-with-sets";
 
 /**
  * One coach turn against a real database and the fake model.
@@ -504,7 +505,46 @@ describe("what the coach is shown", () => {
     expect(swap.eligibleDates.map((entry) => entry.date)).toEqual(
       Array.from({ length: 14 }, (_unused, offset) => addDays(START, offset)),
     );
-    expect(swap.startedDates).toEqual([]);
+    expect(swap.trainedDates).toEqual([]);
+  });
+
+  it("lists a day discarded empty as open and a day with a logged set as trained", async () => {
+    const days = await db
+      .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId));
+    const dayAt = (offset: number) => days.find((day) => day.dayOffset === offset)!.id;
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: dayAt(7),
+      exerciseId,
+      status: "abandoned",
+      completedSets: 0,
+    });
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: dayAt(8),
+      exerciseId,
+      status: "abandoned",
+      completedSets: 1,
+    });
+
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "Can I swap some days?");
+
+    const input = capture.seen();
+    expect(
+      input.context.cycle?.days
+        .filter((day) => day.trained)
+        .map((day) => day.dayOffset),
+    ).toEqual([8]);
+    const swap = input.offers.find((offer) => offer.kind === "swap_days");
+    if (swap?.kind !== "swap_days") throw new Error("no swap offer");
+    expect(swap.trainedDates).toEqual([addDays(START, 8)]);
+    expect(swap.eligibleDates.map((entry) => entry.date)).toContain(addDays(START, 7));
   });
 
   /**

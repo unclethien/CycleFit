@@ -87,7 +87,7 @@ export function HistorySegment({ sessions }: { sessions: readonly SessionSummary
                     {session.imported ? <ImportedChip sessionId={session.id} /> : null}
                   </b>
                   <span>
-                    {statusLabel(session.status)} ·{" "}
+                    {statusLabel(session.status, session.completedSetCount)} ·{" "}
                     {countLabel(session.exerciseCount, "exercise", "exercises")}
                   </span>
                 </span>

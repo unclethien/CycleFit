@@ -51,7 +51,7 @@ export type SwapDayChoice = {
   dayOffset: number;
   name: string | null;
   isRest: boolean;
-  started: boolean;
+  trained: boolean;
   inPast: boolean;
 };
 
@@ -79,7 +79,7 @@ export function SwapDaysControl({
   cycleId: string;
   revision: number;
   startsOn: string;
-  /** Every date of the cycle, started ones included so they can be explained. */
+  /** Every date of the cycle, trained ones included so they can be explained. */
   days: SwapDayChoice[];
 }) {
   const router = useRouter();
@@ -113,8 +113,8 @@ export function SwapDaysControl({
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
 
-  const eligible = days.filter((day) => !day.started);
-  const started = days.filter((day) => day.started);
+  const eligible = days.filter((day) => !day.trained);
+  const trained = days.filter((day) => day.trained);
   const options = (exclude: string): SelectOption<string>[] => [
     { value: NONE, label: "Choose a date" },
     ...eligible
@@ -325,11 +325,11 @@ export function SwapDaysControl({
             testId="swap-second"
           />
         </div>
-        {started.length > 0 ? (
+        {trained.length > 0 ? (
           <p className="text-nx-muted" data-testid="swap-days-started">
-            {started.map((day) => optionLabel(day, startsOn)).join(", ")}{" "}
-            {started.length === 1 ? "is not listed" : "are not listed"} because{" "}
-            {started.length === 1 ? "that workout has" : "those workouts have"} already
+            {trained.map((day) => optionLabel(day, startsOn)).join(", ")}{" "}
+            {trained.length === 1 ? "is not listed" : "are not listed"} because{" "}
+            {trained.length === 1 ? "that workout has" : "those workouts have"} already
             been started. What you trained stays on the day you trained it.
           </p>
         ) : null}

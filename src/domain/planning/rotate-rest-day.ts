@@ -56,7 +56,7 @@ export function previewRestDayRotation(input: {
   today: string;
   days: readonly RotationDay[];
   availableWeekdays: readonly number[];
-  startedDayIds: readonly string[];
+  trainedDayIds: readonly string[];
 }): { ok: true; preview: RestDayRotation } | { ok: false; reason: RotationFailure } {
   const start = calendarTime(input.startsOn);
   const today = calendarTime(input.today);
@@ -84,8 +84,8 @@ export function previewRestDayRotation(input: {
   );
   if (!rest) return { ok: false, reason: "no_future_rest" };
   const affected = days.slice(todayOffset, rest.dayOffset + 1);
-  const started = new Set(input.startedDayIds);
-  if (affected.some((day) => started.has(day.id)))
+  const trained = new Set(input.trainedDayIds);
+  if (affected.some((day) => trained.has(day.id)))
     return { ok: false, reason: "started_workout" };
   const dateAt = (offset: number) =>
     new Date(start + offset * DAY_MS).toISOString().slice(0, 10);

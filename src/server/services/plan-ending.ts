@@ -13,6 +13,8 @@ import {
 } from "@/server/repositories/cycle-revisions";
 import { deleteDraftCycleWithin } from "@/server/repositories/cycle-editor";
 import { withdrawPendingRequest } from "@/server/services/plan-replacement";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { completedSetCount } from "@/server/repositories/trained-sessions";
 
 /**
  * Stopping a plan the user no longer wants, outside the review flow.
@@ -20,8 +22,10 @@ import { withdrawPendingRequest } from "@/server/services/plan-replacement";
  * Ending archives an active cycle whether or not it was trained on: its
  * workouts stay in the history, it never gets a review, and the next plan
  * follows nothing. Deleting removes a plan outright, but only one nobody has
- * trained on — a cycle with any session, even an abandoned one, can only be
- * ended, so a logged workout never loses the plan it was logged against.
+ * trained on — a cycle with an open or finished workout, or one abandoned after
+ * a set was logged, can only be ended, so a logged workout never loses the plan
+ * it was logged against. A workout discarded with nothing logged does not count;
+ * its session row survives the delete with no cycle.
  *
  * Both take the cycle row lock a session start takes before they look at the
  * sessions, so a start racing either one lands first and is counted, or finds
@@ -109,23 +113,27 @@ export async function deleteCycle(
 }
 
 /**
- * Whether any workout was ever started on the cycle, abandoned ones included.
- * The plan page asks this to decide whether to offer Delete; `deleteCycle`
- * asks it again under the lock, since a workout may start in between.
+ * Whether the cycle has any training on it: a session that is open, finished,
+ * or abandoned after a set was logged. One discarded with nothing logged does
+ * not count. The plan page asks this to decide whether to offer Delete;
+ * `deleteCycle` asks it again under the lock, since a workout may start in
+ * between.
  */
 export async function hasLoggedWorkouts(
   userId: string,
   cycleId: string,
   runner: TransactionRunner | typeof db = db,
 ): Promise<boolean> {
-  const [session] = await runner
-    .select({ id: workoutSessions.id })
+  const sessions = await runner
+    .select({
+      status: workoutSessions.status,
+      completedSets: completedSetCount(),
+    })
     .from(workoutSessions)
     .where(
       and(eq(workoutSessions.userId, userId), eq(workoutSessions.cycleId, cycleId)),
-    )
-    .limit(1);
-  return session !== undefined;
+    );
+  return sessions.some(countsAsTrained);
 }
 
 async function lockOwnedCycle(

@@ -349,6 +349,52 @@ describe("adherence", () => {
     });
   });
 
+  it("does not count a workout discarded with nothing logged as abandoned", () => {
+    const input = baseline();
+    // A start by mistake: the set rows exist but none was ticked.
+    const discarded = session({
+      id: "s7",
+      workoutDayId: "day-10",
+      startedAt: "2026-09-04T17:00:00Z",
+      status: "abandoned",
+      logs: [
+        exerciseLog({
+          exerciseId: SQUAT,
+          plannedExerciseId: "squat-10",
+          sets: [{ done: false }, { done: false }],
+        }),
+      ],
+    });
+    const adherence = computeAdherence({
+      ...input,
+      sessions: [...input.sessions, discarded],
+    });
+    // Still only s5, which logged three sets before it was abandoned.
+    expect(adherence.abandonedWorkouts).toBe(1);
+  });
+
+  it("counts an abandoned workout that logged a single set", () => {
+    const input = baseline();
+    const cutShort = session({
+      id: "s7",
+      workoutDayId: "day-10",
+      startedAt: "2026-09-04T17:00:00Z",
+      status: "abandoned",
+      logs: [
+        exerciseLog({
+          exerciseId: SQUAT,
+          plannedExerciseId: "squat-10",
+          sets: [{ done: true }, { done: false }],
+        }),
+      ],
+    });
+    const adherence = computeAdherence({
+      ...input,
+      sessions: [...input.sessions, cutShort],
+    });
+    expect(adherence.abandonedWorkouts).toBe(2);
+  });
+
   it("counts a day completed twice only once", () => {
     const input = baseline();
     const repeat = session({
@@ -385,7 +431,7 @@ describe("adherence", () => {
         isRest: day.isRest,
       })),
       availableWeekdays: [0, 1, 2, 3, 4, 5, 6],
-      startedDayIds: ["day-0"],
+      trainedDayIds: ["day-0"],
     });
     expect(rotation.ok).toBe(true);
     if (!rotation.ok) return;

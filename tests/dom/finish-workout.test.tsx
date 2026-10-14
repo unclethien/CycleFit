@@ -406,6 +406,32 @@ describe("abandoning a workout", () => {
     expect(screen.getByTestId("abandon-confirm").textContent).toContain("is kept");
   });
 
+  it("names the day as open to swap or train when nothing was logged", async () => {
+    await cache(snapshot({ completedSets: 0 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+
+    const dialog = screen.getByRole("dialog", { name: "Discard this workout?" });
+    expect(within(dialog).getByTestId("abandon-confirm").textContent).toContain(
+      "Nothing was logged. This day stays open to swap or train.",
+    );
+    expect(within(dialog).getByTestId("abandon-session").textContent).toBe("Discard");
+  });
+
+  it("queues the same abandon when a workout with nothing logged is discarded", async () => {
+    await cache(snapshot({ completedSets: 0 }));
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("abandon-workout"));
+    await userEvent.click(screen.getByTestId("abandon-session"));
+
+    await waitFor(async () => expect(await endOperations()).toHaveLength(1));
+    const [discard] = await endOperations();
+    expect(discard?.kind).toBe("abandon_session");
+    expect(discard?.entityId).toBe(sessionId);
+  });
+
   it("backs out without queueing anything", async () => {
     await cache(snapshot({ completedSets: 2 }));
     renderLogger();

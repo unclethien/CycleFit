@@ -30,7 +30,7 @@ import type {
  * (docs/AI_SAFETY.md, "Prompt injection").
  */
 
-export const COACH_PROMPT_VERSION = "coach-v5";
+export const COACH_PROMPT_VERSION = "coach-v6";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -191,7 +191,7 @@ function planData(context: CoachContext): Record<string, unknown> {
       date: day.date,
       name: day.name === null ? null : sanitize(day.name),
       isRest: day.isRest,
-      started: day.started,
+      trained: day.trained,
       exercises: day.exercises.map((exercise) => ({
         plannedExerciseId: exercise.plannedExerciseId,
         name: sanitize(exercise.name),
@@ -271,7 +271,7 @@ type CandidatePool = [string, string][];
  *
  * `blocked` is listed rather than omitted for the same reason an unavailable
  * control keeps its reason: a coach asked about Tuesday should be able to say
- * the session was already started, not act as though the date does not exist.
+ * the day was already trained, not act as though the date does not exist.
  */
 type SwapOffer = {
   available: boolean;
@@ -448,7 +448,7 @@ function offeredActions(
         swap = {
           available: offer.available,
           dates: offer.eligibleDates.map((entry) => entry.date),
-          ...(offer.startedDates.length === 0 ? {} : { blocked: offer.startedDates }),
+          ...(offer.trainedDates.length === 0 ? {} : { blocked: offer.trainedDates }),
           ...(offer.reason === null ? {} : { why: offer.reason }),
         };
         break;
@@ -513,7 +513,7 @@ function offerLegend(hasLimits: boolean, hasSwap: boolean): string[] {
      */
     ...(hasSwap
       ? [
-          "swap: available permits a proposal; dates lists eligible dates; blocked lists started-workout dates that cannot move; why explains unavailability. Propose kind swap_days with two distinct eligible dates as firstDate/secondDate. Exchange their complete contents once; leave every other date unchanged. Cross-week and untouched past dates are allowed; rest/rest is not. Explain both moves, especially a future workout moving into the past. User approval is required. For ambiguous weekdays, ask for exact dates and propose nothing. For multiple swaps, propose one named pair per reply; never imply others were done.",
+          "swap: available permits a proposal; dates lists eligible dates; blocked lists trained dates (a workout was started there and not discarded empty) that cannot move; why explains unavailability. Propose kind swap_days with two distinct eligible dates as firstDate/secondDate. Exchange their complete contents once; leave every other date unchanged. Cross-week and untouched past dates are allowed; rest/rest is not. Explain both moves, especially a future workout moving into the past. User approval is required. For ambiguous weekdays, ask for exact dates and propose nothing. For multiple swaps, propose one named pair per reply; never imply others were done.",
         ]
       : []),
     ...(hasLimits

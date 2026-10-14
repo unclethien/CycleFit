@@ -41,7 +41,7 @@ function input(overrides: Partial<Parameters<typeof previewWorkoutDaySwap>[0]> =
     today: START,
     days: daysWithWorkouts(WORKOUTS),
     availableWeekdays: EVERY_WEEKDAY,
-    startedDayIds: [] as string[],
+    trainedDayIds: [] as string[],
     dates: [dateAt(0), dateAt(1)] as [string, string],
     ...overrides,
   };
@@ -154,15 +154,15 @@ describe("previewWorkoutDaySwap", () => {
     ["the earlier date", ["day-3"]],
     ["the later date", ["day-8"]],
     ["both dates", ["day-3", "day-8"]],
-  ])("refuses when a session exists on %s", (_case, startedDayIds) => {
+  ])("refuses when a session exists on %s", (_case, trainedDayIds) => {
     expect(
-      previewWorkoutDaySwap(input({ dates: [dateAt(3), dateAt(8)], startedDayIds })),
+      previewWorkoutDaySwap(input({ dates: [dateAt(3), dateAt(8)], trainedDayIds })),
     ).toEqual({ ok: false, reason: "started_workout" });
   });
 
   it("ignores a session on a date that is not part of the pair", () => {
     const result = previewWorkoutDaySwap(
-      input({ dates: [dateAt(3), dateAt(8)], startedDayIds: ["day-0", "day-1"] }),
+      input({ dates: [dateAt(3), dateAt(8)], trainedDayIds: ["day-0", "day-1"] }),
     );
     expect(result.ok).toBe(true);
   });
@@ -286,14 +286,14 @@ describe("swapDayOptions", () => {
       startsOn: START,
       today: dateAt(5),
       days: daysWithWorkouts(WORKOUTS),
-      startedDayIds: ["day-0", "day-3"],
+      trainedDayIds: ["day-0", "day-3"],
     });
     expect(options).toHaveLength(14);
     expect(options.map((option) => option.date)).toEqual(
       Array.from({ length: 14 }, (_, offset) => dateAt(offset)),
     );
     expect(
-      options.filter((option) => option.started).map((option) => option.dayOffset),
+      options.filter((option) => option.trained).map((option) => option.dayOffset),
     ).toEqual([0, 3]);
   });
 
@@ -302,7 +302,7 @@ describe("swapDayOptions", () => {
       startsOn: START,
       today: dateAt(5),
       days: daysWithWorkouts(WORKOUTS),
-      startedDayIds: [],
+      trainedDayIds: [],
     });
     expect(
       options.filter((option) => option.inPast).map((option) => option.dayOffset),
@@ -314,7 +314,7 @@ describe("swapDayOptions", () => {
       startsOn: START,
       today: START,
       days: daysWithWorkouts(WORKOUTS),
-      startedDayIds: [],
+      trainedDayIds: [],
     });
     expect(options[1]).toMatchObject({ name: "Workout 1", isRest: false });
     expect(options[2]).toMatchObject({ name: null, isRest: true });
@@ -326,7 +326,7 @@ describe("swapDayOptions", () => {
         startsOn: START,
         today: START,
         days: daysWithWorkouts(WORKOUTS).slice(0, 10),
-        startedDayIds: [],
+        trainedDayIds: [],
       }),
     ).toEqual([]);
   });
@@ -375,7 +375,7 @@ describe("swaps on a first cycle's length", () => {
       startsOn: "2026-09-11",
       today: "2026-09-11",
       days: daysWithWorkouts([0, 2, 4], 17),
-      startedDayIds: [],
+      trainedDayIds: [],
     });
     expect(options).toHaveLength(17);
     expect(options.at(-1)).toMatchObject({ dayOffset: 16, date: "2026-09-27" });

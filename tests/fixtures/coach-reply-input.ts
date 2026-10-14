@@ -33,7 +33,7 @@ export const coachContext: CoachContext = {
         date: "2026-09-07",
         name: "Full body A",
         isRest: false,
-        started: false,
+        trained: false,
         exercises: [
           {
             plannedExerciseId: COACH_PLANNED_EXERCISE_ID,
@@ -55,7 +55,7 @@ export const coachContext: CoachContext = {
         date: "2026-09-08",
         name: "Rest",
         isRest: true,
-        started: false,
+        trained: false,
         exercises: [],
       },
     ],
@@ -101,7 +101,7 @@ export const coachOffers: CoachActionOffer[] = [
       { date: "2026-09-07", name: "Full body A", isRest: false },
       { date: "2026-09-08", name: "Rest", isRest: true },
     ],
-    startedDates: [],
+    trainedDates: [],
   },
   {
     kind: "target_option",

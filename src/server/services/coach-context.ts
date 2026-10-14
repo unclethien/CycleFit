@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import { groupHistory, loggedWeightKg } from "@/domain/progression/from-cyclefit";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
 import {
   entryUnitFor,
   fromKilograms,
@@ -29,6 +30,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { findPlannerProfile } from "@/server/repositories/profile";
+import { completedSetCount } from "@/server/repositories/trained-sessions";
 import { findExerciseHistory } from "@/server/repositories/sessions";
 import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
@@ -273,14 +275,20 @@ async function readCycle(
           .orderBy(asc(plannedExercises.position), asc(plannedExercises.id))
       : Promise.resolve([]),
     tx
-      .select({ workoutDayId: workoutSessions.workoutDayId })
+      .select({
+        workoutDayId: workoutSessions.workoutDayId,
+        status: workoutSessions.status,
+        completedSets: completedSetCount(),
+      })
       .from(workoutSessions)
       .where(
         and(eq(workoutSessions.cycleId, cycle.id), eq(workoutSessions.userId, userId)),
       ),
   ]);
-  const startedDayIds = new Set(
-    sessions.flatMap((session) => (session.workoutDayId ? [session.workoutDayId] : [])),
+  const trainedDayIds = new Set(
+    sessions.flatMap((session) =>
+      session.workoutDayId && countsAsTrained(session) ? [session.workoutDayId] : [],
+    ),
   );
 
   return {
@@ -295,7 +303,7 @@ async function readCycle(
       date: addDays(cycle.startsOn, day.dayOffset),
       name: day.name,
       isRest: day.isRest,
-      started: startedDayIds.has(day.id),
+      trained: trainedDayIds.has(day.id),
       exercises: planned
         .filter((exercise) => exercise.workoutDayId === day.id)
         .map((exercise) => ({

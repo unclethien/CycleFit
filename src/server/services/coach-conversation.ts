@@ -472,7 +472,7 @@ async function offersFor(
  * The eligible dates rather than the pairs they make: a fortnight's fourteen
  * dates are ninety-one pairs, and the two rules that decide a legal pair — two
  * different dates, not both rest days — are shorter than the enumeration by
- * three orders of magnitude. A date a session already exists on is listed separately rather
+ * three orders of magnitude. A date already trained on is listed separately rather
  * than dropped, so a coach asked about it can say why instead of pretending the
  * date is not there.
  *
@@ -490,12 +490,12 @@ function swapOffer(
         available: false,
         reason: swap.message,
         eligibleDates: [],
-        startedDates: [],
+        trainedDates: [],
       },
       preview: null,
     };
 
-  const eligible = swap.options.filter((option) => !option.started);
+  const eligible = swap.options.filter((option) => !option.trained);
   // One date cannot be swapped with itself, and two rest days exchange nothing.
   const available = eligible.length >= 2 && eligible.some((option) => !option.isRest);
   return {
@@ -510,8 +510,8 @@ function swapOffer(
         name: option.name,
         isRest: option.isRest,
       })),
-      startedDates: swap.options
-        .filter((option) => option.started)
+      trainedDates: swap.options
+        .filter((option) => option.trained)
         .map((option) => option.date),
     },
     preview: null,

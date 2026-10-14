@@ -17,7 +17,10 @@ import {
   PlanChangeRolledBack,
   type RecordedPlanChange,
 } from "@/server/services/plan-change-approval";
-import { loadPlanControlContext } from "@/server/services/plan-control-context";
+import {
+  hasTrainedSession,
+  loadPlanControlContext,
+} from "@/server/services/plan-control-context";
 
 /**
  * Resetting a plan the user never started.
@@ -300,8 +303,8 @@ async function findResetRequest(
 }
 
 /**
- * Reset needs a plan nobody has trained on. Any session counts, including an
- * abandoned one with no sets, and the fingerprint must still be the one the
+ * Reset needs a plan nobody has trained on. A session counts unless it was
+ * abandoned with nothing logged, and the fingerprint must still be the one the
  * user reviewed. Under the lock a failed check also closes the request.
  */
 async function resetEligibility(
@@ -324,7 +327,7 @@ async function resetEligibility(
     return { ok: false as const, reason };
   };
   if (!loaded.ok) return refuse(loaded.reason);
-  if (loaded.context.sessions.length > 0) return refuse("started_workout");
+  if (hasTrainedSession(loaded.context)) return refuse("started_workout");
   if (loaded.context.contextHash !== recorded.contextHash)
     return refuse("context_changed");
   return { ok: true };
