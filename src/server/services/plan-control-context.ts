@@ -13,6 +13,8 @@ import {
 } from "@/server/db/schema";
 import { hashPayload } from "@/server/workouts/payload-hash";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { completedSetCount } from "@/server/repositories/trained-sessions";
 
 /**
  * The state a plan control is computed against, and its fingerprint.
@@ -44,7 +46,13 @@ export type PlanControlContext = {
   timeZone: string;
   today: string;
   days: PlanControlDay[];
-  sessions: { id: string; workoutDayId: string | null; status: string }[];
+  sessions: {
+    id: string;
+    workoutDayId: string | null;
+    status: string;
+    /** Part of the fingerprint: a set logged after a preview makes it stale. */
+    completedSets: number;
+  }[];
   /**
    * Everything the decision depended on, including the planner-relevant profile
    * fields. A narrower fingerprint would let a preference change between
@@ -105,6 +113,7 @@ export async function loadPlanControlContext(
       id: workoutSessions.id,
       workoutDayId: workoutSessions.workoutDayId,
       status: workoutSessions.status,
+      completedSets: completedSetCount(),
     })
     .from(workoutSessions)
     .where(
@@ -172,9 +181,17 @@ export async function loadPlanControlContext(
   };
 }
 
-/** The day ids a session has ever occupied, which rotation must refuse to move. */
-export function startedDayIds(context: PlanControlContext): string[] {
+/**
+ * The day ids the user has trained, which a swap, rotation, edit or reset must
+ * refuse to move. A session abandoned with nothing logged does not pin its day.
+ */
+export function trainedDayIds(context: PlanControlContext): string[] {
   return context.sessions.flatMap((session) =>
-    session.workoutDayId ? [session.workoutDayId] : [],
+    session.workoutDayId && countsAsTrained(session) ? [session.workoutDayId] : [],
   );
+}
+
+/** Whether any session on the plan counts as training, for reset. */
+export function hasTrainedSession(context: PlanControlContext): boolean {
+  return context.sessions.some(countsAsTrained);
 }

@@ -92,7 +92,7 @@ function days(overrides: Partial<SwapDayChoice>[] = []): SwapDayChoice[] {
     dayOffset,
     name: WORKOUTS.includes(dayOffset) ? `Workout ${String(dayOffset)}` : null,
     isRest: !WORKOUTS.includes(dayOffset),
-    started: false,
+    trained: false,
     inPast: false,
     ...(overrides[dayOffset] ?? {}),
   }));
@@ -474,7 +474,7 @@ describe("SwapDaysControl", () => {
   it("never offers a started day, and says why it is missing", async () => {
     const user = userEvent.setup();
     const started = days();
-    started[1] = { ...started[1]!, started: true };
+    started[1] = { ...started[1]!, trained: true };
     renderControl(started);
 
     expect(screen.getByTestId("swap-days-started").textContent).toContain(

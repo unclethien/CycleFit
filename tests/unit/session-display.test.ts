@@ -159,14 +159,20 @@ describe("statusLabel", () => {
   it("does not call a force-quit session active", () => {
     // "Active" would read as a workout under way right now, and send the user
     // looking for one that no longer exists.
-    expect(statusLabel("active")).toBe("Still open");
+    expect(statusLabel("active", 0)).toBe("Still open");
   });
 
   it("names the other two plainly", () => {
-    expect(statusLabel("completed")).toBe("Finished");
+    expect(statusLabel("completed", 0)).toBe("Finished");
     // A status, not a judgement: the applier keeps every set, and §17 says a
     // missed workout is not a failure.
-    expect(statusLabel("abandoned")).toBe("Abandoned");
+    expect(statusLabel("abandoned", 3)).toBe("Abandoned");
+  });
+
+  it("calls an abandoned session with nothing logged discarded", () => {
+    // The row stays in history, but it was a start by mistake rather than a
+    // workout cut short, and the label says so.
+    expect(statusLabel("abandoned", 0)).toBe("Discarded");
   });
 });
 

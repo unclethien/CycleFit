@@ -56,7 +56,7 @@ import {
 } from "@/server/services/plan-change-approval";
 import {
   loadPlanControlContext,
-  startedDayIds,
+  trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
 import { HISTORY_SESSIONS } from "@/server/services/workout-prescriptions";
@@ -318,7 +318,7 @@ function permissionFor(
     (candidate) => candidate.id === row.workoutDayId,
   );
   if (!day) return null;
-  const started = new Set(startedDayIds(inputs.context));
+  const trained = new Set(trainedDayIds(inputs.context));
   const pattern = inputs.patternByExercise.get(row.exerciseId);
   const facts = inputs.facts.get(row.exerciseId);
   const permission = editPermissionsFor({
@@ -328,7 +328,7 @@ function permissionFor(
     dayOffset: day.dayOffset,
     dayDate: plannedDate(inputs.context.cycle.startsOn, day.dayOffset),
     today: inputs.context.today,
-    dayStarted: started.has(day.id),
+    dayStarted: trained.has(day.id),
     planned: {
       id: row.id,
       exerciseId: row.exerciseId,

@@ -38,7 +38,8 @@ import {
 } from "@/server/services/coach-plan-proposal";
 import {
   loadPlanControlContext,
-  startedDayIds,
+  hasTrainedSession,
+  trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
 import {
@@ -155,7 +156,7 @@ export async function previewPlanControl(
         request.requestedDate !== context.today
       )
         return fail("invalid_request");
-      if (request.kind === "reset" && context.sessions.length > 0)
+      if (request.kind === "reset" && hasTrainedSession(context))
         return fail("started_workout");
       const base: PreviewBase = {
         cycleId,
@@ -217,7 +218,7 @@ function rotationFor(
     today: context.today,
     days: context.days,
     availableWeekdays: context.profile.availableDays,
-    startedDayIds: startedDayIds(context),
+    trainedDayIds: trainedDayIds(context),
   });
 }
 
@@ -240,7 +241,7 @@ function swapFor(
     today: context.today,
     days: context.days,
     availableWeekdays: context.profile.availableDays,
-    startedDayIds: startedDayIds(context),
+    trainedDayIds: trainedDayIds(context),
     dates,
   });
 }
@@ -525,7 +526,7 @@ export async function readSwapDayOptions(
           startsOn: context.cycle.startsOn,
           today: context.today,
           days: context.days,
-          startedDayIds: startedDayIds(context),
+          trainedDayIds: trainedDayIds(context),
         }),
       };
     },

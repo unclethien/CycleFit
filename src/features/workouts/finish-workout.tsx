@@ -286,7 +286,18 @@ export function FinishSheet({
   );
 }
 
-export function AbandonConfirm({ session, engine, db, close }: EndProps) {
+/**
+ * `discard` is a workout with nothing logged: the same `abandon_session`
+ * operation, worded for what it is. The day stays open, so the copy says that
+ * rather than the reassurance about logged sets, which has nothing to refer to.
+ */
+export function AbandonConfirm({
+  session,
+  engine,
+  db,
+  close,
+  discard,
+}: EndProps & { discard: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -317,14 +328,16 @@ export function AbandonConfirm({ session, engine, db, close }: EndProps) {
   return (
     <div className="grid gap-4" data-testid="abandon-confirm">
       <div>
-        <h3>Abandon this workout?</h3>
+        <h3>{discard ? "Discard this workout?" : "Abandon this workout?"}</h3>
         {/*
           The consequence, stated: what worries someone about abandoning is
-          whether the sets they logged go with it, and they do not.
+          whether the sets they logged go with it, and they do not. Discarding
+          has no sets to keep; what matters there is that the day is not spent.
         */}
         <p className="text-[15px] leading-normal text-nx-muted">
-          Everything you logged is kept — the workout just closes without counting as
-          finished.
+          {discard
+            ? "Nothing was logged. This day stays open to swap or train."
+            : "Everything you logged is kept — the workout just closes without counting as finished."}
         </p>
       </div>
       {error ? (
@@ -340,7 +353,7 @@ export function AbandonConfirm({ session, engine, db, close }: EndProps) {
           data-testid="abandon-session"
           onClick={() => void abandon()}
         >
-          Abandon
+          {discard ? "Discard" : "Abandon"}
         </Button>
         <Button
           variant="ghost"

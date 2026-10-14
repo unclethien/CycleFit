@@ -1,3 +1,4 @@
+import { countsAsTrained } from "@/domain/workouts/trained-session";
 import {
   completedSessionsInWindow,
   sessionsInWindow,
@@ -17,7 +18,11 @@ export type AdherenceMetrics = {
   scheduledWorkouts: number;
   /** Distinct cycle days with a completed session; a second one counts once. */
   completedWorkouts: number;
-  /** Sessions abandoned inside the window. */
+  /**
+   * Sessions abandoned inside the window after at least one set was logged. A
+   * workout discarded with nothing logged was a start by mistake, not a
+   * workout cut short, so it is not counted.
+   */
   abandonedWorkouts: number;
   /**
    * Completed sessions with no day left in the cycle: an ad-hoc workout, or a
@@ -54,7 +59,15 @@ export function computeAdherence(input: ReviewCycleInput): AdherenceMetrics {
   }
 
   const abandonedWorkouts = sessionsInWindow(input).filter(
-    (session) => session.status === "abandoned",
+    (session) =>
+      session.status === "abandoned" &&
+      countsAsTrained({
+        status: session.status,
+        completedSets: session.exerciseLogs.reduce(
+          (total, log) => total + log.sets.filter((set) => set.completed).length,
+          0,
+        ),
+      }),
   ).length;
 
   return {

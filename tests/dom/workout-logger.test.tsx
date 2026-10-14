@@ -476,6 +476,41 @@ describe("logging a set", () => {
   });
 });
 
+describe("the workout header", () => {
+  it("offers to discard the workout while nothing is logged, and to abandon it after a set", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const button = await screen.findByTestId("abandon-workout");
+    expect(button.getAttribute("aria-label")).toBe("Discard workout");
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("abandon-workout").getAttribute("aria-label")).toBe(
+        "Abandon workout",
+      ),
+    );
+  });
+
+  it("offline header counts the sets still on this phone", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set"]);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("workout-sync-label").textContent).toBe(
+        "Offline · 1 set on this phone",
+      ),
+    );
+  });
+});
+
 describe("changing a set", () => {
   it("takes a second, deliberate tap to correct one already recorded", async () => {
     await cache(snapshot());

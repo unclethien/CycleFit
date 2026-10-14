@@ -1,14 +1,16 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { resetAiGateway } from "@/server/ai/gateway";
 import { db, pool } from "@/server/db/client";
 import {
   coachThreads,
+  exerciseLogs,
   exercises,
   planChangeRequests,
   planDrafts,
   plannedExercises,
+  setLogs,
   trainingCycles,
   userEquipment,
   userProfiles,
@@ -128,6 +130,28 @@ async function closeSession(
   const closed = await applyWorkoutOperation({ userId, operation });
   if (closed.status !== "applied")
     throw new Error(`Expected the session to close, got ${closed.status}`);
+}
+
+/** Ticks one of the set rows the start materialized, as a logged set would. */
+async function logOneSet(sessionId: string) {
+  const [row] = await db
+    .select({ id: setLogs.id })
+    .from(setLogs)
+    .where(
+      inArray(
+        setLogs.exerciseLogId,
+        db
+          .select({ id: exerciseLogs.id })
+          .from(exerciseLogs)
+          .where(eq(exerciseLogs.sessionId, sessionId)),
+      ),
+    )
+    .limit(1);
+  if (!row) throw new Error("Expected the start to materialize a set");
+  await db
+    .update(setLogs)
+    .set({ completed: true, reps: 8, completedAt: new Date() })
+    .where(eq(setLogs.id, row.id));
 }
 
 /** A recorded reset with its replacement drafted: the pending change to withdraw. */
@@ -356,8 +380,9 @@ describe("deleting a plan", () => {
     expect(await cycleRow()).toBeUndefined();
   });
 
-  it("refuses a plan with any workout, even an abandoned one", async () => {
+  it("refuses a plan with a workout abandoned after a set was logged", async () => {
     const sessionId = await startedSession();
+    await logOneSet(sessionId);
     await closeSession(sessionId, "abandon_session");
     await endActiveCycle(userId, cycleId);
 
@@ -366,6 +391,31 @@ describe("deleting a plan", () => {
       reason: "has_workouts",
     });
     expect((await cycleRow())?.status).toBe("archived");
+  });
+
+  it("refuses a plan with a finished workout", async () => {
+    const sessionId = await startedSession();
+    await closeSession(sessionId, "finish_session");
+    await endActiveCycle(userId, cycleId);
+
+    expect(await deleteCycle(userId, cycleId)).toEqual({
+      ok: false,
+      reason: "has_workouts",
+    });
+  });
+
+  it("deletes a plan whose only workout was discarded with nothing logged, keeping the session row", async () => {
+    const sessionId = await startedSession();
+    await closeSession(sessionId, "abandon_session");
+    await endActiveCycle(userId, cycleId);
+
+    expect(await deleteCycle(userId, cycleId)).toEqual({ ok: true, cycleId });
+    expect(await cycleRow()).toBeUndefined();
+    const rows = await db
+      .select({ id: workoutSessions.id, cycleId: workoutSessions.cycleId })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.id, sessionId));
+    expect(rows).toEqual([{ id: sessionId, cycleId: null }]);
   });
 
   it("refuses a finished plan", async () => {

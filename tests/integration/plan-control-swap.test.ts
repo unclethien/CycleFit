@@ -6,9 +6,11 @@ import {
   cycleRevisions,
   equipment,
   exerciseGroups,
+  exerciseLogs,
   exercises,
   planChangeRequests,
   plannedExercises,
+  setLogs,
   trainingCycles,
   userEquipment,
   userProfiles,
@@ -26,6 +28,7 @@ import {
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { addDays, localDateIn, weekdayOf } from "../fixtures/local-dates";
+import { seedSessionWithSets } from "../fixtures/session-with-sets";
 
 /**
  * Exchanging two exact dates, against a real database.
@@ -698,6 +701,90 @@ describe("exact-date swap preview", () => {
     ).toMatchObject({ ok: false, reason: "started_workout" });
   });
 
+  it("offers and swaps a day whose only session was discarded with nothing logged", async () => {
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: dayIds[8]!,
+      exerciseId,
+      status: "abandoned",
+      completedSets: 0,
+      startedAt: NOW,
+    });
+
+    const options = await readSwapDayOptions(ownerId, cycleId, 0, NOW);
+    if (!options.ok) throw new Error(`Expected options, got ${options.reason}`);
+    expect(options.options.filter((option) => option.trained)).toEqual([]);
+
+    const { approval } = await recordedSwap([dateAt(7), dateAt(8)]);
+    const outcome = await applyPlanChange(ownerId, cycleId, approval, NOW);
+    expect(outcome.ok).toBe(true);
+    // Swapped, and the discarded session row is still there.
+    expect((await offsets())[7]!.id).toBe(dayIds[8]);
+    const sessions = await db
+      .select({ id: workoutSessions.id })
+      .from(workoutSessions)
+      .where(eq(workoutSessions.cycleId, cycleId));
+    expect(sessions).toHaveLength(1);
+  });
+
+  it("still refuses a day where one set was logged before the workout was abandoned", async () => {
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: dayIds[8]!,
+      exerciseId,
+      status: "abandoned",
+      completedSets: 1,
+      startedAt: NOW,
+    });
+
+    const options = await readSwapDayOptions(ownerId, cycleId, 0, NOW);
+    if (!options.ok) throw new Error(`Expected options, got ${options.reason}`);
+    expect(options.options.filter((option) => option.trained)).toMatchObject([
+      { dayOffset: 8, workoutDayId: dayIds[8] },
+    ]);
+    expect(
+      await previewPlanControl(
+        ownerId,
+        cycleId,
+        { kind: "swap", expectedRevision: 0, requestedDates: [dateAt(7), dateAt(8)] },
+        NOW,
+      ),
+    ).toMatchObject({ ok: false, reason: "started_workout" });
+  });
+
+  it("goes stale when a set is logged on a discarded day after the preview", async () => {
+    const sessionId = await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: dayIds[10]!,
+      exerciseId,
+      status: "abandoned",
+      completedSets: 0,
+      startedAt: NOW,
+    });
+    // The pair being swapped does not involve the discarded day, so only the
+    // fingerprint can notice that the day has since been trained on.
+    const { approval } = await recordedSwap([dateAt(7), dateAt(8)]);
+    await db
+      .update(setLogs)
+      .set({ completed: true, reps: 8, completedAt: NOW })
+      .where(
+        inArray(
+          setLogs.exerciseLogId,
+          db
+            .select({ id: exerciseLogs.id })
+            .from(exerciseLogs)
+            .where(eq(exerciseLogs.sessionId, sessionId)),
+        ),
+      );
+
+    const outcome = await applyPlanChange(ownerId, cycleId, approval, NOW);
+    expect(outcome).toMatchObject({ ok: false, reason: "context_changed" });
+    expect((await offsets()).map((day) => day.id)).toEqual(dayIds);
+  });
+
   it("offers every date in the fortnight and marks the ones that cannot be picked", async () => {
     await db.insert(workoutSessions).values({
       userId: ownerId,
@@ -718,7 +805,7 @@ describe("exact-date swap preview", () => {
     expect(options.options.map((option) => option.date)).toEqual(
       Array.from({ length: 14 }, (_, offset) => dateAt(offset)),
     );
-    expect(options.options.filter((option) => option.started)).toMatchObject([
+    expect(options.options.filter((option) => option.trained)).toMatchObject([
       { dayOffset: 0, workoutDayId: dayIds[0] },
     ]);
     // Offsets 0-4 have passed; today, offset 5, has not.

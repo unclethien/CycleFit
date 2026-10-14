@@ -19,6 +19,7 @@ import {
 import { apiError } from "@/server/http/request";
 import { MUTATION_RATE_LIMIT, resetRateLimits } from "@/server/http/rate-limit";
 import { previewPlanControl } from "@/server/services/plan-controls";
+import { seedSessionWithSets } from "../fixtures/session-with-sets";
 
 const signedInUser = { id: "", displayName: "Plan preview fixture", isAdmin: false };
 let authenticated = true;
@@ -92,20 +93,17 @@ async function seedCycle(userId: string) {
 async function seedSession(
   status: "active" | "completed" | "abandoned",
   dayOffset = 0,
+  completedSets = 0,
 ) {
-  const [session] = await db
-    .insert(workoutSessions)
-    .values({
-      userId: ownerId,
-      cycleId,
-      workoutDayId: dayIds[dayOffset]!,
-      status,
-      startedAt: NOW,
-      timezone: "America/Chicago",
-      ...(status === "completed" ? { completedAt: NOW } : {}),
-    })
-    .returning();
-  return session!;
+  return seedSessionWithSets({
+    userId: ownerId,
+    cycleId,
+    workoutDayId: dayIds[dayOffset]!,
+    exerciseId,
+    status,
+    completedSets,
+    startedAt: NOW,
+  });
 }
 
 async function storedState() {
@@ -439,10 +437,14 @@ describe("read-only plan control service", () => {
     expect(await storedState()).toEqual(before);
   });
 
-  it.each(["active", "completed", "abandoned"] as const)(
-    "blocks reset for a %s session even with zero exercise/set logs",
-    async (status) => {
-      await seedSession(status, 10);
+  it.each([
+    ["active", 0],
+    ["completed", 0],
+    ["abandoned", 1],
+  ] as const)(
+    "blocks reset for a %s session holding %i logged sets",
+    async (status, completedSets) => {
+      await seedSession(status, 10, completedSets);
       const before = await storedState();
       expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
         ok: false,
@@ -452,10 +454,21 @@ describe("read-only plan control service", () => {
     },
   );
 
-  it.each(["active", "completed", "abandoned"] as const)(
-    "blocks rest rotation for a moved %s session",
-    async (status) => {
-      await seedSession(status, 1);
+  it("allows reset when the only session was discarded with nothing logged", async () => {
+    await seedSession("abandoned", 10);
+    expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it.each([
+    ["active", 0],
+    ["completed", 0],
+    ["abandoned", 1],
+  ] as const)(
+    "blocks rest rotation for a moved %s session holding %i logged sets",
+    async (status, completedSets) => {
+      await seedSession(status, 1, completedSets);
       const before = await storedState();
       expect(await previewPlanControl(ownerId, cycleId, skip(), NOW)).toMatchObject({
         ok: false,
@@ -464,6 +477,13 @@ describe("read-only plan control service", () => {
       expect(await storedState()).toEqual(before);
     },
   );
+
+  it("allows rest rotation across a day whose session was discarded with nothing logged", async () => {
+    await seedSession("abandoned", 1);
+    expect(await previewPlanControl(ownerId, cycleId, skip(), NOW)).toMatchObject({
+      ok: true,
+    });
+  });
 
   it("permits rest rotation when known starts belong to unaffected workouts", async () => {
     await seedSession("completed", 7);
@@ -524,7 +544,7 @@ describe("read-only plan control service", () => {
     expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
       ok: true,
     });
-    await seedSession("abandoned");
+    await seedSession("abandoned", 0, 1);
     expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
       ok: false,
       reason: "started_workout",
@@ -607,7 +627,7 @@ describe("POST plan control preview boundary", () => {
     expect(
       (await POST(request({ ...skip(), expectedRevision: 1 }), context())).status,
     ).toBe(409);
-    await seedSession("abandoned");
+    await seedSession("abandoned", 0, 1);
     expect((await POST(request(reset()), context())).status).toBe(409);
     expect((await POST(request(skip()), context())).status).toBe(409);
   });

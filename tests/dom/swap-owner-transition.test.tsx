@@ -81,7 +81,7 @@ function days(): SwapDayChoice[] {
     dayOffset,
     name: WORKOUTS.includes(dayOffset) ? `Workout ${String(dayOffset)}` : null,
     isRest: !WORKOUTS.includes(dayOffset),
-    started: false,
+    trained: false,
     inPast: false,
   }));
 }

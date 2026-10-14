@@ -179,8 +179,8 @@ export type CoachContextDay = {
   date: string;
   name: string | null;
   isRest: boolean;
-  /** A session exists on this day; its plan cannot be moved or edited. */
-  started: boolean;
+  /** The user has trained this day; its plan cannot be moved or edited. */
+  trained: boolean;
   exercises: CoachContextExercise[];
 };
 
@@ -276,8 +276,8 @@ export type CoachActionOffer =
        * recorded, so nothing is trusted to the enumeration either way.
        */
       eligibleDates: { date: string; name: string | null; isRest: boolean }[];
-      /** Dates a session already exists on, with why they cannot be named. */
-      startedDates: string[];
+      /** Dates already trained on, which cannot be named. */
+      trainedDates: string[];
     }
   | {
       kind: "target_option";

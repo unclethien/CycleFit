@@ -8,6 +8,8 @@
  * Browser-bundled: no `server-only`, no Drizzle.
  */
 
+import { countsAsTrained } from "@/domain/workouts/trained-session";
+
 export type SessionStatus = "active" | "completed" | "abandoned";
 
 /**
@@ -28,8 +30,14 @@ const STATUS_LABELS: Record<SessionStatus, string> = {
   abandoned: "Abandoned",
 };
 
-export function statusLabel(status: SessionStatus): string {
-  return STATUS_LABELS[status];
+/**
+ * "Discarded" is an abandoned session with nothing logged: the row stays in
+ * history, but it was a start by mistake rather than a workout cut short.
+ */
+export function statusLabel(status: SessionStatus, completedSets: number): string {
+  return status === "abandoned" && !countsAsTrained({ status, completedSets })
+    ? "Discarded"
+    : STATUS_LABELS[status];
 }
 
 /**

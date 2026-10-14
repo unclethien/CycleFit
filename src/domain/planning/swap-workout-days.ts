@@ -52,10 +52,12 @@ export type SwapDayOption = {
   name: string | null;
   isRest: boolean;
   /**
-   * A session exists on this day. Its plan is what was trained against, so it
-   * can never be exchanged — which the picker says rather than hiding the date.
+   * The user has trained this day: a session is open or finished on it, or
+   * logged a set before being abandoned. Its plan is what was trained against,
+   * so it can never be exchanged — which the picker says rather than hiding the
+   * date. A session abandoned with nothing logged does not count.
    */
-  started: boolean;
+  trained: boolean;
   /** This date has already passed; it is offered, and the preview says so. */
   inPast: boolean;
 };
@@ -110,7 +112,7 @@ export function previewWorkoutDaySwap(input: {
   today: string;
   days: readonly SwapDay[];
   availableWeekdays: readonly number[];
-  startedDayIds: readonly string[];
+  trainedDayIds: readonly string[];
   dates: readonly [string, string];
 }): { ok: true; preview: WorkoutDaySwap } | { ok: false; reason: SwapFailure } {
   const start = calendarTime(input.startsOn);
@@ -140,8 +142,8 @@ export function previewWorkoutDaySwap(input: {
   const [earlierOffset, laterOffset] = offsets as [number, number];
 
   const pair = [days[earlierOffset]!, days[laterOffset]!] as const;
-  const started = new Set(input.startedDayIds);
-  if (pair.some((day) => started.has(day.id)))
+  const trained = new Set(input.trainedDayIds);
+  if (pair.some((day) => trained.has(day.id)))
     return { ok: false, reason: "started_workout" };
   // Two rest days trade nothing: the plan after is the plan before.
   if (pair.every((day) => day.isRest)) return { ok: false, reason: "rest_to_rest" };
@@ -189,7 +191,7 @@ export function previewWorkoutDaySwap(input: {
  *
  * All of them are listed rather than only the eligible ones: a date that
  * silently vanished from the picker is a date the user goes looking for. The
- * one thing that makes a date ineligible on its own is a session recorded
+ * one thing that makes a date ineligible on its own is training recorded
  * against it. Whether a particular *pair* works — two rest days exchange
  * nothing — is a question about two dates, and only the preview answers it.
  */
@@ -197,7 +199,7 @@ export function swapDayOptions(input: {
   startsOn: string;
   today: string;
   days: readonly SwapDay[];
-  startedDayIds: readonly string[];
+  trainedDayIds: readonly string[];
 }): SwapDayOption[] {
   const start = calendarTime(input.startsOn);
   const today = calendarTime(input.today);
@@ -206,14 +208,14 @@ export function swapDayOptions(input: {
     return [];
 
   const todayOffset = (today - start) / DAY_MS;
-  const started = new Set(input.startedDayIds);
+  const trained = new Set(input.trainedDayIds);
   return days.map((day) => ({
     workoutDayId: day.id,
     dayOffset: day.dayOffset,
     date: dateAt(start, day.dayOffset),
     name: day.name,
     isRest: day.isRest,
-    started: started.has(day.id),
+    trained: trained.has(day.id),
     inPast: day.dayOffset < todayOffset,
   }));
 }

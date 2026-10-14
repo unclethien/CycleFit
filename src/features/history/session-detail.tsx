@@ -42,6 +42,10 @@ export function SessionDetailScreen({
 }) {
   const unit = entryUnitFor(unitSystem);
   const duration = formatSessionDuration(session.startedAt, session.completedAt);
+  const completedSets = session.exercises.reduce(
+    (total, exercise) => total + exercise.sets.filter((set) => set.completed).length,
+    0,
+  );
   const budget = timeBudgetOf(session.startContext);
   const deferredIds = new Set(deferredSlotIdsOf(session.startContext));
   const deferred =
@@ -50,7 +54,7 @@ export function SessionDetailScreen({
   const meta = [
     formatSessionDate(session.startedAt, session.timezone),
     formatSessionTime(session.startedAt, session.timezone),
-    statusLabel(session.status),
+    statusLabel(session.status, completedSets),
     ...(duration === null ? [] : [duration]),
   ].join(" · ");
 

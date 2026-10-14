@@ -364,10 +364,13 @@ describe("the header sync label", () => {
       expect(ops.length).toBeGreaterThan(0);
     });
 
-    const syncLabel = screen.queryByTestId("workout-sync-label");
-    if (syncLabel) {
-      expect(syncLabel.textContent).toMatch(/Offline · \d+ set/);
-    }
+    // Reachability flips once the first send fails, so the label settles from
+    // "Sending" to "Offline" a moment after the set is queued.
+    await waitFor(() =>
+      expect(screen.getByTestId("workout-sync-label").textContent).toMatch(
+        /Offline · \d+ set/,
+      ),
+    );
   });
 });
 

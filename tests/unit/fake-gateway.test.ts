@@ -866,7 +866,7 @@ describe("FakeGateway.coachReply", () => {
               available: false,
               reason: "There are not two days left in this plan.",
               eligibleDates: [],
-              startedDates: ["2026-09-07"],
+              trainedDates: ["2026-09-07"],
             },
           ],
         }),

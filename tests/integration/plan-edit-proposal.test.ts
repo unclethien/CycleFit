@@ -34,6 +34,7 @@ import {
 import { applyPlanChange } from "@/server/services/plan-controls";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
 import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
+import { seedSessionWithSets } from "../fixtures/session-with-sets";
 
 /**
  * Edits to a live plan: offered, drafted and applied against a real database.
@@ -717,6 +718,54 @@ describe("drafting and applying a permission edit", () => {
     });
     expect(started.response.status).toBe(400);
     expect(started.json).toMatchObject({
+      error: { details: { reason: "not_editable" } },
+    });
+  });
+
+  it("offers a day whose workout was abandoned with nothing logged, and refuses it once a set was completed", async () => {
+    const futureRow = await plannedRow(plannedFuture);
+    const abandoned = (completedSets: number) =>
+      seedSessionWithSets({
+        userId: ownerId,
+        cycleId,
+        workoutDayId: futureRow.workoutDayId,
+        exerciseId: squatId,
+        status: "abandoned",
+        completedSets,
+      });
+
+    await abandoned(0);
+    const open = prescribedOption(await offers(), plannedFuture);
+    expect(open).toBeDefined();
+    const drafted = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: open!.optionId,
+        },
+      ],
+    });
+    expect(drafted.response.status).toBe(201);
+
+    await abandoned(1);
+    const later = prescribedOption(await offers(), plannedLater)!;
+    expect(prescribedOption(await offers(), plannedFuture)).toBeUndefined();
+    const refused = await draftViaRoute({
+      requestId: uuidv7(),
+      expectedRevision: await revisionOf(),
+      items: [
+        {
+          mode: "permission",
+          plannedExerciseId: plannedFuture,
+          optionId: later.optionId,
+        },
+      ],
+    });
+    expect(refused.response.status).toBe(400);
+    expect(refused.json).toMatchObject({
       error: { details: { reason: "not_editable" } },
     });
   });

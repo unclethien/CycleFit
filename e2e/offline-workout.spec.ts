@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { Pool } from "pg";
 
 import { register } from "./support/auth";
@@ -58,7 +58,11 @@ import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 test.describe.configure({ mode: "serial" });
 test.use({ extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.offlineWorkout) });
 
-test.beforeAll(async () => {
+/**
+ * Before each test rather than once: registration is invite-only after the first
+ * user, so every journey that registers needs the identity tables emptied first.
+ */
+test.beforeEach(async () => {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
     await resetIdentity(pool);
@@ -88,7 +92,7 @@ async function onboard(page: Page): Promise<void> {
  * moment it is activated. A cycle starts on the day it is activated, so day 0 is
  * today.
  */
-async function buildAndActivateCycle(page: Page): Promise<void> {
+async function buildAndActivateCycle(page: Page): Promise<string> {
   await page.goto("/plan/new");
   await expect(page.getByTestId("cycle-form")).toBeVisible();
 
@@ -114,9 +118,12 @@ async function buildAndActivateCycle(page: Page): Promise<void> {
 
   await page.getByTestId("save-cycle").click();
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
+  const cycleId = /\/plan\/([0-9a-f-]{36})/.exec(page.url())?.[1];
+  if (cycleId === undefined) throw new Error("the saved cycle's id is not in the URL");
 
   await page.getByTestId("activate-cycle").click();
   await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+  return cycleId;
 }
 
 /**
@@ -406,6 +413,147 @@ test.describe("logging a workout offline and reading it back", () => {
       await waitForUnits(prescribedRow);
       await expect(reopened.getByTestId(/^prescription-/).first()).toHaveText("↑ Up");
       await expect(field(prescribedRow, "load")).toHaveValue("67.5");
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+});
+
+/**
+ * A workout started online, then the network taken away.
+ *
+ * The session and its first rows exist on the server before the phone goes
+ * offline, so everything the journey does next is queued work the drain has to
+ * deliver in order.
+ */
+async function startWorkoutThenGoOffline(page: Page, context: BrowserContext) {
+  await waitForServiceWorker(page);
+  await expect(page.getByTestId("today-workout")).toBeVisible();
+  await page.getByTestId("start-workout").click();
+  await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+  await expect(page.getByTestId(/^set-row-/).first()).toBeVisible({ timeout: 20_000 });
+  // Today's badge counts the queue, so "0 pending" means the start has reached
+  // the server. Going offline before that leaves the start itself queued, which
+  // is a different journey from discarding a workout the server already has.
+  await page.goto("/today");
+  await expect(page.getByTestId("today-sync-badge")).toContainText(
+    "Saved · 0 pending",
+    {
+      timeout: 30_000,
+    },
+  );
+  await page.goto("/workout");
+  const firstRow = page.getByTestId(/^set-row-/).first();
+  await expect(firstRow).toBeVisible({ timeout: 20_000 });
+  await waitForUnits(firstRow);
+  await context.setOffline(true);
+  return firstRow;
+}
+
+/** Back online and the queue empty, so the plan page reads what the server holds. */
+async function drainThenOpenPlan(
+  page: Page,
+  context: BrowserContext,
+  cycleId: string,
+): Promise<void> {
+  await context.setOffline(false);
+  await page.goto("/today");
+  await expect(page.getByTestId("today-sync-badge")).toContainText(
+    "Saved · 0 pending",
+    {
+      timeout: 30_000,
+    },
+  );
+  await page.goto(`/plan/${cycleId}`);
+  await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
+}
+
+test.describe("ending a workout with no network, and what that does to its day", () => {
+  test("a workout abandoned after a set was logged keeps its day out of the swap picker", async ({
+    page,
+    context,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Abandoner");
+      await onboard(page);
+      const cycleId = await buildAndActivateCycle(page);
+      const firstRow = await startWorkoutThenGoOffline(page, context);
+
+      // Nothing logged yet, so the header offers to discard.
+      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
+        "aria-label",
+        "Discard workout",
+      );
+
+      await field(firstRow, "load").fill("60");
+      await field(firstRow, "reps").fill("8");
+      await firstRow.getByTestId(/^complete-set-/).click();
+      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
+        timeout: 20_000,
+      });
+
+      // One set on the phone: the header counts it and now says Abandon.
+      await expect(page.getByTestId("workout-sync-label")).toHaveText(
+        "Offline · 1 set on this phone",
+      );
+      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
+        "aria-label",
+        "Abandon workout",
+      );
+      await page.getByTestId("abandon-workout").click();
+      await expect(page.getByTestId("abandon-confirm")).toContainText(
+        "Everything you logged is kept",
+      );
+      await page.getByTestId("abandon-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      await drainThenOpenPlan(page, context, cycleId);
+
+      // The set made the day trained: it is explained, not offered.
+      await expect(page.getByTestId("swap-days-started")).toContainText(
+        "already been started",
+      );
+    } finally {
+      await authenticator.dispose();
+    }
+  });
+
+  test("a workout discarded with nothing logged leaves its day open to swap", async ({
+    page,
+    context,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      await register(page, "Discarder");
+      await onboard(page);
+      const cycleId = await buildAndActivateCycle(page);
+      await startWorkoutThenGoOffline(page, context);
+
+      await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
+        "aria-label",
+        "Discard workout",
+      );
+      await page.getByTestId("abandon-workout").click();
+      await expect(page.getByTestId("abandon-confirm")).toContainText(
+        "Nothing was logged. This day stays open to swap or train.",
+      );
+      await page.getByTestId("abandon-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      await drainThenOpenPlan(page, context, cycleId);
+
+      // No trained day, so nothing is held back from the picker.
+      await expect(page.getByTestId("swap-days-started")).toHaveCount(0);
+
+      // The row is still in history, labelled for what it was.
+      await page.goto("/stats?tab=history");
+      await expect(page.getByTestId(/^history-session-/).first()).toContainText(
+        "Discarded",
+        { timeout: 30_000 },
+      );
     } finally {
       await authenticator.dispose();
     }
