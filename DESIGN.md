@@ -112,32 +112,47 @@ typography:
     fontSize: "22px"
     fontWeight: 700
     lineHeight: 1.1
+  numeral:
+    fontSize: "22px"
+    fontWeight: 600
+    lineHeight: 1.1
   title:
     fontSize: "17px"
     fontWeight: 700
     lineHeight: 1.3
   row-title:
-    fontSize: "15px"
+    fontSize: "17px"
     fontWeight: 500
     lineHeight: 1.3
   box-head:
-    fontSize: "14px"
+    fontSize: "15px"
     fontWeight: 600
     lineHeight: 1.3
   button:
-    fontSize: "14px"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.2
+  button-sm:
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.2
+  button-xs:
+    fontSize: "13px"
     fontWeight: 600
     lineHeight: 1.2
   input:
-    fontSize: "16px"
+    fontSize: "17px"
   secondary:
-    fontSize: "13px"
+    fontSize: "15px"
     lineHeight: 1.3
   label:
-    fontSize: "12px"
+    fontSize: "13px"
     fontWeight: 600
+  caption:
+    fontSize: "13px"
+    lineHeight: 1.35
   tab:
-    fontSize: "11px"
+    fontSize: "13px"
     fontWeight: 500
     lineHeight: 1
 rounded:
@@ -382,15 +397,19 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 - **Today title** (700, 26px, 1.2): the greeting on Today.
 - **Headline** (700, 24px, 1.2): a page's `h1` and the workout header's session name.
 - **Live figure** (700, 22px): a stepper's value and the rest clock.
+- **Numeral** (600, 22px, tabular): a set's weight and reps.
 - **Title** (700, 17px, 1.3): a sheet's or dialog's heading.
 - **Body** (17px, 1.29, -0.01em): the page base.
-- **Row title** (500, 15px, 1.3) and **Secondary** (13px, 1.3, muted): a row's two lines.
-- **Box head** (600, 14px, 1.3) and **Button** (600, 14px, 1.2).
-- **Input** (16px): text fields, which keeps iOS from zooming on focus.
-- **Label** (600, 12px): pill labels, chips, stepper labels.
-- **Tab** (500, 11px, 1; 600 when current): the tab bar's names.
+- **Row title** (500, 17px, 1.3) and **Secondary** (15px, 1.3, muted): a row's two lines.
+- **Box head** (600, 15px, 1.3) and **Button** (600, 17px, 1.2; 15px small, 13px extra small).
+- **Input** (17px): text fields; 16px or more keeps iOS from zooming on focus.
+- **Label** (600, 13px): pill labels, chips, stepper labels, column heads.
+- **Caption** (13px, 1.35, muted): timestamps, footnotes, chart ticks.
+- **Tab** (500, 13px, 1; 600 when current): the tab bar's names.
 
 ### Named Rules
+
+**The iOS Scale Rule.** Text follows the iOS standard: body 17, a secondary line 15, and nothing below 13. Every size is a role token (`--nx-fs-*`, icons `--nx-icon-*`) declared once in the stylesheet's `:root`; a rule or a component reads a token and never writes a literal. A role that has no token yet gets one before it gets a size.
 
 **The Sentence Case Rule.** The app uses sentence case throughout: buttons, headings, labels, box heads, tabs. No Title Case, and no uppercase labels.
 
@@ -433,18 +452,18 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 ### Buttons
 
 - **Shape:** gently squared (6px), 44px tall at every size.
-- **Default:** header grey with an inset 1px line, ink text, 14px semibold, 14px sides. Pressed: pressed grey.
+- **Default:** header grey with an inset 1px line, ink text, 17px semibold, 14px sides. Pressed: pressed grey.
 - **Primary:** filled green (`ok`) with `on-ok` text and no line; `ok-press` under a finger, `ok-hover` under a pointer. One per view.
 - **Tinted:** the added-value wash with a 40% ramp line, for a secondary positive action.
 - **Danger:** default shape with `danger` text.
 - **Ghost:** no ground and no line, pressed grey when pressed, for Edit and inline actions.
-- **Small / extra small:** 13px or 12px type, 10px or 8px sides, the same 44px target.
+- **Small / extra small:** 15px or 13px type (13px is the floor), 10px or 8px sides, the same 44px target.
 - **Icon button:** 44px square, 20px icon; the "go" variant draws the icon in `ok-fg` at a heavier stroke.
 - **Disabled:** half opacity.
 
 ### Chips
 
-- **Label:** a 22px pill with an inset line, muted 12px semibold, optionally led by an 8px ring dot that fills with `now` while sending.
+- **Label:** a 22px pill with an inset line, muted 13px semibold, optionally led by an 8px ring dot that fills with `now` while sending.
 - **Chip:** a 20px pill for a set's kind or a change's kind. The "up" chip takes the added-value wash; the partner chip is pressed grey in ink; the warn chip takes the removed-value wash and marks a removed item or a deload week.
 - **Count:** a pressed-grey pill with a muted number.
 
@@ -454,15 +473,15 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 - **Background:** the page ground; the header is header grey.
 - **Shadow Strategy:** none (see Elevation & Depth).
 - **Border:** 1px `border`, content clipped to the corners.
-- **Internal Padding:** header 10px 12px, 14px semibold; rows 8px 12px, at least 52px tall. A footer note sits under the box in 13px muted.
+- **Internal Padding:** header 10px 12px, 15px semibold; rows 8px 12px, at least 52px tall. A footer note sits under the box in 13px muted.
 - **Rows:** an optional 28px icon tile on pressed grey, a title and a muted subtitle, then a muted value, a chevron or an `ok-fg` check. A row that navigates is a link, a row that acts is a button, and a tappable row takes pressed grey. A danger row is `danger` text.
 
 ### Inputs / Fields
 
-- **Style:** the page ground, 1px line, 6px corners, 44px tall, 16px text, muted placeholder. Text areas start at 88px. Search puts a 16px muted magnifier inside the left edge and its own 44px clear button on the right.
+- **Style:** the page ground, 1px line, 6px corners, 44px tall, 17px text, muted placeholder. Text areas start at 88px. Search puts a 16px muted magnifier inside the left edge and its own 44px clear button on the right.
 - **Focus:** the line turns `now` and doubles with an inset 1px ring.
-- **Error / Disabled:** the line turns `danger` with a 13px `danger` message under the field; disabled is half opacity.
-- **Stepper:** header grey, 56px minus and plus cells divided by lines, a 22px bold value and a 12px muted unit; the value's focus is an inset 2px `now` ring.
+- **Error / Disabled:** the line turns `danger` with a 15px `danger` message under the field; disabled is half opacity.
+- **Stepper:** header grey, 56px minus and plus cells divided by lines, a 22px bold value and a 13px muted unit; the value's focus is an inset 2px `now` ring.
 - **Segmented:** a pressed-grey well with 2px padding; the chosen segment is the page ground with an inset line, ink and semibold.
 - **Check:** a 24px square in a 44px target, a 1.5px `faint` outline when empty, filled `ok` with an `on-ok` tick when done.
 - **Switch:** a 40 by 22px pill track, `faint` outline when off, `ok` when on, the knob sliding 18px.
@@ -470,14 +489,14 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 
 ### Navigation
 
-- **Tab bar:** five tabs, 11px medium muted with a 22px icon; the current tab is ink, semibold, with a 2px stroke. The centre tab is a 52 by 30px green pill (start or resume the workout), carrying a `now` ring while a workout is under way.
+- **Tab bar:** five tabs, 13px medium muted with a 22px icon; the current tab is ink, semibold, with a 2px stroke. The centre tab is a 52 by 30px green pill (start or resume the workout), carrying a `now` ring while a workout is under way.
 - **Underline tabs:** a view switch inside a bar (Focus and Overview on the workout) marks the pressed view with a 2px `now` underline.
 - **Page header:** a 24px bold title with actions on the right (the Start tab's briefing takes the 32px briefing title, with the day's size in 15px muted under it); the workout header is sticky, with the session name, the elapsed clock, labels and the cycle strip.
-- **Links:** `now` blue, 14px semibold, underlined at a 2px offset; the underline thickens to 2px under a pointer. Links in running text take `ok-fg` with no underline.
+- **Links:** `now` blue, 15px semibold, underlined at a 2px offset; the underline thickens to 2px under a pointer. Links in running text take `ok-fg` with no underline.
 
 ### Sheets, dialogs, toasts
 
-Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a 32 by 4px grab and a 17px bold heading. Dialogs are a 12px-cornered bordered box with the float shadow, 16px padding. Toasts are a header-grey bordered box above the tab bar, 14px medium, fading and lifting 4px in 150ms.
+Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a 32 by 4px grab and a 17px bold heading. Dialogs are a 12px-cornered bordered box with the float shadow, 16px padding. Toasts are a header-grey bordered box above the tab bar, 15px medium, fading and lifting 4px in 150ms.
 
 ### Contribution graph (signature)
 

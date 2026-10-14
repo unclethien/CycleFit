@@ -37,7 +37,10 @@ export function WorkoutCard() {
 
   if (isPending) {
     return (
-      <p className="text-[14px] text-nx-muted" data-testid="today-workout-loading">
+      <p
+        className="text-[length:var(--nx-fs-secondary)] text-nx-muted"
+        data-testid="today-workout-loading"
+      >
         Loading today’s workout…
       </p>
     );

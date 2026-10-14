@@ -24,15 +24,16 @@ import { resetIdentity } from "./support/reset-database";
  *
  *   CAPTURE_DIR=out/captures pnpm test:e2e e2e/design-capture.spec.ts -g "shell"
  *
- * Every state is written at the three widths the redesign is judged at, as
+ * Every state is written at the four widths the redesign is judged at, as
  * `<surface>-<state>-<width>.png`. Later surfaces add their states here.
  */
 
 const CAPTURE_DIR = process.env.CAPTURE_DIR;
-const WIDTHS = [375, 390, 1440] as const;
+const WIDTHS = [375, 390, 430, 1440] as const;
 const HEIGHT: Record<(typeof WIDTHS)[number], number> = {
   375: 812,
   390: 844,
+  430: 932,
   1440: 900,
 };
 
@@ -139,7 +140,7 @@ test.describe("shell", () => {
   test("shell toast", async () => {
     await ensureActive();
     // The toast clears itself after two seconds; a paused clock holds it for
-    // the three captures.
+    // the captures.
     await page.clock.install();
     await page.goto("/today");
     await page.getByTestId("rest-today-preview").click();

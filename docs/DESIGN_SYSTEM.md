@@ -69,6 +69,13 @@ committed). Inside the app, the same mark is `src/components/nx/fortnight-mark.t
 - A 44px minimum hit target (the page base sets it on every button and
   `[role="button"]`). A control that paints smaller extends its hit area with a
   transparent pseudo-element instead of growing the painted shape.
+- Type sizes are role tokens. A control reads `var(--nx-fs-button)`,
+  `--nx-fs-input` and the rest from the `:root` block of `src/app/world.css`
+  and never writes a literal size; a component's inline size is
+  `text-[length:var(--nx-fs-secondary)]`, not `text-[14px]`. Nothing is below
+  13px: the floor holds for every button size, tab label and chip, and
+  `tests/unit/type-scale.test.ts` enforces it. An icon's size is an
+  `--nx-icon-*` token for the same reason.
 - The native role and state: `role="switch"` with `aria-checked`, segmented
   cells with `aria-pressed` and arrow-key movement, `role="slider"`, a real
   `<button>` or link for anything tappable.
@@ -136,6 +143,10 @@ last line scrolls clear of it.
 - One `nx-page` column, 560px at most, with the top safe-area inset owned by
   the box that draws the first line.
 - Sentence case everywhere: titles, buttons, labels, box heads.
+- The iOS scale: body 17, a secondary line 15, labels, chips, tabs and
+  captions 13. A set's weight and reps are the 22px tabular numeral in a row at
+  least 56px tall, with a 48px check. A text field is 16px or more so iOS does
+  not zoom on focus.
 - `primary` is the one thing to do next, and there is at most one per view. Where a
   screen ends in a decision (a draft plan, a coach proposal, the next cycle), it
   is the merge box: what the action does, then the action. A draft plan's

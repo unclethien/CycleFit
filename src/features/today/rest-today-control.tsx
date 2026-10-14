@@ -169,7 +169,7 @@ export function RestTodayControl({ plan }: { plan: SnapshotTodayPlanPayload }) {
                 aria-label="Train on a day I usually do not"
                 data-testid="rest-today-acknowledge"
               />
-              <span className="pt-[11px] text-[14px] leading-snug">
+              <span className="pt-[11px] text-[length:var(--nx-fs-secondary)] leading-snug">
                 A workout lands on {review.unavailableDates.join(", ")}, a day you
                 usually do not train. Move it anyway.
               </span>

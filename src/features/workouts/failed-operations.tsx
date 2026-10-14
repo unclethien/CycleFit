@@ -243,7 +243,7 @@ function FailedOperationsSheet({
     <div className="grid gap-4" data-testid="failed-operations-sheet">
       <div>
         <h3>{countLabel(failed.length)}</h3>
-        <p className="text-[14px] leading-snug text-nx-muted">
+        <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
           Later changes in the affected workout are waiting. Retry or review the failed
           change.
         </p>
@@ -252,7 +252,7 @@ function FailedOperationsSheet({
       <ul className="nx-box">
         {failed.map((op) => (
           <li key={op.opId} className="nx-failed">
-            <p className="text-[14px] leading-snug">
+            <p className="text-[length:var(--nx-fs-secondary)] leading-snug">
               <b className="font-semibold">{op.kind.replace(/_/g, " ")}</b>
               {op.lastError ? (
                 <span className="text-nx-muted"> — {op.lastError}</span>

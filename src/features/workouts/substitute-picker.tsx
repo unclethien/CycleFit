@@ -131,7 +131,7 @@ export function SubstitutePicker({
       */}
       {recordedSets === 0 ? null : (
         <p
-          className="text-[14px] leading-snug text-nx-muted"
+          className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
           data-testid={`substitute-history-${log.id}`}
         >
           {recordedSets === 1
@@ -169,7 +169,7 @@ export function SubstitutePicker({
           candidates at all until one online refresh.
         */
         <p
-          className="text-[14px] leading-snug text-nx-muted"
+          className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted"
           data-testid={`substitute-none-${log.id}`}
         >
           No other substitutes for this exercise are stored on this device.
@@ -214,7 +214,7 @@ export function SubstitutePicker({
           </Section>
 
           {shown.length === 0 ? (
-            <p className="text-[14px] leading-snug text-nx-muted">
+            <p className="text-[length:var(--nx-fs-secondary)] leading-snug text-nx-muted">
               Nothing stored here matches that.
             </p>
           ) : null}

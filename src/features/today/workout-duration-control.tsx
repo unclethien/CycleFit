@@ -268,7 +268,7 @@ export function WorkoutDurationControl({
                   the user the range before they ask it to.
                 */}
                 <span
-                  className="text-[13px] text-nx-muted"
+                  className="text-[length:var(--nx-fs-caption)] text-nx-muted"
                   id={hintId}
                   data-testid="workout-duration-range"
                 >
