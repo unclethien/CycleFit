@@ -7,7 +7,11 @@ import {
   type PlanDraftGroup,
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
-import { sameBundle, type TargetBundle } from "@/domain/planning/edit-permissions";
+import {
+  movedTargets,
+  sameBundle,
+  type TargetBundle,
+} from "@/domain/planning/edit-permissions";
 import { WEEK_TWO_GROUP_SUFFIX } from "@/domain/planning/mirror-week";
 import type { Unit } from "@/domain/progression/policies";
 import {
@@ -693,7 +697,25 @@ function bundleOf(
     );
   }
 
-  return parsed.data;
+  /*
+   * The action states one exercise's targets from its first day, and this row
+   * may be another day's. A target the action leaves alone stays what this row
+   * already carries, so an exercise filled to different set counts on different
+   * days comes out of a hold with each day's own count.
+   */
+  const current = targetBundleSchema.safeParse(action.current);
+  if (!current.success) return parsed.data;
+
+  const moved = movedTargets(parsed.data, current.data);
+  const own = currentOf(exercise);
+
+  return {
+    sets: moved?.sets ?? own.sets,
+    repMin: moved?.repMin ?? own.repMin,
+    repMax: moved?.repMax ?? own.repMax,
+    targetLoad: moved?.targetLoad ?? own.targetLoad,
+    targetDurationSeconds: moved?.targetDurationSeconds ?? own.targetDurationSeconds,
+  };
 }
 
 function currentOf(exercise: ReviewPlannedExercise): TargetBundle {

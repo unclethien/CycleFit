@@ -294,11 +294,10 @@ beforeEach(async () => {
     primaryGoal: "Get stronger",
     trainingExperience: "advanced",
     availableDays: AVAILABLE_DAYS,
-    // Wide enough that every day of the first cycle is filled to the same set
-    // caps: the review keeps one set count per exercise, so a fixture whose
-    // shared exercises were filled to different counts on different days would
-    // be testing the fill, not the next cycle.
-    maxWorkoutMinutes: 120,
+    // A session length a person actually sets: the fill gives the same exercise
+    // a different number of sets on different days, which is what the next
+    // cycle has to carry over day by day.
+    maxWorkoutMinutes: 90,
     onboardedAt: new Date(),
   });
   await equip(
@@ -309,6 +308,11 @@ beforeEach(async () => {
 
   // A later cycle, so it is fourteen days on any weekday this suite runs.
   await seedEarlierCompletedCycle(userId, TODAY);
+  await seedReviewedCycle();
+});
+
+/** Generates, activates and closes the fortnight the review will be about. */
+async function seedReviewedCycle(): Promise<void> {
   const generated = await generateFirstCycle(userId);
   if (!generated.ok) throw new Error(`generation refused: ${generated.reason}`);
   previousCycleId = generated.cycleId;
@@ -323,7 +327,7 @@ beforeEach(async () => {
     .update(trainingCycles)
     .set({ startsOn: previousStartsOn, endsOn: previousEndsOn })
     .where(eq(trainingCycles.id, previousCycleId));
-});
+}
 
 afterAll(async () => {
   resetAiGateway();
@@ -345,6 +349,19 @@ describe("the next cycle's start date", () => {
 
 describe("planning the next cycle from a review", () => {
   it("repeats the old fortnight with the targets the engine moved", async () => {
+    /*
+     * The workouts this suite logs carry no captured targets, so the review
+     * judges each against the exercise's first-day plan, and a day filled to
+     * fewer sets than that reads as a miss. A session wide enough to fill every
+     * day alike keeps this test about which targets the engine moved.
+     */
+    await db.delete(trainingCycles).where(eq(trainingCycles.id, previousCycleId));
+    await db
+      .update(userProfiles)
+      .set({ maxWorkoutMinutes: 120 })
+      .where(eq(userProfiles.userId, userId));
+    await seedReviewedCycle();
+
     const reviewId = await trainAndReview();
 
     const created = await createDeterministicNextCycle(userId, previousCycleId);
@@ -648,6 +665,43 @@ describe("planning the next cycle from a review", () => {
       ok: false,
       reason: "already_active",
     });
+  });
+});
+
+/** The exercises the plan carries on more than one day, with each day's set count. */
+function setsByDay(plan: readonly PlannedRow[]): Map<string, number[]> {
+  const byExercise = new Map<string, number[]>();
+  for (const row of plan) {
+    byExercise.set(row.exerciseId, [
+      ...(byExercise.get(row.exerciseId) ?? []),
+      row.sets ?? 0,
+    ]);
+  }
+  return new Map([...byExercise].filter(([, counts]) => counts.length > 1));
+}
+
+describe("an exercise filled to different set counts on different days", () => {
+  it("keeps each day's own count when the review holds it, and approval accepts that", async () => {
+    // The fixture is only worth anything while the fill really does give one
+    // exercise two different counts.
+    const before = setsByDay(await planOf(previousCycleId));
+    const uneven = [...before].filter(([, counts]) => new Set(counts).size > 1);
+    expect(uneven.length).toBeGreaterThan(0);
+
+    await trainAndReview();
+    const created = await createDeterministicNextCycle(userId, previousCycleId);
+    if (!created.ok) throw new Error(`planning refused: ${created.reason}`);
+
+    // The exercises the review held keep every day's own count: a count is
+    // never one number per exercise handed to each of its days.
+    const after = setsByDay(await planOf(created.cycleId));
+    const kept = uneven.filter(
+      ([exerciseId, counts]) => after.get(exerciseId)?.join() === counts.join(),
+    );
+    expect(kept.length).toBeGreaterThan(0);
+
+    const activated = await activateCycle(userId, created.cycleId);
+    expect(activated.ok ? "ok" : activated.reason).toBe("ok");
   });
 });
 

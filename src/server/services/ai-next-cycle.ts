@@ -11,6 +11,7 @@ import type {
   PreviousCyclePromptData,
   ReviewPromptData,
 } from "@/domain/planning/contract";
+import { movedTargets } from "@/domain/planning/edit-permissions";
 import { finishDraft, trimDraftToBudget } from "@/domain/planning/finish-draft";
 import { foldFortnight, isSymmetricFortnight } from "@/domain/planning/mirror-week";
 import { validateFirstCycle } from "@/domain/planning/validate-first-cycle";
@@ -583,14 +584,17 @@ function offersByExercise(
   for (const action of gateActionsOf(actions)) {
     if (action.blocked || action.exerciseId === null) continue;
 
+    // Only what the action moves is offered: a number it leaves alone is the
+    // first day's, and a model told to copy it would put it on every day.
+    const moved = movedTargets(action.proposed, action.current ?? null);
     const proposed =
-      action.proposed === null
+      moved === null
         ? null
         : {
-            sets: action.proposed.sets,
-            repMin: action.proposed.repMin,
-            repMax: action.proposed.repMax,
-            targetDurationSeconds: action.proposed.targetDurationSeconds,
+            sets: moved.sets,
+            repMin: moved.repMin,
+            repMax: moved.repMax,
+            targetDurationSeconds: moved.targetDurationSeconds,
           };
     const listed = offers.get(action.exerciseId) ?? [];
     listed.push({ id: action.id, kind: action.action, proposed });

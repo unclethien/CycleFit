@@ -345,6 +345,42 @@ export function sameBundle(a: TargetBundle, b: TargetBundle): boolean {
   );
 }
 
+/**
+ * The targets an action moves, with null on every one it leaves alone.
+ *
+ * An action's bundle is the whole row as it would read afterwards, so a target
+ * that equals the action's own `current` is not something it hands out, only
+ * something it did not touch. The distinction matters because a review writes
+ * one action per exercise, from the exercise's first day, while the plan holds a
+ * row per day, and the fill is free to give one exercise different set counts on
+ * different days: reading Monday's three sets as the number every day must carry
+ * would rewrite Thursday's four. A target left alone is held at the row's own
+ * value instead.
+ *
+ * Without a readable `current` nothing can be said to be left alone, so the
+ * whole bundle counts as moved. Null when nothing moves.
+ */
+export function movedTargets(
+  proposed: TargetBundle | null,
+  current: TargetBundle | null,
+): TargetBundle | null {
+  if (proposed === null) return null;
+  if (current === null) return proposed;
+
+  const moved: TargetBundle = {
+    sets: proposed.sets === current.sets ? null : proposed.sets,
+    repMin: proposed.repMin === current.repMin ? null : proposed.repMin,
+    repMax: proposed.repMax === current.repMax ? null : proposed.repMax,
+    targetLoad: proposed.targetLoad === current.targetLoad ? null : proposed.targetLoad,
+    targetDurationSeconds:
+      proposed.targetDurationSeconds === current.targetDurationSeconds
+        ? null
+        : proposed.targetDurationSeconds,
+  };
+
+  return Object.values(moved).every((value) => value === null) ? null : moved;
+}
+
 export function describe(bundle: TargetBundle, unit: Unit): string {
   const parts: string[] = [];
   if (bundle.sets !== null) parts.push(`${String(bundle.sets)} sets`);
