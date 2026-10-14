@@ -181,7 +181,7 @@ function toEntry(draft: Draft): SetEntry {
   return entry;
 }
 
-/** A measurement one step up or down, from zero when the cell is empty, never below zero. */
+/** A measurement one step up or down, never below zero. Only offered once the cell has a value. */
 function stepped(text: string, size: number, direction: 1 | -1): string {
   const from = nullableNumber(text) ?? 0;
   return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
@@ -208,6 +208,7 @@ function initialField(variant: SetVariant): SetField {
 
 export function SetRow({
   set,
+  siblings,
   target,
   planned,
   variant,
@@ -229,6 +230,8 @@ export function SetRow({
   onRecorded,
 }: {
   set: SetLog;
+  /** Every set of this exercise, so an empty set can carry the weight of the one before it. */
+  siblings: readonly SetLog[];
   target?: TargetSet | null | undefined;
   planned: PlannedExercise | null;
   /** Which cells this modality poses — see `modality.ts`. */
@@ -267,7 +270,7 @@ export function SetRow({
   const [error, setError] = useState<string | null>(null);
   const [stepping, setStepping] = useState<SetField>(() => initialField(variant));
 
-  const prefilled = setEntryFor({ set, planned, unit, effortScale, target });
+  const prefilled = setEntryFor({ set, siblings, planned, unit, effortScale, target });
   const plannedSet = plannedSetFor(planned?.plannedSets, set.setNumber);
 
   /*
@@ -282,9 +285,14 @@ export function SetRow({
   /*
    * Re-seed the cells when what the set holds, or what it is seeded from,
    * changes underneath: a drain replacing the projection with server truth, a
-   * completion landing, a refreshed prescription, a substitution that changed
-   * the modality. Keyed on the values, so an unrelated re-render never throws
-   * away a number half-typed.
+   * completion landing, a refreshed prescription, the weight carried from a set
+   * just checked above, a substitution that changed the modality. Keyed on the
+   * values, so an unrelated re-render never throws away a number half-typed.
+   *
+   * The two keys are not equal in authority. What the set HOLDS changing is
+   * server truth and replaces every cell. What it is seeded from changing is
+   * only a better guess, and a cell the user has typed in or stepped is theirs:
+   * checking the set above must not wipe the weight already entered here.
    */
   const storedKey = [
     set.loadKg,
@@ -303,15 +311,28 @@ export function SetRow({
     variant.kind,
   ].join("|");
   const prefilledKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
-  const seedKey = `${storedKey}||${prefilledKey}`;
-  const seeded = useRef(seedKey);
+  const seeded = useRef({ storedKey, prefilledKey });
+  const touched = useRef(new Set<SetField>());
 
   useEffect(() => {
-    if (seeded.current === seedKey) return;
-    seeded.current = seedKey;
-    setDraft(toDraft(prefilled));
+    const last = seeded.current;
+    if (last.storedKey === storedKey && last.prefilledKey === prefilledKey) return;
+    seeded.current = { storedKey, prefilledKey };
+
+    if (last.storedKey !== storedKey) {
+      touched.current.clear();
+      setDraft(toDraft(prefilled));
+      return;
+    }
+
+    const fresh = toDraft(prefilled);
+    setDraft((current) => {
+      const next = { ...fresh };
+      for (const field of touched.current) next[field] = current[field];
+      return next;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seedKey]);
+  }, [storedKey, prefilledKey]);
 
   /*
    * A Stop on the work timer fills this set's duration. Adjusted during render,
@@ -427,8 +448,10 @@ export function SetRow({
 
   // Always read the current draft: a load and reps are entered in succession,
   // and a captured draft would let the second entry revert the first.
-  const update = (field: SetField, value: string): void =>
+  const update = (field: SetField, value: string): void => {
+    touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
+  };
 
   const labelFor = (field: SetField): string =>
     field === "effort" ? effortScale.toUpperCase() : FIELD_LABELS[field](unit);
@@ -566,10 +589,16 @@ export function SetRow({
         The stepper for the cell last touched, under the open line only. Every
         cell's buttons stay mounted so a closed line keeps its controls in the
         tree; `hidden` takes the others out of sight and out of the tab order.
+        A measured cell with nothing in it has nothing to step from, so its
+        stepper waits for a value instead of inventing one from zero.
       */}
       <div className="nx-set-drawer" hidden={!open}>
         {variant.fields.map((field) => (
-          <div key={field} className="nx-stepper" hidden={field !== shownField}>
+          <div
+            key={field}
+            className="nx-stepper"
+            hidden={field !== shownField || (field !== "effort" && draft[field] === "")}
+          >
             <button
               type="button"
               aria-label={`${labelFor(field)} down`}

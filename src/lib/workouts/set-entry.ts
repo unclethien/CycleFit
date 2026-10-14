@@ -20,7 +20,8 @@ import type {
  * Five sources, in a fixed order of authority: what was actually recorded on
  * this set, then what the progression engine prescribed for this session, then
  * an individual planned target, what was performed last time, then scalar plan
- * fallback. The order is the
+ * fallback. A load also has one more, just below recorded: the weight of the
+ * set just checked above it (`carriedLoadFor`). The order is the
  * whole point — a set the user has already logged must never be overwritten by
  * a target, and "never overwrite history" is a product rule rather than a
  * nicety. The prescription sits above last time because it was computed FROM
@@ -137,14 +138,59 @@ export function resolveDisplayedTargets(input: {
   return { setNumber, side, isWarmup, values, sources };
 }
 
+/**
+ * The weight to carry onto an empty set from the one just done.
+ *
+ * The nearest EARLIER set of this exercise that is checked and holds the same
+ * role (a warm-up weight never becomes a working set's, nor the reverse), taken
+ * from the same side when the exercise is logged per side and from any side
+ * when that side has nothing checked yet. Only a set with no stored load of its
+ * own takes it: a recorded value always wins, so a completed set is never
+ * touched.
+ *
+ * Null when there is nothing to carry. The result names stored kilograms like
+ * the log itself; reading them in the user's unit is `setEntryFor`'s job.
+ */
+export function carriedLoadFor(
+  sets: readonly SetLog[],
+  set: SetLog,
+): Pick<SetLog, "loadKg" | "addedLoadKg" | "assistedLoadKg"> | null {
+  if (set.completed) return null;
+  if (set.loadKg !== null || set.addedLoadKg !== null || set.assistedLoadKg !== null) {
+    return null;
+  }
+
+  const earlier = sets.filter(
+    (other) =>
+      other.completed &&
+      other.isWarmup === set.isWarmup &&
+      other.setNumber < set.setNumber,
+  );
+  const sameSide = earlier.filter((other) => other.side === set.side);
+  const candidates = sameSide.length > 0 ? sameSide : earlier;
+  const source = candidates.reduce<SetLog | null>(
+    (nearest, other) =>
+      nearest === null || other.setNumber >= nearest.setNumber ? other : nearest,
+    null,
+  );
+  if (source === null) return null;
+
+  const { loadKg, addedLoadKg, assistedLoadKg } = source;
+  if (loadKg === null && addedLoadKg === null && assistedLoadKg === null) return null;
+  return { loadKg, addedLoadKg, assistedLoadKg };
+}
+
 export function setEntryFor(input: {
   set: SetLog;
   planned: PlannedExercise | null;
   unit: EntryUnit;
   effortScale: EffortScale;
   target?: TargetSet | null | undefined;
+  /** Every set of this exercise, for the weight carried from an earlier one. */
+  siblings?: readonly SetLog[];
 }): SetEntry {
   const { set, planned, unit, effortScale } = input;
+  const carried = carriedLoadFor(input.siblings ?? [], set);
   const target = (
     input.target ??
     resolveDisplayedTargets({
@@ -157,10 +203,19 @@ export function setEntryFor(input: {
   const load = (value: number | null) =>
     value === null ? null : fromKilograms(value, unit);
   return {
-    load: firstOf(loadFromText(set.loadKg, unit), load(target.loadKg)),
-    addedLoad: firstOf(loadFromText(set.addedLoadKg, unit), load(target.addedLoadKg)),
+    load: firstOf(
+      loadFromText(set.loadKg, unit),
+      loadFromText(carried?.loadKg ?? null, unit),
+      load(target.loadKg),
+    ),
+    addedLoad: firstOf(
+      loadFromText(set.addedLoadKg, unit),
+      loadFromText(carried?.addedLoadKg ?? null, unit),
+      load(target.addedLoadKg),
+    ),
     assistedLoad: firstOf(
       loadFromText(set.assistedLoadKg, unit),
+      loadFromText(carried?.assistedLoadKg ?? null, unit),
       load(target.assistedLoadKg),
     ),
     reps: firstOf(set.reps, target.reps),

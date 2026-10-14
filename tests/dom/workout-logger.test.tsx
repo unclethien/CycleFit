@@ -6,7 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppSyncProvider } from "@/features/offline/app-sync-provider";
-import { resetSyncEngine } from "@/features/offline/sync-engine-provider";
+import {
+  getSyncEngine,
+  resetSyncEngine,
+} from "@/features/offline/sync-engine-provider";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { Toast } from "@/features/ui/toast";
@@ -350,10 +353,10 @@ describe("logging a set", () => {
     renderLogger();
 
     const target = setIds[0]!;
-    await screen.findByTestId(`set-load-${target}`);
+    await userEvent.type(await screen.findByTestId(`set-load-${target}`), "100");
 
-    // Two presses of a five-pound step, from a box the plan left empty; and one
-    // press of the reps stepper, which starts at the plan's lower bound of 5.
+    // Two presses of a five-pound step from the typed hundred; and one press of
+    // the reps stepper, which starts at the plan's lower bound of 5.
     await userEvent.click(screen.getByTestId(`set-load-${target}-up`));
     await userEvent.click(screen.getByTestId(`set-load-${target}-up`));
     await userEvent.click(screen.getByTestId(`set-reps-${target}-up`));
@@ -364,9 +367,9 @@ describe("logging a set", () => {
     });
 
     const [op] = await listAllOps(getOfflineDb(userId));
-    // Ten pounds, stored as the kilograms the column holds, with the unit the
-    // user typed in riding along so it reads back as ten pounds.
-    expect(op?.payload).toMatchObject({ loadKg: 4.54, entryUnit: "lb", reps: 6 });
+    // 110 lb, stored as the kilograms the column holds, with the unit the
+    // user typed in riding along so it reads back as 110 lb.
+    expect(op?.payload).toMatchObject({ loadKg: 49.9, entryUnit: "lb", reps: 6 });
   });
 
   it("steps by 2.5 and records kilograms for a metric user", async () => {
@@ -374,7 +377,7 @@ describe("logging a set", () => {
     renderLogger();
 
     const target = setIds[0]!;
-    await screen.findByTestId(`set-load-${target}`);
+    await userEvent.type(await screen.findByTestId(`set-load-${target}`), "20");
 
     await userEvent.click(screen.getByTestId(`set-load-${target}-up`));
     await userEvent.click(screen.getByTestId(`complete-set-${target}`));
@@ -384,7 +387,7 @@ describe("logging a set", () => {
     });
 
     const [op] = await listAllOps(getOfflineDb(userId));
-    expect(op?.payload).toMatchObject({ loadKg: 2.5, entryUnit: "kg" });
+    expect(op?.payload).toMatchObject({ loadKg: 22.5, entryUnit: "kg" });
   });
 
   /**
@@ -473,6 +476,93 @@ describe("logging a set", () => {
         (op) => op.kind === "complete_set",
       ),
     ).toHaveLength(0);
+  });
+});
+
+describe("carrying the weight forward", () => {
+  /** Types a load into a set and checks it, then waits for the check to land. */
+  async function logSet(setId: string, load: string): Promise<void> {
+    const input = await screen.findByTestId(`set-load-${setId}`);
+    await userEvent.clear(input);
+    await userEvent.type(input, load);
+    await userEvent.click(screen.getByTestId(`complete-set-${setId}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${setId}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+  }
+
+  it("shows the weight just checked on the next set, and steps from it, storing nothing", async () => {
+    await cache(snapshot({ setCount: 4 }));
+    renderLogger();
+
+    await logSet(setIds[0]!, "135");
+    await logSet(setIds[1]!, "135");
+    await logSet(setIds[2]!, "135");
+
+    const next = setIds[3]!;
+    await waitFor(() =>
+      expect(screen.getByTestId(`set-load-${next}`)).toHaveProperty("value", "135"),
+    );
+
+    await userEvent.click(screen.getByTestId(`set-load-${next}-up`));
+    expect(screen.getByTestId(`set-load-${next}`)).toHaveProperty("value", "140");
+
+    // Three checks filed three operations; the carried and stepped draft filed none.
+    const ops = await listAllOps(getOfflineDb(userId));
+    expect(ops.map((op) => op.entityId)).toEqual(setIds.slice(0, 3));
+  });
+
+  it("keeps a weight typed on the next set when a set above is checked", async () => {
+    await cache(snapshot({ setCount: 4 }));
+    renderLogger();
+
+    const next = setIds[3]!;
+    await userEvent.type(await screen.findByTestId(`set-load-${next}`), "140");
+
+    await logSet(setIds[2]!, "135");
+
+    expect(screen.getByTestId(`set-load-${next}`)).toHaveProperty("value", "140");
+  });
+
+  it("replaces a draft when the set's own stored value arrives", async () => {
+    await cache(snapshot({ setCount: 4 }));
+    renderLogger();
+
+    const next = setIds[3]!;
+    await userEvent.type(await screen.findByTestId(`set-load-${next}`), "140");
+
+    // Another device recorded this set: what the server holds beats a draft.
+    await enqueueOperation(getOfflineDb(userId), {
+      operation: {
+        operationId: newOperationId(),
+        kind: "complete_set",
+        entityId: next,
+        payload: { completedAt: "2026-08-29T15:20:00.000Z", reps: 5, loadKg: 45.36 },
+      },
+      queueGroup: `session:${sessionId}`,
+    });
+    await getSyncEngine(userId)?.refreshState();
+
+    await waitFor(() =>
+      expect(screen.getByTestId(`set-load-${next}`)).toHaveProperty("value", "100"),
+    );
+  });
+
+  it("offers no stepper on a load that is still blank", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    const load = await screen.findByTestId(`set-load-${target}`);
+    const stepper = screen.getByTestId(`set-load-${target}-up`).parentElement!;
+    // Focused, so the stepper would be on this cell if it had anything to step from.
+    await userEvent.click(load);
+    expect(stepper.hidden).toBe(true);
+
+    await userEvent.type(load, "135");
+    expect(stepper.hidden).toBe(false);
   });
 });
 
