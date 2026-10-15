@@ -6,6 +6,7 @@ import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
 import { listCycles } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
+import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 export const metadata: Metadata = { title: "Plans" };
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ export default async function PlanPage() {
       cycles={cycles}
       coachName={withCoachDefaults({ coachName: status?.coachName }).coachName}
       aiEnabled={env.ENABLE_AI}
+      today={localDate(new Date(), resolveTimeZone(status?.timezone))}
     />
   );
 }

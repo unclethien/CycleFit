@@ -78,6 +78,8 @@ export type OnboardingStatus = {
   unitSystem: (typeof userProfiles.unitSystem.enumValues)[number];
   /** What the user calls the coach; every screen that offers it needs the name. */
   coachName: string;
+  /** Which calendar day it is for them, for screens that judge dates. */
+  timezone: string;
 };
 
 export async function findOnboardingStatus(
@@ -88,6 +90,7 @@ export async function findOnboardingStatus(
       onboardedAt: userProfiles.onboardedAt,
       unitSystem: userProfiles.unitSystem,
       coachName: userProfiles.coachName,
+      timezone: userProfiles.timezone,
     })
     .from(userProfiles)
     .where(eq(userProfiles.userId, userId))

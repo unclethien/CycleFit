@@ -8,15 +8,18 @@ import { GenerateFirstCycleButton } from "@/features/cycles/generate-first-cycle
 import { formatDateRange } from "@/lib/cycles/describe";
 import { CYCLE_DAY_COUNT, WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
-import { todayLocalDate } from "@/lib/dates/local-date";
 import type { CycleSummary } from "@/server/repositories/cycle-editor";
 
 type Status = CycleSummary["status"];
+/** Where a cycle stands: its status, plus an active cycle whose days are over. */
+type Stage = Status | "ended";
 
 /**
  * `/plan`: every cycle this user has, as boxes of rows by where each one
  * stands. The live cycle reads blue, the world's "now"; a finished one reads
- * green, work done; drafts and archived ones stay neutral.
+ * green, work done; drafts and archived ones stay neutral. An active cycle
+ * whose days are over is no longer "now": it reads Ended, and reviewing it is
+ * the screen's one primary action, because the next cycle is built from it.
  *
  * A Server Component. The logger never reads its plan from here (it has the
  * offline snapshot), so a client fetch would only add a round-trip.
@@ -25,18 +28,21 @@ export function CycleList({
   cycles,
   coachName,
   aiEnabled = false,
+  today,
 }: {
   cycles: CycleSummary[];
+  /** The reader's date in their own time zone: it decides which cycles have ended. */
+  today: string;
   /** The saved coach name; the entry point is offered under it. */
   coachName?: string;
   aiEnabled?: boolean;
 }) {
-  const today = todayLocalDate();
   const groups = GROUPS.map((group) => ({
     ...group,
-    cycles: cycles.filter((cycle) => group.statuses.includes(cycle.status)),
+    cycles: cycles.filter((cycle) => group.stages.includes(stageOf(cycle, today))),
   })).filter((group) => group.cycles.length > 0);
   const empty = cycles.length === 0;
+  const live = cycles.some((cycle) => cycle.status === "active");
 
   return (
     <main className="nx-page">
@@ -77,53 +83,73 @@ export function CycleList({
           </section>
         ) : (
           groups.map((group) => (
-            <section key={group.title} className="nx-box">
+            <section
+              key={group.title}
+              className={group.stages.includes("ended") ? "nx-box nx-merge" : "nx-box"}
+            >
               {/* Level 4 is the list's contract with its tests and readers. */}
               <h4 className="nx-box-head">{group.title}</h4>
-              {group.cycles.map((cycle) => (
-                <Fragment key={cycle.id}>
-                  <Row
-                    href={`/plan/${cycle.id}`}
-                    icon={LOOK[cycle.status].icon}
-                    iconTint={LOOK[cycle.status].tint}
-                    title={cycle.goal ?? "Training cycle"}
-                    subtitle={facts(cycle)}
-                    accessory="chevron"
-                    testId={`cycle-card-${cycle.id}`}
-                  >
-                    <span
-                      className="nx-label"
-                      data-tone={cycle.status === "active" ? "now" : undefined}
-                      data-testid={`cycle-status-${cycle.id}`}
-                    >
-                      {LOOK[cycle.status].label}
-                    </span>
-                  </Row>
-                  {/* Its own row, not a control inside the cycle's: a link
-                      cannot hold another link. */}
-                  {isReviewable(cycle, today) ? (
+              {group.cycles.map((cycle) => {
+                const stage = stageOf(cycle, today);
+                return (
+                  <Fragment key={cycle.id}>
                     <Row
-                      href={`/review/${cycle.id}`}
-                      className="nx-plan-review"
-                      icon="chartLine"
-                      iconTint="var(--nx-ok-fg)"
-                      title="Review"
+                      href={`/plan/${cycle.id}`}
+                      icon={LOOK[stage].icon}
+                      iconTint={LOOK[stage].tint}
+                      title={cycle.goal ?? "Training cycle"}
+                      subtitle={facts(cycle)}
                       accessory="chevron"
-                      testId={`cycle-review-${cycle.id}`}
-                    />
-                  ) : null}
-                </Fragment>
-              ))}
+                      testId={`cycle-card-${cycle.id}`}
+                    >
+                      <span
+                        className="nx-label"
+                        data-tone={stage === "active" ? "now" : undefined}
+                        data-testid={`cycle-status-${cycle.id}`}
+                      >
+                        {LOOK[stage].label}
+                      </span>
+                    </Row>
+                    {/* Beside the cycle's row, not inside it: a link cannot
+                        hold another link. */}
+                    {stage === "ended" ? (
+                      <div className="nx-merge-acts">
+                        <Link
+                          href={`/review/${cycle.id}`}
+                          className="nx-btn nx-go"
+                          data-variant="primary"
+                          data-testid={`cycle-review-${cycle.id}`}
+                        >
+                          <Icon name="chartLine" />
+                          <span>Review and plan the next one</span>
+                        </Link>
+                      </div>
+                    ) : isReviewable(cycle, today) ? (
+                      <Row
+                        href={`/review/${cycle.id}`}
+                        className="nx-plan-review"
+                        icon="chartLine"
+                        iconTint="var(--nx-ok-fg)"
+                        title="Review"
+                        accessory="chevron"
+                        testId={`cycle-review-${cycle.id}`}
+                      />
+                    ) : null}
+                  </Fragment>
+                );
+              })}
             </section>
           ))
         )}
 
-        {/* With nothing planned the generated cycle is the headline offer, so
-            building by hand steps back and says what it is. */}
+        {/* The headline offer only while nothing is live. With nothing planned
+            the generated cycle leads, so building by hand steps back and says
+            what it is; beside a live cycle, starting another is not the next
+            step, and reviewing an ended one is. */}
         <Link
           href="/plan/new"
           className="nx-btn nx-go"
-          data-variant={empty ? "plain" : "primary"}
+          data-variant={empty || live ? "plain" : "primary"}
           data-testid="new-cycle-link"
         >
           <Icon name="plus" />
@@ -134,14 +160,16 @@ export function CycleList({
   );
 }
 
-const GROUPS: { title: string; statuses: Status[] }[] = [
-  { title: "Active", statuses: ["active"] },
-  { title: "Drafts", statuses: ["draft"] },
-  { title: "Done", statuses: ["completed", "archived"] },
+const GROUPS: { title: string; stages: Stage[] }[] = [
+  { title: "Active", stages: ["active"] },
+  { title: "Cycle finished", stages: ["ended"] },
+  { title: "Drafts", stages: ["draft"] },
+  { title: "Done", stages: ["completed", "archived"] },
 ];
 
-const LOOK: Record<Status, { label: string; icon: IconName; tint?: string }> = {
+const LOOK: Record<Stage, { label: string; icon: IconName; tint?: string }> = {
   active: { label: "Active", icon: "calendar", tint: "var(--nx-now)" },
+  ended: { label: "Ended", icon: "calendar" },
   draft: { label: "Draft", icon: "pencil" },
   completed: { label: "Completed", icon: "checkCircle", tint: "var(--nx-ok-fg)" },
   archived: { label: "Archived", icon: "folder" },
@@ -167,11 +195,18 @@ function count(n: number, noun: string): string {
  * an active one has one once its window has closed, because measuring it is
  * what completes it. An archived (reset) cycle and a draft never do.
  *
- * `today` comes from the server's calendar, so it can run a few hours ahead
- * of the reader's. That is harmless: the review screen checks eligibility
- * again and tells an early arrival when the window closes.
+ * `today` is the reader's own date, read in their profile's time zone the way
+ * the review screen reads it, so a cycle is never called Ended (and offered
+ * for review) while its last day is still running where the reader is.
  */
 function isReviewable(cycle: CycleSummary, today: string): boolean {
   if (cycle.status === "completed") return true;
   return cycle.status === "active" && cycle.endsOn < today;
+}
+
+/** An active cycle with a review to open has ended; any other keeps its status. */
+function stageOf(cycle: CycleSummary, today: string): Stage {
+  return cycle.status === "active" && isReviewable(cycle, today)
+    ? "ended"
+    : cycle.status;
 }
