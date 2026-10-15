@@ -39,6 +39,9 @@ export const EFFORT: Record<EffortScale, EffortBounds> = {
  * At or below this a set is close enough to failure to be the kind that drives
  * adaptation. 3 rather than 2: the line is a convention, and drawn one rep too
  * generously it still separates working sets from the warm-up range.
+ *
+ * Not the Hard tap: that is `HARD_BELOW_RIR`, the band a set the lifter called
+ * Hard falls in. This line counts sets near failure for the review's metrics.
  */
 export const HARD_RIR = 3;
 
@@ -118,3 +121,56 @@ export function isHardSet(set: RatedSet | null | undefined): boolean {
   const rir = rirOf(set);
   return rir != null && rir <= HARD_RIR;
 }
+
+/** The three plain taps that replace typing an effort number. */
+export type Feel = "hard" | "right" | "easy";
+
+/**
+ * Where the three feelings meet, in RIR, as half-open bands so no value falls
+ * between them — an RPE of 8.5 is RIR 1.5 and still has to be somebody's:
+ *
+ *   Hard   rir < 2          (RPE above 8: close to failure)
+ *   Right  2 ≤ rir < 4      (RPE 6.5 to 8)
+ *   Easy   rir ≥ 4          (RPE 6 or lighter)
+ *
+ * Right and Easy are inclusive at their lower edge, so the value each tap saves
+ * (`rirForFeel`) sits at the bottom of its own band.
+ */
+export const HARD_BELOW_RIR = 2;
+export const EASY_FROM_RIR = 4;
+
+/**
+ * A set's feeling, or null when it was never rated. Reads RPE through `rirOf`,
+ * so history logged on either scale lands in the same three buckets.
+ */
+export function feelOf(set: RatedSet | null | undefined): Feel | null {
+  const rir = rirOf(set);
+  if (rir == null) return null;
+  if (rir < HARD_BELOW_RIR) return "hard";
+  return rir < EASY_FROM_RIR ? "right" : "easy";
+}
+
+/** The RIR a tap is saved as: Hard 0, Right 2, Easy 4. */
+export function rirForFeel(feel: Feel): number {
+  switch (feel) {
+    case "hard":
+      return 0;
+    case "right":
+      return HARD_BELOW_RIR;
+    case "easy":
+      return EASY_FROM_RIR;
+  }
+}
+
+/**
+ * The release instant of the feel taps. Only sets of workouts that started at
+ * or after it are read as a feeling: before the taps the logger prefilled effort
+ * from the previous set and the plan's target and copied it forward, so a stored
+ * RIR 0 then is leftover input, not somebody saying the set was hard. Older
+ * workouts still feed the review's effort averages.
+ *
+ * Must be the instant the taps are deployed. Set later than the first tap and
+ * that tap is ignored for one workout; set earlier and prefilled history steers
+ * the weight.
+ */
+export const FEEL_TAPS_SINCE = "2026-10-16T00:00:00.000Z";

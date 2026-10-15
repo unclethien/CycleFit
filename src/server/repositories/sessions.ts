@@ -1783,6 +1783,9 @@ export type HistorySetRow = {
   reps: number | null;
   durationSeconds: number | null;
   painFlag: boolean;
+  /** Effort the set was rated with; RPE is converted from its numeric column. */
+  rir: number | null;
+  rpe: number | null;
 };
 
 /**
@@ -1820,6 +1823,8 @@ export async function findExerciseHistory(
       assistedLoadKg: setLogs.assistedLoadKg,
       reps: setLogs.reps,
       durationSeconds: setLogs.durationSeconds,
+      rir: setLogs.rir,
+      rpe: setLogs.rpe,
       painFlag: exerciseLogs.painFlag,
       rank: sql<number>`dense_rank() over (
         partition by ${exerciseLogs.exerciseId}
@@ -1850,8 +1855,9 @@ export async function findExerciseHistory(
       ranked.setLogId,
     );
 
-  return rows.map(({ rank: _rank, setLogId: _setLogId, ...row }) => ({
+  return rows.map(({ rank: _rank, setLogId: _setLogId, rpe, ...row }) => ({
     ...row,
+    rpe: rpe === null ? null : Number(rpe),
     setNumber: row.setNumber ?? 0,
     side: row.side ?? "both",
     isWarmup: row.isWarmup ?? false,

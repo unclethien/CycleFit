@@ -13,7 +13,12 @@ import {
   HARD_RIR,
   avgRir,
   capEffort,
+  EASY_FROM_RIR,
+  FEEL_TAPS_SINCE,
+  HARD_BELOW_RIR,
+  feelOf,
   isHardSet,
+  rirForFeel,
   rirOf,
   stepEffort,
   toScale,
@@ -100,5 +105,56 @@ describe("capEffort", () => {
     expect(capEffort("rpe", 12)).toBe(10);
     expect(capEffort("rpe", 3)).toBe(3);
     expect(capEffort("rir", null)).toBe(null);
+  });
+});
+
+describe("feelOf", () => {
+  it("puts every RIR in exactly one of three half-open bands", () => {
+    expect(HARD_BELOW_RIR).toBe(2);
+    expect(EASY_FROM_RIR).toBe(4);
+    const edges: [number, "hard" | "right" | "easy"][] = [
+      [0, "hard"],
+      [0.5, "hard"],
+      [1.5, "hard"],
+      [1.99, "hard"],
+      [2, "right"],
+      [3, "right"],
+      [3.5, "right"],
+      [3.99, "right"],
+      [4, "easy"],
+      [6, "easy"],
+    ];
+    for (const [rir, feel] of edges) expect(feelOf({ rir }), `rir ${rir}`).toBe(feel);
+  });
+
+  it("reads RPE through RIR, so half-step RPEs have a bucket too", () => {
+    expect(feelOf({ rpe: 10 })).toBe("hard");
+    expect(feelOf({ rpe: 9 })).toBe("hard");
+    expect(feelOf({ rpe: 8.5 })).toBe("hard");
+    expect(feelOf({ rpe: 8 })).toBe("right");
+    expect(feelOf({ rpe: 6.5 })).toBe("right");
+    expect(feelOf({ rpe: 6 })).toBe("easy");
+  });
+
+  it("calls an unrated set nothing, and 0 a rating", () => {
+    expect(feelOf({})).toBeNull();
+    expect(feelOf(null)).toBeNull();
+    expect(feelOf({ rir: null, rpe: null })).toBeNull();
+    expect(feelOf({ rir: 0 })).toBe("hard");
+  });
+
+  it("saves each tap as a value that reads back as the same tap", () => {
+    expect(rirForFeel("hard")).toBe(0);
+    expect(rirForFeel("right")).toBe(2);
+    expect(rirForFeel("easy")).toBe(4);
+    for (const feel of ["hard", "right", "easy"] as const)
+      expect(feelOf({ rir: rirForFeel(feel) })).toBe(feel);
+  });
+});
+
+describe("FEEL_TAPS_SINCE", () => {
+  it("is a valid ISO instant", () => {
+    expect(Number.isNaN(Date.parse(FEEL_TAPS_SINCE))).toBe(false);
+    expect(new Date(FEEL_TAPS_SINCE).toISOString()).toBe(FEEL_TAPS_SINCE);
   });
 });

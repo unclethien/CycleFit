@@ -10,14 +10,15 @@ target as immutable evidence of that session’s intention.
 
 ## Modules
 
-| File                   | Role                                                                                                                                                                                          |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `policies.ts`          | The nine policies, which logging modes each may drive, deload thresholds, default increments, the wave schedule and the share bounds, `policyFor`.                                            |
-| `next-prescription.ts` | `readSession` → `sessionsFor` → `stallCount` → `nextPrescription`; `applyPrescription` lays a prescription over logged sets.                                                                  |
-| `one-rm.ts`            | Epley / Brzycki estimates, the rep cutoff, and `trainingMaxOf` — a maximum discounted to the number percentages are taken of.                                                                 |
-| `effort.ts`            | RIR ↔ RPE and effort labels.                                                                                                                                                                  |
-| `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below), and which strategies need an exercise logged with a load and reps.                                                        |
-| `from-cyclefit.ts`     | The adapter: history rows → engine entries, planned targets → engine config, muscle groups → increment size, and `prescribe`, which adds the one rule the engine does not know (pain, below). |
+| File                   | Role                                                                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `policies.ts`          | The nine policies, which logging modes each may drive, deload thresholds, default increments, the wave schedule and the share bounds, `policyFor`.                                                    |
+| `next-prescription.ts` | `readSession` → `sessionsFor` → `stallCount` → `nextPrescription`; `applyPrescription` lays a prescription over logged sets.                                                                          |
+| `one-rm.ts`            | Epley / Brzycki estimates, the rep cutoff, and `trainingMaxOf` — a maximum discounted to the number percentages are taken of.                                                                         |
+| `effort.ts`            | RIR ↔ RPE, effort labels, the Hard / Right / Easy buckets and the cutover instant.                                                                                                                    |
+| `feel-rule.ts`         | `applyFeel`: a Hard last set holds or lowers an "up" (Effort, below).                                                                                                                                 |
+| `strategy-map.ts`      | CycleFit's `progression_strategy` enum → an openGym policy (below), and which strategies need an exercise logged with a load and reps.                                                                |
+| `from-cyclefit.ts`     | The adapter: history rows → engine entries, planned targets → engine config, muscle groups → increment size, and `prescribe`, which adds the rules the engine does not know (pain and effort, below). |
 
 ## Policies
 
@@ -156,6 +157,61 @@ flag is neither a hit nor a miss, so it neither raises the target nor counts
 toward a deload. With nothing before it the hold names no numbers and the row
 seeds from what was lifted.
 
+## Effort
+
+The set logger asks for one optional tap after a ticked set — Hard, Right or
+Easy — saved as the set's `rir` (Hard 0, Right 2, Easy 4). `effort.ts` turns any
+stored effort, RIR or RPE, back into a bucket with `feelOf`, over half-open
+bands so nothing falls between them: **Hard** is RIR below 2 (RPE above 8),
+**Right** is 2 up to 4 (RPE 6.5 to 8), **Easy** is 4 and up. A set with no
+rating has no feeling; Right means the same as no tap.
+
+`applyFeel` ([`feel-rule.ts`](../src/domain/progression/feel-rule.ts)) runs in
+`prescribe` after the engine, and after the pain rule when pain is not what held
+the target. It only ever makes an `up` more cautious:
+
+- **Which sessions.** The performed sessions the engine itself reads
+  (`isPerformed`, at least one ticked working set) and whose mode matches.
+  "Every rep hit" is the engine's own `ok`. Abandoned workouts are not in the
+  history query, so their taps never count.
+- **Which set.** The highest-numbered completed, non-warm-up set that carries a
+  rating. A one-sided set has a row per side; the harder side speaks for it.
+  When the final set is unrated, the last rated set decides.
+- **Cutover.** Only workouts that started at or after `FEEL_TAPS_SINCE` are read.
+  Before the taps existed the logger prefilled effort from the previous set and
+  the plan's target and copied it forward, so a stored RIR 0 from then is
+  leftover input, not a verdict. Older workouts still feed the review's effort
+  averages. The constant is the instant the taps are deployed.
+- **Outcomes**, only when the engine said `up`:
+  - the last workout ended Hard and the one before it also ended Hard with every
+    rep hit, at the same working weight (within half an increment) → `deload`,
+    one engine increment lower, snapped; when the weight is not above one
+    increment it holds instead;
+  - the last workout ended Hard otherwise → `hold` at the last working weight,
+    with the reps the engine's own hold would aim for;
+  - Right, Easy or no tap → the engine's answer. Easy never adds a second step:
+    hitting every rep already raises the weight one increment.
+- **Left alone.** Missed reps, stall countdowns and deloads, pain, and
+  non-evaluable history keep their own answer and wording. Only loaded `linear`
+  and `double` lifts are covered: `greyskull` (its last set is taken to failure
+  on purpose), bodyweight and assisted work, `repsOnly`, timed work, volume,
+  percentage, training-max and wave lifts are unchanged. Taps are still saved
+  there and feed the review.
+- **Increment.** `stepOf` — the plan's own step, or the default for the unit and
+  body region — shared with the engine, so a drop lands one step lower, snapped to the step.
+
+The two reasons are exported strings, matched by identity like `PAIN_HOLD_WHY`:
+`FEEL_HOLD_WHY` and the `FEEL_DROP_WHY` template. The review maps the first to
+`felt_hard` on a `keep`, and the second to a `decrease_weight` with `felt_hard` —
+never `missed_target` or `deload_due`.
+
+Limits: the review sees only its cycle's workouts while Today sees the last
+eight, so the two can disagree about the second Hard in a row near a cycle
+boundary. A workout finished offline and the next one started before the device
+syncs uses the older target, because prescriptions are built on the server and
+frozen at start. No progression version is bumped: prescriptions are derived on
+read, and cached snapshots keep the old target until they refresh.
+
 ## Where it runs
 
 `src/server/services/workout-prescriptions.ts` computes one prescription per
@@ -200,8 +256,8 @@ No per-set load is generated, and recorded values always win.
 ## Estimated 1RM and effort
 
 `one-rm.ts`: Epley `w × (1 + r/30)` (default) and Brzycki `w × 36/(37 − r)`;
-reps above twelve are not estimated. `effort.ts` converts RIR and RPE and labels
-effort.
+reps above twelve are not estimated. `effort.ts` converts RIR and RPE, labels
+effort and buckets it (see Effort above).
 
 ## Records at finish
 
@@ -256,9 +312,11 @@ session rather than reimplementing the rules.
 numbers, plus edge cases, the strategy map over the whole enum, the adapter and
 the pain rule. `tests/unit/progression-{percentage,training-max,volume,wave}.test.ts`
 take each percentage rule through first, up, hold, deload, both units, the
-plan-target bounds and a missing reference.
+plan-target bounds and a missing reference. `tests/unit/progression/feel-rule.test.ts`
+pins the effort rule over `prescribe`.
 `tests/integration/progression-strategies.test.ts` puts a training-max exercise
 through two logged sessions and a review, with and without a stated max.
 `tests/integration/workout-prescriptions.test.ts` drives fixture
-exercises to up / hold / deload / pain-hold through real logged sessions and
-checks the snapshot carries the result in the profile's unit.
+exercises to up / hold / deload / pain-hold through real logged sessions,
+checks the snapshot carries the result in the profile's unit, and proves the
+Hard hold, the Hard drop, the cutover and the abandoned-workout exclusion.
