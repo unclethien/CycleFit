@@ -502,6 +502,11 @@ describe("the fallback ladder", () => {
 
 describe("approving a generated cycle", () => {
   it("rechecks an explicit weekly count changed after drafting", async () => {
+    // A Monday, so the cycle's two weeks are its first and last seven days: a
+    // later weekday would start a short first week that ends on Sunday. Only
+    // the Date is faked: the pool's driver still needs real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-12T17:00:00Z"));
     const cycleId = await generate();
     const preferences = await findPreferences(userId);
     if (!preferences) throw new Error("expected preferences");
