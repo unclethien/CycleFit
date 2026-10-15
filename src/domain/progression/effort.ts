@@ -200,7 +200,7 @@ export function targetRirOf(row: {
  * that tap is ignored for one workout; set earlier and prefilled history steers
  * the weight.
  */
-export const FEEL_TAPS_SINCE = "2026-10-16T00:00:00.000Z";
+export const FEEL_TAPS_SINCE = "2026-10-15T19:00:00.000Z";
 
 /*
  * The two reasons the feel rule gives. Here rather than in `feel-rule.ts` so the
