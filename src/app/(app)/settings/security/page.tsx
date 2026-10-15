@@ -5,7 +5,7 @@ import { requirePageUser } from "@/server/auth/middleware";
 import { hasPassword } from "@/server/auth/password";
 import { db } from "@/server/db/client";
 
-export const metadata: Metadata = { title: "Security" };
+export const metadata: Metadata = { title: "Sign-in and security" };
 export const dynamic = "force-dynamic";
 
 /**

@@ -75,6 +75,11 @@ let sent: { url: string; method: string | undefined; body: unknown }[] = [];
 let putStatus = 200;
 let getStatus = 200;
 let accountStatus = 200;
+/** How the account signs in, as the page reads it on the server. */
+let signIn: { hasPassword: boolean; passkeys: number } | null = {
+  hasPassword: true,
+  passkeys: 1,
+};
 
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
@@ -158,6 +163,7 @@ function renderScreen(
         displayName="Sam"
         version="0.1.0"
         notice="CycleFit is derived from openGym."
+        signIn={signIn}
       />
       <Sheets />
     </QueryClientProvider>,
@@ -188,6 +194,7 @@ beforeEach(() => {
   putStatus = 200;
   getStatus = 200;
   accountStatus = 200;
+  signIn = { hasPassword: true, passkeys: 1 };
   localStorage.clear();
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.accent;
@@ -637,6 +644,38 @@ describe("preferences screen", () => {
 
     expect(await screen.findByText("Name already taken.")).toBeDefined();
     expect(screen.getByTestId("account-name-input")).toBeDefined();
+  });
+
+  it("describes how the account signs in from its real methods", async () => {
+    signIn = { hasPassword: true, passkeys: 0 };
+    renderScreen();
+    const passwordOnly = screen.getByTestId("account-name").textContent ?? "";
+    expect(passwordOnly).toContain("Signs in with a password");
+    expect(passwordOnly.toLowerCase()).not.toContain("passkey");
+    expect(screen.getByTestId("security-link").textContent).toContain(
+      "Sign-in and security",
+    );
+    cleanup();
+
+    signIn = { hasPassword: false, passkeys: 2 };
+    renderScreen();
+    const passkeysOnly = screen.getByTestId("account-name").textContent ?? "";
+    expect(passkeysOnly).toContain("Signs in with 2 passkeys");
+    expect(passkeysOnly.toLowerCase()).not.toContain("password");
+    cleanup();
+
+    signIn = { hasPassword: true, passkeys: 1 };
+    renderScreen();
+    expect(screen.getByTestId("account-name").textContent).toContain(
+      "Signs in with a password and a passkey",
+    );
+    cleanup();
+
+    // Unread, the row claims no method at all.
+    signIn = null;
+    renderScreen();
+    expect(screen.getByTestId("account-name").textContent).toContain("Tap to rename");
+    expect(screen.getByTestId("account-name").textContent).not.toMatch(/Signs in/);
   });
 
   it("keeps the account and about rows whatever the read does", async () => {

@@ -84,9 +84,13 @@ test.describe("password and passkey authentication", () => {
 
       // --- session survives a reload, and security settings ---------------
       await page.goto("/settings/security");
-      await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Sign-in and security" }),
+      ).toBeVisible();
       await page.reload();
-      await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Sign-in and security" }),
+      ).toBeVisible();
 
       await expect(page.getByTestId("username-row")).toContainText(FIRST_USER.username);
       await expect(page.getByTestId("password-row")).toContainText("Set");

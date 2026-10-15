@@ -138,7 +138,12 @@ describe("a continuation that lands after the account changed", () => {
     );
     render(
       <QueryClientProvider client={client()}>
-        <PreferencesScreen displayName="A" version="0.1.0" notice={null} />
+        <PreferencesScreen
+          displayName="A"
+          version="0.1.0"
+          notice={null}
+          signIn={{ hasPassword: true, passkeys: 0 }}
+        />
       </QueryClientProvider>,
     );
 
@@ -173,7 +178,12 @@ describe("a continuation that lands after the account changed", () => {
     );
     render(
       <QueryClientProvider client={client()}>
-        <PreferencesScreen displayName="A" version="0.1.0" notice={null} />
+        <PreferencesScreen
+          displayName="A"
+          version="0.1.0"
+          notice={null}
+          signIn={{ hasPassword: true, passkeys: 0 }}
+        />
       </QueryClientProvider>,
     );
 
@@ -195,7 +205,12 @@ describe("a continuation that lands after the account changed", () => {
     );
     render(
       <QueryClientProvider client={client()}>
-        <PreferencesScreen displayName="A" version="0.1.0" notice={null} />
+        <PreferencesScreen
+          displayName="A"
+          version="0.1.0"
+          notice={null}
+          signIn={{ hasPassword: true, passkeys: 0 }}
+        />
         <Sheets />
       </QueryClientProvider>,
     );

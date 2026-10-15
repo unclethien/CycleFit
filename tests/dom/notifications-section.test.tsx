@@ -243,7 +243,12 @@ describe("a deployment with the flag off", () => {
     // `ENABLE_PUSH` is off.
     render(
       <QueryClientProvider client={queryClient}>
-        <PreferencesScreen displayName="Sam" version="0.1.0" notice={null} />
+        <PreferencesScreen
+          displayName="Sam"
+          version="0.1.0"
+          notice={null}
+          signIn={{ hasPassword: true, passkeys: 0 }}
+        />
       </QueryClientProvider>,
     );
 

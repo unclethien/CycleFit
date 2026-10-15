@@ -153,6 +153,13 @@ afterEach(() => {
 });
 
 describe("security screen", () => {
+  it("carries the same name as the Settings row that opens it", () => {
+    renderScreen();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Sign-in and security",
+    );
+  });
+
   it("lists passkeys as rows and renames one through its sheet", async () => {
     const user = userEvent.setup();
     renderScreen();

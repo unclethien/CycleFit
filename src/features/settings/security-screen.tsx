@@ -170,7 +170,7 @@ export function SecurityScreen({
           <Icon name="chevronLeft" />
         </Link>
         <div>
-          <h1>Security</h1>
+          <h1>Sign-in and security</h1>
           <p className="nx-pagehdr-sub">
             Signed in as {displayName}
             {isAdmin ? " · administrator" : ""}
