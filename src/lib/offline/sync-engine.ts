@@ -492,7 +492,7 @@ export class SyncEngine {
         // posting something the server will certainly refuse — and rather than
         // dropping it, because §11 forbids losing work silently.
         await markFailed(this.db, op.seq, {
-          error: "This queued change is no longer readable by this version of the app.",
+          error: "This change can't be read by this version of the app.",
           now: this.now(),
         });
         return { sent, halt: "failed" };

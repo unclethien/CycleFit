@@ -65,7 +65,7 @@ export function WorkoutRecovery({
     const current = await db.pendingOps.where("opId").equals(op.opId).first();
     if (!current || !isRecoverablePlannedStart(current))
       throw new Error(
-        "This queued workout changed. Close this sheet and review it again.",
+        "This workout changed while it waited to sync. Close this sheet and review it again.",
       );
     return toOperation(current) as StartSessionOperation;
   }
@@ -107,7 +107,7 @@ export function WorkoutRecovery({
           response.alreadyApplied.entityId !== operation.entityId
         )
           throw new Error(
-            "The server returned a different workout. Keep this workout queued.",
+            "The server returned a different workout. Keep this workout on this phone.",
           );
         setReview({
           operation,
@@ -119,7 +119,7 @@ export function WorkoutRecovery({
           setReview(null);
           setSelected("");
           throw new Error(
-            "This queued workout changed. Review its original schedule again.",
+            "This workout changed while it waited to sync. Review its original schedule again.",
           );
         }
         if (!review.alreadyApplied) {
@@ -136,7 +136,7 @@ export function WorkoutRecovery({
           );
           if (result.entityId !== operation.entityId)
             throw new Error(
-              "The server returned a different workout. Keep this workout queued.",
+              "The server returned a different workout. Keep this workout on this phone.",
             );
         }
         // Server success is durable. Retrying uses the original ledger key, even
@@ -157,7 +157,7 @@ export function WorkoutRecovery({
       setError(
         caught instanceof Error
           ? caught.message
-          : "Recovery could not be confirmed. Your queued workout is still retained.",
+          : "Recovery couldn't be confirmed. Your workout is still saved on this phone.",
       );
     } finally {
       clearTimeout(timeout);
@@ -202,8 +202,8 @@ export function WorkoutRecovery({
               role="status"
               className="text-[length:var(--nx-fs-secondary)] leading-snug"
             >
-              No preserved schedule matches. Keep this workout queued; nothing has been
-              discarded.
+              No preserved schedule matches. Keep this workout on this phone; nothing
+              has been discarded.
             </p>
           ) : null}
           {review.alreadyApplied ? (
@@ -211,7 +211,7 @@ export function WorkoutRecovery({
               role="status"
               className="text-[length:var(--nx-fs-secondary)] leading-snug"
             >
-              This start is already saved. Retry its remaining queued changes.
+              This start is already saved. Retry its remaining changes.
             </p>
           ) : null}
           <Button
@@ -225,7 +225,7 @@ export function WorkoutRecovery({
       ) : null}
       {error ? (
         <p className="nx-field-error" role="alert">
-          {error} Your queued changes are retained.
+          {error} Your changes are still saved on this phone.
         </p>
       ) : null}
       {reauth ? (

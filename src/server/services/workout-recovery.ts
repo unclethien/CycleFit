@@ -98,7 +98,7 @@ async function exactPrior(
     prior.result === null
   )
     return reject(
-      "That operation does not match the saved workout. Keep the original operation queued.",
+      "That change does not match the saved workout. Keep the original change on this phone.",
     );
   return prior.result as OperationResult;
 }
@@ -155,7 +155,7 @@ async function candidatesFor(
     .limit(1);
   if (active)
     return reject(
-      "Resolve the active workout normally before recovering this queued workout.",
+      "Resolve the active workout normally before recovering this workout.",
     );
   const eligible: CycleRevisionSnapshot[] = [];
   for (const snapshot of snapshots) {
@@ -177,7 +177,7 @@ async function candidatesFor(
   }
   if (eligible.length === 0)
     return reject(
-      "No preserved original plan can safely match this workout. Keep every queued operation for reconciliation.",
+      "No preserved original plan can safely match this workout. Keep every change on this phone for reconciliation.",
     );
   return eligible;
 }
@@ -289,7 +289,7 @@ export async function recoverWorkout(
       );
       if (!snapshot)
         return reject(
-          "The selected original plan is no longer recoverable. Keep this workout queued.",
+          "The selected original plan is no longer recoverable. Keep this workout on this phone.",
         );
       const started = await startRecoveredSession(tx, userId, operation, snapshot);
       if (!started.ok) throw new RecoveryRejected(started.reason, started.message);
@@ -319,7 +319,7 @@ export async function recoverWorkout(
         status: "rejected",
         reason: "conflict",
         message:
-          "A workout or one of its original identifiers is already recorded. Keep this workout queued.",
+          "A workout or one of its original identifiers is already recorded. Keep this workout on this phone.",
       };
     throw error;
   }

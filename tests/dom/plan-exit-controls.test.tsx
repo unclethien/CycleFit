@@ -106,7 +106,7 @@ describe("PlanExitControls", () => {
       (screen.getByTestId("plan-delete-begin") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("plan-exit-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 
@@ -181,7 +181,7 @@ describe("PlanExitControls", () => {
     });
     await user.click(screen.getByTestId("plan-end-confirmed"));
     expect((await screen.findByTestId("plan-exit-error")).textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
     expect(sent).toEqual([]);
   });
@@ -226,7 +226,7 @@ describe("PlanExitControls", () => {
         (screen.getByTestId("plan-end-confirmed") as HTMLButtonElement).disabled,
       ).toBe(true);
       expect(screen.getByTestId("plan-exit-gate").textContent).toContain(
-        "Finish syncing",
+        "Wait until this phone",
       );
     });
 

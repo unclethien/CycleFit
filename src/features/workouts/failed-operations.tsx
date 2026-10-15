@@ -289,7 +289,7 @@ function FailedOperationsSheet({
                   setRecovering(busy);
                 }}
                 onRecovered={() => {
-                  toast("Recovery accepted. Remaining changes are syncing.");
+                  toast("Recovered. Your other changes are saving.");
                   close();
                 }}
               />

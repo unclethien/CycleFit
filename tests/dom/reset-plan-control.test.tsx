@@ -159,7 +159,7 @@ describe("ResetPlanControl", () => {
       true,
     );
     expect(screen.getByTestId("reset-plan-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 

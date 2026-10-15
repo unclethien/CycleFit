@@ -491,8 +491,8 @@ export const PLAN_CONTROL_UNAVAILABLE: Record<
   Exclude<PlanControlAvailability, "ready">,
   string
 > = {
-  unknown: "Checking this device's queued changes…",
-  syncing: "Finish syncing this device's changes before changing your plan.",
+  unknown: "Checking for changes still on this phone…",
+  syncing: "Wait until this phone's changes are saved before changing your plan.",
   offline: "Plan changes need a connection. Your workouts still log offline.",
   reauth: "Sign in again before changing your plan.",
 };

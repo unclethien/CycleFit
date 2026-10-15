@@ -32,7 +32,7 @@ import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-u
 /** Where the explanations came from, so a sentence has an author. */
 const SOURCE_NOTE: Record<"ai" | "deterministic" | "manual", string> = {
   ai: "Each line carries the model's own reason for the change.",
-  deterministic: "Each line carries the engine's reason for the change.",
+  deterministic: "Each line carries the standard plan's reason for the change.",
   manual: "Each line carries the reason recorded with the change.",
 };
 

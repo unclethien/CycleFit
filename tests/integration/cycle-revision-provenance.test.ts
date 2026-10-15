@@ -316,7 +316,7 @@ describe("cycle revisions and original start provenance", () => {
         status: "rejected",
         reason: "conflict",
         message:
-          "The time-budget proof describes a different workout. Keep this workout queued.",
+          "The time-budget proof describes a different workout. Keep this workout on this phone.",
       });
       expect(await db.select().from(workoutSessions)).toHaveLength(0);
     }

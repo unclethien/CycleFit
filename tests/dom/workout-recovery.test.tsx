@@ -364,7 +364,7 @@ describe("explicit original-workout recovery", () => {
     const changedRows = await listAllOps(db);
     fireEvent.click(screen.getByRole("button", { name: "Confirm recovery" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "queued workout changed",
+      "changed while it waited to sync",
     );
     expect(network).toHaveBeenCalledTimes(1);
     expect(await listAllOps(db)).toEqual(changedRows);
@@ -379,7 +379,7 @@ describe("explicit original-workout recovery", () => {
     const remaining = await listAllOps(db);
     fireEvent.click(screen.getByRole("button", { name: "Confirm recovery" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "queued workout changed",
+      "changed while it waited to sync",
     );
     expect(network).toHaveBeenCalledTimes(1);
     expect(await listAllOps(db)).toEqual(remaining);
@@ -448,7 +448,7 @@ describe("explicit original-workout recovery", () => {
     await waitFor(() => expect(network).toHaveBeenCalledTimes(2));
     await act(async () => expire());
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Your queued changes are retained.",
+      "Your changes are still saved on this phone.",
     );
     expect(await listAllOps(db)).toEqual(originalRows);
     network.mockResolvedValueOnce(

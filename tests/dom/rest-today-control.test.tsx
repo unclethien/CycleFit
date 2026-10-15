@@ -199,7 +199,7 @@ describe("RestTodayControl", () => {
       (screen.getByTestId("rest-today-preview") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("rest-today-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 
@@ -275,7 +275,7 @@ describe("RestTodayControl", () => {
     await user.click(screen.getByTestId("rest-today-confirm"));
     const error = await screen.findByTestId("rest-today-error");
 
-    expect(error.textContent).toContain("Finish syncing");
+    expect(error.textContent).toContain("Wait until this phone");
     expect(sent.map((call) => call.url)).toEqual([
       `/api/cycles/${CYCLE_ID}/changes/preview`,
     ]);

@@ -224,7 +224,7 @@ export async function reclaimStuckSends(db: OfflineDb, now: number): Promise<num
   for (const op of stranded) {
     await db.pendingOps.update(op.seq, {
       status: "pending",
-      lastError: "Interrupted before the server answered; queued again.",
+      lastError: "Interrupted before the server answered; it will try again.",
       lastAttemptAt: now,
     });
   }
