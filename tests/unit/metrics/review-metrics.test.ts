@@ -756,25 +756,32 @@ describe("effort", () => {
     expect(rowFor(metrics, PUSH_UP).avgRir).toBe(2);
   });
 
-  it("counts only performed working sets as ratable", () => {
+  it("counts a workout as rated when any performed working set was rated", () => {
     const rows = [
-      setRow(0, { loadKg: 60, reps: 5, warmup: true, rir: 6 }),
-      setRow(1, { loadKg: 100, reps: 5, rir: 3 }),
-      setRow(2, { loadKg: 100, reps: 5, rir: 1 }),
-      setRow(3, { loadKg: 100, reps: 5, done: false, rir: 0 }),
-      setRow(4, { loadKg: 100, reps: 4 }),
-    ].map((set) => ({
-      ...set,
+      // Workout one: a warm-up and an unticked set carry ratings that never count,
+      // and the two working sets are rated at least once.
+      ["w1", setRow(0, { loadKg: 60, reps: 5, warmup: true, rir: 6 })],
+      ["w1", setRow(1, { loadKg: 100, reps: 5, rir: 3 })],
+      ["w1", setRow(2, { loadKg: 100, reps: 5 })],
+      ["w1", setRow(3, { loadKg: 100, reps: 5, done: false, rir: 0 })],
+      // Workout two: three sets, one tap.
+      ["w2", setRow(1, { loadKg: 100, reps: 5 })],
+      ["w2", setRow(2, { loadKg: 100, reps: 5, rir: 1 })],
+      ["w2", setRow(3, { loadKg: 100, reps: 5 })],
+      // Workout three: performed, never rated.
+      ["w3", setRow(1, { loadKg: 100, reps: 4 })],
+    ].map(([sessionId, set]) => ({
+      ...(set as ReviewSetInput),
       exerciseId: SQUAT,
-      sessionId: "s",
+      sessionId: sessionId as string,
       startedAt: "2026-08-24T17:00:00Z",
       painFlag: false,
     }));
-    // Three performed working sets, two rated: (3 + 1) / 2 = 2.
+    // Three workouts performed, two with a tap: (3 + 1) / 2 = 2.
     expect(summariseEffort(rows)).toEqual({
       avgRir: 2,
-      ratableSets: 3,
-      ratedSets: 2,
+      ratableWorkouts: 3,
+      ratedWorkouts: 2,
     });
   });
 });
@@ -784,58 +791,147 @@ describe("missing data", () => {
     expect(computeReviewMetrics(baseline()).missingData).toEqual([]);
   });
 
-  it("reports effort when fewer than half the performed sets were rated", () => {
-    // Ten performed working sets, four rated: 4 < 5.
+  it("reports effort when fewer than half the performed workouts were rated", () => {
+    // Ten workouts performed, four rated: 4 < 5.
     expect(
       computeMissingData({
-        exercises: [
-          {
-            modality: "strength",
-            sessions: 2,
-            effort: { avgRir: 2, ratableSets: 10, ratedSets: 4 },
-            loadLogged: true,
-          },
-        ],
+        exercises: [{ modality: "strength", sessions: 2, loadLogged: true }],
+        effort: { ratableWorkouts: 10, ratedWorkouts: 4 },
         checkins: 1,
       }),
     ).toEqual(["effort"]);
   });
 
-  it("does not report effort when exactly half the sets were rated", () => {
+  it("does not report effort when exactly half the workouts were rated", () => {
     expect(
       computeMissingData({
-        exercises: [
-          {
-            modality: "strength",
-            sessions: 2,
-            effort: { avgRir: 2, ratableSets: 10, ratedSets: 5 },
-            loadLogged: true,
-          },
-        ],
+        exercises: [{ modality: "strength", sessions: 2, loadLogged: true }],
+        effort: { ratableWorkouts: 10, ratedWorkouts: 5 },
         checkins: 1,
       }),
     ).toEqual([]);
   });
 
+  it("does not report effort when every workout carries a single tap", () => {
+    // Six sets a workout, one tapped: a third of the sets, all of the workouts.
+    const rows = ["w1", "w2", "w3"].flatMap((sessionId) =>
+      [0, 1, 2, 3, 4, 5].map((index) => ({
+        ...setRow(index, { loadKg: 100, reps: 5, ...(index === 5 ? { rir: 2 } : {}) }),
+        exerciseId: SQUAT,
+        sessionId,
+        startedAt: "2026-08-24T17:00:00Z",
+        painFlag: false,
+      })),
+    );
+    expect(
+      computeMissingData({
+        exercises: [{ modality: "strength", sessions: 3, loadLogged: true }],
+        effort: summariseEffort(rows),
+        checkins: 1,
+      }),
+    ).toEqual([]);
+  });
+
+  it("counts workouts, not exercises, when every workout carries one tap across several exercises", () => {
+    // Three workouts of three exercises, one tap a workout on the squat. Counted per
+    // exercise that is nine ratable against three rated; counted per workout it is
+    // three against three.
+    const offsets = [0, 2, 4];
+    const dipSlot = (offset: number): ReviewPlannedExerciseInput => ({
+      ...squatSlot(offset),
+      id: `dip-${offset}`,
+      exerciseId: DIP,
+      position: 2,
+      name: "Dip",
+    });
+    const days = Array.from({ length: 14 }, (_, offset) =>
+      offsets.includes(offset)
+        ? workoutDay(offset, [squatSlot(offset), pushUpSlot(offset), dipSlot(offset)])
+        : restDay(offset),
+    );
+    const sessions = offsets.map((offset, index) =>
+      session({
+        id: `w${index}`,
+        workoutDayId: `day-${offset}`,
+        startedAt: `2026-08-${24 + offset}T17:00:00Z`,
+        logs: [
+          exerciseLog({
+            exerciseId: SQUAT,
+            plannedExerciseId: `squat-${offset}`,
+            sets: [
+              { loadKg: 100, reps: 5 },
+              { loadKg: 100, reps: 5 },
+              { loadKg: 100, reps: 5, rir: 2 },
+            ],
+          }),
+          exerciseLog({
+            exerciseId: PUSH_UP,
+            plannedExerciseId: `push-up-${offset}`,
+            sets: [{ reps: 12 }, { reps: 12 }, { reps: 12 }],
+          }),
+          exerciseLog({
+            exerciseId: DIP,
+            plannedExerciseId: `dip-${offset}`,
+            sets: [
+              { loadKg: 20, reps: 5 },
+              { loadKg: 20, reps: 5 },
+              { loadKg: 20, reps: 5 },
+            ],
+          }),
+        ],
+      }),
+    );
+    const input = cycle({ days, sessions, checkins: CHECKINS });
+    expect(computeReviewMetrics(input).missingData).toEqual([]);
+  });
+
+  it("reports effort when most workouts across several exercises carry no tap", () => {
+    const offsets = [0, 2, 4];
+    const days = Array.from({ length: 14 }, (_, offset) =>
+      offsets.includes(offset)
+        ? workoutDay(offset, [squatSlot(offset)])
+        : restDay(offset),
+    );
+    // Only the first of three workouts is rated.
+    const sessions = offsets.map((offset, index) =>
+      session({
+        id: `w${index}`,
+        workoutDayId: `day-${offset}`,
+        startedAt: `2026-08-${24 + offset}T17:00:00Z`,
+        logs: [
+          exerciseLog({
+            exerciseId: SQUAT,
+            plannedExerciseId: `squat-${offset}`,
+            sets: [{ loadKg: 100, reps: 5, ...(index === 0 ? { rir: 2 } : {}) }],
+          }),
+        ],
+      }),
+    );
+    const input = cycle({ days, sessions, checkins: CHECKINS });
+    expect(computeReviewMetrics(input).missingData).toEqual(["effort"]);
+  });
+
   it("reports load for a loadable exercise logged with none, and never for bodyweight", () => {
-    const effort = { avgRir: 2, ratableSets: 6, ratedSets: 6 };
+    const effort = { ratableWorkouts: 6, ratedWorkouts: 6 };
     expect(
       computeMissingData({
         exercises: [
-          { modality: "strength", sessions: 2, effort, loadLogged: false },
-          { modality: "bodyweight", sessions: 2, effort, loadLogged: false },
-          { modality: "timed", sessions: 2, effort, loadLogged: false },
+          { modality: "strength", sessions: 2, loadLogged: false },
+          { modality: "bodyweight", sessions: 2, loadLogged: false },
+          { modality: "timed", sessions: 2, loadLogged: false },
         ],
+        effort,
         checkins: 1,
       }),
     ).toEqual(["load"]);
     expect(
       computeMissingData({
         exercises: [
-          { modality: "bodyweight", sessions: 2, effort, loadLogged: false },
+          { modality: "bodyweight", sessions: 2, loadLogged: false },
           // Never performed: nothing was recorded because nothing happened.
-          { modality: "strength", sessions: 0, effort, loadLogged: false },
+          { modality: "strength", sessions: 0, loadLogged: false },
         ],
+        effort,
         checkins: 1,
       }),
     ).toEqual([]);

@@ -460,6 +460,9 @@ describe("onboarding form", () => {
 
     await fillAboutYou(user);
     await continueStep(user);
+    // No rating scale is asked for: every set is rated Hard, Right or Easy.
+    expect(screen.queryByTestId("effort-scale")).toBeNull();
+    expect(screen.queryByText("Effort per set")).toBeNull();
     await fillYourWeek(user);
     await continueStep(user);
     // The designed flow: name the gym, then trim what it got wrong.
@@ -483,6 +486,8 @@ describe("onboarding form", () => {
       maxWorkoutMinutes: 75,
       equipmentSlugs: ["barbell"],
     });
+    // The stored scale is not the app's to send: omission keeps what is stored.
+    expect(sent[0]?.body).not.toHaveProperty("effortScale");
 
     // Nothing planned yet, so the answers become a first cycle to review.
     await waitFor(() =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FEEL_DROP_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import type { Prescription } from "@/domain/progression/next-prescription";
 import { assembleAllowedActions } from "@/domain/review/allowed-actions";
@@ -294,11 +295,14 @@ function previousCycle(
   };
 }
 
-function review(previous: ReviewCycleStructure): AllowedActionView[] {
+function review(
+  previous: ReviewCycleStructure,
+  prescriptions: ReadonlyMap<string, Prescription> = PRESCRIPTIONS,
+): AllowedActionView[] {
   return assembleAllowedActions({
     metrics: metrics(),
     cycle: previous,
-    prescriptions: PRESCRIPTIONS,
+    prescriptions,
     dayCompletions: previous.days
       .filter((day) => !day.isRest)
       .map((day) => ({
@@ -312,11 +316,14 @@ function review(previous: ReviewCycleStructure): AllowedActionView[] {
   });
 }
 
-function draft(previous = previousCycle()): {
+function draft(
+  previous = previousCycle(),
+  prescriptions: ReadonlyMap<string, Prescription> = PRESCRIPTIONS,
+): {
   payload: PlanDraftPayload;
   actions: AllowedActionView[];
 } {
-  const actions = review(previous);
+  const actions = review(previous, prescriptions);
   return {
     payload: buildDeterministicDraft({ previous, actions, startsOn: STARTS_ON }),
     actions,
@@ -407,6 +414,56 @@ describe("buildDeterministicDraft", () => {
     );
     expect(plan.error?.message ?? "ok").toBe("ok");
     expect(plan.success).toBe(true);
+  });
+
+  it("turns a draft's RPE target into an RIR when it becomes a plan row", () => {
+    const { payload } = draft();
+    const withRpe: PlanDraftPayload = {
+      ...payload,
+      days: payload.days.map((day) => ({
+        ...day,
+        exercises: day.exercises.map((exercise) => ({
+          ...exercise,
+          targetRir: exercise.exerciseId === BENCH ? null : exercise.targetRir,
+          targetRpe: exercise.exerciseId === BENCH ? 8.5 : null,
+        })),
+      })),
+    };
+    const plan = cyclePlanSchema.safeParse(
+      toCyclePlan(withRpe, { startsOn: STARTS_ON, newId: minter(5000) }),
+    );
+
+    expect(plan.error?.message ?? "ok").toBe("ok");
+    const rows = plan.data?.days.flatMap((day) => day.exercises) ?? [];
+    const bench = rows.filter((row) => row.exerciseId === BENCH);
+    expect(bench.length).toBeGreaterThan(0);
+    for (const row of bench)
+      expect(row).toMatchObject({ targetRir: 2, targetRpe: null });
+    for (const row of rows) expect(row.targetRpe).toBeNull();
+  });
+
+  it("carries an old RPE target forward as the RIR it is, and never an RPE", () => {
+    const previous = previousCycle({
+      days: days().map((day) => ({
+        ...day,
+        exercises: day.exercises.map((exercise) =>
+          exercise.exerciseId === BENCH
+            ? { ...exercise, targetRir: null, targetRpe: 8 }
+            : exercise.exerciseId === SQUAT
+              ? { ...exercise, targetRir: 3, targetRpe: 9 }
+              : exercise,
+        ),
+      })),
+    });
+    const { payload } = draft(previous);
+
+    // RPE 8 is RIR 2.
+    expect(rowFor(payload, BENCH)).toMatchObject({ targetRir: 2, targetRpe: null });
+    // A row's own RIR wins over a stray RPE beside it.
+    expect(rowFor(payload, SQUAT)).toMatchObject({ targetRir: 3, targetRpe: null });
+    for (const exercise of payload.days.flatMap((day) => day.exercises))
+      expect(exercise.targetRpe).toBeNull();
+    expect(storedPlanDraftSchema.safeParse(payload).success).toBe(true);
   });
 
   it("keeps its own title cap in step with the draft schema", () => {
@@ -553,6 +610,22 @@ describe("buildDeterministicDraft", () => {
 
     expect(payload.summary).toBe(
       "The same 14 days, order and exercises as last cycle. Targets: 3 up, 2 held, 1 deloaded, 1 held while pain settles.",
+    );
+  });
+
+  it("counts a step down for two Hard workouts apart from a stalled deload", () => {
+    const stepped = new Map(PRESCRIPTIONS).set(SQUAT, {
+      policy: "linear",
+      kind: "deload",
+      weight: 90,
+      why: [FEEL_DROP_WHY, 10, "kg"],
+    });
+    const { payload } = draft(previousCycle(), stepped);
+
+    // The weight still comes down; only the words differ.
+    expect(rowFor(payload, SQUAT).targetLoadKg).toBe(90);
+    expect(payload.summary).toBe(
+      "The same 14 days, order and exercises as last cycle. Targets: 3 up, 2 held, 0 deloaded, 1 stepped down, 1 held while pain settles.",
     );
   });
 

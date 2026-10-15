@@ -138,9 +138,14 @@ export const onboardingSchema = z
   .object({
     unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
 
-    effortScale: z.enum(EFFORT_SCALES, {
-      error: "Pick how you rate effort.",
-    }),
+    /**
+     * No screen asks any more: every lifter rates a set Hard, Right or Easy. An
+     * older client may still send the scale, and an omission keeps what is
+     * stored rather than resetting it.
+     */
+    effortScale: z
+      .enum(EFFORT_SCALES, { error: "Pick how you rate effort." })
+      .optional(),
 
     primaryGoal: primaryGoalSchema,
 

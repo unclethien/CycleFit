@@ -30,12 +30,10 @@ import { NotificationsSection } from "@/features/settings/notifications-section"
 import { applyAppearance } from "@/features/ui/theme";
 import { activeAccount, isAccountCurrent } from "@/lib/auth/active-account";
 import {
-  EFFORT_SCALE_LABELS,
   TRAINING_EXPERIENCE_LABELS,
   UNIT_SYSTEM_LABELS,
 } from "@/lib/onboarding/labels";
 import {
-  EFFORT_SCALES,
   MAX_GOAL_LENGTH,
   TRAINING_EXPERIENCES,
   UNIT_SYSTEMS,
@@ -68,11 +66,6 @@ type PreferencesPayload = { preferences: Preferences; equipment: EquipmentOption
 const UNIT_OPTIONS = UNIT_SYSTEMS.map((unit) => ({
   value: unit,
   label: unit === "metric" ? "kg" : "lb",
-}));
-
-const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
-  value: scale,
-  label: scale.toUpperCase(),
 }));
 
 const EXPERIENCE_OPTIONS = TRAINING_EXPERIENCES.map((level) => ({
@@ -259,10 +252,14 @@ function PreferencesForm({
 }) {
   const queryClient = useQueryClient();
 
+  // The stored scale is not part of the form: no screen sets it, so a save
+  // never sends it and the stored value stays as it is.
+  const { effortScale: _storedScale, ...editable } = initial;
+
   const form = useForm<PreferencesInput, unknown, Preferences>({
     resolver: zodResolver(preferencesSchema),
     defaultValues: {
-      ...initial,
+      ...editable,
       ...withCoachDefaults(initial),
       // A profile that predates the question has no experience stored; the
       // onboarding form shows the same first level rather than a blank row.
@@ -271,7 +268,6 @@ function PreferencesForm({
   });
 
   const unitSystem = useWatch({ control: form.control, name: "unitSystem" });
-  const effortScale = useWatch({ control: form.control, name: "effortScale" });
   const restSeconds = useWatch({
     control: form.control,
     name: "restTimerDefaultSeconds",
@@ -491,19 +487,6 @@ function PreferencesForm({
             options={UNIT_OPTIONS}
             value={unitSystem}
             onChange={(value) => form.setValue("unitSystem", value, write)}
-          />
-        </Row>
-        <Row
-          icon="flame"
-          title="Effort per set"
-          subtitle={EFFORT_SCALE_LABELS[effortScale]}
-        >
-          <Segmented
-            aria-label="Effort per set"
-            testId="preferences-effort-scale"
-            options={EFFORT_OPTIONS}
-            value={effortScale}
-            onChange={(value) => form.setValue("effortScale", value, write)}
           />
         </Row>
       </Section>

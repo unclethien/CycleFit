@@ -28,9 +28,16 @@ import type {
  * message, the conversation so far, the goal, a restriction, the coach's own
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
+ *
+ * Version eight stops sending the stored effort scale in the profile block: no
+ * screen sets it any more, so the model has nothing to say about it. No rule
+ * changed.
+ *
+ * Version seven narrowed the plan block to today and the days left; earlier
+ * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v7";
+export const COACH_PROMPT_VERSION = "coach-v8";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -167,7 +174,6 @@ function profileData(context: CoachContext): Record<string, unknown> {
     availableDays: profile.availableDays,
     workoutsPerWeek: profile.workoutsPerWeek,
     maxWorkoutMinutes: profile.maxWorkoutMinutes,
-    effortScale: profile.effortScale,
     unitSystem: profile.unitSystem,
     restrictions: profile.restrictions.map((restriction) => ({
       description: sanitize(restriction.description),

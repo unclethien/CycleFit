@@ -353,11 +353,9 @@ describe("preferences screen", () => {
         "aria-pressed",
       ),
     ).toBe("true");
-    expect(
-      screen
-        .getByTestId("pick-preferences-effort-scale-rir")
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
+    // No lifter picks a rating scale: every set is rated Hard, Right or Easy.
+    expect(screen.queryByTestId("preferences-effort-scale")).toBeNull();
+    expect(screen.queryByText("Effort per set")).toBeNull();
     expect(
       screen.getByTestId<HTMLInputElement>("preferences-rest-seconds-value").value,
     ).toBe("120");
@@ -419,7 +417,6 @@ describe("preferences screen", () => {
     expect(sent[0]?.body).toEqual({
       ...DEFAULT_COACH_PREFERENCES,
       unitSystem: "metric",
-      effortScale: "rir",
       restTimerDefaultSeconds: 90,
       wakeLockEnabled: false,
       equipmentSlugs: ["barbell", "dumbbell"],

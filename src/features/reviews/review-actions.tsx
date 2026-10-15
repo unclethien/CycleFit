@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ALLOWED_ACTION_LABELS,
+  actionLabel,
   ALLOWED_ACTION_SCOPE_LABELS,
 } from "@/features/reviews/action-copy";
 import {
@@ -82,7 +82,7 @@ function ActionRow({
       <div className="nx-move-line">
         <div className="nx-move-main">
           <p className="nx-move-title">
-            {ALLOWED_ACTION_LABELS[action.action]}
+            {actionLabel(action)}
             {exerciseName === undefined ? null : ` · ${exerciseName}`}
           </p>
           <p className="nx-move-text">{action.explanation}</p>

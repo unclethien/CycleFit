@@ -30,12 +30,13 @@ describe("setup summary", () => {
   it("names the days in week order, whatever order they were picked in", () => {
     expect(
       yourWeekSummary({
+        // An answer an older session stored: it is never read back to the lifter.
         effortScale: "rpe",
         availableDays: [5, 1, 3, 1],
         workoutsPerWeek: 2,
         maxWorkoutMinutes: 45,
       }),
-    ).toBe("RPE · Mon Wed Fri · 2 a week · 45 min");
+    ).toBe("Mon Wed Fri · 2 a week · 45 min");
     expect(yourWeekSummary({ workoutsPerWeek: null })).toBe("every available day");
   });
 
@@ -58,23 +59,21 @@ describe("setup summary", () => {
 
     expect(
       yourWeekSummary({
-        effortScale: "rir",
         availableDays: [2],
         workoutsPerWeek: 1,
         maxWorkoutMinutes: 60,
       }),
-    ).toBe("RIR · Tue · 1 a week · 60 min");
+    ).toBe("Tue · 1 a week · 60 min");
   });
 
   it("deduplicates days even with duplicates in input", () => {
     expect(
       yourWeekSummary({
-        effortScale: "rpe",
         availableDays: [5, 1, 3, 1, 5],
         workoutsPerWeek: 2,
         maxWorkoutMinutes: 45,
       }),
-    ).toBe("RPE · Mon Wed Fri · 2 a week · 45 min");
+    ).toBe("Mon Wed Fri · 2 a week · 45 min");
   });
 
   it("leaves equipment blank for zero items", () => {
@@ -88,26 +87,25 @@ describe("setup summary", () => {
 
   it("adds the cardio block only when it was asked for and the session has room", () => {
     const week: Parameters<typeof yourWeekSummary>[0] = {
-      effortScale: "rir",
       availableDays: [1, 4],
       workoutsPerWeek: null,
     };
 
     expect(
       yourWeekSummary({ ...week, maxWorkoutMinutes: 75, includeCardio: true }),
-    ).toBe("RIR · Mon Thu · every available day · 75 min · 30 min cardio");
+    ).toBe("Mon Thu · every available day · 75 min · 30 min cardio");
     expect(
       yourWeekSummary({ ...week, maxWorkoutMinutes: 90, includeCardio: false }),
-    ).toBe("RIR · Mon Thu · every available day · 90 min");
+    ).toBe("Mon Thu · every available day · 90 min");
     expect(yourWeekSummary({ ...week, maxWorkoutMinutes: 90 })).toBe(
-      "RIR · Mon Thu · every available day · 90 min",
+      "Mon Thu · every available day · 90 min",
     );
     // A kept answer under a session too short for it is not read back.
     expect(
       yourWeekSummary({ ...week, maxWorkoutMinutes: 70, includeCardio: true }),
-    ).toBe("RIR · Mon Thu · every available day · 70 min");
+    ).toBe("Mon Thu · every available day · 70 min");
     expect(yourWeekSummary({ ...week, includeCardio: true })).toBe(
-      "RIR · Mon Thu · every available day",
+      "Mon Thu · every available day",
     );
   });
 });

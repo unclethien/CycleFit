@@ -15,8 +15,9 @@ or analytics app.
 
 Three intelligence layers — AI never replaces layers 1-2:
 
-1. **Raw workout data**: sets, reps, load, duration, distance, RIR/RPE, bodyweight,
-   history, recovery.
+1. **Raw workout data**: sets, reps, load, duration, distance, how a set felt (Hard,
+   Right or Easy; stored as RIR, with older RPE history read the same way),
+   bodyweight, history, recovery.
 2. **Deterministic training engine**: progression, stalls, deloads, PRs, volume,
    adherence, exercise eligibility, allowed actions.
 3. **AI coach**: cycle programming, schedule adaptation, exercise selection,
@@ -41,7 +42,7 @@ App remains fully useful when AI is unavailable.
 ## 3. Differentiators
 
 - **Adaptive two-week cycles**: reviewed against adherence, set completion, rep/load
-  performance, RIR/RPE, progression status, stalls, deload indicators, duration,
+  performance, how sets felt, progression status, stalls, deload indicators, duration,
   recovery/energy/soreness, pain flags, schedule/equipment changes, preferences,
   skipped exercises, boredom, novelty preference.
 - **Inspiration Inbox**: save exercises from Instagram/TikTok/YouTube/uploads →
@@ -125,8 +126,9 @@ handlers stay thin. Repository layout per docs/ARCHITECTURE.md.
 display name, timezone (default America/Chicago), unit system, height, body
 weight, primary goal, training experience, preferred/available days, max workout
 duration, available equipment, preferred/disliked exercises, movement
-restrictions, recovery preferences, novelty preference, RIR-vs-RPE preference,
-notes.
+restrictions, recovery preferences, novelty preference, notes. (The RIR-or-RPE
+preference is gone from every screen: the stored column keeps its default and a
+settings or onboarding save that omits it leaves it alone.)
 Cycle length: 14 calendar days, except the first cycle (§12).
 
 Where each is edited: the display name in Settings → Account (its own
@@ -135,8 +137,8 @@ preferences are on `user_profiles`); the primary goal, training experience,
 height and timezone in Settings → Profile, travelling in the preferences PUT.
 Height is captured at onboarding and editable there afterwards, entered in the
 unit system on screen and stored as whole centimetres. Onboarding asks in four
-steps — about you (units, height, weight, goal, experience), your week (effort
-scale, days, frequency, session length, optional cardio), equipment and restrictions, then the
+steps — about you (units, height, weight, goal, experience), your week (days,
+frequency, session length, optional cardio), equipment and restrictions, then the
 start date and variety — over one form and one save: nothing is written until
 the last step's button. Height and weight are required there, and the start
 date is the one answer that is not part of the profile at all; it names the day
@@ -218,7 +220,7 @@ fortnight flagged pain on — that is a stop, not a preference.
 Never assume weight×reps. Modalities: strength, bodyweight, timed, distance,
 cardio, unilateral, isometric (extensible). Measurements: load, reps, duration,
 distance, speed, incline, bodyweight, added_load, assisted_load, reps_per_side,
-RIR, RPE. UI adapts by modality; irrelevant fields never shown. Bodyweight is not
+and how the set felt (the logger saves RIR; RPE only on older history or a CSV import). UI adapts by modality; irrelevant fields never shown. Bodyweight is not
 zero load (supports BW, BW+load, BW−assistance).
 
 ## 10. Muscles / variants / preferences
@@ -411,8 +413,8 @@ and the editor's week groups all read these weeks.
   the exercises and the sets it set aside, and in its history entry, which keeps
   that list for good.
 - **Logger** (phone-optimized, NOT a generic table): large tap targets,
-  one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
-  select, previous values prefilled, add/remove set, substitution, pain flag,
+  one-handed, minimal typing, fast set completion, quick load/rep adjust, an
+  optional Hard/Right/Easy tap after a ticked set, previous values prefilled, add/remove set, substitution, pain flag,
   rest+work timers, resume, offline-safe state, visible sync state.
   - **Lean set rows.** A set is one line: its number, a typed cell for each
     measurement its modality poses (§9) and the check that records it, so any
@@ -439,8 +441,8 @@ and the editor's week groups all read these weeks.
   the same whichever order is walked.
 - **Start destination**: `/workout` with nothing in progress is today's workout,
   ready to start, not a "nothing in progress" dead end.
-- **Modality UIs**: strength SET/LB/REPS/RIR · bodyweight SET/REPS/ADDED/RIR ·
-  assisted SET/REPS/ASSIST/RIR · timed SET/DURATION · distance SET/DIST/DUR ·
+- **Modality UIs**: strength SET/LB/REPS · bodyweight SET/REPS/ADDED ·
+  assisted SET/REPS/ASSIST (these three show the Feel taps under a ticked set) · timed SET/DURATION · distance SET/DIST/DUR ·
   cardio DUR/DIST/SPEED/INCLINE · unilateral SET/LOAD/REPS-PER-SIDE.
 - **Previous performance**: show latest relevant sets when opening an exercise
   (on Today, in the exercise's preview, before anything starts); prefill
@@ -457,8 +459,14 @@ and the editor's week groups all read these weeks.
 - **Work timer** for timed exercises; record actual completed duration.
 - **Wake Lock** during active workout; graceful fallback; user setting; failure
   never blocks logging.
-- **RIR and RPE**: both supported, user picks preferred scale, history preserves
-  which scale was recorded; never treated as identical.
+- **Feel**: after a ticked set on a strength, bodyweight or assisted lift the
+  logger offers "How did it feel?" with Hard, Right and Easy. It is optional,
+  saved at once as the set's `rir` (Hard 0, Right 2, Easy 4), can be switched but
+  not cleared, and Right means the same as no tap. Nobody picks a scale and no
+  RIR or RPE number is shown; history keeps which scale a row was recorded on
+  and reads an RPE row back into the same three words (the logger never writes an
+  RPE; a CSV import can). A Hard last set steers the
+  weight (§15, PROGRESSION_ENGINE.md "Effort").
 - **Navigation**: bottom bar Today/Plan/Start/Stats/Library; settings separate.
   The coach is a floating bubble under the name the user gave it, on every app
   screen except `/coach` (which is the conversation already) and `/workout`
@@ -581,9 +589,11 @@ changes their training on:
    and load only where a load exists, duration only for timed and cardio work).
    Two sessions is the floor; one point is not a trend. Loads are stored in
    kilograms and read in the user's own unit.
-5. **Average effort** — the mean of the rated working sets in reps-in-reserve.
-   An RPE log is converted, never mixed, so a history spanning a scale change
-   is one series rather than two half-empty ones.
+5. **Average effort** — the mean of the rated working sets in reps-in-reserve,
+   shown on the review as the feel word of the nearest tap (Hard, Right or Easy:
+   a mean below 1 is Hard, below 3 Right, otherwise Easy), never as a number of
+   reps. An RPE log is converted, never mixed, so a history
+   spanning a scale change is one series rather than two half-empty ones.
 6. **Stalls** — consecutive sessions that missed the target, per §15's
    configurable threshold, with the exercises at that threshold flagged as
    deload-due.
@@ -594,7 +604,11 @@ planned / completed sets, the original ask and the sets a time budget deferred,
 personal records set inside the window, the
 pain-flagged exercises, and a **missing-data** list naming what was never
 recorded (effort, load, check-ins) so the review can say so instead of
-averaging the three sets that happen to carry a number. The long tail —
+averaging the three sets that happen to carry a number. Effort is counted in
+workouts, since a tap is optional: a workout is rated when any of its performed
+working sets carries a rating, and effort is reported missing when fewer than
+half the performed workouts in the window are. A workout counts once however
+many exercises it held; the per-exercise "Not rated" is that exercise's own. The long tail —
 substitutions, duration trend beyond the shorten signal, energy/recovery
 aggregates, boredom — is additive later; the envelope is versioned so a new
 metric costs no migration.
@@ -713,7 +727,7 @@ asked of the model, and only a plan the gates refuse is reported as
 `asymmetric_previous`. Validation gate: one day per date of the cycle, with
 unique offsets; the requested sessions in every whole plan week and no more in
 a lead-in week; available days, exercise IDs exist, equipment, restrictions, pain flags,
-modality-appropriate fields, rep/load/duration/RIR/RPE/rest bounds, session
+modality-appropriate fields, rep/load/duration/RIR/rest bounds (and the legacy RPE), session
 duration, volume limits, progression caps, allowed-action IDs, inspiration
 eligibility, no historical mutation. Invalid plans cannot activate. Plan review
 UI shows previous vs proposed diff + explanations; actions: approve/edit/reject/

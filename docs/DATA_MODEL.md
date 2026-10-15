@@ -67,7 +67,9 @@ enum(`beginner`,`intermediate`,`advanced`), preferred_days int[] (0-6),
 available_days int[], workouts_per_week int nullable, max_workout_minutes int,
 include_cardio bool default false, recovery_preference text,
 novelty_preference enum(`consistent`,`balanced`,`fresh`,`experimental`),
-effort_scale enum(`rir`,`rpe`), wake_lock_enabled bool default true,
+effort_scale enum(`rir`,`rpe`) (no screen sets it any more: the logger asks for
+Hard, Right or Easy whatever it holds, and a save that omits it keeps the stored
+value), wake_lock_enabled bool default true,
 rest_timer_default_seconds int default 120, theme text default 'dark' (check
 `dark`|`light`), accent text default 'lime' (check on the eight accent
 names, DESIGN_SYSTEM.md §1.2), notes text, onboarded_at timestamptz
@@ -357,7 +359,12 @@ rest_seconds_after int, position int.
 
 **planned_exercises** — id, workout_day_id FK, group_id FK nullable,
 exercise_id FK, position int, group_position int nullable (A1/A2), sets int,
-rep_min int, rep_max int, target_load_kg numeric, target_rir int, target_rpe
+rep_min int, rep_max int, target_load_kg numeric, target_rir int (2 on a lift
+that takes an effort; the plan writers never write `target_rpe`: a generated
+plan, a next cycle and a rewrite that start from a row holding only an RPE store
+the equivalent RIR, rounded to a whole number, and leave `target_rpe` empty. The
+plan editor keeps whatever a row already holds, so `target_rpe` stays readable on
+plans made earlier), target_rpe
 numeric(3,1), target_duration_seconds int, target_distance_m numeric,
 rest_seconds int, progression_strategy enum(`manual`,`linear`,
 `double_progression`,`amrap_based`,`time_progression`,
@@ -503,9 +510,14 @@ is_warmup bool, completed bool, side enum(`both`,`left`,`right`) default
 `both`, load_kg numeric(6,2), added_load_kg numeric(6,2),
 assisted_load_kg numeric(6,2), bodyweight_kg numeric(5,2) (snapshot when
 relevant), reps int, duration_seconds int, distance_m numeric(8,2),
-speed_kmh numeric(5,2), incline_pct numeric(4,1), rir int nullable,
-rpe numeric(3,1) nullable, effort_scale enum(`rir`,`rpe`) nullable (which the
-user recorded — RIR and RPE never conflated), entry_unit enum(`lb`,`kg`)
+speed_kmh numeric(5,2), incline_pct numeric(4,1), rir int nullable (the feel
+tap saves Hard 0, Right 2, Easy 4 with `effort_scale` `rir`; the progression rule
+reads only workouts started on or after `FEEL_TAPS_SINCE`, because earlier rows
+hold effort the old logger prefilled), rpe numeric(3,1) nullable (legacy: read
+back into the same three feelings; the logger never writes it, a CSV workout
+import can),
+effort_scale enum(`rir`,`rpe`) nullable (which scale the row was recorded on —
+RIR and RPE never conflated), entry_unit enum(`lb`,`kg`)
 nullable, completed_at timestamptz. Wide-nullable by design; modality rules
 live in domain validation. Index (exercise_log_id, set_number).
 Conventions (domain-enforced): **unilateral logging** = two set_logs rows

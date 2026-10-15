@@ -153,6 +153,9 @@ export type PlannerProfile = {
  * assembled object against it. A type alone would not catch the assembler
  * spreading a whole row in — the extra keys would type-check as excess and
  * still be sent.
+ *
+ * A ceiling, not a promise that every field reaches the model: `effortScale`
+ * stays on the profile for history, but the prompts no longer send it.
  */
 export const PLANNER_PROFILE_FIELDS = [
   "goal",

@@ -298,22 +298,21 @@ describe("exercise settings sheet", () => {
     expect(exercise.repMax).toBeNull();
   });
 
-  it("holds one effort scale at a time", async () => {
+  it("offers no effort target controls", async () => {
     const user = userEvent.setup();
     renderEditor();
     await openSettings(user);
 
-    await user.click(screen.getByTestId("pick-effort-scale-0-0-rir"));
-    expect(screen.getByTestId("effort-0-0-value")).toHaveProperty("value", "2");
-
-    // RIR and RPE run in opposite directions, so picking RPE must drop the RIR.
-    await user.click(screen.getByTestId("pick-effort-scale-0-0-rpe"));
-    expect(screen.getByTestId("effort-0-0-value")).toHaveProperty("value", "8");
+    // How a set felt is rated after it is done, never planned as a number.
+    expect(screen.queryByText("Effort target")).toBeNull();
+    expect(screen.queryByText("Reps in reserve")).toBeNull();
+    expect(screen.queryByTestId("pick-effort-scale-0-0-rir")).toBeNull();
+    expect(screen.queryByTestId("effort-0-0-value")).toBeNull();
     await user.click(screen.getByTestId("exercise-settings-done-0-0"));
 
     const exercise = await savedExercise(user);
     expect(exercise.targetRir).toBeNull();
-    expect(exercise.targetRpe).toBe(8);
+    expect(exercise.targetRpe).toBeNull();
   });
 
   it("picks a progression rule and shows it as a chip on the row", async () => {

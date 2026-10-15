@@ -214,7 +214,7 @@ function untrustedJson(prompt, label) {
  * copy the targets that action proposes and repeat the previous ones it is
  * silent about; call the row a progression only if a target actually moved.
  */
-function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode) {
+function nextCyclePlan(previous, inspiration, refresh, refreshMode) {
   let applied = 0;
   const offer = inspiration?.[0] ?? null;
   let addedInspiration = false;
@@ -227,8 +227,8 @@ function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode)
         ? []
         : day.exercises.map((exercise) =>
             swap !== null && exercise.exerciseId === swap.outgoingExerciseId
-              ? refreshedExercise(exercise, swap, effortScale)
-              : adaptedExercise(exercise, effortScale),
+              ? refreshedExercise(exercise, swap)
+              : adaptedExercise(exercise),
           );
       applied += exercises.filter(
         (exercise) => exercise.allowedActionId !== null,
@@ -239,7 +239,7 @@ function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode)
       // and one is what the journey follows into the diff.
       if (offer !== null && !addedInspiration && !day.isRest) {
         addedInspiration = true;
-        exercises.push(inspirationExercise(offer, effortScale));
+        exercises.push(inspirationExercise(offer));
       }
 
       return {
@@ -260,7 +260,7 @@ function nextCyclePlan(previous, effortScale, inspiration, refresh, refreshMode)
   };
 }
 
-function adaptedExercise(exercise, effortScale) {
+function adaptedExercise(exercise) {
   const action = exercise.offeredActions?.[0] ?? null;
   const proposed = action?.proposed ?? null;
 
@@ -285,10 +285,10 @@ function adaptedExercise(exercise, effortScale) {
     repMin,
     repMax,
     targetDurationSeconds,
-    // The user's scale decides which effort field a row may carry; the other
-    // is null or the plan fails the gate that checks exactly that.
-    targetRir: effortScale === "rpe" ? null : (exercise.targetRir ?? null),
-    targetRpe: effortScale === "rpe" ? (exercise.targetRpe ?? null) : null,
+    // Everyone rates a set Hard, Right or Easy, which is saved as a RIR, so a
+    // plan row carries a RIR target and never an RPE one.
+    targetRir: exercise.targetRir ?? null,
+    targetRpe: null,
     restSeconds: exercise.restSeconds ?? 0,
     progressionStrategy: exercise.progressionStrategy,
     sourceType: moved ? "progression" : "established",
@@ -300,7 +300,7 @@ function adaptedExercise(exercise, effortScale) {
 }
 
 /** An exercise the inbox approved, taking the offer's own targets. */
-function inspirationExercise(offer, effortScale) {
+function inspirationExercise(offer) {
   return {
     groupId: null,
     plannedSets: null,
@@ -310,8 +310,8 @@ function inspirationExercise(offer, effortScale) {
     repMin: offer.repMin,
     repMax: offer.repMax,
     targetDurationSeconds: null,
-    targetRir: effortScale === "rpe" ? null : 2,
-    targetRpe: effortScale === "rpe" ? 8 : null,
+    targetRir: 2,
+    targetRpe: null,
     restSeconds: 120,
     progressionStrategy: "double_progression",
     sourceType: "inspiration",
@@ -355,7 +355,7 @@ function refreshSwap(refresh, refreshMode) {
  * and no load: a rotation is not a progression, and the app decides both from
  * the first session of the new cycle.
  */
-function refreshedExercise(exercise, swap, effortScale) {
+function refreshedExercise(exercise, swap) {
   return {
     groupId: exercise.groupId ?? null,
     plannedSets: null,
@@ -365,8 +365,8 @@ function refreshedExercise(exercise, swap, effortScale) {
     repMin: swap.repMin,
     repMax: swap.repMax,
     targetDurationSeconds: null,
-    targetRir: effortScale === "rpe" ? null : 2,
-    targetRpe: effortScale === "rpe" ? 8 : null,
+    targetRir: 2,
+    targetRpe: null,
     restSeconds: exercise.restSeconds ?? 120,
     progressionStrategy: "double_progression",
     sourceType: "refresh",
@@ -421,8 +421,6 @@ function trainableOffsetsOf(prompt) {
  * top-up and gates still run on it.
  */
 function weekPlan(prompt) {
-  const profile = untrustedJson(prompt, "profile");
-  const effortScale = profile?.effortScale === "rpe" ? "rpe" : "rir";
   const lifts = offeredLifts(prompt).slice(0, 3);
   if (lifts.length < 3)
     throw new Error("the prompt offers fewer than three loaded lifts");
@@ -443,8 +441,8 @@ function weekPlan(prompt) {
           repMin: 8,
           repMax: 12,
           targetDurationSeconds: null,
-          targetRir: effortScale === "rpe" ? null : 2,
-          targetRpe: effortScale === "rpe" ? 8 : null,
+          targetRir: 2,
+          targetRpe: null,
           restSeconds: 90,
           progressionStrategy: "double_progression",
           sourceType: "established",
@@ -603,8 +601,6 @@ function answerFor(prompt, schemaName) {
       // call rather than inventing a fortnight nobody asked for.
       if (previous === null) return notJson();
 
-      const profile = untrustedJson(prompt, "profile");
-      const effortScale = profile?.effortScale === "rpe" ? "rpe" : "rir";
       // Present only when the inbox has something approved to offer.
       const inspiration = untrustedJson(prompt, "inspiration");
       // Present only when the review is offering to rotate something.
@@ -616,7 +612,6 @@ function answerFor(prompt, schemaName) {
           JSON.stringify(
             nextCyclePlan(
               previous,
-              effortScale,
               Array.isArray(inspiration) ? inspiration : null,
               Array.isArray(refresh) ? refresh : null,
               scenario.refresh ?? "apply",

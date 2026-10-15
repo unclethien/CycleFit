@@ -23,7 +23,7 @@ import {
   previousSummaryCopy,
   targetLine,
 } from "@/lib/workouts/target-copy";
-import { KIND_CHIP, describeTarget, renderWhy } from "@/lib/progression/why-copy";
+import { chipOf, describeTarget, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
 import { isMeasured } from "@/lib/workouts/set-entry";
@@ -240,7 +240,7 @@ export function ExerciseCard({
    * no pill, no reason.
    */
   const prescription = planned?.prescription ?? null;
-  const chip = prescription === null ? null : KIND_CHIP[prescription.kind];
+  const chip = prescription === null ? null : chipOf(prescription);
   const why = prescription === null ? null : renderWhy(prescription.why);
 
   /*
@@ -266,8 +266,7 @@ export function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    // No row carries an effort, so the head does not either.
-    targetLine(log.targetSnapshot, unit, { effort: false }),
+    targetLine(log.targetSnapshot, unit),
     tempo && `Tempo ${tempo}`,
     sides.length === 2 && "each side",
   ]

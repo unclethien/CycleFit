@@ -21,7 +21,11 @@ import { CHIP_CLASS } from "@/features/workouts/exercise-card";
 import { FailedOperations } from "@/features/workouts/failed-operations";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import type { PendingOp } from "@/lib/offline/db";
-import { KIND_CHIP } from "@/lib/progression/why-copy";
+import {
+  chipOf,
+  isFeelDrop,
+  type PrescriptionCopyInput,
+} from "@/lib/progression/why-copy";
 import { entryUnitFor } from "@/lib/workouts/load-units";
 import { openingTargets } from "@/lib/workouts/materialize-session";
 import {
@@ -74,7 +78,7 @@ export function StartBriefing({
       return {
         exercise,
         name: exerciseName(exercise, exerciseNames),
-        kind: exercise.prescription?.kind ?? null,
+        prescription: exercise.prescription ?? null,
         target,
       };
     });
@@ -84,7 +88,7 @@ export function StartBriefing({
   // The strip draws nothing for a day outside the cycle; neither does its line.
   const dayInCycle = plan.dayOffset >= 0 && plan.dayOffset < dayCount;
   const { sessionsDone, streakWeeks } = plan.progress;
-  const kinds = kindSummary(rows.map((row) => row.kind));
+  const kinds = kindSummary(rows.map((row) => row.prescription));
 
   return (
     <main className="nx-page nx-workout nx-brief">
@@ -160,8 +164,8 @@ export function StartBriefing({
                 )}
               </div>
               <ul className="nx-daylist" data-testid="today-exercise-list">
-                {rows.map(({ exercise, name, kind, target }) => {
-                  const chip = kind === null ? null : KIND_CHIP[kind];
+                {rows.map(({ exercise, name, prescription, target }) => {
+                  const chip = prescription === null ? null : chipOf(prescription);
                   return (
                     <li key={exercise.id}>
                       <button
@@ -181,9 +185,9 @@ export function StartBriefing({
                         <span className="nx-brief-row-text">
                           <span className="nx-brief-row-name">{name}</span>
                           <span className="nx-brief-row-target">
-                            {kind === null || chip === null ? null : (
+                            {prescription === null || chip === null ? null : (
                               <span
-                                className={CHIP_CLASS[kind]}
+                                className={CHIP_CLASS[prescription.kind]}
                                 data-testid={`start-kind-${exercise.id}`}
                               >
                                 {chip}
@@ -243,18 +247,29 @@ export function StartBriefing({
   );
 }
 
-/** "2 up · 3 hold · 1 first session", counting only verdicts the day has. */
-function kindSummary(kinds: readonly (PrescriptionKind | null)[]): string | null {
+/**
+ * "2 up · 3 hold · 1 first session", counting only verdicts the day has. A step
+ * down the lifter earned by rating Hard is counted as that, not as a deload.
+ */
+function kindSummary(
+  prescriptions: readonly (Pick<PrescriptionCopyInput, "kind" | "why"> | null)[],
+): string | null {
   const count = (kind: PrescriptionKind) =>
-    kinds.filter((each) => each === kind).length;
+    prescriptions.filter((each) => each?.kind === kind).length;
   const up = count("up");
   const hold = count("hold");
-  const deload = count("deload");
+  const stepDown = prescriptions.filter(
+    (each) => each !== null && isFeelDrop(each),
+  ).length;
+  const deload = count("deload") - stepDown;
   const first = count("first");
   const parts = [
     up > 0 ? `${String(up)} up` : null,
     hold > 0 ? `${String(hold)} hold` : null,
     deload > 0 ? `${String(deload)} deload` : null,
+    stepDown > 0
+      ? `${String(stepDown)} ${stepDown === 1 ? "step" : "steps"} down`
+      : null,
     first > 0 ? `${String(first)} first ${first === 1 ? "session" : "sessions"}` : null,
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");

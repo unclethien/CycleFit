@@ -147,7 +147,7 @@ key or persisted: a stored "ready" flag would outlive the eviction it describes.
 
 Per ARCHITECTURE.md: "optimistic updates only where rollback is safe."
 
-- **Set completion (mark set complete/edit reps-load-RIR)**: optimistic YES.
+- **Set completion (mark set complete/edit reps-load, rate how it felt)**: optimistic YES.
   Rollback is trivial (revert the single set's local fields) and the cost of
   a wrong optimistic flash is low — user immediately sees if a correction is
   needed on next interaction. Also: this path goes through the Dexie op
@@ -239,13 +239,17 @@ validation alone). Forms:
   generated after the profile is saved, so it travels with
   `POST /api/cycles/generate` and is range-checked by the same rule module
   on both sides.
-- Settings (profile fields, unit system, novelty preference, RIR/RPE
-  preference, wake-lock toggle, rest-timer default)
+- Settings (profile fields, unit system, novelty preference, wake-lock
+  toggle, rest-timer default)
   - `PUT /api/settings/preferences` carries the whole answer, including the
     primary goal, training experience and timezone; those three are optional in
     `preferencesSchema` so an older client that omits them preserves what is
     stored instead of blanking it, and the goal/experience rules come from
     `src/lib/onboarding/profile.ts` rather than a second copy.
+  - `effortScale` is optional in `preferencesSchema` and `onboardingSchema` for
+    the same reason: no screen sets it any more (every set is rated Hard, Right
+    or Easy), the form leaves it out of what it sends, and a client that still
+    sends it is accepted while one that omits it keeps the stored value.
   - The display name saves beside it through `PUT /api/settings/account`: it
     lives on `users`, not on the profile that PUT replaces, and it shares
     `displayNameSchema` with the two WebAuthn registration routes. On success
@@ -259,8 +263,8 @@ validation alone). Forms:
   `planned_exercise` by hand, source=`manual`)
 - Inspiration metadata (M5 — title/notes on an inspiration entry)
 
-Logger inputs (set completion fields: reps/load/RIR/RPE) are NOT RHF forms —
-they're fast, direct-manipulation controls (steppers, selects) feeding
+Logger inputs (set completion fields: reps/load, and the Hard/Right/Easy tap) are NOT RHF forms —
+they're fast, direct-manipulation controls (steppers, selects, taps) feeding
 directly into the op queue per-field, not a submitted form with validation
 round-trip. RHF is for structured, multi-field, submit-once forms; the
 logger's one-tap-at-a-time interaction model is a different UI class

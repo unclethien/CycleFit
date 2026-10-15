@@ -16,6 +16,7 @@ import {
   revalidateStoredCycle,
   weekdayForOffset,
 } from "@/domain/planning/validate-first-cycle";
+import { targetRirOf } from "@/domain/progression/effort";
 import { dayCountOf } from "@/lib/cycles/cycle-length";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { PlanDiff } from "@/lib/cycles/plan-diff";
@@ -272,8 +273,8 @@ function planDayInput(
       repMax: exercise.repMax,
       targetLoadKg: exercise.targetLoadKg,
       targetAssistedLoadKg: exercise.targetAssistedLoadKg,
-      targetRir: exercise.targetRir,
-      targetRpe: exercise.targetRpe,
+      targetRir: targetRirOf(exercise),
+      targetRpe: null,
       targetDurationSeconds: exercise.targetDurationSeconds,
       targetDistanceM: exercise.targetDistanceM,
       restSeconds: exercise.restSeconds,
@@ -315,8 +316,8 @@ function draftDayOf(day: CyclePlan["days"][number]): PlanDraftDay {
       repMax: exercise.repMax,
       targetLoadKg: exercise.targetLoadKg,
       targetDurationSeconds: exercise.targetDurationSeconds,
-      targetRir: exercise.targetRir,
-      targetRpe: exercise.targetRpe,
+      targetRir: targetRirOf(exercise),
+      targetRpe: null,
       restSeconds: exercise.restSeconds ?? 0,
       progressionStrategy: exercise.progressionStrategy,
       sourceType: exercise.sourceType,

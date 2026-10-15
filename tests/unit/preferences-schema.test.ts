@@ -123,6 +123,14 @@ describe("preferences shape", () => {
     expect(parsed.wakeLockEnabled).toBe(false);
   });
 
+  it("accepts a save that omits the effort scale, and still validates one sent", () => {
+    // No screen sets it; an older client may still send it.
+    const { effortScale: _scale, ...without } = VALID;
+    const parsed = preferencesSchema.parse(without);
+    expect(parsed.effortScale).toBeUndefined();
+    expect(preferencesSchema.parse(VALID).effortScale).toBe("rpe");
+  });
+
   it("rejects a value outside an enum", () => {
     expect(
       preferencesSchema.safeParse({ ...VALID, unitSystem: "stones" }).success,

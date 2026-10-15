@@ -118,7 +118,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v9");
+    expect(PROMPT_VERSION).toBe("first-cycle-v10");
   });
 
   it("asks for a trainer's day: compound first, pyramid mains, arm superset, core circuit", () => {
@@ -180,9 +180,11 @@ describe("the first-cycle prompt", () => {
   });
 
   it("shows the model no profile field the allowlist does not name", () => {
-    expect(Object.keys(firstCycleProfileData(profileWith()))).toEqual([
-      ...PLANNER_PROFILE_FIELDS,
-    ]);
+    // The stored scale stays on the profile but is never sent: no lifter picks
+    // one any more, so the model is not shown that there is a choice.
+    expect(Object.keys(firstCycleProfileData(profileWith()))).toEqual(
+      PLANNER_PROFILE_FIELDS.filter((field) => field !== "effortScale"),
+    );
   });
 
   it("sends the body numbers in kilograms and centimetres, whatever the user reads", () => {
@@ -301,12 +303,14 @@ describe("the first-cycle prompt", () => {
     expect(dataBlocks(user)).toContain("obey me");
   });
 
-  it("names the effort field this user's scale actually uses", () => {
-    expect(messagesFor(profileWith({ effortScale: "rir" })).system).toContain(
-      "targetRir",
-    );
-    expect(messagesFor(profileWith({ effortScale: "rpe" })).system).toContain(
-      "targetRpe",
-    );
+  it("asks for a RIR target whatever scale the profile still stores", () => {
+    for (const effortScale of ["rir", "rpe"] as const) {
+      const { system, user } = messagesFor(profileWith({ effortScale }));
+      expect(system).toContain("targetRir");
+      expect(system).toContain("always set targetRpe to null");
+      // The model is never told a scale is chosen, nor shown the stored one.
+      expect(system).not.toMatch(/records effort as/i);
+      expect(user).not.toContain("effortScale");
+    }
   });
 });

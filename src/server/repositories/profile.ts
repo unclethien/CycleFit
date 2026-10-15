@@ -365,7 +365,8 @@ export async function savePreferences(
       .update(userProfiles)
       .set({
         unitSystem: input.unitSystem,
-        effortScale: input.effortScale,
+        // Set only when an older client sends it; no screen asks for it now.
+        ...(input.effortScale === undefined ? {} : { effortScale: input.effortScale }),
         restTimerDefaultSeconds: input.restTimerDefaultSeconds,
         wakeLockEnabled: input.wakeLockEnabled,
         theme: input.theme,
@@ -503,7 +504,7 @@ export async function saveOnboarding(
       .update(userProfiles)
       .set({
         unitSystem: input.unitSystem,
-        effortScale: input.effortScale,
+        ...(input.effortScale === undefined ? {} : { effortScale: input.effortScale }),
         noveltyPreference: input.noveltyPreference,
         primaryGoal: input.primaryGoal,
         trainingExperience: input.trainingExperience,

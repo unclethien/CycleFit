@@ -26,9 +26,6 @@ export type UnitSystemChoice = "metric" | "imperial";
 /** How long the user says they have been training. */
 export type TrainingExperienceChoice = "beginner" | "intermediate" | "advanced";
 
-/** How effort per set is recorded: reps in reserve, or perceived exertion. */
-export type EffortScaleChoice = "rir" | "rpe";
-
 /**
  * How much variety the user asked for, when a journey cares.
  *
@@ -76,7 +73,7 @@ export async function fillAboutYou(
 }
 
 /**
- * The week the user can train: the effort scale, the days, and how long a
+ * The week the user can train: the days, and how long a
  * session may run.
  *
  * `weekdays` has no default because it is the one answer the journeys disagree
@@ -87,11 +84,9 @@ export async function fillYourWeek(
   page: Page,
   options: {
     weekdays: Iterable<number>;
-    effortScale?: EffortScaleChoice;
     minutes?: string;
   },
 ): Promise<void> {
-  await page.getByTestId(`pick-effort-scale-${options.effortScale ?? "rir"}`).click();
   for (const weekday of options.weekdays) {
     await page.getByTestId(`pick-day-${String(weekday)}`).click();
   }

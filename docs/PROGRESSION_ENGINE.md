@@ -201,9 +201,34 @@ the target. It only ever makes an `up` more cautious:
   body region — shared with the engine, so a drop lands one step lower, snapped to the step.
 
 The two reasons are exported strings, matched by identity like `PAIN_HOLD_WHY`:
-`FEEL_HOLD_WHY` and the `FEEL_DROP_WHY` template. The review maps the first to
+`FEEL_HOLD_WHY` and the `FEEL_DROP_WHY` template. They live in
+[`effort.ts`](../src/domain/progression/effort.ts), which imports nothing, so the
+client screens that read them do not load the engine. The review maps the first to
 `felt_hard` on a `keep`, and the second to a `decrease_weight` with `felt_hard` —
 never `missed_target` or `deload_due`.
+
+**On the screens.** The engine calls a Hard drop `kind: "deload"`, so the words
+are told apart by the reason:
+[`chipOf`](../src/lib/progression/why-copy.ts) reads "↓ Down a step" instead of
+"↓ Deload" on the exercise card and the start briefing, the briefing's count
+says "step down" beside "deload", the review's status chip and its move say the
+same, and the next-cycle summary counts a `decrease_weight` with `felt_hard` as
+"stepped down", not "deloaded". The review card shows an exercise's average
+effort as its feel word under a "Feel" column, never as a number of reps. A mean
+uses `feelOfAverage`, which rounds to the nearest tap (below 1 Hard, below 3
+Right, otherwise Easy) so one Hard among three Right does not read Hard; a single
+set, the history and the engine keep `feelOf`. The review's "effort" missing-data
+flag counts workouts, not sets, and each workout once however many exercises it
+held (`summariseEffort` over every performed row of the window): a workout is
+rated when any of its performed working sets carries a rating, and the flag is
+raised when fewer than half of the performed workouts are, so one tap a workout
+does not flag the review. The per-exercise "Not rated" is that exercise's own.
+Plans target RIR 2 on every lift that takes an effort and never an RPE, and no
+screen shows a target RIR or RPE. A plan row that still holds only an RPE target
+reaches a new plan as its RIR (`targetRirOf`: 10 minus the RPE, rounded to a
+whole number; a row's own RIR wins) with `target_rpe` empty, in a deterministic
+next cycle, a rewrite and a generated draft's step into plan rows. The scale the
+profile still stores is read only for history.
 
 Limits: the review sees only its cycle's workouts while Today sees the last
 eight, so the two can disagree about the second Hard in a row near a cycle

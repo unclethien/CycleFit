@@ -16,7 +16,7 @@ import {
   type PlanCandidate,
   type PlanDraftPayload,
 } from "@/domain/planning/contract";
-import { diffPlans } from "@/domain/planning/diff-plan";
+import { diffPlans, type DiffAction } from "@/domain/planning/diff-plan";
 import { finishDraft } from "@/domain/planning/finish-draft";
 import {
   validateFirstCycle,
@@ -290,7 +290,7 @@ export function nextCycleDiff(
     previousCyclePayload(context.previous),
     payload,
     exerciseNames(context.previous, context.planning.pool.candidates),
-    actionKindsOf(context.review.actions),
+    actionsOf(context.review.actions),
   );
 }
 
@@ -553,9 +553,14 @@ export function gateActionsOf(actions: readonly GateActionRow[]): ReviewAction[]
 
 const actionKindSchema = z.enum(ALLOWED_ACTION_KINDS);
 
-/** Which move each action id names, so a diff card can say what authorised it. */
-function actionKindsOf(actions: readonly AllowedActionView[]): Map<string, string> {
-  return new Map(actions.map((action) => [action.id, action.action]));
+/** Which move and reason each action id names, so a diff card can say what authorised it. */
+function actionsOf(actions: readonly AllowedActionView[]): Map<string, DiffAction> {
+  return new Map(
+    actions.map((action) => [
+      action.id,
+      { kind: action.action, reasonCode: action.reasonCode },
+    ]),
+  );
 }
 
 /**

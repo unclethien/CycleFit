@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import {
   PLAN_DRAFT_SCHEMA_VERSION,
-  type PlannerProfile,
   type PreviousCycleExercisePrompt,
   type PreviousCyclePromptData,
   type RefreshOfferPrompt,
@@ -471,7 +470,7 @@ function adaptedCycle(
     return mirrorWeek(
       withRefreshRows(
         withInspirationRow(
-          reproducedCycle(input.profile, input.review.previousCycle),
+          reproducedCycle(input.review.previousCycle),
           input,
           fault === "forged_inspiration",
         ),
@@ -511,8 +510,8 @@ function adaptedCycle(
         repMin: 8,
         repMax: 12,
         targetDurationSeconds: null,
-        targetRir: input.profile.effortScale === "rir" ? 2 : null,
-        targetRpe: input.profile.effortScale === "rpe" ? 8 : null,
+        targetRir: 2,
+        targetRpe: null,
         restSeconds: 120,
         progressionStrategy: "double_progression",
         sourceType: "progression",
@@ -552,20 +551,13 @@ function adaptedCycle(
  * first — and copies whatever that action proposes over the previous targets,
  * leaving alone every target the action is silent about.
  */
-function reproducedCycle(
-  profile: PlanGenerationInput["profile"],
-  previous: PreviousCyclePromptData,
-): PlanDraftPayload {
+function reproducedCycle(previous: PreviousCyclePromptData): PlanDraftPayload {
   let applied = 0;
 
   const days = [...previous.days]
     .sort((a, b) => a.dayOffset - b.dayOffset)
     .map((day) => {
-      const exercises = day.isRest
-        ? []
-        : day.exercises.map((exercise) =>
-            reproducedExercise(exercise, profile.effortScale),
-          );
+      const exercises = day.isRest ? [] : day.exercises.map(reproducedExercise);
       applied += exercises.filter(
         (exercise) => exercise.allowedActionId !== null,
       ).length;
@@ -598,10 +590,7 @@ function reproducedCycle(
  * name — an action that proposes the targets a row already had has changed
  * nothing, whatever it is called.
  */
-function reproducedExercise(
-  exercise: PreviousCycleExercisePrompt,
-  effortScale: PlannerProfile["effortScale"],
-): PlanDraftExercise {
+function reproducedExercise(exercise: PreviousCycleExercisePrompt): PlanDraftExercise {
   const action = exercise.offeredActions[0] ?? null;
   const proposed = action?.proposed ?? null;
 
@@ -626,8 +615,8 @@ function reproducedExercise(
     repMin,
     repMax,
     targetDurationSeconds,
-    targetRir: effortScale === "rir" ? exercise.targetRir : null,
-    targetRpe: effortScale === "rpe" ? exercise.targetRpe : null,
+    targetRir: exercise.targetRir,
+    targetRpe: null,
     restSeconds: exercise.restSeconds ?? 0,
     progressionStrategy: exercise.progressionStrategy,
     sourceType: moved ? "progression" : "established",
@@ -658,7 +647,6 @@ function withInspirationRow(
   if (offer === undefined) return plan;
 
   const exerciseId = forgeInspiration ? unofferedExerciseId(input) : offer.exerciseId;
-  const { effortScale } = input.profile;
   let added = false;
 
   return {
@@ -676,8 +664,8 @@ function withInspirationRow(
         repMin: offer.repMin,
         repMax: offer.repMax,
         targetDurationSeconds: null,
-        targetRir: effortScale === "rir" ? 2 : null,
-        targetRpe: effortScale === "rpe" ? 8 : null,
+        targetRir: 2,
+        targetRpe: null,
         restSeconds: 120,
         progressionStrategy: "double_progression",
         sourceType: "inspiration",
@@ -734,7 +722,6 @@ function withRefreshRows(
     fault === "forged_refresh"
       ? unrankedExerciseId(input, offer)
       : candidate.exerciseId;
-  const { effortScale } = input.profile;
 
   return {
     ...plan,
@@ -750,8 +737,8 @@ function withRefreshRows(
               repMin: candidate.repMin,
               repMax: candidate.repMax,
               targetDurationSeconds: null,
-              targetRir: effortScale === "rir" ? 2 : null,
-              targetRpe: effortScale === "rpe" ? 8 : null,
+              targetRir: 2,
+              targetRpe: null,
               progressionStrategy: "double_progression",
               sourceType: "refresh",
               explanation: `Fake plan: rotating in "${candidate.name}" for variety.`,

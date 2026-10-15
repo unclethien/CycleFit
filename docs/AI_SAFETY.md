@@ -75,7 +75,8 @@ approval):
    e.g. no `target_load_kg` requirement on a pure `timed` exercise; no
    fabricated reps for `distance`/`cardio`).
 8. All numeric fields within bounds: rep min/max, load, duration, distance,
-   RIR/RPE, rest seconds, sets — sane domain ranges, never AI-suggested
+   RIR (and the legacy RPE; the planner is told to state RIR only), rest seconds,
+   sets — sane domain ranges, never AI-suggested
    values outside what the deterministic engine would ever configure.
 9. Per-day estimated duration within the user's `max_workout_minutes`. This is
    a ceiling and only a ceiling. The planners aim a training day at 80 to 90

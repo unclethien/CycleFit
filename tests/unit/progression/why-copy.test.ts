@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { FEEL_DROP_WHY } from "@/domain/progression/effort";
 import {
   KIND_CHIP,
+  chipOf,
   describeTarget,
+  isFeelDrop,
   renderWhy,
   type PrescriptionCopyInput,
 } from "@/lib/progression/why-copy";
@@ -60,6 +63,30 @@ describe("KIND_CHIP", () => {
     expect(KIND_CHIP.off).toBeNull();
     expect(KIND_CHIP.up).toContain("↑");
     expect(KIND_CHIP.deload).toContain("↓");
+  });
+});
+
+describe("chipOf", () => {
+  const stall = {
+    kind: "deload",
+    why: ["Stalled {0} sessions — deload to {1} {2}.", 3, 55, "kg"],
+  } as const;
+  const drop = { kind: "deload", why: [FEEL_DROP_WHY, 2.5, "kg"] } as const;
+
+  it("calls a step down for two Hard workouts a step down, not a deload", () => {
+    expect(isFeelDrop(drop)).toBe(true);
+    expect(chipOf(drop)).toBe("↓ Down a step");
+    expect(chipOf(drop)).not.toMatch(/deload/i);
+  });
+
+  it("keeps the kind's own chip for everything else", () => {
+    expect(isFeelDrop(stall)).toBe(false);
+    expect(chipOf(stall)).toBe(KIND_CHIP.deload);
+    expect(chipOf({ kind: "deload", why: null })).toBe(KIND_CHIP.deload);
+    expect(chipOf({ kind: "up", why: null })).toBe(KIND_CHIP.up);
+    expect(chipOf({ kind: "off", why: null })).toBeNull();
+    // The drop's words on any other kind do not make it a drop.
+    expect(isFeelDrop({ kind: "hold", why: [FEEL_DROP_WHY, 2.5, "kg"] })).toBe(false);
   });
 });
 

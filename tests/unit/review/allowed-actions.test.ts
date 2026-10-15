@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/feel-rule";
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   NON_EVALUABLE_WHY,

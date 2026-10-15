@@ -150,6 +150,19 @@ export function feelOf(set: RatedSet | null | undefined): Feel | null {
   return rir < EASY_FROM_RIR ? "right" : "easy";
 }
 
+/**
+ * The word for an average of several sets. `feelOf` draws its bands at the edge
+ * of each tap's own range, which leans Hard — one Hard and three Right average
+ * 1.5 and would read Hard. An average is the nearest tap instead: Hard 0, Right
+ * 2, Easy 4, so the cuts sit at the midpoints, 1 and 3. The engine and a single
+ * set keep `feelOf`; this is only for words said about a mean.
+ */
+export function feelOfAverage(meanRir: number | null | undefined): Feel | null {
+  if (meanRir == null) return null;
+  if (meanRir < 1) return "hard";
+  return meanRir < 3 ? "right" : "easy";
+}
+
 /** The RIR a tap is saved as: Hard 0, Right 2, Easy 4. */
 export function rirForFeel(feel: Feel): number {
   switch (feel) {
@@ -160,6 +173,20 @@ export function rirForFeel(feel: Feel): number {
     case "easy":
       return EASY_FROM_RIR;
   }
+}
+
+/**
+ * An effort target in RIR, the only scale a plan states now. A row written
+ * before the taps may carry an RPE instead; it is converted (RPE 8 is RIR 2),
+ * rounded because the plan's RIR column holds whole numbers. A row's own RIR
+ * always wins.
+ */
+export function targetRirOf(row: {
+  targetRir: number | null;
+  targetRpe: number | null;
+}): number | null {
+  if (row.targetRir != null) return row.targetRir;
+  return row.targetRpe == null ? null : Math.round(10 - row.targetRpe);
 }
 
 /**
@@ -174,3 +201,18 @@ export function rirForFeel(feel: Feel): number {
  * the weight.
  */
 export const FEEL_TAPS_SINCE = "2026-10-16T00:00:00.000Z";
+
+/*
+ * The two reasons the feel rule gives. Here rather than in `feel-rule.ts` so the
+ * screens that read them do not pull the engine into the client bundle.
+ */
+
+/** Said instead of the engine's reason when a Hard last set holds the weight. */
+export const FEEL_HOLD_WHY =
+  "Your last set felt hard — same weight until it feels right.";
+
+/**
+ * The template for the drop; `{0}` is the step and `{1}` the unit. Matched by
+ * identity in the review, like `PAIN_HOLD_WHY`, so keep the one string.
+ */
+export const FEEL_DROP_WHY = "Hard two workouts running — down {0} {1}.";

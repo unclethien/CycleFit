@@ -208,8 +208,10 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
 restTimerDefaultSeconds, wakeLockEnabled, timezone}`. Profile-owned fields come from
   `user_profiles`; `bodyweightKg` is the latest dated `bodyweight_entries`
   measurement and defaults to null for older cached snapshots. The
-  logger renders loads in the user's own unit and records RIR or RPE as they
-  chose, and a cold start has to get both right; the only other client path to
+  logger renders loads in the user's own unit, and a cold start has to get that
+  right; `effortScale` stays in the key for older cached snapshots and history,
+  but the logger no longer reads it — a feel tap is always saved as an `edit_set`
+  carrying `rir` and `effortScale: "rir"`. The only other client path to
   them is `/api/onboarding/status`, which §7 keeps out of the service-worker
   cache. Not derived from `previousPerformance[].entryUnit` (absent for an
   exercise never performed, stale after a preference change) and not a second

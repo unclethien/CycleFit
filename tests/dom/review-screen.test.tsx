@@ -376,9 +376,10 @@ describe("review screen", () => {
     expect(within(card).getByTestId(`review-sets-${BENCH_ID}`).textContent).toContain(
       "11",
     );
-    // Effort in the lifter's words, never the engine's abbreviation.
+    // How the sets felt in the lifter's words, never a number of reps. A mean of
+    // 1.5 is nearer Right (2) than Hard (0).
     expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toBe(
-      "1.5 reps left",
+      "Right",
     );
     expect(within(card).getByTestId(`review-stalls-${BENCH_ID}`).textContent).toBe("0");
     // The engine hands over a template and its arguments; the sentence is made here.
@@ -402,6 +403,59 @@ describe("review screen", () => {
     expect(
       (await screen.findByTestId(`review-trend-${BENCH_ID}`)).textContent,
     ).toContain("220.45 lb → 231.5 lb");
+  });
+
+  it.each([
+    [0.5, "Hard"],
+    [0.99, "Hard"],
+    [1, "Right"],
+    [1.5, "Right"],
+    [2.99, "Right"],
+    [3, "Easy"],
+    [4, "Easy"],
+  ])("reads an average of %s reps in reserve as %s", async (avgRir, word) => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        metrics: { ...review().metrics, exercises: [exercise({ avgRir })] },
+      }),
+    });
+
+    const effort = await screen.findByTestId(`review-effort-${BENCH_ID}`);
+    expect(effort.textContent).toBe(word);
+  });
+
+  it("calls a step down for two Hard workouts a step down, not a deload", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        metrics: {
+          ...review().metrics,
+          exercises: [
+            exercise({
+              status: "deload",
+              avgRir: 0,
+              why: ["Hard two workouts running — down {0} {1}.", 2.5, "kg"],
+            }),
+          ],
+        },
+        actions: [
+          action({
+            action: "decrease_weight",
+            reasonCode: "felt_hard",
+            explanation: "You rated the last set Hard two workouts running.",
+          }),
+        ],
+      }),
+    });
+
+    const card = await screen.findByTestId(`review-exercise-${BENCH_ID}`);
+    expect(within(card).getByTestId(`review-status-${BENCH_ID}`).textContent).toBe(
+      "↓ Down a step",
+    );
+    const move = await screen.findByTestId(`review-action-decrease_weight-${BENCH_ID}`);
+    expect(move.textContent).toContain("Down a step");
+    expect(move.textContent).not.toContain("Deload");
   });
 
   it("says a trend needs two sessions rather than drawing a line from one", async () => {

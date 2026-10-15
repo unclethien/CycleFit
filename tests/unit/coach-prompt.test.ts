@@ -387,9 +387,9 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v7 narrows the plan block to today and the days left, and
-    // says so, so a reply is read against a different set of words than v6's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v7");
+    // produced it. v8 stops sending the stored effort scale in the profile block,
+    // so a reply is read against a different set of words than v7's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v8");
   });
 
   it("marks a day trained, never started, in the plan block", () => {

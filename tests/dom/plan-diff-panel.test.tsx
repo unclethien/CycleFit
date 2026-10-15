@@ -130,6 +130,113 @@ describe("plan diff panel", () => {
     );
   });
 
+  it("never states an effort target, even in a diff stored with one", () => {
+    const stored = diff();
+    const first = stored.days[0]?.changes[0];
+    if (first?.kind !== "targets") throw new Error("fixture changed");
+    // A diff written before the effort targets left the screen still names them.
+    first.fields = ["sets", "targetRir", "targetRpe", "targetLoadKg"];
+    first.before = targets({ targetRir: null, targetRpe: 8 });
+    first.after = targets({ targetRir: 2, targetRpe: null, sets: 4 });
+    renderPanel({ diff: stored });
+
+    const panel = screen.getByTestId("plan-diff").textContent ?? "";
+    expect(panel).not.toMatch(/\bRIR\b|\bRPE\b|reps in reserve/i);
+    // What did change is still stated, and so are the added and removed rows.
+    expect(panel).toContain("Sets");
+    expect(panel).toContain("Load");
+  });
+
+  it("calls a felt-hard weight cut a step down, not a deload", () => {
+    const stored = diff();
+    const first = stored.days[0]?.changes[0];
+    if (first?.kind !== "targets") throw new Error("fixture changed");
+    first.allowedActionKind = "decrease_weight";
+    first.allowedActionReason = "felt_hard";
+    first.fields = ["targetLoadKg"];
+    first.after = targets({ targetLoadKg: 57.5 });
+    renderPanel({ diff: stored });
+
+    const row = within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+      `plan-diff-change-${BENCH}`,
+    );
+    expect(row.textContent).toContain("Down a step");
+    expect(row.textContent).not.toContain("Deload");
+  });
+
+  it("keeps the deload label for a weight cut the engine made on a miss", () => {
+    const stored = diff();
+    const first = stored.days[0]?.changes[0];
+    if (first?.kind !== "targets") throw new Error("fixture changed");
+    first.allowedActionKind = "decrease_weight";
+    first.allowedActionReason = "deload_due";
+    renderPanel({ diff: stored });
+
+    const row = within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+      `plan-diff-change-${BENCH}`,
+    );
+    expect(row.textContent).toContain("Deload");
+    expect(row.textContent).not.toContain("Down a step");
+  });
+
+  it("reads a stored change with no reason as its kind's own label", () => {
+    const stored = diff();
+    const first = stored.days[0]?.changes[0];
+    if (first?.kind !== "targets") throw new Error("fixture changed");
+    first.allowedActionKind = "decrease_weight";
+    delete first.allowedActionReason;
+    renderPanel({ diff: stored });
+
+    expect(
+      within(screen.getByTestId("plan-diff-day-0")).getByTestId(
+        `plan-diff-change-${BENCH}`,
+      ).textContent,
+    ).toContain("Deload");
+  });
+
+  it("leaves out a targets card whose only changes were effort targets", () => {
+    const stored = diff();
+    const first = stored.days[0]?.changes[0];
+    if (first?.kind !== "targets") throw new Error("fixture changed");
+    // Written when an effort target was still a plan field: nothing on it is shown.
+    first.fields = ["targetRir", "targetRpe"];
+    first.before = targets({ targetRir: null, targetRpe: 8 });
+    first.after = targets({ targetRir: 2, targetRpe: null });
+    renderPanel({ diff: stored });
+
+    expect(screen.queryByTestId(`plan-diff-change-${BENCH}`)).toBeNull();
+    // The rest of the day is untouched.
+    expect(screen.getByTestId(`plan-diff-change-${SQUAT}`)).toBeTruthy();
+  });
+
+  it("drops a day whose only card was an effort-only change", () => {
+    const stored: PlanDiff = {
+      schemaVersion: 1,
+      summary: { added: 0, removed: 0, changed: 1, kept: 0, moved: 0 },
+      days: [
+        {
+          dayOffset: 2,
+          kind: "changed",
+          changes: [
+            {
+              kind: "targets",
+              exerciseId: BENCH,
+              name: "Bench press",
+              before: targets({ targetRir: null, targetRpe: 8 }),
+              after: targets({ targetRir: 2, targetRpe: null }),
+              fields: ["targetRir", "targetRpe"],
+              allowedActionKind: null,
+              explanation: "Unchanged.",
+            },
+          ],
+        },
+      ],
+    };
+    renderPanel({ diff: stored });
+
+    expect(screen.queryByTestId("plan-diff-day-2")).toBeNull();
+  });
+
   it("names what it compares against and drops the source line when told to", () => {
     renderPanel({ heading: "Changes to the days ahead", note: null });
 
