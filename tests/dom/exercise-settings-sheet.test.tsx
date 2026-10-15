@@ -7,6 +7,7 @@ import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
+import type { UnitSystem } from "@/lib/workouts/load-units";
 
 /**
  * The exercise settings sheet, driven the way a user drives it: through the
@@ -56,13 +57,17 @@ type SentExercise = {
 
 let sent: { url: string; body: unknown }[] = [];
 
-function renderEditor(): void {
+/**
+ * Metric unless a case says otherwise: most cases here are about the plan's
+ * shape, and kilograms are the unit the plan stores, so they read straight.
+ */
+function renderEditor(unitSystem: UnitSystem = "metric"): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <CycleEditor />
+      <CycleEditor unitSystem={unitSystem} />
       <Sheets />
     </QueryClientProvider>,
   );
@@ -178,6 +183,81 @@ describe("exercise settings sheet", () => {
     expect(exercise.sets).toBe(4);
     expect(exercise.targetLoadKg).toBe(2.5);
     expect(exercise.restSeconds).toBe(15);
+  });
+
+  it("takes an imperial lifter's load in pounds and stores it in kilograms", async () => {
+    const user = userEvent.setup();
+    renderEditor("imperial");
+    await openSettings(user);
+
+    const load = screen.getByTestId("load-0-0");
+    expect(load.parentElement?.textContent).toContain("Load (lb)");
+    expect(load.parentElement?.textContent).not.toContain("kg");
+
+    await user.type(screen.getByTestId("load-0-0-value"), "135");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    // The row under the day says the same number the sheet took.
+    const row = screen.getByTestId("exercise-row-0-0").textContent;
+    expect(row).toContain("135 lb");
+    expect(row).not.toContain("kg");
+
+    // Opened again, the stored kilograms read back as the pounds typed.
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    expect(screen.getByTestId("load-0-0-value")).toHaveProperty("value", "135");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.targetLoadKg).toBeCloseTo(61.23, 2);
+  });
+
+  it("steps an imperial load by 5 lb", async () => {
+    const user = userEvent.setup();
+    renderEditor("imperial");
+    await openSettings(user);
+
+    const increase = within(screen.getByTestId("load-0-0")).getByRole("button", {
+      name: "Increase",
+    });
+    await user.click(increase);
+    await user.click(increase);
+    expect(screen.getByTestId("load-0-0-value")).toHaveProperty("value", "10");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.targetLoadKg).toBeCloseTo(4.54, 2);
+  });
+
+  it("takes an imperial training max in pounds and stores it in kilograms", async () => {
+    const user = userEvent.setup();
+    renderEditor("imperial");
+    await openSettings(user);
+
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-training_max"));
+    const max = screen.getByTestId("training-max-0-0");
+    expect(max.parentElement?.textContent).toContain("Training max (lb)");
+
+    await user.type(screen.getByTestId("training-max-0-0-value"), "225");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    const exercise = await savedExercise(user);
+    expect(exercise.trainingMaxKg).toBeCloseTo(102.06, 2);
+  });
+
+  it("labels a metric lifter's load and training max in kilograms", async () => {
+    const user = userEvent.setup();
+    renderEditor("metric");
+    await openSettings(user);
+
+    expect(screen.getByTestId("load-0-0").parentElement?.textContent).toContain(
+      "Load (kg)",
+    );
+    await user.click(screen.getByTestId("progression-0-0"));
+    await user.click(screen.getByTestId("pick-progression-0-0-training_max"));
+    expect(screen.getByTestId("training-max-0-0").parentElement?.textContent).toContain(
+      "Training max (kg)",
+    );
   });
 
   it("swaps the rep range for a hold when the target becomes time, and back", async () => {

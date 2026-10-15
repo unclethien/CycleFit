@@ -45,6 +45,22 @@ describe("exerciseLine", () => {
     ).toBe("3 × 6–8 · 20 kg assist");
   });
 
+  it("reads load and assistance in the user's own unit", () => {
+    expect(
+      exerciseLine(
+        {
+          sets: 3,
+          repMin: 5,
+          repMax: 5,
+          targetLoadKg: 61.23,
+          targetAssistedLoadKg: 9.07,
+        },
+        "imperial",
+      ),
+    ).toBe("3 × 5 · 135 lb · 20 lb assist");
+    expect(exerciseLine({ targetLoadKg: 52.5 }, "metric")).toBe("52.5 kg");
+  });
+
   it("invites a tap when nothing is set", () => {
     expect(exerciseLine({})).toBe("Tap to set targets");
   });

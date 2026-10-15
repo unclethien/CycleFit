@@ -4,6 +4,7 @@ import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { requirePageUser } from "@/server/auth/middleware";
 import { db } from "@/server/db/client";
 import { isFirstCycle } from "@/server/repositories/cycle-editor";
+import { findOnboardingStatus } from "@/server/repositories/profile";
 
 export const metadata: Metadata = { title: "New cycle" };
 export const dynamic = "force-dynamic";
@@ -18,7 +19,17 @@ export const dynamic = "force-dynamic";
  */
 export default async function NewCyclePage() {
   const user = await requirePageUser();
-  const firstCycle = await isFirstCycle(db, user.id, { previousCycleId: null });
+  const [firstCycle, status] = await Promise.all([
+    isFirstCycle(db, user.id, { previousCycleId: null }),
+    findOnboardingStatus(user.id),
+  ]);
 
-  return <CycleEditor firstCycle={firstCycle} />;
+  // Loads are typed in the unit the profile chose; imperial with no profile
+  // row, as the column.
+  return (
+    <CycleEditor
+      firstCycle={firstCycle}
+      unitSystem={status?.unitSystem ?? "imperial"}
+    />
+  );
 }

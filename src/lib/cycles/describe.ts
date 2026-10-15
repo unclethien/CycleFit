@@ -1,5 +1,11 @@
 import { EXERCISE_GROUP_KIND_LABELS } from "@/lib/cycles/labels";
 import type { ExerciseGroupKind } from "@/lib/cycles/plan-input";
+import {
+  entryUnitFor,
+  formatLoad,
+  fromKilograms,
+  type UnitSystem,
+} from "@/lib/workouts/load-units";
 import { formatRest } from "@/lib/workouts/rest-timer";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 
@@ -31,8 +37,16 @@ export function isTimedTarget(exercise: DescribedExercise): boolean {
   );
 }
 
-/** `3 × 8–12 · 60 kg · rest 1:30`, dropping whatever is not set. */
-export function exerciseLine(exercise: DescribedExercise): string {
+/**
+ * `3 × 8–12 · 60 kg · rest 1:30`, dropping whatever is not set.
+ *
+ * Loads are stored in kilograms and read back in the user's own unit, so the
+ * row says the same number the exercise sheet shows.
+ */
+export function exerciseLine(
+  exercise: DescribedExercise,
+  unitSystem: UnitSystem = "metric",
+): string {
   const parts: string[] = [];
   const sets = exercise.sets ?? null;
 
@@ -67,9 +81,11 @@ export function exerciseLine(exercise: DescribedExercise): string {
     else if (reps !== null) parts.push(`${reps} reps`);
   }
 
-  if (exercise.targetLoadKg != null) parts.push(`${exercise.targetLoadKg} kg`);
+  const unit = entryUnitFor(unitSystem);
+  const load = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
+  if (exercise.targetLoadKg != null) parts.push(load(exercise.targetLoadKg));
   if (exercise.targetAssistedLoadKg != null) {
-    parts.push(`${exercise.targetAssistedLoadKg} kg assist`);
+    parts.push(`${load(exercise.targetAssistedLoadKg)} assist`);
   }
   if (exercise.restSeconds != null) {
     parts.push(`rest ${formatRest(exercise.restSeconds)}`);
