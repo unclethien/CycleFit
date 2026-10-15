@@ -139,7 +139,7 @@ export async function assembleCoachContext(
       day.exercises.map((exercise) => [exercise.exerciseId, exercise.name] as const),
     ) ?? [],
   );
-  const history = await readHistory(tx, userId, exerciseIds, namesById, unit);
+  const history = await readHistory(tx, userId, exerciseIds, namesById, unit, timeZone);
 
   const cycle =
     wholeCycle && cycleRow
@@ -347,6 +347,7 @@ async function readHistory(
   exerciseIds: string[],
   namesById: Map<string, string>,
   unit: "kg" | "lb",
+  timeZone: string,
 ): Promise<CoachHistoryEntry[]> {
   const rows = await findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS, tx);
   const sessions = groupHistory(rows);
@@ -358,7 +359,7 @@ async function readHistory(
       exerciseId,
       name: namesById.get(exerciseId) ?? "Unknown exercise",
       completedSessions: finished.length,
-      lastPerformedOn: last ? last.performedAt.slice(0, 10) : null,
+      lastPerformedOn: last ? localDate(new Date(last.performedAt), timeZone) : null,
       lastWorkingSets: last
         ? last.sets
             .filter((row) => !row.isWarmup && row.completed)

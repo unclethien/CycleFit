@@ -8,7 +8,10 @@ import { WEEK_DAY_COUNT } from "@/lib/cycles/plan-input";
 import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
 import { storedPlanDraftSchema } from "@/server/ai/schemas/plan-draft";
 import { OmniRouterGateway } from "@/server/ai/gateway/omnirouter-gateway";
-import type { FetchLike } from "@/server/ai/gateway/structured-output";
+import {
+  forgetRefusedSamplingForTests,
+  type FetchLike,
+} from "@/server/ai/gateway/structured-output";
 import { db, pool as dbPool } from "@/server/db/client";
 import {
   aiRuns,
@@ -270,6 +273,55 @@ describe("a first cycle written through OmniRouter", () => {
       expect(withoutGroupIds(stored.days[dayOffset])).toEqual(
         withoutGroupIds(stored.days[dayOffset % WEEK_DAY_COUNT]),
       );
+    }
+  });
+
+  it("still stores the model's plan when the model refuses temperature", async () => {
+    forgetRefusedSamplingForTests();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const plan = await modelPlan();
+    const bodies: Record<string, unknown>[] = [];
+    const answering = answerWith(plan);
+
+    // Refuses any request that carries `temperature`, as the production model does.
+    const refusing: FetchLike = (url, init) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(body);
+
+      if ("temperature" in body) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                message: "[400]: `temperature` is deprecated for this model.",
+                type: "invalid_request_error",
+                code: "bad_request",
+              },
+            }),
+            { status: 400, statusText: "Bad Request" },
+          ),
+        );
+      }
+
+      return answering.fetch(url, init);
+    };
+    bindGateway(refusing);
+
+    try {
+      const outcome = await generateFirstCycle(userId);
+      if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+      expect(outcome.source).toBe("ai");
+      expect(bodies).toHaveLength(2);
+      expect(bodies[1]).not.toHaveProperty("temperature");
+
+      // One run row, with the final outcome: the refusal is not its own run.
+      const runs = await db.select().from(aiRuns).where(eq(aiRuns.userId, userId));
+      expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ status: "succeeded", repairAttempted: false });
+    } finally {
+      forgetRefusedSamplingForTests();
     }
   });
 

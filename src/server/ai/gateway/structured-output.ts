@@ -454,7 +454,8 @@ type PostResult =
  *
  * 5xx and a refused connection are retried because they say nothing about the
  * request. 4xx is terminal because it says everything about it, and sending a
- * malformed request three times only spends the user's patience. A timeout is
+ * malformed request three times only spends the user's patience; the one
+ * exception, a refused `temperature`, is corrected and sent once more. A timeout is
  * terminal for a reason the status codes do not cover: three attempts at a
  * 150-second deadline is seven and a half minutes of someone watching a spinner
  * when a deterministic plan was available the whole time.
@@ -468,33 +469,56 @@ async function post(
   const sleep =
     deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  const body = JSON.stringify({
-    model: request.model,
-    // Streamed on purpose. The relay in front of the strongest planner model
-    // drops a non-streamed request at about two minutes, which the full
-    // 22k-token prompt always exceeds (11 of 11 on the 2026-09-18 probe); the
-    // identical request streams to completion because the router emits a
-    // keepalive chunk every 15 seconds. The pieces are put back together below.
-    stream: true,
-    temperature: request.temperature,
-    ...(request.maxOutputTokens === undefined
-      ? {}
-      : { max_tokens: request.maxOutputTokens }),
-    messages,
-    response_format: {
-      type: "json_schema",
-      json_schema: {
-        name: request.schemaName,
-        strict: true,
-        schema: request.jsonSchema,
+  const bodyWith = (sendTemperature: boolean) =>
+    JSON.stringify({
+      model: request.model,
+      // Streamed on purpose. The relay in front of the strongest planner model
+      // drops a non-streamed request at about two minutes, which the full
+      // 22k-token prompt always exceeds (11 of 11 on the 2026-09-18 probe); the
+      // identical request streams to completion because the router emits a
+      // keepalive chunk every 15 seconds. The pieces are put back together below.
+      stream: true,
+      ...(sendTemperature ? { temperature: request.temperature } : {}),
+      ...(request.maxOutputTokens === undefined
+        ? {}
+        : { max_tokens: request.maxOutputTokens }),
+      messages,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: request.schemaName,
+          strict: true,
+          schema: request.jsonSchema,
+        },
       },
-    },
-  });
+    });
 
+  let body = bodyWith(!modelsRefusingTemperature.has(request.model));
+  let corrected = false;
   let attempt = 0;
 
   for (;;) {
     const sent = await sendOnce(request, body, deps.fetch, budget);
+
+    // A model that refuses `temperature` is sent the request again without it,
+    // once. This is allowed even when `retryTransport` is off: that switch
+    // forbids replaying a delivery that failed, and this is not a replay. The
+    // gateway read the request and said which field it objected to; what goes
+    // out next is a different, corrected request. It still spends the same
+    // budget, and a second refusal is final.
+    if (
+      !corrected &&
+      sent.rejection !== undefined &&
+      refusesTemperature(sent.rejection)
+    ) {
+      rememberTemperatureRefusal(request.model);
+
+      if (budget.remaining() > 0) {
+        corrected = true;
+        body = bodyWith(false);
+        continue;
+      }
+    }
 
     if (!sent.retryable || !budget.retryTransport) return sent.result;
 
@@ -509,12 +533,48 @@ async function post(
   }
 }
 
+/**
+ * Models the gateway has refused a `temperature` for, for the life of the
+ * process. Newer models deprecate the setting; remembering the refusal means one
+ * failed request per model per process rather than one per call. A restart
+ * forgets, which is the right amount of memory for a provider that can change
+ * its mind on a deploy.
+ */
+const modelsRefusingTemperature = new Set<string>();
+
+/** Test-only: a refusal remembered by one case must not leak into the next. */
+export function forgetRefusedSamplingForTests(): void {
+  modelsRefusingTemperature.clear();
+}
+
+/** A rejected request, as much of it as the correction needs to read. */
+type Rejection = { status: number; body: string };
+
+function refusesTemperature(rejection: Rejection): boolean {
+  if (rejection.status !== 400) return false;
+
+  const text = rejection.body.toLowerCase();
+
+  return (
+    text.includes("temperature") && /deprecated|not supported|unsupported/.test(text)
+  );
+}
+
+function rememberTemperatureRefusal(model: string): void {
+  if (modelsRefusingTemperature.has(model)) return;
+
+  modelsRefusingTemperature.add(model);
+  console.warn(
+    `The model gateway refuses "temperature" for model "${model}"; requests to it omit the setting from now on.`,
+  );
+}
+
 async function sendOnce(
   request: StructuredRequest,
   body: string,
   fetchImpl: FetchLike,
   budget: Budget,
-): Promise<{ retryable: boolean; result: PostResult }> {
+): Promise<{ retryable: boolean; result: PostResult; rejection?: Rejection }> {
   const allowance = budget.remaining();
 
   if (budget.signal?.aborted) {
@@ -622,7 +682,11 @@ async function sendOnce(
       cancelled: false,
     };
 
-    return { retryable: response.status >= 500, result };
+    return {
+      retryable: response.status >= 500,
+      result,
+      rejection: { status: response.status, body: detail },
+    };
   }
 
   const metadata = readMetadata(response.headers);
