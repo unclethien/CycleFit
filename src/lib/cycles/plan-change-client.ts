@@ -1,6 +1,13 @@
 import { z } from "zod";
+import { activeAccount, assertAccountCurrent } from "@/lib/auth/active-account";
+import {
+  mayHaveLandedAnyway,
+  sleep,
+  type PollPace,
+} from "@/lib/cycles/await-written-cycle";
 import type { PlanChangeApproval, PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import type { SyncEngineState } from "@/lib/offline/sync-engine";
+import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { fetchJson } from "@/lib/query/fetch-json";
 import {
   rewriteDateSchema,
@@ -351,16 +358,83 @@ export async function planReplacement(
 }
 
 const rewriteResponseSchema = z.object({ rewrite: rewriteDraftSchema });
+const waitingRewriteSchema = z.object({ rewrite: rewriteDraftSchema.nullable() });
 
-/** Writes the replacement days as a draft for the recorded rewrite; nothing goes live. */
+/**
+ * How long a screen keeps asking for a rewrite whose request the connection
+ * gave up on: three minutes of reads, five seconds apart, which outlasts the
+ * planner's own request budget plus one repair.
+ */
+export const REWRITE_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
+
+/** The draft the server has bound to a recorded rewrite, or null while it is still planning one. */
+export async function readRewrite(
+  cycleId: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<RewriteDraft | null> {
+  return waitingRewriteSchema.parse(
+    await fetchJson<unknown>(
+      changes(cycleId, `/rewrite?requestId=${encodeURIComponent(requestId)}`),
+      signal ? { signal } : {},
+    ),
+  ).rewrite;
+}
+
+/**
+ * Reads for the draft until one is bound or the attempts run out. A read that
+ * fails counts as an attempt: it is the connection that just dropped the
+ * request, and the next one may get through. An answer the server gave on
+ * purpose — the request was closed, say — ends the wait.
+ */
+async function awaitRewriteDraft(
+  cycleId: string,
+  requestId: string,
+  pace: PollPace,
+  signal?: AbortSignal,
+): Promise<RewriteDraft | null> {
+  const account = activeAccount();
+  for (let attempt = 0; attempt < pace.attempts; attempt += 1) {
+    if (attempt > 0) await sleep(pace.intervalMs, signal);
+    if (signal?.aborted) return null;
+    assertAccountCurrent(account);
+    try {
+      const draft = await readRewrite(cycleId, requestId, signal);
+      if (draft !== null) return draft;
+    } catch (error) {
+      if (isStaleAccountError(error)) throw error;
+      if (!mayHaveLandedAnyway(error)) return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Writes the replacement days as a draft for the recorded rewrite; nothing goes live.
+ *
+ * Planning with the model is one long request, and a tunnel answers 524 before
+ * the server has finished. The server keeps going and binds the draft, so a
+ * failure of that shape is read back for a while before it is reported, rather
+ * than asking again and starting a second plan.
+ */
 export async function planRewrite(
   cycleId: string,
   input: { requestId: string; regenerate: boolean },
   signal?: AbortSignal,
+  pace: PollPace = REWRITE_POLL_PACE,
 ): Promise<RewriteDraft> {
-  return rewriteResponseSchema.parse(
-    await post(changes(cycleId, "/rewrite"), input, signal),
-  ).rewrite;
+  try {
+    return rewriteResponseSchema.parse(
+      await post(changes(cycleId, "/rewrite"), input, signal),
+    ).rewrite;
+  } catch (error) {
+    // A regenerate leaves the draft it replaces bound until the new one lands,
+    // so a read could hand that one back as if it were the answer.
+    if (input.regenerate || !mayHaveLandedAnyway(error)) throw error;
+    const written = await awaitRewriteDraft(cycleId, input.requestId, pace, signal);
+    if (written === null) throw error;
+    return written;
+  }
 }
 
 export async function cancelPlanChange(

@@ -930,3 +930,103 @@ test.describe("plan controls in a browser", () => {
     }
   });
 });
+
+/**
+ * The instance with the model stub behind it (playwright.config.ts). Both
+ * servers are always up; this file is run by the project whose base URL is the
+ * one with no model, so the journey below points its browser at the other.
+ */
+const AI_BASE_URL = `http://localhost:${String(process.env.E2E_AI_PORT ?? 3101)}`;
+const STUB = `http://localhost:${String(process.env.MODEL_STUB_PORT ?? 3199)}`;
+
+/** What the model stub answers with from now on. */
+async function useScenario(kind: string): Promise<void> {
+  const response = await fetch(`${STUB}/__scenario`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind }),
+  });
+  if (!response.ok) throw new Error("the model stub refused the scenario");
+}
+
+test.describe("rewriting the days ahead with a model", () => {
+  test.use({ baseURL: AI_BASE_URL });
+
+  test("the planner redraws the workouts after today and the day already trained stays as it was", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+
+    try {
+      // Onboarding asks the model for a first cycle; an answer that is not a
+      // plan sends it to the template, and nothing here depends on that plan.
+      await useScenario("not_json");
+      await register(page, "Rewriter");
+      await onboard(page, ALL_WEEKDAYS);
+      const { cycleId } = await buildAndActivate(page, ["Push", "Pull", "Legs"], {
+        regularCycle: true,
+      });
+
+      // --- today's workout is opened and finished, so it is history ---------
+      await expect(page.getByTestId("today-workout")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("start-workout").click();
+      await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
+      await page.getByTestId("finish-workout").click();
+      await page.getByTestId("finish-session").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+      await page.goto(`/plan/${cycleId}`);
+      const exercisesOn = (day: number) =>
+        page.getByTestId(new RegExp(`^exercise-name-${String(day)}-`)).allInnerTexts();
+      await expect(page.getByTestId("day-card-0")).toBeVisible({ timeout: 20_000 });
+      const trained = await exercisesOn(0);
+      const before = await exercisesOn(1);
+      expect(trained.length).toBeGreaterThan(0);
+      expect(before.length).toBeGreaterThan(0);
+
+      // --- the planner redraws what is left, and the page says what changes -
+      await useScenario("week_plan");
+      await page.getByTestId("rewrite-remaining-begin").click();
+      await expect(page.getByTestId("rewrite-remaining-confirm")).toContainText(
+        "Rewrite 2 workouts",
+        { timeout: 20_000 },
+      );
+      await expect(page.getByTestId("rewrite-remaining-confirm")).not.toContainText(
+        "That includes today's",
+      );
+      await page.getByTestId("rewrite-remaining-prepare").click();
+      await expect(page.getByTestId("rewrite-remaining-approve")).toBeVisible({
+        timeout: 60_000,
+      });
+      await expect(page.getByTestId("rewrite-remaining-changed")).toContainText("In:");
+      await expect(page.getByTestId("plan-diff")).toContainText(
+        "Changes to the days ahead",
+      );
+      await expect(page.getByTestId("plan-diff-fallback")).toHaveCount(0);
+      // Nothing is written until the user approves.
+      expect(await exercisesOn(1)).toEqual(before);
+
+      await page.getByTestId("rewrite-remaining-approve-button").click();
+      await expect(page.getByTestId("rewrite-remaining-done")).toContainText(
+        "Rewrote 2 workouts",
+        { timeout: 20_000 },
+      );
+
+      // --- the trained day is as it was; the next one is the planner's ------
+      await page.goto(`/plan/${cycleId}`);
+      await expect(page.getByTestId("day-card-1")).toBeVisible({ timeout: 20_000 });
+      expect(await exercisesOn(0)).toEqual(trained);
+      const after = await exercisesOn(1);
+      // The three lifts the planner wrote, and whatever the server topped the day up with.
+      expect(after.length).toBeGreaterThanOrEqual(3);
+      expect(after).not.toEqual(before);
+      await expect(page.getByTestId("day-name-1")).toHaveValue("Planned day 2");
+      // The stub trains every weekday; the plan's rest days stay rest days.
+      await expect(page.getByTestId("day-card-3")).toContainText("Rest day");
+    } finally {
+      await useScenario("not_json");
+      await authenticator.dispose();
+    }
+  });
+});

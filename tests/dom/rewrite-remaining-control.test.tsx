@@ -108,7 +108,7 @@ const REWRITE = {
   dates: PREVIEW.dates,
 };
 
-let sent: { url: string; body: Record<string, unknown> }[] = [];
+let sent: { url: string; method: string; body: Record<string, unknown> }[] = [];
 let responses: Record<string, () => Response>;
 
 function json(body: unknown, status = 200): Response {
@@ -151,20 +151,27 @@ function stubNetwork(overrides: Partial<typeof responses> = {}) {
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-      sent.push({ url, body });
-      const path = url.replace(`/api/cycles/${CYCLE_ID}/changes`, "");
+      sent.push({ url, method: init?.method ?? "GET", body });
+      const path = url
+        .replace(`/api/cycles/${CYCLE_ID}/changes`, "")
+        .replace(/\?.*$/, "");
       return Promise.resolve(responses[path]!());
     }),
   );
 }
 
-function renderControl() {
+function renderControl(pace = { attempts: 3, intervalMs: 1 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <RewriteRemainingControl cycleId={CYCLE_ID} revision={2} today={TODAY} />
+      <RewriteRemainingControl
+        cycleId={CYCLE_ID}
+        revision={2}
+        today={TODAY}
+        pace={pace}
+      />
     </QueryClientProvider>,
   );
 }
@@ -360,5 +367,111 @@ describe("RewriteRemainingControl", () => {
       ),
     );
     expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("says the planner redraws the days and that some exercises may change, before anything is prepared", async () => {
+    const user = userEvent.setup();
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    const confirm = await screen.findByTestId("rewrite-remaining-confirm");
+
+    expect(confirm.textContent).toContain("redraws each one");
+    expect(confirm.textContent).toContain("Some exercises may change");
+    expect(confirm.textContent).toContain("ended sooner instead");
+  });
+
+  it("shows the planner's rewrite without calling it the engine's, and says what a new exercise costs", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/rewrite": () =>
+        json({
+          rewrite: {
+            ...REWRITE,
+            source: "model",
+            summary: "Plans 2 workouts again to fit your 45 minutes.",
+            changedExercises: [
+              ...REWRITE.changedExercises,
+              { dayOffset: 7, exerciseId: KEPT_ID, name: "Pec deck", change: "added" },
+            ],
+          },
+        }),
+    });
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+    await screen.findByTestId("rewrite-remaining-approve");
+
+    const changed = screen.getByTestId("rewrite-remaining-changed").textContent ?? "";
+    expect(changed).toContain("Out: Cable fly");
+    expect(changed).toContain("In: Pec deck");
+    expect(screen.getByTestId("rewrite-remaining-changed-note").textContent).toContain(
+      "no last-time numbers",
+    );
+    expect(screen.queryByTestId("plan-diff-fallback")).toBeNull();
+    expect(screen.getByTestId("plan-diff").textContent).not.toContain(
+      "this is the engine's plan",
+    );
+  });
+
+  it("tells the user why the trim was used when the planner could not be", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/rewrite": () =>
+        json({ rewrite: { ...REWRITE, fallbackReason: "failed_gates" } }),
+    });
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+    await screen.findByTestId("rewrite-remaining-approve");
+
+    expect(screen.getByTestId("plan-diff-fallback").textContent).toContain(
+      "failed the safety checks",
+    );
+    expect(screen.queryByTestId("rewrite-remaining-changed-note")).toBeNull();
+  });
+
+  it("reads the draft back when the connection gives up on the long request, without asking again", async () => {
+    const user = userEvent.setup();
+    let reads = 0;
+    stubNetwork({
+      "/rewrite": () => {
+        if (sent.at(-1)!.method === "POST") return json({}, 524);
+        reads += 1;
+        return json({ rewrite: reads < 3 ? null : REWRITE });
+      },
+    });
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+    await screen.findByTestId("rewrite-remaining-approve");
+
+    const toRewrite = sent.filter((call) => call.url.includes("/changes/rewrite"));
+    expect(toRewrite.map((call) => call.method)).toEqual(["POST", "GET", "GET", "GET"]);
+    expect(toRewrite[1]!.url).toBe(
+      `/api/cycles/${CYCLE_ID}/changes/rewrite?requestId=${String(sent[1]!.body.requestId)}`,
+    );
+    expect(screen.queryByTestId("rewrite-remaining-error")?.textContent ?? "").toBe("");
+  });
+
+  it("reports the failed request when the draft never turns up", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/rewrite": () =>
+        sent.at(-1)!.method === "POST" ? json({}, 524) : json({ rewrite: null }),
+    });
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("rewrite-remaining-error").textContent).not.toBe(""),
+    );
+    expect(screen.getByTestId("rewrite-remaining-confirm")).not.toBeNull();
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(3);
   });
 });

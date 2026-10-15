@@ -1,13 +1,17 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
+import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { rewriteProposalSchema } from "@/lib/cycles/rewrite-proposal";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
+import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
+import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
 import { db, pool } from "@/server/db/client";
 import {
+  aiRuns,
   cycleRevisions,
   exerciseGroups,
   exerciseLogs,
@@ -25,6 +29,7 @@ import {
   equipment,
 } from "@/server/db/schema";
 import { resetRateLimits } from "@/server/http/rate-limit";
+import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { recordPlanChangeRequest } from "@/server/repositories/coach";
 import type { RecordedPlanChange } from "@/server/services/plan-change-approval";
 import {
@@ -774,6 +779,306 @@ describe("generating the trim", () => {
     const closed = await post({ requestId });
     expect(closed.status).toBe(409);
     expect(JSON.stringify(await closed.json())).toContain("not_pending");
+  });
+});
+
+// --- the planner ---------------------------------------------------------------
+
+describe("generating with the planner", () => {
+  /**
+   * The weekdays of the fixture's training days, so the planner's week has the
+   * same shape as the stored plan: workouts on offsets 7, 9 and 11, rest between.
+   */
+  async function trainOnTheFixtureDays(minutes?: number): Promise<void> {
+    const weekdays = [0, 2, 4].map((offset) =>
+      new Date(`${addDays(START, offset)}T00:00:00Z`).getUTCDay(),
+    );
+    await db
+      .update(userProfiles)
+      .set({
+        availableDays: weekdays,
+        workoutsPerWeek: 3,
+        ...(minutes === undefined ? {} : { maxWorkoutMinutes: minutes }),
+      })
+      .where(eq(userProfiles.userId, userId));
+  }
+
+  function bindPlanner(failWith?: FakeGatewayFault) {
+    const gateway = new FakeGateway({
+      runs: aiRunWriter,
+      ...(failWith === undefined ? {} : { failWith }),
+    });
+    const asked = vi.spyOn(gateway, "generateWorkoutPlan");
+    setAiGatewayForTests(gateway);
+    return asked;
+  }
+
+  async function draftRow(draftId: string) {
+    const [row] = await db
+      .select({ aiRunId: planDrafts.aiRunId, status: planDrafts.status })
+      .from(planDrafts)
+      .where(eq(planDrafts.id, draftId));
+    return row!;
+  }
+
+  beforeEach(() => {
+    resetAiGateway();
+  });
+  afterEach(() => {
+    resetAiGateway();
+  });
+
+  it("asks for the live plan's dates and length, and takes only the days it may replace", async () => {
+    await trainOnTheFixtureDays(90);
+    const asked = bindPlanner();
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked.mock.calls[0]![0]).toMatchObject({ startsOn: START, dayCount: 14 });
+    expect(outcome.source).toBe("model");
+    expect(outcome.fallbackReason).toBeNull();
+    const envelope = await draftEnvelope(outcome.draftId);
+    expect(envelope.source).toBe("model");
+    expect(envelope.days.map((day) => day.dayOffset)).toEqual(REWRITABLE_OFFSETS);
+    expect(outcome.dates.map((date) => date.dayOffset)).toEqual(REWRITABLE_WORKOUTS);
+    // Written against the run that produced it, so approving it is the human
+    // decision the run history records.
+    const row = await draftRow(outcome.draftId);
+    expect(row.aiRunId).not.toBeNull();
+    const [run] = await db.select().from(aiRuns).where(eq(aiRuns.id, row.aiRunId!));
+    expect(run).toMatchObject({ task: "plan_generation", status: "succeeded" });
+  });
+
+  it("writes the planner's days over the replaceable ones and leaves every other row alone", async () => {
+    await trainOnTheFixtureDays(90);
+    bindPlanner();
+    const trainedDay = 9;
+    await seedSessionWithSets({
+      userId,
+      cycleId: plan.cycleId,
+      workoutDayId: plan.dayIdByOffset[trainedDay]!,
+      exerciseId: plannedForDay(plan, trainedDay)[0]!.exerciseId,
+      status: "completed",
+      completedSets: 2,
+    });
+    const { requestId, approval } = await recordRewrite();
+    const outcome = await generated(requestId);
+    const envelope = await draftEnvelope(outcome.draftId);
+    const untouched = [...HISTORY_OFFSETS, trainedDay];
+    const history = await snapshotOf(untouched);
+    const before = await snapshotOf([7, 8, 10, 11, 12, 13]);
+
+    expect(envelope.rewritableOffsets).toEqual([7, 8, 10, 11, 12, 13]);
+    const applied = await approve(approval);
+
+    expect(applied).toMatchObject({
+      ok: true,
+      result: { kind: "rewrite", source: "model" },
+    });
+    expect(await snapshotOf(untouched)).toEqual(history);
+    const after = await snapshotOf([7, 8, 10, 11, 12, 13]);
+    expect(after.days.map((day) => day.id)).toEqual(before.days.map((day) => day.id));
+    expect(after.days.map((day) => day.isRest)).toEqual(
+      before.days.map((day) => day.isRest),
+    );
+    const oldIds = new Set(idsOfRows(before.exercises));
+    expect(after.exercises.filter((row) => oldIds.has(row.id))).toEqual([]);
+    for (const offset of [7, 11]) {
+      const written = envelope.days.find((day) => day.dayOffset === offset)!;
+      const stored = after.exercises
+        .filter((row) => row.workoutDayId === plan.dayIdByOffset[offset])
+        .map((row) => row.exerciseId);
+      expect(stored).toEqual(written.exercises.map((exercise) => exercise.exerciseId));
+    }
+    const row = await draftRow(outcome.draftId);
+    expect(row.status).toBe("approved");
+    const [run] = await db.select().from(aiRuns).where(eq(aiRuns.id, row.aiRunId!));
+    expect(run!.userApproved).toBe(true);
+  });
+
+  it("lists the exercises the planner took out and put in, by name", async () => {
+    await trainOnTheFixtureDays(90);
+    bindPlanner();
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    const removed = outcome.changedExercises.filter(
+      (change) => change.change === "removed",
+    );
+    const added = outcome.changedExercises.filter(
+      (change) => change.change === "added",
+    );
+    expect(removed.length).toBeGreaterThan(0);
+    expect(added.length).toBeGreaterThan(0);
+    for (const change of outcome.changedExercises) {
+      expect(REWRITABLE_WORKOUTS).toContain(change.dayOffset);
+      expect(change.name).not.toBe("");
+    }
+    // Read against the day it is on: what leaves was on that day, what comes in was not.
+    const liveOn = (offset: number) =>
+      new Set(plannedForDay(plan, offset).map((row) => row.exerciseId));
+    expect(
+      removed.every((change) => liveOn(change.dayOffset).has(change.exerciseId)),
+    ).toBe(true);
+    expect(
+      added.every((change) => !liveOn(change.dayOffset).has(change.exerciseId)),
+    ).toBe(true);
+  });
+
+  it("falls back to the trim, and says why, when the planner's draft breaks the gates", async () => {
+    await trainOnTheFixtureDays();
+    bindPlanner("outside_pool");
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("trim");
+    expect(outcome.fallbackReason).toBe("failed_gates");
+    const envelope = await draftEnvelope(outcome.draftId);
+    for (const offset of REWRITABLE_WORKOUTS) {
+      const day = envelope.days.find((candidate) => candidate.dayOffset === offset)!;
+      expect(day.exercises.map((exercise) => exercise.exerciseId)).toEqual(
+        plannedForDay(plan, offset)
+          .slice(0, 2)
+          .map((row) => row.exerciseId),
+      );
+    }
+    expect((await draftRow(outcome.draftId)).aiRunId).toBeNull();
+  });
+
+  it("falls back to the trim, and says why, when the planner cannot be reached", async () => {
+    await trainOnTheFixtureDays();
+    bindPlanner("timeout");
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("trim");
+    expect(outcome.fallbackReason).toBe("model_unavailable");
+  });
+
+  it("falls back to the trim when the planner trains fewer days than the plan", async () => {
+    // A planner that ignores the days it was offered and writes two workouts a
+    // week against a plan that trains three.
+    await trainOnTheFixtureDays();
+    const gateway = new FakeGateway({ runs: aiRunWriter });
+    const plannerOwn = gateway.generateWorkoutPlan.bind(gateway);
+    vi.spyOn(gateway, "generateWorkoutPlan").mockImplementation((input) =>
+      plannerOwn({
+        ...input,
+        profile: {
+          ...input.profile,
+          availableDays: [0, 2].map((offset) =>
+            weekdayForOffset(input.startsOn, offset),
+          ),
+          workoutsPerWeek: 2,
+        },
+      }),
+    );
+    setAiGatewayForTests(gateway);
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("trim");
+    expect(outcome.fallbackReason).toBe("failed_gates");
+  });
+
+  it("holds the planner to the days the plan trains when the profile offers more", async () => {
+    // Every weekday offered, three workouts a week: left to itself the planner
+    // may train any three, and the plan trains offsets 0, 2 and 4 of each week.
+    await db
+      .update(userProfiles)
+      .set({ availableDays: [0, 1, 2, 3, 4, 5, 6], workoutsPerWeek: 3 })
+      .where(eq(userProfiles.userId, userId));
+    const gateway = new FakeGateway({ runs: aiRunWriter });
+    const plannerOwn = gateway.generateWorkoutPlan.bind(gateway);
+    const asked = vi
+      .spyOn(gateway, "generateWorkoutPlan")
+      .mockImplementation((input) => {
+        // A planner that picks its own days from the ones it is offered, and not
+        // the plan's: the offered offsets rotated by one.
+        const offered = [0, 1, 2, 3, 4, 5, 6].filter((offset) =>
+          input.profile.availableDays.includes(
+            weekdayForOffset(input.startsOn, offset),
+          ),
+        );
+        const rotated = [...offered.slice(1), ...offered.slice(0, 1)];
+        const count = input.profile.workoutsPerWeek ?? offered.length;
+        const own = rotated.slice(0, count);
+        return plannerOwn({
+          ...input,
+          profile: {
+            ...input.profile,
+            availableDays: own.map((offset) =>
+              weekdayForOffset(input.startsOn, offset),
+            ),
+            workoutsPerWeek: count,
+          },
+        });
+      });
+    setAiGatewayForTests(gateway);
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    const offeredDays = [0, 2, 4].map((offset) => weekdayForOffset(START, offset));
+    expect(asked.mock.calls[0]![0].profile).toMatchObject({
+      availableDays: [...offeredDays].sort((a, b) => a - b),
+      workoutsPerWeek: 3,
+    });
+    expect(outcome.source).toBe("model");
+    expect(outcome.fallbackReason).toBeNull();
+    expect(outcome.dates.map((date) => date.dayOffset)).toEqual(REWRITABLE_WORKOUTS);
+  });
+
+  it("uses the trim without a note when no planner is bound", async () => {
+    await trainOnTheFixtureDays();
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("trim");
+    expect(outcome.fallbackReason).toBeNull();
+    expect(await db.select().from(aiRuns).where(eq(aiRuns.userId, userId))).toEqual([]);
+  });
+
+  it("answers a read of the request's draft with nothing until one is bound", async () => {
+    await trainOnTheFixtureDays();
+    const { requestId } = await recordRewrite();
+    const read = () =>
+      rewriteRoute.GET(
+        new Request(
+          `http://localhost/api/cycles/${plan.cycleId}/changes/rewrite?requestId=${requestId}`,
+        ),
+        { params: Promise.resolve({ cycleId: plan.cycleId }) },
+      );
+
+    const waiting = await read();
+    expect(waiting.status).toBe(200);
+    expect(await waiting.json()).toEqual({ rewrite: null });
+
+    const outcome = await generated(requestId);
+    const ready = await read();
+    expect(ready.status).toBe(200);
+    const body = (await ready.json()) as {
+      rewrite: { draftId: string; dates: unknown[] };
+    };
+    expect(body.rewrite.draftId).toBe(outcome.draftId);
+    expect(body.rewrite.dates).toHaveLength(REWRITABLE_WORKOUTS.length);
+
+    await cancelPlanChange(userId, plan.cycleId, requestId);
+    expect((await read()).status).toBe(409);
+    const unknown = await rewriteRoute.GET(
+      new Request(
+        `http://localhost/api/cycles/${plan.cycleId}/changes/rewrite?requestId=${uuidv7()}`,
+      ),
+      { params: Promise.resolve({ cycleId: plan.cycleId }) },
+    );
+    expect(unknown.status).toBe(404);
   });
 });
 

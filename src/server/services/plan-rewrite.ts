@@ -11,7 +11,12 @@ import {
 import { diffPlans } from "@/domain/planning/diff-plan";
 import { rewritableOffsets } from "@/domain/planning/rewritable-days";
 import { trimDayToSession } from "@/domain/planning/trim-day-to-session";
-import { revalidateStoredCycle } from "@/domain/planning/validate-first-cycle";
+import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
+import {
+  revalidateStoredCycle,
+  weekdayForOffset,
+} from "@/domain/planning/validate-first-cycle";
+import { dayCountOf } from "@/lib/cycles/cycle-length";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { PlanDiff } from "@/lib/cycles/plan-diff";
 import { cyclePlanSchema, type CyclePlan } from "@/lib/cycles/plan-input";
@@ -24,7 +29,7 @@ import {
   type RewriteProposal,
 } from "@/lib/cycles/rewrite-proposal";
 import { db, type TransactionRunner } from "@/server/db/client";
-import { planChangeRequests, planDrafts } from "@/server/db/schema";
+import { planChangeRequests, planDrafts, trainingCycles } from "@/server/db/schema";
 import {
   findEditableCycle,
   replaceDayContents,
@@ -48,7 +53,11 @@ import {
   trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
-import { loadPlanningContext } from "@/server/services/planning-context";
+import { askThePlanner } from "@/server/services/first-cycle-generation";
+import {
+  loadPlanningContext,
+  type PlanningContext,
+} from "@/server/services/planning-context";
 
 /**
  * Rewriting the days still ahead of a started plan.
@@ -59,9 +68,11 @@ import { loadPlanningContext } from "@/server/services/planning-context";
  * days the rewrite named and nothing else: a day in the past, a day the user
  * trained, or today once any workout has been opened for it is never written.
  *
- * The first rung is deterministic. Every day still ahead is ended sooner, whole
- * exercises from the back, until it fits the session the user chose; it needs no
- * model and keeps every exercise's identity.
+ * Two rungs. The planner model redraws the days still ahead for the session the
+ * user chose, which may change their exercises. Whenever it is off, unreachable
+ * or wrong, the deterministic rung takes over: every day still ahead is ended
+ * sooner, whole exercises from the back, which needs no model and keeps every
+ * exercise's identity.
  */
 
 export type RewriteFailure =
@@ -354,12 +365,39 @@ function dayIndexOf(path: string): number | null {
  * days a trim never moves. Reading them here would refuse a rewrite over a fact
  * about the existing plan that the rewrite cannot fix.
  */
-const REWRITE_GATES: ReadonlySet<number> = new Set([8, 9]);
+const TRIM_REWRITE_GATES: ReadonlySet<number> = new Set([8, 9]);
+/** A redrawn day can name an exercise the plan never had, so those are read too. */
+const MODEL_REWRITE_GATES: ReadonlySet<number> = new Set([3, 4, 5, 7, 8, 9]);
 const MAX_REWRITE_WARNINGS = 5;
 
 type Drafted =
-  | { ok: true; proposal: RewriteProposal; dates: RewriteDate[] }
+  | {
+      ok: true;
+      proposal: RewriteProposal;
+      dates: RewriteDate[];
+      aiRunId: string | null;
+    }
   | { ok: false; reason: RewriteFailure; message?: string };
+
+/** A request this user recorded for this plan, or null. */
+async function findRecordedRewrite(
+  userId: string,
+  cycleId: string,
+  requestId: string,
+): Promise<RecordedPlanChange | null> {
+  const [recorded] = await db
+    .select()
+    .from(planChangeRequests)
+    .where(
+      and(
+        eq(planChangeRequests.userId, userId),
+        eq(planChangeRequests.requestId, requestId),
+      ),
+    );
+  if (!recorded || recorded.cycleId !== cycleId || recorded.kind !== "rewrite")
+    return null;
+  return recorded;
+}
 
 /**
  * Plans the replacement days for a recorded rewrite. Outside any lock and
@@ -375,17 +413,8 @@ export async function generateRewrite(
   now = new Date(),
 ): Promise<RewriteGeneration> {
   if (!z.uuid().safeParse(cycleId).success) return { ok: false, reason: "not_found" };
-  const [recorded] = await db
-    .select()
-    .from(planChangeRequests)
-    .where(
-      and(
-        eq(planChangeRequests.userId, userId),
-        eq(planChangeRequests.requestId, input.requestId),
-      ),
-    );
-  if (!recorded || recorded.cycleId !== cycleId || recorded.kind !== "rewrite")
-    return { ok: false, reason: "not_found" };
+  const recorded = await findRecordedRewrite(userId, cycleId, input.requestId);
+  if (!recorded) return { ok: false, reason: "not_found" };
   if (recorded.status !== "pending") return { ok: false, reason: "not_pending" };
 
   const read = await db.transaction(
@@ -399,12 +428,66 @@ export async function generateRewrite(
     if (waiting) return waiting;
   }
 
-  const drafted = await trimRemainingDays(userId, read);
+  const planning = await loadPlanningContext(userId);
+  if (planning === null) return { ok: false, reason: "not_onboarded" };
+
+  // The model first, which can take minutes; the trim answers for every way it
+  // can come back without a usable plan.
+  const attempt = await planWithModel(userId, read, planning);
+  const drafted = attempt.ok
+    ? attempt.drafted
+    : await trimRemainingDays(userId, read, planning, attempt.fallbackReason);
   if (!drafted.ok) return drafted;
 
-  const draftId = await storeProposal(userId, recorded, drafted.proposal);
+  const draftId = await storeProposal(
+    userId,
+    recorded,
+    drafted.proposal,
+    drafted.aiRunId,
+  );
   if (draftId === null) return { ok: false, reason: "not_pending" };
   return viewOf(draftId, drafted.proposal, drafted.dates);
+}
+
+/**
+ * The draft already bound to a request, for a screen whose long request was cut
+ * by the connection and is asking whether the server finished anyway. Null
+ * while none is bound; it never plans anything.
+ */
+export async function readRewriteDraft(
+  userId: string,
+  cycleId: string,
+  requestId: string,
+): Promise<
+  | { ok: true; rewrite: RewriteDraft | null }
+  | { ok: false; reason: "not_found" | "not_pending" }
+> {
+  if (!z.uuid().safeParse(cycleId).success) return { ok: false, reason: "not_found" };
+  const recorded = await findRecordedRewrite(userId, cycleId, requestId);
+  if (!recorded) return { ok: false, reason: "not_found" };
+  if (recorded.status !== "pending") return { ok: false, reason: "not_pending" };
+  if (recorded.draftId === null) return { ok: true, rewrite: null };
+
+  const [bound] = await db
+    .select({
+      payload: planDrafts.payload,
+      status: planDrafts.status,
+      startsOn: trainingCycles.startsOn,
+    })
+    .from(planDrafts)
+    .innerJoin(trainingCycles, eq(trainingCycles.id, cycleId))
+    .where(and(eq(planDrafts.id, recorded.draftId), eq(planDrafts.userId, userId)));
+  const envelope = bound ? rewriteProposalSchema.safeParse(bound.payload) : null;
+  if (!bound || bound.status !== "draft" || !envelope?.success)
+    return { ok: true, rewrite: null };
+  return {
+    ok: true,
+    rewrite: viewOf(
+      recorded.draftId,
+      envelope.data,
+      datesOf(bound.startsOn, envelope.data),
+    ),
+  };
 }
 
 type RewriteInputs = {
@@ -446,41 +529,45 @@ async function readRewriteInputs(
   return { ok: true, context, scope: scope.scope, editable };
 }
 
+/** What `composeProposal` needs to know about the days it was handed. */
+type Composition = {
+  /** Every day of the plan, the ones outside the rewrite exactly as stored. */
+  nextDays: unknown[];
+  source: RewriteProposal["source"];
+  summary: string;
+  fallbackReason: string | null;
+  /** Which gates may refuse the rewrite; every other gate only informs. */
+  gates: ReadonlySet<number>;
+  /** The model run behind the days, when a model wrote them. */
+  aiRunId?: string | null;
+  /** Exercises the days name that the stored plan does not. */
+  addedExerciseIds?: readonly string[];
+};
+
 /**
- * The first rung: every workout still ahead ended sooner until it fits.
+ * Judges a rewrite of the days ahead and turns it into the proposal the user
+ * reviews.
  *
  * The composite — the live days outside the rewrite plus the new ones — goes
  * through the gates that run on a stored plan. A problem on a day the rewrite
  * replaces refuses it; a problem on a day it does not touch is told to the user
  * as a warning, because nothing here can fix it.
  */
-async function trimRemainingDays(
+async function composeProposal(
   userId: string,
   read: RewriteInputs,
+  planning: PlanningContext,
+  composition: Composition,
 ): Promise<Drafted> {
   const { context, scope, editable } = read;
-  const planning = await loadPlanningContext(userId);
-  if (planning === null) return { ok: false, reason: "not_onboarded" };
-  const budget = planning.profile.maxWorkoutMinutes;
-
   const replaced = new Set(scope.offsets);
-  let shortened = 0;
-  const nextDays = editable.days.map((day) => {
-    if (!replaced.has(day.dayOffset)) return planDayInput(day);
-    const trimmed = trimDayToSession(day, budget);
-    if (trimmed.droppedExerciseIds.length > 0) shortened += 1;
-    return withFreshIds(
-      planDayInput({ ...day, groups: trimmed.groups, exercises: trimmed.exercises }),
-    );
-  });
-  if (shortened === 0) return { ok: false, reason: "nothing_to_trim" };
 
   const frame = { startsOn: editable.startsOn, goal: editable.goal };
   const current = cyclePlanSchema.safeParse({
     ...frame,
     days: editable.days.map(planDayInput),
   });
-  const next = cyclePlanSchema.safeParse({ ...frame, days: nextDays });
+  const next = cyclePlanSchema.safeParse({ ...frame, days: composition.nextDays });
   if (!current.success || !next.success)
     return { ok: false, reason: "rewrite_invalid" };
 
@@ -491,13 +578,16 @@ async function trimRemainingDays(
   const gates = await withPlannedInspirationCandidates(
     userId,
     planning,
-    editable.days.flatMap((day) =>
-      day.exercises.map((exercise) => exercise.exerciseId),
-    ),
+    [
+      ...editable.days.flatMap((day) =>
+        day.exercises.map((exercise) => exercise.exerciseId),
+      ),
+      ...(composition.addedExerciseIds ?? []),
+    ],
     db,
   );
   const issues = revalidateStoredCycle(next.data, gates).filter((issue) =>
-    REWRITE_GATES.has(issue.gate),
+    composition.gates.has(issue.gate),
   );
   const label = (index: number) =>
     next.data.days[index]?.name ?? `Day ${String(index + 1)}`;
@@ -525,12 +615,13 @@ async function trimRemainingDays(
   ].slice(0, MAX_REWRITE_WARNINGS);
 
   const names = new Map(
-    editable.days.flatMap((day) =>
-      day.exercises.map(
-        (exercise) => [exercise.exerciseId, exercise.exerciseName] as const,
-      ),
+    [...gates.candidatesById.values()].map(
+      (candidate) => [candidate.exerciseId, candidate.name] as const,
     ),
   );
+  for (const day of editable.days)
+    for (const exercise of day.exercises)
+      names.set(exercise.exerciseId, exercise.exerciseName);
   const pick = (days: CyclePlan["days"]) =>
     days.filter((day) => replaced.has(day.dayOffset));
   const diff = diffPlans(
@@ -546,13 +637,13 @@ async function trimRemainingDays(
     baseRevision: context.cycle.revision,
     requestedDate: context.today,
     rewritableOffsets: scope.offsets,
-    source: "trim",
-    summary: trimSummary(shortened, budget),
+    source: composition.source,
+    summary: composition.summary,
     days: pick(next.data.days),
     diff,
     changedExercises: changedExercisesOf(diff),
     warnings,
-    fallbackReason: null,
+    fallbackReason: composition.fallbackReason,
   };
   const checked = rewriteProposalSchema.safeParse(proposal);
   if (!checked.success) return { ok: false, reason: "rewrite_invalid" };
@@ -560,7 +651,154 @@ async function trimRemainingDays(
     ok: true,
     proposal: checked.data,
     dates: datesOf(editable.startsOn, checked.data),
+    aiRunId: composition.aiRunId ?? null,
   };
+}
+
+/**
+ * The model rung: the planner redraws the whole cycle from the live plan's own
+ * start date and length, and only the days the rewrite may replace are taken.
+ *
+ * A rewrite redraws the workouts the plan has and never moves the schedule: a
+ * day the plan trains must be a workout in the model's draft too, and a workout
+ * the model puts on one of the plan's rest days is left out. A draft that cannot
+ * cover a workout day is a miss, and so is one the gates refuse on a day it
+ * replaces. Rest days in the rewrite keep what they hold.
+ *
+ * The schedule gate is left to the plan as it stands: the rewrite cannot change
+ * how many workouts a week holds or which weekdays they fall on, and reading it
+ * here would only repeat what the plan already says.
+ */
+async function planWithModel(
+  userId: string,
+  read: RewriteInputs,
+  planning: PlanningContext,
+): Promise<
+  | { ok: true; drafted: Extract<Drafted, { ok: true }> }
+  | { ok: false; fallbackReason: string | null }
+> {
+  const { scope, editable } = read;
+  let asked: Awaited<ReturnType<typeof askThePlanner>>;
+  try {
+    asked = await askThePlanner({
+      userId,
+      startsOn: editable.startsOn,
+      dayCount: dayCountOf(editable.startsOn, editable.endsOn),
+      planning: pinnedToPlanSchedule(planning, editable),
+    });
+  } catch (error) {
+    // A schedule the planner cannot fill is the profile's, not the model's;
+    // the trim does not read it.
+    if (error instanceof UnsupportedScheduleError)
+      return { ok: false, fallbackReason: "schedule_differs" };
+    throw error;
+  }
+  if (!asked.ok)
+    return {
+      ok: false,
+      fallbackReason: asked.reason === "ai_off" ? null : asked.reason,
+    };
+
+  const { draft } = asked;
+  const replaced = new Set(scope.offsets);
+  const planned = new Map(draft.plan.days.map((day) => [day.dayOffset, day]));
+  // Every workout the plan has in the rewrite needs a workout of the model's
+  // on that day. Workouts the model adds on a rest day are not taken.
+  const covered = editable.days.every(
+    (day) =>
+      !replaced.has(day.dayOffset) ||
+      day.isRest ||
+      planned.get(day.dayOffset)?.isRest === false,
+  );
+  if (!covered) return { ok: false, fallbackReason: "schedule_differs" };
+
+  const nextDays = editable.days.map((day) => {
+    if (!replaced.has(day.dayOffset)) return planDayInput(day);
+    return day.isRest ? withFreshIds(planDayInput(day)) : planned.get(day.dayOffset)!;
+  });
+  const redrawnCount = scope.workoutOffsets.length;
+  const composed = await composeProposal(userId, read, planning, {
+    nextDays,
+    source: "model",
+    summary: modelSummary(redrawnCount, planning.profile.maxWorkoutMinutes),
+    fallbackReason: null,
+    gates: MODEL_REWRITE_GATES,
+    aiRunId: draft.aiRunId,
+    addedExerciseIds: [...planned.values()].flatMap((day) =>
+      day.exercises.map((exercise) => exercise.exerciseId),
+    ),
+  });
+  if (!composed.ok) return { ok: false, fallbackReason: "failed_gates" };
+  return { ok: true, drafted: composed };
+}
+
+/**
+ * The planning context with the schedule narrowed to the weekdays the plan
+ * trains on.
+ *
+ * A profile may offer more days than it asks for workouts, and the planner
+ * would then choose its own subset, which a rewrite cannot take: it redraws the
+ * plan's workouts and never moves them. Offering exactly the plan's weekdays
+ * puts that limit in the prompt and in the gate that checks the draft.
+ */
+function pinnedToPlanSchedule(
+  planning: PlanningContext,
+  editable: EditableCycle,
+): PlanningContext {
+  const availableDays = [
+    ...new Set(
+      editable.days
+        .filter((day) => !day.isRest)
+        .map((day) => weekdayForOffset(editable.startsOn, day.dayOffset)),
+    ),
+  ].sort((a, b) => a - b);
+  const profile = {
+    ...planning.profile,
+    availableDays,
+    workoutsPerWeek: availableDays.length,
+  };
+  return { ...planning, profile, gates: { ...planning.gates, profile } };
+}
+
+function modelSummary(days: number, budget: number): string {
+  const what = days === 1 ? "1 workout" : `${String(days)} workouts`;
+  return `Plans ${what} again to fit your ${String(budget)} minutes. Some exercises may change; every change is listed below.`;
+}
+
+/**
+ * The first rung: every workout still ahead ended sooner until it fits.
+ *
+ * `fallbackReason` is why the model's rewrite was not used, when one was asked
+ * for; the trim itself never needs a reason.
+ */
+async function trimRemainingDays(
+  userId: string,
+  read: RewriteInputs,
+  planning: PlanningContext,
+  fallbackReason: string | null,
+): Promise<Drafted> {
+  const { scope, editable } = read;
+  const budget = planning.profile.maxWorkoutMinutes;
+
+  const replaced = new Set(scope.offsets);
+  let shortened = 0;
+  const nextDays = editable.days.map((day) => {
+    if (!replaced.has(day.dayOffset)) return planDayInput(day);
+    const trimmed = trimDayToSession(day, budget);
+    if (trimmed.droppedExerciseIds.length > 0) shortened += 1;
+    return withFreshIds(
+      planDayInput({ ...day, groups: trimmed.groups, exercises: trimmed.exercises }),
+    );
+  });
+  if (shortened === 0) return { ok: false, reason: "nothing_to_trim" };
+
+  return composeProposal(userId, read, planning, {
+    nextDays,
+    source: "trim",
+    summary: trimSummary(shortened, budget),
+    fallbackReason,
+    gates: TRIM_REWRITE_GATES,
+  });
 }
 
 function trimSummary(days: number, budget: number): string {
@@ -583,7 +821,7 @@ function viewOf(
   draftId: string,
   proposal: RewriteProposal,
   dates: RewriteDate[],
-): RewriteGeneration {
+): RewriteDraft {
   return {
     ok: true,
     draftId,
@@ -631,6 +869,7 @@ async function storeProposal(
   userId: string,
   recorded: RecordedPlanChange,
   proposal: RewriteProposal,
+  aiRunId: string | null,
 ): Promise<string | null> {
   return db.transaction(async (tx) => {
     const [current] = await tx
@@ -649,7 +888,7 @@ async function storeProposal(
       id: draftId,
       userId,
       cycleReviewId: null,
-      aiRunId: null,
+      aiRunId,
       payload: proposal,
       status: "draft",
       diff: proposal.diff,

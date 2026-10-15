@@ -46,6 +46,12 @@
  * must accept, and `"forge"` cites the offer's action id while naming an
  * exercise the offer never ranked, which the gates must refuse.
  *
+ * `week_plan` answers a first-cycle request, which is also what the rewrite of
+ * a started plan sends: it reads the trainable offsets and the candidate table
+ * out of the prompt and writes the same three loaded lifts on every trainable
+ * day of the week. A prompt it cannot read them from is answered with a 500,
+ * like the other scenarios that read the prompt back.
+ *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
  * prompt: a request whose `response_format.json_schema.name` is
@@ -369,6 +375,95 @@ function refreshedExercise(exercise, swap, effortScale) {
 }
 
 /**
+ * The loaded lifts the candidate table offers, in table order.
+ *
+ * Rows are `- id | name | pattern | equipment | laterality | difficulty | fields`
+ * inside the `candidates` block; a lift is a row whose fields include reps and
+ * effort, which is what the strength targets below need.
+ */
+function offeredLifts(prompt) {
+  const open = '<user-data label="candidates">';
+  const start = prompt.indexOf(open);
+  if (start === -1) throw new Error("the prompt has no candidates block");
+  const end = prompt.indexOf("</user-data>", start);
+  return prompt
+    .slice(start + open.length, end === -1 ? undefined : end)
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) =>
+      line
+        .slice(2)
+        .split(" | ")
+        .map((part) => part.trim()),
+    )
+    .filter((parts) => parts.length === 7)
+    .filter(
+      ([, , , , , , fields]) =>
+        fields.includes("repMin+repMax") && fields.includes("effort"),
+    )
+    .map(([exerciseId, name]) => ({ exerciseId, name }));
+}
+
+/** The day offsets, 0 to 6, the prompt lists as trainable. */
+function trainableOffsetsOf(prompt) {
+  const heading = "Trainable day offsets";
+  const start = prompt.indexOf(heading);
+  if (start === -1) throw new Error("the prompt lists no trainable day offsets");
+  const block = prompt.slice(start, prompt.indexOf("\n\n", start));
+  return [...block.matchAll(/^- (\d+) \(/gm)].map((match) => Number(match[1]));
+}
+
+/**
+ * One seven-day week of the same three lifts on every trainable day.
+ *
+ * Repeating one list is the point: whatever the plan being rewritten holds,
+ * a rewritten day carries exercises the journey can name, and the server's own
+ * top-up and gates still run on it.
+ */
+function weekPlan(prompt) {
+  const profile = untrustedJson(prompt, "profile");
+  const effortScale = profile?.effortScale === "rpe" ? "rpe" : "rir";
+  const lifts = offeredLifts(prompt).slice(0, 3);
+  if (lifts.length < 3)
+    throw new Error("the prompt offers fewer than three loaded lifts");
+  const trainable = new Set(trainableOffsetsOf(prompt));
+
+  const days = Array.from({ length: 7 }, (_unused, dayOffset) => ({
+    dayOffset,
+    name: trainable.has(dayOffset) ? `Planned day ${String(dayOffset + 1)}` : "Rest",
+    isRest: !trainable.has(dayOffset),
+    groups: [],
+    exercises: trainable.has(dayOffset)
+      ? lifts.map((lift) => ({
+          groupId: null,
+          plannedSets: null,
+          exerciseId: lift.exerciseId,
+          allowedActionId: null,
+          sets: 3,
+          repMin: 8,
+          repMax: 12,
+          targetDurationSeconds: null,
+          targetRir: effortScale === "rpe" ? null : 2,
+          targetRpe: effortScale === "rpe" ? 8 : null,
+          restSeconds: 90,
+          progressionStrategy: "double_progression",
+          sourceType: "established",
+          explanation: `Starting work for ${lift.name}.`,
+        }))
+      : [],
+  }));
+
+  return {
+    schemaVersion: PLAN_SCHEMA_VERSION,
+    cycleTitle: "Stub week",
+    summary:
+      "The same three lifts on every training day, repeated each week of the cycle.",
+    warnings: [],
+    days,
+  };
+}
+
+/**
  * One analysis of the frames the app sent.
  *
  * The scenario may state the exercises verbatim; otherwise the stub names one,
@@ -530,6 +625,9 @@ function answerFor(prompt, schemaName) {
         ),
       };
     }
+    case "week_plan":
+      // Throws when the prompt carries no offsets or lifts; see the handler.
+      return { status: 200, body: completion(JSON.stringify(weekPlan(prompt))) };
     case "media_analysis":
       // The media scenario answers media requests only; a planner or coach
       // request that reached it is a routing bug, not something to invent an
