@@ -139,15 +139,19 @@ The coach turn (`coachReply`) is a `fast`-role call with a strict
 most one proposal drawn from the actions the server computed before the prompt
 was built. It cannot write a weight, a rep count or a set count as a change — a
 target change exists only as an option id the app minted. An answer marked
-off-topic is replaced by a fixed refusal. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v5`); the conversation service and the safety
+off-topic is replaced by a fixed refusal. The plan it reads is today and the
+days left, and its edit offers reach a week ahead
+([`plan-window.ts`](../src/lib/coach/plan-window.ts)); it never proposes a
+rewrite of the days ahead, which only the plan screen starts. Prompt: `src/server/ai/prompts/coach-v1.ts`
+(`prompt_version` `coach-v7`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
 per offer, because an active fortnight offers something on around sixty planned
-rows and up to six substitutes on each: as prose the offers alone took about
-64 kB of the 72 kB input budget and an ordinary turn was refused before the
-model was called (`src/lib/coach/input-budget.ts`). The semantics are stated
+rows and up to six substitutes on each: as prose the offers alone took most of
+the input budget and an ordinary turn was refused before the model was called
+(`src/lib/coach/input-budget.ts`, which holds the budget and the measurements
+behind it). The semantics are stated
 once above the data; each row still carries its own `plannedExerciseId`, day,
 target options and candidate list, and three kinds of repetition are factored
 out: an identical candidate list into `pools`, a user-authored exercise name
@@ -165,7 +169,7 @@ The swap capability is written the same way and for the same reason: the dates
 a swap may name, rather than the pairs it could make. Fourteen dates offer 91
 pairs, and enumerating them would cost more of the budget than the entire rest
 of the offer object while telling the model nothing the two lists do not. So
-the block carries the eligible dates, the dates blocked by a started workout,
+the block carries the eligible dates, the dates already trained on,
 and one sentence on what pairing means; the server decides whether a particular
 pair is legal when the proposal arrives, and again under the lock at approval.
 
@@ -198,7 +202,7 @@ versioned individual set targets; the runtime reader retains v1 compatibility.
 The strict wire schema is generated from
 [`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
 owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
-historical filename. Group/per-set business rules still run in domain validation
+historical filename (`prompt_version` `first-cycle-v9`). Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
 A cycle is one week the app repeats, so the request carries `planWeekSchema` —
@@ -228,11 +232,13 @@ will be stored. The template runs the same fill and placement itself, and the
 model-written and deterministic next cycles run the same step with the fill off,
 because their gates cap each row at what the review offered (a day may then
 finish short of the band; the next-cycle prompt says rule 10 wins over the
-band's floor). Cardio exercises are withheld from the candidate list the model
+band's floor). With the fill off, a carried-over day that now estimates over the
+session is ended sooner instead, by whole exercises from the back, before the
+gates read the model's draft and in the deterministic carry-over alike. Cardio exercises are withheld from the candidate list the model
 sees (`liftingCandidates`) and from the previous cycle it is shown, so it is
 never invited to plan or keep one; the profile block says whether cardio is
-actually planned, and the minute-budget line gives the model the lifting
-budget. The user-facing rules for the toggle and the day shape are in
+actually planned, and the minute-budget line gives the model the lifting's share
+of the 80-90% band, in minutes. The user-facing rules for the toggle and the day shape are in
 [PRODUCT_SPEC §7](./PRODUCT_SPEC.md); the gate consequences are in
 [AI safety](./AI_SAFETY.md).
 
@@ -263,7 +269,7 @@ sentence the plan screen shows the user.
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle, always fourteen days, and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v6`; the filename is historical), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v7`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked
@@ -342,6 +348,36 @@ before any caller sees the result:
 
 Every attempt — success, repair, or fallback — is one `ai_runs` row
 (`repair_attempted`, `validation_error_count`, `status`).
+
+## Rewrite days ahead
+
+A started plan whose remaining days no longer fit the user's session can be
+re-planned from its change menu ("Rewrite days ahead"). It is the one place the
+planner is asked to write into a live plan, so it is built like a reset: three
+requests (record the intent as a `rewrite` plan change, draft the replacement
+days as a `plan_drafts` row while the live plan stays as it is, then approve),
+and only approval writes, under the cycle's row lock, to the days the rewrite
+named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
+
+- **Which days.** The remaining days, today included only when no workout of
+  any status exists for it, and none the user has trained
+  ([`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts)). A
+  discarded start still blocks today because another device may hold a queued
+  start that names today's rows. The control is online only and waits for this
+  device's queue to drain, like every plan control
+  ([`rewrite-remaining-control.tsx`](../src/features/cycles/rewrite-remaining-control.tsx)).
+- **Model first, trim as the fallback.** The planner is asked for a whole cycle
+  from the plan's own start date and length (`askThePlanner`), with the schedule
+  pinned to the weekdays the plan already trains, and only the replaceable days
+  are taken: a rewrite changes exercises, never which days are workouts. When
+  the model is off, unreachable, answers a plan that misses a workout day, or
+  fails the gates, the trim takes over. It ends each day sooner by whole
+  exercises from the back, with the same selector as the logger's "Short on
+  time?" choice ([`trim-day-to-session.ts`](../src/domain/planning/trim-day-to-session.ts)),
+  so it needs no model and never adds or swaps an exercise. The proposal
+  records which rung wrote it and why the model's was not used.
+- **Not for the coach.** The coach cannot propose it (AI_SAFETY, "The coach").
+  Which gates judge a rewrite is in [AI safety](./AI_SAFETY.md).
 
 ## ai_runs tracking
 

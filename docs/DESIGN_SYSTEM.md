@@ -91,15 +91,19 @@ control set rather than inside it, because each one composes the sheet store
 and the controls:
 
 - `item-menu.tsx`, `<ItemMenu item actions />`: the one "more" menu an item
-  carries. A 44px `nx-iconbtn` named "More actions for <item>" that opens a
-  sheet headed with the item's name and one `Row` per action
-  (`item-menu-<key>` unless the action brings a test id). The sheet closes
-  first, then `onSelect` runs, so an action may open a sheet of its own.
+  carries. A 44px `nx-iconbtn` named "More actions for <item>", or by the
+  optional `label` where that reads wrong, that opens a sheet headed with the
+  item's name and one `Row` per action (`item-menu-<key>` unless the action
+  brings a test id). The sheet closes first, then `onSelect` runs, so an action
+  may open a sheet of its own: the plan page's "Change plan" menu
+  (`src/features/cycles/plan-change-menu.tsx`) opens each of its flows that way.
 - `status-row.tsx`, `<StatusRow message tone action />`: the one line a screen
   uses for what is wrong. Its one `role="status"` region (`aria-live="polite"`)
   is always mounted and empty while nothing is wrong, with no box of its own; a
   message is rendered inside it, as a label pill and at most one ghost button, so
   a new message is announced. The screen does not toast what the row says.
+  Today's row (`src/features/today/today-status-row.tsx`) is one instance that
+  picks the most urgent of its four sources, so the screen never stacks them.
 
 Two rules sit on top of them (DESIGN.md, Named Rules): **one menu per item** (an
 item's row shows its main job; every other action is an entry in its menu) and
@@ -175,7 +179,11 @@ last line scrolls clear of it.
   is the merge box: what the action does, then the action. A draft plan's
   merge box puts "Start this plan" over "Save draft": starting is what a draft
   is for and saving is how it waits, and starting saves first, so the secondary
-  action is never a prerequisite.
+  action is never a prerequisite. On the plans list, a cycle whose days are
+  behind it sits in a "Cycle finished" merge box with a "Finished" label and one
+  primary button, because reviewing it is what builds the next cycle.
+- A thing that is true but is not the next step goes behind a closed fold, not
+  in a row of its own: the review's "Why not other changes?".
 - Tests find elements by test id, role and accessible name. When a screen is
   rewritten, a test that probed a class switches to a test id with the same
   assertion. Test ids, roles and names survive a restyle unchanged.

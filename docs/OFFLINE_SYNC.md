@@ -298,8 +298,9 @@ the app cannot authenticate, and the owner comparison is about which database wa
 read. A copy for yesterday is stale even when it was read a moment ago, while a
 workout already under way stays resumable. A cached copy with no zone cannot
 claim the date and reads as partial, and it logs normally. A valid rest day or an
-absent plan is neutral, not a missing cache. Today's line
-([`offline-readiness.tsx`](../src/features/today/offline-readiness.tsx)) re-checks
+absent plan is neutral, not a missing cache. The hook behind Today's readiness
+word ([`offline-readiness.tsx`](../src/features/today/offline-readiness.tsx);
+§8 says when the status row speaks it) re-checks
 on foreground, profile-zone midnight, owner switch, `controllerchange` and every
 committed snapshot write; each check carries an id and re-reads the fence before
 publishing, so an out-of-order answer is dropped rather than shown.
@@ -354,7 +355,25 @@ key — `timeBudget` — and changes the meaning of none. `baseSlots` is still t
 whole original day, deferred slots included, with their prescribed working sets
 intact; `acceptedSlotIds` is still exactly what the session logs; a deferred slot
 names no exercise log, because deferred work is intent and never a performance
-nobody performed. A superset or circuit is one indivisible block, contiguous in
+nobody performed.
+
+The selection is scored by a duration estimator, and `timeBudget` records which
+one (`durationEstimatorVersion`). Versions 1 and 2 are both accepted
+([`SUPPORTED_TIME_BUDGET_VERSIONS`](../src/domain/workouts/time-budget-variant.ts)):
+version 2 prices setup, warm-up sets and a default rest, version 1 counted work
+and stated rest alone
+([`estimate-duration.ts`](../src/domain/planning/estimate-duration.ts)). A start
+is judged by the estimator its proof was issued under, on the device and on the
+server, however long after a newer one shipped, because re-scoring a workout the
+user already performed with new constants would turn it into a conflict nobody
+can resolve. The device copies the version from the proof it holds rather than
+from its own build
+([`materialize-session.ts`](../src/lib/workouts/materialize-session.ts)), so a
+snapshot cached before version 2 still queues a version 1 start that drains. Any
+other version is a conflict. The server's snapshot states today's `estimatedMinutes`
+from the current estimator rather than the number stored when the plan was
+written, so Today and this chooser read one ruler
+([`workout-snapshot.ts`](../src/server/services/workout-snapshot.ts)). A superset or circuit is one indivisible block, contiguous in
 the plan or not, and the first block and any pressing, pulling, hinge or
 knee-dominant work are never deferred.
 
@@ -429,8 +448,9 @@ Preview context can become stale after it is read, so
 plan, profile, equipment and session state under the cycle's row lock — the same
 lock a session start takes — and refuses, marking the request stale, when the
 fingerprint the user reviewed no longer matches. A reset additionally refuses if
-any session exists on the cycle, and a replacement that fails activation rolls
-the archive back. The [client gate](../src/lib/cycles/plan-change-client.ts) keeps both controls closed
+any session on the cycle counts as training (`countsAsTrained`: a workout
+discarded with nothing logged does not), and a replacement that fails activation
+rolls the archive back. The [client gate](../src/lib/cycles/plan-change-client.ts) keeps these controls closed
 while this device has any queued row — pending, in flight or failed — because a
 queued start or set was written against the plan the control would move. The
 controls re-read the engine's state right before approving, and after an apply the
@@ -450,7 +470,8 @@ Generated once at the moment the user action fires, before any network call.
 ## 4. Write-local-first ordering
 
 Every critical mutation (complete/edit/add/remove set, finish workout,
-substitute, flag pain, checkin, start/abandon session):
+substitute, flag pain, checkin, start/abandon session; a discard is an abandon,
+below):
 
 1. Compute new local state + `opId = uuidv7()`.
 2. Write to Dexie `pendingOps` (status `pending`) — **await this before
@@ -461,6 +482,15 @@ substitute, flag pain, checkin, start/abandon session):
 
 Network is asked to persist AFTER disk. A crash/close between steps 2 and 4
 loses nothing — drain resumes on next app open (§5).
+
+Discarding a workout started by mistake (not the per-entry **Discard** of a failed
+queue row, §11) is no operation of its own: it is
+`abandon_session` on a session with no completed set, so it queues, works offline
+and drains like any other end. The logger words it as "Discard" while nothing is
+logged and "Abandon" once a set is; the server then reads the stored session, not
+the device's wording, through
+[`countsAsTrained`](../src/domain/workouts/trained-session.ts) to decide whether
+the day is spent (DATA_MODEL, `workout_sessions`).
 
 A unilateral logical set is two physical operations carrying reciprocal
 `siblingSetLogId` metadata. Both operations are validated before one Dexie
@@ -663,7 +693,7 @@ safe to retry across any number of deploys between enqueue and drain.
 
 ## 8. Sync status state machine
 
-Per-session (surfaced in the logger header) and aggregate (Today badge):
+Per-session (surfaced in the logger header) and aggregate (Today's status row):
 
 ```
 Saved        -- no pending ops for this entity, last write confirmed by server
@@ -674,12 +704,22 @@ Pending Sync -- pendingOps non-empty, online, waiting for next drain trigger
 Sync Failed  -- an op has status='failed' (4xx) — needs user attention/retry
 ```
 
-Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today screen shows
-the shared status and an unsynced-count badge = `pendingOps.count()` across all
-sessions. Its failed state opens the same retry/discard recovery surface as the
-logger. Before the first IndexedDB read completes, Today reports "Checking sync"
-rather than guessing that an unread queue is empty. Logger says it once, in its
-header, for the whole workout; a set row carries no status of its own.
+Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today has one status
+row at the foot of the screen, not one block per concern. It carries the shared
+status with the queue's pending count across all sessions in its words, and says
+nothing when everything is saved. Its failed state offers **Review**, which opens
+the same retry/discard recovery surface as the logger. Before the first IndexedDB
+read completes the row stays silent rather than guess that an unread queue is
+empty (its `data-sync` reads `checking`). Logger says it once, in its header, for
+the whole workout; a set row carries no status of its own.
+
+The row speaks for one source at a time, most urgent first: the sync status
+above, then whether this device can open today's workout offline (§2 "Local
+readiness"), then the install hint, then the notification prompt. A less urgent
+source waits until the more urgent one clears. Online, only a lasting
+readiness problem is spoken (a partial copy, or a check that failed): a missing
+or stale copy is what the next refresh fixes, so it is spoken when offline.
+[`pickTodayStatus`](../src/features/today/today-status-row.tsx) owns the order.
 
 The logger's line counts **changes** (DESIGN.md Vocabulary), not sets: every
 undelivered `complete_set`, `edit_set`, `add_set`, `remove_set`, `flag_pain` and
@@ -750,6 +790,7 @@ survival, snapshot cache), `tests/dom/offline-queue.test.ts` (write-local-first,
 FIFO, clock jump, Discard), `tests/dom/offline-sync-engine.test.ts` (every §6
 status branch, backoff, triggers, reauth, coalescing),
 `tests/unit/offline-sync-status.test.ts` (the §8 table),
+`tests/dom/today-status-row.test.tsx` (which source the Today row speaks),
 `tests/unit/workout-snapshot-contract.test.ts` (the snapshot schema pinned
 against the server's own type), `tests/integration/offline-drain.test.ts` (a
 real queue draining into the real Route Handler over real Postgres, including a
