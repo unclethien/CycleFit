@@ -157,6 +157,11 @@ test.describe("carrying the weight to the next set", () => {
     });
   }
 
+  /** One ticked row's "How did it feel?" word buttons. */
+  function feel(row: Locator, word: "hard" | "right" | "easy"): Locator {
+    return row.getByTestId(new RegExp(`^feel-[0-9a-f-]{36}-${word}$`));
+  }
+
   test("the next set shows the weight just checked, steps from it, and stores nothing until checked", async ({
     page,
   }) => {
@@ -185,6 +190,26 @@ test.describe("carrying the weight to the next set", () => {
         });
       }
 
+      // No set carries an effort cell; the newest tick asks how it felt, and
+      // nothing is chosen until the lifter taps.
+      await expect(page.getByTestId(/^set-effort-/)).toHaveCount(0);
+      const third = rows.nth(2);
+      await expect(feel(third, "hard")).toHaveAttribute("aria-pressed", "false");
+      await expect(feel(third, "right")).toHaveAttribute("aria-pressed", "false");
+      await expect(feel(third, "easy")).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId(/^feel-word-/)).toHaveCount(0);
+
+      // Hard, then switched to Easy: the choice follows the last tap.
+      await feel(third, "hard").click();
+      await expect(feel(third, "hard")).toHaveAttribute("aria-pressed", "true", {
+        timeout: 20_000,
+      });
+      await feel(third, "easy").click();
+      await expect(feel(third, "easy")).toHaveAttribute("aria-pressed", "true", {
+        timeout: 20_000,
+      });
+      await expect(feel(third, "hard")).toHaveAttribute("aria-pressed", "false");
+
       // The fourth set opens on the weight just lifted without a keystroke.
       const fourth = rows.nth(3);
       await expect(field(fourth, "load")).toHaveValue(LOAD);
@@ -200,22 +225,34 @@ test.describe("carrying the weight to the next set", () => {
       await expect(rows).toHaveCount(4, { timeout: 20_000 });
       await waitForUnits(rows.first());
       await expect(field(rows.nth(3), "load")).toHaveValue(LOAD);
+      // Easy was saved, so the reload still shows it chosen under the newest tick.
+      await expect(feel(rows.nth(2), "easy")).toHaveAttribute("aria-pressed", "true", {
+        timeout: 20_000,
+      });
+      await expect(feel(rows.nth(2), "hard")).toHaveAttribute("aria-pressed", "false");
 
       const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
       try {
         await expect
           .poll(
             async () => {
-              const result = await pool.query<{ checked: string; loaded: string }>(
+              const result = await pool.query<{
+                checked: string;
+                loaded: string;
+                rated: string;
+                easy: string;
+              }>(
                 `select count(*) filter (where completed) as checked,
-                        count(*) filter (where load_kg is not null) as loaded
+                        count(*) filter (where load_kg is not null) as loaded,
+                        count(*) filter (where rir is not null) as rated,
+                        count(*) filter (where rir = 4 and effort_scale = 'rir') as easy
                    from set_logs`,
               );
               return result.rows[0];
             },
             { timeout: 20_000 },
           )
-          .toEqual({ checked: "3", loaded: "3" });
+          .toEqual({ checked: "3", loaded: "3", rated: "1", easy: "1" });
       } finally {
         await pool.end();
       }

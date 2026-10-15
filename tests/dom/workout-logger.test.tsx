@@ -519,45 +519,6 @@ describe("logging a set", () => {
     );
     expect(screen.queryByTestId(`previous-${logId}`)).toBeNull();
   });
-
-  it("offers the effort scale the user chose, and records it on that scale", async () => {
-    await cache(snapshot({ effortScale: "rpe", targetRpe: "8" }));
-    renderLogger();
-
-    const effort = await screen.findByTestId(`set-effort-${setIds[0]}`);
-    expect(effort.getAttribute("aria-label")).toBe("RPE");
-    // The planned effort is the cell's starting value.
-    expect(effort).toHaveProperty("value", "8");
-
-    await userEvent.clear(effort);
-    await userEvent.type(effort, "7.5");
-    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
-
-    await waitFor(async () => {
-      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
-    });
-    const [op] = await listAllOps(getOfflineDb(userId));
-    expect(op?.payload).toMatchObject({ rpe: 7.5, effortScale: "rpe" });
-  });
-
-  it("refuses an effort typed off its scale", async () => {
-    await cache(snapshot({ effortScale: "rpe", targetRpe: "8" }));
-    renderLogger();
-
-    const effort = await screen.findByTestId(`set-effort-${setIds[1]}`);
-    await userEvent.clear(effort);
-    await userEvent.type(effort, "12");
-    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
-
-    expect((await screen.findByTestId(`set-error-${setIds[1]}`)).textContent).toBe(
-      "RPE runs 6 to 10.",
-    );
-    expect(
-      (await listAllOps(getOfflineDb(userId))).filter(
-        (op) => op.kind === "complete_set",
-      ),
-    ).toHaveLength(0);
-  });
 });
 
 describe("carrying the weight forward", () => {
@@ -675,8 +636,8 @@ describe("the set rows", () => {
     expect(headings()).toEqual(["Set", "Last", "kg", "Reps"]);
   });
 
-  it("shows no effort column unless the plan targets an effort", async () => {
-    await cache(snapshot());
+  it("has no effort column, even when the plan targets an effort", async () => {
+    await cache(snapshot({ targetRir: 2 }));
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
@@ -684,16 +645,7 @@ describe("the set rows", () => {
     expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
   });
 
-  it("adds an effort column when the plan targets one", async () => {
-    await cache(snapshot({ targetRir: 2 }));
-    renderLogger();
-
-    await screen.findByTestId(`set-row-${setIds[0]}`);
-    expect(headings()).toEqual(["Set", "Last", "lb", "Reps", "RIR"]);
-    expect(screen.getByTestId(`set-effort-${setIds[0]}`)).toHaveProperty("value", "2");
-  });
-
-  it("records no effort on a row that shows none", async () => {
+  it("records no effort when a set is ticked", async () => {
     await cache(snapshot({ previousLoadKg: "61.23" }));
     renderLogger();
 
@@ -704,7 +656,8 @@ describe("the set rows", () => {
       expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
     });
     const [op] = await listAllOps(getOfflineDb(userId));
-    // Last time's RIR was 2, but nothing on the row offered it.
+    // Last time's RIR was 2: it is never carried onto a tick. A rating is its
+    // own tap afterwards.
     expect(op?.payload).not.toHaveProperty("rir");
     expect(op?.payload).not.toHaveProperty("effortScale");
   });
@@ -935,17 +888,22 @@ describe("changing a set", () => {
  * will never accept strands every set logged after it.
  */
 describe("an operation the server refused", () => {
-  async function withFailedOp(): Promise<string> {
+  async function withFailedOp(
+    operation: { kind: "complete_set" | "edit_set"; payload: object } = {
+      kind: "complete_set",
+      payload: { completedAt: "2026-08-29T15:20:00.000Z", reps: 5 },
+    },
+  ): Promise<string> {
     await cache(snapshot());
 
     const db = getOfflineDb(userId);
     const op = await enqueueOperation(db, {
       operation: {
         operationId: newOperationId(),
-        kind: "complete_set",
+        kind: operation.kind,
         entityId: setIds[0]!,
-        payload: { completedAt: "2026-08-29T15:20:00.000Z", reps: 5 },
-      },
+        payload: operation.payload,
+      } as Parameters<typeof enqueueOperation>[1]["operation"],
       queueGroup: `session:${sessionId}`,
     });
 
@@ -1075,6 +1033,35 @@ describe("an operation the server refused", () => {
     await userEvent.click(screen.getByTestId(`discard-cancel-${opId}`));
     expect(screen.queryByTestId(`discard-confirm-${opId}`)).toBeNull();
     expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+  });
+
+  it("names a failed rating as how the set felt, and a failed set as the set", async () => {
+    const rating = await withFailedOp({
+      kind: "edit_set",
+      payload: { rir: 0, effortScale: "rir" },
+    });
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    await userEvent.click(await screen.findByTestId(`discard-${rating}`));
+    const warning = (await screen.findByTestId(`discard-confirm-${rating}`))
+      .textContent;
+    expect(warning).toContain("removes how the set felt");
+    expect(warning).not.toContain("the set logged here");
+  });
+
+  it("keeps the set wording for an edit that changes more than the rating", async () => {
+    const edit = await withFailedOp({
+      kind: "edit_set",
+      payload: { reps: 6, rir: 2, effortScale: "rir" },
+    });
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    await userEvent.click(await screen.findByTestId(`discard-${edit}`));
+    expect(
+      (await screen.findByTestId(`discard-confirm-${edit}`)).textContent,
+    ).toContain("removes the set logged here");
   });
 
   it("can discard it, which unblocks the rest of the session", async () => {

@@ -439,7 +439,7 @@ describe("a started exercise's header", () => {
     );
   });
 
-  it("says the effort once when a column carries it on every row", async () => {
+  it("puts no effort on the head or in a column when the plan targets one", async () => {
     const base = snapshot(UP);
     base.todayPlan!.plannedExercises[0]!.targetRir = 2;
     const { payload, id } = await started(base);
@@ -448,10 +448,10 @@ describe("a started exercise's header", () => {
     const target = (await screen.findByTestId(`exercise-target-${id}`)).textContent;
     expect(target).toBe("3 × 8 · 65 kg");
     const card = screen.getByTestId(`exercise-${id}`);
-    expect(card.querySelector(`[data-testid="set-cols-${id}"]`)?.textContent).toContain(
-      "RIR",
-    );
-    expect(card.querySelector('[data-testid^="set-effort-"]')).not.toBeNull();
+    expect(
+      card.querySelector(`[data-testid="set-cols-${id}"]`)?.textContent,
+    ).not.toContain("RIR");
+    expect(card.querySelector('[data-testid^="set-effort-"]')).toBeNull();
   });
 
   it("says nothing about an unknown original target when none was captured", async () => {
@@ -462,15 +462,17 @@ describe("a started exercise's header", () => {
   });
 });
 
-describe("the effort column", () => {
-  it("is not shown when the plan targets none and nothing was rated", async () => {
-    await renderWith(UP);
+describe("the effort cell", () => {
+  it("is never on the row, even when the plan targets an effort", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.targetRir = 2;
+    await renderSnapshot(base);
 
     await screen.findByTestId(`set-load-${setId}`);
     expect(screen.queryByTestId(`set-effort-${setId}`)).toBeNull();
   });
 
-  it("stays for an exercise that already holds a recorded rating", async () => {
+  it("gives an exercise that already holds a recorded rating its word, not a cell", async () => {
     const payload = snapshot(UP);
     const set = payload.activeSession!.exerciseLogs[0]!.setLogs[0]!;
     set.completed = true;
@@ -481,9 +483,11 @@ describe("the effort column", () => {
     set.entryUnit = "kg";
     await renderSnapshot(payload);
 
-    const effort = (await screen.findByTestId(
-      `set-effort-${setId}`,
-    )) as HTMLInputElement;
-    expect(effort.value).toBe("2");
+    await screen.findByTestId(`set-load-${setId}`);
+    expect(screen.queryByTestId(`set-effort-${setId}`)).toBeNull();
+    // Nothing was ticked in this session, so no row holds the newest tick: the
+    // rating shows as its word, which opens the taps again.
+    expect((await screen.findByTestId(`feel-word-${setId}`)).textContent).toBe("Right");
+    expect(screen.queryByTestId(`feel-${setId}`)).toBeNull();
   });
 });

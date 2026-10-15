@@ -1,12 +1,13 @@
 "use client";
 
+import { rirForFeel, type Feel } from "@/domain/progression/effort";
 import { enqueueOperation, enqueueOperations } from "@/lib/offline/queue";
 import { newOperationId } from "@/lib/offline/uuid";
 import { toKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import type { OfflineDb } from "@/lib/offline/db";
 import type { SetVariant } from "@/lib/workouts/modality";
-import type { EffortScale, SetEntry } from "@/lib/workouts/set-entry";
+import { isMeasured, type SetEntry } from "@/lib/workouts/set-entry";
 import type { SET_SIDES } from "@/lib/workouts/operations";
 
 /**
@@ -26,7 +27,6 @@ import type { SET_SIDES } from "@/lib/workouts/operations";
 type SetContext = {
   sessionId: string;
   unit: EntryUnit;
-  effortScale: EffortScale;
   /** Which controls the row showed, and therefore which fields it may speak for. */
   variant: SetVariant;
   /** Best known bodyweight, captured only by bodyweight-based variants. */
@@ -56,14 +56,14 @@ function measurementsFrom(
   entry: SetEntry,
   {
     unit,
-    effortScale,
     variant,
     bodyweightKg,
-  }: Pick<SetContext, "unit" | "effortScale" | "variant" | "bodyweightKg">,
+  }: Pick<SetContext, "unit" | "variant" | "bodyweightKg">,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
-  for (const field of variant.fields) {
+  // Effort is no cell of the row: how a set felt is filed by `editSetFeel`.
+  for (const field of variant.fields.filter(isMeasured)) {
     const value = entry[field];
     if (value === null) continue;
 
@@ -94,17 +94,6 @@ function measurementsFrom(
         break;
       case "incline":
         payload.inclinePct = value;
-        break;
-      case "effort":
-        // RIR and RPE are never conflated (PRODUCT_SPEC §13); which one this is
-        // travels with the number so nothing downstream has to guess.
-        if (effortScale === "rpe") {
-          payload.rpe = value;
-          payload.effortScale = "rpe";
-        } else {
-          payload.rir = value;
-          payload.effortScale = "rir";
-        }
         break;
     }
   }
@@ -167,6 +156,33 @@ export async function editSet(
   });
 
   return true;
+}
+
+/**
+ * Files how a ticked set felt: Hard, Right or Easy, saved as the reps in
+ * reserve 0, 2 or 4 (DATA_MODEL.md).
+ *
+ * The payload is the rating and nothing else. `editSet` rebuilds every cell of
+ * the row from a draft and follows the profile's scale, so reusing it would
+ * rewrite the set's load and reps from whatever the cells show and could file
+ * the rating as RPE. The scale is fixed here, so a feeling is always one scale.
+ *
+ * The caller files nothing when the set already says this word: an edit that
+ * changes nothing is not an act worth a ledger entry.
+ */
+export async function editSetFeel(
+  db: OfflineDb,
+  input: Pick<SetContext, "sessionId"> & { setLogId: string; feel: Feel },
+): Promise<void> {
+  await enqueueOperation(db, {
+    operation: {
+      operationId: newOperationId(),
+      kind: "edit_set",
+      entityId: input.setLogId,
+      payload: { rir: rirForFeel(input.feel), effortScale: "rir" },
+    },
+    queueGroup: sessionQueueGroup(input.sessionId),
+  });
 }
 
 /**

@@ -58,7 +58,7 @@ function snapshot(options: {
   targetAssistedLoadKg?: string | null;
   /** A target the modality does not show — the shape a substitution leaves behind. */
   targetLoadKg?: string | null;
-  /** A planned effort is what puts the effort column on a row. */
+  /** A planned effort puts nothing on a row: ratings are tapped after the tick. */
   targetRir?: number | null;
   repMin?: number | null;
   bodyweightKg?: string | null;
@@ -196,11 +196,8 @@ function renderLogger(): void {
 function controlsOn(setId: string): string[] {
   const row = screen.getByTestId(`set-row-${setId}`);
 
-  return (
-    [...row.querySelectorAll("input[data-testid]")]
-      .map((input) => input.getAttribute("data-testid")?.replace(`-${setId}`, "") ?? "")
-      // The effort rating is asked separately from the measurements.
-      .filter((id) => id !== "set-effort")
+  return [...row.querySelectorAll("input[data-testid]")].map(
+    (input) => input.getAttribute("data-testid")?.replace(`-${setId}`, "") ?? "",
   );
 }
 
@@ -273,7 +270,7 @@ describe("the controls a modality poses", () => {
       screen.queryByTestId(`exercise-target-${logId}`)?.textContent ?? "",
     ).not.toContain("Tempo");
   });
-  it("gives a strength set a load and reps, and an effort rating when one is planned", async () => {
+  it("gives a strength set a load and reps, and no effort cell", async () => {
     await cache(snapshot({ modality: "strength" }));
     renderLogger();
 
@@ -283,13 +280,14 @@ describe("the controls a modality poses", () => {
     expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
   });
 
-  it("asks for an effort rating once the plan targets one", async () => {
+  it("poses no effort cell even once the plan targets one", async () => {
     await cache(snapshot({ modality: "strength", targetRir: 2 }));
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
 
-    expect(screen.getByTestId(`set-effort-${setIds[0]}`)).toBeTruthy();
+    expect(controlsOn(setIds[0]!)).toEqual(["set-load", "set-reps"]);
+    expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
   });
 
   it("asks a timed set for a duration and nothing else", async () => {

@@ -50,10 +50,22 @@ type PreviousPerformance = NonNullable<PlannedExercise["previousPerformance"]>;
 type PreviousSet = PreviousPerformance["sets"][number];
 type Prescription = NonNullable<PlannedExercise["prescription"]>;
 
-export type EffortScale = "rir" | "rpe";
+/**
+ * The fields a set row types a number into. Effort is not one of them: how a
+ * set felt is a tap after the set is ticked, never part of the draft.
+ */
+export type MeasuredField = Exclude<SetField, "effort">;
+
+export const MEASURED_FIELDS: readonly MeasuredField[] = SET_FIELDS.filter(
+  (field): field is MeasuredField => field !== "effort",
+);
+
+export function isMeasured(field: SetField): field is MeasuredField {
+  return field !== "effort";
+}
 
 /** Every editable number on a set row, in the units the user sees. */
-export type SetEntry = Record<SetField, number | null>;
+export type SetEntry = Record<MeasuredField, number | null>;
 
 /** A `numeric` column's text as a plain number — no unit crossing involved. */
 function numberFromText(text: string | null | undefined): number | null {
@@ -127,14 +139,10 @@ export function resolveDisplayedTargets(input: {
   ]);
   choose("speedKmh", [[numberFromText(previous?.speedKmh), "previous"]]);
   choose("inclinePct", [[numberFromText(previous?.inclinePct), "previous"]]);
-  choose("rir", [
-    [previous?.rir, "previous"],
-    [planned?.targetRir, "plan"],
-  ]);
-  choose("rpe", [
-    [numberFromText(previous?.rpe), "previous"],
-    [numberFromText(planned?.targetRpe), "plan"],
-  ]);
+  // Last time's effort is never offered as this set's: a rating is tapped after
+  // the set, so a carried-over number would pass as one nobody gave.
+  choose("rir", [[planned?.targetRir, "plan"]]);
+  choose("rpe", [[numberFromText(planned?.targetRpe), "plan"]]);
   return { setNumber, side, isWarmup, values, sources };
 }
 
@@ -184,12 +192,11 @@ export function setEntryFor(input: {
   set: SetLog;
   planned: PlannedExercise | null;
   unit: EntryUnit;
-  effortScale: EffortScale;
   target?: TargetSet | null | undefined;
   /** Every set of this exercise, for the weight carried from an earlier one. */
   siblings?: readonly SetLog[];
 }): SetEntry {
-  const { set, planned, unit, effortScale } = input;
+  const { set, planned, unit } = input;
   const carried = carriedLoadFor(input.siblings ?? [], set);
   const target = (
     input.target ??
@@ -223,10 +230,6 @@ export function setEntryFor(input: {
     distance: firstOf(numberFromText(set.distanceM), target.distanceM),
     speed: firstOf(numberFromText(set.speedKmh), target.speedKmh),
     incline: firstOf(numberFromText(set.inclinePct), target.inclinePct),
-    effort:
-      effortScale === "rpe"
-        ? firstOf(numberFromText(set.rpe), target.rpe)
-        : firstOf(set.rir, target.rir),
   };
 }
 
@@ -255,12 +258,12 @@ function prescribedLoad(
 
 /** Whether two entries differ on any field the variant actually shows. */
 export function entryDiffers(a: SetEntry, b: SetEntry, variant: SetVariant): boolean {
-  return variant.fields.some((field) => a[field] !== b[field]);
+  return variant.fields.filter(isMeasured).some((field) => a[field] !== b[field]);
 }
 
 /** An entry with nothing in it, for a field list to be laid over. */
 export function emptyEntry(): SetEntry {
-  return Object.fromEntries(SET_FIELDS.map((field) => [field, null])) as SetEntry;
+  return Object.fromEntries(MEASURED_FIELDS.map((field) => [field, null])) as SetEntry;
 }
 
 /**

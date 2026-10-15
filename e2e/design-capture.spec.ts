@@ -335,6 +335,142 @@ test.describe("workout", () => {
   });
 });
 
+/**
+ * The "How did it feel?" line under a ticked set, in the states the sign-off
+ * looks at: just ticked, chosen, an earlier row showing only its word, and a
+ * one-side-at-a-time pair. Each state is taken dark and light; the 375 px files
+ * are the ones judged.
+ *
+ *   CAPTURE_DIR=out/captures-feel pnpm test:e2e e2e/design-capture.spec.ts -g "workout feel"
+ */
+test.describe("workout feel", () => {
+  let page: Page;
+  let feelSetId = "";
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await page.getByTestId("start-workout").click();
+    await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId(/^set-row-/).first()).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  const visibleRows = () => page.getByTestId(/^set-row-/).filter({ visible: true });
+  const feelLine = () =>
+    page.getByTestId(/^feel-[0-9a-f-]{36}$/).filter({ visible: true });
+
+  /** Ticks the first set still to do on screen and returns its row. */
+  async function tickNext(): Promise<Locator> {
+    const rows = visibleRows();
+    const count = await rows.count();
+    for (let index = 0; index < count; index += 1) {
+      const check = rows.nth(index).getByTestId(/^complete-set-/);
+      if (await check.isEnabled()) {
+        await check.click();
+        await expect(check).toBeDisabled({ timeout: 20_000 });
+        return rows.nth(index);
+      }
+    }
+    throw new Error("no set left to tick on this exercise");
+  }
+
+  /** Both themes of the state on screen. */
+  async function captureBoth(state: string): Promise<void> {
+    await capture(page, "workout", state);
+    await captureLight(page, "workout", state);
+  }
+
+  test("workout feel just ticked", async () => {
+    // Walk to the first exercise whose sets take a rating.
+    const next = page.getByTestId("focus-next");
+    for (let step = 0; step < 12; step += 1) {
+      await tickNext();
+      if ((await feelLine().count()) > 0) break;
+      if ((await next.count()) === 0 || (await next.isDisabled())) break;
+      await next.click();
+    }
+    test.skip((await feelLine().count()) === 0, "today's plan has no lift to rate");
+
+    const line = feelLine().first();
+    feelSetId = ((await line.getAttribute("data-testid")) ?? "").replace("feel-", "");
+    await expect(page.getByTestId(`feel-${feelSetId}-hard`)).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await line.scrollIntoViewIfNeeded();
+    await captureBoth("feel-just-ticked");
+  });
+
+  test("workout feel chosen", async () => {
+    test.skip(feelSetId === "", "no rated lift reached");
+    const hard = page.getByTestId(`feel-${feelSetId}-hard`);
+    await hard.click();
+    await expect(hard).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+    await hard.scrollIntoViewIfNeeded();
+    await captureBoth("feel-chosen");
+  });
+
+  test("workout feel earlier row", async () => {
+    test.skip(feelSetId === "", "no rated lift reached");
+    // The next set ticked takes the taps; the first keeps only its word.
+    const row = await tickNext();
+    await expect(page.getByTestId(`feel-word-${feelSetId}`)).toHaveText("Hard", {
+      timeout: 20_000,
+    });
+    await row.scrollIntoViewIfNeeded();
+    await captureBoth("feel-earlier-row");
+  });
+
+  test("workout feel unilateral", async () => {
+    const side = page.getByTestId(/^set-side-/);
+    const next = page.getByTestId("focus-next");
+    for (let step = 0; step < 12; step += 1) {
+      if ((await side.filter({ visible: true }).count()) > 0) break;
+      if ((await next.count()) === 0 || (await next.isDisabled())) break;
+      await next.click();
+    }
+    test.skip(
+      (await side.filter({ visible: true }).count()) === 0,
+      "today's plan has no one-side-at-a-time exercise",
+    );
+
+    // Left rated Hard, then right rated Easy: each side has its own line.
+    await tickNext();
+    const left = await feelLine().first().getAttribute("data-testid");
+    test.skip(left === null, "the one-side-at-a-time exercise takes no rating");
+    await page.getByTestId(`${left}-hard`).click();
+    await expect(page.getByTestId(`${left}-hard`)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+      { timeout: 20_000 },
+    );
+    await tickNext();
+    const right = await feelLine().first().getAttribute("data-testid");
+    await page.getByTestId(`${right}-easy`).click();
+    await expect(page.getByTestId(`${right}-easy`)).toHaveAttribute(
+      "aria-pressed",
+      "true",
+      { timeout: 20_000 },
+    );
+    await page.getByTestId(`${right}-easy`).scrollIntoViewIfNeeded();
+    await captureBoth("feel-unilateral");
+  });
+});
+
 test.describe("workout confirms", () => {
   let page: Page;
 

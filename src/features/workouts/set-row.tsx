@@ -1,5 +1,6 @@
 "use client";
 
+import type { Feel } from "@/domain/progression/effort";
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
 
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +9,8 @@ import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import { toast } from "@/features/ui/sheet-store";
-import { completeSet, editSet } from "@/features/workouts/set-operations";
+import { FeelTaps, FeelWord } from "@/features/workouts/feel-taps";
+import { completeSet, editSet, editSetFeel } from "@/features/workouts/set-operations";
 import { activeAccount } from "@/lib/auth/active-account";
 import { nullableNumber } from "@/lib/forms/numbers";
 import { accountStillCurrent } from "@/lib/query/account-fetch";
@@ -19,19 +21,16 @@ import {
   type EntryUnit,
   type UnitSystem,
 } from "@/lib/workouts/load-units";
-import {
-  SET_FIELDS,
-  variantHasField,
-  type SetField,
-  type SetVariant,
-} from "@/lib/workouts/modality";
-import { lastSetLabel, lastSetText } from "@/lib/workouts/set-summary";
+import { variantHasField, type SetVariant } from "@/lib/workouts/modality";
+import { feelOfSet, lastSetLabel, lastSetText } from "@/lib/workouts/set-summary";
 import {
   emptyEntry,
   entryDiffers,
+  isMeasured,
+  MEASURED_FIELDS,
   previousSetFor,
   setEntryFor,
-  type EffortScale,
+  type MeasuredField,
   type SetEntry,
 } from "@/lib/workouts/set-entry";
 import type {
@@ -47,6 +46,11 @@ import type {
  * plank never shows a load and a row machine never shows reps (PRODUCT_SPEC
  * §9), and there is one write path rather than one per modality.
  *
+ * Where the modality takes an effort rating, a ticked line can carry "How did
+ * it feel?" under it: Hard, Right or Easy, one `edit_set` per tap. Which line
+ * shows its taps is the card's call (the newest tick, or one the lifter
+ * reopened); every other rated line shows just its word.
+ *
  * The next set still to do is "open": outlined in the now colour, with large
  * −/+ steppers for its weight and reps side by side directly under it. Every
  * line keeps its cells as typed boxes, so any set can be corrected in place
@@ -61,7 +65,6 @@ import type {
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
-type MeasuredField = Exclude<SetField, "effort">;
 
 /**
  * Each cell's accessible name. Loads carry the user's unit; distance, speed
@@ -93,13 +96,13 @@ export const FIELD_HEADINGS: Record<MeasuredField, (unit: EntryUnit) => string> 
 
 /**
  * The measurements that get big −/+ buttons: a set's first two (its weight and
- * reps, or whatever stands in for them). Effort, speed and incline are typed.
+ * reps, or whatever stands in for them). Speed and incline are typed.
  */
 function steppedFields(variant: SetVariant): MeasuredField[] {
   return variant.fields
     .filter(
       (field): field is MeasuredField =>
-        field !== "effort" && field !== "speed" && field !== "incline",
+        isMeasured(field) && field !== "speed" && field !== "incline",
     )
     .slice(0, 2);
 }
@@ -121,29 +124,12 @@ const STEP_SIZES: Record<MeasuredField, (loadStep: number) => number> = {
 
 /**
  * The width class a field's cell takes: `w` for the loads, `r` for the other
- * measurements, `eff` for the narrow effort cell. The card's column heading
- * uses the same classes, so the two stay aligned.
+ * measurements. The card's column heading uses the same classes, so the two
+ * stay aligned.
  */
-export function columnFor(field: SetField): "w" | "r" | "eff" {
-  if (field === "effort") return "eff";
+export function columnFor(field: MeasuredField): "w" | "r" {
   if (field === "load" || field === "addedLoad" || field === "assistedLoad") return "w";
   return "r";
-}
-
-/**
- * The two effort scales. RIR stops at five because nobody estimates further
- * from failure than that; RPE runs 6 to 10.
- */
-const EFFORT_SCALES: Record<EffortScale, { min: number; max: number }> = {
-  rir: { min: 0, max: 5 },
-  rpe: { min: 6, max: 10 },
-};
-
-/** An empty effort cell is no claim at all, so only a typed value can be off the scale. */
-function onScale(value: number | null, scale: EffortScale): boolean {
-  if (value === null) return true;
-  const { min, max } = EFFORT_SCALES[scale];
-  return value >= min && value <= max;
 }
 
 const SIDE_MARKS = { both: "", left: "L", right: "R" } as const;
@@ -163,11 +149,11 @@ export type StoppedWork = {
 };
 
 /** The cells' text exactly as typed; numbers are parsed only when a write is built. */
-type Draft = Record<SetField, string>;
+type Draft = Record<MeasuredField, string>;
 
 function toDraft(entry: SetEntry): Draft {
   const draft = {} as Draft;
-  for (const field of SET_FIELDS) {
+  for (const field of MEASURED_FIELDS) {
     const value = entry[field];
     draft[field] = value === null ? "" : formatLoad(value);
   }
@@ -181,7 +167,7 @@ function toDraft(entry: SetEntry): Draft {
  */
 function toEntry(draft: Draft): SetEntry {
   const entry = emptyEntry();
-  for (const field of SET_FIELDS) {
+  for (const field of MEASURED_FIELDS) {
     entry[field] = nullableNumber(draft[field]);
   }
   return entry;
@@ -194,7 +180,7 @@ function stepped(text: string, size: number, direction: 1 | -1): string {
 }
 
 /** `addedLoad` reads as `added-load` in a test id, as it does across the app. */
-function fieldTestId(field: SetField): string {
+function fieldTestId(field: MeasuredField): string {
   return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
@@ -209,7 +195,6 @@ export function SetRow({
   exerciseName,
   unitSystem,
   unit,
-  effortScale,
   bodyweightKg,
   recordThresholdKg,
   timing,
@@ -217,6 +202,9 @@ export function SetRow({
   onStartWork,
   onStopWork,
   open = false,
+  feelOpen = false,
+  feelFocus = false,
+  onFeelOpen,
 }: {
   set: SetLog;
   /** Every set of this exercise, so an empty set can carry the weight of the one before it. */
@@ -235,7 +223,6 @@ export function SetRow({
   exerciseName: string;
   unitSystem: UnitSystem;
   unit: EntryUnit;
-  effortScale: EffortScale;
   bodyweightKg: number | null;
   /** The load to beat for a PR, in kilograms; null when there is no record to break. */
   recordThresholdKg: number | null;
@@ -247,12 +234,22 @@ export function SetRow({
   onStopWork: () => void;
   /** Whether this is the next set to do, which shows the steppers under it. */
   open?: boolean;
+  /** Whether this ticked line shows its "How did it feel?" taps, not just its word. */
+  feelOpen?: boolean;
+  /**
+   * Whether the taps opened because the lifter pressed this row's word, which
+   * unmounted the word and its focus with it. A line a tick opened never takes
+   * the focus.
+   */
+  feelFocus?: boolean;
+  /** Asks the card to show this line's taps again. */
+  onFeelOpen?: () => void;
 }) {
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const prefilled = setEntryFor({ set, siblings, planned, unit, effortScale, target });
+  const prefilled = setEntryFor({ set, siblings, planned, unit, target });
   /*
    * Last time's matching set, from the complete history only: an aggregated
    * one holds representatives, which the card says in words instead of a
@@ -299,16 +296,13 @@ export function SetRow({
     set.distanceM,
     set.speedKmh,
     set.inclinePct,
-    set.rir,
-    set.rpe,
     set.completed,
     unit,
-    effortScale,
     variant.kind,
   ].join("|");
-  const prefilledKey = SET_FIELDS.map((field) => prefilled[field]).join("|");
+  const prefilledKey = MEASURED_FIELDS.map((field) => prefilled[field]).join("|");
   const seeded = useRef({ storedKey, prefilledKey });
-  const touched = useRef(new Set<SetField>());
+  const touched = useRef(new Set<MeasuredField>());
 
   useEffect(() => {
     const last = seeded.current;
@@ -360,16 +354,6 @@ export function SetRow({
 
     if (db === null) {
       setError(NO_DEVICE_STORAGE_MESSAGE);
-      return;
-    }
-
-    // A typed effort never went through the stepper's clamp, and the operation
-    // schema is looser than either scale.
-    if (!onScale(entry.effort, effortScale)) {
-      const { min, max } = EFFORT_SCALES[effortScale];
-      setError(
-        `${effortScale.toUpperCase()} runs ${formatLoad(min)} to ${formatLoad(max)}.`,
-      );
       return;
     }
 
@@ -425,7 +409,6 @@ export function SetRow({
       setLogId: set.id,
       entry,
       unit,
-      effortScale,
       variant,
       bodyweightKg,
     };
@@ -440,19 +423,34 @@ export function SetRow({
 
   // Always read the current draft: a load and reps are entered in succession,
   // and a captured draft would let the second entry revert the first.
-  const update = (field: SetField, value: string): void => {
+  const update = (field: MeasuredField, value: string): void => {
     touched.current.add(field);
     setDraft((current) => ({ ...current, [field]: value }));
   };
 
-  const labelFor = (field: SetField): string =>
-    field === "effort" ? effortScale.toUpperCase() : FIELD_LABELS[field](unit);
-  const testIdFor = (field: SetField): string =>
-    field === "effort" ? `set-effort-${set.id}` : `set-${fieldTestId(field)}-${set.id}`;
+  const labelFor = (field: MeasuredField): string => FIELD_LABELS[field](unit);
+  const testIdFor = (field: MeasuredField): string =>
+    `set-${fieldTestId(field)}-${set.id}`;
   const move = (field: MeasuredField, direction: 1 | -1): void =>
     update(field, stepped(draft[field], STEP_SIZES[field](loadStep), direction));
 
   const steppers = steppedFields(variant);
+  const fields = variant.fields.filter(isMeasured);
+  /*
+   * How the set felt is asked only where the modality records an effort, and
+   * only once a working set is ticked: the engine ignores warm-ups, so they
+   * ask nothing. The taps are the one place a rating is filed:
+   * the cells above never carry one, so ticking a set rates nothing.
+   */
+  const asksFeel = variantHasField(variant, "effort") && set.completed && !set.isWarmup;
+  const feel = feelOfSet(set);
+  function pickFeel(next: Feel): void {
+    // An edit that changes nothing is not filed, and a tap never clears.
+    if (next === feel) return;
+    void write((database) =>
+      editSetFeel(database, { sessionId, setLogId: set.id, feel: next }),
+    );
+  }
   const side = SIDE_MARKS[set.side];
   // Every control on the line reads as "Reps", "Complete", "Load up"; the
   // description says which exercise and which set, so a screen reader moving
@@ -495,7 +493,7 @@ export function SetRow({
         ) : null}
 
         <span className="nx-set-cells">
-          {variant.fields.map((field) => (
+          {fields.map((field) => (
             <span key={field} className="nx-set-cell" data-col={columnFor(field)}>
               {compact ? null : (
                 <span className="nx-set-cell-label" aria-hidden="true">
@@ -599,6 +597,24 @@ export function SetRow({
           </div>
         ))}
       </div>
+
+      {asksFeel && feelOpen ? (
+        <FeelTaps
+          setId={set.id}
+          aboutId={aboutId}
+          value={feel}
+          disabled={busy}
+          focusOnOpen={feelFocus}
+          onPick={pickFeel}
+        />
+      ) : asksFeel && feel !== null ? (
+        <FeelWord
+          setId={set.id}
+          aboutId={aboutId}
+          feel={feel}
+          onOpen={() => onFeelOpen?.()}
+        />
+      ) : null}
 
       {error ? (
         <p

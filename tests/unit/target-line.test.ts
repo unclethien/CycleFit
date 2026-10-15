@@ -4,7 +4,8 @@ import type {
   ExerciseTargetSnapshot,
   TargetSet,
 } from "@/domain/workouts/exercise-target-snapshot";
-import { targetLine } from "@/lib/workouts/target-copy";
+import { freezePreviousPerformance } from "@/lib/workouts/freeze-previous-performance";
+import { previousSummaryCopy, targetLine } from "@/lib/workouts/target-copy";
 
 /**
  * The target an exercise's header states, read off the sets captured when the
@@ -112,5 +113,44 @@ describe("targetLine", () => {
     expect(
       targetLine(snapshot([set(1, { reps: 8 }), set(2, { reps: 10 })]), "kg"),
     ).toBeNull();
+  });
+});
+
+describe("previousSummaryCopy", () => {
+  const previous = {
+    exerciseId: "018f9c3a-0000-7000-8000-000000000001",
+    sessionId: "018f9c3a-0000-7000-8000-000000000002",
+    performedAt: "2026-08-25T18:00:00Z",
+    sets: Array.from({ length: 240 }, (_, index) => ({
+      setNumber: (index % 100) + 1,
+      side: "both" as const,
+      isWarmup: false,
+      loadKg: "60",
+      addedLoadKg: null,
+      assistedLoadKg: null,
+      bodyweightKg: null,
+      reps: 8,
+      durationSeconds: null,
+      distanceM: null,
+      speedKmh: null,
+      inclinePct: null,
+      rir: 2,
+      rpe: "8",
+      effortScale: (index % 2 === 0 ? "rir" : "rpe") as "rir" | "rpe",
+      entryUnit: null,
+    })),
+  };
+
+  it("names the load and reps range but never an RIR or RPE one", () => {
+    const frozen = freezePreviousPerformance(previous);
+    const summary = frozen.displayPreviousSummary!;
+
+    // The stored evidence keeps its effort counts; only the text drops them.
+    expect(summary.measurements.rir.observedCount).toBeGreaterThan(0);
+    const text = previousSummaryCopy(summary, "kg");
+    expect(text).toContain("240 working rows of 240 total; aggregated");
+    expect(text).toContain("load 60 kg");
+    expect(text).toContain("reps 8");
+    expect(text).not.toMatch(/RIR|RPE/);
   });
 });
