@@ -14,6 +14,7 @@ import {
   register,
   withPool,
 } from "./support/cycle-journey";
+import { openPlanChange, openPlanChangeMenu } from "./support/plan-change";
 import { resetIdentity } from "./support/reset-database";
 
 /** Where a change that could not be saved shows: Review in a workout's header, a row elsewhere. */
@@ -831,28 +832,39 @@ test.describe("plan editor", () => {
 
   test("plan editor active controls", async () => {
     await ensureStarted();
-    await scrollTo("reset-plan");
+    // Every change to the live plan sits behind the header's one ⋯.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await openPlanChangeMenu(page);
+    await expect(page.getByTestId("plan-change-reset")).toBeVisible();
     await capture(page, "plan-editor", "active-controls");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("plan editor reset confirm", async () => {
     await ensureStarted();
+    await openPlanChange(page, "plan-change-reset");
     await page.getByTestId("reset-plan-begin").click();
     await expect(page.getByTestId("reset-plan-confirm")).toBeVisible({
       timeout: 20_000,
     });
-    await scrollTo("reset-plan");
     await capture(page, "plan-editor", "reset-confirm");
     await page.getByTestId("reset-plan-keep").click();
     await expect(page.getByTestId("reset-plan-begin")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("plan editor swap picker", async () => {
     await ensureStarted();
-    await scrollTo("swap-days");
+    await openPlanChange(page, "plan-change-swap");
+    await expect(page.getByTestId("swap-days")).toBeVisible();
     await page.getByTestId("swap-first").click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    // The date picker opens on top of the swap's own sheet.
+    await expect(page.getByRole("dialog")).toHaveCount(2);
     await capture(page, "plan-editor", "swap-picker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
@@ -860,14 +872,13 @@ test.describe("plan editor", () => {
   test("plan editor exit confirm", async () => {
     await ensureStarted();
     // The plan offers both exits; End is the one that keeps the history.
-    const begin = page.getByTestId("plan-end-begin");
-    await begin.scrollIntoViewIfNeeded();
-    await begin.click();
+    await openPlanChange(page, "plan-end-begin");
     await expect(page.getByTestId("plan-end-confirm")).toBeVisible();
-    await scrollTo("plan-exit");
     await capture(page, "plan-editor", "exit-confirm");
+    // Keeping the plan closes the sheet the menu opened.
     await page.getByTestId("plan-exit-keep").click();
     await expect(page.getByTestId("plan-exit-keep")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 });
 

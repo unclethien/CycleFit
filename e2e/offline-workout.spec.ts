@@ -10,6 +10,7 @@ import {
   fillYourWeek,
   submitOnboarding,
 } from "./support/onboarding";
+import { openPlanChange } from "./support/plan-change";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -465,7 +466,10 @@ async function startWorkoutThenGoOffline(page: Page, context: BrowserContext) {
   return firstRow;
 }
 
-/** Back online and the queue empty, so the plan page reads what the server holds. */
+/**
+ * Back online and the queue empty, so the plan page reads what the server
+ * holds, with its swap open from the header's "Change plan" menu.
+ */
 async function drainThenOpenPlan(
   page: Page,
   context: BrowserContext,
@@ -477,6 +481,7 @@ async function drainThenOpenPlan(
     timeout: 30_000,
   });
   await page.goto(`/plan/${cycleId}`);
+  await openPlanChange(page, "plan-change-swap");
   await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
 }
 

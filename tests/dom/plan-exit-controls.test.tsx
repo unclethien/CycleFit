@@ -47,7 +47,12 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function renderControls(props: { canEnd: boolean; canDelete: boolean }) {
+function renderControls(props: {
+  canEnd: boolean;
+  canDelete: boolean;
+  exit?: "end" | "delete";
+  onClose?: () => void;
+}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -179,5 +184,55 @@ describe("PlanExitControls", () => {
       "Finish syncing",
     );
     expect(sent).toEqual([]);
+  });
+
+  describe("opened from the plan's menu on one exit", () => {
+    it("starts on that exit's question, with the other exit nowhere", () => {
+      renderControls({ canEnd: true, canDelete: true, exit: "delete" });
+      expect(screen.getByTestId("plan-exit").querySelector("h2")?.textContent).toBe(
+        "Delete plan",
+      );
+      expect(screen.getByTestId("plan-delete-confirm").textContent).toContain(
+        "can't be undone",
+      );
+      expect(screen.queryByTestId("plan-end-begin")).toBeNull();
+      expect(screen.queryByTestId("plan-delete-begin")).toBeNull();
+      expect(sent).toEqual([]);
+    });
+
+    it("hands back to the menu's sheet when the user keeps the plan", async () => {
+      const onClose = vi.fn();
+      const user = userEvent.setup();
+      renderControls({ canEnd: true, canDelete: false, exit: "end", onClose });
+
+      await user.click(screen.getByTestId("plan-exit-keep"));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(sent).toEqual([]);
+    });
+
+    it("ends the plan from its question and returns to the plan list", async () => {
+      const user = userEvent.setup();
+      renderControls({ canEnd: true, canDelete: false, exit: "end" });
+
+      await user.click(screen.getByTestId("plan-end-confirmed"));
+      expect(sent).toEqual([{ url: `/api/cycles/${CYCLE_ID}/end`, method: "POST" }]);
+      expect(router.push).toHaveBeenCalledWith("/plan");
+    });
+
+    it("holds the confirm while this device still has queued changes", () => {
+      sync.state = { ...sync.state, status: "failed", pendingCount: 1 };
+      renderControls({ canEnd: true, canDelete: false, exit: "end" });
+      expect(
+        (screen.getByTestId("plan-end-confirmed") as HTMLButtonElement).disabled,
+      ).toBe(true);
+      expect(screen.getByTestId("plan-exit-gate").textContent).toContain(
+        "Finish syncing",
+      );
+    });
+
+    it("renders nothing for an exit the plan cannot take", () => {
+      renderControls({ canEnd: true, canDelete: false, exit: "delete" });
+      expect(screen.queryByTestId("plan-exit")).toBeNull();
+    });
   });
 });

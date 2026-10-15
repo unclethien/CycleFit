@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
 import { PlanDiffPanel } from "@/features/cycles/plan-diff-panel";
@@ -69,6 +69,7 @@ export function RewriteRemainingControl({
   today,
   unitSystem = "imperial",
   pace,
+  onBusyChange,
 }: {
   cycleId: string;
   revision: number;
@@ -77,6 +78,8 @@ export function RewriteRemainingControl({
   unitSystem?: UnitSystem;
   /** How long to read for a draft after the connection gives up on planning it. */
   pace?: PollPace;
+  /** Told when a request starts and settles, so a sheet holding this can refuse to close mid-request. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -85,6 +88,7 @@ export function RewriteRemainingControl({
   const [requestId, setRequestId] = useState<string | null>(null);
   const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   /** Applied on the server, but this device's offline copy still shows the old days. */
@@ -243,7 +247,7 @@ export function RewriteRemainingControl({
   return (
     <>
       <section className="nx-box nx-control" data-testid="rewrite-remaining">
-        <h2 className="nx-box-head">Rewrite what&apos;s ahead</h2>
+        <h2 className="nx-box-head">Rewrite days ahead</h2>
         {preview === null ? (
           <div className="nx-control-body">
             <p className="text-nx-muted">

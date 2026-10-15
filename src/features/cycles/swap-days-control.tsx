@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Button,
@@ -76,12 +76,15 @@ export function SwapDaysControl({
   revision,
   startsOn,
   days,
+  onBusyChange,
 }: {
   cycleId: string;
   revision: number;
   startsOn: string;
   /** Every date of the cycle, trained ones included so they can be explained. */
   days: SwapDayChoice[];
+  /** Told when a request starts and settles, so a sheet holding this can refuse to close mid-request. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -94,6 +97,7 @@ export function SwapDaysControl({
   // a second request for the same reviewed pair.
   const [requestId, setRequestId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   /**

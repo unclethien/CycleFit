@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -32,27 +32,42 @@ type Exit = "end" | "delete";
  * Each asks once before it acts, and each waits for this device's queue to be
  * empty — a queued workout is written against the plan it would be moving out
  * from under.
+ *
+ * Given `exit`, it is one of the two, opened from the plan's menu: it starts on
+ * that exit's question, since the menu item was the first tap, and backing out
+ * calls `onClose` instead of offering both buttons again.
  */
 export function PlanExitControls({
   cycleId,
   canEnd,
   canDelete,
+  exit,
+  onClose,
+  onBusyChange,
 }: {
   cycleId: string;
   canEnd: boolean;
   canDelete: boolean;
+  exit?: Exit;
+  onClose?: () => void;
+  /** Told when a request starts and settles, so a sheet holding this can refuse to close mid-request. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { engine, state, queueOwnerId } = useSyncEngine();
-  const [confirming, setConfirming] = useState<Exit | null>(null);
+  const [confirming, setConfirming] = useState<Exit | null>(exit ?? null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
+  /** Decided synchronously: two taps before the re-render would both read an enabled button. */
+  const inFlight = useRef(false);
 
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
 
   if (!canEnd && !canDelete) return null;
+  if (exit !== undefined && !(exit === "end" ? canEnd : canDelete)) return null;
 
   async function requireDrained(account: AccountSnapshot | null): Promise<void> {
     const fresh = await engine!.refreshState();
@@ -63,6 +78,8 @@ export function PlanExitControls({
   }
 
   async function confirm(exit: Exit): Promise<void> {
+    if (inFlight.current) return;
+    inFlight.current = true;
     const account = activeAccount();
     setBusy(true);
     setError(null);
@@ -90,13 +107,16 @@ export function PlanExitControls({
         caught instanceof Error ? caught.message : "The plan could not be changed.",
       );
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
   return (
     <section className="nx-box nx-control" data-testid="plan-exit">
-      <h2 className="nx-box-head">{canEnd ? "End plan" : "Delete plan"}</h2>
+      <h2 className="nx-box-head">
+        {(exit ?? (canEnd ? "end" : "delete")) === "end" ? "End plan" : "Delete plan"}
+      </h2>
       {confirming === null ? (
         <div className="nx-control-body">
           <p className="text-nx-muted">
@@ -150,12 +170,18 @@ export function PlanExitControls({
               ? "The plan stops today and moves to your ended plans. Workouts you logged stay in your history, but it won't get a review. You can plan a new one right away."
               : "The plan and every day on it are removed. This can't be undone."}
           </p>
+          {availability !== "ready" ? (
+            <p className="text-nx-muted" data-testid="plan-exit-gate">
+              {PLAN_CONTROL_UNAVAILABLE[availability]}
+            </p>
+          ) : null}
           <FieldError message={error ?? undefined} testId="plan-exit-error" />
           <div className="nx-control-acts">
             <Button
               variant="danger"
               size="sm"
               icon={confirming === "end" ? "flag" : "trash"}
+              disabled={!ready}
               onClick={() => void confirm(confirming)}
               data-testid={`plan-${confirming}-confirmed`}
             >
@@ -169,7 +195,14 @@ export function PlanExitControls({
             </Button>
             <Button
               size="sm"
+              // Opened straight on the question from the menu, the safe answer
+              // takes focus: one stray Enter must not end or delete a plan.
+              data-autofocus={exit !== undefined ? true : undefined}
               onClick={() => {
+                if (exit !== undefined) {
+                  onClose?.();
+                  return;
+                }
                 setConfirming(null);
                 setError(null);
               }}

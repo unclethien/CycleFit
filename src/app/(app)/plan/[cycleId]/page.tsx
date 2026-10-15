@@ -3,10 +3,8 @@ import { notFound } from "next/navigation";
 
 import { CoachEntry } from "@/features/coach/coach-entry";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
+import { PlanChangeMenu } from "@/features/cycles/plan-change-menu";
 import { PlanExitControls } from "@/features/cycles/plan-exit-controls";
-import { ResetPlanControl } from "@/features/cycles/reset-plan-control";
-import { RewriteRemainingControl } from "@/features/cycles/rewrite-remaining-control";
-import { SwapDaysControl } from "@/features/cycles/swap-days-control";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
 import { env } from "@/server/env";
@@ -80,53 +78,51 @@ export default async function CyclePage({
           />
         ) : null
       }
-      resetControl={
-        // Reset needs the device's queue drained first; it reads that queue
-        // through the provider the `(app)` layout mounts.
+      changeMenu={
+        // Every change to a live plan, each flow in a sheet of its own. The
+        // flows wait for the device's queue to drain first; they read that
+        // queue through the provider the `(app)` layout mounts.
         cycle.status === "active" ? (
-          <ResetPlanControl
+          <PlanChangeMenu
             cycleId={cycle.id}
-            revision={cycle.revision}
-            aiEnabled={env.ENABLE_AI}
-          />
-        ) : null
-      }
-      rewriteControl={
-        rewrite?.ok ? (
-          <RewriteRemainingControl
-            cycleId={cycle.id}
-            revision={rewrite.expectedRevision}
-            today={rewrite.today}
-            unitSystem={status?.unitSystem ?? "imperial"}
-          />
-        ) : null
-      }
-      exitControl={
-        exitable ? (
-          <PlanExitControls
-            cycleId={cycle.id}
-            canEnd={cycle.status === "active"}
+            // Absent rather than empty when the plan cannot offer a swap at
+            // all: no profile availability, or a schedule the server will not
+            // index.
+            swap={
+              swap?.ok
+                ? {
+                    revision: swap.expectedRevision,
+                    startsOn: cycle.startsOn,
+                    days: swap.options.map((option) => ({
+                      date: option.date,
+                      dayOffset: option.dayOffset,
+                      name: option.name,
+                      isRest: option.isRest,
+                      trained: option.trained,
+                      inPast: option.inPast,
+                    })),
+                  }
+                : null
+            }
+            rewrite={
+              rewrite?.ok
+                ? {
+                    revision: rewrite.expectedRevision,
+                    today: rewrite.today,
+                    unitSystem: status?.unitSystem ?? "imperial",
+                  }
+                : null
+            }
+            reset={{ revision: cycle.revision, aiEnabled: env.ENABLE_AI }}
+            canEnd
             canDelete={canDelete}
           />
         ) : null
       }
-      swapControl={
-        // Absent rather than empty when the plan cannot offer a swap at all —
-        // no profile availability, or a schedule the server will not index.
-        swap?.ok ? (
-          <SwapDaysControl
-            cycleId={cycle.id}
-            revision={swap.expectedRevision}
-            startsOn={cycle.startsOn}
-            days={swap.options.map((option) => ({
-              date: option.date,
-              dayOffset: option.dayOffset,
-              name: option.name,
-              isRest: option.isRest,
-              trained: option.trained,
-              inPast: option.inPast,
-            }))}
-          />
+      exitControl={
+        // An ended plan can still be deleted if nobody trained on it.
+        cycle.status === "archived" ? (
+          <PlanExitControls cycleId={cycle.id} canEnd={false} canDelete={canDelete} />
         ) : null
       }
     />
