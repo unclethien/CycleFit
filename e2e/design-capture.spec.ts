@@ -370,8 +370,21 @@ test.describe("workout feel", () => {
   });
 
   const visibleRows = () => page.getByTestId(/^set-row-/).filter({ visible: true });
-  const feelLine = () =>
-    page.getByTestId(/^feel-[0-9a-f-]{36}$/).filter({ visible: true });
+
+  /**
+   * The ticked row's own "How did it feel?" line, waited for: the line draws a
+   * beat after the tick, and reading it from the whole screen would catch the
+   * previous row's line on its way out.
+   */
+  async function feelUnder(row: Locator): Promise<Locator | null> {
+    const line = row.getByTestId(/^feel-[0-9a-f-]{36}$/);
+    return (await line.waitFor({ state: "visible", timeout: 3_000 }).then(
+      () => true,
+      () => false,
+    ))
+      ? line
+      : null;
+  }
 
   /** Ticks the first set still to do on screen and returns its row. */
   async function tickNext(): Promise<Locator> {
@@ -395,23 +408,30 @@ test.describe("workout feel", () => {
   }
 
   test("workout feel just ticked", async () => {
-    // Walk to the first exercise whose sets take a rating.
+    // Walk to the first working set that takes a rating: warm-ups ask nothing,
+    // so keep ticking inside an exercise before moving on to the next one.
     const next = page.getByTestId("focus-next");
-    for (let step = 0; step < 12; step += 1) {
-      await tickNext();
-      if ((await feelLine().count()) > 0) break;
+    const toTick = () =>
+      visibleRows()
+        .getByTestId(/^complete-set-/)
+        .and(page.locator(":enabled"));
+    let line: Locator | null = null;
+    for (let step = 0; step < 40 && line === null; step += 1) {
+      if ((await toTick().count()) > 0) {
+        line = await feelUnder(await tickNext());
+        continue;
+      }
       if ((await next.count()) === 0 || (await next.isDisabled())) break;
       await next.click();
     }
-    test.skip((await feelLine().count()) === 0, "today's plan has no lift to rate");
+    test.skip(line === null, "today's plan has no lift to rate");
 
-    const line = feelLine().first();
-    feelSetId = ((await line.getAttribute("data-testid")) ?? "").replace("feel-", "");
+    feelSetId = ((await line!.getAttribute("data-testid")) ?? "").replace("feel-", "");
     await expect(page.getByTestId(`feel-${feelSetId}-hard`)).toHaveAttribute(
       "aria-pressed",
       "false",
     );
-    await line.scrollIntoViewIfNeeded();
+    await line!.scrollIntoViewIfNeeded();
     await captureBoth("feel-just-ticked");
   });
 
@@ -449,17 +469,18 @@ test.describe("workout feel", () => {
     );
 
     // Left rated Hard, then right rated Easy: each side has its own line.
-    await tickNext();
-    const left = await feelLine().first().getAttribute("data-testid");
-    test.skip(left === null, "the one-side-at-a-time exercise takes no rating");
+    const leftLine = await feelUnder(await tickNext());
+    test.skip(leftLine === null, "the one-side-at-a-time exercise takes no rating");
+    const left = await leftLine!.getAttribute("data-testid");
     await page.getByTestId(`${left}-hard`).click();
     await expect(page.getByTestId(`${left}-hard`)).toHaveAttribute(
       "aria-pressed",
       "true",
       { timeout: 20_000 },
     );
-    await tickNext();
-    const right = await feelLine().first().getAttribute("data-testid");
+    const rightLine = await feelUnder(await tickNext());
+    expect(rightLine).not.toBeNull();
+    const right = await rightLine!.getAttribute("data-testid");
     await page.getByTestId(`${right}-easy`).click();
     await expect(page.getByTestId(`${right}-easy`)).toHaveAttribute(
       "aria-pressed",
