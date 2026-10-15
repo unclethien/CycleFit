@@ -28,16 +28,31 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-function renderList(
+function renderListIn(
   cycles: CycleSummary[],
-  coach: { coachName?: string; aiEnabled?: boolean } = {},
-): void {
-  render(
+  coach: { coachName?: string; aiEnabled?: boolean; today?: string } = {},
+): { container: HTMLElement } {
+  return render(
     <QueryClientProvider client={new QueryClient()}>
-      <CycleList cycles={cycles} {...coach} />
+      <CycleList cycles={cycles} today={TODAY} {...coach} />
     </QueryClientProvider>,
   );
 }
+
+function renderList(
+  cycles: CycleSummary[],
+  coach: { coachName?: string; aiEnabled?: boolean; today?: string } = {},
+): void {
+  renderListIn(cycles, coach);
+}
+
+/** The reader's own date, as the page reads it in their time zone. */
+const TODAY = "2026-10-15";
+
+/** A window no calendar reaches, for an active cycle that is still running. */
+const RUNNING = { startsOn: "2999-01-01", endsOn: "2999-01-14" };
+/** A window every calendar is past, for an active cycle that has ended. */
+const CLOSED = { startsOn: "2020-01-01", endsOn: "2020-01-14" };
 
 function cycle(overrides: Partial<CycleSummary> & { id: string }): CycleSummary {
   return {
@@ -69,7 +84,7 @@ describe("cycle list", () => {
   it("groups cycles by what can still be done with them", () => {
     renderList([
       cycle({ id: "done-1", status: "completed" }),
-      cycle({ id: "live-1", status: "active", goal: "Peak" }),
+      cycle({ id: "live-1", status: "active", goal: "Peak", ...RUNNING }),
       cycle({ id: "draft-1" }),
       cycle({ id: "archived-1", status: "archived" }),
     ]);
@@ -95,7 +110,10 @@ describe("cycle list", () => {
   });
 
   it("marks the active cycle so it reads apart from the drafts", () => {
-    renderList([cycle({ id: "live-1", status: "active" }), cycle({ id: "draft-1" })]);
+    renderList([
+      cycle({ id: "live-1", status: "active", ...RUNNING }),
+      cycle({ id: "draft-1" }),
+    ]);
 
     const active = screen.getByTestId("cycle-status-live-1");
     expect(active.textContent).toBe("Active");
@@ -144,18 +162,8 @@ describe("cycle list", () => {
     // dates no calendar can drift past.
     renderList([
       cycle({ id: "done-1", status: "completed" }),
-      cycle({
-        id: "closed-1",
-        status: "active",
-        startsOn: "2020-01-01",
-        endsOn: "2020-01-14",
-      }),
-      cycle({
-        id: "running-1",
-        status: "active",
-        startsOn: "2999-01-01",
-        endsOn: "2999-01-14",
-      }),
+      cycle({ id: "closed-1", status: "active", ...CLOSED }),
+      cycle({ id: "running-1", status: "active", ...RUNNING }),
       cycle({ id: "draft-1" }),
       cycle({ id: "archived-1", status: "archived" }),
     ]);
@@ -170,6 +178,75 @@ describe("cycle list", () => {
     expect(screen.queryByTestId("cycle-review-running-1")).toBeNull();
     expect(screen.queryByTestId("cycle-review-draft-1")).toBeNull();
     expect(screen.queryByTestId("cycle-review-archived-1")).toBeNull();
+  });
+
+  it("calls an active cycle whose window has closed Ended, not Active", () => {
+    renderList([cycle({ id: "closed-1", status: "active", ...CLOSED })]);
+
+    const status = screen.getByTestId("cycle-status-closed-1");
+    expect(status.textContent).toBe("Ended");
+    // Blue is the world's "now", and this cycle's days are behind the reader.
+    expect(status.hasAttribute("data-tone")).toBe(false);
+    const headings = screen
+      .getAllByRole("heading", { level: 4 })
+      .map((h) => h.textContent);
+    expect(headings).toEqual(["Cycle finished"]);
+    expect(screen.getByTestId("cycle-card-closed-1").textContent).not.toContain(
+      "Active",
+    );
+  });
+
+  it("keeps a cycle Active through its last day on the reader's own calendar", () => {
+    const lastDay = { startsOn: "2026-10-02", endsOn: "2026-10-15" };
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleList
+          cycles={[cycle({ id: "last-1", status: "active", ...lastDay })]}
+          today="2026-10-15"
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("cycle-status-last-1").textContent).toBe("Active");
+    unmount();
+
+    renderList([cycle({ id: "last-1", status: "active", ...lastDay })], {
+      today: "2026-10-16",
+    });
+    expect(screen.getByTestId("cycle-status-last-1").textContent).toBe("Ended");
+  });
+
+  it("makes reviewing an ended cycle the screen's one primary action", () => {
+    const { container } = renderListIn([
+      cycle({ id: "closed-1", status: "active", ...CLOSED }),
+      cycle({ id: "draft-1" }),
+    ]);
+
+    const review = screen.getByTestId("cycle-review-closed-1");
+    expect(review.getAttribute("href")).toBe("/review/closed-1");
+    expect(review.getAttribute("data-variant")).toBe("primary");
+    expect(review.textContent).toContain("Review and plan the next one");
+    // Starting over by hand would skip the review the next cycle is built from.
+    const manual = screen.getByTestId("new-cycle-link");
+    expect(manual.textContent).toContain("New cycle");
+    expect(manual.getAttribute("data-variant")).toBe("plain");
+    expect(container.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  it("keeps a new cycle the primary action only while nothing is live", () => {
+    renderList([
+      cycle({ id: "draft-1" }),
+      cycle({ id: "done-1", status: "completed" }),
+    ]);
+    expect(screen.getByTestId("new-cycle-link").getAttribute("data-variant")).toBe(
+      "primary",
+    );
+  });
+
+  it("does not push a new cycle over the one still running", () => {
+    renderList([cycle({ id: "live-1", status: "active", ...RUNNING })]);
+    expect(screen.getByTestId("new-cycle-link").getAttribute("data-variant")).toBe(
+      "plain",
+    );
   });
 
   it("counts the days and exercises on the card", () => {
