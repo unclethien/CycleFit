@@ -180,11 +180,11 @@ describe("cycle list", () => {
     expect(screen.queryByTestId("cycle-review-archived-1")).toBeNull();
   });
 
-  it("calls an active cycle whose window has closed Ended, not Active", () => {
+  it("calls an active cycle whose window has closed Finished, not Active", () => {
     renderList([cycle({ id: "closed-1", status: "active", ...CLOSED })]);
 
     const status = screen.getByTestId("cycle-status-closed-1");
-    expect(status.textContent).toBe("Ended");
+    expect(status.textContent).toBe("Finished");
     // Blue is the world's "now", and this cycle's days are behind the reader.
     expect(status.hasAttribute("data-tone")).toBe(false);
     const headings = screen
@@ -212,7 +212,7 @@ describe("cycle list", () => {
     renderList([cycle({ id: "last-1", status: "active", ...lastDay })], {
       today: "2026-10-16",
     });
-    expect(screen.getByTestId("cycle-status-last-1").textContent).toBe("Ended");
+    expect(screen.getByTestId("cycle-status-last-1").textContent).toBe("Finished");
   });
 
   it("makes reviewing an ended cycle the screen's one primary action", () => {

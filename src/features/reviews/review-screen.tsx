@@ -242,7 +242,7 @@ export function ReviewScreen({
               onClick={() => void compute.mutateAsync().catch(() => undefined)}
               data-testid="compute-review"
             >
-              {compute.isPending ? "Measuring…" : "See how it went"}
+              {compute.isPending ? "Measuring…" : "Review the cycle"}
             </Button>
           </div>
         </section>

@@ -295,7 +295,7 @@ describe("review screen", () => {
     const { fetch } = renderScreen({ eligibility: { status: "ended" }, review: null });
 
     const button = await screen.findByTestId("compute-review");
-    expect(button.textContent).toBe("See how it went");
+    expect(button.textContent).toBe("Review the cycle");
     // Nothing is measured by opening the screen: computing completes the cycle,
     // which is a decision and not a page load.
     expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
