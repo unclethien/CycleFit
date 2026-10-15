@@ -9,6 +9,7 @@ import {
   SwapDaysControl,
   type SwapDayChoice,
 } from "@/features/cycles/swap-days-control";
+import { formatMoveDate } from "@/features/cycles/move-date";
 import { Sheets } from "@/features/ui/sheets";
 import { resetUi } from "@/features/ui/sheet-store";
 import {
@@ -81,6 +82,11 @@ function dateAt(offset: number): string {
   const date = new Date(`${START}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
+}
+
+/** A plan date as the preview says it, from the preview's own today. */
+function said(offset: number): string {
+  return formatMoveDate(dateAt(offset), START);
 }
 
 /** Offsets 0, 1, 3, 7, 8 and 10 are workouts; the rest are rest days. */
@@ -404,8 +410,8 @@ describe("SwapDaysControl", () => {
 
     // Both halves of the exchange, not just the one the user had in mind.
     const moves = await screen.findByTestId("swap-days-moves");
-    expect(moves.textContent).toContain(`Workout 1: ${dateAt(1)} → ${dateAt(8)}`);
-    expect(moves.textContent).toContain(`Workout 8: ${dateAt(8)} → ${dateAt(1)}`);
+    expect(moves.textContent).toContain(`Workout 1: ${said(1)} → ${said(8)}`);
+    expect(moves.textContent).toContain(`Workout 8: ${said(8)} → ${said(1)}`);
 
     await user.click(screen.getByTestId("swap-days-confirm"));
     await screen.findByTestId("swap-days-done");
@@ -465,7 +471,7 @@ describe("SwapDaysControl", () => {
     await user.click(screen.getByTestId("swap-days-preview"));
 
     const warning = await screen.findByTestId("swap-lands-in-past");
-    expect(warning.textContent).toContain(dateAt(1));
+    expect(warning.textContent).toContain(said(1));
     expect(warning.textContent).toContain("already passed");
     // The consequence the user agreed to be told about, in the plan's words.
     expect(warning.textContent).toContain("a swap, not a shift");
@@ -707,6 +713,9 @@ describe("SwapDaysControl and this device's offline copy", () => {
     // mean swapping the same two days back.
     const done = await screen.findByTestId("swap-days-done");
     expect(done.textContent).toContain("Swapped");
+    // Dates read the way the preview said them, never as raw ISO text.
+    expect(done.textContent).toContain(`Swapped ${said(1)} and ${said(8)}.`);
+    expect(done.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(screen.queryByTestId("swap-days-error")).toBeNull();
 
     const stale = await screen.findByTestId("swap-days-offline-stale");

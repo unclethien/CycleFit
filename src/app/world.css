@@ -3332,7 +3332,6 @@
     gap: 4px;
     padding-left: 18px;
     font-size: var(--nx-fs-secondary);
-    font-variant-numeric: tabular-nums;
     list-style: disc;
   }
   .nx-moves-note {

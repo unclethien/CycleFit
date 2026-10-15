@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
+import { formatMoveDate } from "@/features/cycles/move-date";
 import type { CoachProposal } from "@/lib/coach/coach-client";
 import {
   createOfflineDb,
@@ -517,8 +518,9 @@ describe("CoachProposalReview", () => {
     const user = renderReview(skipProposal(["2026-09-13"]));
 
     const approve = screen.getByTestId("coach-proposal-approve") as HTMLButtonElement;
+    // Proposed on Sep 7, so the day it moves to is tomorrow.
     expect(screen.getByTestId("coach-proposal-moves").textContent).toContain(
-      "2026-09-08",
+      "Upper: today → tomorrow",
     );
     expect(approve.disabled).toBe(true);
 
@@ -633,7 +635,7 @@ describe("CoachProposalReview and this device's offline copy", () => {
 
     const user = renderReview(swapProposal());
     expect(screen.getByTestId("coach-proposal-swap").textContent).toContain(
-      "2026-09-11",
+      formatMoveDate("2026-09-11", "2026-09-07"),
     );
     await user.click(screen.getByTestId("coach-proposal-approve"));
 
