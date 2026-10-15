@@ -11,6 +11,14 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
+ * Said when this browser has no database to put a workout in. The cause is the
+ * browser's storage, not the connection: a started workout is saved here first
+ * and sent later, so being offline never stops one.
+ */
+export const NO_DEVICE_STORAGE_MESSAGE =
+  "This browser cannot save workouts on this device. Try another browser.";
+
+/**
  * The one way a planned day is started, for every screen that offers it.
  *
  * Today's card and the logger's Start tab draw the day differently but begin it
@@ -31,7 +39,7 @@ export function useStartToday(
     if (starting) return;
     setError(null);
     if (db === null) {
-      setError("This device cannot start a workout offline.");
+      setError(NO_DEVICE_STORAGE_MESSAGE);
       return;
     }
 
