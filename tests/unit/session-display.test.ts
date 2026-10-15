@@ -91,7 +91,7 @@ describe("summarizeSet", () => {
     );
   });
 
-  it("includes snapshotted bodyweight and the explicit effort scale", () => {
+  it("includes snapshotted bodyweight and how the set felt", () => {
     expect(
       summarizeSet(
         set({
@@ -103,11 +103,27 @@ describe("summarizeSet", () => {
         }),
         "kg",
       ),
-    ).toBe("8 reps · +10 kg · bodyweight 82.5 kg · RIR 2");
+    ).toBe("8 reps · +10 kg · bodyweight 82.5 kg · Right");
+  });
 
-    expect(summarizeSet(set({ reps: 5, rpe: "8.5", effortScale: "rpe" }), "kg")).toBe(
-      "5 reps · RPE 8.5",
-    );
+  it("says Hard, Right or Easy for a rating on either scale", () => {
+    const felt = (overrides: Partial<SummarizableSet>) =>
+      summarizeSet(set({ reps: 5, ...overrides }), "kg");
+
+    expect(felt({ rir: 0, effortScale: "rir" })).toBe("5 reps · Hard");
+    expect(felt({ rir: 1, effortScale: "rir" })).toBe("5 reps · Hard");
+    expect(felt({ rir: 2, effortScale: "rir" })).toBe("5 reps · Right");
+    expect(felt({ rir: 3, effortScale: "rir" })).toBe("5 reps · Right");
+    expect(felt({ rir: 4, effortScale: "rir" })).toBe("5 reps · Easy");
+    // Old RPE history lands in the same words: RPE 9.5 is RIR 0.5, RPE 8 is RIR 2.
+    expect(felt({ rpe: "9.5", effortScale: "rpe" })).toBe("5 reps · Hard");
+    expect(felt({ rpe: "8.5", effortScale: "rpe" })).toBe("5 reps · Hard");
+    expect(felt({ rpe: "8", effortScale: "rpe" })).toBe("5 reps · Right");
+    expect(felt({ rpe: "6", effortScale: "rpe" })).toBe("5 reps · Easy");
+  });
+
+  it("says nothing about a set nobody rated", () => {
+    expect(summarizeSet(set({ reps: 5 }), "kg")).toBe("5 reps");
   });
 
   it("prefixes a side so a unilateral pair is not two identical lines", () => {

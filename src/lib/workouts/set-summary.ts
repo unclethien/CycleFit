@@ -1,3 +1,5 @@
+import { feelOf, type Feel } from "@/domain/progression/effort";
+
 import { formatLoad, loadFromText, type EntryUnit } from "./load-units";
 import type { SetField, SetVariant } from "./modality";
 
@@ -41,6 +43,22 @@ export type SummarizableSet = {
   effortScale: "rir" | "rpe" | null;
 };
 
+/** The words the three feelings go by on every screen. */
+export const FEEL_WORDS: Record<Feel, string> = {
+  hard: "Hard",
+  right: "Right",
+  easy: "Easy",
+};
+
+/**
+ * How a recorded set felt, or null when nobody rated it. Reads either scale a
+ * set was logged on, so old RIR and RPE history lands in the same three words
+ * as a tap does.
+ */
+export function feelOfSet(set: Pick<SummarizableSet, "rir" | "rpe">): Feel | null {
+  return feelOf({ rir: set.rir, rpe: set.rpe === null ? null : Number(set.rpe) });
+}
+
 /** One set, without its side prefix. */
 export function summarizeSetMeasurements(
   set: SummarizableSet,
@@ -61,10 +79,8 @@ export function summarizeSetMeasurements(
   if (set.distanceM !== null) parts.push(`${set.distanceM} m`);
   if (set.speedKmh !== null) parts.push(`${set.speedKmh} km/h`);
   if (set.inclinePct !== null) parts.push(`${set.inclinePct}%`);
-  if (set.effortScale === "rir" && set.rir !== null) {
-    parts.push(`RIR ${String(set.rir)}`);
-  }
-  if (set.effortScale === "rpe" && set.rpe !== null) parts.push(`RPE ${set.rpe}`);
+  const feel = feelOfSet(set);
+  if (feel !== null) parts.push(FEEL_WORDS[feel]);
 
   return parts.length === 0 ? "—" : parts.join(" · ");
 }

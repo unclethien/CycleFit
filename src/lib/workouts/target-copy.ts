@@ -89,12 +89,10 @@ export function previousSummaryCopy(
       distanceM: "metres",
       speedKmh: "km/h",
       inclinePct: "incline %",
-      rir: "RIR",
-      rpe: "RPE",
     };
-    for (const field of Object.keys(
-      summary.measurements,
-    ) as (keyof typeof summary.measurements)[]) {
+    // How past sets felt is stored in the summary but never printed as a range:
+    // a rating is tapped after a set, not read off as a number to start from.
+    for (const field of Object.keys(names) as (keyof typeof names)[]) {
       const observed = measurements[field];
       if (
         observed.observedCount === 0 ||

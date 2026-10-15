@@ -48,17 +48,28 @@ function describe(op: PendingOp): string {
  * like undoing an edit when for a logged set it is the loss of work nobody else
  * has a copy of.
  */
+const RATING_KEYS = new Set(["rir", "rpe", "effortScale"]);
+
+/** An `edit_set` that carries only a rating: the Hard, Right or Easy tap. */
+function isRatingOnly(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const keys = Object.keys(payload);
+  return keys.length > 0 && keys.every((key) => RATING_KEYS.has(key));
+}
+
 function discardWarning(op: PendingOp): string {
   const subject =
-    op.kind === "complete_set" || op.kind === "add_set" || op.kind === "edit_set"
-      ? "the set logged here"
-      : op.kind === "start_session"
-        ? "this workout and its place in the plan"
-        : op.kind === "finish_session"
-          ? "the end of this workout"
-          : op.kind === "checkin" || op.kind === "flag_pain"
-            ? "what you recorded"
-            : "this change";
+    op.kind === "edit_set" && isRatingOnly(op.payload)
+      ? "how the set felt"
+      : op.kind === "complete_set" || op.kind === "add_set" || op.kind === "edit_set"
+        ? "the set logged here"
+        : op.kind === "start_session"
+          ? "this workout and its place in the plan"
+          : op.kind === "finish_session"
+            ? "the end of this workout"
+            : op.kind === "checkin" || op.kind === "flag_pain"
+              ? "what you recorded"
+              : "this change";
   return `Discarding removes ${subject} for good. The server never received it, so this device holds the only copy and no other device can bring it back.`;
 }
 

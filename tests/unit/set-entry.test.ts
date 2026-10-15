@@ -5,7 +5,11 @@ import type {
   TargetSet,
   TargetValues,
 } from "@/domain/workouts/exercise-target-snapshot";
-import { carriedLoadFor, setEntryFor } from "@/lib/workouts/set-entry";
+import {
+  carriedLoadFor,
+  resolveDisplayedTargets,
+  setEntryFor,
+} from "@/lib/workouts/set-entry";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -128,7 +132,7 @@ it("preserves each planned target above history without overriding recorded valu
     seconds: null,
     why: null,
   };
-  const input = { planned, unit: "kg" as const, effortScale: "rir" as const };
+  const input = { planned, unit: "kg" as const };
   expect(setEntryFor({ ...input, set: setLog({ setNumber: 2 }) }).reps).toBe(8);
   expect(setEntryFor({ ...input, set: setLog({ setNumber: 2, reps: 0 }) }).reps).toBe(
     0,
@@ -152,7 +156,6 @@ describe("setEntryFor", () => {
     const input = {
       set: setLog({ isWarmup: true }),
       unit: "kg" as const,
-      effortScale: "rir" as const,
     };
     expect(
       setEntryFor({ ...input, planned: withPrevious([previousSet({ loadKg: "80" })]) })
@@ -173,10 +176,9 @@ describe("setEntryFor", () => {
       set: setLog({ loadKg: "61.23", reps: 5, rir: 2 }),
       planned: withPrevious([previousSet({ loadKg: "50.00", reps: 8, rir: 4 })]),
       unit: "lb",
-      effortScale: "rir",
     });
 
-    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 2 });
+    expect(entry).toMatchObject({ load: 135, reps: 5 });
   });
 
   it("falls back to last time when the set holds nothing", () => {
@@ -184,10 +186,9 @@ describe("setEntryFor", () => {
       set: setLog(),
       planned: withPrevious([previousSet({ loadKg: "61.23", reps: 5, rir: 2 })]),
       unit: "lb",
-      effortScale: "rir",
     });
 
-    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 2 });
+    expect(entry).toMatchObject({ load: 135, reps: 5 });
   });
 
   it("falls back to the plan's targets when there is no history", () => {
@@ -195,10 +196,9 @@ describe("setEntryFor", () => {
       set: setLog(),
       planned: plannedExercise({ targetLoadKg: "61.23", targetRir: 3 }),
       unit: "lb",
-      effortScale: "rir",
     });
 
-    expect(entry).toMatchObject({ load: 135, reps: 5, effort: 3 });
+    expect(entry).toMatchObject({ load: 135, reps: 5 });
   });
 
   it("is empty when nothing anywhere says what to do", () => {
@@ -206,19 +206,16 @@ describe("setEntryFor", () => {
       set: setLog(),
       planned: null,
       unit: "lb",
-      effortScale: "rir",
     });
 
-    expect(entry).toMatchObject({ load: null, reps: null, effort: null });
+    expect(entry).toMatchObject({ load: null, reps: null });
   });
 
   it("shows last time's load in the unit the user works in now", () => {
     // `entryUnit` records how a number was typed, not how it must be read back.
     const planned = withPrevious([previousSet({ loadKg: "61.23", entryUnit: "lb" })]);
 
-    expect(
-      setEntryFor({ set: setLog(), planned, unit: "kg", effortScale: "rir" }).load,
-    ).toBe(61.23);
+    expect(setEntryFor({ set: setLog(), planned, unit: "kg" }).load).toBe(61.23);
   });
 
   it("matches last time's set by number", () => {
@@ -232,7 +229,6 @@ describe("setEntryFor", () => {
         set: setLog({ setNumber: 2 }),
         planned,
         unit: "lb",
-        effortScale: "rir",
       }).reps,
     ).toBe(7);
   });
@@ -251,7 +247,6 @@ describe("setEntryFor", () => {
         set: setLog({ setNumber: 3 }),
         planned,
         unit: "lb",
-        effortScale: "rir",
       }).reps,
     ).toBe(7);
   });
@@ -266,41 +261,41 @@ describe("setEntryFor", () => {
       set: setLog({ setNumber: 1 }),
       planned,
       unit: "lb",
-      effortScale: "rir",
     });
 
     expect(entry.load).toBe(135);
     expect(entry.reps).toBe(5);
   });
 
+  /**
+   * A rating is tapped after the set, so no row starts out holding one: not last
+   * time's (a carried-over number would pass as one nobody gave), not the
+   * plan's target.
+   */
   describe("effort", () => {
-    it("reads RPE when RPE is the user's scale", () => {
+    it("has no effort in an entry, whatever the set or last time held", () => {
+      const entry = setEntryFor({
+        set: setLog({ rir: 0, rpe: "9" }),
+        planned: withPrevious([previousSet({ rpe: "8.5", rir: 2 })]),
+        unit: "lb",
+      });
+
+      expect(entry).not.toHaveProperty("effort");
+    });
+
+    it("does not offer last time's effort as a target", () => {
       const planned = withPrevious([previousSet({ rpe: "8.5", rir: 2 })]);
+      const { values, sources } = resolveDisplayedTargets({
+        planned,
+        setNumber: 1,
+        side: "both",
+        isWarmup: false,
+      });
 
-      expect(
-        setEntryFor({ set: setLog(), planned, unit: "lb", effortScale: "rpe" }).effort,
-      ).toBe(8.5);
-    });
-
-    /**
-     * RIR and RPE are never conflated (PRODUCT_SPEC §13). A 2 that meant "two
-     * reps in reserve" read as an RPE would describe an easy set as an
-     * all-out one.
-     */
-    it("does not offer a RIR value as an RPE prefill", () => {
-      const planned = withPrevious([previousSet({ rir: 2 })]);
-
-      expect(
-        setEntryFor({ set: setLog(), planned, unit: "lb", effortScale: "rpe" }).effort,
-      ).toBeNull();
-    });
-
-    it("does not offer an RPE value as a RIR prefill", () => {
-      const planned = withPrevious([previousSet({ rpe: "8.5" })]);
-
-      expect(
-        setEntryFor({ set: setLog(), planned, unit: "lb", effortScale: "rir" }).effort,
-      ).toBeNull();
+      expect(values.rir).toBeNull();
+      expect(values.rpe).toBeNull();
+      expect(sources.rir).toBe("unknown");
+      expect(sources.rpe).toBe("unknown");
     });
   });
 
@@ -316,7 +311,6 @@ describe("setEntryFor", () => {
           set: setLog({ durationSeconds: 45 }),
           planned: null,
           unit: "lb",
-          effortScale: "rir",
         }).duration,
       ).toBe(45);
     });
@@ -330,7 +324,6 @@ describe("setEntryFor", () => {
         set: setLog(),
         planned,
         unit: "lb",
-        effortScale: "rir",
       });
 
       expect(entry.duration).toBe(1200);
@@ -345,7 +338,6 @@ describe("setEntryFor", () => {
         set: setLog(),
         planned,
         unit: "lb",
-        effortScale: "rir",
       });
 
       expect(entry.speed).toBe(11.5);
@@ -357,7 +349,6 @@ describe("setEntryFor", () => {
         set: setLog({ addedLoadKg: "61.23", assistedLoadKg: "61.23" }),
         planned: null,
         unit: "lb",
-        effortScale: "rir",
       });
 
       expect(entry.addedLoad).toBe(135);
@@ -370,7 +361,6 @@ describe("setEntryFor", () => {
           set: setLog(),
           planned: plannedExercise({ targetAssistedLoadKg: "61.23" }),
           unit: "lb",
-          effortScale: "rir",
         }).assistedLoad,
       ).toBe(135);
     });
@@ -397,7 +387,6 @@ describe("setEntryFor", () => {
             set: setLog({ setNumber: 1, side }),
             planned,
             unit: "lb",
-            effortScale: "rir",
           }).reps,
         ).toBe(reps);
       }
@@ -409,7 +398,6 @@ describe("setEntryFor", () => {
           set: setLog({ setNumber: 1, side: "left" }),
           planned: withPrevious([previousSet({ setNumber: 1, side: "both", reps: 7 })]),
           unit: "lb",
-          effortScale: "rir",
         }).reps,
       ).toBe(7);
     });
@@ -421,7 +409,7 @@ describe("setEntryFor", () => {
    * session, which describe the user's intent rather than what they just did.
    */
   describe("carrying the last weight forward", () => {
-    const input = { unit: "lb" as const, effortScale: "rir" as const };
+    const input = { unit: "lb" as const };
 
     it("carries the last checked weight to the next empty set", () => {
       const done = setLog({ setNumber: 3, completed: true, loadKg: "61.23", reps: 6 });
@@ -632,7 +620,6 @@ describe("setEntryFor", () => {
           prescription: { ...prescribed, reps: 6 },
         },
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry).toMatchObject({ load: 65, reps: 6 });
@@ -643,7 +630,6 @@ describe("setEntryFor", () => {
         set: setLog({ loadKg: "60.00", reps: 5 }),
         planned: plannedExercise({ prescription: { ...prescribed, reps: 6 } }),
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry).toMatchObject({ load: 60, reps: 5 });
@@ -658,7 +644,6 @@ describe("setEntryFor", () => {
           prescription: prescribed,
         },
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry).toMatchObject({ load: 65, reps: 5 });
@@ -671,7 +656,6 @@ describe("setEntryFor", () => {
           prescription: { ...prescribed, unit: "lb", weight: 135 },
         }),
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry.load).toBeCloseTo(61.23, 2);
@@ -686,7 +670,6 @@ describe("setEntryFor", () => {
           prescription: { ...prescribed, policy: "double", weight: 0, reps: 9 },
         },
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry).toMatchObject({ load: null, addedLoad: null, reps: 9 });
@@ -700,7 +683,6 @@ describe("setEntryFor", () => {
           prescription: { ...prescribed, policy: "time", weight: null, seconds: 50 },
         }),
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry.duration).toBe(50);
@@ -713,7 +695,6 @@ describe("setEntryFor", () => {
         set: setLog({ side: "left" }),
         planned: plannedExercise({ prescription: prescribed }),
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry.load).toBe(65);
@@ -731,7 +712,6 @@ describe("setEntryFor", () => {
           prescription: { ...prescribed, policy: "double", weight: 22.5, reps: 8 },
         },
         unit: "kg",
-        effortScale: "rir",
       });
 
       expect(entry).toMatchObject({ addedLoad: 22.5, reps: 8 });
@@ -740,7 +720,6 @@ describe("setEntryFor", () => {
 });
 
 it("records field-specific canonical sources without conflating effort scales", async () => {
-  const { resolveDisplayedTargets } = await import("@/lib/workouts/set-entry");
   const planned = {
     ...withPrevious([
       previousSet({
@@ -767,15 +746,15 @@ it("records field-specific canonical sources without conflating effort scales", 
   expect(target.values).toMatchObject({
     assistedLoadKg: 20,
     reps: 6,
-    rir: 2,
-    rpe: 8.5,
+    rir: 4,
+    rpe: 7,
   });
   expect(target.sources).toMatchObject({
     loadKg: "progression",
     addedLoadKg: "progression",
     assistedLoadKg: "previous",
     reps: "progression",
-    rir: "previous",
-    rpe: "previous",
+    rir: "plan",
+    rpe: "plan",
   });
 });

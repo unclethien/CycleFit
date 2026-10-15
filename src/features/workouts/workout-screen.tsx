@@ -178,7 +178,6 @@ function ActiveWorkout() {
    */
   const unitSystem = snapshot?.preferences.unitSystem ?? "imperial";
   const unit = entryUnitFor(unitSystem);
-  const effortScale = snapshot?.preferences.effortScale ?? "rir";
   const bodyweightKg = resolveKnownBodyweightKg(snapshot, ops);
   const plan = sessionPlanFor(active, snapshot?.todayPlan ?? null);
 
@@ -741,6 +740,7 @@ function ActiveWorkout() {
         key={entry.log.id}
         unitHidden={unitOptions.hidden ?? false}
         current={entry.log.id === currentLogId}
+        holdsNewestTick={entry.log.id === anchorLogId}
         log={entry.log}
         planned={entry.planned}
         name={exercise?.name ?? "Unnamed exercise"}
@@ -757,7 +757,6 @@ function ActiveWorkout() {
         plan={plan}
         unitSystem={unitSystem}
         unit={unit}
-        effortScale={effortScale}
         bodyweightKg={bodyweightKg}
         timingSetId={timingSetId}
         stoppedWork={stopped}

@@ -26,9 +26,9 @@ import {
 import { KIND_CHIP, describeTarget, renderWhy } from "@/lib/progression/why-copy";
 import type { EntryUnit, UnitSystem } from "@/lib/workouts/load-units";
 import { setVariantFor, sidesFor, variantHasField } from "@/lib/workouts/modality";
-import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
+import { isMeasured } from "@/lib/workouts/set-entry";
+import { feelOfSet, summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
-import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { DemoVideo } from "@/lib/exercises/youtube-links";
 import type {
   SnapshotActiveSessionPayload,
@@ -96,12 +96,12 @@ export function ExerciseCard({
   joinedToPrevious = false,
   unitHidden = false,
   current = false,
+  holdsNewestTick = false,
   sessionId,
   exerciseNames,
   plan,
   unitSystem,
   unit,
-  effortScale,
   bodyweightKg,
   timingSetId,
   stoppedWork,
@@ -137,6 +137,12 @@ export function ExerciseCard({
   unitHidden?: boolean;
   /** The exercise the user is on: its next set opens with the steppers under it. */
   current?: boolean;
+  /**
+   * Whether the newest tick of the whole workout is in this card. Only that
+   * card shows its "How did it feel?" line on its own, and keeps it in view
+   * when the tick finished the exercise.
+   */
+  holdsNewestTick?: boolean;
   sessionId: string;
   /** The snapshot's name list, which also carries this exercise's substitutes. */
   exerciseNames: readonly SnapshotExerciseNamePayload[];
@@ -144,7 +150,6 @@ export function ExerciseCard({
   plan: SnapshotTodayPlanPayload | null;
   unitSystem: UnitSystem;
   unit: EntryUnit;
-  effortScale: EffortScale;
   bodyweightKg: number | null;
   /** The set the work timer is running for, anywhere in the workout. */
   timingSetId: string | null;
@@ -156,15 +161,76 @@ export function ExerciseCard({
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Whether a finished exercise has been opened back up to show its sets. */
-  const [reopened, setReopened] = useState(false);
+  /**
+   * What the lifter chose for a finished exercise with the fold button: true to
+   * hide its sets, false to show them, null to let the card decide.
+   */
+  const [foldChoice, setFoldChoice] = useState<boolean | null>(null);
+  /**
+   * A ticked row whose "How did it feel?" taps the lifter opened again, and the
+   * newest tick it was opened over: a later tick moves the taps on, so it
+   * replaces this without anything resetting it.
+   */
+  const [feelReopened, setFeelReopened] = useState<{
+    setId: string;
+    over: string | null;
+  } | null>(null);
 
   const sets = [...log.setLogs].sort((a, b) => a.setNumber - b.setNumber);
   const doneSets = sets.filter((set) => set.completed).length;
   const finished = sets.length > 0 && doneSets === sets.length;
   const nextSet = sets.find((set) => !set.completed) ?? null;
   const openSetId = current ? (nextSet?.id ?? null) : null;
-  const folded = finished && !reopened;
+  /*
+   * Resolved once per exercise, not per set: every set of one exercise poses
+   * the same measurements, and two lines disagreeing about what is being
+   * recorded would be a fault.
+   */
+  const workingTarget = log.targetSnapshot?.sets.find((set) => !set.isWarmup) ?? null;
+  const variant = setVariantFor({
+    modality,
+    targetAssistedLoadKg: log.targetSnapshot
+      ? workingTarget?.values.assistedLoadKg == null
+        ? null
+        : String(workingTarget.values.assistedLoadKg)
+      : planned?.targetAssistedLoadKg,
+  });
+  /*
+   * Warm-ups are skipped: the engine ignores them, so they ask nothing and a
+   * warm-up tick must not take the line from the working set above it.
+   */
+  const newestTick = sets
+    .filter((set) => set.completed && !set.isWarmup)
+    .reduce<{ set: ExerciseLog["setLogs"][number]; at: number } | null>(
+      (newest, set) => {
+        const at = set.completedAt === null ? 0 : Date.parse(set.completedAt) || 0;
+        return newest === null || at >= newest.at ? { set, at } : newest;
+      },
+      null,
+    )?.set;
+  const newestTickId = newestTick?.id ?? null;
+  const asksFeel = variantHasField(variant, "effort");
+  /*
+   * A row has its taps open when it is the newest tick of the workout, or the
+   * one the lifter reopened by its word; the two sit side by side so reopening
+   * an earlier row never strands an unrated newest one. A later tick in this
+   * card replaces the reopened row.
+   */
+  const autoFeelId = holdsNewestTick ? newestTickId : null;
+  const reopenedFeelId =
+    feelReopened !== null && feelReopened.over === newestTickId
+      ? feelReopened.setId
+      : null;
+  /*
+   * A finished exercise folds, except while its last tick is the workout's
+   * newest and still unrated: folding then would hide the very line just asked.
+   */
+  const holdsFeelLine =
+    asksFeel &&
+    holdsNewestTick &&
+    newestTick !== undefined &&
+    feelOfSet(newestTick) === null;
+  const folded = finished && (foldChoice ?? !holdsFeelLine);
 
   const previous = planned?.previousPerformance ?? null;
 
@@ -178,42 +244,13 @@ export function ExerciseCard({
   const why = prescription === null ? null : renderWhy(prescription.why);
 
   /*
-   * Resolved once per exercise, not per set: every set of one exercise poses
-   * the same measurements, and two lines disagreeing about what is being
-   * recorded would be a fault.
+   * The cells the row types into. A rating is no cell: where the variant takes
+   * one (strength, bodyweight and assisted lifts, whatever the plan targets),
+   * each ticked row gets its taps from `SetRow`.
    */
-  const workingTarget = log.targetSnapshot?.sets.find((set) => !set.isWarmup) ?? null;
-  const poseVariant = setVariantFor({
-    modality,
-    targetAssistedLoadKg: log.targetSnapshot
-      ? workingTarget?.values.assistedLoadKg == null
-        ? null
-        : String(workingTarget.values.assistedLoadKg)
-      : planned?.targetAssistedLoadKg,
-  });
-  /*
-   * An effort rating is asked for when the plan targets one, in the scale the
-   * user rates in, or when a set of this exercise already holds one: dropping
-   * the column would hide a rating the user entered. What last time recorded
-   * does not count: it would put a column on every row, and the set would
-   * record a rating nobody was shown.
-   */
-  const recordsEffort = sets.some(
-    (set) => (effortScale === "rpe" ? set.rpe : set.rir) != null,
-  );
-  const plansEffort =
-    recordsEffort ||
-    (effortScale === "rpe"
-      ? planned?.targetRpe != null || workingTarget?.sources.rpe === "plan"
-      : planned?.targetRir != null || workingTarget?.sources.rir === "plan");
-  const variant = plansEffort
-    ? poseVariant
-    : {
-        ...poseVariant,
-        fields: poseVariant.fields.filter((field) => field !== "effort"),
-      };
+  const measured = variant.fields.filter(isMeasured);
   const sides = sidesFor(laterality);
-  const compact = variant.fields.length <= COMPACT_FIELD_LIMIT;
+  const compact = measured.length <= COMPACT_FIELD_LIMIT;
   const timeable = variantHasField(variant, "duration");
 
   /*
@@ -229,10 +266,8 @@ export function ExerciseCard({
 
   const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
   const headTarget = [
-    // The effort column says it on every row; once is enough.
-    targetLine(log.targetSnapshot, unit, {
-      effort: !variantHasField(variant, "effort"),
-    }),
+    // No row carries an effort, so the head does not either.
+    targetLine(log.targetSnapshot, unit, { effort: false }),
     tempo && `Tempo ${tempo}`,
     sides.length === 2 && "each side",
   ]
@@ -495,7 +530,7 @@ export function ExerciseCard({
               className="nx-ex-fold"
               aria-expanded={!folded}
               onClick={() => {
-                setReopened(folded);
+                setFoldChoice(!folded);
               }}
             >
               <Icon name={folded ? "chevronDown" : "chevronUp"} />
@@ -599,11 +634,9 @@ export function ExerciseCard({
               <span className="nx-set-n">Set</span>
               <span className="nx-set-last">Last</span>
               <span className="nx-set-cells">
-                {variant.fields.map((field) => (
+                {measured.map((field) => (
                   <span key={field} className="nx-set-cell" data-col={columnFor(field)}>
-                    {field === "effort"
-                      ? effortScale.toUpperCase()
-                      : FIELD_HEADINGS[field](unit)}
+                    {FIELD_HEADINGS[field](unit)}
                   </span>
                 ))}
               </span>
@@ -628,7 +661,6 @@ export function ExerciseCard({
                 exerciseName={name}
                 unitSystem={unitSystem}
                 unit={unit}
-                effortScale={effortScale}
                 bodyweightKg={bodyweightKg}
                 recordThresholdKg={threshold}
                 timing={timingSetId === set.id}
@@ -637,6 +669,11 @@ export function ExerciseCard({
                 onStartWork={() => onStartWork(set.id)}
                 onStopWork={onStopWork}
                 open={openSetId === set.id}
+                feelOpen={autoFeelId === set.id || reopenedFeelId === set.id}
+                feelFocus={reopenedFeelId === set.id && autoFeelId !== set.id}
+                onFeelOpen={() =>
+                  setFeelReopened({ setId: set.id, over: newestTickId })
+                }
               />
             ))}
           </ol>

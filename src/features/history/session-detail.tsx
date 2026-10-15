@@ -229,11 +229,14 @@ function ExerciseRecord({ exercise, unit }: { exercise: Exercise; unit: Unit }) 
   );
 }
 
-/** Where each target value came from, once each; unknown ones are left out. */
+/**
+ * Where each shown target value came from, once each; unknown ones are left
+ * out. The effort sources are skipped: the effort target is not shown here, so
+ * naming where it came from would credit a value nobody sees.
+ */
 function sourcesOf(target: TargetSet): string {
-  const known = new Set(
-    Object.values(target.sources).filter((source) => source !== "unknown"),
-  );
+  const { rir: _rir, rpe: _rpe, ...shown } = target.sources;
+  const known = new Set(Object.values(shown).filter((source) => source !== "unknown"));
   return [...known].join(" · ") || "Unknown values";
 }
 
@@ -252,8 +255,10 @@ function summarizeTarget(target: TargetSet, unit: Unit): string {
       distanceM: values.distanceM?.toString() ?? null,
       speedKmh: values.speedKmh?.toString() ?? null,
       inclinePct: values.inclinePct?.toString() ?? null,
-      rpe: values.rpe?.toString() ?? null,
-      effortScale: values.rir !== null ? "rir" : values.rpe !== null ? "rpe" : null,
+      // A target is what was asked for, not how a set felt: no word for it.
+      rir: null,
+      rpe: null,
+      effortScale: null,
     },
     unit,
   );

@@ -364,7 +364,6 @@ it("freezes the displayed progression target separately from blank actuals and a
       planned: resumedPlan.plannedExercises[0]!,
       target: frozen.sets[0],
       unit: "kg",
-      effortScale: "rir",
     }).duration,
   ).toBe(50);
   expect(
@@ -373,7 +372,6 @@ it("freezes the displayed progression target separately from blank actuals and a
       planned: null,
       target: frozen.sets[0],
       unit: "kg",
-      effortScale: "rir",
     }).duration,
   ).toBe(51);
   expect(frozen.sets[0]!.values.durationSeconds).toBe(50);

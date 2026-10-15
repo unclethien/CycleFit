@@ -54,7 +54,6 @@ describe("a set row on a browser with no storage", () => {
         exerciseName="Back Squat"
         unitSystem="metric"
         unit="kg"
-        effortScale="rir"
         bodyweightKg={null}
         recordThresholdKg={null}
         timing={false}
