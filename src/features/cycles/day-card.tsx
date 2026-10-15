@@ -15,6 +15,7 @@ import {
   MAX_GROUPS_PER_DAY,
   type CyclePlanInput,
 } from "@/lib/cycles/plan-input";
+import type { UnitSystem } from "@/lib/workouts/load-units";
 
 import { openExercisePicker } from "./exercise-picker";
 import { openExerciseSettings } from "./exercise-settings-sheet";
@@ -77,11 +78,14 @@ export function DayCard({
   lateralities,
   patternSlugs,
   modalities,
+  unitSystem,
   onOpenSheet,
   onNameExercise,
 }: {
   dayIndex: number;
   startsOn: string;
+  /** The lifter's unit, which the exercise sheet reads and types loads in. */
+  unitSystem: UnitSystem;
   exerciseNames: Map<string, string>;
   lateralities?: Map<string, string | null>;
   /**
@@ -192,6 +196,7 @@ export function DayCard({
         exerciseIndex,
         name,
         modality,
+        unitSystem,
         onRemove: () => exercises.remove(exerciseIndex),
         // Its rule, group and share selectors each open a sheet of their own
         // on top of this one, and closing this one would leave them standing.
@@ -357,7 +362,9 @@ export function DayCard({
                         }
                         subtitle={
                           <>
-                            {exercise === undefined ? "" : exerciseLine(exercise)}
+                            {exercise === undefined
+                              ? ""
+                              : exerciseLine(exercise, unitSystem)}
                             {strategy === "manual" ? null : (
                               <span className="nx-label">
                                 {PROGRESSION_STRATEGY_LABELS[strategy]}

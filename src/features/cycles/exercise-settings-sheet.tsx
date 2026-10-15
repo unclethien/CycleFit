@@ -24,6 +24,13 @@ import {
   needsManualSetProgression,
   MANUAL_SET_SEQUENCE_REASON,
 } from "@/domain/workouts/planned-set-prescription";
+import {
+  entryUnitFor,
+  fromKilograms,
+  loadIncrement,
+  toKilograms,
+  type UnitSystem,
+} from "@/lib/workouts/load-units";
 import { PlannedSetsEditor } from "./planned-sets-editor";
 
 /**
@@ -110,6 +117,11 @@ export type ExerciseSettingsSheetProps = {
    * before the modality was threaded through.
    */
   modality?: string | null | undefined;
+  /**
+   * The unit the lifter chose. The plan stores kilograms; the load and the
+   * training max are read and typed in this unit and converted at the field.
+   */
+  unitSystem: UnitSystem;
   onRemove: () => void;
   close: () => void;
   /**
@@ -127,6 +139,7 @@ export function ExerciseSettingsSheet({
   exerciseIndex,
   name,
   modality,
+  unitSystem,
   onRemove,
   close,
   onOpenSheet,
@@ -139,6 +152,13 @@ export function ExerciseSettingsSheet({
 
   const id = `${dayIndex}-${exerciseIndex}`;
   const write = { shouldDirty: true } as const;
+  const unit = entryUnitFor(unitSystem);
+  const loadStep = loadIncrement({ unitSystem });
+  /** Stored kilograms as the lifter's number, and back; empty stays empty. */
+  const shown = (kg: number | null | undefined) =>
+    kg == null ? null : fromKilograms(kg, unit);
+  const stored = (value: number | null) =>
+    value === null ? null : toKilograms(value, unit);
   const timed = isTimedTarget(exercise);
   const scale =
     exercise.targetRir != null ? "rir" : exercise.targetRpe != null ? "rpe" : "off";
@@ -264,12 +284,14 @@ export function ExerciseSettingsSheet({
           </>
         )}
         <Stepper
-          label="Load (kg)"
+          label={`Load (${unit})`}
           testId={`load-${id}`}
-          value={exercise.targetLoadKg ?? null}
-          step={2.5}
+          value={shown(exercise.targetLoadKg)}
+          step={loadStep}
           nullable
-          onChange={(value) => form.setValue(`${base}.targetLoadKg`, value, write)}
+          onChange={(value) =>
+            form.setValue(`${base}.targetLoadKg`, stored(value), write)
+          }
         />
         <Stepper
           label="Rest (s)"
@@ -366,12 +388,14 @@ export function ExerciseSettingsSheet({
         {usesTrainingMax ? (
           <>
             <Stepper
-              label="Training max (kg)"
+              label={`Training max (${unit})`}
               testId={`training-max-${id}`}
-              value={exercise.trainingMaxKg ?? null}
-              step={2.5}
+              value={shown(exercise.trainingMaxKg)}
+              step={loadStep}
               nullable
-              onChange={(value) => form.setValue(`${base}.trainingMaxKg`, value, write)}
+              onChange={(value) =>
+                form.setValue(`${base}.trainingMaxKg`, stored(value), write)
+              }
             />
             <p className="nx-sheet-note">{TRAINING_MAX_NOTE}</p>
           </>

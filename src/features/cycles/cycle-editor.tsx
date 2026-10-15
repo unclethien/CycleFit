@@ -232,8 +232,8 @@ export function CycleEditor({
   /** Whether asking a model again is on the table; see the banner. */
   aiEnabled?: boolean;
   /**
-   * The unit the change panel reads stored kilograms in. Imperial by default,
-   * which is the profile column's own default.
+   * The unit the change panel and the exercise sheet read stored kilograms in.
+   * Imperial by default, which is the profile column's own default.
    */
   unitSystem?: UnitSystem;
   /**
@@ -833,6 +833,7 @@ export function CycleEditor({
               {/* The cycle as a history read top to bottom: each plan week a
                   rail, each day a node on it, the workout days boxes off it. */}
               {weeks.map((week, index) => {
+                          unitSystem={unitSystem}
                 const range = weekRange(startsOn, week);
                 return (
                   <section
