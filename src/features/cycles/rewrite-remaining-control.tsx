@@ -15,6 +15,7 @@ import {
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
 import type { PollPace } from "@/lib/cycles/await-written-cycle";
+import { dayDate } from "@/lib/cycles/describe";
 import {
   approvePlanChange,
   cancelPlanChange,
@@ -46,17 +47,9 @@ import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
  * plan control, and asked again immediately before approving.
  */
 
-const DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-
-/** A calendar date as the reader's locale writes it, without a timezone shifting it. */
+/** A calendar date the way a day card writes it, or the raw date if unreadable. */
 function dateLabel(date: string): string {
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return Number.isNaN(parsed.getTime()) ? date : DATE_FORMAT.format(parsed);
+  return dayDate(date, 0) || date;
 }
 
 function workoutCount(count: number): string {

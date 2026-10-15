@@ -17,6 +17,7 @@ import {
   workoutDays,
   workoutSessions,
 } from "@/server/db/schema";
+import { completedSetCount } from "@/server/repositories/trained-sessions";
 
 /**
  * Reading past workouts back (PRODUCT_SPEC §13 history routes, §27 journey 14).
@@ -178,11 +179,7 @@ export async function listRecentSessions(
        * counting them all would report a workout where one set was performed as
        * a workout of five.
        */
-      completedSetCount: sql<number>`(
-        select count(*)::int from "set_logs" sl
-        join "exercise_logs" el on el."id" = sl."exercise_log_id"
-        where el."session_id" = "workout_sessions"."id" and sl."completed"
-      )`,
+      completedSetCount: completedSetCount(),
       /** Surfaced in the list because §17 makes pain the thing not to bury. */
       painFlagCount: sql<number>`(
         select count(*)::int from "exercise_logs" el

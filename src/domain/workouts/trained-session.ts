@@ -7,7 +7,8 @@
  * first), and so does one that was finished, even with no sets. The session row
  * is never deleted either way.
  *
- * Browser-safe: the swap picker, the workout header and the review all read it.
+ * Browser-safe, so review adherence reads it in the browser; the server reads
+ * it through `completedSetCount()` and hands the screens a verdict.
  */
 export function countsAsTrained(session: {
   status: string;
