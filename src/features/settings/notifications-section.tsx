@@ -10,17 +10,14 @@ import {
   StaleAccountError,
 } from "@/lib/auth/active-account";
 import {
-  applicationServerKeyOf,
   deletePushSubscription,
   fetchNotificationPreferences,
-  fetchVapidKey,
   looksLikeIos,
-  postPushSubscription,
   pushRegistration,
   pushSupported,
   putNotificationPreferences,
   runningStandalone,
-  subscriptionInputOf,
+  subscribeThisBrowser,
 } from "@/lib/push/client";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -165,30 +162,10 @@ export function NotificationsSection() {
     setMessage(null);
 
     try {
-      const permission = await Notification.requestPermission();
-      assertAccountCurrent(account);
-      if (permission !== "granted") {
+      if ((await subscribeThisBrowser(account)) === "refused") {
         setState("denied");
         return;
       }
-
-      const registration = await pushRegistration();
-      const key = await fetchVapidKey();
-
-      const existing = await registration.pushManager.getSubscription();
-      assertAccountCurrent(account);
-      const subscription =
-        existing ??
-        (await registration.pushManager.subscribe({
-          // Required everywhere and mandatory on iOS: there is no silent push,
-          // so every message this subscription carries shows something.
-          userVisibleOnly: true,
-          applicationServerKey: applicationServerKeyOf(key),
-        }));
-
-      assertAccountCurrent(account);
-      await postPushSubscription(subscriptionInputOf(subscription));
-      assertAccountCurrent(account);
       setSubscribed(true);
 
       await save.mutateAsync({

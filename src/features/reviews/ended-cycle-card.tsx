@@ -38,7 +38,7 @@ const cycleListSchema = z.object({
   ),
 });
 
-type ListedCycle = z.infer<typeof cycleListSchema>["cycles"][number];
+export type ListedCycle = z.infer<typeof cycleListSchema>["cycles"][number];
 
 /** The cycle whose window closed and which nobody has measured yet. */
 export function findEndedCycle(
@@ -50,7 +50,13 @@ export function findEndedCycle(
   );
 }
 
-export function EndedCycleCard({ enabled }: { enabled: boolean }) {
+/**
+ * The ended cycle, if there is one, from the cycle list.
+ *
+ * Its own hook, apart from the card, because Today gives the card the workout's
+ * place and so needs to know before it draws either.
+ */
+export function useEndedCycle(enabled: boolean): ListedCycle | null {
   const cycles = useQuery({
     queryKey: cycleKeys.list(),
     queryFn: async ({ signal }) =>
@@ -66,11 +72,12 @@ export function EndedCycleCard({ enabled }: { enabled: boolean }) {
    * `/today` is a static shell, so a clock read whose result reached the markup
    * would stamp the build machine's date into HTML hydrated on another day.
    */
-  const ended =
-    cycles.data === undefined ? null : findEndedCycle(cycles.data, todayLocalDate());
+  return cycles.data === undefined
+    ? null
+    : findEndedCycle(cycles.data, todayLocalDate());
+}
 
-  if (ended === null) return null;
-
+export function EndedCycleCard({ cycle: ended }: { cycle: ListedCycle }) {
   return (
     <section className="nx-box" aria-label="Cycle finished" data-testid="cycle-ended">
       {/* Today's own box head and body, since this is one of Today's boxes. */}

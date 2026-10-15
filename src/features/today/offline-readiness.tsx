@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { Button } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { usePersistenceStatus } from "@/features/pwa/service-worker-registrar";
 import {
   INITIAL_SNAPSHOT_REFRESH_META,
   offlineDatabaseName,
@@ -35,10 +33,11 @@ import { workoutKeys } from "@/lib/query/keys";
 /**
  * Whether today's workout is actually on this device.
  *
- * Beside the sync pill and independent of it, because the two answer different
- * questions and a user reading one as the other is misled in both directions: a
- * workout the server has every set of can be missing locally, and a usable
- * local copy can have a queue full of unsent work.
+ * Independent of the sync queue, because the two answer different questions and
+ * a user reading one as the other is misled in both directions: a workout the
+ * server has every set of can be missing locally, and a usable local copy can
+ * have a queue full of unsent work. Today's status row words the answer
+ * (`today-status-row.tsx`); this hook owns the evidence behind it.
  *
  * Everything here is a read. It never clears the queue, never asks for
  * persistent storage again (the registrar does that once, PWA.md §3), and never
@@ -46,46 +45,22 @@ import { workoutKeys } from "@/lib/query/keys";
  * log, and taking the button away would cost a workout to gain a status line.
  */
 
-const STATUS_LABELS: Record<WorkoutReadinessStatus, string> = {
-  checking: "Checking…",
-  available: "Saved for offline",
-  partial: "Partly ready",
-  missing: "Not saved",
-  stale: "Saved for another day",
-  error: "Check failed",
-  rest: "Rest day",
+export type OfflineReadinessState = {
+  /** The latest verdict, "checking" until one publishes; null with no queue to check. */
+  status: WorkoutReadinessStatus | null;
+  /** What the last refresh said when it could not do its job, until the verdict moves. */
+  notice: string | null;
+  /** A refresh is on its way. */
+  busy: boolean;
+  /** Fetches a fresh copy through the shared refresh, then checks again. */
+  refresh: () => void;
 };
 
-/** Only the two that need attention are coloured; the rest stay quiet. */
-const STATUS_TONES: Partial<Record<WorkoutReadinessStatus, string>> = {
-  partial: "warn",
-  missing: "warn",
-  stale: "warn",
-  error: "failed",
-};
-
-/**
- * One line renders one readiness section, so a constant id is enough for the
- * toggle to name the list it expands.
- */
-const DETAILS_ID = "offline-readiness-details";
-
-const PERSISTENCE_DETAIL = {
-  granted:
-    "This browser marked the saved data as persistent, which makes eviction less likely. It can still be removed.",
-  denied:
-    "This browser did not mark the saved data as persistent, so it may clear it to reclaim space.",
-  unsupported: "This browser does not offer persistent storage.",
-  unknown: "This browser has not said whether the saved data is persistent.",
-} as const;
-
-export function OfflineReadiness() {
+export function useOfflineReadiness(): OfflineReadinessState {
   const { engine, db, queueOwnerId } = useSyncEngine();
   const queryClient = useQueryClient();
-  const persistence = usePersistenceStatus();
 
   const [readiness, setReadiness] = useState<WorkoutReadiness | null>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -99,6 +74,7 @@ export function OfflineReadiness() {
    */
   const checkId = useRef(0);
   const probe = useRef<AbortController | null>(null);
+  const lastStatus = useRef<WorkoutReadinessStatus | null>(null);
 
   const runCheck = useCallback(async (): Promise<void> => {
     if (!db || !queueOwnerId) return;
@@ -171,17 +147,20 @@ export function OfflineReadiness() {
         continue;
       }
 
-      setReadiness(
-        evaluateWorkoutReadiness({
-          snapshot,
-          meta: confirmed,
-          ownerId: database.name === offlineDatabaseName(owner) ? owner : null,
-          expectedOwnerId: owner,
-          shell,
-          now: new Date(),
-          storageError,
-        }),
-      );
+      const verdict = evaluateWorkoutReadiness({
+        snapshot,
+        meta: confirmed,
+        ownerId: database.name === offlineDatabaseName(owner) ? owner : null,
+        expectedOwnerId: owner,
+        shell,
+        now: new Date(),
+        storageError,
+      });
+      // A refresh's complaint is about the verdict it was pressed under; once
+      // the verdict moves, it is about something that is no longer there.
+      if (verdict.status !== lastStatus.current) setNotice(null);
+      lastStatus.current = verdict.status;
+      setReadiness(verdict);
       return;
     }
   }, [db, queueOwnerId]);
@@ -329,108 +308,10 @@ export function OfflineReadiness() {
     }
   }, [db, engine, queryClient, queueOwnerId, runCheck]);
 
-  if (!db || queueOwnerId === null) return null;
-
-  const status = readiness?.status ?? "checking";
-  const tone = STATUS_TONES[status];
-
-  return (
-    <section
-      className="nx-box"
-      aria-label="Offline workout readiness"
-      data-testid="offline-readiness"
-    >
-      <div className="nx-box-head nx-ready-head">
-        <h2>This device</h2>
-        {/*
-          The live region holds the short status and nothing that changes on
-          every poll: re-announcing "checked at 14:33" to a screen reader once a
-          minute is noise, and the time is beside it for anyone reading.
-        */}
-        <span
-          className="nx-label"
-          data-tone={tone}
-          aria-live="polite"
-          aria-atomic="true"
-          data-testid="offline-readiness-status"
-        >
-          <i />
-          {STATUS_LABELS[status]}
-        </span>
-      </div>
-      <div className="nx-day-body">
-        <p data-testid="offline-readiness-summary">{summaryFor(readiness)}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            aria-expanded={detailsOpen}
-            aria-controls={DETAILS_ID}
-            onClick={() => setDetailsOpen((open) => !open)}
-            data-testid="offline-readiness-details-toggle"
-          >
-            {detailsOpen ? "Hide details" : "Details"}
-          </Button>
-          <Button
-            size="sm"
-            icon="reset"
-            onClick={() => void onRefresh()}
-            disabled={busy}
-            data-testid="offline-readiness-refresh"
-          >
-            {status === "error" ? "Retry" : "Refresh"}
-          </Button>
-        </div>
-
-        {notice ? <p data-testid="offline-readiness-notice">{notice}</p> : null}
-
-        {detailsOpen ? (
-          <ul
-            id={DETAILS_ID}
-            className="nx-ready-details"
-            data-testid="offline-readiness-details"
-          >
-            {(readiness?.reasons ?? []).map((reason) => (
-              <li key={reason.code}>{reason.message}</li>
-            ))}
-            {readiness?.snapshotDate ? (
-              <li>{`The saved plan is for ${readiness.snapshotDate}.`}</li>
-            ) : null}
-            {readiness?.profileTimeZone ? (
-              <li>{`Dates are read in ${readiness.profileTimeZone}.`}</li>
-            ) : null}
-            {readiness?.shellBuildId ? (
-              <li>{`App files: ${readiness.shellBuildId}.`}</li>
-            ) : null}
-            <li>{PERSISTENCE_DETAIL[persistence]}</li>
-            {/*
-              The honest limit on every status above: this describes what was on
-              the device at the moment of the check, not what will be there later
-              and not what the server holds.
-            */}
-            <li>
-              This describes what this device held at the time of the check. A browser
-              can still remove it, and it says nothing about changes made elsewhere.
-            </li>
-          </ul>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-function summaryFor(readiness: WorkoutReadiness | null): string {
-  if (readiness === null) return "Checking this device's saved workout…";
-
-  const at = new Date(readiness.checkedAt).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
-  if (readiness.status === "checking") return "Checking this device's saved workout…";
-  if (readiness.status === "available") {
-    return `Today's offline copy checked at ${at}.`;
-  }
-
-  const lead = readiness.reasons[0]?.message;
-  return lead ? `${lead} Checked at ${at}.` : `Checked at ${at}.`;
+  return {
+    status: db && queueOwnerId !== null ? (readiness?.status ?? "checking") : null,
+    notice,
+    busy,
+    refresh: () => void onRefresh(),
+  };
 }

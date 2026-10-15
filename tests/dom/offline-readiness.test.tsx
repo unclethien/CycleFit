@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OfflineReadiness } from "@/features/today/offline-readiness";
+import { useOfflineReadiness } from "@/features/today/offline-readiness";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { createOfflineDb, writeSnapshot, type OfflineDb } from "@/lib/offline/db";
 import type { ShellReadiness } from "@/lib/offline/shell-readiness";
@@ -12,13 +12,14 @@ import { localDateInZone } from "@/lib/offline/workout-readiness";
 import { workoutSnapshotSchema } from "@/lib/workouts/snapshot";
 
 /**
- * The Today line that says whether this device can open today's workout.
+ * The check that says whether this device can open today's workout.
  *
- * The worker probe and the persistence answer are mocked, because neither
- * exists in jsdom and neither is what these tests are about: what is under test
- * is which evidence produces which sentence, that a check started before an
- * account switch or a newer check never publishes, and that the manual refresh
- * defers to a running drain instead of racing it.
+ * The worker probe is mocked, because it does not exist in jsdom and is not
+ * what these tests are about: what is under test is which evidence produces
+ * which verdict, that a check started before an account switch or a newer check
+ * never publishes, and that the manual refresh defers to a running drain
+ * instead of racing it. How a verdict is worded on Today is the status row's
+ * business (`today-status-row.test.tsx`).
  */
 
 const OWNER = "01936b3c-0000-7000-8000-0000000000a1";
@@ -43,10 +44,6 @@ const shell = vi.hoisted(() => ({
 vi.mock("@/lib/offline/shell-readiness", () => ({
   probeShellReadiness: () => shell.probe!(),
   REQUIRED_SHELL_ROUTES: ["/today", "/workout", "/~offline"] as const,
-}));
-
-vi.mock("@/features/pwa/service-worker-registrar", () => ({
-  usePersistenceStatus: () => "denied" as const,
 }));
 
 const sync = vi.hoisted(() => ({
@@ -114,13 +111,29 @@ function yesterday(): string {
   return localDateInZone("UTC", new Date(Date.now() - 86_400_000))!;
 }
 
+/** The hook's whole output on screen, so a test can read what it publishes. */
+function Readiness() {
+  const readiness = useOfflineReadiness();
+  return (
+    <div>
+      <p data-testid="readiness-status">{readiness.status ?? "none"}</p>
+      <p data-testid="readiness-notice">{readiness.notice ?? ""}</p>
+      <button
+        type="button"
+        data-testid="readiness-refresh"
+        onClick={readiness.refresh}
+      />
+    </div>
+  );
+}
+
 function renderLine() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <OfflineReadiness />
+      <Readiness />
     </QueryClientProvider>,
   );
 }
@@ -144,7 +157,7 @@ function renderBesideTheWorkout() {
   return render(
     <QueryClientProvider client={queryClient}>
       <Workout />
-      <OfflineReadiness />
+      <Readiness />
     </QueryClientProvider>,
   );
 }
@@ -157,11 +170,11 @@ async function settle(): Promise<void> {
 }
 
 function statusText(): string {
-  return screen.getByTestId("offline-readiness-status").textContent ?? "";
+  return screen.getByTestId("readiness-status").textContent ?? "";
 }
 
-function summaryText(): string {
-  return screen.getByTestId("offline-readiness-summary").textContent ?? "";
+function noticeText(): string {
+  return screen.getByTestId("readiness-notice").textContent ?? "";
 }
 
 beforeEach(() => {
@@ -181,59 +194,38 @@ afterEach(async () => {
   opened = [];
 });
 
-describe("what the line reports", () => {
-  it("is available, with the time of the check, when every input agrees", async () => {
+describe("what the check reports", () => {
+  it("is available when every input agrees", async () => {
     await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
 
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-    expect(summaryText()).toContain("Today's offline copy checked at");
-    // The quiet announcement is the status alone; the time sits beside it so a
-    // repeated check does not re-announce a sentence that only differs by a
-    // minute.
-    const live = screen.getByTestId("offline-readiness-status");
-    expect(live.getAttribute("aria-live")).toBe("polite");
+    await waitFor(() => expect(statusText()).toBe("available"));
   });
 
-  it("formats the check time with no leading zero on the hour", async () => {
-    // Verify hour: "numeric" produces a single-digit hour when applicable.
-    // The format should be like "9:05" not "09:05" or "9:5".
-    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
-
+  it("is checking until the first verdict publishes", async () => {
+    shell.probe = () => new Promise<ShellReadiness>(() => {});
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-    const summary = summaryText();
-    // With hour: "numeric" and minute: "2-digit", the time format should be:
-    // - Single digit hour (1-9) or double digit (10-12) without leading zero
-    // - Double digit minute with leading zero (00-59)
-    // Match pattern like "9:05" or "10:05", but never "09:05"
-    expect(summary).toContain("Today's offline copy checked at");
-    expect(summary).toMatch(/\d{1,2}:\d{2}/);
-    // Ensure no double-digit hour with leading zero like "09:05"
-    expect(summary).not.toMatch(/0\d:\d{2}/);
+    await settle();
+    expect(statusText()).toBe("checking");
   });
 
   it("is missing when this device has no copy for the account", async () => {
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Not saved"));
-    expect(summaryText()).toContain("No workout is saved on this device");
+    await waitFor(() => expect(statusText()).toBe("missing"));
   });
 
-  it("is stale, naming the saved date, and still permits logging", async () => {
-    const saved = yesterday();
-    await writeSnapshot(sync.db!, payloadFor(saved, "UTC"));
+  it("is stale when the saved copy is for another day", async () => {
+    await writeSnapshot(sync.db!, payloadFor(yesterday(), "UTC"));
 
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Saved for another day"));
-    expect(summaryText()).toContain(saved);
-    expect(summaryText()).toContain("Logging still works");
+    await waitFor(() => expect(statusText()).toBe("stale"));
   });
 
-  it("is partial, naming the missing app files, when the worker is short one", async () => {
+  it("is partial when the worker is short an app file", async () => {
     await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
     shell.probe = () =>
       Promise.resolve({
@@ -246,20 +238,25 @@ describe("what the line reports", () => {
 
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Partly ready"));
-    expect(summaryText()).toContain("/~offline");
+    await waitFor(() => expect(statusText()).toBe("partial"));
   });
 
-  it("is an error with an accessible retry when the device cannot be read", async () => {
+  it("is an error when the device cannot be read", async () => {
     vi.spyOn(sync.db!.snapshot, "bulkGet").mockRejectedValue(new Error("UnknownError"));
 
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Check failed"));
-    expect(summaryText()).toContain("UnknownError");
-    const retry = screen.getByTestId("offline-readiness-refresh");
-    expect(retry.textContent).toBe("Retry");
-    expect(retry.getAttribute("disabled")).toBeNull();
+    await waitFor(() => expect(statusText()).toBe("error"));
+  });
+
+  it("has no verdict at all while there is no queue to check", async () => {
+    sync.db = null;
+    sync.queueOwnerId = null;
+
+    renderLine();
+
+    await settle();
+    expect(statusText()).toBe("none");
   });
 
   it("says nothing about the queue, whatever the queue is doing", async () => {
@@ -276,8 +273,7 @@ describe("what the line reports", () => {
 
     renderLine();
 
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-    expect(summaryText()).not.toContain("pending");
+    await waitFor(() => expect(statusText()).toBe("available"));
 
     sync.state = {
       initialized: true,
@@ -341,7 +337,7 @@ describe("checks that must not publish", () => {
       });
 
     const view = renderLine();
-    await waitFor(() => expect(statusText()).toBe("Checking…"));
+    await waitFor(() => expect(statusText()).toBe("checking"));
 
     // The account switches while the first probe is still open. The next
     // account's database is empty.
@@ -350,7 +346,7 @@ describe("checks that must not publish", () => {
     shell.probe = () => Promise.resolve(COMPLETE_SHELL);
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
-        <OfflineReadiness />
+        <Readiness />
       </QueryClientProvider>,
     );
 
@@ -359,9 +355,9 @@ describe("checks that must not publish", () => {
       await Promise.resolve();
     });
 
-    await waitFor(() => expect(statusText()).toBe("Not saved"));
+    await waitFor(() => expect(statusText()).toBe("missing"));
     // The previous account's copy never becomes this account's verdict.
-    expect(statusText()).not.toBe("Saved for offline");
+    expect(statusText()).not.toBe("available");
   });
 
   it("ignores a slower check that answers after a newer one", async () => {
@@ -374,13 +370,13 @@ describe("checks that must not publish", () => {
       });
 
     renderLine();
-    await waitFor(() => expect(statusText()).toBe("Checking…"));
+    await waitFor(() => expect(statusText()).toBe("checking"));
 
     shell.probe = () => Promise.resolve(COMPLETE_SHELL);
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    await waitFor(() => expect(statusText()).toBe("available"));
 
     // The first probe finally answers, with an out-of-date verdict.
     await act(async () => {
@@ -394,7 +390,7 @@ describe("checks that must not publish", () => {
       await Promise.resolve();
     });
 
-    expect(statusText()).toBe("Saved for offline");
+    expect(statusText()).toBe("available");
   });
 });
 
@@ -406,15 +402,13 @@ describe("the manual refresh", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    await waitFor(() => expect(statusText()).toBe("available"));
 
     await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
+      screen.getByTestId("readiness-refresh").click();
     });
 
-    expect(screen.getByTestId("offline-readiness-notice").textContent).toContain(
-      "syncing",
-    );
+    expect(noticeText()).toContain("syncing");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -425,15 +419,13 @@ describe("the manual refresh", () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
 
     renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    await waitFor(() => expect(statusText()).toBe("available"));
 
     await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
+      screen.getByTestId("readiness-refresh").click();
     });
 
-    expect(screen.getByTestId("offline-readiness-notice").textContent).toContain(
-      "offline",
-    );
+    expect(noticeText()).toContain("offline");
     expect(fetchMock).not.toHaveBeenCalled();
     online.mockRestore();
   });
@@ -451,15 +443,15 @@ describe("the manual refresh", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for another day"));
+    await waitFor(() => expect(statusText()).toBe("stale"));
 
     await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
+      screen.getByTestId("readiness-refresh").click();
     });
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-    expect(screen.queryByTestId("offline-readiness-notice")).toBeNull();
+    await waitFor(() => expect(statusText()).toBe("available"));
+    expect(noticeText()).toBe("");
   });
 
   it("asks the server once per press, rather than twice for the same copy", async () => {
@@ -484,9 +476,9 @@ describe("the manual refresh", () => {
     const beforePress = fetchMock.mock.calls.length;
 
     await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
+      screen.getByTestId("readiness-refresh").click();
     });
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    await waitFor(() => expect(statusText()).toBe("available"));
     // A second request would arrive after the commit, so settle before counting.
     await settle();
 
@@ -504,87 +496,13 @@ describe("the manual refresh", () => {
     );
 
     renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
+    await waitFor(() => expect(statusText()).toBe("available"));
 
     await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
+      screen.getByTestId("readiness-refresh").click();
     });
 
-    await waitFor(() =>
-      expect(screen.getByTestId("offline-readiness-notice").textContent).toContain(
-        "kept the copy it had",
-      ),
-    );
-    expect(statusText()).toBe("Saved for offline");
-  });
-});
-
-describe("the details", () => {
-  it("records a refresh that failed without unsaying the copy on the device", async () => {
-    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
-    );
-
-    renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-
-    await act(async () => {
-      screen.getByTestId("offline-readiness-refresh").click();
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId("offline-readiness-notice")).not.toBeNull(),
-    );
-
-    await act(async () => {
-      screen.getByTestId("offline-readiness-details-toggle").click();
-    });
-
-    // What the device holds still passed every check, so the status is
-    // unchanged; that the last round trip failed is a detail beside it, not a
-    // verdict about the copy.
-    await waitFor(() =>
-      expect(screen.getByTestId("offline-readiness-details").textContent).toContain(
-        "this copy was kept",
-      ),
-    );
-    expect(statusText()).toBe("Saved for offline");
-  });
-
-  it("names the list its toggle expands", async () => {
-    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
-
-    renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-
-    await act(async () => {
-      screen.getByTestId("offline-readiness-details-toggle").click();
-    });
-
-    const toggle = screen.getByTestId("offline-readiness-details-toggle");
-    const details = screen.getByTestId("offline-readiness-details");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.getAttribute("aria-controls")).toBe(details.getAttribute("id"));
-    expect(details.getAttribute("id")).not.toBeNull();
-  });
-
-  it("names the persistence answer without asking for it again", async () => {
-    await writeSnapshot(sync.db!, payloadFor(today(), "UTC"));
-    const persist = vi.fn();
-    vi.stubGlobal("navigator", { ...navigator, storage: { persist } });
-
-    renderLine();
-    await waitFor(() => expect(statusText()).toBe("Saved for offline"));
-
-    await act(async () => {
-      screen.getByTestId("offline-readiness-details-toggle").click();
-    });
-
-    const details = screen.getByTestId("offline-readiness-details");
-    expect(details.textContent).toContain("did not mark the saved data as persistent");
-    // The one request belongs to the registrar (PWA.md §3); this control reads
-    // its answer and never makes another.
-    expect(persist).not.toHaveBeenCalled();
+    await waitFor(() => expect(noticeText()).toContain("kept the copy it had"));
+    expect(statusText()).toBe("available");
   });
 });

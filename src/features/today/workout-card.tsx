@@ -14,10 +14,9 @@ import { openSheet } from "@/features/ui/sheet-store";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { dayDate } from "@/lib/cycles/describe";
 import { entryUnitFor, formatLoad, fromKilograms } from "@/lib/workouts/load-units";
-import {
-  cycleDayCountOf,
-  type SnapshotTodayPlanPayload,
-  type WorkoutSnapshotPayload,
+import type {
+  SnapshotTodayPlanPayload,
+  WorkoutSnapshotPayload,
 } from "@/lib/workouts/snapshot";
 
 type PlannedExercise = SnapshotTodayPlanPayload["plannedExercises"][number];
@@ -132,10 +131,7 @@ export function PlannedToday({
   if (plan.isRest) {
     return (
       <section className="nx-box" data-testid="today-workout-rest">
-        <DayHead
-          title="Rest day"
-          meta={`Day ${String(plan.dayOffset + 1)} of ${String(cycleDayCountOf(plan))}`}
-        />
+        <DayHead title="Rest day" />
         <div className="nx-day-body">
           <p>Nothing to log. Recovery is part of the cycle.</p>
         </div>

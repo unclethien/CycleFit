@@ -160,7 +160,7 @@ async function recoverThroughTheSheet(
   const badge = page.getByTestId("today-sync-badge");
   await expect(badge).toContainText("Sync failed", { timeout: 30_000 });
 
-  await badge.click();
+  await page.getByTestId("today-sync-review").click();
   const sheet = page.getByTestId("failed-operations-sheet");
   await expect(sheet).toBeVisible();
   const recovery = sheet.getByTestId(/^recovery-/).first();
@@ -174,7 +174,9 @@ async function recoverThroughTheSheet(
   await candidate.check();
   await sheet.getByRole("button", { name: "Confirm recovery" }).click();
 
-  await expect(page.getByTestId("today-sync-badge")).toContainText("Saved", {
+  // A saved queue is a silent status line: nothing on screen says so, and the
+  // line carries the queue's state for exactly this.
+  await expect(page.getByTestId("today-status")).toHaveAttribute("data-sync", "saved", {
     timeout: 30_000,
   });
 }

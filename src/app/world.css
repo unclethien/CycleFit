@@ -2264,30 +2264,6 @@
     display: grid;
     gap: 16px;
   }
-  .nx-today-note {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    font-size: var(--nx-fs-secondary);
-    line-height: 1.35;
-    color: var(--nx-fg);
-    background: var(--nx-surface);
-    border: 1px solid var(--nx-border);
-    border-radius: var(--nx-r);
-  }
-  .nx-today-note .icn {
-    flex: none;
-    font-size: var(--nx-icon-sm);
-    color: var(--nx-now);
-  }
-  .nx-todaylabels {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: -8px;
-  }
   .nx-label[data-tone="warn"] {
     color: var(--nx-fg);
   }
@@ -2298,11 +2274,6 @@
   .nx-label[data-tone="failed"] > i {
     background: currentColor;
     box-shadow: none;
-  }
-  .nx-labelbtn {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
   }
   /* The shared status line: the label's pill, free to wrap onto a second
      line, with its one action beside it. */
@@ -2323,6 +2294,25 @@
     line-height: 1.3;
     border-radius: 12px;
   }
+  /* Today's status line at the foot: the wrapper only carries the queue's
+     state for anyone who needs it, so it takes no box and an empty line adds
+     no gap to the screen's grid. */
+  .nx-today-status {
+    display: contents;
+  }
+  /* Today gives the line the screen's width, so its words wrap beside their
+     one action instead of pushing the action onto a line of its own. */
+  .nx-today-status .nx-statusrow {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .nx-today-status .nx-statusrow .nx-label {
+    flex: 0 1 auto;
+  }
+  .nx-today-status .nx-statusrow > button {
+    flex-shrink: 0;
+  }
 
   /* The graph: a square a day, a column a week, oldest on the left. The
      squares share the column so the whole half year fits any phone. */
@@ -2339,9 +2329,15 @@
     font-weight: 600;
     line-height: 1.3;
   }
-  .nx-graph-title > span {
+  /* The day leads; the sessions and the streak trail it, quieter. */
+  .nx-graph-title-more {
     font-weight: 400;
     color: var(--nx-muted);
+  }
+  .nx-graph-title-more .icn {
+    margin-right: 4px;
+    vertical-align: -0.125em;
+    font-size: var(--nx-icon-sm);
   }
   .nx-graph-box {
     display: grid;
@@ -2408,6 +2404,11 @@
     display: flex;
     align-items: center;
     padding-right: 4px;
+  }
+  .nx-graph-note {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.35;
+    color: var(--nx-muted);
   }
   .nx-graph-foot {
     display: flex;
@@ -2797,24 +2798,6 @@
   }
   .nx-cycleline > [data-active] dt > .icn {
     color: var(--nx-ok-fg);
-  }
-
-  .nx-ready-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .nx-ready-head > h2 {
-    font-size: var(--nx-fs-box-head);
-    font-weight: 600;
-  }
-  .nx-ready-details {
-    display: grid;
-    gap: 4px;
-    padding-left: 18px;
-    font-size: var(--nx-fs-secondary);
-    list-style: disc;
   }
 
   /* --------------------------------------------------------------- plan -- */

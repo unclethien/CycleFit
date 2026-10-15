@@ -2,12 +2,10 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-import { Button } from "@/components/nx";
-
 import { isIos, useDisplayMode } from "./platform";
 
 /**
- * Add-to-Home-Screen guidance (PWA.md §4).
+ * Add-to-Home-Screen guidance (PWA.md §4), shown on Today's status row.
  *
  * iOS Safari has no `beforeinstallprompt`, so there is no way to trigger the
  * install — the app has to explain it. This matters more than it looks: a
@@ -23,12 +21,12 @@ import { isIos, useDisplayMode } from "./platform";
  */
 
 /**
- * The flag that keeps this card quiet, also written by the install walkthrough:
- * someone who has just been walked through the steps does not need the card.
+ * The flag that keeps the hint quiet, also written by the install walkthrough:
+ * someone who has just been walked through the steps does not need the hint.
  */
 export const DISMISSED_KEY = "cyclefit:a2hs-dismissed";
 
-// Re-exported because the card was where the detection lived; it now sits in
+// Re-exported because the hint was where the detection lived; it now sits in
 // `platform.ts` beside the walkthrough's own checks.
 export { isIos } from "./platform";
 
@@ -65,7 +63,14 @@ function getServerSnapshot(): boolean {
   return true;
 }
 
-export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) {
+export type InstallGuidance = {
+  /** Which steps this device needs, or null when it needs none. */
+  platform: "ios" | "other" | null;
+  /** Puts the guidance away on this device. */
+  dismiss: () => void;
+};
+
+export function useInstallGuidance(): InstallGuidance {
   const displayMode = useDisplayMode();
   const dismissed = useSyncExternalStore(subscribe, isDismissed, getServerSnapshot);
   const shouldShow = displayMode === "browser" && !dismissed;
@@ -79,33 +84,19 @@ export function InstallGuidance({ forceOpen = false }: { forceOpen?: boolean }) 
     notify();
   }, []);
 
-  // `forceOpen` is how Settings re-opens the guidance on demand.
-  if (!forceOpen && !shouldShow) return null;
-
-  return (
-    <aside className="nx-box" data-testid="install-guidance">
-      <h2 className="nx-box-head">Install CycleFit</h2>
-      <InstallInstructions ios={isIos()} className="nx-box-text" />
-      <div className="nx-box-acts">
-        <Button onClick={dismiss} data-testid="dismiss-install-guidance">
-          Got it
-        </Button>
-      </div>
-    </aside>
-  );
+  return { platform: shouldShow ? (isIos() ? "ios" : "other") : null, dismiss };
 }
 
 /**
- * The steps themselves, without the card around them.
+ * The steps themselves, in full.
  *
- * Shared with the Settings sheet (`install-help-sheet.tsx`), which re-opens the
- * same explanation on demand — the card here hides itself once dismissed, and
- * the explanation has to outlive that.
+ * Used by the Settings sheet (`install-help-sheet.tsx`), which re-opens the
+ * explanation on demand — Today's one-line hint hides itself once dismissed,
+ * and the explanation has to outlive that.
  *
  * `ios` is passed in rather than read here so the caller decides how it learned
- * the answer: this card only ever renders after hydration, while the sheet
- * reads it through `usePlatform`. `className` is the caller's too: the same
- * sentence is a box's text on Today and a sheet's subtitle in Settings.
+ * the answer: the sheet reads it through `usePlatform`. `className` is the
+ * caller's too, so the sentence takes the sheet's own text style.
  */
 export function InstallInstructions({
   ios,

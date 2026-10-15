@@ -480,6 +480,28 @@ test.describe("today", () => {
     await capture(page, "today", "workout-day");
   });
 
+  test("today new account", async () => {
+    // No workout logged yet: the graph is empty and says what fills it.
+    await page.goto("/today");
+    await expect(page.getByTestId("today-graph")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText("Each workout fills a square")).toBeVisible();
+    await capture(page, "today", "new-account");
+  });
+
+  test("today status row", async () => {
+    // The install hint is the status row's line when nothing more urgent is.
+    await page.goto("/today");
+    await page.evaluate(() =>
+      window.localStorage.removeItem("cyclefit:a2hs-dismissed"),
+    );
+    await page.reload();
+    await expect(page.getByTestId("install-guidance")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("install-guidance").scrollIntoViewIfNeeded();
+    await capture(page, "today", "status-row");
+    await page.getByTestId("dismiss-install-guidance").click();
+    await expect(page.getByTestId("install-guidance")).toHaveCount(0);
+  });
+
   test("today check-in prompt open", async () => {
     await page.goto("/today");
     await page.getByTestId("checkin-prompt-open").click();
@@ -1014,7 +1036,8 @@ test.describe("coach", () => {
 
   test("coach panel empty", async () => {
     await page.goto("/today");
-    await page.getByTestId("today-coach-entry").click();
+    // Today carries no coach entry of its own: the bubble every screen has opens it.
+    await page.getByTestId("coach-bubble").click();
     await expect(page.getByTestId("coach-panel")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("coach-starters")).toBeVisible();
     await capture(page, "coach", "panel-empty");

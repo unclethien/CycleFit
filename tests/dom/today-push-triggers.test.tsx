@@ -1,12 +1,18 @@
 import { render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TodayPushTriggers } from "@/features/today/push-triggers";
+import { useTodayPush } from "@/features/today/push-triggers";
 import { topicMirrorStorageKey, topicRemembered } from "@/lib/push/client";
 
 import { bindFakeAccount, type FakeAccount } from "../fixtures/fake-account";
 
 let account: FakeAccount | null = null;
+
+/** Mounts the hook the status row owns, with nothing of its own on screen. */
+function TodayPushTriggers() {
+  useTodayPush();
+  return null;
+}
 let sent: string[] = [];
 
 function json(body: unknown): Response {

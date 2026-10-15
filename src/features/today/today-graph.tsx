@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import { Icon } from "@/components/icon";
 import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { statsKeys } from "@/lib/query/keys";
@@ -11,7 +12,10 @@ import {
   summarizeHeatmap,
   type HeatmapCell,
 } from "@/lib/stats/heatmap-grid";
-import { cycleDayCountOf } from "@/lib/workouts/snapshot";
+import {
+  cycleDayCountOf,
+  type SnapshotTodayPlanPayload,
+} from "@/lib/workouts/snapshot";
 import type { HeatmapDay } from "@/server/stats/repository";
 
 type HeatmapResponse = { weeks: number; since: string; days: HeatmapDay[] };
@@ -29,23 +33,25 @@ const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
 const EMPTY_DAYS: HeatmapDay[] = [];
 
 /**
- * Training days of the last half year, under the greeting: the contribution
+ * Training days of the last half year, under today's workout: the contribution
  * graph the world is named for, with this cycle's days outlined and today
- * ringed.
+ * ringed, and where the day falls in the cycle as its heading.
  *
- * Only ever an addition. It needs the server, so offline and when it fails
- * it is simply not there, and nothing else on Today waits for it. While it
- * loads it holds its place, empty and invisible, so the check-in and the Start
- * button below it do not jump when the answer lands under a thumb. The
- * squares are hidden from assistive technology: the heading says what the
- * graph adds up to, and a screen reader reading out a hundred and eighty dates
- * is not a reading of anything.
+ * The squares are only ever an addition. They need the server, so offline and
+ * when it fails they are simply not there, and nothing else on Today waits for
+ * them; the heading is read from this device's own copy of the plan, so it
+ * stays and stands alone. While the history loads the graph holds its place,
+ * empty and invisible, so nothing below it jumps when the answer lands under a
+ * thumb. The squares are hidden from assistive technology: the caption says
+ * what the graph adds up to, and a screen reader reading out a hundred and
+ * eighty dates is not a reading of anything.
  */
 export function TodayGraph({ enabled }: { enabled: boolean }) {
   const { snapshot } = useWorkoutSnapshot();
   const todayPlan = snapshot?.todayPlan ?? null;
   const cycleStartsOn = todayPlan?.cycleStartsOn ?? null;
   const cycleDays = todayPlan === null ? 0 : cycleDayCountOf(todayPlan);
+  const position = cyclePosition(todayPlan);
 
   const heatmap = useQuery({
     queryKey: statsKeys.heatmap(GRAPH_WEEKS),
@@ -71,7 +77,14 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
     [cycleStartsOn, cycleDays],
   );
 
-  if (!enabled || heatmap.isError || grid === null) return null;
+  if (!enabled || heatmap.isError || grid === null) {
+    if (position === null) return null;
+    return (
+      <section className="nx-graph" data-testid="today-cycle-position">
+        <CycleHeading position={position} />
+      </section>
+    );
+  }
 
   return (
     <section
@@ -80,10 +93,11 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
       aria-hidden={pending || undefined}
       data-testid="today-graph"
     >
-      <h2 className="nx-graph-title">
-        <b>{grid.workouts}</b> {grid.workouts === 1 ? "workout" : "workouts"}{" "}
-        <span>in the last six months</span>
-      </h2>
+      {position === null ? (
+        <h2 className="nx-graph-title">Last six months</h2>
+      ) : (
+        <CycleHeading position={position} />
+      )}
       <div className="nx-graph-box">
         <div className="nx-graph-grid" aria-hidden="true">
           <span />
@@ -112,7 +126,61 @@ export function TodayGraph({ enabled }: { enabled: boolean }) {
           </span>
         </div>
       </div>
+      <p className="nx-graph-note">
+        {grid.workouts === 0
+          ? "Each workout fills a square"
+          : `${String(grid.workouts)} ${grid.workouts === 1 ? "workout" : "workouts"} in the last six months`}
+      </p>
     </section>
+  );
+}
+
+type CyclePosition = { day: number; days: number; sessions: number; streak: number };
+
+/** Where today sits in its cycle, or null on a day the cycle does not cover. */
+function cyclePosition(plan: SnapshotTodayPlanPayload | null): CyclePosition | null {
+  if (plan === null) return null;
+  const days = cycleDayCountOf(plan);
+  if (plan.dayOffset < 0 || plan.dayOffset >= days) return null;
+  return {
+    day: plan.dayOffset + 1,
+    days,
+    sessions: plan.progress.sessionsDone,
+    streak: plan.progress.streakWeeks,
+  };
+}
+
+/**
+ * The one place Today says how far into the cycle it is: the day, the sessions
+ * done and a streak, the last two only once there is something to count so the
+ * first day does not open on zeros.
+ */
+function CycleHeading({ position }: { position: CyclePosition }) {
+  const { day, days, sessions, streak } = position;
+  return (
+    <h2 className="nx-graph-title" data-testid="cycle-progress">
+      Day{" "}
+      <span data-testid="cycle-day">
+        {day} of {days}
+      </span>
+      {sessions > 0 ? (
+        <span className="nx-graph-title-more">
+          <span aria-hidden="true"> · </span>
+          <span data-testid="cycle-sessions">
+            {sessions} {sessions === 1 ? "session" : "sessions"}
+          </span>
+        </span>
+      ) : null}
+      {streak > 0 ? (
+        <span className="nx-graph-title-more">
+          <span aria-hidden="true"> · </span>
+          <span data-testid="cycle-streak">
+            <Icon name="flame" />
+            {streak}-week streak
+          </span>
+        </span>
+      ) : null}
+    </h2>
   );
 }
 
