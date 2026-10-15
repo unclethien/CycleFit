@@ -82,78 +82,93 @@ export function CycleList({
             <GenerateFirstCycleButton />
           </section>
         ) : (
-          groups.map((group) => (
-            <section
-              key={group.title}
-              className={group.stages.includes("ended") ? "nx-box nx-merge" : "nx-box"}
-            >
-              {/* Level 4 is the list's contract with its tests and readers. */}
-              <h4 className="nx-box-head">{group.title}</h4>
-              {group.cycles.map((cycle) => {
-                const stage = stageOf(cycle, today);
-                return (
-                  <Fragment key={cycle.id}>
-                    <Row
-                      href={`/plan/${cycle.id}`}
-                      icon={LOOK[stage].icon}
-                      iconTint={LOOK[stage].tint}
-                      title={cycle.goal ?? "Training cycle"}
-                      subtitle={facts(cycle)}
-                      accessory="chevron"
-                      testId={`cycle-card-${cycle.id}`}
-                    >
-                      <span
-                        className="nx-label"
-                        data-tone={stage === "active" ? "now" : undefined}
-                        data-testid={`cycle-status-${cycle.id}`}
-                      >
-                        {LOOK[stage].label}
-                      </span>
-                    </Row>
-                    {/* Beside the cycle's row, not inside it: a link cannot
-                        hold another link. */}
-                    {stage === "ended" ? (
-                      <div className="nx-merge-acts">
-                        <Link
-                          href={`/review/${cycle.id}`}
-                          className="nx-btn nx-go"
-                          data-variant="primary"
-                          data-testid={`cycle-review-${cycle.id}`}
-                        >
-                          <Icon name="chartLine" />
-                          <span>Review and plan the next one</span>
-                        </Link>
-                      </div>
-                    ) : isReviewable(cycle, today) ? (
+          <>
+            {/* Every earlier cycle ended or was set aside: the generated
+                cycle leads again, as it does on an empty screen. */}
+            {live ? null : (
+              <section className="nx-box nx-plan-empty" data-testid="no-live-cycle">
+                <h2 className="nx-plan-empty-title">No active cycle</h2>
+                <p className="nx-plan-empty-text">
+                  Have the next one written for you, or build it yourself.
+                </p>
+                <GenerateFirstCycleButton next />
+              </section>
+            )}
+            {groups.map((group) => (
+              <section
+                key={group.title}
+                className={
+                  group.stages.includes("ended") ? "nx-box nx-merge" : "nx-box"
+                }
+              >
+                {/* Level 4 is the list's contract with its tests and readers. */}
+                <h4 className="nx-box-head">{group.title}</h4>
+                {group.cycles.map((cycle) => {
+                  const stage = stageOf(cycle, today);
+                  return (
+                    <Fragment key={cycle.id}>
                       <Row
-                        href={`/review/${cycle.id}`}
-                        className="nx-plan-review"
-                        icon="chartLine"
-                        iconTint="var(--nx-ok-fg)"
-                        title="Review"
+                        href={`/plan/${cycle.id}`}
+                        icon={LOOK[stage].icon}
+                        iconTint={LOOK[stage].tint}
+                        title={cycle.goal ?? "Training cycle"}
+                        subtitle={facts(cycle)}
                         accessory="chevron"
-                        testId={`cycle-review-${cycle.id}`}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </section>
-          ))
+                        testId={`cycle-card-${cycle.id}`}
+                      >
+                        <span
+                          className="nx-label"
+                          data-tone={stage === "active" ? "now" : undefined}
+                          data-testid={`cycle-status-${cycle.id}`}
+                        >
+                          {LOOK[stage].label}
+                        </span>
+                      </Row>
+                      {/* Beside the cycle's row, not inside it: a link cannot
+                        hold another link. */}
+                      {stage === "ended" ? (
+                        <div className="nx-merge-acts">
+                          <Link
+                            href={`/review/${cycle.id}`}
+                            className="nx-btn nx-go"
+                            data-variant="primary"
+                            data-testid={`cycle-review-${cycle.id}`}
+                          >
+                            <Icon name="chartLine" />
+                            <span>Review and plan the next one</span>
+                          </Link>
+                        </div>
+                      ) : isReviewable(cycle, today) ? (
+                        <Row
+                          href={`/review/${cycle.id}`}
+                          className="nx-plan-review"
+                          icon="chartLine"
+                          iconTint="var(--nx-ok-fg)"
+                          title="Review"
+                          accessory="chevron"
+                          testId={`cycle-review-${cycle.id}`}
+                        />
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </section>
+            ))}
+          </>
         )}
 
-        {/* The headline offer only while nothing is live. With nothing planned
-            the generated cycle leads, so building by hand steps back and says
-            what it is; beside a live cycle, starting another is not the next
-            step, and reviewing an ended one is. */}
+        {/* Never the headline. With nothing live the generated cycle leads,
+            so building by hand steps back and says what it is; beside a live
+            cycle, starting another is not the next step, and reviewing an
+            ended one is. */}
         <Link
           href="/plan/new"
           className="nx-btn nx-go"
-          data-variant={empty || live ? "plain" : "primary"}
+          data-variant="plain"
           data-testid="new-cycle-link"
         >
           <Icon name="plus" />
-          <span>{empty ? "Plan manually" : "New cycle"}</span>
+          <span>{live ? "New cycle" : "Plan manually"}</span>
         </Link>
       </div>
     </main>

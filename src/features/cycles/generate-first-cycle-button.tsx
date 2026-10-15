@@ -7,7 +7,8 @@ import { useGenerateFirstCycle } from "@/lib/cycles/generate";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
 
 /**
- * "Generate my first cycle", for the plan screen with nothing on it.
+ * "Generate my first cycle", for the plan screen with nothing on it, and
+ * "Generate a new cycle" once every earlier cycle has ended or been set aside.
  *
  * The empty state's other route — writing every day by hand — is a real
  * afternoon's work, so this is the primary action and the manual builder is
@@ -15,7 +16,12 @@ import { isStaleAccountError } from "@/lib/query/account-fetch";
  * skipped past it there can reach it here.
  */
 
-export function GenerateFirstCycleButton() {
+export function GenerateFirstCycleButton({
+  next = false,
+}: {
+  /** Earlier cycles exist, none live: this one is not the first. */
+  next?: boolean;
+} = {}) {
   const router = useRouter();
   const generate = useGenerateFirstCycle();
 
@@ -46,7 +52,13 @@ export function GenerateFirstCycleButton() {
             .catch(() => undefined);
         }}
       >
-        {generate.isPending ? "Planning your first cycle…" : "Generate my first cycle"}
+        {generate.isPending
+          ? next
+            ? "Planning your next cycle…"
+            : "Planning your first cycle…"
+          : next
+            ? "Generate a new cycle"
+            : "Generate my first cycle"}
       </Button>
     </>
   );
