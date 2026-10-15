@@ -386,6 +386,23 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     });
   });
 
+  it("sends the planner's temperature to a model that accepts it", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validDraft())]);
+    const gateway = new OmniRouterGateway({
+      config: CONFIG,
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    expect(result.outcome).toBe("ok");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ model: "planner-role", temperature: 0.4 });
+  });
+
   it("writes the second week itself from the one week the model answered", async () => {
     const { gateway } = gatewayWith([completion(JSON.stringify(WEEK_WITH_SESSION))]);
 
@@ -697,6 +714,7 @@ describe("OmniRouterGateway.coachReply", () => {
 
     expect(bodies[0]).toMatchObject({
       model: "fast-role",
+      temperature: 0.5,
       max_tokens: COACH_OUTPUT_TOKEN_CAP,
       response_format: { type: "json_schema" },
     });

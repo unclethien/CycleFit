@@ -487,6 +487,14 @@ later using real data, not guesses.
   OmniRouter and safe to retry); exhausting retries routes to the same
   deterministic fallback as a validation failure. 4xx is terminal — the request
   is what it objected to, and sending it again only spends the user's wait.
+  The one exception is a 400 whose body says `temperature` is deprecated or not
+  supported, which newer models answer. The request is then sent once more
+  without `temperature`, inside the same time budget, for every role including
+  the coach: it is a corrected request, not a replay of a failed delivery. The
+  refusal is remembered per model for the life of the process, so later requests
+  to that model leave the setting out from the start, and one warning names the
+  setting and the model. A second refusal, any other 4xx, or an exhausted budget
+  is terminal. The `ai_runs` row records the final outcome only.
 - A timeout is terminal too, rather than retried: three attempts at a 150-second
   deadline is seven and a half minutes in front of a spinner when the
   deterministic plan was available the whole time.

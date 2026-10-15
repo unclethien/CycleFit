@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
   callForJson,
+  forgetRefusedSamplingForTests,
   redactKey,
   REQUEST_TIMEOUT_MS,
   TRANSPORT_RETRY_DELAYS_MS,
@@ -360,6 +361,177 @@ describe("callForJson", () => {
     // Sending a rejected key twice more only spends the user's patience.
     expect(calls).toHaveLength(1);
     expect(delays).toEqual([]);
+  });
+
+  describe("a model that refuses temperature", () => {
+    const refusal = () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            message: "[400]: `temperature` is deprecated for this model.",
+            type: "invalid_request_error",
+            code: "bad_request",
+          },
+        }),
+        { status: 400, statusText: "Bad Request" },
+      );
+    const answer = () => completion(JSON.stringify({ name: "ok", count: 1 }));
+
+    beforeEach(() => {
+      forgetRefusedSamplingForTests();
+      vi.restoreAllMocks();
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    it("resends once without it and succeeds", async () => {
+      const delays: number[] = [];
+      const { fetch, calls } = stubFetch([refusal(), answer()]);
+
+      const result = await callForJson(request, schema, deps(fetch, delays));
+
+      expect(result.outcome).toBe("ok");
+      expect(calls).toHaveLength(2);
+      expect(bodyOf(calls[0]?.init as RequestInit)["temperature"]).toBe(0.4);
+      const resent = bodyOf(calls[1]?.init as RequestInit);
+      expect(resent).not.toHaveProperty("temperature");
+      // The correction is not a transport retry: nothing waited.
+      expect(delays).toEqual([]);
+      // Everything else about the request is unchanged.
+      expect(resent["messages"]).toEqual(
+        bodyOf(calls[0]?.init as RequestInit)["messages"],
+      );
+      expect(resent["response_format"]).toEqual(
+        bodyOf(calls[0]?.init as RequestInit)["response_format"],
+      );
+    });
+
+    it("remembers the refusal for later requests to the same model", async () => {
+      const first = stubFetch([refusal(), answer()]);
+      await callForJson(request, schema, deps(first.fetch));
+
+      const second = stubFetch([answer()]);
+      const result = await callForJson(request, schema, deps(second.fetch));
+
+      expect(result.outcome).toBe("ok");
+      expect(second.calls).toHaveLength(1);
+      expect(bodyOf(second.calls[0]?.init as RequestInit)).not.toHaveProperty(
+        "temperature",
+      );
+    });
+
+    it("keeps sending it to a different model", async () => {
+      const first = stubFetch([refusal(), answer()]);
+      await callForJson(request, schema, deps(first.fetch));
+
+      const other = stubFetch([answer()]);
+      await callForJson({ ...request, model: "media-role" }, schema, deps(other.fetch));
+
+      expect(bodyOf(other.calls[0]?.init as RequestInit)["temperature"]).toBe(0.4);
+    });
+
+    it("also corrects a request that must not be retried over the transport", async () => {
+      const { fetch, calls } = stubFetch([refusal(), answer()]);
+
+      const result = await callForJson(request, schema, {
+        ...deps(fetch),
+        policy: { retryTransport: false, repair: false },
+      });
+
+      expect(result.outcome).toBe("ok");
+      expect(calls).toHaveLength(2);
+    });
+
+    it("warns once per model, naming the setting and the model", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      await callForJson(request, schema, deps(stubFetch([refusal(), answer()]).fetch));
+      await callForJson(request, schema, deps(stubFetch([answer()]).fetch));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      const text = String(warn.mock.calls[0]?.[0]);
+      expect(text).toContain("temperature");
+      expect(text).toContain("planner-role");
+    });
+
+    it("is terminal when the corrected request is refused too", async () => {
+      const { fetch, calls } = stubFetch([refusal(), refusal()]);
+
+      const result = await callForJson(request, schema, deps(fetch));
+
+      expect(result.outcome).toBe("failed_error");
+      expect(result.message).toMatch(/400/);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("does not correct a 400 about something else", async () => {
+      const { fetch, calls } = stubFetch([
+        new Response('{"error":{"message":"`max_tokens` is not supported"}}', {
+          status: 400,
+        }),
+      ]);
+
+      const result = await callForJson(request, schema, deps(fetch));
+
+      expect(result.outcome).toBe("failed_error");
+      expect(calls).toHaveLength(1);
+    });
+
+    it("does not correct a temperature complaint that is not a refusal of the setting", async () => {
+      const { fetch, calls } = stubFetch([
+        new Response('{"error":{"message":"temperature must be at most 1"}}', {
+          status: 400,
+        }),
+      ]);
+
+      const result = await callForJson(request, schema, deps(fetch));
+
+      expect(result.outcome).toBe("failed_error");
+      expect(calls).toHaveLength(1);
+    });
+
+    it("does not correct the same wording on another status", async () => {
+      const { fetch, calls } = stubFetch([
+        new Response("`temperature` is deprecated for this model.", { status: 422 }),
+      ]);
+
+      const result = await callForJson(request, schema, deps(fetch));
+
+      expect(result.outcome).toBe("failed_error");
+      expect(calls).toHaveLength(1);
+    });
+
+    it("does not resend once the budget is spent", async () => {
+      let clock = 0;
+      const calls: RequestInit[] = [];
+      const fetch: FetchLike = (_url, init) => {
+        calls.push(init);
+        // The refusal arrives after the whole allowance has gone.
+        clock = 10_000;
+        return Promise.resolve(refusal());
+      };
+
+      const result = await callForJson(request, schema, {
+        fetch,
+        now: () => clock,
+        sleep: () => Promise.resolve(),
+        policy: { totalDeadlineMs: 5_000 },
+      });
+
+      expect(result.outcome).toBe("failed_error");
+      expect(result.message).toMatch(/400/);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("corrects a refusal that first shows up on the repair turn", async () => {
+      const { fetch, calls } = stubFetch([completion("not json"), refusal(), answer()]);
+
+      const result = await callForJson(request, schema, deps(fetch));
+
+      expect(result.outcome).toBe("ok");
+      expect(result.repaired).toBe(true);
+      expect(calls).toHaveLength(3);
+      expect(bodyOf(calls[2]?.init as RequestInit)).not.toHaveProperty("temperature");
+    });
   });
 
   it("treats the deadline as terminal", async () => {

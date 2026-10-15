@@ -38,6 +38,7 @@ import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import { apiError } from "@/server/http/request";
 import { resetRateLimits } from "@/server/http/rate-limit";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
+import { assembleCoachContext } from "@/server/services/coach-context";
 import { applyPlanChange } from "@/server/services/plan-controls";
 import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
 import { seedSessionWithSets } from "../fixtures/session-with-sets";
@@ -548,6 +549,25 @@ describe("what the coach is shown", () => {
     if (swap?.kind !== "swap_days") throw new Error("no swap offer");
     expect(swap.trainedDates).toEqual([addDays(START, 8)]);
     expect(swap.eligibleDates.map((entry) => entry.date)).toContain(addDays(START, 7));
+  });
+
+  it("dates the last session in the owner's time zone, not UTC", async () => {
+    await db
+      .update(userProfiles)
+      .set({ timezone: "America/Chicago" })
+      .where(eq(userProfiles.userId, ownerId));
+    // Tuesday 2026-10-13 at 19:00 in Chicago is already Wednesday in UTC.
+    await seedCompletedSession(ownerId, exerciseId, new Date("2026-10-14T00:00:20Z"));
+
+    const { context } = await assembleCoachContext(
+      ownerId,
+      cycleId,
+      new Date("2026-10-14T12:00:00Z"),
+    );
+
+    expect(context.history).toEqual([
+      expect.objectContaining({ exerciseId, lastPerformedOn: "2026-10-13" }),
+    ]);
   });
 
   it("shows today and the days left, not the days that are over", async () => {
