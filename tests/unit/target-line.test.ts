@@ -71,6 +71,11 @@ describe("targetLine", () => {
     expect(targetLine(snapshot(sets), "kg")).toBe("3 × 6 · RIR 2");
   });
 
+  it("leaves the effort out when a column already says it", () => {
+    const sets = [1, 2, 3].map((n) => set(n, { reps: 6, loadKg: 60, rir: 2 }));
+    expect(targetLine(snapshot(sets), "kg", { effort: false })).toBe("3 × 6 · 60 kg");
+  });
+
   it("adds the load in the user's unit", () => {
     const sets = [1, 2, 3, 4].map((n) => set(n, { reps: 8, loadKg: 102.5 }));
     expect(targetLine(snapshot(sets), "kg")).toBe("4 × 8 · 102.5 kg");

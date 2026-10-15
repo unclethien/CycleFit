@@ -360,10 +360,11 @@ describe("a prescribed exercise", () => {
 
 describe("a started exercise's header", () => {
   /** The session as starting it builds one, with the targets captured into each log. */
-  async function started(): Promise<{ payload: WorkoutSnapshotPayload; id: string }> {
+  async function started(
+    base: WorkoutSnapshotPayload = snapshot(UP),
+  ): Promise<{ payload: WorkoutSnapshotPayload; id: string }> {
     const { materializeSession, sessionSnapshotFrom } =
       await import("@/lib/workouts/materialize-session");
-    const base = snapshot(UP);
     const active = sessionSnapshotFrom(
       materializeSession(base.todayPlan!, {
         now: new Date("2026-09-01T15:00:00Z"),
@@ -377,12 +378,12 @@ describe("a started exercise's header", () => {
     };
   }
 
-  it("states the captured target ahead of the progress", async () => {
+  it("states the captured target and no count of its own", async () => {
     const { payload, id } = await started();
     await renderSnapshot(payload);
 
     expect((await screen.findByTestId(`exercise-target-${id}`)).textContent).toBe(
-      "3 × 8 · 65 kg · 0 of 3 sets",
+      "3 × 8 · 65 kg",
     );
   });
 
@@ -392,8 +393,97 @@ describe("a started exercise's header", () => {
 
     const reason = "Top of the rep range in every set — 5 kg more, back to 8 reps.";
     expect((await screen.findByTestId(`why-${id}`)).textContent).toContain(reason);
-    expect(screen.getByTestId(`captured-target-${id}`).textContent).not.toContain(
+    expect(
+      screen.getByTestId(`exercise-${id}`).textContent?.split(reason),
+    ).toHaveLength(2);
+  });
+
+  it("does not repeat the target in a notice under the header", async () => {
+    const { payload, id } = await started();
+    await renderSnapshot(payload);
+
+    await screen.findByTestId(`exercise-target-${id}`);
+    expect(screen.queryByTestId(`captured-target-${id}`)).toBeNull();
+    expect(screen.getByTestId(`exercise-${id}`).textContent).not.toMatch(
+      /Captured target|Inherited target|Original target unknown/,
+    );
+  });
+
+  it("opens the full reason from the why line", async () => {
+    const { payload, id } = await started();
+    await renderSnapshot(payload);
+
+    await userEvent.click(await screen.findByTestId(`why-${id}`));
+
+    expect((await screen.findByTestId(`why-sheet-${id}`)).textContent).toContain(
+      "Top of the rep range in every set",
+    );
+  });
+
+  it("labels the why line briefly when the engine gave no verdict, and keeps the reason in the sheet", async () => {
+    const reason =
+      "Held at the coach's number after a missed week, so the first sets are a re-entry, not a test.";
+    const { payload, id } = await started(snapshot(null));
+    const log = payload.activeSession!.exerciseLogs[0]!;
+    log.targetSnapshot = { ...log.targetSnapshot!, reason };
+    await renderSnapshot(payload);
+
+    const why = await screen.findByTestId(`why-${id}`);
+    expect(why.textContent).toBe("Why this target");
+    expect(screen.getByTestId(`exercise-${id}`).textContent).not.toContain(reason);
+
+    await userEvent.click(why);
+
+    expect((await screen.findByTestId(`why-sheet-${id}`)).textContent).toContain(
       reason,
     );
+  });
+
+  it("says the effort once when a column carries it on every row", async () => {
+    const base = snapshot(UP);
+    base.todayPlan!.plannedExercises[0]!.targetRir = 2;
+    const { payload, id } = await started(base);
+    await renderSnapshot(payload);
+
+    const target = (await screen.findByTestId(`exercise-target-${id}`)).textContent;
+    expect(target).toBe("3 × 8 · 65 kg");
+    const card = screen.getByTestId(`exercise-${id}`);
+    expect(card.querySelector(`[data-testid="set-cols-${id}"]`)?.textContent).toContain(
+      "RIR",
+    );
+    expect(card.querySelector('[data-testid^="set-effort-"]')).not.toBeNull();
+  });
+
+  it("says nothing about an unknown original target when none was captured", async () => {
+    await renderWith(UP);
+
+    await screen.findByTestId(`exercise-${logId}`);
+    expect(document.body.textContent).not.toContain("Original target unknown");
+  });
+});
+
+describe("the effort column", () => {
+  it("is not shown when the plan targets none and nothing was rated", async () => {
+    await renderWith(UP);
+
+    await screen.findByTestId(`set-load-${setId}`);
+    expect(screen.queryByTestId(`set-effort-${setId}`)).toBeNull();
+  });
+
+  it("stays for an exercise that already holds a recorded rating", async () => {
+    const payload = snapshot(UP);
+    const set = payload.activeSession!.exerciseLogs[0]!.setLogs[0]!;
+    set.completed = true;
+    set.loadKg = "65.00";
+    set.reps = 8;
+    set.rir = 2;
+    set.effortScale = "rir";
+    set.entryUnit = "kg";
+    await renderSnapshot(payload);
+
+    const effort = (await screen.findByTestId(
+      `set-effort-${setId}`,
+    )) as HTMLInputElement;
+    expect(effort.value).toBe("2");
   });
 });

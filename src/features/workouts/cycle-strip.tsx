@@ -1,8 +1,10 @@
 import { planWeeks } from "@/lib/cycles/cycle-length";
 
 /**
- * The cycle as a row of days, one group per plan week: behind, today ringed
- * and filling as its sets go in, and ahead. Days behind are one neutral tone
+ * The cycle as a row of days, one group per plan week: behind, today ringed,
+ * and ahead. Today fills up the ramp only where a `level` is given; the workout
+ * leaves it at its ring, so the screen's one progress counter stays the header's.
+ * Days behind are one neutral tone
  * because the snapshot says where the cycle is, not what happened on each day
  * of it, and a green square for a day nobody trained would be a lie. A first
  * cycle's short lead-in week is a group of its own, so every later group is a
@@ -17,7 +19,7 @@ export function CycleStrip({
 }: {
   dayOffset: number;
   dayCount: number;
-  level: number;
+  level?: number;
   testId?: string;
   /** Hidden from assistive tech where a line beside it already says the day. */
   decorative?: boolean;

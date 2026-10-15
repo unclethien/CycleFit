@@ -137,7 +137,7 @@ function resolveBaseSession(
  * end state, which is the reading that leads someone to move the check and
  * reintroduce the bug `resolveBaseSession`'s own comment describes.
  */
-const PROJECTED_OPERATION_KINDS = new Set<PendingOp["kind"]>([
+export const PROJECTED_OPERATION_KINDS = new Set<PendingOp["kind"]>([
   "complete_set",
   "edit_set",
   "add_set",

@@ -170,7 +170,7 @@ test.describe("prefilling a set from the previous session", () => {
       // BEFORE anything is logged, because it is what makes the second
       // session's numbers evidence: an empty load box now cannot be the same
       // box that reads 42.5 later for some ambient reason.
-      await expect(page.getByTestId(/^previous-/)).toHaveCount(0);
+      await expect(firstRow.getByTestId(/^set-last-/)).toHaveText("—");
       await expect(page.getByTestId(/^prescription-/)).toHaveCount(0);
       await expect(field(firstRow, "load")).toHaveValue("");
       // The plan's floor is what an unprescribed, unperformed rep box falls
@@ -181,10 +181,10 @@ test.describe("prefilling a set from the previous session", () => {
       await field(firstRow, "reps").fill(REPS);
       await firstRow.getByTestId(/^complete-set-/).click();
 
-      // The indicator exists only while the set has operations in the queue,
-      // so its absence is the assertion for delivered — and previous
+      // The header's sync label exists only while a set is in the queue, so
+      // its absence is the assertion for delivered — and previous
       // performance is read from the server, which has to have the set.
-      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveCount(0, {
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
         timeout: 20_000,
       });
       /*
@@ -224,12 +224,11 @@ test.describe("prefilling a set from the previous session", () => {
 
       const secondRow = await startWorkout(page);
 
-      // The card says what happened last time, in the user's own unit.
-      const previous = page.getByTestId(/^previous-/).first();
-      await expect(previous).toBeVisible({ timeout: 20_000 });
-      await expect(previous).toContainText("Last time:");
-      await expect(previous).toContainText(`${LOAD} kg`);
-      await expect(previous).toContainText(`${REPS} reps`);
+      // The row says what happened last time in its Last column, in the
+      // user's own unit.
+      await expect(secondRow.getByTestId(/^set-last-/)).toHaveText(`${LOAD}×${REPS}`, {
+        timeout: 20_000,
+      });
 
       // And the row opens on it, without a keystroke. Progression is off, so
       // the engine has named nothing — `KIND_CHIP.off` is null and the card

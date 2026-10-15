@@ -20,8 +20,8 @@ import { TestAccountProvider } from "../fixtures/account-provider";
 /**
  * What the logger opens and folds on its own: the current exercise's next set
  * is the open row and moves on after a write, a finished exercise folds and
- * reopens on its button, and the header says when sets are only on this phone
- * and fills today's square as sets go in.
+ * reopens on its button, and the header says when changes are only on this phone
+ * while today's square on the cycle strip stays at its ring.
  */
 
 vi.mock("next/navigation", () => ({
@@ -320,6 +320,16 @@ describe("a finished exercise folds", () => {
     expect(foldButton.textContent).toMatch(/hide sets/i);
   });
 
+  it("does not repeat the progress count on the fold button", async () => {
+    await cache(snapshot({ setCount: 2, completed: 2 }));
+    renderLogger();
+
+    const exercise = await screen.findByTestId(`exercise-${logId}`);
+    const foldButton = within(exercise).getByRole("button", { name: /show sets/i });
+
+    expect(foldButton.textContent).not.toMatch(/\d+\s*\/\s*\d+/);
+  });
+
   it("can refold a reopened exercise", async () => {
     await cache(snapshot({ setCount: 2, completed: 2 }));
     renderLogger();
@@ -338,21 +348,41 @@ describe("a finished exercise folds", () => {
   });
 });
 
+describe("the finish button", () => {
+  it("carries no count of exercises done while the workout is unfinished", async () => {
+    await cache(snapshot({ setCount: 3, completed: 1 }));
+    renderLogger();
+
+    const finish = await screen.findByTestId("finish-workout-bottom");
+    expect(finish.textContent).toBe("Finish workout early");
+    expect(finish.textContent).not.toMatch(/\d+\s*\/\s*\d+/);
+  });
+
+  it("is plain Finish workout once every set is in", async () => {
+    await cache(snapshot({ setCount: 2, completed: 2 }));
+    renderLogger();
+
+    expect((await screen.findByTestId("finish-workout-bottom")).textContent).toBe(
+      "Finish workout",
+    );
+  });
+});
+
 describe("the header sync label", () => {
-  it("shows 'Offline' when disconnected with no queued sets", async () => {
+  it("shows 'Offline' when disconnected with no queued changes", async () => {
     await cache(snapshot({ setCount: 1 }));
     renderLogger();
 
     await screen.findByTestId("workout-header");
     const syncLabel = screen.queryByTestId("workout-sync-label");
 
-    // Offline with no pending sets should show label
+    // Offline with no pending changes should show label
     if (syncLabel) {
       expect(syncLabel.textContent).toBe("Offline");
     }
   });
 
-  it("shows 'Offline · N sets on this phone' when offline with pending sets", async () => {
+  it("shows 'Offline · N changes on this phone' when offline with pending changes", async () => {
     await cache(snapshot({ setCount: 1 }));
     renderLogger();
 
@@ -368,7 +398,7 @@ describe("the header sync label", () => {
     // "Sending" to "Offline" a moment after the set is queued.
     await waitFor(() =>
       expect(screen.getByTestId("workout-sync-label").textContent).toMatch(
-        /Offline · \d+ set/,
+        /Offline · \d+ change/,
       ),
     );
   });
@@ -423,51 +453,36 @@ describe("the header cycle strip", () => {
     expect(todaySquare).toBeTruthy();
   });
 
-  it("cycle strip has level attribute that changes with set completion", async () => {
+  it("keeps today's square at its ring while sets go in", async () => {
     await cache(snapshot({ setCount: 3, completed: 0 }));
     renderLogger();
 
     const strip = await screen.findByTestId("workout-cycle-strip");
-
-    // Complete one set
-    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
-
-    // After completing at least one set, the level should be set (not null/empty)
-    await waitFor(
-      () => {
-        const todaySquare = strip.querySelector('[data-day="now"]');
-        const level = todaySquare?.getAttribute("data-level");
-        // Should be a number between 1-4, not null
-        expect(level).toBeTruthy();
-        expect(["1", "2", "3", "4"]).toContain(level);
-      },
-      { timeout: 3000 },
-    );
-  });
-
-  it("cycle strip level increases when more sets complete", async () => {
-    await cache(snapshot({ setCount: 4, completed: 0 }));
-    renderLogger();
-
-    const strip = await screen.findByTestId("workout-cycle-strip");
-    const getLevel = (): string | null => {
-      const todaySquare = strip.querySelector('[data-day="now"]');
-      return todaySquare?.getAttribute("data-level") ?? null;
+    // Unfilled is the ring alone: level 0, or no level at all. The square has
+    // to be there to be unfilled.
+    const now = (): Element => {
+      const square = strip.querySelector('[data-day="now"]');
+      expect(square).not.toBeNull();
+      return square!;
     };
+    const level = (): string => now().getAttribute("data-level") ?? "0";
+    expect(level()).toBe("0");
 
-    // Complete first set
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
-    await waitFor(() => expect(getLevel()).toBeTruthy());
-    const level1 = getLevel();
-
-    // Complete second set
-    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
-    await waitFor(() => {
-      const newLevel = getLevel();
-      // Level should increase or stay same, not decrease
-      if (level1 && newLevel) {
-        expect(parseInt(newLevel)).toBeGreaterThanOrEqual(parseInt(level1));
-      }
+    await waitFor(async () => {
+      expect((await listAllOps(getOfflineDb(userId))).length).toBeGreaterThan(0);
     });
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[2]}`));
+    await waitFor(() =>
+      expect(screen.getByTestId("workout-header").textContent).toContain(
+        "3 of 3 sets done",
+      ),
+    );
+
+    // The header's done / total is the one meter: the strip only says where
+    // today sits in the cycle.
+    expect(level()).toBe("0");
+    expect(strip.getAttribute("aria-label")).toBe("Cycle day 6 of 14");
   });
 });

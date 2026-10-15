@@ -3,7 +3,8 @@
  * (arvids-unavailable/openGym@c42ba6b98e3776af5981f20c05ba392238799670,
  * frontend/src/components/Icon.jsx), licensed AGPL-3.0-or-later; see NOTICE.md.
  * Adapted: typed name union, named export, `ICON_NAMES` is the full key list
- * including aliases. The paths are copied unchanged.
+ * including aliases. The paths are copied unchanged, except `more`, which
+ * CycleFit drew.
  */
 import type { ReactElement, SVGProps } from "react";
 
@@ -248,6 +249,14 @@ const PATHS = {
     </>
   ),
   xmark: <path d="M6.2 6.2 17.8 17.8M17.8 6.2 6.2 17.8" />,
+  // Three dots on the grid's centre line: the menu an item carries.
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
   pencil: (
     <>
       <path d="M17.1 3.9a2.1 2.1 0 0 1 3 3l-9.9 9.9-4 1 1-4Z" />

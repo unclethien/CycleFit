@@ -2,17 +2,15 @@
 
 import type { TargetSet } from "@/domain/workouts/exercise-target-snapshot";
 
-import { plannedSetFor } from "@/domain/workouts/planned-set-prescription";
-
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import { toast } from "@/features/ui/sheet-store";
 import { completeSet, editSet } from "@/features/workouts/set-operations";
 import { activeAccount } from "@/lib/auth/active-account";
 import { nullableNumber } from "@/lib/forms/numbers";
-import { deriveSyncStatus, SYNC_STATUS_LABELS } from "@/lib/offline/sync-status";
 import { accountStillCurrent } from "@/lib/query/account-fetch";
 import {
   formatLoad,
@@ -27,14 +25,15 @@ import {
   type SetField,
   type SetVariant,
 } from "@/lib/workouts/modality";
+import { lastSetLabel, lastSetText } from "@/lib/workouts/set-summary";
 import {
   emptyEntry,
   entryDiffers,
+  previousSetFor,
   setEntryFor,
   type EffortScale,
   type SetEntry,
 } from "@/lib/workouts/set-entry";
-import type { PendingOp } from "@/lib/offline/db";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotTodayPlanPayload,
@@ -48,16 +47,16 @@ import type {
  * plank never shows a load and a row machine never shows reps (PRODUCT_SPEC
  * §9), and there is one write path rather than one per modality.
  *
- * The set the user is on is "open": outlined in the now colour, with a large
- * −/+ stepper directly under it for whichever of its cells was last touched.
- * Every line keeps its cells as typed boxes, so any set can be corrected in
- * place and a value the stepper cannot reach is still one tap away.
+ * The next set still to do is "open": outlined in the now colour, with large
+ * −/+ steppers for its weight and reps side by side directly under it. Every
+ * line keeps its cells as typed boxes, so any set can be corrected in place
+ * with a tap, and a value the steppers cannot reach is still one tap away; the
+ * keyboard opens only when a cell is tapped.
  *
  * Every write goes through the queue (OFFLINE_SYNC.md §4): await the durable
- * write, refresh the engine's view of the queue, then nudge the drain. What the
- * line says about a set's sync is `deriveSyncStatus` over the operations that
- * name it — the same function the Today badge uses (§8) — so the two can never
- * disagree about the same work.
+ * write, refresh the engine's view of the queue, then nudge the drain. The line
+ * says nothing about sync itself: the workout header says it once for the whole
+ * workout, from the same queue (§8).
  */
 
 type SetLog = SnapshotActiveSessionPayload["exerciseLogs"][number]["setLogs"][number];
@@ -93,6 +92,19 @@ export const FIELD_HEADINGS: Record<MeasuredField, (unit: EntryUnit) => string> 
 };
 
 /**
+ * The measurements that get big −/+ buttons: a set's first two (its weight and
+ * reps, or whatever stands in for them). Effort, speed and incline are typed.
+ */
+function steppedFields(variant: SetVariant): MeasuredField[] {
+  return variant.fields
+    .filter(
+      (field): field is MeasuredField =>
+        field !== "effort" && field !== "speed" && field !== "incline",
+    )
+    .slice(0, 2);
+}
+
+/**
  * How far one press of the stepper moves each measurement: the smallest change
  * worth a press on a phone, not the finest the column stores.
  */
@@ -120,17 +132,11 @@ export function columnFor(field: SetField): "w" | "r" | "eff" {
 
 /**
  * The two effort scales. RIR stops at five because nobody estimates further
- * from failure than that; RPE runs 6 to 10 by halves. Stepping an empty cell
- * lands on a typical working effort in either direction, because the scales
- * run opposite ways and "up from nothing" would otherwise mean the easiest RPE
- * or a set taken to failure.
+ * from failure than that; RPE runs 6 to 10.
  */
-const EFFORT_SCALES: Record<
-  EffortScale,
-  { min: number; max: number; step: number; typical: number }
-> = {
-  rir: { min: 0, max: 5, step: 1, typical: 2 },
-  rpe: { min: 6, max: 10, step: 0.5, typical: 8 },
+const EFFORT_SCALES: Record<EffortScale, { min: number; max: number }> = {
+  rir: { min: 0, max: 5 },
+  rpe: { min: 6, max: 10 },
 };
 
 /** An empty effort cell is no claim at all, so only a typed value can be off the scale. */
@@ -187,23 +193,9 @@ function stepped(text: string, size: number, direction: 1 | -1): string {
   return formatLoad(Math.max(0, Math.round((from + direction * size) * 100) / 100));
 }
 
-/** An effort one step along its scale, clamped to it; an empty cell starts at the typical effort. */
-function steppedEffort(text: string, scale: EffortScale, direction: 1 | -1): string {
-  const { min, max, step, typical } = EFFORT_SCALES[scale];
-  const from = nullableNumber(text);
-  const next =
-    from === null ? typical : Math.min(max, Math.max(min, from + direction * step));
-  return formatLoad(next);
-}
-
 /** `addedLoad` reads as `added-load` in a test id, as it does across the app. */
 function fieldTestId(field: SetField): string {
   return field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
-
-/** The stepper starts on reps when the set has them: the load usually arrives prescribed. */
-function initialField(variant: SetVariant): SetField {
-  return variantHasField(variant, "reps") ? "reps" : (variant.fields[0] ?? "reps");
 }
 
 export function SetRow({
@@ -215,7 +207,6 @@ export function SetRow({
   compact,
   sessionId,
   exerciseName,
-  ops,
   unitSystem,
   unit,
   effortScale,
@@ -226,8 +217,6 @@ export function SetRow({
   onStartWork,
   onStopWork,
   open = false,
-  onOpen,
-  onRecorded,
 }: {
   set: SetLog;
   /** Every set of this exercise, so an empty set can carry the weight of the one before it. */
@@ -244,8 +233,6 @@ export function SetRow({
   sessionId: string;
   /** Named in the PR toast. */
   exerciseName: string;
-  /** Every queued operation; the line picks out the ones naming this set. */
-  ops: PendingOp[];
   unitSystem: UnitSystem;
   unit: EntryUnit;
   effortScale: EffortScale;
@@ -258,20 +245,29 @@ export function SetRow({
   stoppedWork: StoppedWork | null;
   onStartWork: () => void;
   onStopWork: () => void;
-  /** Whether this is the set the user is on, which shows the stepper under it. */
+  /** Whether this is the next set to do, which shows the steppers under it. */
   open?: boolean;
-  /** Called when the user moves into this line, to make it the open one. */
-  onOpen?: () => void;
-  /** Called once a completion or a correction of this set is stored. */
-  onRecorded?: () => void;
 }) {
-  const { engine, db, state } = useSyncEngine();
+  const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stepping, setStepping] = useState<SetField>(() => initialField(variant));
 
   const prefilled = setEntryFor({ set, siblings, planned, unit, effortScale, target });
-  const plannedSet = plannedSetFor(planned?.plannedSets, set.setNumber);
+  /*
+   * Last time's matching set, from the complete history only: an aggregated
+   * one holds representatives, which the card says in words instead of a
+   * column that would pass them off as this set's own.
+   */
+  const lastTime = lastSetText(
+    previousSetFor(
+      planned?.previousPerformance ?? null,
+      set.setNumber,
+      set.side,
+      set.isWarmup,
+    ),
+    variant,
+    unit,
+  );
 
   /*
    * Text, not numbers: a number input reports nothing for `135.` while it
@@ -351,9 +347,6 @@ export function SetRow({
     }
   }
 
-  const setOps = ops.filter((op) => op.entityId === set.id);
-  const status = deriveSyncStatus({ ops: setOps, reachable: state.reachable });
-
   /**
    * One durable write. The `busy` check is a re-entry guard as well as the
    * disabled state: two taps in one tick both read the old `busy`, and each
@@ -366,7 +359,7 @@ export function SetRow({
     if (busy) return;
 
     if (db === null) {
-      setError("This device cannot store a set offline.");
+      setError(NO_DEVICE_STORAGE_MESSAGE);
       return;
     }
 
@@ -441,7 +434,6 @@ export function SetRow({
         set.completed ? editSet(database, payload) : completeSet(database, payload),
       () => {
         if (!set.completed) announceRecord();
-        onRecorded?.();
       },
     );
   }
@@ -457,17 +449,10 @@ export function SetRow({
     field === "effort" ? effortScale.toUpperCase() : FIELD_LABELS[field](unit);
   const testIdFor = (field: SetField): string =>
     field === "effort" ? `set-effort-${set.id}` : `set-${fieldTestId(field)}-${set.id}`;
-  const move = (field: SetField, direction: 1 | -1): void =>
-    update(
-      field,
-      field === "effort"
-        ? steppedEffort(draft.effort, effortScale, direction)
-        : stepped(draft[field], STEP_SIZES[field](loadStep), direction),
-    );
+  const move = (field: MeasuredField, direction: 1 | -1): void =>
+    update(field, stepped(draft[field], STEP_SIZES[field](loadStep), direction));
 
-  const shownField = variantHasField(variant, stepping)
-    ? stepping
-    : initialField(variant);
+  const steppers = steppedFields(variant);
   const side = SIDE_MARKS[set.side];
   // Every control on the line reads as "Reps", "Complete", "Load up"; the
   // description says which exercise and which set, so a screen reader moving
@@ -482,7 +467,6 @@ export function SetRow({
       data-completed={set.completed ? "true" : "false"}
       data-variant={variant.kind}
       data-side={set.side}
-      onFocus={onOpen}
     >
       <span id={aboutId} hidden>
         {exerciseName}, set {set.setNumber}
@@ -498,14 +482,21 @@ export function SetRow({
           ) : null}
         </span>
 
+        {/* Said on the line's own columns while they share the heading above. */}
+        {compact ? (
+          <span
+            className="nx-set-last tabular-nums"
+            role="img"
+            aria-label={lastSetLabel(lastTime, unit)}
+            data-testid={`set-last-${set.id}`}
+          >
+            {lastTime ?? "—"}
+          </span>
+        ) : null}
+
         <span className="nx-set-cells">
           {variant.fields.map((field) => (
-            <span
-              key={field}
-              className="nx-set-cell"
-              data-col={columnFor(field)}
-              data-stepping={open && field === shownField ? "true" : undefined}
-            >
+            <span key={field} className="nx-set-cell" data-col={columnFor(field)}>
               {compact ? null : (
                 <span className="nx-set-cell-label" aria-hidden="true">
                   {labelFor(field)}
@@ -521,7 +512,6 @@ export function SetRow({
                 data-testid={testIdFor(field)}
                 disabled={busy}
                 value={draft[field]}
-                onFocus={() => setStepping(field)}
                 onChange={(event) => update(field, event.target.value)}
               />
             </span>
@@ -572,33 +562,17 @@ export function SetRow({
         </button>
       </div>
 
-      {plannedSet &&
-      variantHasField(variant, plannedSet.reps === null ? "duration" : "reps") ? (
-        <p className="nx-set-note" data-testid={`planned-set-${set.id}`}>
-          Planned {plannedSet.role === "warmup" ? "warm-up" : "working set"}:{" "}
-          {plannedSet.reps === null
-            ? `${plannedSet.durationSeconds} seconds`
-            : `${plannedSet.reps} reps`}
-          {plannedSet.tempo
-            ? ` · Tempo ${plannedSet.tempo} (lower / pause / lift / pause)`
-            : ""}
-        </p>
-      ) : null}
-
       {/*
-        The stepper for the cell last touched, under the open line only. Every
-        cell's buttons stay mounted so a closed line keeps its controls in the
-        tree; `hidden` takes the others out of sight and out of the tab order.
-        A measured cell with nothing in it has nothing to step from, so its
-        stepper waits for a value instead of inventing one from zero.
+        Weight and reps side by side, under the open line only, so choosing a
+        field never needs a focused input. Every set's buttons stay mounted so a
+        closed line keeps its controls in the tree; `hidden` takes the others out
+        of sight and out of the tab order. A measured cell with nothing in it has
+        nothing to step from, so its stepper waits for a value instead of
+        inventing one from zero.
       */}
       <div className="nx-set-drawer" hidden={!open}>
-        {variant.fields.map((field) => (
-          <div
-            key={field}
-            className="nx-stepper"
-            hidden={field !== shownField || (field !== "effort" && draft[field] === "")}
-          >
+        {steppers.map((field) => (
+          <div key={field} className="nx-stepper" hidden={draft[field] === ""}>
             <button
               type="button"
               aria-label={`${labelFor(field)} down`}
@@ -610,9 +584,7 @@ export function SetRow({
               <Icon name="minus" />
             </button>
             <span className="nx-set-what" aria-hidden="true">
-              {labelFor(field)} · set {set.setNumber}
-              {SIDE_WORDS[set.side]}
-              <b className="tabular-nums">{draft[field] || "—"}</b>
+              {FIELD_HEADINGS[field](unit)}
             </span>
             <button
               type="button"
@@ -627,12 +599,6 @@ export function SetRow({
           </div>
         ))}
       </div>
-
-      {setOps.length > 0 ? (
-        <span className="nx-set-note" data-testid={`set-sync-${set.id}`}>
-          {SYNC_STATUS_LABELS[status]}
-        </span>
-      ) : null}
 
       {error ? (
         <p

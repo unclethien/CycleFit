@@ -1105,6 +1105,10 @@
   .nx-row[data-danger="true"] {
     color: var(--nx-danger);
   }
+  .nx-row:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   .nx-row-icon {
     display: grid;
     place-items: center;
@@ -1352,10 +1356,16 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    margin: 6px 2px 0;
+    margin: 0 2px;
+  }
+  /* Always in the page (the status region inside it must be), so it only takes
+     room once there is a line or the strip to show. */
+  .nx-workhdr-labels:has(.nx-statusrow, .nx-days) {
+    margin-top: 6px;
   }
   /* The cycle as squares, a week to a run. Behind is one neutral tone, ahead
-     is empty, and today is ringed and fills up the ramp as its sets go in. */
+     is empty, and today is ringed; where a screen gives today a level the
+     square fills up the ramp; the workout gives none. */
   .nx-days {
     display: flex;
     gap: 3px;
@@ -1406,13 +1416,11 @@
     border: 1px solid var(--nx-border);
     border-radius: var(--nx-r);
   }
-  .nx-focusbar:focus {
-    outline: none;
-  }
   .nx-focusbar-mid {
     flex: 1 1 auto;
     min-width: 0;
     padding: 0 4px;
+    text-align: center;
   }
   .nx-focusbar-title {
     font-size: var(--nx-fs-box-head);
@@ -1422,28 +1430,49 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .nx-focusbar-sub {
-    font-size: var(--nx-fs-caption);
-    line-height: 1.3;
-    color: var(--nx-muted);
+
+  /* ------------------------------------------------ workout list sheet -- */
+  /* The jump target is the whole of the row's left; the three controls on the
+     right are 44px targets however narrow the phone. */
+  .nx-walk-row {
+    gap: 2px;
+    padding: 4px 4px 4px 12px;
   }
-  /* Focus / Overview as underline tabs: the pressed view carries the rule. */
-  .nx-focusbar-seg {
+  .nx-walk-main {
+    display: grid;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    align-content: center;
+    text-align: left;
+  }
+  .nx-walk-skip {
     flex: none;
-    padding: 0;
-    gap: 0;
-    background: transparent;
-    border: 0;
+    min-width: 52px;
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: var(--nx-fs-secondary);
+    font-weight: 600;
+    color: var(--nx-muted);
+    border-radius: var(--nx-r);
   }
-  .nx-focusbar-seg > button {
-    padding: 0 4px;
-    border-radius: 0;
-    background: transparent;
+  .nx-walk-main:active,
+  .nx-walk-skip:active {
+    background: var(--nx-raised);
   }
-  .nx-focusbar-seg > button[aria-pressed="true"] {
-    background: transparent;
-    color: var(--nx-fg);
-    box-shadow: inset 0 -2px 0 var(--nx-now);
+  .nx-walk-row[aria-current="step"] {
+    background: var(--nx-surface);
+  }
+  .nx-walk-row[aria-current="step"] .nx-row-title {
+    font-weight: 700;
+  }
+  .nx-walk-row[data-skipped="true"] .nx-row-title {
+    color: var(--nx-muted);
+    text-decoration: line-through;
+  }
+  .nx-walk-row[data-done="true"] .nx-row-sub {
+    color: var(--nx-ok-fg);
   }
 
   /* ----------------------------------------------------- exercise boxes -- */
@@ -1525,8 +1554,7 @@
     font-size: var(--nx-icon-xs);
     --icon-stroke: 2.6;
   }
-  .nx-ex-fold,
-  .nx-ex-pick {
+  .nx-ex-fold {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -1544,8 +1572,7 @@
   .nx-ex-fold {
     color: var(--nx-ok-fg);
   }
-  .nx-ex-fold .icn,
-  .nx-ex-pick .icn {
+  .nx-ex-fold .icn {
     font-size: var(--nx-icon-sm);
   }
   /* Folded, a finished exercise is one line of the log: no header band. */
@@ -1553,13 +1580,17 @@
     background: transparent;
     border-bottom: 0;
   }
-  /* The tally on the fold button already says how many sets are in. */
+  /* A finished exercise reads as its name alone; its target is behind the fold. */
   .nx-ex[data-folded="true"] .nx-ex-sub {
     display: none;
   }
   .nx-ex[data-folded="true"] .nx-ex-name {
     font-size: var(--nx-fs-secondary);
     font-weight: 600;
+  }
+  /* The exercise's one menu sits at the head's end, out of the header's height. */
+  .nx-ex-head > .nx-iconbtn {
+    margin: -8px -10px -8px 0;
   }
   .nx-ex-media {
     padding: 10px 12px;
@@ -1694,8 +1725,9 @@
   }
 
   /* ---------------------------------------------------------- set lines -- */
-  /* Every line lays out the same way as the heading above it: the number, the
-     measurement cells sharing what is left, then a timer and the check. */
+  /* Every line lays out the same way as the heading above it: the number, last
+     time's set, the measurement cells sharing what is left, then a timer and
+     the check. */
   .nx-set-cols,
   .nx-set-line {
     display: flex;
@@ -1718,7 +1750,7 @@
     align-items: baseline;
     gap: 3px;
     flex: none;
-    width: 30px;
+    width: 26px;
     font-size: var(--nx-fs-body);
     font-weight: 700;
     color: var(--nx-muted);
@@ -1726,6 +1758,21 @@
   .nx-set-cols .nx-set-n {
     font-size: var(--nx-fs-label);
     font-weight: 600;
+  }
+  /* Last time's matching set, quiet beside the numbers being entered. */
+  .nx-set-last {
+    flex: none;
+    width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.15;
+    color: var(--nx-muted);
+  }
+  .nx-set-cols .nx-set-last {
+    font-size: var(--nx-fs-label);
   }
   .nx-set-side {
     font-size: var(--nx-fs-label);
@@ -1751,14 +1798,14 @@
     flex-grow: 0.8;
   }
   .nx-set-cols .nx-set-cell {
-    padding: 0 6px;
+    padding: 0 4px;
   }
   .nx-set-input {
     display: block;
     width: 100%;
     min-width: 0;
     height: 48px;
-    padding: 0 6px;
+    padding: 0 4px;
     text-align: inherit;
     font-size: var(--nx-fs-numeral);
     font-weight: 600;
@@ -1778,8 +1825,7 @@
     font-weight: 500;
     color: var(--nx-muted);
   }
-  .nx-set-input:focus-visible,
-  .nx-set-cell[data-stepping="true"] .nx-set-input {
+  .nx-set-input:focus-visible {
     outline: none;
     background: var(--nx-bg);
     box-shadow: inset 0 0 0 2px var(--nx-now);
@@ -1848,8 +1894,15 @@
     width: 48px;
     height: 48px;
   }
+  /* The heading's check is a mark over the column, not a control. */
   .nx-set-cols .nx-set-check {
+    display: grid;
+    place-items: center;
     height: auto;
+    color: var(--nx-muted);
+  }
+  .nx-set-cols .nx-set-check .icn {
+    font-size: var(--nx-icon-md);
   }
   /* A correction waiting to be saved: the box rings in the "now" colour and
      shows the pencil. */
@@ -1891,7 +1944,12 @@
   .nx-set[data-open="true"] .nx-set-n {
     color: var(--nx-now);
   }
+  /* Weight and reps side by side, each as wide as the room allows. */
   .nx-set-drawer {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 8px;
     padding: 0 10px 10px;
   }
   .nx-set-drawer .nx-stepper > button {
@@ -1900,6 +1958,7 @@
   .nx-set-drawer .nx-stepper > button:disabled {
     opacity: 0.5;
   }
+  /* Which measurement a stepper moves, between its two buttons. */
   .nx-set-what {
     display: grid;
     place-content: center;
@@ -1907,12 +1966,6 @@
     font-size: var(--nx-fs-label);
     line-height: 1.15;
     color: var(--nx-muted);
-  }
-  .nx-set-what b {
-    display: block;
-    font-size: var(--nx-fs-figure);
-    font-weight: 700;
-    color: var(--nx-fg);
   }
   .nx-set-note {
     display: block;
@@ -1942,27 +1995,34 @@
     gap: 6px;
     max-width: 560px;
     margin: 0 auto;
-    padding: 8px 12px 8px 16px;
+    padding: 4px 12px 8px 16px;
+  }
+  /* The clock and the track are one 44px-tall target that opens the actions. */
+  .nx-restbar-main {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    min-height: 44px;
+    padding: 4px 0 0;
+    text-align: left;
   }
   .nx-restbar-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+  }
+  .nx-restbar-head > .icn {
+    color: var(--nx-muted);
+    font-size: var(--nx-icon-sm);
   }
   .nx-restbar-clock {
     font-size: var(--nx-fs-figure);
     font-weight: 700;
     line-height: 1.1;
   }
-  .nx-restbar-label {
-    font-size: var(--nx-fs-caption);
-    font-weight: 600;
-  }
-  .nx-restbar-of {
-    font-size: var(--nx-fs-caption);
-    color: var(--nx-muted);
-  }
   .nx-restbar-track {
+    display: block;
     height: 8px;
     overflow: hidden;
     border-radius: 99px;
@@ -2243,6 +2303,25 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+  }
+  /* The shared status line: the label's pill, free to wrap onto a second
+     line, with its one action beside it. */
+  /* The live region is always in the page and empty when nothing is wrong, so
+     it takes no box of its own: only the row inside it is laid out. */
+  .nx-statusrow-live {
+    display: contents;
+  }
+  .nx-statusrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+  }
+  .nx-statusrow .nx-label {
+    min-width: 0;
+    padding-block: 2px;
+    line-height: 1.3;
+    border-radius: 12px;
   }
 
   /* The graph: a square a day, a column a week, oldest on the left. The
@@ -5434,7 +5513,7 @@
         .nx-btn,
         .nx-iconbtn,
         .nx-ex-fold,
-        .nx-ex-pick,
+        .nx-walk-skip,
         .nx-diff-why,
         .nx-set-go,
         .nx-stepper > button,
@@ -5505,7 +5584,9 @@
     .nx-link,
     .nx-set-go,
     .nx-ex-fold,
-    .nx-ex-pick,
+    .nx-walk-main,
+    .nx-walk-skip,
+    .nx-restbar-main,
     .nx-diff-why,
     .nx-scale-cells > button,
     .nx-failed-summary,

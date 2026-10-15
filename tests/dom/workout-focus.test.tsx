@@ -18,7 +18,7 @@ import type { WorkoutSnapshotPayload } from "@/lib/workouts/snapshot";
 import { TestAccountProvider } from "../fixtures/account-provider";
 
 /**
- * One unit at a time, with the whole session one tap away.
+ * One unit at a time, with the whole session one tap away in the workout list.
  *
  * The invariant everything here defends is that moving between units is a
  * VISIBILITY change over one stable tree. `SetRow` keeps a load and reps the
@@ -283,14 +283,29 @@ describe("the focused workout", () => {
     expect(onScreen(await unit(0))).toBe(false);
   });
 
-  it("says where in the workout the unit is, and how much of it is done", async () => {
+  it("says where in the workout the unit is, and leaves counting sets to the header", async () => {
     await cache(snapshot(THREE_UNITS));
     renderLogger();
 
     expect((await screen.findByTestId("focus-position")).textContent).toBe(
       "Exercise 1 of 3",
     );
-    expect(screen.getByTestId("focus-progress").textContent).toBe("0/2 sets");
+    expect(screen.queryByTestId("focus-progress")).toBeNull();
+    expect(screen.getByTestId("workout-header").textContent).toContain(
+      "0 of 5 sets done",
+    );
+  });
+
+  it("has no view switch, only the one focused view and the list", async () => {
+    await cache(snapshot(THREE_UNITS));
+    renderLogger();
+
+    await screen.findByTestId("workout-focus-bar");
+
+    expect(screen.queryByTestId("workout-view")).toBeNull();
+    expect(screen.queryByTestId("pick-workout-view-overview")).toBeNull();
+    expect(screen.queryByTestId(`focus-unit-${logIds[3]}`)).toBeNull();
+    expect(screen.getByTestId("workout-list")).toBeDefined();
   });
 
   it("keeps a superset whole, as one unit with both partners on screen", async () => {
@@ -340,81 +355,12 @@ describe("the focused workout", () => {
   });
 });
 
-describe("the overview", () => {
-  it("shows every unit, and the session's own progress", async () => {
-    await cache(snapshot(THREE_UNITS));
-    renderLogger();
-
-    await userEvent.click(await screen.findByTestId("pick-workout-view-overview"));
-
-    expect(onScreen(await unit(0))).toBe(true);
-    expect(onScreen(await unit(1))).toBe(true);
-    expect(onScreen(await unit(3))).toBe(true);
-    expect(screen.getByTestId("focus-position").textContent).toBe("Whole workout");
-    expect(screen.getByTestId("focus-progress").textContent).toBe("0/5 sets");
-  });
-
-  it("focuses the unit the user picks and goes back to one at a time", async () => {
-    await cache(snapshot(THREE_UNITS));
-    renderLogger();
-
-    await userEvent.click(await screen.findByTestId("pick-workout-view-overview"));
-    await userEvent.click(screen.getByTestId(`focus-unit-${logIds[3]}`));
-
-    expect(screen.getByTestId("focus-position").textContent).toBe("Exercise 3 of 3");
-    expect(onScreen(await unit(3))).toBe(true);
-    expect(onScreen(await unit(0))).toBe(false);
-  });
-
-  it("offers a superset as one choice, on the group rather than a partner", async () => {
-    await cache(snapshot(THREE_UNITS));
-    renderLogger();
-
-    await userEvent.click(await screen.findByTestId("pick-workout-view-overview"));
-    await userEvent.click(screen.getByTestId(`focus-unit-${GROUP_ID}`));
-
-    expect(screen.getByTestId("focus-position").textContent).toBe(
-      "Superset A · 2 exercises",
-    );
-    expect(screen.queryByTestId(`focus-unit-${logIds[1]}`)).toBeNull();
-  });
-
-  /**
-   * The chosen unit's own button belongs to the overview, so activating it
-   * destroys it. Focus has to land somewhere visible and informative rather
-   * than on the document body.
-   */
-  it("hands keyboard focus to the bar when the control it used disappears", async () => {
-    await cache(snapshot(THREE_UNITS));
-    renderLogger();
-
-    await userEvent.click(await screen.findByTestId("pick-workout-view-overview"));
-
-    const pick = screen.getByTestId(`focus-unit-${logIds[3]}`);
-    pick.focus();
-    await userEvent.click(pick);
-
-    expect(document.activeElement).toBe(screen.getByTestId("workout-focus-bar"));
-    expect(screen.queryByTestId(`focus-unit-${logIds[3]}`)).toBeNull();
-  });
-
-  it("moves between units only from the focused view", async () => {
-    await cache(snapshot(THREE_UNITS));
-    renderLogger();
-
-    await userEvent.click(await screen.findByTestId("pick-workout-view-overview"));
-
-    expect(screen.getByTestId("focus-next").hasAttribute("disabled")).toBe(true);
-    expect(screen.getByTestId("focus-previous").hasAttribute("disabled")).toBe(true);
-  });
-});
-
-describe("what switching views must never cost", () => {
+describe("what moving between units must never cost", () => {
   /**
    * The reason the whole feature is a visibility change.
    *
    * A load and reps typed into a set that has not been completed live only in
-   * that row's own state. Walking to the next exercise, opening the overview and
+   * that row's own state. Walking to the next exercise, jumping from the list and
    * coming back has to return the exact characters, not a cleared box or the
    * plan's prefill.
    */
@@ -431,8 +377,8 @@ describe("what switching views must never cost", () => {
     await userEvent.type(reps, "9");
 
     await userEvent.click(screen.getByTestId("focus-next"));
-    await userEvent.click(screen.getByTestId("pick-workout-view-overview"));
-    await userEvent.click(screen.getByTestId(`focus-unit-${logIds[3]}`));
+    await userEvent.click(screen.getByTestId("workout-list"));
+    await userEvent.click(screen.getByTestId(`day-jump-${logIds[3]}`));
     await userEvent.click(screen.getByTestId("focus-previous"));
     await userEvent.click(screen.getByTestId("focus-previous"));
 
@@ -448,23 +394,21 @@ describe("what switching views must never cost", () => {
 
     await userEvent.click(await screen.findByTestId("focus-next"));
     await userEvent.click(screen.getByTestId("focus-next"));
-    await userEvent.click(screen.getByTestId("pick-workout-view-overview"));
-    await userEvent.click(screen.getByTestId("pick-workout-view-focus"));
+    await userEvent.click(screen.getByTestId("workout-list"));
+    await userEvent.click(screen.getByTestId(`day-jump-${logIds[0]}`));
+    await userEvent.click(screen.getByTestId("focus-next"));
     await userEvent.click(screen.getByTestId("focus-previous"));
 
     expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
   });
 
-  it("keeps the way out and the session's own surfaces in both views", async () => {
+  it("keeps the way out and the session's own surfaces on every unit", async () => {
     await cache(snapshot(THREE_UNITS));
     renderLogger();
 
     await screen.findByTestId("workout-focus-bar");
-    expect(screen.getByTestId("finish-workout")).toBeDefined();
-    expect(screen.getByTestId("abandon-workout")).toBeDefined();
-    expect(screen.getByTestId("finish-workout-bottom")).toBeDefined();
-
-    await userEvent.click(screen.getByTestId("pick-workout-view-overview"));
+    await userEvent.click(screen.getByTestId("focus-next"));
+    await userEvent.click(screen.getByTestId("focus-next"));
 
     expect(onScreen(screen.getByTestId("finish-workout"))).toBe(true);
     expect(onScreen(screen.getByTestId("abandon-workout"))).toBe(true);

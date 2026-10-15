@@ -82,6 +82,7 @@ export function TimerBar({
       data-testid="timer-bar"
     >
       <RestTimerContent
+        key={rest.restKey}
         state={rest.state}
         change={rest.change}
         addedSeconds={rest.addedSeconds}

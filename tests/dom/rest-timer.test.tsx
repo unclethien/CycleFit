@@ -281,6 +281,11 @@ function renderLogger(): void {
   );
 }
 
+/** Taps the collapsed bar open, so its four actions are on screen. */
+async function openRestActions(): Promise<void> {
+  await userEvent.click(await screen.findByTestId("rest-toggle"));
+}
+
 /** `m:ss` back to seconds, so an assertion can be a tolerance. */
 function readRest(): number {
   const shown = screen.getByTestId("rest-remaining").textContent ?? "";
@@ -482,6 +487,124 @@ describe("the rest between sets", () => {
     expect(Math.abs(readRest() - 120)).toBeLessThanOrEqual(2);
   });
 
+  /**
+   * The bar is a clock and a track and nothing else until it is tapped: the
+   * four actions are for the few seconds someone wants to change the rest, not
+   * for the minutes they are only waiting.
+   */
+  it("is only the clock and the track until it is tapped", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    expect(screen.getByTestId("rest-remaining")).toBeTruthy();
+    expect(screen.getByTestId("rest-track")).toBeTruthy();
+    for (const id of ["rest-subtract", "rest-add", "rest-restart", "rest-skip"]) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(screen.getByTestId("rest-toggle").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+
+    // Said by the clock alone: no "Rest" caption and no "of 4:00".
+    const bar = screen.getByTestId("timer-bar");
+    const visible = [...bar.querySelectorAll("*")]
+      .filter(
+        (node) =>
+          node.closest(".sr-only") === null &&
+          node.children.length === 0 &&
+          (node.textContent ?? "").trim() !== "",
+      )
+      .map((node) => node.textContent);
+    expect(visible).toEqual([screen.getByTestId("rest-remaining").textContent]);
+  });
+
+  it("reveals minus 15, plus 15, restart and skip when tapped, and hides them again", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+
+    expect(screen.getByTestId("rest-toggle").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    for (const id of ["rest-subtract", "rest-add", "rest-restart", "rest-skip"]) {
+      expect(screen.getByTestId(id)).toBeTruthy();
+    }
+
+    await userEvent.click(screen.getByTestId("rest-toggle"));
+
+    expect(screen.queryByTestId("rest-skip")).toBeNull();
+    expect(screen.getByTestId("rest-timer")).toBeTruthy();
+  });
+
+  it("takes fifteen seconds off from the revealed actions", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await screen.findByTestId("rest-timer");
+
+    const before = readRest();
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-subtract"));
+
+    expect(readRest()).toBeLessThanOrEqual(before - 14);
+  });
+
+  it("opens collapsed again for the next rest", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-skip"));
+
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+    await screen.findByTestId("rest-timer");
+
+    expect(screen.getByTestId("rest-toggle").getAttribute("aria-expanded")).toBe(
+      "false",
+    );
+    expect(screen.queryByTestId("rest-skip")).toBeNull();
+  });
+
+  it("opens collapsed for the rest a set checked mid-rest starts", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+    expect(screen.getByTestId("rest-skip")).toBeTruthy();
+
+    // The bar never goes away between these two: the second rest takes over.
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("rest-toggle").getAttribute("aria-expanded")).toBe(
+        "false",
+      ),
+    );
+    expect(screen.queryByTestId("rest-skip")).toBeNull();
+  });
+
+  it("keeps the same actions open while one rest is adjusted", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-add"));
+
+    expect(screen.getByTestId("rest-toggle").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("rest-skip")).toBeTruthy();
+  });
+
   it("lengthens the rest without restarting it", async () => {
     await cache(snapshot());
     renderLogger();
@@ -490,6 +613,7 @@ describe("the rest between sets", () => {
     await screen.findByTestId("rest-timer");
 
     const before = readRest();
+    await openRestActions();
     await userEvent.click(screen.getByTestId("rest-add"));
 
     expect(readRest()).toBeGreaterThanOrEqual(before + 14);
@@ -502,6 +626,7 @@ describe("the rest between sets", () => {
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
     await screen.findByTestId("rest-timer");
 
+    await openRestActions();
     await userEvent.click(screen.getByTestId("rest-skip"));
 
     expect(screen.queryByTestId("rest-timer")).toBeNull();
@@ -524,6 +649,7 @@ describe("the rest between sets", () => {
     expect(bar.className).toBe("nx-restbar");
     expect(document.body.classList.contains("resting")).toBe(true);
 
+    await openRestActions();
     await userEvent.click(screen.getByTestId("rest-skip"));
 
     expect(screen.queryByTestId("timer-bar")).toBeNull();
@@ -538,6 +664,7 @@ describe("the rest between sets", () => {
 
     await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
     await screen.findByTestId("rest-timer");
+    await openRestActions();
     await userEvent.click(screen.getByTestId("rest-skip"));
 
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[1]}`));
@@ -560,9 +687,22 @@ describe("the rest between sets", () => {
     });
     expect(readRest()).toBeLessThanOrEqual(120);
 
+    await openRestActions();
     await userEvent.click(screen.getByTestId("rest-restart"));
 
     expect(readRest()).toBe(240);
+  });
+
+  it("puts focus on the bar once the rest is restarted, not on the page behind it", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await userEvent.click(await screen.findByTestId(`complete-set-${setIds[0]}`));
+    await openRestActions();
+    await userEvent.click(screen.getByTestId("rest-restart"));
+
+    expect(screen.queryByTestId("rest-restart")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("rest-toggle"));
   });
 });
 

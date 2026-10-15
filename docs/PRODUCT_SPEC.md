@@ -364,11 +364,15 @@ and the editor's week groups all read these weeks.
   one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
   select, previous values prefilled, add/remove set, substitution, pain flag,
   rest+work timers, resume, offline-safe state, visible sync state.
-- **Focus and overview**: the logger opens on one exercise at a time, with its
-  position in the workout, steppers to the one either side, and a switch to the
-  whole-workout list; the list offers a way back into any exercise. The two are
-  presentations of one session — row drafts, timers, group semantics and writes
-  are identical in both, and switching loses nothing.
+- **One exercise at a time, and the list**: the logger shows one exercise (or
+  one superset or circuit) on screen, with its position in the workout and
+  previous and next to walk it. A list sheet shows the whole day: tap an
+  exercise to go there, move one up or down, or skip one, which sends it to
+  the end of the walk where "Undo" puts it back. Skipping and reordering only
+  change the order the workout is walked in. They are kept in the browser tab
+  (not synced, not written to the queue) and forgotten when the workout is
+  finished or discarded; row drafts, timers, group semantics and writes are
+  the same whichever order is walked.
 - **Start destination**: `/workout` with nothing in progress is today's workout,
   ready to start, not a "nothing in progress" dead end.
 - **Modality UIs**: strength SET/LB/REPS/RIR · bodyweight SET/REPS/ADDED/RIR ·

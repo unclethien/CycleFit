@@ -15,46 +15,18 @@ export function capturedTargetFor(
   );
 }
 
-export function capturedTargetSummary(
-  snapshot: ExerciseTargetSnapshot,
-  unit: EntryUnit,
-): string {
-  const descriptions = snapshot.sets
-    .filter((set) => !set.isWarmup)
-    .map((set) => {
-      const value = set.values;
-      const load = (kg: number) => `${formatLoad(fromKilograms(kg, unit))} ${unit}`;
-      return (
-        [
-          value.loadKg === null ? null : load(value.loadKg),
-          value.addedLoadKg === null || value.addedLoadKg === value.loadKg
-            ? null
-            : `+${load(value.addedLoadKg)}`,
-          value.assistedLoadKg === null
-            ? null
-            : `${load(value.assistedLoadKg)} assistance`,
-          value.reps === null ? null : `${value.reps} reps`,
-          value.durationSeconds === null ? null : `${value.durationSeconds}s`,
-          value.distanceM === null ? null : `${value.distanceM} m`,
-        ]
-          .filter(Boolean)
-          .join(" × ") || "Unknown"
-      );
-    });
-  const unique = [...new Set(descriptions)];
-  return unique.length === 1 ? unique[0]! : unique.join("; ");
-}
-
 /**
  * The exercise's target in one line for its header — "3 × 6 · RIR 2",
  * "4 × 8 · 102.5 kg", "3 × 45 s". Read off the working sets captured at start,
  * counting a left/right pair once. A measurement the sets disagree on (a
  * pyramid's loads, say) is left out rather than shown for one set only, and
- * null means there is nothing all the sets share.
+ * null means there is nothing all the sets share. `effort: false` leaves the
+ * RIR/RPE part out, for a caller whose rows already carry it in a column.
  */
 export function targetLine(
   snapshot: Pick<ExerciseTargetSnapshot, "sets"> | null | undefined,
   unit: EntryUnit,
+  { effort = true }: { effort?: boolean } = {},
 ): string | null {
   const working = (snapshot?.sets ?? []).filter(
     (set) => !set.isWarmup && set.side !== "right",
@@ -94,7 +66,7 @@ export function targetLine(
       ? null
       : `+${load(addedKg)}`,
     assistedKg === null ? null : `${load(assistedKg)} assistance`,
-    rir !== null ? `RIR ${rir}` : rpe !== null ? `RPE ${rpe}` : null,
+    !effort ? null : rir !== null ? `RIR ${rir}` : rpe !== null ? `RPE ${rpe}` : null,
   ].filter((part): part is string => part !== null);
 
   return parts.length === 0 ? null : parts.join(" · ");

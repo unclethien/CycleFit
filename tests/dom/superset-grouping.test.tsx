@@ -43,6 +43,8 @@ let userId: string;
 let sessionId: string;
 let logIds: string[];
 let setIds: string[];
+/** Every set of every exercise, in order. */
+let roundSetIds: string[][];
 
 function goOffline(): void {
   vi.stubGlobal(
@@ -62,13 +64,19 @@ function snapshot(options: {
   kind?: "superset" | "circuit" | "normal";
   label?: string | null;
   rounds?: number | null;
+  /** Sets per exercise; one by default. */
+  setCount?: number;
 }): WorkoutSnapshotPayload {
   const { rows } = options;
   const exerciseIds = rows.map(() => newOperationId());
   const plannedIds = rows.map(() => newOperationId());
 
   logIds = rows.map(() => newOperationId());
-  setIds = rows.map(() => newOperationId());
+  const setCount = options.setCount ?? 1;
+  roundSetIds = rows.map(() =>
+    Array.from({ length: setCount }, () => newOperationId()),
+  );
+  setIds = roundSetIds.map((ids) => ids[0]!);
 
   return {
     activeSession: {
@@ -89,30 +97,28 @@ function snapshot(options: {
         substitutionReason: null,
         painFlag: false,
         notes: null,
-        setLogs: [
-          {
-            id: setIds[index]!,
-            exerciseLogId: logIds[index]!,
-            setNumber: 1,
-            isWarmup: false,
-            completed: false,
-            side: "both" as const,
-            loadKg: null,
-            addedLoadKg: null,
-            assistedLoadKg: null,
-            bodyweightKg: null,
-            reps: null,
-            durationSeconds: null,
-            distanceM: null,
-            speedKmh: null,
-            inclinePct: null,
-            rir: null,
-            rpe: null,
-            effortScale: null,
-            entryUnit: null,
-            completedAt: null,
-          },
-        ],
+        setLogs: roundSetIds[index]!.map((id, at) => ({
+          id,
+          exerciseLogId: logIds[index]!,
+          setNumber: at + 1,
+          isWarmup: false,
+          completed: false,
+          side: "both" as const,
+          loadKg: null,
+          addedLoadKg: null,
+          assistedLoadKg: null,
+          bodyweightKg: null,
+          reps: null,
+          durationSeconds: null,
+          distanceM: null,
+          speedKmh: null,
+          inclinePct: null,
+          rir: null,
+          rpe: null,
+          effortScale: null,
+          entryUnit: null,
+          completedAt: null,
+        })),
       })),
     },
     todayPlan: {
@@ -142,7 +148,7 @@ function snapshot(options: {
         position: index,
         groupId: row.groupPosition === null ? null : GROUP_ID,
         groupPosition: row.groupPosition,
-        sets: 1,
+        sets: setCount,
         repMin: 8,
         repMax: null,
         targetLoadKg: null,
@@ -301,8 +307,8 @@ describe("a superset on the logger", () => {
     expect(screen.queryByTestId(`partner-${logIds[0]}`)).toBeNull();
 
     // Two ungrouped exercises are two units, so the second is a page away in
-    // the focused view. Asked for explicitly rather than assumed on screen.
-    await userEvent.click(screen.getByTestId("pick-workout-view-overview"));
+    // the focused view. Walked to explicitly rather than assumed on screen.
+    await userEvent.click(screen.getByTestId("focus-next"));
 
     expect(screen.getByTestId(`exercise-${logIds[1]}`).hidden).toBe(false);
     expect(screen.queryByTestId(`partner-${logIds[1]}`)).toBeNull();
@@ -314,6 +320,51 @@ describe("a superset on the logger", () => {
 
     await screen.findByTestId(`exercise-${logIds[0]}`);
     expect(screen.queryByTestId(`group-${GROUP_ID}`)).toBeNull();
+  });
+});
+
+/**
+ * The steppers follow the turn. Sets alternate inside a superset, so the
+ * partner owed the next set is the one that opens, not the first exercise with
+ * anything left.
+ */
+describe("the open set in a superset", () => {
+  const open = (setId: string | undefined): string | null =>
+    screen.getByTestId(`set-row-${setId}`).getAttribute("data-open");
+
+  it("opens the first partner's first set, and only that one", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await screen.findByTestId(`exercise-${logIds[0]}`);
+    expect(open(roundSetIds[0]![0])).toBe("true");
+    expect(open(roundSetIds[1]![0])).toBe("false");
+  });
+
+  it("hands the steppers to the partner owed the same round", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+
+    await waitFor(() => expect(open(roundSetIds[1]![0])).toBe("true"));
+    expect(open(roundSetIds[0]![1])).toBe("false");
+  });
+
+  it("comes back to the first partner's next set when the round is level", async () => {
+    await cache(snapshot({ rows: PAIR, setCount: 2 }));
+    renderLogger();
+
+    await userEvent.click(
+      await screen.findByTestId(`complete-set-${roundSetIds[0]![0]}`),
+    );
+    await waitFor(() => expect(open(roundSetIds[1]![0])).toBe("true"));
+    await userEvent.click(screen.getByTestId(`complete-set-${roundSetIds[1]![0]}`));
+
+    await waitFor(() => expect(open(roundSetIds[0]![1])).toBe("true"));
+    expect(open(roundSetIds[1]![1])).toBe("false");
   });
 });
 
