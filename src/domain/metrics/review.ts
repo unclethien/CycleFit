@@ -134,7 +134,6 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
     facts.push({
       modality: planned.modality,
       sessions: sessions.length,
-      effort,
       loadLogged: hasLoggedLoad(rows),
     });
 
@@ -162,6 +161,7 @@ export function computeReview(input: ReviewCycleInput): ReviewComputation {
     records: Math.max(0, Math.trunc(input.records)),
     missingData: computeMissingData({
       exercises: facts,
+      effort: summariseEffort([...rowsByExercise.values()].flat()),
       checkins: checkinsInWindow(input).length,
     }),
   };

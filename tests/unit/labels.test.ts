@@ -11,13 +11,11 @@ import {
   TRAINING_CYCLE_STATUS_LABELS,
 } from "@/lib/cycles/labels";
 import {
-  EFFORT_SCALE_LABELS,
   NOVELTY_PREFERENCE_LABELS,
   TRAINING_EXPERIENCE_LABELS,
   UNIT_SYSTEM_LABELS,
 } from "@/lib/onboarding/labels";
 import {
-  EFFORT_SCALES,
   NOVELTY_PREFERENCES,
   TRAINING_EXPERIENCES,
   UNIT_SYSTEMS,
@@ -33,7 +31,6 @@ import {
 
 const MAPS: [string, readonly string[], Record<string, unknown>][] = [
   ["unit systems", UNIT_SYSTEMS, UNIT_SYSTEM_LABELS],
-  ["effort scales", EFFORT_SCALES, EFFORT_SCALE_LABELS],
   ["training experience", TRAINING_EXPERIENCES, TRAINING_EXPERIENCE_LABELS],
   ["variety", NOVELTY_PREFERENCES, NOVELTY_PREFERENCE_LABELS],
   ["group kinds", EXERCISE_GROUP_KINDS, EXERCISE_GROUP_KIND_LABELS],

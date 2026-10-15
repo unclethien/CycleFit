@@ -1,4 +1,11 @@
-import { FEEL_TAPS_SINCE, feelOf, rirOf, type Feel } from "./effort";
+import {
+  FEEL_DROP_WHY,
+  FEEL_HOLD_WHY,
+  FEEL_TAPS_SINCE,
+  feelOf,
+  rirOf,
+  type Feel,
+} from "./effort";
 import type { HistorySession } from "./from-cyclefit";
 import {
   configTarget,
@@ -28,16 +35,6 @@ import { modeOf } from "./policies";
  * Misses, stall countdowns, deloads, pain and ungradable history are the
  * engine's and the pain rule's, untouched.
  */
-
-/** Said instead of the engine's reason when a Hard last set holds the weight. */
-export const FEEL_HOLD_WHY =
-  "Your last set felt hard — same weight until it feels right.";
-
-/**
- * The template for the drop; `{0}` is the step and `{1}` the unit. Matched by
- * identity in the review, like `PAIN_HOLD_WHY`, so keep the one string.
- */
-export const FEEL_DROP_WHY = "Hard two workouts running — down {0} {1}.";
 
 type Performed = {
   session: ReturnType<typeof readSession>;

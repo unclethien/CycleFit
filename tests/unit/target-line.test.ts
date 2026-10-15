@@ -67,14 +67,12 @@ function snapshot(sets: TargetSet[]): ExerciseTargetSnapshot {
 }
 
 describe("targetLine", () => {
-  it("states sets, reps and effort", () => {
-    const sets = [1, 2, 3].map((n) => set(n, { reps: 6, rir: 2 }));
-    expect(targetLine(snapshot(sets), "kg")).toBe("3 × 6 · RIR 2");
-  });
+  it("states sets and reps, and never an effort the sets carry", () => {
+    const rated = [1, 2, 3].map((n) => set(n, { reps: 6, rir: 2 }));
+    expect(targetLine(snapshot(rated), "kg")).toBe("3 × 6");
 
-  it("leaves the effort out when a column already says it", () => {
-    const sets = [1, 2, 3].map((n) => set(n, { reps: 6, loadKg: 60, rir: 2 }));
-    expect(targetLine(snapshot(sets), "kg", { effort: false })).toBe("3 × 6 · 60 kg");
+    const loaded = [1, 2, 3].map((n) => set(n, { reps: 6, loadKg: 60, rpe: 8 }));
+    expect(targetLine(snapshot(loaded), "kg")).toBe("3 × 6 · 60 kg");
   });
 
   it("adds the load in the user's unit", () => {
@@ -90,7 +88,7 @@ describe("targetLine", () => {
         set(n, { reps: 12, rpe: 8 }, { side: "right" }),
       ]),
     ];
-    expect(targetLine(snapshot(sets), "kg")).toBe("2 × 12 · RPE 8");
+    expect(targetLine(snapshot(sets), "kg")).toBe("2 × 12");
   });
 
   it("states a timed hold in seconds", () => {

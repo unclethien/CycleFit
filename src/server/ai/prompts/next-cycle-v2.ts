@@ -45,6 +45,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  */
 
 /**
+ * Version eight stops mentioning a scale: the shared rule 5 asks for targetRir
+ * and a null targetRpe, and the profile block no longer carries the stored
+ * scale. Nothing about how a next cycle picks its targets changed.
+ *
  * Version seven carries the new rule 9: a day is measured with a setup
  * allowance per exercise, warm-up sets on the first lift of each main pattern
  * and a default rest where none is written, and is asked to land between 80%
@@ -81,7 +85,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * in the run history is traced to the prompt that asked for it rather than to
  * whatever this file says today.
  */
-export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v7";
+export const NEXT_CYCLE_PROMPT_VERSION = "next-cycle-v8";
 
 export function buildNextCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   const { review } = input;

@@ -72,7 +72,7 @@ function ReviewBody({
           {review.metrics.exercises.length === 0 ? null : (
             <span className="nx-ledger-figs" aria-hidden="true">
               <span>Sets</span>
-              <span>Effort</span>
+              <span>Feel</span>
               <span>Stalls</span>
             </span>
           )}

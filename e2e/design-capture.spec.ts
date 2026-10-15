@@ -1921,7 +1921,6 @@ test.describe("onboarding", () => {
     await page.getByTestId("onboarding-next").click();
     await expect(page.getByTestId("onboarding-step")).toContainText("Step 2 of 4");
     await capture(page, "onboarding", "your-week-empty");
-    await page.getByTestId("pick-effort-scale-rir").click();
     for (const weekday of [1, 3, 5]) {
       await page.getByTestId(`pick-day-${String(weekday)}`).click();
     }

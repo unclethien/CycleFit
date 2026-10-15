@@ -61,7 +61,6 @@ export function yourWeekSummary(answers: Answers): string {
   const days = [...new Set(answers.availableDays ?? [])].sort((a, b) => a - b);
   const perWeek = answers.workoutsPerWeek;
   return join([
-    answers.effortScale ? answers.effortScale.toUpperCase() : null,
     days.length === 0 ? null : days.map((day) => SHORT_DAYS[day] ?? "").join(" "),
     perWeek === null || perWeek === undefined
       ? "every available day"

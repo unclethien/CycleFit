@@ -48,7 +48,11 @@ export const preferencesSchema = z
     workoutsPerWeek: workoutsPerWeekSchema,
     unitSystem: z.enum(UNIT_SYSTEMS, { error: "Pick a unit system." }),
 
-    effortScale: z.enum(EFFORT_SCALES, { error: "Pick how you rate effort." }),
+    // No screen sets this any more. An older client may still send it; omission
+    // preserves what is stored.
+    effortScale: z
+      .enum(EFFORT_SCALES, { error: "Pick how you rate effort." })
+      .optional(),
 
     restTimerDefaultSeconds: z
       .int({ error: "Rest is a whole number of seconds." })

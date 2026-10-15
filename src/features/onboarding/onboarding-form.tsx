@@ -77,13 +77,7 @@ const STEPS = [
   },
   {
     title: "Your week",
-    fields: [
-      "effortScale",
-      "availableDays",
-      "workoutsPerWeek",
-      "maxWorkoutMinutes",
-      "includeCardio",
-    ],
+    fields: ["availableDays", "workoutsPerWeek", "maxWorkoutMinutes", "includeCardio"],
   },
   { title: "Equipment", fields: ["equipmentSlugs", "restrictions"] },
   { title: "Start", fields: ["noveltyPreference"] },
@@ -144,7 +138,6 @@ export function OnboardingForm({
     // existing answers. A blank form here would submit blanks over them.
     defaultValues: {
       unitSystem: state.unitSystem,
-      effortScale: state.effortScale,
       noveltyPreference: state.noveltyPreference,
       primaryGoal: state.primaryGoal ?? "",
       trainingExperience: state.trainingExperience ?? "beginner",

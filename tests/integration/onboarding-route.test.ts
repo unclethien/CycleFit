@@ -202,6 +202,19 @@ describe("GET /api/onboarding/status", () => {
 });
 
 describe("PUT /api/onboarding", () => {
+  it("keeps the stored effort scale when the answer omits it", async () => {
+    const { effortScale: _scale, ...withoutScale } = validInput();
+    const response = await PUT(put(withoutScale));
+    expect(response.status).toBe(200);
+
+    const [profile] = await db
+      .select({ effortScale: userProfiles.effortScale })
+      .from(userProfiles)
+      .where(eq(userProfiles.userId, signedInUser.id));
+    // The column's registration default: nothing asks for it any more.
+    expect(profile?.effortScale).toBe("rir");
+  });
+
   it("writes the profile, the equipment and the restrictions together", async () => {
     const response = await PUT(put(validInput()));
     expect(response.status).toBe(200);

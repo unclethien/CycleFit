@@ -371,6 +371,55 @@ describe("the Start tab's briefing", () => {
     ).toContain("3 × 5 · 225 lb");
   });
 
+  it("counts a step down for two Hard workouts apart from a stalled deload", async () => {
+    const base = snapshot();
+    const prescribed = (kind: string, why: [string, ...(string | number)[]]) => ({
+      ...plannedExercise(),
+      prescription: {
+        policy: "linear",
+        kind,
+        unit: "kg",
+        weight: 90,
+        reps: 5,
+        sets: 3,
+        seconds: null,
+        why,
+      },
+    });
+    const stalled = prescribed("deload", [
+      "Stalled {0} sessions — deload to {1} {2}.",
+      3,
+      90,
+      "kg",
+    ]);
+    const stepped = {
+      ...prescribed("deload", ["Hard two workouts running — down {0} {1}.", 2.5, "kg"]),
+      exerciseId: OTHER_ID,
+      position: 1,
+    };
+    renderLogger(
+      snapshot({
+        todayPlan: { ...base.todayPlan, plannedExercises: [stalled, stepped] },
+        exerciseNames: [
+          { id: EXERCISE_ID, name: "Back Squat", modality: "strength" },
+          { id: OTHER_ID, name: "Leg Press", modality: "strength" },
+        ],
+      }),
+    );
+
+    const stalledRow = await screen.findByTestId(`today-exercise-${stalled.id}`);
+    expect(within(stalledRow).getByTestId(`start-kind-${stalled.id}`).textContent).toBe(
+      "↓ Deload",
+    );
+    const steppedRow = screen.getByTestId(`today-exercise-${stepped.id}`);
+    expect(within(steppedRow).getByTestId(`start-kind-${stepped.id}`).textContent).toBe(
+      "↓ Down a step",
+    );
+    expect(screen.getByTestId("start-kinds").textContent).toBe(
+      "1 deload · 1 step down",
+    );
+  });
+
   it("pins Start in the dock, ahead of the alternatives", async () => {
     renderLogger(longDay());
 

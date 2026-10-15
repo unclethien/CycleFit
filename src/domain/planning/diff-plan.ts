@@ -1,8 +1,9 @@
 import { PLANNED_EXERCISE_SOURCES } from "@/lib/cycles/plan-input";
 import {
   DIFF_TARGET_FIELDS,
+  isShownTargetField,
   PLAN_DIFF_SCHEMA_VERSION,
-  type DiffTargetField,
+  type ShownTargetField,
   type DiffTargets,
   type PlanDiff,
   type PlanDiffChange,
@@ -31,26 +32,29 @@ import type { PlanDraftDay, PlanDraftExercise, PlanDraftPayload } from "./contra
 /** A week is the unit a user's available weekdays are stated in. */
 const WEEK_DAYS = 7;
 
+/** What authorised a change: the move and the reason the review gave for it. */
+export type DiffAction = { kind: string; reasonCode: string };
+
 /** The lookups every change needs, carried together rather than threaded twice. */
 type DiffContext = {
   names: ReadonlyMap<string, string>;
-  actionKinds?: ReadonlyMap<string, string> | undefined;
+  actions?: ReadonlyMap<string, DiffAction> | undefined;
 };
 
 /**
  * @param previous The finished cycle as a payload, rotated onto the new start.
  * @param names Exercise ids to names; the payloads carry ids only.
- * @param actionKinds `allowedActionId` to action kind, so a card can say which
- *   move authorised a change. Omitted where the actions are not to hand; the
- *   kind then reads as null rather than as a guess.
+ * @param actions `allowedActionId` to the move and its reason, so a card can say
+ *   which move authorised a change and why. Omitted where the actions are not to
+ *   hand; the kind and reason then read as null rather than as a guess.
  */
 export function diffPlans(
   previous: PlanDraftPayload,
   next: PlanDraftPayload,
   names: ReadonlyMap<string, string>,
-  actionKinds?: ReadonlyMap<string, string>,
+  actions?: ReadonlyMap<string, DiffAction>,
 ): PlanDiff {
-  const input: DiffContext = { names, actionKinds };
+  const input: DiffContext = { names, actions };
   const previousDays = byOffset(previous.days);
   const nextDays = byOffset(next.days);
   const moves = findMoves(previousDays, nextDays);
@@ -171,7 +175,7 @@ function dayChanges(
           ? {
               kind: "kept",
               ...named(exercise, input.names),
-              allowedActionKind: actionKind(exercise, input.actionKinds),
+              ...actionOf(exercise, input.actions),
               explanation: exercise.explanation,
             }
           : {
@@ -180,7 +184,7 @@ function dayChanges(
               before: targetsOf(before),
               after,
               fields,
-              allowedActionKind: actionKind(exercise, input.actionKinds),
+              ...actionOf(exercise, input.actions),
               explanation: exercise.explanation,
             },
       );
@@ -258,8 +262,10 @@ function summarize(days: readonly PlanDiffDay[]): PlanDiff["summary"] {
   return summary;
 }
 
-function changedFields(before: DiffTargets, after: DiffTargets): DiffTargetField[] {
-  return DIFF_TARGET_FIELDS.filter((field) => before[field] !== after[field]);
+function changedFields(before: DiffTargets, after: DiffTargets): ShownTargetField[] {
+  return DIFF_TARGET_FIELDS.filter(isShownTargetField).filter(
+    (field) => before[field] !== after[field],
+  );
 }
 
 function targetsOf(exercise: PlanDraftExercise): DiffTargets {
@@ -304,12 +310,18 @@ function named(
   };
 }
 
-function actionKind(
+function actionOf(
   exercise: PlanDraftExercise,
-  actionKinds: ReadonlyMap<string, string> | undefined,
-): string | null {
-  if (exercise.allowedActionId === null) return null;
-  return actionKinds?.get(exercise.allowedActionId) ?? null;
+  actions: ReadonlyMap<string, DiffAction> | undefined,
+): { allowedActionKind: string | null; allowedActionReason: string | null } {
+  const action =
+    exercise.allowedActionId === null
+      ? undefined
+      : actions?.get(exercise.allowedActionId);
+  return {
+    allowedActionKind: action?.kind ?? null,
+    allowedActionReason: action?.reasonCode ?? null,
+  };
 }
 
 function byOffset(days: readonly PlanDraftDay[]): Map<number, PlanDraftDay> {

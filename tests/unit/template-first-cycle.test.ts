@@ -485,12 +485,12 @@ describe("templateFirstCycle", () => {
     expect(push?.targetDurationSeconds).toBeNull();
   });
 
-  it("uses the effort scale the user chose", () => {
+  it("targets a RIR whatever scale the profile still stores", () => {
     const draft = templateFirstCycle(profile({ effortScale: "rpe" }), POOL, STARTS_ON);
     const push = draft.days[0]?.exercises[0];
 
-    expect(push?.targetRpe).toBe(8);
-    expect(push?.targetRir).toBeNull();
+    expect(push?.targetRir).toBe(2);
+    expect(push?.targetRpe).toBeNull();
   });
 
   it("warns about an empty bucket instead of failing", () => {

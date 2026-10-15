@@ -24,21 +24,28 @@ export type ReviewMissingDatum = (typeof REVIEW_MISSING_DATA)[number];
 export type EffortSummary = {
   /** Mean effort in RIR to one decimal, or null when nothing was rated. */
   avgRir: number | null;
-  /** Performed working sets: the ones that could have carried a rating. */
-  ratableSets: number;
-  ratedSets: number;
+  /** Workouts that performed a working set: the ones that could have been rated. */
+  ratableWorkouts: number;
+  /** Workouts where at least one performed working set carries a rating. */
+  ratedWorkouts: number;
 };
 
-/** Half. Below this an average says more about which sets got tapped. */
+/** Half. Below this an average says more about which workouts got a tap. */
 const RATED_SHARE = 0.5;
 
+/**
+ * A rating is an optional tap after a set, so a workout counts as rated when any
+ * of its performed working sets has one. Counting sets would flag effort as
+ * missing for a lifter who taps once a workout, which is exactly how the taps
+ * are meant to be used.
+ */
 export function summariseEffort(rows: readonly ReviewHistoryRow[]): EffortSummary {
   const ratable = rows.filter(isCompletedWorkingSet);
   const rated = ratable.filter((set) => rirOf(set) !== null);
   return {
     avgRir: toScale("rir", avgRir(rated)),
-    ratableSets: ratable.length,
-    ratedSets: rated.length,
+    ratableWorkouts: new Set(ratable.map((set) => set.sessionId)).size,
+    ratedWorkouts: new Set(rated.map((set) => set.sessionId)).size,
   };
 }
 
@@ -62,7 +69,6 @@ export type ExerciseEffortFacts = {
   modality: ExerciseModality;
   /** Completed sessions the exercise was performed in. */
   sessions: number;
-  effort: EffortSummary;
   loadLogged: boolean;
 };
 
@@ -71,22 +77,21 @@ export type ExerciseEffortFacts = {
  * review always lists it the same way.
  *
  * Each is reported only where it could have been recorded: effort when
- * something was performed and fewer than half of it was rated, load when a
+ * something was performed and fewer than half of its workouts were rated, load when a
  * loadable exercise was performed with no load on it, check-ins when the window
  * holds none.
+ *
+ * `effort` is the whole window's `summariseEffort`, taken over every performed
+ * row at once: a workout is one workout however many exercises it held, so
+ * adding up per-exercise counts would make a lifter who taps once a workout look
+ * unrated on any lift list longer than two.
  */
 export function computeMissingData(input: {
   exercises: readonly ExerciseEffortFacts[];
+  effort: Pick<EffortSummary, "ratableWorkouts" | "ratedWorkouts">;
   checkins: number;
 }): ReviewMissingDatum[] {
-  const ratable = input.exercises.reduce(
-    (total, exercise) => total + exercise.effort.ratableSets,
-    0,
-  );
-  const rated = input.exercises.reduce(
-    (total, exercise) => total + exercise.effort.ratedSets,
-    0,
-  );
+  const { ratableWorkouts: ratable, ratedWorkouts: rated } = input.effort;
 
   const missing = new Set<ReviewMissingDatum>();
   if (ratable > 0 && rated < ratable * RATED_SHARE) missing.add("effort");

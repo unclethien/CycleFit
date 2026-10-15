@@ -17,10 +17,12 @@ import {
   FEEL_TAPS_SINCE,
   HARD_BELOW_RIR,
   feelOf,
+  feelOfAverage,
   isHardSet,
   rirForFeel,
   rirOf,
   stepEffort,
+  targetRirOf,
   toScale,
 } from "@/domain/progression/effort";
 
@@ -149,6 +151,59 @@ describe("feelOf", () => {
     expect(rirForFeel("easy")).toBe(4);
     for (const feel of ["hard", "right", "easy"] as const)
       expect(feelOf({ rir: rirForFeel(feel) })).toBe(feel);
+  });
+});
+
+describe("feelOfAverage", () => {
+  it("rounds a mean to the nearest tap value: Hard 0, Right 2, Easy 4", () => {
+    const edges: [number, "hard" | "right" | "easy"][] = [
+      [0, "hard"],
+      [0.99, "hard"],
+      [1, "right"],
+      [1.5, "right"],
+      [2, "right"],
+      [2.99, "right"],
+      [3, "easy"],
+      [4, "easy"],
+      [7, "easy"],
+    ];
+    for (const [mean, feel] of edges)
+      expect(feelOfAverage(mean), `mean ${mean}`).toBe(feel);
+  });
+
+  it("does not lean Hard the way a single set does: one Hard and three Right is Right", () => {
+    // Mean RIR (0 + 2 + 2 + 2) / 4 = 1.5.
+    expect(feelOf({ rir: 1.5 })).toBe("hard");
+    expect(feelOfAverage(1.5)).toBe("right");
+  });
+
+  it("calls nothing rated nothing", () => {
+    expect(feelOfAverage(null)).toBeNull();
+    expect(feelOfAverage(undefined)).toBeNull();
+  });
+});
+
+describe("targetRirOf", () => {
+  it("keeps a plan's own RIR target", () => {
+    expect(targetRirOf({ targetRir: 2, targetRpe: null })).toBe(2);
+    expect(targetRirOf({ targetRir: 0, targetRpe: 8 })).toBe(0);
+  });
+
+  it("converts an old RPE target to RIR", () => {
+    expect(targetRirOf({ targetRir: null, targetRpe: 8 })).toBe(2);
+    expect(targetRirOf({ targetRir: null, targetRpe: 10 })).toBe(0);
+    expect(targetRirOf({ targetRir: null, targetRpe: 6 })).toBe(4);
+  });
+
+  it("rounds a half-step RPE to a whole RIR, since the plan column holds integers", () => {
+    expect(Number.isInteger(targetRirOf({ targetRir: null, targetRpe: 8.5 }))).toBe(
+      true,
+    );
+    expect(targetRirOf({ targetRir: null, targetRpe: 8.5 })).toBe(2);
+  });
+
+  it("stays empty when neither was set", () => {
+    expect(targetRirOf({ targetRir: null, targetRpe: null })).toBeNull();
   });
 });
 

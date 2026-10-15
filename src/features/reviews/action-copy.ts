@@ -4,7 +4,7 @@ import {
   type ReviewExerciseStatus,
   type REVIEW_MISSING_DATA,
 } from "@/lib/reviews/contract";
-import { KIND_CHIP } from "@/lib/progression/why-copy";
+import { chipOf, type Why } from "@/lib/progression/why-copy";
 
 /**
  * The words the review screen puts on the engine's vocabulary.
@@ -39,6 +39,22 @@ export const ALLOWED_ACTION_LABELS: Record<AllowedActionKind, string> = {
   no_change: "Leave it as it is",
 };
 
+/** The same step down, said as the lifter earned it when two Hard workouts did. */
+const FEEL_DROP_LABEL = "Down a step";
+
+/**
+ * The label for one move. A weight cut for a Hard last set is the lifter's own
+ * say, so it is not called a deload; every other move keeps its kind's label.
+ */
+export function actionLabel(action: {
+  action: AllowedActionKind;
+  reasonCode: string;
+}): string {
+  return action.action === "decrease_weight" && action.reasonCode === "felt_hard"
+    ? FEEL_DROP_LABEL
+    : ALLOWED_ACTION_LABELS[action.action];
+}
+
 /** What an action applies to, as the heading above its group. */
 export const ALLOWED_ACTION_SCOPE_LABELS: Record<AllowedActionScope, string> = {
   exercise: "Per exercise",
@@ -54,8 +70,11 @@ export const ALLOWED_ACTION_SCOPE_LABELS: Record<AllowedActionScope, string> = {
  * Pain is not a prescription — a pain flag stops the engine being consulted at
  * all — so it gets its own chip rather than being dressed up as a hold.
  */
-export function statusChip(status: ReviewExerciseStatus): string | null {
-  return status === "pain" ? "Pain" : KIND_CHIP[status];
+export function statusChip(
+  status: ReviewExerciseStatus,
+  why: Why | null = null,
+): string | null {
+  return status === "pain" ? "Pain" : chipOf({ kind: status, why });
 }
 
 /** What the user never recorded, as the sentence that says so. */

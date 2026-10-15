@@ -3,16 +3,19 @@
 import { useState } from "react";
 
 import { Button } from "@/components/nx";
-import { ALLOWED_ACTION_LABELS } from "@/features/reviews/action-copy";
+import { actionLabel } from "@/features/reviews/action-copy";
 import {
   DIFF_TARGET_FIELDS,
+  isShownTargetField,
   type DiffTargetField,
   type DiffTargets,
   type PlanDiff,
   type PlanDiffChange,
   type PlanDiffDay,
+  type ShownTargetField,
 } from "@/lib/cycles/plan-diff";
 import { PROGRESSION_STRATEGY_LABELS } from "@/lib/cycles/labels";
+import { ALLOWED_ACTION_KINDS } from "@/lib/reviews/contract";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 
 /**
@@ -82,26 +85,30 @@ const DAY_KIND_LABELS: Record<PlanDiffDay["kind"], string> = {
   workout_to_rest: "Now a rest day",
 };
 
-const TARGET_LABELS: Record<DiffTargetField, string> = {
+const TARGET_LABELS: Record<ShownTargetField, string> = {
   sets: "Sets",
   repMin: "Min reps",
   repMax: "Max reps",
   targetDurationSeconds: "Time",
   targetLoadKg: "Load",
-  targetRir: "RIR",
-  targetRpe: "RPE",
   progressionStrategy: "Progression",
 };
 
 /**
- * The action labels, read by the diff's own `string`.
+ * The chip for the move a change was made under, from the diff's own text.
  *
- * The stored diff names the action kind as text, not as the contract's union —
- * a draft written by an older build could name a kind this one has renamed —
- * so the lookup is total over strings and an unrecognised kind simply gets no
- * chip instead of putting a wire value on screen.
+ * The stored diff names the action kind as a string, not as the contract's
+ * union — a draft written by an older build could name a kind this one has
+ * renamed — so an unrecognised kind simply gets no chip instead of putting a
+ * wire value on screen. The reason travels with it because a weight cut the
+ * lifter earned by tapping Hard is "Down a step", not a deload.
  */
-const ACTION_LABELS: Record<string, string | undefined> = ALLOWED_ACTION_LABELS;
+function actionChip(kind: string | null, reason: string | null | undefined) {
+  const known = ALLOWED_ACTION_KINDS.find((candidate) => candidate === kind);
+  return known === undefined
+    ? null
+    : actionLabel({ action: known, reasonCode: reason ?? "" });
+}
 
 const STRATEGY_LABELS: Record<string, string | undefined> = PROGRESSION_STRATEGY_LABELS;
 
@@ -130,8 +137,8 @@ function formatTarget(
 }
 
 /** Which fields a card states for a whole bundle: the ones that carry a value. */
-function statedFields(targets: DiffTargets): DiffTargetField[] {
-  return DIFF_TARGET_FIELDS.filter((field) =>
+function statedFields(targets: DiffTargets): ShownTargetField[] {
+  return DIFF_TARGET_FIELDS.filter(isShownTargetField).filter((field) =>
     field === "progressionStrategy" ? true : targets[field] !== null,
   );
 }
@@ -208,7 +215,7 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
 
   return (
     <dl className="nx-change-fields">
-      {change.fields.map((field) => (
+      {change.fields.filter(isShownTargetField).map((field) => (
         <TargetRow
           key={field}
           label={TARGET_LABELS[field]}
@@ -221,11 +228,9 @@ function ChangeTargets({ change, unit }: { change: PlanDiffChange; unit: EntryUn
 }
 
 function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }) {
-  const actionLabel =
+  const chip =
     change.kind === "targets" || change.kind === "kept"
-      ? change.allowedActionKind === null
-        ? null
-        : (ACTION_LABELS[change.allowedActionKind] ?? null)
+      ? actionChip(change.allowedActionKind, change.allowedActionReason)
       : null;
   const explanation = change.kind === "removed" ? null : change.explanation;
   /**
@@ -250,7 +255,7 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
       <div className="nx-change-head">
         <span className="nx-change-name">{change.name}</span>
         <span className={CHANGE_TONE[change.kind]}>{CHANGE_CHIP[change.kind]}</span>
-        {actionLabel === null ? null : <span className="nx-chip">{actionLabel}</span>}
+        {chip === null ? null : <span className="nx-chip">{chip}</span>}
         {fromInbox ? <span className="nx-chip nx-chip-up">From your inbox</span> : null}
         {refreshed ? (
           <span className="nx-chip nx-chip-up" data-testid="plan-diff-refreshed">
@@ -264,6 +269,15 @@ function ChangeRow({ change, unit }: { change: PlanDiffChange; unit: EntryUnit }
       )}
     </li>
   );
+}
+
+/**
+ * A targets card whose every changed field is one no screen shows would be a
+ * heading over an empty list. A diff stored when an effort target was still a
+ * plan field can hold exactly that, so the card is left out.
+ */
+function isVisible(change: PlanDiffChange): boolean {
+  return change.kind !== "targets" || change.fields.some(isShownTargetField);
 }
 
 function DayCard({
@@ -338,7 +352,9 @@ export function PlanDiffPanel({
   const days = diff.days
     .map((day) => ({
       day,
-      changes: day.changes.filter((change) => showKept || change.kind !== "kept"),
+      changes: day.changes.filter(
+        (change) => isVisible(change) && (showKept || change.kind !== "kept"),
+      ),
     }))
     .filter((entry) => entry.changes.length > 0);
 

@@ -27,6 +27,10 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * The first-cycle prompt, versioned because `ai_runs.prompt_version` is how a
  * run that produced a bad plan is traced back to the words that asked for it.
  *
+ * Version ten stops mentioning a scale. Every lifter rates a set Hard, Right
+ * or Easy, which is saved as reps in reserve, so rule 5 asks for targetRir and
+ * a null targetRpe, and the profile block no longer carries the stored scale.
+ *
  * Version nine measures a day the way a gym session runs: rule 9 now counts a
  * setup allowance per exercise, warm-up sets on the first lift of each main
  * pattern and a default rest where none is written, and asks for a day
@@ -76,7 +80,7 @@ import { BLOCK, sanitizeUserText } from "@/server/ai/prompts/user-data-block";
  * the system message says plainly that nothing inside is an instruction.
  */
 
-export const PROMPT_VERSION = "first-cycle-v9";
+export const PROMPT_VERSION = "first-cycle-v10";
 
 export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage[] {
   return [
@@ -94,7 +98,7 @@ export function buildFirstCycleMessages(input: PlanGenerationInput): ChatMessage
  */
 export function firstCycleProfileData(
   profile: PlannerProfile,
-): Record<(typeof PLANNER_PROFILE_FIELDS)[number], unknown> {
+): Record<Exclude<(typeof PLANNER_PROFILE_FIELDS)[number], "effortScale">, unknown> {
   return {
     goal: sanitizeUserText(profile.goal),
     experience: profile.experience,
@@ -104,7 +108,6 @@ export function firstCycleProfileData(
     // Whether the app adds cardio, not merely whether it was asked for: a
     // session too short to hold it is planned without it.
     includeCardio: wantsCardio(profile),
-    effortScale: profile.effortScale,
     noveltyPreference: profile.noveltyPreference,
     unitSystem: profile.unitSystem,
     restrictions: profile.restrictions.map((restriction) => ({

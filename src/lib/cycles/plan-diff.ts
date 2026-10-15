@@ -41,6 +41,18 @@ export const DIFF_TARGET_FIELDS = [
 
 export type DiffTargetField = (typeof DIFF_TARGET_FIELDS)[number];
 
+/**
+ * The fields a card states and a change is counted on. The effort targets stay
+ * in the stored shape so a diff written earlier still parses, but no screen sets
+ * or shows them: every lifter rates a set Hard, Right or Easy, so a plan that
+ * moved only its effort target has not changed in any way a person can see.
+ */
+export type ShownTargetField = Exclude<DiffTargetField, "targetRir" | "targetRpe">;
+
+export function isShownTargetField(field: DiffTargetField): field is ShownTargetField {
+  return field !== "targetRir" && field !== "targetRpe";
+}
+
 export const diffTargetsSchema = z.strictObject({
   sets: z.int().nullable(),
   repMin: z.int().nullable(),
@@ -99,12 +111,24 @@ export const planDiffChangeSchema = z.discriminatedUnion("kind", [
     /** The `DIFF_TARGET_FIELDS` keys whose values differ, in that order. */
     fields: z.array(z.enum(DIFF_TARGET_FIELDS)),
     allowedActionKind: z.string().nullable(),
+    /**
+     * The review's reason for that move, so a card can tell a weight cut the
+     * lifter asked for ("felt_hard") from a deload. Optional because a diff
+     * stored before the field existed carries none and still renders.
+     */
+    allowedActionReason: z.string().nullable().optional(),
     explanation: z.string(),
   }),
   z.strictObject({
     kind: z.literal("kept"),
     ...exerciseChange,
     allowedActionKind: z.string().nullable(),
+    /**
+     * The review's reason for that move, so a card can tell a weight cut the
+     * lifter asked for ("felt_hard") from a deload. Optional because a diff
+     * stored before the field existed carries none and still renders.
+     */
+    allowedActionReason: z.string().nullable().optional(),
     explanation: z.string(),
   }),
   z.strictObject({

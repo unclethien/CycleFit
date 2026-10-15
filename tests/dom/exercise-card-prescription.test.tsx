@@ -323,6 +323,19 @@ describe("a prescribed exercise", () => {
     expect(deloadChip.className).toContain("warn");
   });
 
+  it("calls a step down for two Hard workouts a step down, not a deload", async () => {
+    const DROP: Prescription = {
+      ...UP,
+      kind: "deload",
+      why: ["Hard two workouts running — down {0} {1}.", 2.5, "kg"],
+    };
+    await renderWith(DROP);
+    const chip = (await screen.findByTestId(`prescription-${logId}`)) as HTMLElement;
+    expect(chip.textContent).toBe("↓ Down a step");
+    // Still a caution in the same tone: the weight does come down.
+    expect(chip.className).toContain("warn");
+  });
+
   it("renders hold with plain tone, no warn", async () => {
     // Hold is neutral and carries no warn tone.
     const HOLD: Prescription = { ...UP, kind: "hold" };

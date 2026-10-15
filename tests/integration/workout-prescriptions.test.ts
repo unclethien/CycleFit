@@ -3,7 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 import { FEEL_TAPS_SINCE } from "@/domain/progression/effort";
-import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/feel-rule";
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
 import { db, pool } from "@/server/db/client";
 import { exercises, plannedExercises, userProfiles, users } from "@/server/db/schema";
 import { findPlannedExercises } from "@/server/repositories/cycles";

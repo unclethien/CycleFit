@@ -39,8 +39,9 @@ true but secondary.)
   Pending Sync, Sync Failed) must never claim server persistence for
   local-only data.
 - One-handed use between sets, often with the phone on a bench or rack.
-- Units: kilograms or pounds per profile; effort as RIR or RPE per profile;
-  unilateral exercises log left and right.
+- Units: kilograms or pounds per profile; how a set felt as an optional Hard,
+  Right or Easy tap, which steers the next weight; unilateral exercises log
+  left and right.
 - A cycle ends with a review: the engine emits allowed changes, the AI
   proposes the next cycle from them, and the user reviews, edits, rejects,
   regenerates or approves.
@@ -133,7 +134,7 @@ user approves, because tests assert on it.
   workbook (repo root) and matched exercise media from
   `hasaneyldrm/exercises-dataset` under that dataset's terms.
 - Real long exercise names (for example "Single-Arm Dumbbell Romanian
-  Deadlift") and real set data shapes (load, reps, RIR or RPE, left and
+  Deadlift") and real set data shapes (load, reps, how it felt, left and
   right).
 - Absent: users beyond the owner, testimonials, usage numbers, reviews,
   press. Never fabricate them.

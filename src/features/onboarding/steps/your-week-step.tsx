@@ -2,15 +2,13 @@
 
 import { useWatch, type UseFormReturn } from "react-hook-form";
 
-import { FieldError, Row, Section, Segmented, Stepper, Switch } from "@/components/nx";
+import { FieldError, Row, Section, Stepper, Switch } from "@/components/nx";
 import {
   CARDIO_BLOCK_MINUTES,
   MIN_MINUTES_FOR_CARDIO,
 } from "@/domain/planning/day-kind";
 import { TrainingScheduleFields } from "@/features/onboarding/training-schedule-fields";
-import { EFFORT_SCALE_LABELS } from "@/lib/onboarding/labels";
 import {
-  EFFORT_SCALES,
   MAX_WORKOUT_MINUTES,
   MIN_WORKOUT_MINUTES,
   type Onboarding,
@@ -18,15 +16,9 @@ import {
 } from "@/lib/onboarding/profile";
 
 /**
- * The week the plan is built into: how effort is recorded, which days are
- * available, how many of them are trained, how long a session may run and
- * whether it ends with cardio.
+ * The week the plan is built into: which days are available, how many of them
+ * are trained, how long a session may run and whether it ends with cardio.
  */
-
-const EFFORT_OPTIONS = EFFORT_SCALES.map((scale) => ({
-  value: scale,
-  label: scale.toUpperCase(),
-}));
 
 /** The session stepper moves in five-minute steps; the field still takes any minute. */
 const MINUTES_STEP = 5;
@@ -38,7 +30,6 @@ export function YourWeekStep({
   form: UseFormReturn<OnboardingInput, unknown, Onboarding>;
   refused: boolean;
 }) {
-  const effortScale = useWatch({ control: form.control, name: "effortScale" });
   const availableDays = useWatch({ control: form.control, name: "availableDays" });
   const workoutsPerWeek = useWatch({ control: form.control, name: "workoutsPerWeek" });
   const maxMinutes = useWatch({ control: form.control, name: "maxWorkoutMinutes" });
@@ -54,33 +45,6 @@ export function YourWeekStep({
 
   return (
     <>
-      <Section
-        title="How you log"
-        footer={
-          <>
-            <FieldError
-              message={errors.effortScale?.message}
-              testId="effort-scale-error"
-            />
-            Switching later changes the labels, not the numbers you have logged.
-          </>
-        }
-      >
-        <Row
-          icon="flame"
-          title="Effort per set"
-          subtitle={EFFORT_SCALE_LABELS[effortScale]}
-        >
-          <Segmented
-            aria-label="Effort per set"
-            testId="effort-scale"
-            options={EFFORT_OPTIONS}
-            value={effortScale}
-            onChange={(value) => form.setValue("effortScale", value, write)}
-          />
-        </Row>
-      </Section>
-
       <TrainingScheduleFields
         availableDays={availableDays}
         workoutsPerWeek={workoutsPerWeek}

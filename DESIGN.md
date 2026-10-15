@@ -383,7 +383,7 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 
 ### Named Rules
 
-**The Three Meanings Rule.** The ramp means work done, blue means now, red means the old value or danger (the deload chip is the one exception). Outside the waiting amber, the chart series and the body map, no other colour appears on the screen. A third-party brand mark keeps its own colours and is not counted: YouTube's red play logo marks the exercise video buttons, and its red stays inside the mark while the button around it is an ordinary one.
+**The Three Meanings Rule.** The ramp means work done, blue means now, red means the old value or danger (the deload and down-a-step chips are the one exception). Outside the waiting amber, the chart series and the body map, no other colour appears on the screen. A third-party brand mark keeps its own colours and is not counted: YouTube's red play logo marks the exercise video buttons, and its red stays inside the mark while the button around it is an ordinary one.
 
 **The Ramp-Only Accent Rule.** Each of the eight accents (lime, sky, orange, violet, pink, red, teal, gold) keeps lime's lightness at every level and swaps only the hue. Only `c1` to `c4`, `ok`, `ok-fg`, `on-ok`, `on-acc` and `add-bg` move; the grounds stay the same under every accent, and so does "now" except under sky, where it falls back to the ink. Under red, the diff's old line goes neutral and `danger` takes the ramp's text colour.
 
@@ -473,7 +473,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 ### Chips
 
 - **Label:** a 22px pill with an inset line, muted 13px semibold, optionally led by an 8px ring dot that fills with `now` while sending.
-- **Chip:** a 20px pill for a set's kind or a change's kind. The "up" chip takes the added-value wash; the partner chip is pressed grey in ink; the warn chip takes the removed-value wash and marks a removed item or a deload week.
+- **Chip:** a 20px pill for a set's kind or a change's kind. The "up" chip takes the added-value wash; the partner chip is pressed grey in ink; the warn chip takes the removed-value wash and marks a removed item, a deload or a step down.
 - **Count:** a pressed-grey pill with a muted number.
 
 ### Cards / Containers
@@ -559,18 +559,19 @@ State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets 
 
 The app talks about training in the words a lifter uses between sets, not the words the engine uses to store and sync it. One word per idea, the same on every screen. A screen that needs a term this table does not hold adds it here first.
 
-| Say                                                                                                                                                                             | Never on the surface                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| **Target**: what the plan asks for on a set.                                                                                                                                    | Captured target, inherited target, planned working set, prescription, target snapshot |
-| **Why**: the reason a target moved, behind a "why" control, in a sentence.                                                                                                      | "Captured at workout start", "progression is not graded", strategy names              |
-| **Workout**: one trained day.                                                                                                                                                   | Session (except in a route or a test id)                                              |
-| **Change**: one thing recorded that has not reached the server yet.                                                                                                             | Operation, op, op kind (`start_session`, `complete_set`), queue, outbox, payload      |
-| **Saved, Saving, Offline, Pending sync, Sync failed**: the five sync words, as written in docs/OFFLINE_SYNC.md.                                                                 | Any other word for the same state (Queued, Syncing, Uploaded)                         |
-| **Standard plan**: the plan the app builds by its own rules.                                                                                                                    | Deterministic plan                                                                    |
-| **Reps left**: how many more reps the set had in it, "RIR" only as a narrow column head. **Effort**: how hard it felt on the 1 to 10 scale, "RPE" only as a narrow column head. | Reps in reserve, rate of perceived exertion, RIR/RPE in a sentence                    |
-| **Review the cycle**: the button that reads the finished cycle.                                                                                                                 | Compute review                                                                        |
-| **Finished**: a cycle whose days are behind it.                                                                                                                                 | Ended                                                                                 |
-| **Last**: what the lifter did last time on this exercise.                                                                                                                       | Previous performance, history prefill                                                 |
+| Say                                                                                                             | Never on the surface                                                                  |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Target**: what the plan asks for on a set.                                                                    | Captured target, inherited target, planned working set, prescription, target snapshot |
+| **Why**: the reason a target moved, behind a "why" control, in a sentence.                                      | "Captured at workout start", "progression is not graded", strategy names              |
+| **Workout**: one trained day.                                                                                   | Session (except in a route or a test id)                                              |
+| **Change**: one thing recorded that has not reached the server yet.                                             | Operation, op, op kind (`start_session`, `complete_set`), queue, outbox, payload      |
+| **Saved, Saving, Offline, Pending sync, Sync failed**: the five sync words, as written in docs/OFFLINE_SYNC.md. | Any other word for the same state (Queued, Syncing, Uploaded)                         |
+| **Standard plan**: the plan the app builds by its own rules.                                                    | Deterministic plan                                                                    |
+| **Feel**: Hard, Right, Easy — how the last reps of a set felt; Right is the same as no tap.                     | RIR, RPE, Reps in reserve, Reps left                                                  |
+| **Down a step**: the weight taken off because two workouts in a row ended Hard.                                 | Deload, stall (a deload is the word for a stalled lift only)                          |
+| **Review the cycle**: the button that reads the finished cycle.                                                 | Compute review                                                                        |
+| **Finished**: a cycle whose days are behind it.                                                                 | Ended                                                                                 |
+| **Last**: what the lifter did last time on this exercise.                                                       | Previous performance, history prefill                                                 |
 
 Errors say what failed, then what to do, in the same words: "This browser cannot save workouts on this device. Try another browser." Never a status code, an internal code or an error class as the message ("Request failed (500)", `PASSKEY_RP_ID`), and never a cause the app cannot know: a failed save says nothing was recorded, not that the network dropped.
 

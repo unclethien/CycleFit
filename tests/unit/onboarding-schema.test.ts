@@ -54,6 +54,17 @@ describe("onboarding shape", () => {
     expect(parsed.workoutsPerWeek).toBeUndefined();
   });
 
+  it("accepts an answer that omits the effort scale and still validates one sent", () => {
+    // No screen asks for it; an older client may still send it.
+    const { effortScale: _scale, ...without } = VALID;
+
+    expect(onboardingSchema.parse(without).effortScale).toBeUndefined();
+    expect(onboardingSchema.parse(VALID).effortScale).toBe("rir");
+    expect(onboardingSchema.safeParse({ ...VALID, effortScale: "vibes" }).success).toBe(
+      false,
+    );
+  });
+
   it("requires both measurements, so an answer without them cannot be saved", () => {
     const { heightCm: _height, bodyweightKg: _weight, ...without } = VALID;
 

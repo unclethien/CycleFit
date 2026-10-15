@@ -311,6 +311,24 @@ describe("PUT /api/settings/preferences", () => {
     });
   });
 
+  it("keeps the stored effort scale when a save omits it", async () => {
+    await onboard();
+    expect((await storedProfile())?.effortScale).toBe("rir");
+
+    const { effortScale: _scale, ...withoutScale } = validInput();
+    const response = await PUT(put(withoutScale));
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty("preferences.effortScale");
+
+    expect(await storedProfile()).toMatchObject({
+      unitSystem: "metric",
+      effortScale: "rir",
+      restTimerDefaultSeconds: 90,
+    });
+    // Still readable for the snapshot, which carries it for old history.
+    expect((await (await GET()).json()).preferences.effortScale).toBe("rir");
+  });
+
   it("stores the profile fields it is sent and reads them back", async () => {
     await onboard();
 

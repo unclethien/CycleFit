@@ -143,7 +143,7 @@ off-topic is replaced by a fixed refusal. The plan it reads is today and the
 days left, and its edit offers reach a week ahead
 ([`plan-window.ts`](../src/lib/coach/plan-window.ts)); it never proposes a
 rewrite of the days ahead, which only the plan screen starts. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v7`); the conversation service and the safety
+(`prompt_version` `coach-v8`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
@@ -202,8 +202,12 @@ versioned individual set targets; the runtime reader retains v1 compatibility.
 The strict wire schema is generated from
 [`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
 owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
-historical filename (`prompt_version` `first-cycle-v9`). Group/per-set business rules still run in domain validation
+historical filename (`prompt_version` `first-cycle-v10`). Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
+
+No prompt tells a model that a rating scale exists or is chosen: the planner and
+coach profile blocks leave out the stored scale, and the shared rule 5 asks only
+for `targetRir` with `targetRpe` null.
 
 A cycle is one week the app repeats, so the request carries `planWeekSchema` —
 seven days at offsets 0-6 — and not the whole cycle. `generateWorkoutPlan` lays
@@ -269,7 +273,7 @@ sentence the plan screen shows the user.
 review. Without one it is a first cycle and uses the prompt above. With one it
 is a review-driven next cycle, always fourteen days, and uses
 [`next-cycle-v2.ts`](../src/server/ai/prompts/next-cycle-v2.ts)
-(`prompt_version` `next-cycle-v7`; the filename is historical), which shares its numbered rules with the
+(`prompt_version` `next-cycle-v8`; the filename is historical), which shares its numbered rules with the
 first-cycle prompt through
 [`plan-rules.ts`](../src/server/ai/prompts/plan-rules.ts) and replaces the one
 about progression: every kept exercise names one of the unblocked

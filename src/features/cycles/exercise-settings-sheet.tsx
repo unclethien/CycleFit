@@ -44,20 +44,12 @@ export type EditorForm = UseFormReturn<CyclePlanInput>;
 const DEFAULT_REP_MIN = 8;
 const DEFAULT_REP_MAX = 12;
 const DEFAULT_HOLD_SECONDS = 45;
-const DEFAULT_RIR = 2;
-const DEFAULT_RPE = 8;
 
 const NO_GROUP = "none";
 
 const TARGET_MODES = [
   { value: "reps", label: "Reps" },
   { value: "time", label: "Time" },
-] as const;
-
-const EFFORT_SCALES = [
-  { value: "off", label: "Off" },
-  { value: "rir", label: "RIR" },
-  { value: "rpe", label: "RPE" },
 ] as const;
 
 const PROGRESSION_OPTIONS = PROGRESSION_STRATEGIES.map((strategy) => ({
@@ -160,8 +152,6 @@ export function ExerciseSettingsSheet({
   const stored = (value: number | null) =>
     value === null ? null : toKilograms(value, unit);
   const timed = isTimedTarget(exercise);
-  const scale =
-    exercise.targetRir != null ? "rir" : exercise.targetRpe != null ? "rpe" : "off";
   const strategy = exercise.progressionStrategy ?? "manual";
   const usesTrainingMax = TRAINING_MAX_STRATEGIES.some((value) => value === strategy);
   const usesShare = strategy === "percentage_based";
@@ -202,12 +192,6 @@ export function ExerciseSettingsSheet({
     if (!TRAINING_MAX_STRATEGIES.some((value) => value === next))
       form.setValue(`${base}.trainingMaxKg`, null, write);
     if (!needsLoadedReps(next)) form.setValue(`${base}.percentOfMax`, null, write);
-  }
-
-  /** RIR and RPE run in opposite directions, so only one may be set at a time. */
-  function setScale(next: (typeof EFFORT_SCALES)[number]["value"]): void {
-    form.setValue(`${base}.targetRir`, next === "rir" ? DEFAULT_RIR : null, write);
-    form.setValue(`${base}.targetRpe`, next === "rpe" ? DEFAULT_RPE : null, write);
   }
 
   const groupOptions = [
@@ -317,36 +301,6 @@ export function ExerciseSettingsSheet({
       {needsManualSetProgression(exercise.plannedSets) ? (
         <p className="nx-sheet-note">{MANUAL_SET_SEQUENCE_REASON}</p>
       ) : null}
-
-      <section className="grid gap-3">
-        <h4 className="nx-sheet-head">Effort target</h4>
-        <Segmented
-          aria-label="Effort scale"
-          testId={`effort-scale-${id}`}
-          options={EFFORT_SCALES}
-          value={scale}
-          onChange={setScale}
-        />
-        {scale === "rir" ? (
-          <Stepper
-            label="Reps in reserve"
-            testId={`effort-${id}`}
-            value={exercise.targetRir ?? null}
-            step={1}
-            decimal={false}
-            onChange={(value) => form.setValue(`${base}.targetRir`, value, write)}
-          />
-        ) : null}
-        {scale === "rpe" ? (
-          <Stepper
-            label="RPE"
-            testId={`effort-${id}`}
-            value={exercise.targetRpe ?? null}
-            step={0.5}
-            onChange={(value) => form.setValue(`${base}.targetRpe`, value, write)}
-          />
-        ) : null}
-      </section>
 
       <section className="grid gap-3">
         <h4 className="nx-sheet-head">Progression</h4>

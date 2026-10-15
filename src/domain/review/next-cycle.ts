@@ -13,6 +13,7 @@ import {
   type TargetBundle,
 } from "@/domain/planning/edit-permissions";
 import { WEEK_TWO_GROUP_SUFFIX } from "@/domain/planning/mirror-week";
+import { targetRirOf } from "@/domain/progression/effort";
 import type { Unit } from "@/domain/progression/policies";
 import {
   needsManualSetProgression,
@@ -124,7 +125,7 @@ export function buildDeterministicDraft(
     if (!warnings.includes(message)) warnings.push(message);
   };
 
-  const counts = { up: 0, held: 0, deloaded: 0, pain: 0, refreshed: 0 };
+  const counts = { up: 0, held: 0, deloaded: 0, steppedDown: 0, pain: 0, refreshed: 0 };
   const counted = new Set<string>();
 
   /*
@@ -237,6 +238,8 @@ type DraftCounts = {
   up: number;
   held: number;
   deloaded: number;
+  /** Weight taken off because two workouts running ended Hard, not for a stall. */
+  steppedDown: number;
   pain: number;
   /** Accessories the review's refresh offer replaced. */
   refreshed: number;
@@ -438,8 +441,10 @@ function draftExercise(
         : toKilograms(bundle.targetLoad, unit)
       : null,
     targetDurationSeconds: bundle.targetDurationSeconds,
-    targetRir: exercise.targetRir,
-    targetRpe: exercise.targetRpe,
+    // A row from before the taps may still carry an RPE: it carries forward as
+    // the RIR it is, and the plan never states an RPE again.
+    targetRir: targetRirOf(exercise),
+    targetRpe: null,
     restSeconds: exercise.restSeconds ?? 0,
     progressionStrategy: exercise.progressionStrategy,
     // `progression` is the claim that the engine moved this row; a held target
@@ -735,6 +740,7 @@ function tally(
 ): void {
   if (move !== null) {
     if (INCREASES.includes(move.action)) counts.up += 1;
+    else if (move.reasonCode === "felt_hard") counts.steppedDown += 1;
     else counts.deloaded += 1;
     return;
   }
@@ -766,7 +772,8 @@ function cycleTitle(previous: ReviewCycleStructure): string {
  * fall into the singular/plural traps a generated sentence would.
  */
 function summarize(dayCount: number, counts: DraftCounts): string {
-  const total = counts.up + counts.held + counts.deloaded + counts.pain;
+  const total =
+    counts.up + counts.held + counts.deloaded + counts.steppedDown + counts.pain;
   const shape =
     counts.refreshed === 0
       ? `The same ${String(dayCount)} days, order and exercises as last cycle.`
@@ -774,7 +781,12 @@ function summarize(dayCount: number, counts: DraftCounts): string {
 
   if (total === 0) return `${shape} There was nothing to progress.`;
 
-  return `${shape} Targets: ${String(counts.up)} up, ${String(counts.held)} held, ${String(counts.deloaded)} deloaded, ${String(counts.pain)} held while pain settles.`;
+  // Said only when it happened: most cycles have none, and "0 stepped down" would
+  // read as a finding about a lifter who never asked for one.
+  const steppedDown =
+    counts.steppedDown === 0 ? "" : ` ${String(counts.steppedDown)} stepped down,`;
+
+  return `${shape} Targets: ${String(counts.up)} up, ${String(counts.held)} held, ${String(counts.deloaded)} deloaded,${steppedDown} ${String(counts.pain)} held while pain settles.`;
 }
 
 function plural(count: number, noun: string): string {

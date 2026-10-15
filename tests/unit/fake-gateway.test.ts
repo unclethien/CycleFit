@@ -488,7 +488,7 @@ describe("FakeGateway in review mode", () => {
     });
   });
 
-  it("carries only the effort field the user's scale uses", async () => {
+  it("never carries an RPE target, whatever scale the profile still stores", async () => {
     const plan = dataOf(
       await new FakeGateway().generateWorkoutPlan({
         ...reviewedCycle,
@@ -496,10 +496,7 @@ describe("FakeGateway in review mode", () => {
       }),
     );
 
-    expect(plan.days[0]?.exercises[0]).toMatchObject({
-      targetRir: null,
-      targetRpe: null,
-    });
+    expect(plan.days[0]?.exercises[0]).toMatchObject({ targetRpe: null });
   });
 
   it("still deals the actions round-robin when no previous cycle came with them", async () => {

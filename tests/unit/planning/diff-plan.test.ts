@@ -35,7 +35,9 @@ const NAMES = new Map([
   [LUNGE, "Walking Lunge"],
 ]);
 
-const ACTION_KINDS = new Map([[BENCH_ACTION, "increase_weight"]]);
+const ACTIONS = new Map([
+  [BENCH_ACTION, { kind: "increase_weight", reasonCode: "all_reps_hit" }],
+]);
 
 function exercise(
   exerciseId: string,
@@ -130,7 +132,7 @@ const NEXT = payload([
 
 describe("diffPlans", () => {
   it("describes every kind of change once, with exact counts", () => {
-    const diff = diffPlans(PREVIOUS, NEXT, NAMES, ACTION_KINDS);
+    const diff = diffPlans(PREVIOUS, NEXT, NAMES, ACTIONS);
 
     expect(diff).toEqual({
       schemaVersion: 1,
@@ -166,6 +168,7 @@ describe("diffPlans", () => {
               },
               fields: ["targetLoadKg"],
               allowedActionKind: "increase_weight",
+              allowedActionReason: "all_reps_hit",
               explanation: "A little more on the bar.",
             },
             {
@@ -173,6 +176,7 @@ describe("diffPlans", () => {
               exerciseId: PLANK,
               name: "Front Plank",
               allowedActionKind: null,
+              allowedActionReason: null,
               explanation: "Unchanged.",
             },
             {
@@ -215,6 +219,7 @@ describe("diffPlans", () => {
               exerciseId: ROW,
               name: "Barbell Row",
               allowedActionKind: null,
+              allowedActionReason: null,
               explanation: "Unchanged.",
             },
             {
@@ -302,6 +307,40 @@ describe("diffPlans", () => {
     expect(change?.kind === "targets" ? change.allowedActionKind : "unset").toBeNull();
   });
 
+  it("carries the review's reason beside the kind, so a felt-hard cut is not a deload", () => {
+    const actions = new Map([
+      [BENCH_ACTION, { kind: "decrease_weight", reasonCode: "felt_hard" }],
+    ]);
+    const change = diffPlans(PREVIOUS, NEXT, NAMES, actions).days[0]?.changes[0];
+
+    expect(change?.kind).toBe("targets");
+    expect(change?.kind === "targets" ? change.allowedActionKind : null).toBe(
+      "decrease_weight",
+    );
+    expect(change?.kind === "targets" ? change.allowedActionReason : null).toBe(
+      "felt_hard",
+    );
+  });
+
+  it("still parses a diff stored before the reason existed", () => {
+    const stored = JSON.parse(
+      JSON.stringify(diffPlans(PREVIOUS, NEXT, NAMES, ACTIONS)),
+    );
+    for (const day of stored.days) {
+      for (const change of day.changes) delete change.allowedActionReason;
+    }
+    const parsed = planDiffSchema.safeParse(stored);
+
+    expect(parsed.success).toBe(true);
+    const change = parsed.success ? parsed.data.days[0]?.changes[0] : undefined;
+    expect(change?.kind === "targets" ? change.allowedActionKind : null).toBe(
+      "increase_weight",
+    );
+    expect(change?.kind === "targets" ? change.allowedActionReason : "set").toBe(
+      undefined,
+    );
+  });
+
   it("lists every target that moved, in the order a card lays them out", () => {
     const next = payload([
       {
@@ -329,6 +368,26 @@ describe("diffPlans", () => {
       "targetLoadKg",
       "progressionStrategy",
     ]);
+  });
+
+  it("does not read a move between effort targets as a change", () => {
+    // The old plan aimed at an RPE, the new one at a RIR: nothing a person can
+    // see changed, since no screen states either.
+    const previous = payload([
+      {
+        dayOffset: 0,
+        name: "Push",
+        isRest: false,
+        exercises: [exercise(BENCH, { targetRir: null, targetRpe: 8 })],
+      },
+    ]);
+    const next = payload([
+      { dayOffset: 0, name: "Push", isRest: false, exercises: [exercise(BENCH)] },
+    ]);
+    const diff = diffPlans(previous, next, NAMES);
+
+    expect(diff.days[0]?.changes[0]?.kind).toBe("kept");
+    expect(diff.summary.changed).toBe(0);
   });
 
   it("reads a day that stopped being trained as a rest flip", () => {

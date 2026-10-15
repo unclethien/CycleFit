@@ -597,6 +597,29 @@ describe("generating the trim", () => {
     expect(outcome.summary).toContain(String(budget));
   });
 
+  it("writes an old RPE target as the RIR it is and leaves no RPE on the rewritten days", async () => {
+    // A plan made before the taps: effort stated as RPE 8, no RIR.
+    await db
+      .update(plannedExercises)
+      .set({ targetRir: null, targetRpe: "8.0" })
+      .where(
+        inArray(
+          plannedExercises.id,
+          plan.planned.map((row) => row.id),
+        ),
+      );
+    const { requestId } = await recordRewrite();
+    const outcome = await generated(requestId);
+    const envelope = await draftEnvelope(outcome.draftId);
+
+    const rows = envelope.days.flatMap((day) => day.exercises);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.targetRir).toBe(2);
+      expect(row.targetRpe).toBeNull();
+    }
+  });
+
   it("gives every group and exercise of a replaced day an id it never had", async () => {
     const { requestId } = await recordRewrite();
     const outcome = await generated(requestId);

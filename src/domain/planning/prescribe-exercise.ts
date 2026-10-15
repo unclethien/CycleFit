@@ -89,8 +89,9 @@ export function planExercise(
     repMin: repBased ? repMin : null,
     repMax: repBased ? repMax : null,
     targetDurationSeconds: repBased ? null : holdSeconds,
-    targetRir: effort && profile.effortScale === "rir" ? 2 : null,
-    targetRpe: effort && profile.effortScale === "rpe" ? 8 : null,
+    // One scale for everyone now: the taps save a RIR, so a plan never targets RPE.
+    targetRir: effort ? 2 : null,
+    targetRpe: null,
     // Members of a group rest only after the round; the group carries that rest.
     restSeconds: grouped
       ? 0

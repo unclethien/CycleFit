@@ -3,12 +3,14 @@
 import { Button, FieldError } from "@/components/nx";
 import { useExercisePreference } from "@/features/exercises/use-exercise-preference";
 import { statusChip, TREND_METRIC_LABELS } from "@/features/reviews/action-copy";
+import { feelOfAverage } from "@/domain/progression/effort";
 import { renderWhy } from "@/lib/progression/why-copy";
 import type {
   ReviewExerciseMetrics,
   ReviewExerciseStatus,
 } from "@/lib/reviews/contract";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
+import { FEEL_WORDS } from "@/lib/workouts/set-summary";
 
 /**
  * One exercise's fortnight, as a row of the exercises table: its name and
@@ -55,9 +57,11 @@ export function ReviewExerciseCard({
   exercise: ReviewExerciseMetrics;
   unit: EntryUnit;
 }) {
-  const chip = statusChip(exercise.status);
+  const chip = statusChip(exercise.status, exercise.why);
   const { trend } = exercise;
   const why = renderWhy(exercise.why);
+  // The average of the taps as the word it falls in, never as a number of reps.
+  const feel = feelOfAverage(exercise.avgRir);
   const preference = useExercisePreference(exercise.exerciseId, {
     favorite: exercise.favorite,
     disliked: exercise.disliked,
@@ -93,15 +97,12 @@ export function ReviewExerciseCard({
             </dd>
           </div>
           <div>
-            <dt className="sr-only">Effort</dt>
+            <dt className="sr-only">Feel</dt>
             <dd data-testid={`review-effort-${exercise.exerciseId}`}>
-              {exercise.avgRir === null ? (
+              {feel === null ? (
                 <span className="nx-review-of">Not rated</span>
               ) : (
-                <>
-                  {exercise.avgRir}
-                  <span className="nx-review-of"> reps left</span>
-                </>
+                FEEL_WORDS[feel]
               )}
             </dd>
           </div>

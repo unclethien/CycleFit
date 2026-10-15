@@ -4,6 +4,7 @@ import {
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
 import { planWeeks } from "@/lib/cycles/cycle-length";
+import { targetRirOf } from "@/domain/progression/effort";
 import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
@@ -181,8 +182,8 @@ export function toCyclePlan(
           repMax: exercise.repMax,
           targetLoadKg: exercise.targetLoadKg ?? null,
           targetAssistedLoadKg: null,
-          targetRir: exercise.targetRir,
-          targetRpe: exercise.targetRpe,
+          targetRir: targetRirOf(exercise),
+          targetRpe: null,
           targetDurationSeconds: exercise.targetDurationSeconds,
           targetDistanceM: null,
           restSeconds: exercise.restSeconds,
