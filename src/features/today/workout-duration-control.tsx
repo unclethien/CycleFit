@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import { Button, FieldError, NumberField } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
+import { NO_DEVICE_STORAGE_MESSAGE } from "@/features/today/use-start-today";
 import {
   startWorkout,
   TimeBudgetPreflightError,
@@ -163,7 +164,7 @@ export function WorkoutDurationControl({
       return;
 
     if (db === null) {
-      setError("This device cannot start a workout offline.");
+      setError(NO_DEVICE_STORAGE_MESSAGE);
       return;
     }
 
