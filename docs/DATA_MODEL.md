@@ -315,7 +315,7 @@ snapshots and archives the old cycle, links the replacement through
 `previous_cycle_id` and activates it in one transaction (see the
 [replacement service](../src/server/services/plan-replacement.ts)); a
 [cancel](../src/app/api/cycles/[cycleId]/changes/cancel/route.ts) discards the draft.
-Edits to a live plan are the third recorded `kind`. A target change exists only
+Edits to a live plan are a recorded `kind` too. A target change exists only
 as an option the [permission layer](../src/domain/planning/edit-permissions.ts)
 computed from the progression engine, whose id binds the plan revision, the
 profile and the completed working sets it was derived from; a substitution must
@@ -327,8 +327,21 @@ the same completed workouts cannot raise the same exercise twice. A person's own
 confirmed values travel as a separate item mode and are never attributed to the
 coach. Drafting endpoint:
 [/api/cycles/[cycleId]/changes/edit](../src/app/api/cycles/[cycleId]/changes/edit/route.ts).
-Two controls call them: **Take rest today** on the Today card and **Reset plan** on an active cycle's page. Both are hidden behind the device's queue — see the [client gate](../src/lib/cycles/plan-change-client.ts) — and both re-check it immediately before approving. A successful apply also closes the cycle's other pending requests, since each was reviewed against a plan that no longer exists.
-Ending and deleting a plan are not recorded changes: they need no preview, because neither depends on the schedule the user was looking at. [End](../src/app/api/cycles/[cycleId]/end/route.ts) archives an active cycle (409 `details.reason` `not_active` or `workout_in_progress`; ending an archived cycle answers 200 again), capturing a revision on the way out exactly as a reset does so recovery keeps the last live schedule. The cycle's [DELETE](../src/app/api/cycles/[cycleId]/route.ts) removes a draft as before, and an active or archived cycle only when no `workout_sessions` row names it (409 `has_workouts`; a completed cycle `finished`). Both lock the cycle row a session start locks and withdraw every pending request on it, deleting a reset's replacement draft and any next-cycle draft built from it; see the [ending service](../src/server/services/plan-ending.ts). The plan page offers them as **End plan** and **Delete plan** behind the same client gate.
+Rewriting the days ahead is the `rewrite` kind (the kind check, widened by
+[migration 0027](../drizzle/0027_rewrite-plan-change-kind.sql), admits `reset`,
+`skip`, `edit`, `swap` and `rewrite`). It is recorded, drafted and approved like
+a reset, and the [service](../src/server/services/plan-rewrite.ts) owns the
+rules: the replacement days are a `plan_drafts` envelope (no `cycle_review_id`;
+`ai_run_id` only when the model wrote them) bound to the request through
+`draft_id`, and approval replaces only the contents of the days the rewrite
+named, capturing a cycle revision first and advancing it after. Cancelling or
+withdrawing the request rejects the envelope. Drafting endpoint:
+[/api/cycles/[cycleId]/changes/rewrite](../src/app/api/cycles/[cycleId]/changes/rewrite/route.ts);
+how the days are planned is in [AI_ARCHITECTURE](./AI_ARCHITECTURE.md#rewrite-days-ahead).
+**Take rest today** sits on the Today card; every other change to an active plan
+(swap two days, rewrite days ahead, reset, end, delete) is an item in the one
+menu on the plan's header. All of them are hidden behind the device's queue — see the [client gate](../src/lib/cycles/plan-change-client.ts) — and the recorded kinds re-check it immediately before approving. A successful apply also closes the cycle's other pending requests, since each was reviewed against a plan that no longer exists.
+Ending and deleting a plan are not recorded changes: they need no preview, because neither depends on the schedule the user was looking at. [End](../src/app/api/cycles/[cycleId]/end/route.ts) archives an active cycle (409 `details.reason` `not_active` or `workout_in_progress`; ending an archived cycle answers 200 again), capturing a revision on the way out exactly as a reset does so recovery keeps the last live schedule. The cycle's [DELETE](../src/app/api/cycles/[cycleId]/route.ts) removes a draft as before, and an active or archived cycle only when nothing was trained on it (409 `has_workouts`; a completed cycle `finished`), where a session counts as training unless it is a discarded one (see `workout_sessions`); a discarded session's row outlives the delete with `cycle_id` set null. Both lock the cycle row a session start locks and withdraw every pending request on it, deleting a reset's replacement draft and any next-cycle draft built from it; see the [ending service](../src/server/services/plan-ending.ts). The plan page offers them as **End plan** and **Delete plan** behind the same client gate.
 The separate [original-workout recovery endpoint](../src/app/api/workouts/recovery/route.ts)
 restores logging against approved historical evidence, not authority to change
 the current plan. This distinction keeps read access from becoming implicit
@@ -412,6 +425,19 @@ captured null is distinct from a legacy row that needs read fallback),
 import_run_id FK import_runs nullable (set null; the run that read this session
 out of an exported history file). Index (user_id, started_at desc),
 (import_run_id). Partial unique: one `active` session per user.
+
+A workout started by mistake is discarded, not deleted: it is an `abandoned`
+session with no completed `set_logs`, the same row and the same
+`abandon_session` operation as any abandonment, so no status or column was added
+(history labels it "Discarded"). What changes is whether the session counts as
+training. [`countsAsTrained`](../src/domain/workouts/trained-session.ts) is the
+one rule: an open session counts, a finished one counts even with no sets, and an
+abandoned one counts only if a set was completed. The plan controls, the coach's
+view of the plan, the delete and reset checks and review adherence all read it
+(the server side through
+[`completedSetCount`](../src/server/repositories/trained-sessions.ts)), so a
+discarded workout no longer pins its day, blocks a reset or delete, or counts as
+an abandoned workout in a review. A logged set locks all of that again.
 
 Nullable `original_plan_revision` and `original_planned_for` preserve the cached
 plan used to start a workout. Null means unknown legacy provenance, not revision

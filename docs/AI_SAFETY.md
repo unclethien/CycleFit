@@ -78,12 +78,15 @@ approval):
    RIR/RPE, rest seconds, sets — sane domain ranges, never AI-suggested
    values outside what the deterministic engine would ever configure.
 9. Per-day estimated duration within the user's `max_workout_minutes`. This is
-   a ceiling and only a ceiling. The planners aim a training day at 85 to 100
-   percent of it, but the floor is held by the fill that runs before the gates
+   a ceiling and only a ceiling. The planners aim a training day at 80 to 90
+   percent of it, leaving the last tenth for a session to run long, but the
+   floor is held by the fill that runs before the gates
    ([`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts)), not by
    this gate: a day the fill cannot bring into the band is stored short with a
    warning, since a gate error would throw away a plan that is merely short.
-   The prompt states the band as its rule 9. The fill is a first-cycle step; a
+   With cardio on, the band is the session's band less what the estimator
+   charges the cardio block. The prompt states the band as its rule 9. The fill
+   is a first-cycle step; a
    next cycle is not filled, because gates 11 and 12 cap each row at what the
    review offered, and the next-cycle prompt says its rule 10 wins over the
    band's floor.
@@ -172,13 +175,24 @@ and the app strips and re-places it after the model answers.
 
 Gate 9 still refuses a next-cycle day over the user's session, and a carried-over
 day can be over it with no change of the user's: rows planned before the
-estimator priced setup, warm-ups and default rest read longer than they did.
+estimator priced setup, warm-ups and default rest read longer than they do now.
 Neither planner may lengthen a day or edit a row's sets outside a review action,
 so both end such a day sooner instead: the engine's carry-over and the model's
 draft (before the gates read it) lose whole exercises or groups from the end of
 the day, never the last lifting unit and never the cardio block, and the draft
 carries a warning naming each trimmed day. Without this, a user whose cycle was
 planned close to its budget could not be given a next cycle at all.
+
+Rewriting the days ahead of a started plan (AI_ARCHITECTURE, "Rewrite days
+ahead") has no review to hold targets to either, so it answers to the gates that
+can still be broken by what it writes, against the plan as it would be stored: a
+model's redrawn days to the exercise, equipment, restriction, modality, bounds
+and duration gates (3, 4, 5, 7, 8, 9), a trim to gates 8 and 9 since it only
+removes. A failure on a day the rewrite replaces refuses
+it; a failure on a day it leaves alone is a warning, because nothing in a
+rewrite can fix it. Nothing is written until the user approves, and approval
+re-checks the plan's revision and the sessions logged since
+([`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts)).
 
 Gates 11-13 apply only to a plan drafted from a cycle review. A first cycle has
 no previous fortnight to hold a target to and no `allowed_actions` to name, so
@@ -217,10 +231,15 @@ manual progression for warm-ups or nonuniform sequences.
 The [shared duration estimator](../src/domain/planning/estimate-duration.ts)
 accounts for individual targets, numeric tempo phases, unilateral work and the
 logger's existing group-rest boundaries. `X` uses the existing three-second
-allowance for an unspecified phase. Existing general warm-up and rep-time
-assumptions remain; there is no new setup/transition constant or claim that an
-estimate guarantees workout length. These are contract checks, not reviewed
-physiological workload/recovery policies.
+allowance for an unspecified phase. It prices a day the way a gym session runs
+rather than the lifting alone: a setup allowance for every exercise, warm-up
+sets on the first lift of each push, pull, hinge and knee pattern, and a default
+rest where a row states none. The planner prompt's rule 9 spells out the same
+arithmetic from the same constants, so the model and the gate measure with one
+ruler. The estimate is approximate and is not a claim that a workout will take
+that long. A workout queued on a phone keeps the estimator version it was
+proved with ([OFFLINE_SYNC](./OFFLINE_SYNC.md)). These are contract checks, not
+reviewed physiological workload/recovery policies.
 
 ## The coach
 
@@ -238,7 +257,7 @@ DB (plan, log, profile, restrictions, equipment)
     refusal, its proposal dropped)
   → offer check (a proposal must name an offer that was made and is available)
   → pending plan_change_requests row — intent, not a change
-  → user approval → the Phase 2 apply path, under the cycle's row lock
+  → user approval → the plan controls' apply path, under the cycle's row lock
 ```
 
 What the model may and may not do:
@@ -259,14 +278,31 @@ What the model may and may not do:
   handled one pair per reply, naming which pair this one is.
 - **It never applies anything.** A surviving proposal is a pending request the
   user reviews. Approval re-derives the change inside a transaction that locks
-  the cycle, so an answer the user liked yesterday cannot move today's plan.
+  the cycle, so an answer the user liked yesterday cannot move today's plan. A
+  rewrite of the days ahead is never among the coach's proposals; it is started
+  from the plan screen only.
 - **No logs means no logs.** The history block is the whole record the app has
   for the plan's exercises, and the prompt says so. A completed workout, a
   lift or a strength level that is not in it is the failure this feature guards
   hardest against.
+- **It sees today and the days left, not the whole plan.** A day that is over
+  cannot be changed, and what happened on it reaches the coach as logged
+  history, which is read for every exercise the plan names
+  ([`plan-window.ts`](../src/lib/coach/plan-window.ts)). Edit offers stop a
+  week out. This is what keeps an ordinary plan, including a trainer-style
+  second cycle on its first day, inside the input budget
+  ([`input-budget.ts`](../src/lib/coach/input-budget.ts)). The budget is the
+  safeguard behind it: the oldest conversation turns go first, and a turn whose
+  required context still does not fit with no conversation at all is refused
+  with `context_too_large` rather than sent truncated, because a coach
+  reasoning from half a plan is worse than one that says it cannot answer.
+  Refusing an ordinary plan is therefore a defect in the bound, not an
+  accepted outcome; the budget's size and why it is that size live in that
+  file, and an operator can move it with `COACH_INPUT_TOKEN_BUDGET`.
 - **Boundaries are said out loud.** Anything the user asks for that no offer
   covers — weekly frequency, a date outside the plan's own dates, repeating a
-  change every week, editing a started workout, new equipment — comes back in
+  change every week, editing a started workout or one more than a week away,
+  new equipment — comes back in
   `unsupportedRequest` with what is possible instead, rather than a change that
   quietly does not happen. Exchanging two exact dates inside the plan is not
   such a boundary when the swap action is offered, including a pair with one
@@ -328,8 +364,10 @@ model and not by a client. `src/domain/planning/edit-permissions.ts` computes,
 per planned exercise, the options a person may be shown:
 
 - **Which rows are editable.** Only a day later than today whose workout has
-  not been started. A restricted exercise and one missing from the catalog are
-  refused with an explanation rather than silently omitted.
+  not been trained: a workout started by mistake and discarded with nothing
+  logged does not lock its day, and one logged set does. A restricted exercise
+  and one missing from the catalog are refused with an explanation rather than
+  silently omitted. The coach is offered only the week from today.
 - **What may change.** A `keep` option, always; a `prescribed` option only when
   the engine has something new to say — there is at least one completed working
   set, the strategy is one it drives, the sequence is not per-set, and the
@@ -476,8 +514,8 @@ server itself will fetch. Both are checked before anything is stored.
 
 - **Coach input allowlist.** `coachReply` input is assembled field by field in
   `src/server/services/coach-context.ts`: the profile fields the planner reads,
-  equipment slugs, restriction descriptions and patterns, this plan's days and
-  planned exercises, per-exercise history counts and last working sets, today's
+  equipment slugs, restriction descriptions and patterns, this plan's days from
+  today on and their planned exercises, per-exercise history counts and last working sets, today's
   check-in ratings (energy, soreness, sleep quality) and today's bodyweight in
   kilograms, the offers, the coach preferences, and the conversation's own
   messages. Those four check-in numbers do go to the model provider on every

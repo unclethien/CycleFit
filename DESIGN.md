@@ -112,6 +112,14 @@ typography:
     fontSize: "22px"
     fontWeight: 700
     lineHeight: 1.1
+  readout:
+    fontSize: "28px"
+    fontWeight: 700
+  readout-large:
+    fontSize: "40px"
+    fontWeight: 700
+    lineHeight: 1
+    letterSpacing: "-0.02em"
   numeral:
     fontSize: "22px"
     fontWeight: 600
@@ -221,7 +229,7 @@ components:
   row:
     textColor: "{colors.fg}"
     padding: "8px 12px"
-    height: "52px"
+    height: "56px"
   row-press:
     backgroundColor: "{colors.raised}"
   row-danger:
@@ -398,6 +406,7 @@ Every light value is the `-light` key of the same name, switched on `:root[data-
 - **Headline** (700, 24px, 1.2): a page's `h1` and the workout header's session name.
 - **Live figure** (700, 22px): a stepper's value and the rest clock.
 - **Numeral** (600, 22px, tabular): a set's weight and reps.
+- **Readout** (700, 28px) and **Readout large** (700, 40px, 1, tabular): a body-weight reading, in the weigh-in sheet and on the Stats trend.
 - **Title** (700, 17px, 1.3): a sheet's or dialog's heading.
 - **Body** (17px, 1.29, -0.01em): the page base.
 - **Row title** (500, 17px, 1.3) and **Secondary** (15px, 1.3, muted): a row's two lines.
@@ -473,7 +482,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 - **Background:** the page ground; the header is header grey.
 - **Shadow Strategy:** none (see Elevation & Depth).
 - **Border:** 1px `border`, content clipped to the corners.
-- **Internal Padding:** header 10px 12px, 15px semibold; rows 8px 12px, at least 52px tall. A footer note sits under the box in 13px muted.
+- **Internal Padding:** header 10px 12px, 15px semibold; rows 8px 12px, at least 56px tall. A footer note sits under the box in 13px muted.
 - **Rows:** an optional 28px icon tile on pressed grey, a title and a muted subtitle, then a muted value, a chevron or an `ok-fg` check. A row that navigates is a link, a row that acts is a button, and a tappable row takes pressed grey. A danger row is `danger` text.
 
 ### Inputs / Fields
@@ -483,7 +492,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 - **Error / Disabled:** the line turns `danger` with a 15px `danger` message under the field; disabled is half opacity.
 - **Stepper:** header grey, 56px minus and plus cells divided by lines, a 22px bold value and a 13px muted unit; the value's focus is an inset 2px `now` ring.
 - **Segmented:** a pressed-grey well with 2px padding; the chosen segment is the page ground with an inset line, ink and semibold.
-- **Check:** a 24px square in a 44px target, a 1.5px `faint` outline when empty, filled `ok` with an `on-ok` tick when done.
+- **Check:** a 24px square in a 44px target (48px on a set's row), a 1.5px `faint` outline when empty, filled `ok` with an `on-ok` tick when done.
 - **Switch:** a 40 by 22px pill track, `faint` outline when off, `ok` when on, the knob sliding 18px.
 - **Slider:** a 6px pressed-grey track with an `ok-fg` fill and a 20px ink knob.
 
@@ -500,11 +509,21 @@ Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a
 
 ### Item menu
 
-One "more" icon button (44px square, three dots) at the top right of an item's head, named "More actions for <item>". It opens a bottom sheet headed with the item's name and listing its actions as rows, a removing action in `danger` text and an unavailable one at half opacity. The sheet closes before the action it names runs, and Escape, the backdrop or a swipe closes it with nothing run. An item keeps at most one action visible beside the menu: the one it is for (an exercise keeps "Add set").
+One "more" icon button (44px square, three dots) at the top right of an item's head, named "More actions for <item>" unless that reads wrong and the menu is given its own name (the plan page's is "Change plan"). It opens a bottom sheet headed with the item's name and listing its actions as rows, a removing action in `danger` text and an unavailable one at half opacity. The sheet closes before the action it names runs, and Escape, the backdrop or a swipe closes it with nothing run. An item keeps at most one action visible beside the menu: the one it is for (an exercise keeps "Add set").
+
+A plan's header carries the one "Change plan" menu for every change to a live plan (swap two days, rewrite days ahead, reset, end, delete). Each entry opens its flow in a sheet of its own, so one change is in progress at a time and the page keeps showing the plan.
 
 ### Status row
 
-One line for what is wrong with the screen, drawn as a label pill (`now` while work is in flight, ink while it waits, `danger` once it has failed) with at most one ghost button beside it. It is silent when nothing is wrong: no pill, no reserved space. Its live region is the screen's one polite live region and stays in the page, empty, so a message that arrives is announced once; the screen does not also toast the same thing.
+One line for what is wrong with the screen, drawn as a label pill (`now` while work is in flight, ink while it waits, `danger` once it has failed) with at most one ghost button beside it. It is silent when nothing is wrong: no pill, no reserved space. Its live region is the screen's one polite live region and stays in the page, empty, so a message that arrives is announced once; the screen does not also toast the same thing. Today's sits at the foot of the screen and speaks for the most urgent of four things: a sync problem, a phone that cannot open today's workout offline, the install hint, the notification prompt.
+
+### Fold
+
+A closed disclosure for what is true but is not the next step: its head is the toggle, 44px tall, with a chevron that turns when it opens and a rule under the head only once there is a body. The review keeps the changes the engine will not make behind one "Why not other changes?" fold per table, so the table lists only the moves that change something.
+
+### Merge box
+
+Where a screen ends in a decision it ends in one box, edged in a quiet green: what the action does, then the one primary button. The plans list's "Cycle finished" box holds a cycle whose days are behind it: its row carries a "Finished" label, and under it sits one primary button that reviews the cycle and plans the next one. A cycle that has been reviewed keeps only a plain "Review" row.
 
 ### Contribution graph (signature)
 
@@ -550,6 +569,7 @@ The app talks about training in the words a lifter uses between sets, not the wo
 | **Standard plan**: the plan the app builds by its own rules.                                                                                                                    | Deterministic plan                                                                    |
 | **Reps left**: how many more reps the set had in it, "RIR" only as a narrow column head. **Effort**: how hard it felt on the 1 to 10 scale, "RPE" only as a narrow column head. | Reps in reserve, rate of perceived exertion, RIR/RPE in a sentence                    |
 | **Review the cycle**: the button that reads the finished cycle.                                                                                                                 | Compute review                                                                        |
+| **Finished**: a cycle whose days are behind it.                                                                                                                                 | Ended                                                                                 |
 | **Last**: what the lifter did last time on this exercise.                                                                                                                       | Previous performance, history prefill                                                 |
 
 Errors say what failed, then what to do, in the same words: "This browser cannot save workouts on this device. Try another browser." Never a status code, an internal code or an error class as the message ("Request failed (500)", `PASSKEY_RP_ID`), and never a cause the app cannot know: a failed save says nothing was recorded, not that the network dropped.

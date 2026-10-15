@@ -177,12 +177,18 @@ a leg day. The lifts are named exactly: a squat, a conventional deadlift, a
 sumo deadlift, a Romanian deadlift and a rack pull are different lifts, so a leg
 day opens on a sumo deadlift, then a squat, a Romanian deadlift, a hip
 extension and a split-squat superset, and a pull day carries a rack pull; the
-opening pyramid lifts are loaded lifts whenever the pool has one. A training day aims for 85 to 100 percent of the session length the
-user gave: a first cycle that comes back short is topped up with sets and a few
-more accessories rather than left for the user to fill, and a day the pool
-cannot fill carries a warning saying so. A next cycle is not topped up, because
-its sets are what the review offered. The session-length gate stays a ceiling
-(AI_SAFETY, gate 9). The shapes and the fill live in
+opening pyramid lifts are loaded lifts whenever the pool has one. A training day
+aims for 80 to 90 percent of the session length the user gave, which leaves the
+last tenth for a session that runs long: a first cycle that comes back short is
+topped up with sets and a few more accessories rather than left for the user to
+fill, and a day the pool cannot fill carries a warning saying so. A next cycle is
+not topped up, because its sets are what the review offered; a day that runs past
+the session is shortened from its end instead. The minutes are a gym session's,
+not the sets alone: every exercise carries a setup allowance, the first lift of
+each main pattern earns warm-up sets, and rest defaults where the plan names
+none. The session-length gate stays a ceiling (AI_SAFETY, gate 9). The estimator
+is [`estimate-duration.ts`](../src/domain/planning/estimate-duration.ts); the
+shapes and the fill live in
 [`template-first-cycle.ts`](../src/domain/planning/template-first-cycle.ts) and
 [`fill-to-budget.ts`](../src/domain/planning/fill-to-budget.ts). Today's
 "short on time" choice (§13) is unchanged and sets aside whole blocks from the
@@ -266,8 +272,8 @@ while no set is logged ("Abandon" after one), it works offline like any
 abandon, and the day stays open to swap, rotate, edit, reset and delete. The
 session row is never deleted; history shows it as "Discarded" and the cycle
 review does not count it as an abandoned workout. Swap, rest-day rotation, the
-coach's edit permissions, reset, delete and review adherence all read this one
-rule.
+coach's edit permissions, reset, delete, rewrite and review adherence all read
+this one rule ([`trained-session.ts`](../src/domain/workouts/trained-session.ts)).
 
 **Reset**: an active cycle with no trained day can be replaced. The current
 cycle stays active and usable while the replacement is planned and reviewed; the
@@ -285,6 +291,31 @@ instead, whether active or already ended; a completed cycle and a trained one
 cannot. Both ask for confirmation, wait for the device's queue like the other
 plan controls, and withdraw the cycle's pending changes, discarding a reset's
 drafted replacement and any next plan already drafted from it.
+
+**Rewrite days ahead**: the workouts still ahead in an active plan can be
+planned again so each fits the user's session length. It replaces the contents
+of the days it names and nothing else, and it names every later day that is not
+trained, plus today only while no workout of any status exists for it. A workout
+started and discarded still keeps today out, because another device may hold a
+queued start that names today's rows; days before today and trained days are
+never offered. Like a reset it runs in three steps (prepare, read the changes,
+approve), the live plan is untouched until approval, and it is online-only,
+waits for this device's queue to drain and is applied against the reviewed
+revision. When the planner model is available it redraws the days, which may
+change their exercises; when it is off, unreachable or answers something the
+gates refuse, the days are trimmed instead, whole exercises from the back, so
+every exercise keeps its identity. The coach never proposes one. The scope is
+[`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts), the
+generation [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
+
+**The plan page's one menu.** An active plan carries a single "Change plan" ⋯
+menu in its header: Swap two days, Rewrite days ahead, Reset plan, End plan and
+Delete plan, each opening its own sheet so one change is in progress at a time
+and the page stays the plan. An item appears only when the plan can offer it: a
+rewrite needs a day ahead to replace, and Delete is for a plan nobody trained on
+([`plan-change-menu.tsx`](../src/features/cycles/plan-change-menu.tsx)). The
+loads and training max in an exercise's settings are typed and read in the
+user's own unit and stored as kilograms.
 
 **Cycle length.** Every cycle is 14 days except a user's first. Weeks start on
 Monday, and the first cycle ends on the Sunday nearest its fourteenth day, so
@@ -312,46 +343,65 @@ and the editor's week groups all read these weeks.
 
 ## 13. Workout experience requirements
 
-- **Today screen** (`/today`): a greeting by time of day and name, today's
-  workout, check-in, estimated duration, progression explanation, previous
-  performance, start, reschedule, upcoming; rest-day state. The check-in is
-  offered first, above the workout: it is answered before training, and it is
-  what the coach reads and what the cycle review measures soreness from. It is
-  recommended, never required — "Not today" puts it away until the next local
-  date, it never blocks or delays the workout, and once answered or dismissed
-  it stays available as a row for the rest of the day. Reopened, it shows the
-  day's answers and saves only what changed; offline, answers it cannot load
-  read "Unchanged" and are left as they are.
+- **Today screen** (`/today`): a greeting by time of day and name, then at most
+  four blocks, in this order.
+  1. The workout slot: today's workout with its estimated minutes, start, "short
+     on time" and take rest today, each exercise opening a preview with its
+     videos and what was done last time; or the rest-day, nothing-planned and
+     first-cycle-not-started states. Once the active cycle's days are over, a
+     "Cycle finished" box takes the slot, because there is no workout until the
+     cycle is reviewed, and offers "Review this cycle". A workout already under
+     way keeps the slot, so the way back into it is never put behind a review.
+  2. The check-in, which is what the coach reads and what the cycle review
+     measures soreness from. It is recommended, never required — "Not today"
+     puts it away until the next local date, it never blocks or delays the
+     workout, and once answered or dismissed it stays available as a row for the
+     rest of the day. Reopened, it shows the day's answers and saves only what
+     changed; offline, answers it cannot load read "Unchanged" and are left as
+     they are.
+  3. The graph: the training heatmap, with this cycle outlined and headed "Day N
+     of M", the sessions done and a week streak once there is something to
+     count. It is the one place Today says how far into the cycle it is.
+  4. One status row that says the single most urgent thing, in this order: the
+     sync queue, being offline or a device that cannot open today's workout
+     offline (§14), install guidance, then the notifications prompt. It is
+     silent when everything is saved
+     ([`today-status-row.tsx`](../src/features/today/today-status-row.tsx)).
 - **Take rest today**: brings the nearest later rest day in the same plan week
   forward and shifts the workouts between them by one day, preserving their
   order and the cycle's own dates. It never crosses a plan week, never drops a
   session and never moves a trained day. When the move would land a workout
   on a weekday the user does not train, it needs an explicit one-off exception;
   when the plan week has no later rest day, it explains that instead of moving
-  anything. Both this and **Reset plan** are online-only server operations
-  applied against the plan revision the user reviewed — a plan that changed in
-  between is refused, not applied blind — and neither is offered while the
-  offline queue holds work. Offline logging is unaffected.
-- **Swap two days**: exchanges the whole contents of two exact dates in the
-  active cycle, one time, on those dates only. The two days trade places
-  and every other day stays where it is — it is a swap, not a shift. Either
-  date may be in either plan week, and a date that has already passed may be
-  named as long as it was never trained; a trained day is never offered, and the picker says why rather than dropping the
-  date. Two rest days are refused, because they would exchange nothing. The
+  anything. This, **Reset plan**, **Swap two days** and **Rewrite days ahead**
+  (§12) are online-only server operations applied against the plan revision the
+  user reviewed — a plan that changed in between is refused, not applied blind —
+  and none is offered while the offline queue holds work. Offline logging is
+  unaffected.
+- **Swap two days** (in the plan's "Change plan" menu): exchanges the whole
+  contents of two exact dates in the active cycle, one time, on those dates
+  only. The two days trade places and every other day stays where it is — it is
+  a swap, not a shift. Either date may be in either plan week, and a date that
+  has already passed may be named as long as it was never trained — so a day
+  whose workout was started by mistake and discarded with nothing logged can
+  still be swapped (§12). A trained day is never offered, and the picker says
+  why rather than dropping the date. Two rest days are refused, because they
+  would exchange nothing. The
   preview states both directions by date, and states prominently when the
   exchange sends a future workout backwards onto a date that has passed —
   which is the price of moving a missed workout forward. Nothing is written
   until the user approves; every identity, exercise, group and log stays with
   the day it belonged to, and only the date that day sits on changes. Like the
-  two controls above it is online-only, applied against the reviewed revision,
-  and not offered while this device's queue holds work. The coach can propose
+  controls above it is online-only, applied against the reviewed revision, and
+  not offered while this device's queue holds work. The coach can propose
   one the same way, naming two exact dates it was offered; approval is the
   user's.
 - **Short on time**: before a workout starts, Today and the Start tab offer a
   one-off duration for that day alone. The user names the minutes they have and
   sees, before committing to anything, which whole blocks would be kept, which
-  would wait, the estimated minutes either way, and the warning that the
-  estimate counts sets and rest and nothing else. A budget the whole day already
+  would wait, the estimated minutes either way, and a note on what the
+  estimate counts (sets, rest, warm-up sets and a short setup per exercise) and
+  what it leaves out (getting to the gym, a busy floor). A budget the whole day already
   fits in sends them back to Start; a budget the protected work cannot fit names
   the minimum it needs and refuses. Nothing is written until the user accepts,
   and accepting starts the workout in one durable operation; cancelling changes
@@ -364,6 +414,20 @@ and the editor's week groups all read these weeks.
   one-handed, minimal typing, fast set completion, quick load/rep adjust, RIR/RPE
   select, previous values prefilled, add/remove set, substitution, pain flag,
   rest+work timers, resume, offline-safe state, visible sync state.
+  - **Lean set rows.** A set is one line: its number, a typed cell for each
+    measurement its modality poses (§9) and the check that records it, so any
+    set can be corrected in place. Only the next set still to do is open, and
+    only it carries the big −/+ steppers for its weight and reps. Everything
+    beyond logging sets sits behind the one ⋯ menu in the exercise's header:
+    substitute, flag pain, demo videos and remove set. Add set sits under the
+    sets.
+  - **Weights carry forward.** A set with no weight of its own opens on the
+    weight just logged for the same exercise on that side, so one weight is
+    typed once per exercise; a recorded set is never overwritten
+    ([`set-entry.ts`](../src/lib/workouts/set-entry.ts) owns the order).
+  - **One counter.** The header's "done / total" sets is the only count of
+    progress; the position bar below it says where the walk is, never how much is
+    done.
 - **One exercise at a time, and the list**: the logger shows one exercise (or
   one superset or circuit) on screen, with its position in the workout and
   previous and next to walk it. A list sheet shows the whole day: tap an
@@ -378,8 +442,9 @@ and the editor's week groups all read these weeks.
 - **Modality UIs**: strength SET/LB/REPS/RIR · bodyweight SET/REPS/ADDED/RIR ·
   assisted SET/REPS/ASSIST/RIR · timed SET/DURATION · distance SET/DIST/DUR ·
   cardio DUR/DIST/SPEED/INCLINE · unilateral SET/LOAD/REPS-PER-SIDE.
-- **Previous performance**: show latest relevant sets when opening an exercise;
-  prefill targets; never overwrite history.
+- **Previous performance**: show latest relevant sets when opening an exercise
+  (on Today, in the exercise's preview, before anything starts); prefill
+  targets; never overwrite history.
 - **Captured intention**: starting freezes displayed targets separately from
   actual measurements, together with the day name, groups/rest and original
   exercise context. Resume must preserve these when Today changes or disappears.
@@ -399,10 +464,10 @@ and the editor's week groups all read these weeks.
   screen except `/coach` (which is the conversation already) and `/workout`
   (the rest-timer bar owns that corner). It opens a non-modal panel over the
   screen and minimizes back to the bubble, so a suggestion can be checked
-  against the plan underneath without leaving it; the entries on Today and the
-  plan screens open that same panel. `/coach` remains the full-screen route for
-  deep links, the no-model explanation and desktop. No sixth bar slot either
-  way.
+  against the plan underneath without leaving it; the entries on the plan
+  screens open that same panel, and Today leaves the coach to the bubble.
+  `/coach` remains the full-screen route for deep links, the no-model
+  explanation and desktop. No sixth bar slot either way.
   History is the last segment of `/stats` and `/history` redirects to it; one
   workout stays its own route at `/history/[sessionId]` (cards on phone; admin
   tables on desktop).
@@ -437,7 +502,8 @@ sync on reconnect/reopen; idempotent mutations keyed by client operation IDs
 duplicate. Sync states: Saved/Saving/Offline/Pending Sync/Sync Failed — never
 claim server persistence for local-only data. Queue survives refresh, PWA
 close/reopen, network loss. Offline scope = active workout, not a DB replica.
-Unsynced-count badge on Today. Details: docs/OFFLINE_SYNC.md.
+The count of unsynced changes is said in Today's status row. Details:
+docs/OFFLINE_SYNC.md.
 
 The one-off duration above is decided on the device, so it works with no
 network — but only from a plan whose saved copy carries the server's signed
@@ -445,13 +511,14 @@ statement of it. A copy cached before that existed asks for one online refresh
 and offers nothing until it has one, rather than guessing; ordinary logging is
 unaffected either way.
 
-Today also carries a readiness line, independent of the sync badge, saying
-whether this device holds today's workout: checking / available / partial /
-missing / stale / error, with a rest day or no plan reported as neutral rather
-than as a missing cache. It reports the local time of the check — never freshness
-against a server it cannot reach, never a guarantee the copy survives, never a
-verified sign-in — names what is missing and offers an online refresh through the
-same atomic snapshot path. It never disables Start or Resume.
+Today's status row also says whether this device holds today's workout,
+independent of the sync queue: partial, missing, stale and error are worded,
+while a rest day or no plan is neutral rather than a missing cache. Online, a
+missing or stale copy is what the next refresh fixes, so it is not announced on
+every cold start; a partial copy or a failed check stays on the row. The row
+offers an online refresh through the same atomic snapshot path, never claims
+freshness against a server it cannot reach or a guarantee the copy survives, and
+never disables Start or Resume.
 
 ## 15. Progression engine (deterministic)
 
@@ -475,8 +542,10 @@ appropriate modalities. Details: docs/PROGRESSION_ENGINE.md.
 ## 16. Cycle review & allowed actions (deterministic — AI never computes these)
 
 A review is computed on demand from the review screen once the cycle's window
-has closed — there is no cron, and the same user action that measures a cycle
-completes it. A cycle the user reset is archived and never gets a review; a
+has closed — there is no cron, and the same user action ("Review the cycle")
+that measures a cycle completes it. The plans list and Today both lead a
+finished cycle there; the list calls it "Finished" in a "Cycle finished" box and
+makes "Review and plan the next one" its one primary action. A cycle the user reset is archived and never gets a review; a
 workout recovered from a disconnected device after a review was taken makes it
 stale, and it is recomputed in place rather than reconciled.
 
@@ -519,7 +588,8 @@ changes their training on:
    configurable threshold, with the exercises at that threshold flagged as
    deload-due.
 
-Alongside them the envelope carries scheduled / completed / abandoned workouts,
+Alongside them the envelope carries scheduled / completed / abandoned workouts
+(one discarded with nothing logged is not abandoned, §12),
 planned / completed sets, the original ask and the sets a time budget deferred,
 personal records set inside the window, the
 pain-flagged exercises, and a **missing-data** list naming what was never
@@ -552,7 +622,9 @@ introduce_inspiration_exercise, refresh_exercise, no_change. Each: id, scope, cu
 reason code, explanation, blocked + reasons. AI selects among these. Every kind
 is emitted for a reviewed cycle whether or not it applies, because "why can I
 not do this?" is a question the review has to answer; a blocked action carries
-its reasons. A pain-flagged exercise offers only substitute_exercise,
+its reasons. The screen lists the moves that can be made and keeps the blocked
+ones, with their reasons, behind one closed "Why not other changes?" disclosure
+per scope. A pain-flagged exercise offers only substitute_exercise,
 add_recovery and no_change unblocked (§17). A timed exercise's deload surfaces
 as `decrease_weight` — the engine shortens the hold, and there is no separate
 kind for it. `shorten_workout` weighs a day's estimate against the wall-clock
@@ -591,8 +663,8 @@ and passed over last cycle. Being due with an empty library is its own answer
 verdict's reason code, so the sentence on the review card, the sentence the
 planner is given and the sentence in the next plan's diff are one sentence.
 
-**Plan next cycle.** From the review, one button drafts the standard next cycle:
-it keeps the previous cycle's structure and applies only the unblocked
+**Plan next cycle.** From the review, one button ("Plan next cycle") drafts the
+standard next cycle: it keeps the previous cycle's structure and applies only the unblocked
 progression decisions, with no model involved. An unblocked `refresh_exercise`
 is one of them: the top-ranked replacement takes the accessory's place on every
 day of the fortnight it was planned on, at the offer's own sets and rep range,
@@ -657,7 +729,8 @@ schema versions, timing, status, validation errors, repair, hashes, approval)
 for future model comparison; never hardcode one model as best.
 
 **The next cycle, planned from a review.** Once a cycle is reviewed, a user on
-a deployment with a model can ask for the next fortnight instead of taking the
+a deployment with a model can ask the coach for the next fortnight ("Let the
+coach plan it", which then leads the review's offers) instead of taking the
 deterministic one (§16). What the model is shown is the review's own numbers,
 the fortnight just finished (for a first cycle, the 14 days §16 reads) —
 rotated onto the new start date, so "day one"
@@ -768,10 +841,17 @@ signed in" path on the phone that holds it.
 Registration takes a username, a display name and a password, plus an invite
 token once the instance has its first user. The username is the sign-in handle,
 lower-case and fixed; the display name is what the app greets you with and can
-be changed. Passwords are at least twelve characters and are never the
-username. Passkeys keep naming, removal and multiple credentials; the last one
-can only be removed when a password is set, or the account would have no way
-in. Recovery is an operator running the break-glass script on the server.
+be changed. Whether an invite is needed is asked of the server when the form
+opens; if that check fails, the invite field stays, with a note and "Try again",
+rather than leaving an invitee nowhere to put the code, and a blank code is left
+out of the request so the server decides. Passwords are at least twelve
+characters and are never the username. Passkeys keep naming, removal and
+multiple credentials; the last one can only be removed when a password is set,
+or the account would have no way in. Settings' "Sign-in and security" is where
+both are managed, and the account row above it says how this account signs in
+("Signs in with a password", with a passkey or passkeys, or both) from what the
+account actually has, claiming neither when it cannot read them. Recovery is an
+operator running the break-glass script on the server.
 HTTPS in production. See `docs/DECISIONS/0008-username-password-with-scrypt-beside-passkeys.md`.
 
 Registration ends on a short install walkthrough rather than the app itself:
@@ -950,11 +1030,12 @@ compact inline list gets renumbered by the formatter.
     last time
 31. Ask for a plan change from the coach panel, minimize it, check the plan
     underneath and on Today, approve from the bubble without leaving the screen
-32. Deterministic next cycle approved with no model: from the review, "Use
-    deterministic plan" drafts the next fortnight, the plan screen activates
-    it, the old cycle reads Completed and the new one Active
+32. Deterministic next cycle approved with no model: from the review, "Plan
+    next cycle" drafts the next fortnight, the plan screen activates it, the old
+    cycle reads Completed and the new one Active
 33. AI next cycle approved against the model stub: a finished cycle reviewed,
-    "Ask AI" planned from its moves, the change panel read on the plan screen,
+    "Let the coach plan it" planned from its moves, the change panel read on the
+    plan screen,
     activation completing the old cycle and starting the new one — and a second
     run with the model down landing on the deterministic plan with its reason
     line
@@ -984,7 +1065,7 @@ compact inline list gets renumbered by the formatter.
     the same setup under "keep the same exercises" offering the rotation
     blocked, with no replacements and no swap in the plan
 39. Swapping two dates: a workout missed on Monday paired with Thursday's from
-    the plan screen, the preview naming both directions and warning that
+    the plan's "Change plan" menu, the preview naming both directions and warning that
     Thursday's session lands on a date that has passed, approval exchanging
     exactly those two days — and the same swap asked of the coach by two exact
     dates, proposed once and approved from the bubble

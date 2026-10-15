@@ -179,7 +179,13 @@ engine or the snapshot knowing.
 **On the card** ([exercise card](../src/features/workouts/exercise-card.tsx)):
 recorded values overlay the captured target. The [shared resolver](../src/lib/workouts/set-entry.ts)
 owns field-specific precedence at capture and the legacy fallback; refreshing
-Today must not resolve a started workout's targets again. A chip names the
+Today must not resolve a started workout's targets again. An empty set's load has
+one more source, just below what was recorded: the weight of the nearest earlier
+checked set of the same role (and side, where the exercise is logged per side),
+so a user who raised the bar on set one is not offered the prescription again on
+set two. It outranks the prescription, last time and the plan's target for that
+field and never touches a set that holds a value of its own
+([`carriedLoadFor`](../src/lib/workouts/set-entry.ts)). A chip names the
 prescription kind, and the why opens its explanation. Progression that is off
 shows neither.
 
