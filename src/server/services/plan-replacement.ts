@@ -243,8 +243,8 @@ export async function cancelPlanChange(
 /**
  * Cancels one pending request the caller already holds, in its transaction,
  * and throws away what it generated: a reset's replacement draft cycle is
- * deleted and its run recorded as declined, and an edit's proposal envelope is
- * declined with it. Returns the discarded draft cycle's id, if there was one.
+ * deleted and its run recorded as declined, and an edit's or rewrite's proposal
+ * envelope is declined with it. Returns the discarded draft cycle's id, if there was one.
  */
 export async function withdrawPendingRequest(
   tx: TransactionRunner,
@@ -268,8 +268,9 @@ export async function withdrawPendingRequest(
       discardedCycleId = discarded.id;
       await markDecided(tx, userId, recorded.draftId, "rejected");
     }
-    // An edit's draft is the proposal envelope itself: withdrawn with the request.
-    if (recorded.kind === "edit")
+    // An edit's or a rewrite's draft is the proposal envelope itself: withdrawn
+    // with the request.
+    if (recorded.kind === "edit" || recorded.kind === "rewrite")
       await markDecided(tx, userId, recorded.draftId, "rejected");
   }
   await tx

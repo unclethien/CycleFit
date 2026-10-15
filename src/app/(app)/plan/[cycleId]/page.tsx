@@ -5,6 +5,7 @@ import { CoachEntry } from "@/features/coach/coach-entry";
 import { CycleEditor } from "@/features/cycles/cycle-editor";
 import { PlanExitControls } from "@/features/cycles/plan-exit-controls";
 import { ResetPlanControl } from "@/features/cycles/reset-plan-control";
+import { RewriteRemainingControl } from "@/features/cycles/rewrite-remaining-control";
 import { SwapDaysControl } from "@/features/cycles/swap-days-control";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import { requirePageUser } from "@/server/auth/middleware";
@@ -12,6 +13,7 @@ import { env } from "@/server/env";
 import { findEditableCycle } from "@/server/repositories/cycle-editor";
 import { findOnboardingStatus } from "@/server/repositories/profile";
 import { readSwapDayOptions } from "@/server/services/plan-controls";
+import { readRewriteOffer } from "@/server/services/plan-rewrite";
 import { hasLoggedWorkouts } from "@/server/services/plan-ending";
 
 export const metadata: Metadata = { title: "Cycle" };
@@ -47,6 +49,13 @@ export default async function CyclePage({
       ? await readSwapDayOptions(user.id, cycle.id, cycle.revision)
       : null;
 
+  // Whether any day ahead is left for a rewrite to replace, from the predicate
+  // the preview and the approval use, so the page never offers one they refuse.
+  const rewrite =
+    cycle.status === "active"
+      ? await readRewriteOffer(user.id, cycle.id, cycle.revision)
+      : null;
+
   // Delete is offered only for a plan nobody trained on; the server asks again
   // when the tap arrives, in case a workout started elsewhere since.
   const exitable = cycle.status === "active" || cycle.status === "archived";
@@ -79,6 +88,16 @@ export default async function CyclePage({
             cycleId={cycle.id}
             revision={cycle.revision}
             aiEnabled={env.ENABLE_AI}
+          />
+        ) : null
+      }
+      rewriteControl={
+        rewrite?.ok ? (
+          <RewriteRemainingControl
+            cycleId={cycle.id}
+            revision={rewrite.expectedRevision}
+            today={rewrite.today}
+            unitSystem={status?.unitSystem ?? "imperial"}
           />
         ) : null
       }

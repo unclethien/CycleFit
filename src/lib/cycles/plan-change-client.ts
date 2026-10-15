@@ -2,6 +2,11 @@ import { z } from "zod";
 import type { PlanChangeApproval, PlanChangeRequest } from "@/lib/cycles/plan-controls";
 import type { SyncEngineState } from "@/lib/offline/sync-engine";
 import { fetchJson } from "@/lib/query/fetch-json";
+import {
+  rewriteDateSchema,
+  rewriteDraftSchema,
+  type RewriteDraft,
+} from "@/lib/cycles/rewrite-proposal";
 
 /**
  * The client half of a plan change (docs/OFFLINE_SYNC.md, plan controls).
@@ -84,6 +89,21 @@ export const resetPreviewSchema = z.object({
 export type ResetPreview = z.infer<typeof resetPreviewSchema>;
 
 /**
+ * Replacing the days still ahead, with today when nothing has opened it.
+ *
+ * Carries the dates it would cover and the session length the days are held
+ * to, so the screen can say what it is about to do before the plan is touched.
+ */
+export const rewritePreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("rewrite"),
+  dates: z.array(rewriteDateSchema),
+  includesToday: z.boolean(),
+  budgetMinutes: z.int().nullable(),
+});
+export type RewritePreview = z.infer<typeof rewritePreviewSchema>;
+
+/**
  * One planned exercise's whole target, before and after. A bundle is applied
  * as one, so the diff is read as one: the app never pairs a load it computed
  * with a rep count from somewhere else.
@@ -136,6 +156,7 @@ const previewResponseSchema = z.object({
     restDayPreviewSchema,
     resetPreviewSchema,
     swapPreviewSchema,
+    rewritePreviewSchema,
   ]),
 });
 
@@ -143,7 +164,7 @@ const recordResponseSchema = z.object({
   replayed: z.boolean(),
   request: z.object({
     requestId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "rewrite"]),
     status: z.string(),
   }),
 });
@@ -182,6 +203,15 @@ export const resetResultSchema = z.object({
   replacementCycleId: z.uuid(),
   appliedAt: z.iso.datetime({ offset: true }),
 });
+export const rewriteResultSchema = z.object({
+  kind: z.literal("rewrite"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  today: localDate,
+  rewrittenOffsets: z.array(z.int().min(0)),
+  source: z.enum(["trim", "model"]),
+});
 export const editResultSchema = z.object({
   kind: z.literal("edit"),
   cycleId: z.uuid(),
@@ -200,6 +230,7 @@ const applyResponseSchema = z.object({
     resetResultSchema,
     editResultSchema,
     swapResultSchema,
+    rewriteResultSchema,
   ]),
 });
 export type PlanChangeResult = z.infer<typeof applyResponseSchema>["result"];
@@ -276,6 +307,20 @@ export async function previewReset(
   return preview;
 }
 
+/** Previews replacing the rest of the plan; today is the first day it may cover. */
+export async function previewRewrite(
+  cycleId: string,
+  input: { expectedRevision: number; requestedDate: string },
+  signal?: AbortSignal,
+): Promise<RewritePreview> {
+  const { preview } = previewResponseSchema.parse(
+    await post(changes(cycleId, "/preview"), { kind: "rewrite", ...input }, signal),
+  );
+  if (preview.kind !== "rewrite")
+    throw new Error("The server previewed a different change.");
+  return preview;
+}
+
 export async function recordPlanChange(
   request: PlanChangeRequest,
   signal?: AbortSignal,
@@ -303,6 +348,19 @@ export async function planReplacement(
   return replacementResponseSchema.parse(
     await post(changes(cycleId, "/replacement"), input, signal),
   ).replacement;
+}
+
+const rewriteResponseSchema = z.object({ rewrite: rewriteDraftSchema });
+
+/** Writes the replacement days as a draft for the recorded rewrite; nothing goes live. */
+export async function planRewrite(
+  cycleId: string,
+  input: { requestId: string; regenerate: boolean },
+  signal?: AbortSignal,
+): Promise<RewriteDraft> {
+  return rewriteResponseSchema.parse(
+    await post(changes(cycleId, "/rewrite"), input, signal),
+  ).rewrite;
 }
 
 export async function cancelPlanChange(

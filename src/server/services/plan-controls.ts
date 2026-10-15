@@ -47,6 +47,14 @@ import {
   type PlanReplacementResult,
   type ReplacementFailure,
 } from "@/server/services/plan-replacement";
+import {
+  applyRewriteWithin,
+  previewRewriteDetails,
+  REWRITE_MESSAGES,
+  type PlanRewriteResult,
+  type RewriteFailure,
+  type RewritePreviewDetails,
+} from "@/server/services/plan-rewrite";
 
 type PreviewBase = {
   cycleId: string;
@@ -67,7 +75,8 @@ export type PlanControlPreview =
   | (PreviewBase &
       RestDayRotation & { kind: "skip"; requiresAvailabilityConfirmation: boolean })
   | (PreviewBase &
-      WorkoutDaySwap & { kind: "swap"; requiresAvailabilityConfirmation: boolean });
+      WorkoutDaySwap & { kind: "swap"; requiresAvailabilityConfirmation: boolean })
+  | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" });
 
 type PlanControlFailure =
   | "not_found"
@@ -81,7 +90,8 @@ type PlanControlFailure =
   | "already_rest"
   | "no_future_rest"
   | "same_date"
-  | "rest_to_rest";
+  | "rest_to_rest"
+  | "nothing_to_rewrite";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -115,6 +125,7 @@ const MESSAGES = {
   not_editable: "Only future workouts that have not been started can be edited.",
   evidence_consumed:
     "That progression was already applied from the same workouts. Log another session before raising it again.",
+  ...REWRITE_MESSAGES,
 } as const;
 
 const isKnownReason = (reason: string): reason is keyof typeof MESSAGES =>
@@ -177,6 +188,11 @@ export async function previewPlanControl(
             requiresReplacementApproval: true,
           },
         };
+      if (request.kind === "rewrite") {
+        const rewrite = previewRewriteDetails(context);
+        if (!rewrite.ok) return fail(rewrite.reason);
+        return { ok: true, preview: { ...base, ...rewrite.details, kind: "rewrite" } };
+      }
       if (request.kind === "swap") {
         if (request.requestedDates === undefined) return fail("invalid_request");
         const swap = swapFor(context, request.requestedDates);
@@ -274,7 +290,11 @@ export type WorkoutDaySwapResult = {
 };
 
 export type PlanChangeResult =
-  RestDayRotationResult | WorkoutDaySwapResult | PlanReplacementResult | PlanEditResult;
+  | RestDayRotationResult
+  | WorkoutDaySwapResult
+  | PlanReplacementResult
+  | PlanEditResult
+  | PlanRewriteResult;
 
 export type PlanControlApplyOutcome =
   | { ok: true; result: PlanChangeResult; replayed: boolean }
@@ -284,6 +304,7 @@ export type PlanControlApplyOutcome =
         | PlanControlFailure
         | ReplacementFailure
         | EditFailure
+        | RewriteFailure
         | "context_changed"
         | "not_pending"
         | "availability_unconfirmed"
@@ -319,19 +340,13 @@ export async function applyPlanChange(
           replayed: true,
         };
       const { recorded } = resolved;
-      /*
-       * Every kind is named. A swap that fell through to the edit handler would
-       * be approved as something the user never reviewed, so the dispatch is
-       * exhaustive rather than an else.
-       */
-      const outcome =
-        recorded.kind === "reset"
-          ? await approveReplacementWithin(tx, userId, recorded, approval, now)
-          : recorded.kind === "skip"
-            ? await applyRotationWithin(tx, userId, recorded, approval, now)
-            : recorded.kind === "swap"
-              ? await applySwapWithin(tx, userId, recorded, approval, now)
-              : await applyEditWithin(tx, userId, recorded, approval, now);
+      const outcome = await applyRecordedPlanChange(
+        tx,
+        userId,
+        recorded,
+        approval,
+        now,
+      );
       if (!outcome.ok) return fail(outcome.reason);
       await markOthersStale(tx, userId, cycleId, recorded.id, now);
       return { ok: true, result: outcome.result, replayed: false };
@@ -340,6 +355,46 @@ export async function applyPlanChange(
     if (error instanceof PlanChangeRolledBack && isKnownReason(error.reason))
       return fail(error.reason);
     throw error;
+  }
+}
+
+/** What running a recorded change answers, before replay and stale-marking are added. */
+type RecordedChangeOutcome =
+  | { ok: true; result: PlanChangeResult }
+  | { ok: false; reason: Extract<PlanControlApplyOutcome, { ok: false }>["reason"] };
+
+/**
+ * Runs the change a recorded request names.
+ *
+ * Every kind is named. A swap that fell through to the edit handler would be
+ * approved as something the user never reviewed, so the dispatch is exhaustive
+ * rather than an else: a kind added to the schema without a branch here fails
+ * to compile, and one that reaches the end at runtime throws instead of
+ * applying as whatever the last branch happens to do.
+ */
+export async function applyRecordedPlanChange(
+  tx: TransactionRunner,
+  userId: string,
+  recorded: RecordedPlanChange,
+  approval: PlanChangeApproval,
+  now: Date,
+): Promise<RecordedChangeOutcome> {
+  const kind = recorded.kind;
+  switch (kind) {
+    case "reset":
+      return approveReplacementWithin(tx, userId, recorded, approval, now);
+    case "skip":
+      return applyRotationWithin(tx, userId, recorded, approval, now);
+    case "swap":
+      return applySwapWithin(tx, userId, recorded, approval, now);
+    case "edit":
+      return applyEditWithin(tx, userId, recorded, approval, now);
+    case "rewrite":
+      return applyRewriteWithin(tx, userId, recorded, approval, now);
+    default: {
+      const unhandled: never = kind;
+      throw new Error(`Unhandled plan change kind: ${String(unhandled)}`);
+    }
   }
 }
 

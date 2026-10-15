@@ -474,7 +474,7 @@ async function stillEnactsItsReview(
  * candidate gate see an authorised exercise, and it deliberately does not
  * loosen what the pool means for every other row.
  */
-async function withPlannedInspirationCandidates(
+export async function withPlannedInspirationCandidates(
   userId: string,
   planning: PlanningContext,
   exerciseIds: readonly string[],

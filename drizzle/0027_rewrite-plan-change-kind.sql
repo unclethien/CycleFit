@@ -1,0 +1,2 @@
+ALTER TABLE "plan_change_requests" DROP CONSTRAINT "plan_change_requests_kind_check";--> statement-breakpoint
+ALTER TABLE "plan_change_requests" ADD CONSTRAINT "plan_change_requests_kind_check" CHECK ("plan_change_requests"."kind" in ('reset','skip','edit','swap','rewrite'));
