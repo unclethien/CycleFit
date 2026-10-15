@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ import {
 import { TodayScreen } from "@/features/today/today-screen";
 import { resetUi } from "@/features/ui/sheet-store";
 import { todayLocalDate } from "@/lib/dates/local-date";
+import { newOperationId } from "@/lib/offline/uuid";
+import { isoDay } from "@/lib/stats/heatmap-grid";
 import { greetingFor } from "@/lib/today/greeting";
 import {
   accountWrapper,
@@ -32,6 +34,24 @@ import { clearCheckinFlags, seedCheckinDone } from "../fixtures/checkin-local-st
  */
 
 const router = { replace: vi.fn(), push: vi.fn(), refresh: vi.fn() };
+
+// Which workout copy a device holds is not what this suite is about, and the
+// worker its readiness probe asks does not exist here.
+vi.mock("@/lib/offline/shell-readiness", () => ({
+  probeShellReadiness: () =>
+    Promise.resolve({
+      status: "checked",
+      buildId: "build-1",
+      entries: [
+        { url: "/today", kind: "route", cached: true },
+        { url: "/workout", kind: "route", cached: true },
+        { url: "/~offline", kind: "route", cached: true },
+      ],
+      missing: [],
+      complete: true,
+    }),
+  REQUIRED_SHELL_ROUTES: ["/today", "/workout", "/~offline"] as const,
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
@@ -62,20 +82,54 @@ const USER = {
 /** What `/api/onboarding/status` says about the coach, when it says anything. */
 type CoachStatus = { coachName?: string; aiEnabled: boolean };
 
+/** The profile half of the snapshot, which a day with a plan cannot be read without. */
+const PREFERENCES = {
+  unitSystem: "metric",
+  effortScale: "rir",
+  bodyweightKg: null,
+  bodyweightRecordedOn: null,
+  restTimerDefaultSeconds: 120,
+  wakeLockEnabled: true,
+  // The zone the plan's dates are written in, which is the device's here.
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+};
+
 /** As much of a cycle as the ended-cycle card reads. */
 type ListedCycle = { id: string; status: string; endsOn: string };
+
+/** What the server knows beyond the profile: today's plan and the training history. */
+type World = {
+  /** The snapshot's `todayPlan`; null, the default, is nothing planned. */
+  plan?: Record<string, unknown> | null;
+  /** Days with a workout, for the graph. */
+  trained?: { date: string; sessions: number; sets: number; volumeKg: number }[];
+};
 
 function respond(
   url: string,
   onboarded: boolean | "error",
   coach: CoachStatus | null,
   cycles: ListedCycle[],
+  world: World,
 ): Response {
   if (url.startsWith("/api/workouts/snapshot")) {
-    // Nothing planned: this suite is about what /today does before there is a
-    // cycle. The workout card's own states are covered in workout-card.test.tsx.
+    // Nothing planned unless a case says so: most of this suite is about what
+    // /today does before there is a cycle. The workout card's own states are
+    // covered in workout-card.test.tsx.
     return new Response(
-      JSON.stringify({ activeSession: null, todayPlan: null, exerciseNames: [] }),
+      JSON.stringify({
+        activeSession: null,
+        todayPlan: world.plan ?? null,
+        exerciseNames: [],
+        preferences: PREFERENCES,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+
+  if (url.startsWith("/api/stats/heatmap")) {
+    return new Response(
+      JSON.stringify({ weeks: 26, since: "2026-01-01", days: world.trained ?? [] }),
       { status: 200, headers: { "content-type": "application/json" } },
     );
   }
@@ -105,10 +159,13 @@ function renderScreen(
   coach: CoachStatus | null = null,
   user: typeof USER | null = USER,
   cycles: ListedCycle[] = [],
+  world: World = {},
 ): void {
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => Promise.resolve(respond(url, onboarded, coach, cycles))),
+    vi.fn((url: string) =>
+      Promise.resolve(respond(url, onboarded, coach, cycles, world)),
+    ),
   );
 
   // The session endpoint's answer reaches the screen through the account, as
@@ -129,11 +186,11 @@ function renderScreen(
           cards below read it through context. Named explicitly rather than via
           the cookie so the screen's own signed-in branch is what these tests
           exercise. */}
-      <SyncEngineProvider userId={USER.id}>
+      <SyncEngineProvider userId={user?.id ?? USER.id}>
         <TodayScreen />
       </SyncEngineProvider>
     </QueryClientProvider>,
-    { wrapper: accountWrapper(USER.id) },
+    { wrapper: accountWrapper(user?.id ?? USER.id) },
   );
 }
 
@@ -150,6 +207,8 @@ beforeEach(() => {
    */
   clearCheckinFlags(USER.id);
   seedCheckinDone(USER.id, todayLocalDate());
+  // The install hint is on until it is put away; each case starts with it on.
+  localStorage.removeItem("cyclefit:a2hs-dismissed");
 
   // jsdom has no matchMedia, and the install hint asks it whether the app is
   // running standalone. Not-standalone is the state this screen is normally in.
@@ -164,6 +223,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Unmounted before the browser stubs go, or a late render reads a
+  // `matchMedia` that is no longer there.
+  cleanup();
   resetTestAccount();
   resetSyncEngine();
   resetUi();
@@ -205,9 +267,8 @@ describe("today screen", () => {
     // Settings is the general screen, not the security sub-page.
     expect(screen.getByTestId("settings-link").getAttribute("href")).toBe("/settings");
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();
-    expect(screen.getByTestId("today-sync-badge").textContent).toBe(
-      "Saved · 0 pending",
-    );
+    // A queue with nothing in it is not worth a line.
+    expect(screen.queryByTestId("today-sync-badge")).toBeNull();
     // The way to a first cycle lives on the empty card itself.
     expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
     // Nothing planned means no cycle to report progress on.
@@ -224,19 +285,29 @@ describe("today screen", () => {
     expect(screen.queryByTestId("today-workout-upcoming")).toBeNull();
   });
 
-  it("reports offline readiness beside the queue badge, without gating the workout", async () => {
-    renderScreen(true);
-
-    expect(await screen.findByTestId("offline-readiness")).toBeDefined();
-    // This device has no saved copy for the account yet, which is a different
-    // statement from anything the queue pill makes.
-    await waitFor(() =>
-      expect(screen.getByTestId("offline-readiness-status").textContent).toBe(
-        "Not saved",
-      ),
+  it("says an offline phone holds no workout yet, without gating the way into training", async () => {
+    // A user this suite has not cached a snapshot for.
+    const owner = newOperationId();
+    answerSession({ kind: "unreachable" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     );
-    expect(screen.getByTestId("today-sync-badge").textContent).toBe(
-      "Saved · 0 pending",
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SyncEngineProvider userId={owner}>
+          <TodayScreen />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+      { wrapper: accountWrapper(owner) },
+    );
+
+    // This device has no saved copy for the account yet, which is a different
+    // statement from anything the queue says.
+    await waitFor(() =>
+      expect(screen.getByTestId("today-offline-notice").textContent).toContain(
+        "Today's workout isn't saved on this phone yet.",
+      ),
     );
     // Missing readiness evidence never takes away the way into training.
     expect(await screen.findByTestId("today-workout-none")).toBeDefined();
@@ -305,23 +376,14 @@ describe("today screen", () => {
     expect(screen.queryByTestId("today-greeting-name")).toBeNull();
   });
 
-  it("offers the coach by the name the user gave it", async () => {
+  it("leaves the coach to the bubble every screen carries, with a model behind it or not", async () => {
     renderScreen(true, { coachName: "Coach Mai", aiEnabled: true });
 
-    const entry = await screen.findByTestId("today-coach-entry");
-    expect(entry.textContent).toContain("Ask Coach Mai");
-    // A button, not a link: the conversation opens over this screen, so the
-    // workout the question is about is still behind it.
-    expect(entry.tagName).toBe("BUTTON");
-  });
-
-  it("offers no coach when this deployment has no model behind it", async () => {
-    renderScreen(true, { aiEnabled: false });
-
-    // The entry point renders after the same status read as the check-in, so
-    // once the check-in is up its absence is a decision, not a pending query.
+    // Once the check-in is up, the status read behind the old entry point has
+    // landed too, so its absence is a decision and not a pending query.
     expect(await screen.findByTestId("checkin")).toBeDefined();
     expect(screen.queryByTestId("today-coach-entry")).toBeNull();
+    expect(screen.queryByText(/Ask Coach Mai/)).toBeNull();
   });
 
   it("offers the review of a cycle whose fourteen days are behind the user", async () => {
@@ -375,20 +437,20 @@ describe("the check-in recommendation on today", () => {
     );
   }
 
-  it("asks for today's check-in above the workout, not below it", async () => {
+  it("puts today's workout above the check-in, which stays a recommendation and never a gate", async () => {
     clearCheckinFlags(USER.id);
     renderScreen(true);
 
     const prompt = await screen.findByTestId("checkin-prompt");
     const workout = await screen.findByTestId("today-workout-none");
-    // The order is the point: answered before training, not after — a row under
-    // the workout card is what left it answered rarely.
-    expect(precedes(prompt, workout)).toBe(true);
+    // The order is the point: the way into training is the first thing on the
+    // screen, and the check-in is offered under it rather than in front of it.
+    expect(precedes(workout, prompt)).toBe(true);
     // Recommended, never a gate: the way into training is untouched beside it.
     expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
   });
 
-  it("puts a finished cycle above it, because there is no workout until it is reviewed", async () => {
+  it("puts a finished cycle above the check-in, because there is no workout until it is reviewed", async () => {
     clearCheckinFlags(USER.id);
     renderScreen(true, null, USER, [
       {
@@ -420,5 +482,275 @@ describe("the check-in recommendation on today", () => {
     expect(screen.getByTestId("checkin")).toBeDefined();
     expect(screen.getByTestId("today-workout-none")).toBeDefined();
     expect(screen.getByTestId("today-plan-link").getAttribute("href")).toBe("/plan");
+  });
+});
+
+describe("today in four blocks", () => {
+  /** A local date `days` before today, as the graph keys its squares. */
+  function daysAgo(days: number): string {
+    const date = new Date();
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() - days);
+    return isoDay(date);
+  }
+
+  function plannedExercise(position: number) {
+    return {
+      id: newOperationId(),
+      exerciseId: newOperationId(),
+      position,
+      groupId: null,
+      groupPosition: null,
+      sets: 3,
+      repMin: 8,
+      repMax: 10,
+      targetLoadKg: null,
+      targetRir: null,
+      targetRpe: null,
+      targetDurationSeconds: null,
+      targetDistanceM: null,
+      targetAssistedLoadKg: null,
+      restSeconds: 90,
+      progressionStrategy: "linear",
+      note: null,
+      previousPerformance: null,
+      prescription: null,
+    };
+  }
+
+  function plan(overrides: Record<string, unknown> = {}) {
+    return {
+      cycleId: newOperationId(),
+      cycleStartsOn: daysAgo(3),
+      date: daysAgo(0),
+      dayOffset: 3,
+      workoutDayId: newOperationId(),
+      name: "Push",
+      isRest: false,
+      estimatedMinutes: 52,
+      notes: null,
+      groups: [],
+      plannedExercises: [0, 1, 2, 3, 4].map(plannedExercise),
+      progress: { sessionsDone: 2, streakWeeks: 1 },
+      ...overrides,
+    };
+  }
+
+  /**
+   * A user no earlier case has cached anything for: the offline copy is one
+   * database per user, and a snapshot one case saves must not be the next
+   * case's first paint.
+   */
+  function newUser(answered: boolean): typeof USER {
+    const id = newOperationId();
+    clearCheckinFlags(id);
+    if (answered) seedCheckinDone(id, todayLocalDate());
+    return { ...USER, id };
+  }
+
+  /**
+   * What fills Today, top to bottom: each direct child of the screen that has
+   * anything in it, named by its test id. The status line's live region is
+   * always mounted, so an empty one is not a block.
+   */
+  function blocks(): string[] {
+    const root = document.querySelector(".nx-today");
+    return [...(root?.children ?? [])]
+      .filter((child) => (child.textContent ?? "").trim() !== "")
+      .map((child) => child.getAttribute("data-testid") ?? child.tagName);
+  }
+
+  async function expectBlocks(expected: string[]): Promise<void> {
+    await waitFor(() => expect(blocks()).toEqual(expected));
+    expect(blocks().length).toBeLessThanOrEqual(4);
+  }
+
+  it("renders at most four blocks on a workout day, the workout first", async () => {
+    renderScreen(true, null, newUser(false), [], { plan: plan() });
+
+    await expectBlocks([
+      "today-workout",
+      "checkin-prompt",
+      "today-graph",
+      "today-status",
+    ]);
+  });
+
+  it("renders at most four blocks on a rest day", async () => {
+    renderScreen(true, null, newUser(false), [], {
+      plan: plan({ isRest: true, plannedExercises: [], name: null }),
+    });
+
+    await expectBlocks([
+      "today-workout-rest",
+      "checkin-prompt",
+      "today-graph",
+      "today-status",
+    ]);
+  });
+
+  it("gives the workout's place to the finished cycle, so there are still four blocks", async () => {
+    renderScreen(
+      true,
+      null,
+      newUser(false),
+      [
+        {
+          id: "01936b3c-0000-7000-8000-0000000000c9",
+          status: "active",
+          endsOn: "2020-01-01",
+        },
+      ],
+      {},
+    );
+
+    await expectBlocks([
+      "cycle-ended",
+      "checkin-prompt",
+      "today-graph",
+      "today-status",
+    ]);
+    expect(screen.queryByTestId("today-workout-none")).toBeNull();
+  });
+
+  it("keeps the way back into a workout under way, even once the cycle's days are behind it", async () => {
+    // A session started on the last day and still open after midnight: the
+    // review can wait, the workout cannot.
+    const owner = newUser(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.startsWith("/api/workouts/snapshot")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                activeSession: {
+                  id: newOperationId(),
+                  cycleId: null,
+                  workoutDayId: null,
+                  startedAt: new Date().toISOString(),
+                  timezone: "America/Chicago",
+                  energy: null,
+                  soreness: null,
+                  notes: null,
+                  exerciseLogs: [],
+                },
+                todayPlan: null,
+                exerciseNames: [],
+                preferences: PREFERENCES,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(
+          respond(
+            url,
+            true,
+            null,
+            [
+              {
+                id: "01936b3c-0000-7000-8000-0000000000ca",
+                status: "active",
+                endsOn: "2020-01-01",
+              },
+            ],
+            {},
+          ),
+        );
+      }),
+    );
+    answerSession({ kind: "session", user: { username: "planner", ...owner } });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SyncEngineProvider userId={owner.id}>
+          <TodayScreen />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+      { wrapper: accountWrapper(owner.id) },
+    );
+
+    expect(await screen.findByTestId("resume-workout")).toBeDefined();
+    expect(screen.queryByTestId("cycle-ended")).toBeNull();
+  });
+
+  it("renders at most four blocks offline, with the one status line saying so", async () => {
+    const owner = newUser(false);
+    answerSession({ kind: "unreachable" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SyncEngineProvider userId={owner.id}>
+          <TodayScreen />
+        </SyncEngineProvider>
+      </QueryClientProvider>,
+      { wrapper: accountWrapper(owner.id) },
+    );
+
+    await expectBlocks(["today-workout-none", "today-status"]);
+    expect(screen.getByTestId("today-offline-notice").textContent).toContain(
+      "Offline.",
+    );
+    // Said once: no second banner, no readiness box, no queue pill.
+    expect(screen.queryByTestId("offline-readiness")).toBeNull();
+    expect(screen.queryByTestId("today-sync-badge")).toBeNull();
+    expect(document.querySelectorAll(".nx-today [aria-live]")).toHaveLength(1);
+  });
+
+  it("renders at most four blocks for a new account, and says what fills a square", async () => {
+    renderScreen(true, null, newUser(false));
+
+    await expectBlocks([
+      "today-workout-none",
+      "checkin-prompt",
+      "today-graph",
+      "today-status",
+    ]);
+    await waitFor(() =>
+      expect(screen.getByTestId("today-graph").textContent).toContain(
+        "Each workout fills a square",
+      ),
+    );
+    expect(screen.getByTestId("today-graph").textContent).not.toContain("0 workouts");
+  });
+
+  it("drops the install block, leaving three, once everything is quiet", async () => {
+    localStorage.setItem("cyclefit:a2hs-dismissed", "1");
+    renderScreen(true, null, newUser(true), [], { plan: plan() });
+    await expectBlocks(["today-workout", "checkin-section", "today-graph"]);
+  });
+
+  it("shows the cycle position once, in the graph, and not in the date line", async () => {
+    renderScreen(true, null, newUser(true), [], { plan: plan() });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cycle-progress").textContent).toContain("Day 4 of 14"),
+    );
+    const header = screen.getByTestId("today-greeting").parentElement;
+    expect(header?.textContent).not.toMatch(/day \d+ of/i);
+    expect(document.body.textContent?.match(/Day 4 of 14/g)).toHaveLength(1);
+  });
+
+  it("collapses the check-in to one row once it is answered", async () => {
+    // The suite's setup answered it already.
+    renderScreen(true);
+
+    const section = await screen.findByTestId("checkin-section");
+    expect(section.querySelectorAll("h2")).toHaveLength(0);
+    expect(section.querySelectorAll("[data-testid=checkin]")).toHaveLength(1);
+  });
+
+  it("collapses the check-in to one row once it is skipped", async () => {
+    const user = userEvent.setup();
+    renderScreen(true, null, newUser(false));
+
+    await user.click(await screen.findByTestId("checkin-prompt-skip"));
+
+    const section = await screen.findByTestId("checkin-section");
+    expect(section.querySelectorAll("h2")).toHaveLength(0);
+    expect(section.querySelectorAll("[data-testid=checkin]")).toHaveLength(1);
   });
 });

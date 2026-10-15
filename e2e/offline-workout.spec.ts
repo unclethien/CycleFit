@@ -449,16 +449,14 @@ async function startWorkoutThenGoOffline(page: Page, context: BrowserContext) {
   await page.getByTestId("start-workout").click();
   await expect(page).toHaveURL(/\/workout/, { timeout: 20_000 });
   await expect(page.getByTestId(/^set-row-/).first()).toBeVisible({ timeout: 20_000 });
-  // Today's badge counts the queue, so "0 pending" means the start has reached
-  // the server. Going offline before that leaves the start itself queued, which
-  // is a different journey from discarding a workout the server already has.
+  // Today's status line reads the queue, so a saved queue means the start has
+  // reached the server. Going offline before that leaves the start itself
+  // queued, which is a different journey from discarding a workout the server
+  // already has.
   await page.goto("/today");
-  await expect(page.getByTestId("today-sync-badge")).toContainText(
-    "Saved · 0 pending",
-    {
-      timeout: 30_000,
-    },
-  );
+  await expect(page.getByTestId("today-status")).toHaveAttribute("data-sync", "saved", {
+    timeout: 30_000,
+  });
   await page.goto("/workout");
   const firstRow = page.getByTestId(/^set-row-/).first();
   await expect(firstRow).toBeVisible({ timeout: 20_000 });
@@ -475,12 +473,9 @@ async function drainThenOpenPlan(
 ): Promise<void> {
   await context.setOffline(false);
   await page.goto("/today");
-  await expect(page.getByTestId("today-sync-badge")).toContainText(
-    "Saved · 0 pending",
-    {
-      timeout: 30_000,
-    },
-  );
+  await expect(page.getByTestId("today-status")).toHaveAttribute("data-sync", "saved", {
+    timeout: 30_000,
+  });
   await page.goto(`/plan/${cycleId}`);
   await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
 }

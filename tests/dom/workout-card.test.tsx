@@ -279,8 +279,10 @@ describe("today's workout card", () => {
       }),
     );
 
-    expect(await screen.findByTestId("today-workout-rest")).toBeDefined();
+    const rest = await screen.findByTestId("today-workout-rest");
     expect(screen.queryByTestId("start-workout")).toBeNull();
+    // The day's place in the cycle is the graph's to say, once, not the box's.
+    expect(rest.textContent).not.toMatch(/Day \d+ of \d+/);
     // Nothing to shorten either: a rest day is not a short workout.
     expect(screen.queryByTestId("workout-duration")).toBeNull();
   });

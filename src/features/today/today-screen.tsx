@@ -7,19 +7,16 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/icon";
 import { useAccount, useAccountSession } from "@/features/auth/account-provider";
-import { CoachEntry } from "@/features/coach/coach-entry";
-import { InstallGuidance } from "@/features/pwa/install-guidance";
-import { EndedCycleCard } from "@/features/reviews/ended-cycle-card";
+import {
+  EndedCycleCard,
+  useEndedCycle,
+  type ListedCycle,
+} from "@/features/reviews/ended-cycle-card";
 import { CheckinSection } from "@/features/today/checkin-form";
-import { CycleProgress } from "@/features/today/cycle-progress";
-import { OfflineReadiness } from "@/features/today/offline-readiness";
-import { TodayPushTriggers } from "@/features/today/push-triggers";
 import { TodayGraph } from "@/features/today/today-graph";
-import { TodaySyncBadge } from "@/features/today/today-sync-badge";
+import { TodayStatusRow } from "@/features/today/today-status-row";
 import { WorkoutCard } from "@/features/today/workout-card";
-import { useWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
-import { DEFAULT_COACH_PREFERENCES } from "@/lib/coach/preferences";
-import { cycleDayCountOf } from "@/lib/workouts/snapshot";
+import { useActiveSession } from "@/features/workouts/use-active-session";
 import { todayLocalDate } from "@/lib/dates/local-date";
 import { fetchJson } from "@/lib/query/fetch-json";
 import { onboardingKeys } from "@/lib/query/keys";
@@ -28,13 +25,11 @@ import { greetingFor, greetingParts } from "@/lib/today/greeting";
 type OnboardingStatus = {
   onboarded: boolean;
   unitSystem: "imperial" | "metric";
-  /** The coach's saved name, so its entry point is offered under it. */
-  coachName?: string;
-  aiEnabled?: boolean;
 };
 
 /**
- * Today: the greeting, the graph of training so far, and what to do now.
+ * Today: the greeting, then at most four blocks: what to do now, the check-in,
+ * the graph of training so far, and one line for anything that needs attention.
  *
  * A client screen on a `force-static` route (FRONTEND_DATA_ARCHITECTURE.md §1):
  * the service worker precaches the shell (PWA.md §2) so a force-quit into
@@ -69,6 +64,7 @@ export function TodayScreen() {
     retry: false,
   });
   const needsOnboarding = onboarding.data?.onboarded === false;
+  const endedCycle = useEndedCycle(onboarding.data?.onboarded === true);
 
   useEffect(() => {
     if (needsOnboarding) router.replace("/onboarding");
@@ -125,12 +121,7 @@ export function TodayScreen() {
               </>
             )}
           </h1>
-          {pending ? null : (
-            <p className="nx-todayhdr-date">
-              {formatToday()}
-              {showCards ? <CycleDay /> : null}
-            </p>
-          )}
+          {pending ? null : <p className="nx-todayhdr-date">{formatToday()}</p>}
         </div>
         <Link
           href="/settings"
@@ -143,13 +134,6 @@ export function TodayScreen() {
       </header>
 
       <div className="nx-today">
-        {offline ? (
-          <p className="nx-today-note" data-testid="today-offline-notice">
-            <Icon name="info" />
-            Offline — showing what this device last saved.
-          </p>
-        ) : null}
-
         {pending ? (
           <p className="text-[length:var(--nx-fs-secondary)] text-nx-muted">Loading…</p>
         ) : null}
@@ -167,11 +151,7 @@ export function TodayScreen() {
 
         {showCards ? (
           <>
-            <TodayPushTriggers />
-            <TodaySyncBadge />
-            <TodayGraph enabled={!offline} />
-            {/* A finished cycle comes first: there is no workout until it is reviewed. */}
-            <EndedCycleCard enabled={onboarding.data?.onboarded === true} />
+            <WorkoutSlot ended={endedCycle} />
             {/*
               The unit comes from the profile, so the check-in waits for the
               status read rather than guessing one: offline that read has not
@@ -183,40 +163,30 @@ export function TodayScreen() {
                 unitSystem={onboarding.data.unitSystem}
               />
             ) : null}
-            <WorkoutCard />
-            {onboarding.data?.aiEnabled ? (
-              <CoachEntry
-                coachName={
-                  onboarding.data.coachName ?? DEFAULT_COACH_PREFERENCES.coachName
-                }
-                subtitle="Questions about today’s workout or your plan"
-                testId="today-coach-entry"
-              />
-            ) : null}
-            <CycleProgress />
-            <OfflineReadiness />
+            <TodayGraph enabled={!offline} />
           </>
         ) : null}
 
-        <InstallGuidance />
+        {/* Outside the signed-in cards: someone in a browser tab is told how to install before they sign in. */}
+        <TodayStatusRow offline={offline} />
       </div>
     </main>
   );
 }
 
-/** Where today sits in the cycle, appended to the date line when there is a plan. */
-function CycleDay() {
-  const { snapshot } = useWorkoutSnapshot();
-  const plan = snapshot?.todayPlan ?? null;
-  if (plan === null) return null;
-  const days = cycleDayCountOf(plan);
-  if (plan.dayOffset < 0 || plan.dayOffset >= days) return null;
-  return (
-    <>
-      {" "}
-      · day {plan.dayOffset + 1} of {days}
-    </>
-  );
+/**
+ * The first block: today's workout. A finished cycle takes its place, because
+ * there is no workout until the cycle is reviewed — unless a session is already
+ * under way, which keeps the slot so the way back into it is never put behind
+ * a review.
+ */
+function WorkoutSlot({ ended }: { ended: ListedCycle | null }) {
+  const { session, isPending } = useActiveSession();
+
+  if (ended !== null && !isPending && session === null) {
+    return <EndedCycleCard cycle={ended} />;
+  }
+  return <WorkoutCard />;
 }
 
 /** The date line, in the device's own words. */

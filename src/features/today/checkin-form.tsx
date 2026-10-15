@@ -8,7 +8,6 @@ import {
   FieldError,
   NumberField,
   Row,
-  Section,
   Segmented,
   TextField,
   type SegmentedOption,
@@ -131,15 +130,16 @@ export function CheckinSection({
 
   /**
    * Unanswered and undismissed, the check-in is a recommendation rather than a
-   * row to notice. Once either is true it goes back to being the row, so the
-   * answers can still be updated and the queue's own status is still on screen.
+   * row to notice. Once either is true it collapses to that one row, with no
+   * heading of its own, so the answers can still be updated and the queue's own
+   * status is still on screen.
    */
   if (!done && !skipped) {
     return <CheckinPrompt onOpen={open} onSkip={skipToday} />;
   }
 
   return (
-    <Section title="Check-in" testId="checkin-section">
+    <section className="nx-box" aria-label="Check-in" data-testid="checkin-section">
       <Row
         icon="heart"
         title="How are you today?"
@@ -151,7 +151,7 @@ export function CheckinSection({
         onClick={open}
         testId="checkin"
       />
-    </Section>
+    </section>
   );
 }
 

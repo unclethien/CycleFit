@@ -29,24 +29,27 @@ function daysAgo(days: number): string {
   return isoDay(date);
 }
 
-function snapshot(plan: Record<string, unknown> = {}) {
+function snapshot(plan: Record<string, unknown> | null = {}) {
   return {
     activeSession: null,
-    todayPlan: {
-      cycleId: newOperationId(),
-      cycleStartsOn: daysAgo(5),
-      date: daysAgo(0),
-      dayOffset: 5,
-      workoutDayId: newOperationId(),
-      name: "Lower A",
-      isRest: false,
-      estimatedMinutes: 55,
-      notes: null,
-      groups: [],
-      plannedExercises: [],
-      progress: { sessionsDone: 2, streakWeeks: 1 },
-      ...plan,
-    },
+    todayPlan:
+      plan === null
+        ? null
+        : {
+            cycleId: newOperationId(),
+            cycleStartsOn: daysAgo(5),
+            date: daysAgo(0),
+            dayOffset: 5,
+            workoutDayId: newOperationId(),
+            name: "Lower A",
+            isRest: false,
+            estimatedMinutes: 55,
+            notes: null,
+            groups: [],
+            plannedExercises: [],
+            progress: { sessionsDone: 2, streakWeeks: 1 },
+            ...plan,
+          },
     exerciseNames: [],
     preferences: {
       unitSystem: "metric",
@@ -81,13 +84,16 @@ function renderGraph({
   plan = {},
 }: {
   enabled?: boolean;
-  heatmap?: "ok" | "error";
-  plan?: Record<string, unknown>;
+  heatmap?: "ok" | "empty" | "error";
+  plan?: Record<string, unknown> | null;
 } = {}) {
   const fetchMock = vi.fn((url: string) => {
     if (url.startsWith("/api/stats/heatmap")) {
+      if (heatmap === "error") {
+        return Promise.resolve(json({ error: { message: "down" } }, 503));
+      }
       return Promise.resolve(
-        heatmap === "ok" ? json(HEATMAP) : json({ error: { message: "down" } }, 503),
+        json(heatmap === "empty" ? { ...HEATMAP, days: [] } : HEATMAP),
       );
     }
     if (url.startsWith("/api/workouts/ops")) {
@@ -133,8 +139,10 @@ describe("the training graph on today", () => {
     renderGraph();
 
     const graph = await screen.findByTestId("today-graph");
+    // The half year's count is the note under the squares; the heading is
+    // where the user is in the cycle.
     await waitFor(() =>
-      expect(graph.querySelector("h2")?.textContent).toBe(
+      expect(graph.querySelector(".nx-graph-note")?.textContent).toBe(
         "2 workouts in the last six months",
       ),
     );
@@ -196,7 +204,7 @@ describe("the training graph on today", () => {
     await waitFor(() => expect(graph.hasAttribute("data-pending")).toBe(false));
   });
 
-  it("is not there when the server cannot answer", async () => {
+  it("draws no squares when the server cannot answer", async () => {
     const fetchMock = renderGraph({ heatmap: "error" });
 
     await waitFor(() => expect(heatmapAsked(fetchMock)).toBe(true));
@@ -206,11 +214,126 @@ describe("the training graph on today", () => {
     expect(screen.getByTestId("after-graph")).toBeDefined();
   });
 
-  it("asks nothing and shows nothing offline", async () => {
+  it("asks nothing and draws no squares offline", async () => {
     const fetchMock = renderGraph({ enabled: false });
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(heatmapAsked(fetchMock)).toBe(false);
     expect(screen.queryByTestId("today-graph")).toBeNull();
+  });
+});
+
+describe("the cycle position in the graph's heading", () => {
+  it("says the day and the sessions done, from the snapshot, in the heading", async () => {
+    renderGraph({
+      plan: {
+        dayOffset: 5,
+        cycleDayCount: 14,
+        progress: { sessionsDone: 4, streakWeeks: 2 },
+      },
+    });
+
+    const position = await screen.findByTestId("cycle-progress");
+    await waitFor(() =>
+      expect(position.textContent).toContain("Day 6 of 14 · 4 sessions"),
+    );
+    expect(position.tagName).toBe("H2");
+    expect(screen.getByTestId("cycle-day").textContent).toBe("6 of 14");
+    expect(screen.getByTestId("cycle-sessions").textContent).toBe("4 sessions");
+    expect(screen.getByTestId("cycle-streak").textContent).toContain("2-week streak");
+  });
+
+  it("counts a first cycle's days on its own length, through its last day", async () => {
+    renderGraph({
+      plan: {
+        cycleStartsOn: daysAgo(16),
+        dayOffset: 16,
+        cycleDayCount: 17,
+        progress: { sessionsDone: 6, streakWeeks: 3 },
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cycle-day").textContent).toBe("17 of 17"),
+    );
+  });
+
+  it("says one session, and a one-week streak, in the singular", async () => {
+    renderGraph({
+      plan: { dayOffset: 5, progress: { sessionsDone: 1, streakWeeks: 1 } },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cycle-sessions").textContent).toBe("1 session"),
+    );
+    expect(screen.getByTestId("cycle-streak").textContent).toContain("1-week streak");
+  });
+
+  it("shows no streak while it is zero, and no session count before the first one", async () => {
+    renderGraph({
+      plan: { dayOffset: 0, progress: { sessionsDone: 0, streakWeeks: 0 } },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cycle-progress").textContent).toContain("Day 1 of"),
+    );
+    expect(screen.queryByTestId("cycle-streak")).toBeNull();
+    expect(screen.queryByTestId("cycle-sessions")).toBeNull();
+    expect(screen.getByTestId("cycle-progress").textContent).not.toMatch(
+      /\b0\b.*(session|week)/,
+    );
+  });
+
+  it("names the half year instead, when there is no cycle to place the day in", async () => {
+    renderGraph({ plan: null });
+
+    const graph = await screen.findByTestId("today-graph");
+    expect(screen.queryByTestId("cycle-progress")).toBeNull();
+    expect(graph.querySelector("h2")?.textContent).toBe("Last six months");
+  });
+
+  it("names the half year instead, on a day outside the cycle's own", async () => {
+    renderGraph({ plan: { dayOffset: -2, cycleDayCount: 14 } });
+
+    await screen.findByTestId("today-graph");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId("cycle-progress")).toBeNull();
+  });
+
+  it("still says where the day falls when the squares cannot be drawn", async () => {
+    // The position is read from this device's own copy of the plan, so it
+    // outlives the connection the history needs.
+    renderGraph({ enabled: false, plan: { dayOffset: 5, cycleDayCount: 14 } });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("cycle-progress").textContent).toContain("Day 6 of 14"),
+    );
+    expect(screen.queryByTestId("today-graph")).toBeNull();
+    expect(screen.queryByTestId("today-graph-day-" + daysAgo(0))).toBeNull();
+  });
+});
+
+describe("the caption under the squares", () => {
+  it("says what fills a square while there is nothing to see yet", async () => {
+    renderGraph({ heatmap: "empty" });
+
+    const graph = await screen.findByTestId("today-graph");
+    await waitFor(() =>
+      expect(graph.querySelector(".nx-graph-note")?.textContent).toBe(
+        "Each workout fills a square",
+      ),
+    );
+    expect(graph.textContent).not.toContain("0 workouts");
+  });
+
+  it("counts the half year once there is a workout in it", async () => {
+    renderGraph();
+
+    const graph = await screen.findByTestId("today-graph");
+    await waitFor(() =>
+      expect(graph.querySelector(".nx-graph-note")?.textContent).toBe(
+        "2 workouts in the last six months",
+      ),
+    );
   });
 });

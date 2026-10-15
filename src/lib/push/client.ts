@@ -1,6 +1,10 @@
 "use client";
 
-import { activeAccount } from "@/lib/auth/active-account";
+import {
+  activeAccount,
+  assertAccountCurrent,
+  type AccountSnapshot,
+} from "@/lib/auth/active-account";
 import {
   PUSH_TOPICS,
   REST_NOTIFICATION_MESSAGE,
@@ -105,6 +109,43 @@ export async function postPushSubscription(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+/**
+ * Asks for the notification permission and subscribes this browser, reusing a
+ * subscription it already holds. Run from a tap: Chrome penalises a prompt with
+ * no gesture behind it and iOS refuses one outright.
+ *
+ * Every step after an await first checks that `account` is still the one signed
+ * in. The prompt stays up as long as the person likes, and a subscription posted
+ * after another account took over would send that account's notifications here;
+ * a switch throws `StaleAccountError`.
+ */
+export async function subscribeThisBrowser(
+  account: AccountSnapshot | null,
+): Promise<"subscribed" | "refused"> {
+  const permission = await Notification.requestPermission();
+  assertAccountCurrent(account);
+  if (permission !== "granted") return "refused";
+
+  const registration = await pushRegistration();
+  const key = await fetchVapidKey();
+
+  const existing = await registration.pushManager.getSubscription();
+  assertAccountCurrent(account);
+  const subscription =
+    existing ??
+    (await registration.pushManager.subscribe({
+      // Required everywhere and mandatory on iOS: there is no silent push,
+      // so every message this subscription carries shows something.
+      userVisibleOnly: true,
+      applicationServerKey: applicationServerKeyOf(key),
+    }));
+
+  assertAccountCurrent(account);
+  await postPushSubscription(subscriptionInputOf(subscription));
+  assertAccountCurrent(account);
+  return "subscribed";
 }
 
 export async function deletePushSubscription(endpoint: string): Promise<void> {

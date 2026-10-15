@@ -661,8 +661,9 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("today-workout")).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByTestId("today-sync-badge")).toContainText(
-        "Saved · 0 pending",
+      await expect(page.getByTestId("today-status")).toHaveAttribute(
+        "data-sync",
+        "saved",
         { timeout: 30_000 },
       );
 
@@ -751,8 +752,9 @@ test.describe("plan controls in a browser", () => {
        * supposed to have seen ever reached the database.
        */
       await page.goto("/today");
-      await expect(page.getByTestId("today-sync-badge")).toContainText(
-        "Saved · 0 pending",
+      await expect(page.getByTestId("today-status")).toHaveAttribute(
+        "data-sync",
+        "saved",
         { timeout: 30_000 },
       );
 
@@ -884,7 +886,6 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("today-workout")).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByTestId("today-coach-entry")).toHaveCount(0);
       // Not even the floating one, which is on every screen where a model exists.
       await expect(page.getByTestId("coach-bubble")).toHaveCount(0);
 

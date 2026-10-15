@@ -1,10 +1,18 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TodaySyncBadge } from "@/features/today/today-sync-badge";
+import { DISMISSED_KEY } from "@/features/pwa/install-guidance";
+import { TodayStatusRow } from "@/features/today/today-status-row";
 import { resetUi } from "@/features/ui/sheet-store";
 import { Sheets } from "@/features/ui/sheets";
 import { startWorkout } from "@/features/workouts/start-workout";
@@ -40,6 +48,25 @@ const sync = vi.hoisted(() => ({
 
 vi.mock("@/features/offline/sync-engine-provider", () => ({
   useSyncEngine: () => sync,
+}));
+
+// Today's status row also reads whether this device could open the workout
+// offline; that is not what recovery is about, and the worker it asks does not
+// exist here.
+vi.mock("@/lib/offline/shell-readiness", () => ({
+  probeShellReadiness: () =>
+    Promise.resolve({
+      status: "checked",
+      buildId: "build-1",
+      entries: [
+        { url: "/today", kind: "route", cached: true },
+        { url: "/workout", kind: "route", cached: true },
+        { url: "/~offline", kind: "route", cached: true },
+      ],
+      missing: [],
+      complete: true,
+    }),
+  REQUIRED_SHELL_ROUTES: ["/today", "/workout", "/~offline"] as const,
 }));
 
 const candidate = {
@@ -98,11 +125,11 @@ async function openReview() {
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <TodaySyncBadge />
+      <TodayStatusRow offline={false} />
       <Sheets />
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByTestId("today-sync-badge"));
+  fireEvent.click(await screen.findByTestId("today-sync-review"));
   fireEvent.click(
     await screen.findByRole("button", { name: "Review original schedule" }),
   );
@@ -138,9 +165,20 @@ beforeEach(async () => {
   originalRows = await listAllOps(db);
   network = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", network);
+  // The row's install hint has its own say elsewhere; here it is put away.
+  localStorage.setItem(DISMISSED_KEY, "1");
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
 });
 
 afterEach(async () => {
+  cleanup();
   act(() => resetUi());
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
