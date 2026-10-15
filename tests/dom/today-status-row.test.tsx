@@ -170,6 +170,85 @@ describe("pickTodayStatus", () => {
     },
   );
 
+  it("puts a missing offline copy before the count of changes waiting", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        offline: true,
+        readiness: "missing",
+        sync: { status: "offline", pendingCount: 3 },
+      }),
+    ).toEqual({
+      kind: "offline",
+      message:
+        "Offline. Today's workout isn't saved on this phone yet. 3 changes waiting to sync.",
+      tone: "warn",
+    });
+  });
+
+  it("takes the more severe tone when a readiness problem and waiting changes meet", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        offline: true,
+        readiness: "error",
+        sync: { status: "pending", pendingCount: 1 },
+      }),
+    ).toEqual({
+      kind: "offline",
+      message:
+        "Offline. Couldn't check what's saved for offline. 1 change waiting to sync.",
+      tone: "failed",
+    });
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        readiness: "partial",
+        sync: { status: "saving", pendingCount: 2 },
+      })?.tone,
+    ).toBe("warn");
+  });
+
+  it("keeps a failed sync ahead of a readiness problem", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        offline: true,
+        readiness: "missing",
+        sync: { status: "failed", pendingCount: 3 },
+      }),
+    ).toEqual({
+      kind: "sync",
+      message: "Sync failed. Some changes need your review.",
+      tone: "failed",
+    });
+  });
+
+  it("keeps the sync count line when the offline copy is ready", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        offline: true,
+        readiness: "available",
+        sync: { status: "offline", pendingCount: 3 },
+      }),
+    ).toEqual({
+      kind: "sync",
+      message: "3 changes will sync when you're back online",
+      tone: "warn",
+    });
+  });
+
+  it("says nothing extra online when the copy is only missing and changes wait", () => {
+    expect(
+      pickTodayStatus({
+        ...QUIET,
+        readiness: "missing",
+        sync: { status: "pending", pendingCount: 2 },
+      })?.message,
+    ).toBe("2 changes waiting to sync");
+  });
+
   it("says a queue that is empty is not a status", () => {
     expect(
       pickTodayStatus({ ...QUIET, sync: { status: "saved", pendingCount: 0 } }),
@@ -520,7 +599,7 @@ describe("the row on Today", () => {
         fireEvent.click(screen.getByTestId("offline-readiness-refresh"));
       });
 
-      await waitFor(() => expect(message()).toContain("syncing"));
+      await waitFor(() => expect(message()).toContain("still saving"));
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
