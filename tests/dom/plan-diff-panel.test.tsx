@@ -344,7 +344,7 @@ describe("plan diff panel", () => {
 
       expect(screen.getByTestId("plan-diff-fallback").textContent).toBe(sentence);
       expect(screen.getByTestId("plan-diff").textContent).toContain(
-        "the engine's reason",
+        "the standard plan's reason",
       );
       unmount();
     }

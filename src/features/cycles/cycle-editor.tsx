@@ -986,7 +986,7 @@ export function CycleEditor({
                           >
                             {useDeterministic.isPending
                               ? "Planning…"
-                              : "Use the deterministic plan instead"}
+                              : "Use the standard plan instead"}
                           </Button>
                         </>
                       ) : null}

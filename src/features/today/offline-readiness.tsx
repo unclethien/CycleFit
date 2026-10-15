@@ -267,7 +267,7 @@ export function useOfflineReadiness(): OfflineReadinessState {
     if (engine?.isDraining()) {
       // Deferred rather than raced: the drain refreshes the snapshot itself
       // when its work lands, and nothing queued is touched by waiting.
-      setNotice("Your saved changes are syncing. Try again once they finish.");
+      setNotice("Your changes are still saving. Try again once they're saved.");
       return;
     }
 

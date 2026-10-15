@@ -21,6 +21,6 @@ export function serializedJsonBytes(value: unknown): number {
 
 export function assertWorkoutOperationSize(value: unknown): void {
   if (serializedJsonBytes(value) > workoutOperationByteLimit(value)) {
-    throw new Error("This workout change is too large to save. No work was queued.");
+    throw new Error("This workout change is too large to save. Nothing was recorded.");
   }
 }

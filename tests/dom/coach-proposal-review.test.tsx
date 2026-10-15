@@ -573,7 +573,7 @@ describe("CoachProposalReview", () => {
       (screen.getByTestId("coach-proposal-approve") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("coach-proposal-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 

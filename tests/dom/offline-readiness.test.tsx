@@ -408,7 +408,7 @@ describe("the manual refresh", () => {
       screen.getByTestId("readiness-refresh").click();
     });
 
-    expect(noticeText()).toContain("syncing");
+    expect(noticeText()).toContain("still saving");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

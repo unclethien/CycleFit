@@ -396,7 +396,7 @@ describe("SwapDaysControl", () => {
       (screen.getByTestId("swap-days-preview") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("swap-days-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 
@@ -580,7 +580,7 @@ describe("SwapDaysControl", () => {
     await user.click(screen.getByTestId("swap-days-confirm"));
     const error = await screen.findByTestId("swap-days-error");
 
-    expect(error.textContent).toContain("Finish syncing");
+    expect(error.textContent).toContain("Wait until this phone");
     expect(sent.map((call) => call.url)).toEqual([
       `/api/cycles/${CYCLE_ID}/changes/preview`,
     ]);

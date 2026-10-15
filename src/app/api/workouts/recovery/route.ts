@@ -21,7 +21,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const auth = await requireApiUser();
   if (!auth.ok) return auth.response;
   if (request.headers.get(QUEUE_OWNER_HEADER) !== auth.user.id)
-    return apiError("forbidden", "This queued workout belongs to a different account.");
+    return apiError("forbidden", "This workout belongs to a different account.");
   // The original queue operation may already occupy its full body allowance.
   // Recovery adds a bounded signed token and wrapper without shrinking that limit.
   const body = await parseJsonBody(

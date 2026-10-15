@@ -348,7 +348,7 @@ async function resolveHistoricalPlannedRows(
 ): Promise<Applied<HistoricalPlannedRow[]>> {
   if (!snapshot.exerciseMetadata)
     return conflict(
-      "The saved plan lacks original exercise metadata. Keep this workout queued for reconciliation.",
+      "The saved plan lacks original exercise metadata. Keep this workout on this phone for reconciliation.",
     );
   const planned = snapshot.plannedExercises.filter((row) => row.workoutDayId === dayId);
   const ids = planned.map((row) => row.id);
@@ -387,7 +387,7 @@ async function resolveHistoricalPlannedRows(
       exercise.laterality !== original.laterality
     ) {
       return conflict(
-        "The original exercise identities are no longer compatible. Keep this workout queued for reconciliation.",
+        "The original exercise identities are no longer compatible. Keep this workout on this phone for reconciliation.",
       );
     }
     rows.push({
@@ -653,7 +653,7 @@ async function validateStartSession(
       cycle.revision !== (await activeBaselineRevision(tx, userId, cycle.id)))
   ) {
     return conflict(
-      "The original workout plan has changed. Keep this workout queued for reconciliation.",
+      "The original workout plan has changed. Keep this workout on this phone for reconciliation.",
     );
   }
   const [alreadyCompleted] = await tx
@@ -970,7 +970,7 @@ function validateTimeBudget(
   const facts = verifyPreparationProof(intent.proof);
   if (!facts)
     return conflict(
-      "The time-budget proof cannot be verified. Keep this workout queued.",
+      "The time-budget proof cannot be verified. Keep this workout on this phone.",
     );
   if (
     facts.userId !== plan.userId ||
@@ -983,7 +983,7 @@ function validateTimeBudget(
     facts.durationEstimatorVersion !== intent.durationEstimatorVersion
   )
     return conflict(
-      "The time-budget proof describes a different workout. Keep this workout queued.",
+      "The time-budget proof describes a different workout. Keep this workout on this phone.",
     );
 
   // Compared as sets: the proof carries the order the snapshot was built in and
@@ -1008,7 +1008,7 @@ function validateTimeBudget(
     )
   )
     return conflict(
-      "The time-budget proof does not describe this plan's blocks. Keep this workout queued.",
+      "The time-budget proof does not describe this plan's blocks. Keep this workout on this phone.",
     );
 
   let selection;

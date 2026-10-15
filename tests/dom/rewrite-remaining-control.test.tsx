@@ -199,7 +199,7 @@ describe("RewriteRemainingControl", () => {
       (screen.getByTestId("rewrite-remaining-begin") as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId("rewrite-remaining-gate").textContent).toContain(
-      "Finish syncing",
+      "Wait until this phone",
     );
   });
 

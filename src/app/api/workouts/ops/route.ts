@@ -35,7 +35,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!auth.ok) return auth.response;
 
   if (request.headers.get(QUEUE_OWNER_HEADER) !== auth.user.id) {
-    return apiError("forbidden", "This queued change belongs to a different account.");
+    return apiError("forbidden", "This change belongs to a different account.");
   }
 
   const body = await parseJsonBody(

@@ -2423,7 +2423,7 @@ describe("a shorter workout", () => {
       status: "rejected",
       reason: "conflict",
       message:
-        "The time-budget proof describes a different workout. Keep this workout queued.",
+        "The time-budget proof describes a different workout. Keep this workout on this phone.",
     });
   });
 });
