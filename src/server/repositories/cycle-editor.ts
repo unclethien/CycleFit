@@ -724,6 +724,67 @@ async function writePlanTree(
   await writeDayChildren(tx, plan.days, dayIdByOffset);
 }
 
+/**
+ * Replaces what already-stored days hold with a new set of days, keeping the
+ * day rows themselves.
+ *
+ * A day keeps its id and its offset; its name, notes and estimate are updated
+ * and its groups and planned exercises are deleted and written again with the
+ * ids the new days carry. Nothing else about the cycle is touched. The caller
+ * decides which days may be replaced; a day the user trained is never passed
+ * here, but a later day whose only session was discarded can be. Deleting its
+ * planned exercises sets `exercise_logs.planned_exercise_id` to null on that
+ * session's logs (the column is ON DELETE SET NULL); the logs, their
+ * snapshots and their sets are otherwise left as they were.
+ */
+export async function replaceDayContents(
+  tx: TransactionRunner,
+  cycleId: string,
+  days: CyclePlan["days"],
+): Promise<void> {
+  const estimates = await estimateDays(tx, days);
+  const stored = await tx
+    .select({ id: workoutDays.id, dayOffset: workoutDays.dayOffset })
+    .from(workoutDays)
+    .where(
+      and(
+        eq(workoutDays.cycleId, cycleId),
+        inArray(
+          workoutDays.dayOffset,
+          days.map((day) => day.dayOffset),
+        ),
+      ),
+    );
+  const dayIdByOffset = new Map(stored.map((row) => [row.dayOffset, row.id]));
+  if (days.some((day) => !dayIdByOffset.has(day.dayOffset)))
+    throw new Error("A rewritten day has no stored day to replace.");
+
+  const dayIds = [...dayIdByOffset.values()];
+  // Exercises before groups: an exercise points at its group.
+  await tx
+    .delete(plannedExercises)
+    .where(inArray(plannedExercises.workoutDayId, dayIds));
+  await tx.delete(exerciseGroups).where(inArray(exerciseGroups.workoutDayId, dayIds));
+
+  for (const day of days) {
+    await tx
+      .update(workoutDays)
+      .set({
+        name: day.name,
+        isRest: day.isRest,
+        estimatedMinutes: estimates.get(day.dayOffset) ?? null,
+        notes: day.notes ?? null,
+      })
+      .where(
+        and(
+          eq(workoutDays.cycleId, cycleId),
+          eq(workoutDays.id, dayIdByOffset.get(day.dayOffset) as string),
+        ),
+      );
+  }
+  await writeDayChildren(tx, days, dayIdByOffset);
+}
+
 /** The groups and planned exercises of days whose rows already exist. */
 async function writeDayChildren(
   tx: TransactionRunner,

@@ -81,11 +81,18 @@ export type CoachMessageView = {
   completedAt: string | null;
 };
 
+/**
+ * The changes the coach can propose. A rewrite of the rest of the plan is
+ * started from the plan screen only; the coach never offers one.
+ */
+export type CoachProposalKind = Exclude<PlanChangeRequest["kind"], "rewrite">;
+type CoachRequest = PlanChangeRequest & { kind: CoachProposalKind };
+
 /** What a client needs to review and approve the proposal, and nothing it could alter. */
 export type CoachProposalView = {
   proposalId: string;
   requestId: string;
-  kind: "skip" | "reset" | "edit" | "swap";
+  kind: CoachProposalKind;
   cycleId: string;
   expectedRevision: number;
   contextHash: string;
@@ -577,7 +584,7 @@ function acceptProposal(
 
 type RecordedProposal = {
   id: string;
-  request: PlanChangeRequest;
+  request: CoachRequest;
   preview: PlanControlPreview | PlanEditPreview;
 };
 
@@ -653,7 +660,7 @@ async function recordProposal(
     if (!previewed.ok || previewed.preview.kind !== "swap")
       throw new CoachRepositoryError("conflict");
     const swapPreview = previewed.preview;
-    const swapRequest: PlanChangeRequest = {
+    const swapRequest: CoachRequest = {
       schemaVersion: 1,
       requestId: uuidv7(),
       cycleId,
@@ -673,7 +680,7 @@ async function recordProposal(
   const preview = accepted.preview;
   if (preview === null) throw new CoachRepositoryError("conflict");
 
-  const request: PlanChangeRequest =
+  const request: CoachRequest =
     preview.kind === "skip"
       ? {
           schemaVersion: 1,
@@ -712,6 +719,8 @@ async function recordedProposalView(
   if (proposalId === null) return null;
   const recorded = await findPlanChangeRequestById(userId, proposalId);
   if (!recorded) return null;
+  // Only a coach turn records a proposal here, and the coach never offers a rewrite.
+  if (recorded.kind === "rewrite") return null;
   if (recorded.kind === "swap" && !capabilities.has("swap_days")) return null;
   return {
     proposalId: recorded.id,

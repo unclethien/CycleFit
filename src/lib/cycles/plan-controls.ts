@@ -13,7 +13,7 @@ const swapDates = z.tuple([z.iso.date(), z.iso.date()]);
 /** The server derives mapping and context; clients cannot submit either as a preview. */
 export const planControlPreviewSchema = z
   .strictObject({
-    kind: z.enum(["reset", "skip", "swap"]),
+    kind: z.enum(["reset", "skip", "swap", "rewrite"]),
     expectedRevision: z.int().nonnegative(),
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
@@ -21,6 +21,12 @@ export const planControlPreviewSchema = z
   .superRefine((input, ctx) => {
     if (input.kind === "reset" && input.requestedDate !== undefined) {
       ctx.addIssue({ code: "custom", message: "Reset does not accept a target date." });
+    }
+    if (input.kind === "rewrite" && input.requestedDate === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A rewrite names today's date, the first day it may replace.",
+      });
     }
     if (input.kind === "swap" && input.requestedDates === undefined) {
       ctx.addIssue({ code: "custom", message: "A swap names two exact dates." });
@@ -46,7 +52,7 @@ export const planChangeRequestSchema = z
     schemaVersion: z.literal(1),
     requestId: z.uuid(),
     cycleId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "rewrite"]),
     expectedRevision: z.int().nonnegative(),
     contextHash: z.string().regex(/^[a-f0-9]{64}$/),
     draftId: z.uuid().optional(),
@@ -67,10 +73,23 @@ export const planChangeRequestSchema = z
         message: "Rest-day previews require a date, not a draft.",
       });
     }
-    if (request.kind !== "skip" && request.requestedDate) {
+    if (
+      request.kind !== "skip" &&
+      request.kind !== "rewrite" &&
+      request.requestedDate
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: "Only rest-day previews accept a requested date.",
+        message: "Only rest-day and rewrite previews accept a requested date.",
+      });
+    }
+    // The date is the day the rewrite starts from, recorded with the intent so
+    // an approval on a later day is refused rather than rewriting a different
+    // set of days. The draft it produces is bound by the server afterwards.
+    if (request.kind === "rewrite" && (!request.requestedDate || request.draftId)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A rewrite requires today's date, not a draft.",
       });
     }
     if (request.kind === "swap" && (!request.requestedDates || request.draftId)) {

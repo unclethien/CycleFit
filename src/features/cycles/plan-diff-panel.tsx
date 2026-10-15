@@ -315,6 +315,8 @@ export function PlanDiffPanel({
   warnings,
   source,
   fallbackReason = null,
+  heading = "Changes from your last cycle",
+  note,
 }: {
   diff: PlanDiff;
   unit: EntryUnit;
@@ -323,6 +325,13 @@ export function PlanDiffPanel({
   source: "ai" | "deterministic" | "manual";
   /** Set when a model was asked and the engine answered instead. */
   fallbackReason?: string | null;
+  /** What the panel is a comparison against, when it is not the last cycle. */
+  heading?: string;
+  /**
+   * The line under the counts. Left out, it says where the explanations came
+   * from; null drops it, for a change that carries none.
+   */
+  note?: string | null;
 }) {
   const [showKept, setShowKept] = useState(false);
 
@@ -334,12 +343,8 @@ export function PlanDiffPanel({
     .filter((entry) => entry.changes.length > 0);
 
   return (
-    <section
-      className="nx-box"
-      aria-label="Changes from your last cycle"
-      data-testid="plan-diff"
-    >
-      <h2 className="nx-box-head">Changes from your last cycle</h2>
+    <section className="nx-box" aria-label={heading} data-testid="plan-diff">
+      <h2 className="nx-box-head">{heading}</h2>
 
       <div className="nx-changes-intro">
         {/* Wrapping, not scrolling: a count that scrolled out of sight is a
@@ -358,7 +363,9 @@ export function PlanDiffPanel({
           </p>
         )}
 
-        <p className="text-nx-muted">{SOURCE_NOTE[source]}</p>
+        {note === null ? null : (
+          <p className="text-nx-muted">{note ?? SOURCE_NOTE[source]}</p>
+        )}
       </div>
 
       {days.map((entry) => (

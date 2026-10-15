@@ -130,6 +130,24 @@ describe("plan diff panel", () => {
     );
   });
 
+  it("names what it compares against and drops the source line when told to", () => {
+    renderPanel({ heading: "Changes to the days ahead", note: null });
+
+    const panel = screen.getByTestId("plan-diff");
+    expect(panel.getAttribute("aria-label")).toBe("Changes to the days ahead");
+    expect(panel.textContent).toContain("Changes to the days ahead");
+    expect(panel.textContent).not.toContain("Changes from your last cycle");
+    expect(panel.textContent).not.toContain("the model's own reason");
+  });
+
+  it("keeps the last-cycle heading and the source line by default", () => {
+    renderPanel();
+
+    const panel = screen.getByTestId("plan-diff");
+    expect(panel.getAttribute("aria-label")).toBe("Changes from your last cycle");
+    expect(panel.textContent).toContain("the model's own reason");
+  });
+
   it("says so plainly when a diff records no change at all", () => {
     renderPanel({
       diff: {

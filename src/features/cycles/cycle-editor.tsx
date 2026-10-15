@@ -218,6 +218,7 @@ export function CycleEditor({
   unitSystem = "imperial",
   resetControl = null,
   swapControl = null,
+  rewriteControl = null,
   exitControl = null,
   coachEntry = null,
   firstCycle = cycle?.firstCycle ?? false,
@@ -245,6 +246,12 @@ export function CycleEditor({
    * reason the reset one is: it needs the offline queue's provider.
    */
   swapControl?: ReactNode;
+  /**
+   * The rewrite of the days still ahead, mounted by the page for the same
+   * reason: it needs the offline queue's provider, and only the page knows
+   * whether any day is left to replace.
+   */
+  rewriteControl?: ReactNode;
   /**
    * End and delete for a live or ended plan, mounted by the page: it knows
    * whether anything was logged on the plan, and the control needs the offline
@@ -735,6 +742,8 @@ export function CycleEditor({
         {cycle?.status === "active" ? resetControl : null}
 
         {cycle?.status === "active" ? swapControl : null}
+
+        {cycle?.status === "active" ? rewriteControl : null}
 
         {cycle?.status === "active" || cycle?.status === "archived"
           ? exitControl

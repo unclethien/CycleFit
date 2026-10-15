@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { CYCLE_DAY_COUNT, PLANNED_EXERCISE_SOURCES } from "./plan-input";
+import { FIRST_CYCLE_MAX_DAYS, PLANNED_EXERCISE_SOURCES } from "./plan-input";
 
 /**
  * What changed between the cycle a user just finished and the one they are
@@ -113,11 +113,11 @@ export const planDiffChangeSchema = z.discriminatedUnion("kind", [
     fromDayOffset: z
       .int()
       .nonnegative()
-      .max(CYCLE_DAY_COUNT - 1),
+      .max(FIRST_CYCLE_MAX_DAYS - 1),
     toDayOffset: z
       .int()
       .nonnegative()
-      .max(CYCLE_DAY_COUNT - 1),
+      .max(FIRST_CYCLE_MAX_DAYS - 1),
     explanation: z.string(),
   }),
 ]);
@@ -128,7 +128,7 @@ export const planDiffDaySchema = z.strictObject({
   dayOffset: z
     .int()
     .nonnegative()
-    .max(CYCLE_DAY_COUNT - 1),
+    .max(FIRST_CYCLE_MAX_DAYS - 1),
   /**
    * A rest flip is its own kind rather than a `changed` day with no changes:
    * it is the one difference a list of exercise changes cannot express, and it

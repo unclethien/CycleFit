@@ -56,19 +56,20 @@ export async function resolveApproval(
 }
 
 /**
- * Retires the proposal envelope behind a closed edit request.
+ * Retires the proposal envelope behind a closed edit or rewrite request.
  *
- * Only an edit's draft is retired here. An edit's draft *is* the proposal — it
- * holds the items and nothing else points at it — so a closed request leaves it
- * with nothing that could ever approve it. A reset's draft owns a generated
- * draft cycle, which has to be deleted in the same breath or it is orphaned;
- * withdrawing one is `cancelPlanChange`'s job, not this one's.
+ * Only these drafts are retired here. An edit's or a rewrite's draft *is* the
+ * proposal — it holds the items or the replacement days and nothing else points
+ * at it — so a closed request leaves it with nothing that could ever approve
+ * it. A reset's draft owns a generated draft cycle, which has to be deleted in
+ * the same breath or it is orphaned; withdrawing one is `cancelPlanChange`'s
+ * job, not this one's.
  */
 async function retireEditDraft(
   tx: TransactionRunner,
   row: { userId: string; kind: string; draftId: string | null },
 ): Promise<void> {
-  if (row.kind !== "edit" || row.draftId === null) return;
+  if ((row.kind !== "edit" && row.kind !== "rewrite") || row.draftId === null) return;
   await markDecided(tx, row.userId, row.draftId, "rejected");
 }
 
