@@ -26,7 +26,10 @@ import {
   supersede,
 } from "@/server/repositories/plan-drafts";
 import type { PlanningCandidatePool } from "@/server/repositories/planning-candidates";
-import { loadPlanningContext } from "@/server/services/planning-context";
+import {
+  loadPlanningContext,
+  type PlanningContext,
+} from "@/server/services/planning-context";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
@@ -77,7 +80,7 @@ export class TemplateRejectedError extends Error {
   }
 }
 
-type Accepted = {
+export type Accepted = {
   payload: PlanDraftPayload;
   plan: CyclePlan;
   warnings: string[];
@@ -121,13 +124,6 @@ export async function generateFirstCycle(
     return { ok: true, existing: true, cycleId: waiting.cycleId };
   }
 
-  const { pool } = planning;
-  // Resolve the legacy default for new generation only. Approval still reads
-  // the saved nullable preference so older drafts retain their original gate.
-  const profile: PlannerProfile = {
-    ...planning.profile,
-    workoutsPerWeek: requestedWorkouts(planning.profile),
-  };
   // The user's today, not the server's calendar date: the bound the client
   // checked was relative to the same day, and the two must agree.
   const today = localDate(new Date(), resolveTimeZone(planning.timeZone));
@@ -141,19 +137,10 @@ export async function generateFirstCycle(
   // has finished one — a reset after a completed cycle plans fourteen days.
   const first = await isFirstCycle(db, userId, { previousCycleId: null });
   const dayCount = cycleDayCount(startsOn, { first });
-  const context: FirstCycleContext = {
-    ...planning.gates,
-    profile,
-    startsOn,
-    dayCount,
-    newId: uuidv7,
-  };
 
   let chosen: Accepted;
   try {
-    chosen =
-      (await askTheModel(userId, startsOn, profile, pool, context)) ??
-      fromTemplate(profile, pool, startsOn, dayCount, context);
+    chosen = await planCycleDraft({ userId, startsOn, dayCount, planning });
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {
       return { ok: false, reason: "unsupported_schedule", message: error.message };
@@ -200,13 +187,92 @@ export async function generateFirstCycle(
   };
 }
 
+type CycleRequest = {
+  userId: string;
+  /** The day the cycle opens on; not checked here, the caller owns that rule. */
+  startsOn: string;
+  dayCount: number;
+  planning: PlanningContext;
+};
+
 /**
- * One attempt at a model-written plan, or null to take the template.
+ * Why a model asked for a cycle gave nothing storable.
  *
- * Null covers every way the attempt can fail to produce something storable —
- * no model bound, the call failed, the response would not parse, the plan
- * broke a gate — because the caller's answer is the same in all four cases and
- * branching on which would only invite them to diverge.
+ * `ai_off` is a configuration rather than a failure; the other two are the
+ * model's call failing and the model's plan failing a gate, which a caller that
+ * tells its user about the fallback words differently.
+ */
+export type PlannerMiss = "ai_off" | "model_unavailable" | "failed_gates";
+
+/** The profile the planner reads, with the schedule's legacy default resolved. */
+function plannerProfileOf(planning: PlanningContext): PlannerProfile {
+  // Resolve the legacy default for new generation only. Approval still reads
+  // the saved nullable preference so older drafts retain their original gate.
+  return {
+    ...planning.profile,
+    workoutsPerWeek: requestedWorkouts(planning.profile),
+  };
+}
+
+function cycleContextOf(
+  request: CycleRequest,
+  profile: PlannerProfile,
+): FirstCycleContext {
+  return {
+    ...request.planning.gates,
+    profile,
+    startsOn: request.startsOn,
+    dayCount: request.dayCount,
+    newId: uuidv7,
+  };
+}
+
+/**
+ * A draft of a whole cycle of `dayCount` days from `startsOn`: the model's when
+ * it gives one that passes the gates, the deterministic template otherwise.
+ * Writes no cycle; a model plan that failed a gate leaves its `invalid` draft
+ * behind, as always.
+ */
+export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
+  const asked = await askThePlanner(request);
+  if (asked.ok) return asked.draft;
+  const profile = plannerProfileOf(request.planning);
+  return fromTemplate(
+    profile,
+    request.planning.pool,
+    request.startsOn,
+    request.dayCount,
+    cycleContextOf(request, profile),
+  );
+}
+
+/**
+ * The model's attempt alone, with the reason it gave nothing when it did not.
+ *
+ * For a caller whose fallback is not the template: the rewrite of a started
+ * plan falls back to trimming the plan's own days.
+ */
+export async function askThePlanner(
+  request: CycleRequest,
+): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
+  const profile = plannerProfileOf(request.planning);
+  return askTheModel(
+    request.userId,
+    request.startsOn,
+    profile,
+    request.planning.pool,
+    cycleContextOf(request, profile),
+  );
+}
+
+/**
+ * One attempt at a model-written plan, or the reason there is none.
+ *
+ * Every way the attempt can fail to produce something storable — no model
+ * bound, the call failed, the response would not parse, the plan broke a gate —
+ * is a miss, and `planCycleDraft` answers all of them with the template;
+ * branching on which would only invite the answers to diverge. The reason is
+ * kept for a caller that tells its user why a plan is not the model's.
  *
  * A plan that parsed but broke a gate is recorded as an `invalid` draft before
  * the fallback runs. It is the only trace that a model got it wrong, and
@@ -219,12 +285,12 @@ async function askTheModel(
   profile: PlannerProfile,
   pool: PlanningCandidatePool,
   context: FirstCycleContext,
-): Promise<Accepted | null> {
+): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
   // No model bound: this deployment runs on the template, and that is a
   // supported configuration rather than a failure to report.
-  if (gateway === null) return null;
+  if (gateway === null) return { ok: false, reason: "ai_off" };
 
   const result = await gateway.generateWorkoutPlan({
     userId,
@@ -238,7 +304,7 @@ async function askTheModel(
     allowedActions: [],
   });
 
-  if (result.outcome !== "ok") return null;
+  if (result.outcome !== "ok") return { ok: false, reason: "model_unavailable" };
 
   // A model's day that comes in short is topped up rather than thrown away,
   // and the cardio block is placed after the lifting; the gates then judge
@@ -260,15 +326,18 @@ async function askTheModel(
       status: "invalid",
       validationErrors: gated.errors,
     });
-    return null;
+    return { ok: false, reason: "failed_gates" };
   }
 
   return {
-    payload,
-    plan: gated.plan,
-    warnings: gated.warnings,
-    source: "ai",
-    aiRunId: result.runId,
+    ok: true,
+    draft: {
+      payload,
+      plan: gated.plan,
+      warnings: gated.warnings,
+      source: "ai",
+      aiRunId: result.runId,
+    },
   };
 }
 

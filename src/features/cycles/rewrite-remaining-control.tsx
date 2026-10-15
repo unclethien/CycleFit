@@ -14,6 +14,7 @@ import {
   assertAccountCurrent,
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
+import type { PollPace } from "@/lib/cycles/await-written-cycle";
 import {
   approvePlanChange,
   cancelPlanChange,
@@ -32,7 +33,8 @@ import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
 
 /**
  * "Rewrite what's ahead" for an active plan: the workouts from today on are
- * replaced with versions that fit the user's session length.
+ * planned again to fit the user's session length, by the planner when it is
+ * available and by ending each one sooner when it is not.
  *
  * The live plan is not touched by any step here except the last. Preparing the
  * rewrite records the intent and has the replacement days drafted; the user
@@ -66,12 +68,15 @@ export function RewriteRemainingControl({
   revision,
   today,
   unitSystem = "imperial",
+  pace,
 }: {
   cycleId: string;
   revision: number;
   /** The owner's local date as the server reads it; the first day a rewrite may replace. */
   today: string;
   unitSystem?: UnitSystem;
+  /** How long to read for a draft after the connection gives up on planning it. */
+  pace?: PollPace;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -187,7 +192,9 @@ export function RewriteRemainingControl({
         contextHash: preview.contextHash,
         requestedDate: preview.today,
       });
-      setRewrite(await planRewrite(cycleId, { requestId, regenerate: false }));
+      setRewrite(
+        await planRewrite(cycleId, { requestId, regenerate: false }, undefined, pace),
+      );
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
 
@@ -240,7 +247,7 @@ export function RewriteRemainingControl({
         {preview === null ? (
           <div className="nx-control-body">
             <p className="text-nx-muted">
-              Shorten the workouts still ahead so each one fits your session length.
+              Plan the workouts still ahead again so each one fits your session length.
               Days already behind you and workouts you have trained stay exactly as they
               are.
             </p>
@@ -296,10 +303,11 @@ export function RewriteRemainingControl({
             </legend>
             <p>
               {preview.budgetMinutes === null
-                ? "Each one is shortened to fit your session length."
-                : `Each one is shortened to fit your ${String(preview.budgetMinutes)} minutes.`}
-              {preview.includesToday ? " That includes today's." : ""} Nothing changes
-              until you approve.
+                ? "The planner redraws each one to fit your session length."
+                : `The planner redraws each one to fit your ${String(preview.budgetMinutes)} minutes.`}
+              {preview.includesToday ? " That includes today's." : ""} Some exercises
+              may change. If the planner is unavailable, each one is ended sooner
+              instead. Nothing changes until you approve.
             </p>
             <ul className="nx-moves" data-testid="rewrite-remaining-dates">
               {preview.dates.map((date) => (
@@ -338,6 +346,11 @@ export function RewriteRemainingControl({
           >
             <legend className="nx-control-title">Rewrite ready</legend>
             <p data-testid="rewrite-remaining-summary">{rewrite.summary}</p>
+            {rewrite.changedExercises.some((change) => change.change === "added") ? (
+              <p className="text-nx-muted" data-testid="rewrite-remaining-changed-note">
+                A new exercise starts with no last-time numbers.
+              </p>
+            ) : null}
             {rewrite.changedExercises.length > 0 ? (
               <ul className="nx-moves" data-testid="rewrite-remaining-changed">
                 {rewrite.changedExercises.map((change) => {
@@ -383,7 +396,7 @@ export function RewriteRemainingControl({
           diff={rewrite.diff}
           unit={entryUnitFor(unitSystem)}
           warnings={rewrite.warnings}
-          source="deterministic"
+          source={rewrite.source === "model" ? "ai" : "deterministic"}
           fallbackReason={rewrite.fallbackReason}
           heading="Changes to the days ahead"
           note={null}
