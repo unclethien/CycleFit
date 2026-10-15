@@ -1130,7 +1130,7 @@ describe("onboarding form", () => {
       }).success,
     ).toBe(false);
   });
-  it("shows the week being written while the plan is generating, then opens it", async () => {
+  it("shows the cycle being written while the plan is generating, then opens it", async () => {
     const user = userEvent.setup();
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {
@@ -1158,7 +1158,11 @@ describe("onboarding form", () => {
     // The pressed button is gone; the heading has the focus it would have dropped.
     expect(document.activeElement).toBe(waiting.querySelector("h2"));
     expect(waiting.getAttribute("data-mood")).toBe("writing");
-    expect(waiting.textContent).toContain("Writing your first week");
+    expect(waiting.querySelector("h2")?.textContent).toBe("Writing your first cycle");
+    // The start step already said how long the cycle runs; the wait does not
+    // say it again in other numbers.
+    expect(waiting.textContent).not.toMatch(/\b(?:seven|\d+) days\b/i);
+    expect(waiting.textContent).not.toMatch(/\bweek\b/i);
     // The last step and its buttons give way to it; nothing is left to press.
     expect(screen.queryByTestId("onboarding-step")).toBeNull();
     expect(screen.queryByTestId("onboarding-starts-on")).toBeNull();
@@ -1193,6 +1197,7 @@ describe("onboarding form", () => {
     expect(screen.getByTestId("plan-waiting").textContent).toContain(
       "up to two minutes",
     );
+    expect(screen.getByTestId("plan-waiting").textContent).not.toMatch(/\bweek\b/i);
   });
 
   it("reads the plan back when the connection gave up before the server did", async () => {
@@ -1229,8 +1234,8 @@ describe("onboarding form", () => {
         "recovering",
       ),
     );
-    expect(screen.getByTestId("plan-waiting").textContent).toContain(
-      "The connection gave up first",
+    expect(screen.getByTestId("plan-waiting").querySelector("h2")?.textContent).toBe(
+      "Still checking for your plan",
     );
 
     releaseListing();

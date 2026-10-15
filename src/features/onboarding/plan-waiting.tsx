@@ -10,8 +10,10 @@
  *
  * The copy does the honest work: it says what is being written and how long
  * that usually takes, changes after a while so a long wait does not look like
- * a hung one, and says so when the connection has already given up and the
- * screen is reading the list back to see whether the plan landed anyway. The
+ * a hung one, and says so when the screen is reading the list back to see
+ * whether the plan landed anyway. It names the cycle without its length: the
+ * start step has just said how many days it runs, and a second figure here
+ * would only disagree with it. The
  * days fill in turn; under `prefers-reduced-motion` the world's rule stops
  * them and the words carry the state on their own.
  */
@@ -24,16 +26,16 @@ export type PlanWaitingMood = "writing" | "slow" | "recovering";
 
 const COPY: Record<PlanWaitingMood, { title: string; body: string }> = {
   writing: {
-    title: "Writing your first week",
-    body: "Seven days around your goal, your days and your equipment. Usually about a minute.",
+    title: "Writing your first cycle",
+    body: "Built around your goal, your days and your equipment. Usually about a minute.",
   },
   slow: {
     title: "Still writing",
-    body: "A careful plan can take up to two minutes. Leaving this screen does not stop it; the week appears under Plan when it is done.",
+    body: "A careful plan can take up to two minutes. Leaving this screen does not stop it; the cycle appears under Plan when it is done.",
   },
   recovering: {
-    title: "The connection gave up first",
-    body: "The plan may still have been written. Checking for it now; this takes a moment.",
+    title: "Still checking for your plan",
+    body: "It may already be written. This takes a moment.",
   },
 };
 
