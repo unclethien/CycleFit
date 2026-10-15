@@ -276,6 +276,124 @@ test.describe("workout", () => {
   });
 });
 
+test.describe("workout confirms", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    await page.getByTestId("start-workout").click();
+    await expect(page.getByTestId("workout-header")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId(/^set-row-/).first()).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("workout discard confirm", async () => {
+    // Nothing recorded yet, so the close button offers to discard.
+    await page.getByTestId("abandon-workout").click();
+    await expect(page.getByTestId("abandon-confirm")).toBeVisible();
+    await capture(page, "workout", "discard-confirm");
+    await page.getByTestId("abandon-cancel").click();
+    await expect(page.getByTestId("abandon-confirm")).toHaveCount(0);
+  });
+
+  test("workout substitute picker", async () => {
+    const substitute = page
+      .getByTestId(/^substitute-[0-9a-f-]{36}$/)
+      .filter({ visible: true })
+      .first();
+    await substitute.scrollIntoViewIfNeeded();
+    await substitute.click();
+    await expect(page.getByTestId(/^substitute-picker-/)).toBeVisible({
+      timeout: 20_000,
+    });
+    await capture(page, "workout", "substitute-picker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId(/^substitute-picker-/)).toHaveCount(0);
+  });
+
+  test("workout abandon confirm", async () => {
+    // One set recorded, so the same button now offers to abandon.
+    await page
+      .getByTestId(/^set-row-/)
+      .first()
+      .getByTestId(/^complete-set-/)
+      .click();
+    await expect(page.getByTestId("timer-bar")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("abandon-workout").click();
+    await expect(page.getByTestId("abandon-confirm")).toBeVisible();
+    await capture(page, "workout", "abandon-confirm");
+    await page.getByTestId("abandon-cancel").click();
+    await expect(page.getByTestId("abandon-confirm")).toHaveCount(0);
+  });
+});
+
+test.describe("workout failed", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    await withPool(resetIdentity);
+    page = await browser.newPage({
+      viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] },
+      timezoneId: "America/Chicago",
+      extraHTTPHeaders: forwardedFor(CLIENT_ADDRESS.designCapture),
+    });
+    await register(page, "Capture");
+    await onboard(page);
+    await page.getByTestId("activate-cycle").click();
+    await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+    // The server turns the workout's start down, which parks it as a failed
+    // change with the recovery the planned start offers.
+    await page.route("**/api/workouts/ops", async (route) => {
+      const operation = route.request().postDataJSON() as { kind?: string } | null;
+      if (operation?.kind !== "start_session") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "conflict", message: "Today's workout moved." },
+        }),
+      });
+    });
+    await page.getByTestId("start-workout").click();
+    await expect(page.getByTestId("failed-operations")).toBeVisible({
+      timeout: 30_000,
+    });
+  });
+
+  test.afterAll(async () => {
+    await page.close();
+  });
+
+  test("workout failed row", async () => {
+    await page.getByTestId("failed-operations").scrollIntoViewIfNeeded();
+    await capture(page, "workout", "failed-row");
+  });
+
+  test("workout failed sheet", async () => {
+    await page.getByTestId("failed-operations").click();
+    await expect(page.getByTestId("failed-operations-sheet")).toBeVisible();
+    await expect(page.getByTestId(/^recovery-/).first()).toBeVisible();
+    await capture(page, "workout", "failed-sheet");
+  });
+});
+
 test.describe("today", () => {
   let page: Page;
 
@@ -439,6 +557,12 @@ test.describe("plan empty", () => {
     await expect(page).toHaveURL(/\/plan$/, { timeout: 20_000 });
     await expect(page.getByTestId("no-cycles")).toBeVisible({ timeout: 20_000 });
     await capture(page, "plan", "empty");
+  });
+
+  test("plan new form", async () => {
+    await page.goto("/plan/new");
+    await expect(page.getByTestId("cycle-form")).toBeVisible({ timeout: 20_000 });
+    await capture(page, "plan", "new");
   });
 });
 
@@ -628,6 +752,41 @@ test.describe("plan editor", () => {
     await ensureStarted();
     await scrollTo("reset-plan");
     await capture(page, "plan-editor", "active-controls");
+  });
+
+  test("plan editor reset confirm", async () => {
+    await ensureStarted();
+    await page.getByTestId("reset-plan-begin").click();
+    await expect(page.getByTestId("reset-plan-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await scrollTo("reset-plan");
+    await capture(page, "plan-editor", "reset-confirm");
+    await page.getByTestId("reset-plan-keep").click();
+    await expect(page.getByTestId("reset-plan-begin")).toBeVisible();
+  });
+
+  test("plan editor swap picker", async () => {
+    await ensureStarted();
+    await scrollTo("swap-days");
+    await page.getByTestId("swap-first").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await capture(page, "plan-editor", "swap-picker");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("plan editor exit confirm", async () => {
+    await ensureStarted();
+    // The plan offers both exits; End is the one that keeps the history.
+    const begin = page.getByTestId("plan-end-begin");
+    await begin.scrollIntoViewIfNeeded();
+    await begin.click();
+    await expect(page.getByTestId("plan-end-confirm")).toBeVisible();
+    await scrollTo("plan-exit");
+    await capture(page, "plan-editor", "exit-confirm");
+    await page.getByTestId("plan-exit-keep").click();
+    await expect(page.getByTestId("plan-exit-keep")).toHaveCount(0);
   });
 });
 
