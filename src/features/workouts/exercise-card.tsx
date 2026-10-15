@@ -4,9 +4,10 @@ import { useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, Media } from "@/components/nx";
+import { ItemMenu, type ItemMenuAction } from "@/components/ui/item-menu";
 import { YoutubeLinks } from "@/features/exercises/youtube-links";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
-import { openSheet, type SheetHandle } from "@/features/ui/sheet-store";
+import { openSheet } from "@/features/ui/sheet-store";
 import { flagPain } from "@/features/workouts/exercise-operations";
 import {
   columnFor,
@@ -19,7 +20,6 @@ import { SubstitutePicker } from "@/features/workouts/substitute-picker";
 import type { PrescriptionKind } from "@/domain/progression/next-prescription";
 import {
   capturedTargetFor,
-  capturedTargetSummary,
   previousSummaryCopy,
   targetLine,
 } from "@/lib/workouts/target-copy";
@@ -30,7 +30,6 @@ import { summarizeWorkingSets } from "@/lib/workouts/set-summary";
 import { recordThresholdKg } from "@/lib/workouts/workout-summary";
 import type { EffortScale } from "@/lib/workouts/set-entry";
 import type { DemoVideo } from "@/lib/exercises/youtube-links";
-import type { PendingOp } from "@/lib/offline/db";
 import type {
   SnapshotActiveSessionPayload,
   SnapshotExerciseNamePayload,
@@ -38,9 +37,9 @@ import type {
 } from "@/lib/workouts/snapshot";
 
 /**
- * One exercise of the workout as a box of the log: its name, target and
- * progress in the grey header, what changed since last time as a two-line diff
- * with its reason, then a line per set.
+ * One exercise of the workout as a box of the log: its name and target in the
+ * grey header with its one menu, what changed since last time as a diff with
+ * its reason behind a tap, then a line per set.
  *
  * The plan row behind the exercise carries both the targets and the previous
  * performance the snapshot embedded (§2), so it is resolved once here and
@@ -73,6 +72,16 @@ export const CHIP_CLASS: Record<PrescriptionKind, string> = {
   off: "nx-chip",
 };
 
+/**
+ * The one tempo the planned sets agree on, or null when they differ or there
+ * is none: shown once on the exercise rather than under every set.
+ */
+function sharedTempo(planned: PlannedExercise | null): string | null {
+  const tempos = new Set(planned?.plannedSets?.items.map((item) => item.tempo));
+  const [only] = tempos;
+  return tempos.size === 1 && only ? only : null;
+}
+
 export function ExerciseCard({
   log,
   planned,
@@ -86,12 +95,10 @@ export function ExerciseCard({
   cue,
   joinedToPrevious = false,
   unitHidden = false,
-  onFocusUnit = null,
   current = false,
   sessionId,
   exerciseNames,
   plan,
-  ops,
   unitSystem,
   unit,
   effortScale,
@@ -128,16 +135,13 @@ export function ExerciseCard({
    * the accessibility tree.
    */
   unitHidden?: boolean;
-  /** Offered in the overview: bring this unit back into focus. */
-  onFocusUnit?: (() => void) | null;
-  /** The exercise the user is on: its next set opens with the stepper under it. */
+  /** The exercise the user is on: its next set opens with the steppers under it. */
   current?: boolean;
   sessionId: string;
   /** The snapshot's name list, which also carries this exercise's substitutes. */
   exerciseNames: readonly SnapshotExerciseNamePayload[];
   /** Today's plan, read for the slot a substituted log still belongs to. */
   plan: SnapshotTodayPlanPayload | null;
-  ops: PendingOp[];
   unitSystem: UnitSystem;
   unit: EntryUnit;
   effortScale: EffortScale;
@@ -152,9 +156,6 @@ export function ExerciseCard({
   const { engine, db } = useSyncEngine();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [picker, setPicker] = useState<SheetHandle | null>(null);
-  /** The set line the user moved into; null follows the next set still to do. */
-  const [chosenSetId, setChosenSetId] = useState<string | null>(null);
   /** Whether a finished exercise has been opened back up to show its sets. */
   const [reopened, setReopened] = useState(false);
 
@@ -162,9 +163,8 @@ export function ExerciseCard({
   const doneSets = sets.filter((set) => set.completed).length;
   const finished = sets.length > 0 && doneSets === sets.length;
   const nextSet = sets.find((set) => !set.completed) ?? null;
-  const chosen = sets.some((set) => set.id === chosenSetId) ? chosenSetId : null;
-  const openSetId = chosen ?? (current ? (nextSet?.id ?? null) : null);
-  const folded = finished && !reopened && chosen === null;
+  const openSetId = current ? (nextSet?.id ?? null) : null;
+  const folded = finished && !reopened;
 
   const previous = planned?.previousPerformance ?? null;
 
@@ -183,7 +183,7 @@ export function ExerciseCard({
    * recorded would be a fault.
    */
   const workingTarget = log.targetSnapshot?.sets.find((set) => !set.isWarmup) ?? null;
-  const variant = setVariantFor({
+  const poseVariant = setVariantFor({
     modality,
     targetAssistedLoadKg: log.targetSnapshot
       ? workingTarget?.values.assistedLoadKg == null
@@ -191,6 +191,27 @@ export function ExerciseCard({
         : String(workingTarget.values.assistedLoadKg)
       : planned?.targetAssistedLoadKg,
   });
+  /*
+   * An effort rating is asked for when the plan targets one, in the scale the
+   * user rates in, or when a set of this exercise already holds one: dropping
+   * the column would hide a rating the user entered. What last time recorded
+   * does not count: it would put a column on every row, and the set would
+   * record a rating nobody was shown.
+   */
+  const recordsEffort = sets.some(
+    (set) => (effortScale === "rpe" ? set.rpe : set.rir) != null,
+  );
+  const plansEffort =
+    recordsEffort ||
+    (effortScale === "rpe"
+      ? planned?.targetRpe != null || workingTarget?.sources.rpe === "plan"
+      : planned?.targetRir != null || workingTarget?.sources.rir === "plan");
+  const variant = plansEffort
+    ? poseVariant
+    : {
+        ...poseVariant,
+        fields: poseVariant.fields.filter((field) => field !== "effort"),
+      };
   const sides = sidesFor(laterality);
   const compact = variant.fields.length <= COMPACT_FIELD_LIMIT;
   const timeable = variantHasField(variant, "duration");
@@ -206,12 +227,22 @@ export function ExerciseCard({
       : sets.filter((set) => set.setNumber === lastSet.setNumber).map((set) => set.id);
   const canRemove = sets.length > sides.length && lastSetRowIds.length > 0;
 
-  const headTarget = targetLine(log.targetSnapshot, unit);
+  const tempo = variantHasField(variant, "reps") ? sharedTempo(planned) : null;
+  const headTarget = [
+    // The effort column says it on every row; once is enough.
+    targetLine(log.targetSnapshot, unit, {
+      effort: !variantHasField(variant, "effort"),
+    }),
+    tempo && `Tempo ${tempo}`,
+    sides.length === 2 && "each side",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   /*
    * The start froze the engine's reason into the target, so it is usually the
-   * why line's own words; said once, on the line that opens it in full. A
-   * reason of its own (a manual target, say) still follows the numbers.
+   * why line's own words. A reason of its own (a manual target, say) is read
+   * in the same sheet, after the engine's.
    */
   const capturedReason = log.targetSnapshot?.reason ?? null;
   const targetReason =
@@ -219,9 +250,9 @@ export function ExerciseCard({
       ? null
       : capturedReason;
 
+  const whyLine = why ?? targetReason;
+
   const threshold = recordThresholdKg(log, planned);
-  const setCount = sets.filter((set) => set.side !== "right").length;
-  const setsDone = sets.filter((set) => set.side !== "right" && set.completed).length;
 
   /**
    * One write, then the refresh-and-nudge every mutation in the logger does. A
@@ -292,13 +323,7 @@ export function ExerciseCard({
 
   /** A sheet mounts outside this screen's provider, so it is handed the engine and store. */
   function openPicker(): void {
-    if (picker !== null) {
-      picker.close();
-      setPicker(null);
-      return;
-    }
-
-    const handle = openSheet((close) => (
+    openSheet((close) => (
       <SubstitutePicker
         log={log}
         name={name}
@@ -307,26 +332,28 @@ export function ExerciseCard({
         plan={plan}
         engine={engine}
         db={db}
-        onDone={() => {
-          close();
-          setPicker(null);
-        }}
+        onDone={close}
       />
     ));
-    setPicker(handle);
   }
 
   /** The reason in full, with the target it argues for. */
   function openWhy(): void {
-    if (prescription === null || why === null) return;
-    const target = describeTarget(prescription);
+    if (whyLine === null) return;
+    const target = prescription === null ? null : describeTarget(prescription);
     openSheet((close) => (
       <div data-testid={`why-sheet-${log.id}`} className="grid gap-3">
         <h3>Why this target</h3>
         {target === null ? null : (
           <p className="text-[15px] font-semibold tabular-nums">{target}</p>
         )}
-        <p className="text-[15px] leading-normal text-nx-muted">{why}</p>
+        {[why, targetReason].map((reason) =>
+          reason === null ? null : (
+            <p key={reason} className="text-[15px] leading-normal text-nx-muted">
+              {reason}
+            </p>
+          ),
+        )}
         <Button className="w-full" onClick={close}>
           Done
         </Button>
@@ -334,9 +361,77 @@ export function ExerciseCard({
     ));
   }
 
+  /** The exercise now in the slot, so a substitute offers its own videos. */
+  function openVideos(): void {
+    openSheet((close) => (
+      <div data-testid={`videos-sheet-${log.id}`} className="grid gap-3">
+        <h3>Demo videos</h3>
+        <div className="nx-yt-row">
+          <YoutubeLinks
+            exerciseName={name}
+            videos={demoVideos}
+            testIdPrefix={`youtube-${log.id}`}
+          />
+        </div>
+        <Button className="w-full" onClick={close}>
+          Done
+        </Button>
+      </div>
+    ));
+  }
+
+  /*
+   * Everything beyond logging sets sits behind the one menu. Built each render
+   * but read only when it opens, so the pain label and the busy state are the
+   * ones of that moment.
+   */
+  const menuActions: ItemMenuAction[] = [
+    {
+      key: "substitute",
+      label: "Substitute",
+      icon: "shuffle",
+      disabled: busy,
+      onSelect: openPicker,
+      testId: `substitute-${log.id}`,
+    },
+    {
+      key: "pain",
+      label: log.painFlag ? "Clear pain flag" : "Flag pain",
+      icon: "flag",
+      disabled: busy,
+      onSelect: () => void togglePain(),
+      testId: `pain-${log.id}`,
+    },
+    {
+      key: "videos",
+      label: "Demo videos",
+      icon: "play",
+      onSelect: openVideos,
+      testId: `videos-${log.id}`,
+    },
+    ...(canRemove && lastSetRowIds[0] !== undefined
+      ? [
+          {
+            key: "remove-set",
+            label: lastSetRowIds.length === 2 ? "Remove both sides" : "Remove set",
+            icon: "minus" as const,
+            danger: true,
+            disabled: busy,
+            onSelect: () => void remove(),
+            testId: `remove-set-${lastSetRowIds[0]}`,
+          },
+        ]
+      : []),
+  ];
+
+  /*
+   * Last time is each set's own Last column wherever the sets share one
+   * heading. A line says it only where a column cannot: wrapped lines with
+   * their own labels, and a history too long to compare set by set.
+   */
   const previousCopy = planned?.previousPerformanceSummary
     ? previousSummaryCopy(planned.previousPerformanceSummary, unit)
-    : previous
+    : previous && !compact
       ? summarizeWorkingSets(previous.sets, unit)
       : null;
 
@@ -385,14 +480,14 @@ export function ExerciseCard({
               )}
               {name}
             </h2>
-            <p
-              className="nx-ex-sub tabular-nums"
-              data-testid={`exercise-target-${log.id}`}
-            >
-              {headTarget === null ? null : `${headTarget} · `}
-              {setsDone} of {setCount} {setCount === 1 ? "set" : "sets"}
-              {sides.length === 2 ? " · each side" : ""}
-            </p>
+            {headTarget === "" ? null : (
+              <p
+                className="nx-ex-sub tabular-nums"
+                data-testid={`exercise-target-${log.id}`}
+              >
+                {headTarget}
+              </p>
+            )}
           </div>
           {finished ? (
             <button
@@ -400,28 +495,14 @@ export function ExerciseCard({
               className="nx-ex-fold"
               aria-expanded={!folded}
               onClick={() => {
-                setChosenSetId(null);
                 setReopened(folded);
               }}
             >
-              <span className="tabular-nums">
-                {doneSets} / {sets.length}
-              </span>
               <Icon name={folded ? "chevronDown" : "chevronUp"} />
               <span className="sr-only">{folded ? "Show sets" : "Hide sets"}</span>
             </button>
           ) : null}
-          {onFocusUnit === null ? null : (
-            <button
-              type="button"
-              className="nx-ex-pick"
-              aria-label={`Focus ${name}`}
-              onClick={onFocusUnit}
-              data-testid={`focus-unit-${log.id}`}
-            >
-              <Icon name="chevronRight" />
-            </button>
-          )}
+          <ItemMenu item={name} actions={menuActions} testId={`menu-${log.id}`} />
         </div>
 
         <div className="nx-ex-body" hidden={folded}>
@@ -442,9 +523,8 @@ export function ExerciseCard({
           </div>
 
           {/*
-            What changed, drawn as a diff: last time as the old line, the target
-            captured for today as the new one, then the engine's reason, which
-            opens in full on a tap.
+            What changed, drawn as a diff: last time as the old line, then the
+            reason for today's target, which opens in full on a tap.
           */}
           <div className="nx-diff tabular-nums">
             {previousCopy === null ? null : (
@@ -457,29 +537,18 @@ export function ExerciseCard({
                 <span>Last time: {previousCopy}</span>
               </div>
             )}
-            <div
-              className="nx-diff-line"
-              data-kind={log.targetSnapshot ? "add" : "note"}
-              data-testid={`captured-target-${log.id}`}
-            >
-              <i aria-hidden="true">{log.targetSnapshot ? "+" : ""}</i>
-              <span>
-                {log.targetSnapshot
-                  ? `${log.targetSnapshot.exerciseId === log.exerciseId ? "Captured target" : "Inherited target from original exercise"}: ${capturedTargetSummary(log.targetSnapshot, unit)}.${targetReason === null ? "" : ` ${targetReason}`}`
-                  : "Original target unknown; displayed suggestions use available plan/history."}
-              </span>
-            </div>
-            {chip !== null && why !== null ? (
+            {whyLine === null ? null : (
               <button
                 type="button"
                 className="nx-diff-why"
                 data-testid={`why-${log.id}`}
                 onClick={openWhy}
               >
-                <span>{why}</span>
+                {/* Beside a verdict chip the sentence explains it; with none it is a wall of text, so the sheet holds it. */}
+                <span>{chip === null ? "Why this target" : whyLine}</span>
                 <Icon name="chevronRight" />
               </button>
-            ) : null}
+            )}
           </div>
 
           {/*
@@ -522,8 +591,13 @@ export function ExerciseCard({
           )}
 
           {compact ? (
-            <div className="nx-set-cols" aria-hidden="true">
+            <div
+              className="nx-set-cols"
+              aria-hidden="true"
+              data-testid={`set-cols-${log.id}`}
+            >
               <span className="nx-set-n">Set</span>
+              <span className="nx-set-last">Last</span>
               <span className="nx-set-cells">
                 {variant.fields.map((field) => (
                   <span key={field} className="nx-set-cell" data-col={columnFor(field)}>
@@ -534,7 +608,9 @@ export function ExerciseCard({
                 ))}
               </span>
               {timeable ? <span className="nx-set-go" /> : null}
-              <span className="nx-set-check" />
+              <span className="nx-set-check">
+                <Icon name="check" />
+              </span>
             </div>
           ) : null}
 
@@ -550,7 +626,6 @@ export function ExerciseCard({
                 compact={compact}
                 sessionId={sessionId}
                 exerciseName={name}
-                ops={ops}
                 unitSystem={unitSystem}
                 unit={unit}
                 effortScale={effortScale}
@@ -562,26 +637,11 @@ export function ExerciseCard({
                 onStartWork={() => onStartWork(set.id)}
                 onStopWork={onStopWork}
                 open={openSetId === set.id}
-                onOpen={() => setChosenSetId(set.id)}
-                onRecorded={() => setChosenSetId(null)}
               />
             ))}
           </ol>
 
           <div className="nx-ex-foot">
-            {canRemove && lastSetRowIds[0] !== undefined ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon="minus"
-                data-testid={`remove-set-${lastSetRowIds[0]}`}
-                disabled={busy}
-                onClick={() => void remove()}
-              >
-                {lastSetRowIds.length === 2 ? "Remove both sides" : "Remove set"}
-              </Button>
-            ) : null}
-
             <Button
               variant="ghost"
               size="sm"
@@ -592,38 +652,6 @@ export function ExerciseCard({
             >
               Add set
             </Button>
-
-            <Button
-              variant={log.painFlag ? "danger" : "ghost"}
-              size="sm"
-              icon="flag"
-              data-testid={`pain-${log.id}`}
-              aria-pressed={log.painFlag}
-              disabled={busy}
-              onClick={() => void togglePain()}
-            >
-              {log.painFlag ? "Clear pain flag" : "Flag pain"}
-            </Button>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="shuffle"
-              data-testid={`substitute-${log.id}`}
-              aria-expanded={picker !== null}
-              disabled={busy}
-              onClick={openPicker}
-            >
-              Substitute
-            </Button>
-
-            {/* The exercise now in the slot, so a substitute offers its own videos. */}
-            <YoutubeLinks
-              exerciseName={name}
-              videos={demoVideos}
-              variant="ghost"
-              testIdPrefix={`youtube-${log.id}`}
-            />
           </div>
         </div>
       </section>

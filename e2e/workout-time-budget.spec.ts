@@ -13,6 +13,9 @@ import {
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
+/** Where a change that could not be saved shows: Review in a workout's header, a row elsewhere. */
+const FAILED_CHANGES = /^failed-operations(-review)?$/;
+
 /**
  * PRODUCT_SPEC.md §14 — "I only have twenty minutes", end to end.
  *
@@ -210,7 +213,7 @@ test.describe("accepting a one-off shorter workout", () => {
        * rows and the signed proof, and agreed with the split this browser made
        * — which is the whole point of the round trip.
        */
-      await expect(page.getByTestId("failed-operations")).toHaveCount(0, {
+      await expect(page.getByTestId(FAILED_CHANGES)).toHaveCount(0, {
         timeout: 30_000,
       });
 
@@ -220,7 +223,7 @@ test.describe("accepting a one-off shorter workout", () => {
       await field(firstRow, "load").fill("60");
       await field(firstRow, "reps").fill("8");
       await firstRow.getByTestId(/^complete-set-/).click();
-      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveCount(0, {
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
         timeout: 20_000,
       });
 
@@ -335,9 +338,10 @@ test.describe("accepting a one-off shorter workout", () => {
       await field(firstRow, "load").fill("60");
       await field(firstRow, "reps").fill("8");
       await firstRow.getByTestId(/^complete-set-/).click();
-      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
-        timeout: 20_000,
-      });
+      await expect(gym.getByTestId("workout-sync-label")).toHaveText(
+        "Offline · 1 change on this phone",
+        { timeout: 20_000 },
+      );
 
       // --- finishing, also offline -----------------------------------------
       await gym.getByTestId("finish-workout").click();
@@ -359,7 +363,7 @@ test.describe("accepting a one-off shorter workout", () => {
        * had never seen it, from its own rows and the proof it had signed, and
        * accepted.
        */
-      await expect(gym.getByTestId("failed-operations")).toHaveCount(0, {
+      await expect(gym.getByTestId(FAILED_CHANGES)).toHaveCount(0, {
         timeout: 30_000,
       });
 

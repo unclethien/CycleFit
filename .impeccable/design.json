@@ -727,6 +727,22 @@
       "description": "A changed load as a diff: old value on red, new on the ramp wash.",
       "html": "<p class=\"ds-diff\">Load <span class=\"ds-was\">30 kg</span> <span class=\"ds-now\">32.5 kg</span></p>",
       "css": ".ds-diff { font: 15px var(--nx-font); color: var(--nx-muted); font-variant-numeric: tabular-nums; } .ds-was { padding: 0 4px; border-radius: 3px; color: var(--nx-del-fg); background: var(--nx-del-bg); } .ds-now { padding: 0 4px; border-radius: 3px; color: var(--nx-add-fg); background: var(--nx-add-bg); }"
+    },
+    {
+      "name": "Item menu",
+      "kind": "button",
+      "refersTo": "item-menu",
+      "description": "The one more button at the top right of an item's head; it opens a sheet of the item's other actions.",
+      "html": "<button class=\"ds-more\" aria-label=\"More actions for Back squat\"><svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" aria-hidden=\"true\" fill=\"currentColor\"><circle cx=\"5.5\" cy=\"12\" r=\"1.3\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\"/><circle cx=\"18.5\" cy=\"12\" r=\"1.3\"/></svg></button>",
+      "css": ".ds-more { display: grid; place-items: center; width: 44px; height: 44px; color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; transition: background-color var(--nx-fast) var(--nx-ease); } .ds-more:hover, .ds-more:active { background: var(--nx-raised); } .ds-more:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
+    },
+    {
+      "name": "Status row",
+      "kind": "chip",
+      "refersTo": "status-row",
+      "description": "The one line a screen uses for what is wrong, with at most one action beside it. Absent when nothing is wrong.",
+      "html": "<div class=\"ds-status\" role=\"status\"><span class=\"ds-status-pill\"><i></i>Sync failed. 2 changes are waiting.</span><button class=\"ds-status-act\">Review</button></div>",
+      "css": ".ds-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-family: var(--nx-font); } .ds-status-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 8px; font: 600 13px/1.3 var(--nx-font); color: var(--nx-danger); border-radius: 12px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nx-danger) 50%, transparent); } .ds-status-pill > i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; } .ds-status-act { min-height: 44px; padding: 0 10px; font: 600 15px var(--nx-font); color: var(--nx-fg); background: transparent; border: 0; border-radius: var(--nx-r); cursor: pointer; } .ds-status-act:hover, .ds-status-act:active { background: var(--nx-raised); } .ds-status-act:focus-visible { outline: 2px solid var(--nx-now); outline-offset: 2px; }"
     }
   ],
   "narrative": {
@@ -775,6 +791,16 @@
         "name": "The Line Before Shadow Rule",
         "body": "A box is separated from the page by its 1px border. A shadow means the thing floats over the page, and nothing at rest floats.",
         "section": "elevation"
+      },
+      {
+        "name": "The One Menu Per Item Rule",
+        "body": "An item (an exercise, a plan, a message) carries one \"more\" menu for everything beyond its main job, and the item's own row shows only that job. No item lines up its secondary actions as buttons: a second visible button beside the main one is a menu entry that has not been moved yet.",
+        "section": "components"
+      },
+      {
+        "name": "The One Counter Per Screen Rule",
+        "body": "A screen counts a thing once. Done over total lives in one place (the workout header's \"3 / 12\", read aloud as \"3 of 12 sets done\"), and no card, bar, fold or caption repeats it in another form. A strip that shows position, such as the cycle's squares, shows position and not progress.",
+        "section": "components"
       }
     ],
     "dos": [
@@ -785,7 +811,9 @@
       "Do write buttons, headings, labels and box heads in sentence case.",
       "Do set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.",
       "Do make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.",
-      "Do keep motion to state changes (150ms or 220ms) and turn it all off under prefers-reduced-motion."
+      "Do keep motion to state changes (150ms or 220ms) and turn it all off under prefers-reduced-motion.",
+      "Do put an item's secondary actions in its one \"more\" menu, and say each status once in the screen's one status row.",
+      "Do show a count in one place per screen, and write engine terms in the words of the Vocabulary table."
     ],
     "donts": [
       "Don't let an accent touch the grounds, the lines or \"now\"; an accent re-tunes the ramp and nothing else.",
@@ -794,7 +822,9 @@
       "Don't put a shadow on anything at rest; shadow is for what floats: the dialog, the toast, the coach bubble and panel, and the chart tooltip.",
       "Don't use Title Case or uppercase labels.",
       "Don't add a box head to the sign-in or register screens.",
-      "Don't use emoji or text glyphs as icons."
+      "Don't use emoji or text glyphs as icons.",
+      "Don't give an item a second visible action button beside its menu, or repeat a count a header already shows.",
+      "Don't toast what the status row is already saying."
     ]
   }
 }

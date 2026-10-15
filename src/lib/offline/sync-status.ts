@@ -4,7 +4,7 @@ import type { PendingOp } from "./db";
  * The sync state machine (docs/OFFLINE_SYNC.md §8).
  *
  * A pure derivation over queue rows, deliberately separate from the engine that
- * produces them. The logger header, the per-set indicator and the Today badge
+ * produces them. The logger header and the Today badge
  * all read the same function over different slices of the queue, so there is one
  * definition of what "Saved" means rather than one per screen.
  *

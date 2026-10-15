@@ -13,6 +13,9 @@ import {
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
+/** Where a change that could not be saved shows: Review in a workout's header, a row elsewhere. */
+const FAILED_CHANGES = /^failed-operations(-review)?$/;
+
 /**
  * PRODUCT_SPEC.md §27 journeys 7, 8, 12, 13, 14 and 22 — a workout logged,
  * resumed, finished with no network, delivered, and read back.
@@ -206,11 +209,20 @@ test.describe("logging a workout offline and reading it back", () => {
 
       const rows = page.getByTestId(/^set-row-/);
       await expect(rows.first()).toBeVisible({ timeout: 20_000 });
-      // The same search, one tap from the exercise being logged.
+      // The same search, from the menu of the exercise being logged.
+      await page
+        .getByTestId(/^menu-[0-9a-f-]{36}$/)
+        .filter({ visible: true })
+        .first()
+        .click();
+      await page.getByTestId(/^videos-[0-9a-f-]{36}$/).click();
       await expect(page.getByTestId(/^youtube-/).first()).toHaveAttribute(
         "target",
         "_blank",
       );
+      const videosSheet = page.getByTestId(/^videos-sheet-/);
+      await videosSheet.getByRole("button", { name: "Done" }).click();
+      await expect(videosSheet).toHaveCount(0);
 
       // --- journey 8: log a strength set, online -------------------------
       const firstRow = rows.first();
@@ -220,12 +232,13 @@ test.describe("logging a workout offline and reading it back", () => {
       await firstRow.getByTestId(/^complete-set-/).click();
 
       /*
-       * The indicator exists only while the set has operations in the queue, so
-       * a clean drain REMOVES it rather than setting it to "Saved". Its absence
-       * is therefore the assertion for delivered — and a stronger one than any
-       * label, because the only thing the row can say comes from the queue.
+       * The header's sync label exists only while a set is waiting in the
+       * queue, so a clean drain REMOVES it rather than setting it to "Saved".
+       * Its absence is therefore the assertion for delivered — and a stronger
+       * one than any label, because the only thing the header can say comes
+       * from the queue.
        */
-      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveCount(0, {
+      await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
         timeout: 20_000,
       });
       await expect(firstRow.getByTestId(/^complete-set-/)).toHaveText("Done");
@@ -239,7 +252,7 @@ test.describe("logging a workout offline and reading it back", () => {
        * The set is still completed, and it came back from server truth via the
        * snapshot rather than from component state, which the reload destroyed.
        * Asserted on the recorded load and the button's own state: the sync
-       * indicator is gone by now, because the operation drained.
+       * label is gone by now, because the operation drained.
        */
       const resumedRow = page.getByTestId(/^set-row-/).first();
       await expect(field(resumedRow, "load")).toHaveValue("60");
@@ -257,9 +270,10 @@ test.describe("logging a workout offline and reading it back", () => {
 
       // Offline, never "Saved": the set exists on this device only, and saying
       // otherwise is the claim PRODUCT_SPEC §14 forbids.
-      await expect(secondRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
-        timeout: 20_000,
-      });
+      await expect(page.getByTestId("workout-sync-label")).toHaveText(
+        "Offline · 1 change on this phone",
+        { timeout: 20_000 },
+      );
 
       // --- journey 22b: force-quit, then a cold start still offline ------
       // A new page in the same context: the queue and the precached shell
@@ -283,7 +297,9 @@ test.describe("logging a workout offline and reading it back", () => {
       ).toHaveValue("60");
       const survivor = reopened.getByTestId(/^set-row-/).nth(1);
       await expect(field(survivor, "load")).toHaveValue("62.5");
-      await expect(survivor.getByTestId(/^set-sync-/)).toHaveText("Offline");
+      await expect(reopened.getByTestId("workout-sync-label")).toHaveText(
+        "Offline · 1 change on this phone",
+      );
 
       // --- journey 22c: log a third set after the cold start -------------
       const thirdRow = reopened.getByTestId(/^set-row-/).nth(2);
@@ -291,9 +307,10 @@ test.describe("logging a workout offline and reading it back", () => {
       await field(thirdRow, "load").fill("65");
       await field(thirdRow, "reps").fill("5");
       await thirdRow.getByTestId(/^complete-set-/).click();
-      await expect(thirdRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
-        timeout: 20_000,
-      });
+      await expect(reopened.getByTestId("workout-sync-label")).toHaveText(
+        "Offline · 2 changes on this phone",
+        { timeout: 20_000 },
+      );
 
       // --- journey 13: finish the workout, still with no network ---------
       await reopened.getByTestId("finish-workout").click();
@@ -340,7 +357,7 @@ test.describe("logging a workout offline and reading it back", () => {
       });
       // Nothing parked: every operation was accepted, so the recovery surface
       // must not be offering to discard anything.
-      await expect(reopened.getByTestId("failed-operations")).toHaveCount(0);
+      await expect(reopened.getByTestId(FAILED_CHANGES)).toHaveCount(0);
 
       // --- journey 14: the workout reads back from the server -----------
       await reopened.goto("/stats?tab=history");
@@ -490,13 +507,11 @@ test.describe("ending a workout with no network, and what that does to its day",
       await field(firstRow, "load").fill("60");
       await field(firstRow, "reps").fill("8");
       await firstRow.getByTestId(/^complete-set-/).click();
-      await expect(firstRow.getByTestId(/^set-sync-/)).toHaveText("Offline", {
-        timeout: 20_000,
-      });
 
       // One set on the phone: the header counts it and now says Abandon.
       await expect(page.getByTestId("workout-sync-label")).toHaveText(
-        "Offline · 1 set on this phone",
+        "Offline · 1 change on this phone",
+        { timeout: 20_000 },
       );
       await expect(page.getByTestId("abandon-workout")).toHaveAttribute(
         "aria-label",

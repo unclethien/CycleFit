@@ -58,6 +58,8 @@ function snapshot(options: {
   targetAssistedLoadKg?: string | null;
   /** A target the modality does not show — the shape a substitution leaves behind. */
   targetLoadKg?: string | null;
+  /** A planned effort is what puts the effort column on a row. */
+  targetRir?: number | null;
   repMin?: number | null;
   bodyweightKg?: string | null;
   /** One entry per row; a unilateral set is two rows sharing a set number. */
@@ -134,7 +136,7 @@ function snapshot(options: {
           repMin: options.repMin ?? null,
           repMax: null,
           targetLoadKg: options.targetLoadKg ?? null,
-          targetRir: null,
+          targetRir: options.targetRir ?? null,
           targetRpe: null,
           targetDurationSeconds: null,
           targetDistanceM: null,
@@ -236,9 +238,13 @@ describe("the controls a modality poses", () => {
     payload.activeSession!.exerciseLogs[0]!.setLogs[0]!.reps = 7;
     await cache(payload);
     renderLogger();
-    const cue = await screen.findByTestId(`planned-set-${setIds[0]}`);
-    expect(cue.textContent).toContain("Planned warm-up: 12 reps");
-    expect(cue.textContent).toContain("Tempo 30X0");
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    // The target is the cell's own value, and the tempo is said once, on the
+    // exercise, instead of on a line under every set.
+    expect(screen.queryByTestId(`planned-set-${setIds[0]}`)).toBeNull();
+    expect(screen.getByTestId(`exercise-target-${logId}`).textContent).toContain(
+      "Tempo 30X0",
+    );
     expect(
       (screen.getByTestId(`set-reps-${setIds[0]}`) as HTMLInputElement).value,
     ).toBe("7");
@@ -263,14 +269,26 @@ describe("the controls a modality poses", () => {
     renderLogger();
     await screen.findByTestId(`set-row-${setIds[0]}`);
     expect(screen.queryByTestId(`planned-set-${setIds[0]}`)).toBeNull();
+    expect(
+      screen.queryByTestId(`exercise-target-${logId}`)?.textContent ?? "",
+    ).not.toContain("Tempo");
   });
-  it("gives a strength set a load, reps and an effort rating", async () => {
+  it("gives a strength set a load and reps, and an effort rating when one is planned", async () => {
     await cache(snapshot({ modality: "strength" }));
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
 
     expect(controlsOn(setIds[0]!)).toEqual(["set-load", "set-reps"]);
+    expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
+  });
+
+  it("asks for an effort rating once the plan targets one", async () => {
+    await cache(snapshot({ modality: "strength", targetRir: 2 }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+
     expect(screen.getByTestId(`set-effort-${setIds[0]}`)).toBeTruthy();
   });
 
@@ -524,14 +542,20 @@ describe("a unilateral exercise", () => {
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
+
+    // The control lives in the exercise's menu, a sheet that Escape closes.
+    await userEvent.click(await screen.findByTestId(`menu-${logId}`));
+    await screen.findByTestId(`videos-${logId}`);
     expect(screen.queryByRole("button", { name: "Remove both sides" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId(`videos-${logId}`)).toBeNull());
 
     await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+    await waitFor(() => expect(screen.getAllByTestId(/^set-row-/)).toHaveLength(4));
 
-    await waitFor(() => {
-      expect(screen.getAllByRole("button", { name: "Remove both sides" })).toHaveLength(
-        1,
-      );
-    });
+    await userEvent.click(screen.getByTestId(`menu-${logId}`));
+    expect(
+      await screen.findAllByRole("button", { name: "Remove both sides" }),
+    ).toHaveLength(1);
   });
 });

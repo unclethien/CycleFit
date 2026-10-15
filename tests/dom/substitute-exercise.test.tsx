@@ -249,6 +249,7 @@ function renderLogger(): void {
 }
 
 async function openPicker(): Promise<void> {
+  await userEvent.click(await screen.findByTestId(`menu-${logId}`));
   await userEvent.click(await screen.findByTestId(`substitute-${logId}`));
   await screen.findByTestId(`substitute-picker-${logId}`);
 }

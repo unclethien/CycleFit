@@ -281,7 +281,7 @@ export function emptyEntry(): SetEntry {
  * Match warm-up/working role before side or number: neither role should inherit
  * the other's historical load.
  */
-function previousSetFor(
+export function previousSetFor(
   previous: PreviousPerformance | null,
   setNumber: number,
   side: PreviousSet["side"],

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
 
 import { scheduleRestNotification, topicRemembered } from "@/lib/push/client";
@@ -56,6 +57,8 @@ const overrideKey = (anchor: RestAnchor): string =>
 /** What `TimerBar` needs to decide whether to draw the dock, and what to put in it. */
 export type RestTimerView = {
   showing: boolean;
+  /** Names the rest on screen, so the dock can start afresh for the next one. */
+  restKey: string | null;
   state: RestState | null;
   /** The adjustment in force, so ±15 s moves from it rather than from zero. */
   addedSeconds: number;
@@ -124,13 +127,21 @@ export function useRestTimer({
     });
   };
 
-  return { showing, state, addedSeconds: applied?.addedSeconds ?? 0, change };
+  return {
+    showing,
+    restKey: anchor === null ? null : overrideKey(anchor),
+    state,
+    addedSeconds: applied?.addedSeconds ?? 0,
+    change,
+  };
 }
 
 /**
- * The rest as the dock shows it: the clock and what it is out of, a bar that
- * drains in the ramp colour, then the four controls on their own line so they
- * never fight the clock for a phone's width.
+ * The rest as the dock shows it: the clock and a bar that drains in the ramp
+ * colour, and nothing else until it is tapped. The four actions are for the
+ * few seconds someone wants to change the rest, not for the minutes they are
+ * only waiting, so they open on their own line and never fight the clock for a
+ * phone's width.
  */
 export function RestTimerContent({
   state,
@@ -141,72 +152,98 @@ export function RestTimerContent({
   change: RestTimerView["change"];
   addedSeconds: number;
 }) {
+  // Per rest: `TimerBar` keys this by the rest, so the next one always opens
+  // collapsed, including one that takes over while the dock is still up.
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+
   const left = state.isOver
     ? 0
     : Math.max(0, Math.min(100, (state.remainingSeconds / state.totalSeconds) * 100));
 
   return (
     <div className="nx-restbar-in" data-testid="rest-timer">
-      <div className="nx-restbar-head">
-        <b className="nx-restbar-clock tabular-nums" data-testid="rest-remaining">
-          {state.isOver
-            ? `+${formatRest(state.overrunSeconds)}`
-            : formatRest(state.remainingSeconds)}
-        </b>
-        {/*
-          Announced, while the clock is not: the label changes when the rest
-          starts and when it ends, the two moments worth interrupting for. A
-          live clock would be read out every second for the length of the rest.
-        */}
-        <span className="nx-restbar-label" aria-live="polite">
-          {state.isOver ? "Rest over" : "Rest"}
+      {/*
+        Announced, while the clock is not: the words change when the rest
+        starts and when it ends, the two moments worth interrupting for. A live
+        clock would be read out every second for the length of the rest.
+      */}
+      <span className="sr-only" aria-live="polite">
+        {state.isOver ? "Rest over" : "Resting"}
+      </span>
+      <button
+        ref={toggle}
+        type="button"
+        className="nx-restbar-main"
+        aria-expanded={open}
+        aria-controls={open ? "rest-actions" : undefined}
+        data-testid="rest-toggle"
+        onClick={() => setOpen(!open)}
+      >
+        <span className="nx-restbar-head">
+          <b className="nx-restbar-clock tabular-nums" data-testid="rest-remaining">
+            {state.isOver
+              ? `+${formatRest(state.overrunSeconds)}`
+              : formatRest(state.remainingSeconds)}
+          </b>
+          <span className="sr-only">Change the rest</span>
+          <Icon name={open ? "chevronDown" : "chevronUp"} />
         </span>
-        <span className="nx-restbar-of tabular-nums" aria-hidden="true">
-          {state.isOver ? "past" : "of"} {formatRest(state.totalSeconds)}
+        <span
+          className="nx-restbar-track"
+          data-over={state.isOver ? "true" : "false"}
+          data-testid="rest-track"
+        >
+          <i style={{ transform: `scaleX(${left / 100})` }} />
         </span>
-      </div>
-      <div className="nx-restbar-track" data-over={state.isOver ? "true" : "false"}>
-        <i style={{ transform: `scaleX(${left / 100})` }} />
-      </div>
+      </button>
 
-      <div className="nx-restbar-acts">
-        <Button
-          size="sm"
-          icon="minus"
-          data-testid="rest-subtract"
-          aria-label={`Take ${ADJUST_SECONDS} seconds off the rest`}
-          onClick={() => change({ addedSeconds: addedSeconds - ADJUST_SECONDS })}
-        >
-          {ADJUST_SECONDS}s
-        </Button>
-        <Button
-          size="sm"
-          icon="plus"
-          data-testid="rest-add"
-          aria-label={`Add ${ADJUST_SECONDS} seconds to the rest`}
-          onClick={() => change({ addedSeconds: addedSeconds + ADJUST_SECONDS })}
-        >
-          {ADJUST_SECONDS}s
-        </Button>
-        <Button
-          size="sm"
-          icon="reset"
-          data-testid="rest-restart"
-          // An instant, not a counter reset: as immune to a suspended tab as
-          // the completion it replaces.
-          onClick={() => change({ startedAtMs: Date.now(), skipped: false })}
-        >
-          Restart
-        </Button>
-        <Button
-          size="sm"
-          className="nx-restbar-skip"
-          data-testid="rest-skip"
-          onClick={() => change({ skipped: true })}
-        >
-          Skip
-        </Button>
-      </div>
+      {open ? (
+        <div className="nx-restbar-acts" id="rest-actions">
+          <Button
+            size="sm"
+            icon="minus"
+            data-testid="rest-subtract"
+            aria-label={`Take ${ADJUST_SECONDS} seconds off the rest`}
+            onClick={() => change({ addedSeconds: addedSeconds - ADJUST_SECONDS })}
+          >
+            {ADJUST_SECONDS}s
+          </Button>
+          <Button
+            size="sm"
+            icon="plus"
+            data-testid="rest-add"
+            aria-label={`Add ${ADJUST_SECONDS} seconds to the rest`}
+            onClick={() => change({ addedSeconds: addedSeconds + ADJUST_SECONDS })}
+          >
+            {ADJUST_SECONDS}s
+          </Button>
+          <Button
+            size="sm"
+            icon="reset"
+            data-testid="rest-restart"
+            // An instant, not a counter reset: as immune to a suspended tab as
+            // the completion it replaces.
+            onClick={() => {
+              change({ startedAtMs: Date.now(), skipped: false });
+              // Done with the actions: close them, and keep focus on the bar
+              // rather than on a button that has just left the page.
+              setOpen(false);
+              toggle.current?.focus();
+            }}
+          >
+            Restart
+          </Button>
+          <Button
+            size="sm"
+            className="nx-restbar-skip"
+            data-testid="rest-skip"
+            onClick={() => change({ skipped: true })}
+          >
+            Skip
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

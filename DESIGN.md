@@ -344,7 +344,7 @@ A GitHub-like neutral palette with one working ramp, one "now" blue and red held
 
 ### Primary
 
-- **Lime work ramp** (`c0` to `c4`): the four levels of work done, plus `c0` for an empty day. Fills the graph's squares, the cycle strip on the workout header, the fortnight mark and a day's square as its sets go in. A level is a measure of work, never decoration.
+- **Lime work ramp** (`c0` to `c4`): the four levels of work done, plus `c0` for an empty day. Fills the graph's squares, the fortnight mark and a day's square on Today as its sets go in. The workout's cycle strip does not fill: it shows position, and the header counts the sets. A level is a measure of work, never decoration.
 - **Filled control green** (`ok`): the one filled control per view: the primary button, a done check, a switch that is on, the centre tab pill. Text on it is `on-ok`. Under a finger it takes `ok-press`; under a pointer, `ok-hover`.
 - **Ramp as text** (`ok-fg`): the ramp colour used as text on a ground: links in running text, a "go" icon button, a row's check mark, the slider fill. `on-acc` is text on an `ok-fg` fill.
 - **Added value** (`add-bg`, `add-fg`): the new value in a diff, the tinted button and the "up" chip.
@@ -490,7 +490,7 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 ### Navigation
 
 - **Tab bar:** five tabs, 13px medium muted with a 22px icon; the current tab is ink, semibold, with a 2px stroke. The centre tab is a 52 by 30px green pill (start or resume the workout), carrying a `now` ring while a workout is under way.
-- **Underline tabs:** a view switch inside a bar (Focus and Overview on the workout) marks the pressed view with a 2px `now` underline.
+- **Underline tabs:** a view switch inside a bar (the sections of Stats) marks the pressed view with a 2px `now` underline.
 - **Page header:** a 24px bold title with actions on the right (the Start tab's briefing takes the 32px briefing title, with the day's size in 15px muted under it); the workout header is sticky, with the session name, the elapsed clock, labels and the cycle strip.
 - **Links:** `now` blue, 15px semibold, underlined at a 2px offset; the underline thickens to 2px under a pointer. Links in running text take `ok-fg` with no underline.
 
@@ -498,9 +498,17 @@ Precise and plain: a control looks like a box or a line until it is on, and on i
 
 Sheets rise from the bottom (220ms) on the page ground with a 12px top corner, a 32 by 4px grab and a 17px bold heading. Dialogs are a 12px-cornered bordered box with the float shadow, 16px padding. Toasts are a header-grey bordered box above the tab bar, 15px medium, fading and lifting 4px in 150ms.
 
+### Item menu
+
+One "more" icon button (44px square, three dots) at the top right of an item's head, named "More actions for <item>". It opens a bottom sheet headed with the item's name and listing its actions as rows, a removing action in `danger` text and an unavailable one at half opacity. The sheet closes before the action it names runs, and Escape, the backdrop or a swipe closes it with nothing run. An item keeps at most one action visible beside the menu: the one it is for (an exercise keeps "Add set").
+
+### Status row
+
+One line for what is wrong with the screen, drawn as a label pill (`now` while work is in flight, ink while it waits, `danger` once it has failed) with at most one ghost button beside it. It is silent when nothing is wrong: no pill, no reserved space. Its live region is the screen's one polite live region and stays in the page, empty, so a message that arrives is announced once; the screen does not also toast the same thing.
+
 ### Contribution graph (signature)
 
-A square a day, a column a week, six months across, oldest on the left. Squares are 2px-cornered, filled from `c0` to `c4` by the work they held; this cycle's squares carry a muted inset outline, future days are empty, and today carries the `now` ring. The same squares, 10px, make the fourteen-day cycle strip on the workout header, where today fills up the ramp as its sets go in. The Start tab's briefing draws that strip across its box, each square sharing the width up to 36px, with the days ahead filled `c0` rather than outlined, which at that size would read as checkboxes.
+A square a day, a column a week, six months across, oldest on the left. Squares are 2px-cornered, filled from `c0` to `c4` by the work they held; this cycle's squares carry a muted inset outline, future days are empty, and today carries the `now` ring. The same squares, 10px, make the fourteen-day cycle strip on the workout header, where today stays at its ring: the strip says where the day sits in the cycle, and the header says how many sets are done. The Start tab's briefing draws that strip across its box, each square sharing the width up to 36px, with the days ahead filled `c0` rather than outlined, which at that size would read as checkboxes.
 
 ### The diff (signature)
 
@@ -520,7 +528,31 @@ One stroke-based set on a 24px grid, round caps and joins, stroke width 1.7 by d
 
 ### Motion
 
-State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets and the rest dock rise over 220ms (`--nx-med`), all on `cubic-bezier(0.25, 1, 0.5, 1)`. Marking a set done fills its check and deepens today's square in one 150ms fill. No entrance or loading choreography. Under prefers-reduced-motion every animation and transition is off.
+State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets and the rest dock rise over 220ms (`--nx-med`), all on `cubic-bezier(0.25, 1, 0.5, 1)`. Marking a set done fills its check in one 150ms fill, and on Today it deepens the day's square the same way. No entrance or loading choreography. Under prefers-reduced-motion every animation and transition is off.
+
+### Named Rules
+
+**The One Menu Per Item Rule.** An item (an exercise, a plan, a message) carries one "more" menu for everything beyond its main job, and the item's own row shows only that job. No item lines up its secondary actions as buttons: a second visible button beside the main one is a menu entry that has not been moved yet.
+
+**The One Counter Per Screen Rule.** A screen counts a thing once. Done over total lives in one place (the workout header's "3 / 12", read aloud as "3 of 12 sets done"), and no card, bar, fold or caption repeats it in another form. A strip that shows position, such as the cycle's squares, shows position and not progress.
+
+## Vocabulary
+
+The app talks about training in the words a lifter uses between sets, not the words the engine uses to store and sync it. One word per idea, the same on every screen. A screen that needs a term this table does not hold adds it here first.
+
+| Say                                                                                                                                                                             | Never on the surface                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Target**: what the plan asks for on a set.                                                                                                                                    | Captured target, inherited target, planned working set, prescription, target snapshot |
+| **Why**: the reason a target moved, behind a "why" control, in a sentence.                                                                                                      | "Captured at workout start", "progression is not graded", strategy names              |
+| **Workout**: one trained day.                                                                                                                                                   | Session (except in a route or a test id)                                              |
+| **Change**: one thing recorded that has not reached the server yet.                                                                                                             | Operation, op, op kind (`start_session`, `complete_set`), queue, outbox, payload      |
+| **Saved, Saving, Offline, Pending sync, Sync failed**: the five sync words, as written in docs/OFFLINE_SYNC.md.                                                                 | Any other word for the same state (Queued, Syncing, Uploaded)                         |
+| **Standard plan**: the plan the app builds by its own rules.                                                                                                                    | Deterministic plan                                                                    |
+| **Reps left**: how many more reps the set had in it, "RIR" only as a narrow column head. **Effort**: how hard it felt on the 1 to 10 scale, "RPE" only as a narrow column head. | Reps in reserve, rate of perceived exertion, RIR/RPE in a sentence                    |
+| **Review the cycle**: the button that reads the finished cycle.                                                                                                                 | Compute review                                                                        |
+| **Last**: what the lifter did last time on this exercise.                                                                                                                       | Previous performance, history prefill                                                 |
+
+Errors say what failed, then what to do, in the same words: "This browser cannot save workouts on this device. Try another browser." Never a status code, an internal code or an error class as the message ("Request failed (500)", `PASSKEY_RP_ID`), and never a cause the app cannot know: a failed save says nothing was recorded, not that the network dropped.
 
 ## Do's and Don'ts
 
@@ -534,6 +566,8 @@ State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets 
 - **Do** set figures proportional inside pages and opt into tabular figures only for numbers that change in place or line up in columns.
 - **Do** make every theme and accent change through the `--nx-*` properties so both themes and all eight accents follow.
 - **Do** keep motion to state changes (150ms or 220ms) and turn it all off under prefers-reduced-motion.
+- **Do** put an item's secondary actions in its one "more" menu, and say each status once in the screen's one status row.
+- **Do** show a count in one place per screen, and write engine terms in the words of the Vocabulary table.
 
 ### Don't:
 
@@ -544,3 +578,5 @@ State changes only: colours and positions ease over 150ms (`--nx-fast`), sheets 
 - **Don't** use Title Case or uppercase labels.
 - **Don't** add a box head to the sign-in or register screens.
 - **Don't** use emoji or text glyphs as icons.
+- **Don't** give an item a second visible action button beside its menu, or repeat a count a header already shows.
+- **Don't** toast what the status row is already saying.

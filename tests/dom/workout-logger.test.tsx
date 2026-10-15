@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -86,6 +86,9 @@ function snapshot(
     setCount?: number;
     unitSystem?: "imperial" | "metric";
     effortScale?: "rir" | "rpe";
+    /** The effort the plan targets; only a planned effort earns a column on the row. */
+    targetRir?: number;
+    targetRpe?: string;
     previousLoadKg?: string;
     restTimerDefaultSeconds?: number;
     wakeLockEnabled?: boolean;
@@ -162,8 +165,8 @@ function snapshot(
           repMin: 5,
           repMax: 8,
           targetLoadKg: null,
-          targetRir: null,
-          targetRpe: null,
+          targetRir: options.targetRir ?? null,
+          targetRpe: options.targetRpe ?? null,
           targetDurationSeconds: null,
           targetDistanceM: null,
           targetAssistedLoadKg: null,
@@ -254,6 +257,11 @@ beforeEach(() => {
   goOffline();
 });
 
+/** The exercise's one ⋯ menu, opened: its actions are rows of a sheet. */
+async function openExerciseMenu(): Promise<void> {
+  await userEvent.click(await screen.findByTestId(`menu-${logId}`));
+}
+
 afterEach(() => {
   resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
@@ -281,11 +289,18 @@ describe("logging a set", () => {
     expect(op?.queueGroup).toBe(`session:${sessionId}`);
   });
 
-  it("offers the exercise's demo and a YouTube search, in new tabs", async () => {
+  it("offers the exercise's demo and a YouTube search, in new tabs, from its menu", async () => {
     await cache(snapshot());
     renderLogger();
 
-    // The exercise's own demo, one tap from the set being logged.
+    // Behind the menu, not a row of buttons under the sets.
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(screen.queryByTestId(`youtube-${logId}-video-1`)).toBeNull();
+
+    await openExerciseMenu();
+    await userEvent.click(await screen.findByTestId(`videos-${logId}`));
+
+    // The exercise's own demo, two taps from the set being logged.
     expect(
       (await screen.findByTestId(`youtube-${logId}-video-1`)).getAttribute("href"),
     ).toBe("https://youtu.be/5jDEulwWs04");
@@ -297,6 +312,61 @@ describe("logging a set", () => {
     expect(url.searchParams.get("search_query")).toBe("Back Squat exercise");
     // A new tab, so the workout in progress stays where it was.
     expect(link.getAttribute("target")).toBe("_blank");
+  });
+
+  it("keeps one menu for an exercise's secondary actions and Add set beside the sets", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    const card = screen.getByTestId(`exercise-${logId}`);
+
+    // One trigger, named for the exercise; none of the actions is drawn.
+    expect(
+      within(card).getAllByRole("button", { name: /^More actions for/ }),
+    ).toHaveLength(1);
+    expect(screen.getByTestId(`menu-${logId}`).getAttribute("aria-label")).toBe(
+      "More actions for Back Squat",
+    );
+    for (const id of [
+      `substitute-${logId}`,
+      `pain-${logId}`,
+      `remove-set-${setIds[1]}`,
+      `videos-${logId}`,
+    ]) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(screen.getByTestId(`add-set-${logId}`)).toBeDefined();
+
+    await openExerciseMenu();
+
+    const labels = ["Substitute", "Flag pain", "Demo videos", "Remove set"];
+    const ids = [
+      `substitute-${logId}`,
+      `pain-${logId}`,
+      `videos-${logId}`,
+      `remove-set-${setIds[1]}`,
+    ];
+    for (const [index, id] of ids.entries()) {
+      expect((await screen.findByTestId(id)).textContent).toContain(labels[index]);
+    }
+  });
+
+  it("says no progress count of its own on the exercise", async () => {
+    await cache(snapshot({ setCount: 2 }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId(`set-row-${setIds[0]}`).getAttribute("data-completed"),
+      ).toBe("true"),
+    );
+
+    expect(screen.getByTestId(`exercise-${logId}`).textContent).not.toMatch(
+      /\d+ of \d+ sets?/,
+    );
   });
 
   it("shows the set completed while its operation is still queued", async () => {
@@ -441,26 +511,37 @@ describe("logging a set", () => {
       expect(screen.getByTestId(`set-load-${target}`)).toHaveProperty("value", "135"),
     );
     expect(screen.getByTestId(`set-reps-${target}`)).toHaveProperty("value", "5");
-    expect(screen.getByTestId(`previous-${logId}`).textContent).toContain("135 lb");
+    // Last time is the row's own Last column, not a line above the sets.
+    expect(screen.getByTestId(`set-last-${target}`).textContent).toBe("135×5");
+    // Said in words too, in the user's unit, so a clipped cell loses nothing.
+    expect(screen.getByTestId(`set-last-${target}`).getAttribute("aria-label")).toBe(
+      "Last time 135 lb by 5",
+    );
+    expect(screen.queryByTestId(`previous-${logId}`)).toBeNull();
   });
 
-  it("offers the effort scale the user chose", async () => {
-    await cache(snapshot({ effortScale: "rpe" }));
+  it("offers the effort scale the user chose, and records it on that scale", async () => {
+    await cache(snapshot({ effortScale: "rpe", targetRpe: "8" }));
     renderLogger();
 
     const effort = await screen.findByTestId(`set-effort-${setIds[0]}`);
     expect(effort.getAttribute("aria-label")).toBe("RPE");
-
-    // RPE steps by halves from a typical 8; RIR would have stepped by ones from 2.
-    await userEvent.clear(effort);
-    await userEvent.click(screen.getByTestId(`set-effort-${setIds[0]}-down`));
+    // The planned effort is the cell's starting value.
     expect(effort).toHaveProperty("value", "8");
-    await userEvent.click(screen.getByTestId(`set-effort-${setIds[0]}-down`));
-    expect(effort).toHaveProperty("value", "7.5");
+
+    await userEvent.clear(effort);
+    await userEvent.type(effort, "7.5");
+    await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.payload).toMatchObject({ rpe: 7.5, effortScale: "rpe" });
   });
 
   it("refuses an effort typed off its scale", async () => {
-    await cache(snapshot({ effortScale: "rpe" }));
+    await cache(snapshot({ effortScale: "rpe", targetRpe: "8" }));
     renderLogger();
 
     const effort = await screen.findByTestId(`set-effort-${setIds[1]}`);
@@ -566,6 +647,161 @@ describe("carrying the weight forward", () => {
   });
 });
 
+describe("the set rows", () => {
+  /** What the column heading over the sets says, cell by cell. */
+  function headings(): string[] {
+    const heading = screen.getByTestId(`set-cols-${logId}`);
+    return [...heading.querySelectorAll(".nx-set-n, .nx-set-last, .nx-set-cell")].map(
+      (cell) => cell.textContent ?? "",
+    );
+  }
+
+  it("heads the columns Set, Last, the unit, Reps and a check", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(headings()).toEqual(["Set", "Last", "lb", "Reps"]);
+    expect(
+      screen.getByTestId(`set-cols-${logId}`).querySelector(".nx-set-check"),
+    ).not.toBeNull();
+  });
+
+  it("names the unit the user lifts in", async () => {
+    await cache(snapshot({ unitSystem: "metric" }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(headings()).toEqual(["Set", "Last", "kg", "Reps"]);
+  });
+
+  it("shows no effort column unless the plan targets an effort", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(headings()).toEqual(["Set", "Last", "lb", "Reps"]);
+    expect(screen.queryByTestId(`set-effort-${setIds[0]}`)).toBeNull();
+  });
+
+  it("adds an effort column when the plan targets one", async () => {
+    await cache(snapshot({ targetRir: 2 }));
+    renderLogger();
+
+    await screen.findByTestId(`set-row-${setIds[0]}`);
+    expect(headings()).toEqual(["Set", "Last", "lb", "Reps", "RIR"]);
+    expect(screen.getByTestId(`set-effort-${setIds[0]}`)).toHaveProperty("value", "2");
+  });
+
+  it("records no effort on a row that shows none", async () => {
+    await cache(snapshot({ previousLoadKg: "61.23" }));
+    renderLogger();
+
+    const target = setIds[0]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    const [op] = await listAllOps(getOfflineDb(userId));
+    // Last time's RIR was 2, but nothing on the row offered it.
+    expect(op?.payload).not.toHaveProperty("rir");
+    expect(op?.payload).not.toHaveProperty("effortScale");
+  });
+
+  it("puts last time in each set's own Last column", async () => {
+    await cache(snapshot({ previousLoadKg: "61.23" }));
+    renderLogger();
+
+    expect((await screen.findByTestId(`set-last-${setIds[0]}`)).textContent).toBe(
+      "135×5",
+    );
+    // Last session ran one set; the second set compares with the final one.
+    expect(screen.getByTestId(`set-last-${setIds[1]}`).textContent).toBe("135×5");
+  });
+
+  it("leaves Last empty when there is nothing to compare with", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const last = await screen.findByTestId(`set-last-${setIds[0]}`);
+    expect(last.textContent).toBe("—");
+    expect(last.getAttribute("aria-label")).toBe("No previous set");
+  });
+
+  it("shows the steppers for weight and reps together, on the next set only", async () => {
+    await cache(snapshot({ setCount: 3, previousLoadKg: "61.23" }));
+    renderLogger();
+
+    const [first, second] = [setIds[0]!, setIds[1]!];
+    await screen.findByTestId(`set-row-${first}`);
+
+    const drawerOf = (id: string) =>
+      screen.getByTestId(`set-row-${id}`).querySelector<HTMLElement>(".nx-set-drawer")!;
+    expect(drawerOf(first).hidden).toBe(false);
+    expect(drawerOf(second).hidden).toBe(true);
+
+    // Weight and reps side by side: one drawer, both steppers showing.
+    const load = screen.getByTestId(`set-load-${first}-up`).parentElement!;
+    const reps = screen.getByTestId(`set-reps-${first}-up`).parentElement!;
+    expect(load.parentElement).toBe(drawerOf(first));
+    expect(reps.parentElement).toBe(drawerOf(first));
+    expect(load.hidden).toBe(false);
+    expect(reps.hidden).toBe(false);
+  });
+
+  it("does not move the steppers when another set is tapped", async () => {
+    await cache(snapshot({ setCount: 3 }));
+    renderLogger();
+
+    const [first, second] = [setIds[0]!, setIds[1]!];
+    await userEvent.click(await screen.findByTestId(`set-load-${second}`));
+
+    expect(screen.getByTestId(`set-row-${first}`).getAttribute("data-open")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId(`set-row-${second}`).getAttribute("data-open")).toBe(
+      "false",
+    );
+  });
+
+  it("records a value typed into any row's cell", async () => {
+    await cache(snapshot({ setCount: 3 }));
+    renderLogger();
+
+    const second = setIds[1]!;
+    await userEvent.type(await screen.findByTestId(`set-load-${second}`), "95");
+    await userEvent.click(screen.getByTestId(`complete-set-${second}`));
+
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    const [op] = await listAllOps(getOfflineDb(userId));
+    expect(op?.entityId).toBe(second);
+    expect(op?.payload).toMatchObject({ loadKg: 43.09, entryUnit: "lb" });
+  });
+
+  it("says nothing about sync on the row", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+
+    // The set is queued and not yet delivered: the header says so, once.
+    expect((await screen.findByTestId("workout-sync-label")).textContent).toMatch(
+      /1 change/,
+    );
+    expect(screen.queryByTestId(`set-sync-${target}`)).toBeNull();
+    expect(screen.getByTestId(`set-row-${target}`).textContent).not.toMatch(
+      /offline|saving|sending|pending/i,
+    );
+  });
+});
+
 describe("the workout header", () => {
   it("offers to discard the workout while nothing is logged, and to abandon it after a set", async () => {
     await cache(snapshot());
@@ -583,7 +819,7 @@ describe("the workout header", () => {
     );
   });
 
-  it("offline header counts the sets still on this phone", async () => {
+  it("offline header counts the changes still on this phone", async () => {
     await cache(snapshot());
     renderLogger();
 
@@ -595,7 +831,29 @@ describe("the workout header", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("workout-sync-label").textContent).toBe(
-        "Offline · 1 set on this phone",
+        "Offline · 1 change on this phone",
+      ),
+    );
+  });
+
+  it("counts a correction and an added set as changes, not only a checked set", async () => {
+    await cache(snapshot());
+    renderLogger();
+
+    const target = setIds[0]!;
+    await userEvent.click(await screen.findByTestId(`complete-set-${target}`));
+    await waitFor(async () => {
+      expect(await listAllOps(getOfflineDb(userId))).toHaveLength(1);
+    });
+    await userEvent.click(screen.getByTestId(`add-set-${logId}`));
+    await waitFor(async () => {
+      const ops = await listAllOps(getOfflineDb(userId));
+      expect(ops.map((op) => op.kind)).toEqual(["complete_set", "add_set"]);
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("workout-sync-label").textContent).toBe(
+        "Offline · 2 changes on this phone",
       ),
     );
   });
@@ -650,6 +908,8 @@ describe("changing a set", () => {
     renderLogger();
 
     await screen.findByTestId(`set-row-${setIds[0]}`);
+    await openExerciseMenu();
+    await screen.findByTestId(`videos-${logId}`);
     expect(screen.queryByTestId(`remove-set-${setIds[0]}`)).toBeNull();
   });
 
@@ -658,6 +918,7 @@ describe("changing a set", () => {
     renderLogger();
 
     const target = setIds[1]!;
+    await openExerciseMenu();
     await userEvent.click(await screen.findByTestId(`remove-set-${target}`));
 
     await waitFor(async () => {
@@ -717,31 +978,35 @@ describe("an operation the server refused", () => {
 
     renderLogger();
     await screen.findByTestId("workout-exercise-list");
-    expect(screen.queryByTestId("failed-operations")).toBeNull();
+    expect(screen.queryByTestId("failed-operations-review")).toBeNull();
 
     await userEvent.click(screen.getByTestId(`complete-set-${setIds[0]}`));
 
-    const banner = await screen.findByTestId("failed-operations");
-    expect(banner.textContent).toContain("complete set");
-    // Said once, the moment it happens, as well as left on the row.
-    expect(screen.getByTestId("toast").textContent).toBe(
-      "One change could not be saved",
-    );
+    // Said once, in the header's status row, and not again as a toast.
+    const status = await screen.findByTestId("workout-sync-label");
+    await waitFor(() => expect(status.textContent).toContain("Sync failed · 1 change"));
+    expect(status.getAttribute("data-tone")).toBe("failed");
+    expect(screen.queryByTestId("toast")?.textContent ?? "").toBe("");
+
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    const sheet = await screen.findByTestId("failed-operations-sheet");
+    expect(sheet.textContent).toContain("complete set");
     // The engine records the status rather than the body's own message; what
-    // matters here is that the row's failure reached the screen at all.
-    expect(banner.textContent).toContain("400");
+    // matters here is that the failure reached the screen at all.
+    expect(sheet.textContent).toContain("400");
   });
 
   it("says so, and shows what would be thrown away", async () => {
     const opId = await withFailedOp();
     renderLogger();
 
-    const row = await screen.findByTestId("failed-operations");
-    expect(row.textContent).toContain("That set does not exist");
+    const status = await screen.findByTestId("workout-sync-label");
+    expect(status.textContent).toContain("Sync failed");
 
     // §11: the payload has to be visible before it can be discarded.
-    await userEvent.click(row);
-    expect(await screen.findByTestId("failed-operations-sheet")).toBeDefined();
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
+    const sheet = await screen.findByTestId("failed-operations-sheet");
+    expect(sheet.textContent).toContain("That set does not exist");
     expect(screen.getByTestId(`failed-payload-${opId}`).textContent).toContain(
       '"reps": 5',
     );
@@ -751,7 +1016,7 @@ describe("an operation the server refused", () => {
     const opId = await withFailedOp();
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("failed-operations"));
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
     await userEvent.click(await screen.findByTestId("retry-failed"));
 
     await waitFor(async () => {
@@ -798,7 +1063,7 @@ describe("an operation the server refused", () => {
     const opId = await withFailedOp();
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("failed-operations"));
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
     await userEvent.click(await screen.findByTestId(`discard-${opId}`));
 
     // The first tap only asks. Nothing is thrown away yet, and the sheet says
@@ -816,14 +1081,16 @@ describe("an operation the server refused", () => {
     const opId = await withFailedOp();
     renderLogger();
 
-    await userEvent.click(await screen.findByTestId("failed-operations"));
+    await userEvent.click(await screen.findByTestId("failed-operations-review"));
     await userEvent.click(await screen.findByTestId(`discard-${opId}`));
     await userEvent.click(await screen.findByTestId(`discard-confirmed-${opId}`));
 
     await waitFor(async () => {
       expect(await listAllOps(getOfflineDb(userId))).toHaveLength(0);
     });
-    await waitFor(() => expect(screen.queryByTestId("failed-operations")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByTestId("failed-operations-review")).toBeNull(),
+    );
   });
 });
 
@@ -872,8 +1139,8 @@ it.each(["missing", "changed"] as const)(
     await cache(afterDrain);
     renderLogger();
     expect(
-      (await screen.findByTestId(`previous-${frozenLog.id}`)).textContent,
-    ).toContain("135 lb");
+      (await screen.findByTestId(`set-last-${frozenLog.setLogs[0]!.id}`)).textContent,
+    ).toBe("135×5");
     expect(screen.getByTestId(`prescription-${frozenLog.id}`)).not.toBeNull();
     expect(screen.getByTestId(`why-${frozenLog.id}`).textContent).toContain(
       "Original increase to 140 lb",

@@ -678,8 +678,17 @@ Never claim "Saved" for local-only data (PRODUCT_SPEC §14). Today screen shows
 the shared status and an unsynced-count badge = `pendingOps.count()` across all
 sessions. Its failed state opens the same retry/discard recovery surface as the
 logger. Before the first IndexedDB read completes, Today reports "Checking sync"
-rather than guessing that an unread queue is empty. Logger shows per-set/per-op
-status inline where the interaction happened.
+rather than guessing that an unread queue is empty. Logger says it once, in its
+header, for the whole workout; a set row carries no status of its own.
+
+The logger's line counts **changes** (DESIGN.md Vocabulary), not sets: every
+undelivered `complete_set`, `edit_set`, `add_set`, `remove_set`, `flag_pain` and
+`substitute_exercise` of the session that has not failed. Starting and ending
+the workout are not changes to it. Precedence on that line mirrors the table
+above but loses nothing: a failure is said first ("Sync failed · 1 change"), and
+when the phone is also offline the line carries on in the same breath ("Sync
+failed · 1 change · Offline · 2 changes on this phone"), so a parked change never
+hides that the rest of the workout exists only on the phone.
 
 ## 9. Queue survival
 

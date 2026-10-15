@@ -191,6 +191,11 @@ beforeEach(() => {
   goOffline();
 });
 
+/** The exercise's one ⋯ menu, opened: its actions are rows of a sheet. */
+async function openExerciseMenu(): Promise<void> {
+  await userEvent.click(await screen.findByTestId(`menu-${logId}`));
+}
+
 afterEach(() => {
   resetUi();
   document.cookie = "cyclefit_user=; max-age=0";
@@ -203,6 +208,7 @@ describe("flagging pain on an exercise", () => {
     await cache(snapshot());
     renderLogger();
 
+    await openExerciseMenu();
     await userEvent.click(await screen.findByTestId(`pain-${logId}`));
 
     await waitFor(() =>
@@ -227,6 +233,7 @@ describe("flagging pain on an exercise", () => {
     await cache(snapshot());
     renderLogger();
 
+    await openExerciseMenu();
     await userEvent.click(await screen.findByTestId(`pain-${logId}`));
     await waitFor(() =>
       expect(screen.getByTestId(`pain-flagged-${logId}`)).toBeDefined(),
@@ -243,8 +250,9 @@ describe("flagging pain on an exercise", () => {
     await cache(snapshot({ painFlag: true }));
     renderLogger();
 
+    await openExerciseMenu();
     const button = await screen.findByTestId(`pain-${logId}`);
-    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(button.textContent).toContain("Clear pain flag");
 
     await userEvent.click(button);
 
@@ -266,6 +274,7 @@ describe("flagging pain on an exercise", () => {
     await cache(snapshot({ notes: "Felt fine last week" }));
     renderLogger();
 
+    await openExerciseMenu();
     await userEvent.click(await screen.findByTestId(`pain-${logId}`));
     await waitFor(() =>
       expect(screen.getByTestId(`pain-flagged-${logId}`)).toBeDefined(),

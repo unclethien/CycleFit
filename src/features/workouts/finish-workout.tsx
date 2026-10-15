@@ -24,6 +24,7 @@ import {
 } from "@/lib/workouts/finish-form";
 import { formatLoad, fromKilograms, type EntryUnit } from "@/lib/workouts/load-units";
 import { formatRest } from "@/lib/workouts/rest-timer";
+import { clearWalkChoice } from "@/lib/workouts/walk-order-storage";
 import type { SnapshotActiveSessionPayload } from "@/lib/workouts/snapshot";
 import {
   completedSetCount,
@@ -64,6 +65,7 @@ type EndProps = {
  * workout that has not left the phone; the drain is only nudged.
  */
 async function endWorkout(input: {
+  sessionId: string;
   db: OfflineDb | null;
   engine: SyncEngine | null;
   write: (store: OfflineDb) => Promise<void>;
@@ -83,6 +85,9 @@ async function endWorkout(input: {
     input.onError(input.failure);
     return;
   }
+
+  // The order chosen for this workout goes with it.
+  clearWalkChoice(input.sessionId);
 
   await input.engine?.refreshState();
   void input.engine?.triggerDrain();
@@ -131,6 +136,7 @@ export function FinishSheet({
     form.clearErrors("root");
 
     await endWorkout({
+      sessionId: session.id,
       db,
       engine,
       write: (store) =>
@@ -308,6 +314,7 @@ export function AbandonConfirm({
     setError(null);
 
     await endWorkout({
+      sessionId: session.id,
       db,
       engine,
       write: (store) =>

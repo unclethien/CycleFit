@@ -40,7 +40,9 @@ export type RowProps = {
   onClick?: () => void;
   /** A navigation row: renders a link. */
   href?: string;
-  danger?: boolean;
+  danger?: boolean | undefined;
+  /** A button row that cannot be pressed; half opacity. */
+  disabled?: boolean | undefined;
   children?: ReactNode;
   className?: string;
   testId?: string | undefined;
@@ -61,6 +63,7 @@ export function Row({
   onClick,
   href,
   danger,
+  disabled,
   children,
   className,
   testId,
@@ -103,7 +106,7 @@ export function Row({
   }
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} {...shared}>
+      <button type="button" onClick={onClick} disabled={disabled} {...shared}>
         {content}
       </button>
     );

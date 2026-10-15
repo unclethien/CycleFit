@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyWalkOrder,
   blockSetProgress,
+  currentEntryLogId,
   focusPositionLabel,
   initialFocusIndex,
+  moveInWalk,
   resolveFocusIndex,
 } from "@/lib/workouts/workout-focus";
 import type { WorkoutBlock } from "@/lib/workouts/exercise-groups";
@@ -17,7 +20,7 @@ import type { WorkoutBlock } from "@/lib/workouts/exercise-groups";
  * those at a time and hide the rest behind timing.
  */
 
-type Set = { completed: boolean };
+type Set = { completed: boolean; setNumber: number };
 
 function block(input: {
   key: string;
@@ -27,7 +30,7 @@ function block(input: {
   const entries = input.sets.map((sets, index) => ({
     log: {
       id: `${input.key}-${String(index)}`,
-      setLogs: sets.map((completed): Set => ({ completed })),
+      setLogs: sets.map((completed, at): Set => ({ completed, setNumber: at + 1 })),
     },
     planned: null,
     partnerLabel: null,
@@ -95,6 +98,56 @@ describe("where a fresh mount starts", () => {
   });
 });
 
+describe("which partner of a unit is being worked", () => {
+  const superset = (sets: boolean[][]): WorkoutBlock =>
+    block({ key: "u", sets, group: { kind: "superset", label: "A" } });
+
+  it("is the only exercise of a single-exercise unit while it has a set to do", () => {
+    expect(currentEntryLogId(block({ key: "u", sets: [[true, false]] }))).toBe("u-0");
+  });
+
+  it("is nothing once every set of the unit is done", () => {
+    expect(currentEntryLogId(block({ key: "u", sets: [[true]] }))).toBeNull();
+  });
+
+  it("starts with the first partner", () => {
+    expect(
+      currentEntryLogId(
+        superset([
+          [false, false],
+          [false, false],
+        ]),
+      ),
+    ).toBe("u-0");
+  });
+
+  it("hands over to the partner owed the same round once the first has logged it", () => {
+    expect(
+      currentEntryLogId(
+        superset([
+          [true, false],
+          [false, false],
+        ]),
+      ),
+    ).toBe("u-1");
+  });
+
+  it("comes back to the first partner when the round is level again", () => {
+    expect(
+      currentEntryLogId(
+        superset([
+          [true, false],
+          [true, false],
+        ]),
+      ),
+    ).toBe("u-0");
+  });
+
+  it("stays with a partner that has sets left when the other has finished", () => {
+    expect(currentEntryLogId(superset([[true], [true, false]]))).toBe("u-1");
+  });
+});
+
 describe("holding the choice while the session moves", () => {
   const blocks = [
     block({ key: "a", sets: [[false]] }),
@@ -152,5 +205,88 @@ describe("naming the unit", () => {
     });
 
     expect(focusPositionLabel(circuit, 0, 2)).toBe("Circuit · 3 exercises");
+  });
+});
+
+describe("the order the day is walked in", () => {
+  const ids = ["a", "b", "c", "d"];
+
+  it("is the plan's order until the user changes it", () => {
+    expect(applyWalkOrder(ids, [], [])).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("follows the saved order", () => {
+    expect(applyWalkOrder(ids, ["c", "a", "d", "b"], [])).toEqual(["c", "a", "d", "b"]);
+  });
+
+  it("forgets units that are no longer in the workout", () => {
+    expect(applyWalkOrder(["a", "c"], ["c", "x", "b", "a"], [])).toEqual(["c", "a"]);
+  });
+
+  it("puts a unit the saved order never saw at the end", () => {
+    expect(applyWalkOrder(ids, ["b", "a"], [])).toEqual(["b", "a", "c", "d"]);
+  });
+
+  it("walks skipped units last, keeping their saved order among themselves", () => {
+    expect(applyWalkOrder(ids, ["c", "a", "d", "b"], ["c", "a"])).toEqual([
+      "d",
+      "b",
+      "c",
+      "a",
+    ]);
+  });
+
+  it("puts a skipped unit back where it was once it is no longer skipped", () => {
+    const order = ["c", "a", "d", "b"];
+
+    expect(applyWalkOrder(ids, order, ["a"])).toEqual(["c", "d", "b", "a"]);
+    expect(applyWalkOrder(ids, order, [])).toEqual(order);
+  });
+
+  it("ignores a skipped id that is not in the workout and never repeats a unit", () => {
+    expect(applyWalkOrder(ids, ["a", "a", "b"], ["zz"])).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("does not change what it was given", () => {
+    const order = ["b", "a"];
+    const skipped = ["a"];
+
+    applyWalkOrder(ids, order, skipped);
+
+    expect(order).toEqual(["b", "a"]);
+    expect(skipped).toEqual(["a"]);
+    expect(ids).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("moving a unit in the walk", () => {
+  it("swaps it with its neighbour", () => {
+    expect(moveInWalk(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
+    expect(moveInWalk(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
+  });
+
+  it("steps over skipped units, which keep their places", () => {
+    expect(moveInWalk(["a", "b", "c", "d"], "a", 1, ["b"])).toEqual([
+      "c",
+      "b",
+      "a",
+      "d",
+    ]);
+    expect(moveInWalk(["a", "b", "c", "d"], "d", -1, ["c"])).toEqual([
+      "a",
+      "d",
+      "c",
+      "b",
+    ]);
+  });
+
+  it("does not move past the last unit that is not skipped", () => {
+    expect(moveInWalk(["a", "b", "c"], "a", 1, ["b", "c"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("stays put at either end or when the unit is unknown", () => {
+    expect(moveInWalk(["a", "b"], "a", -1)).toEqual(["a", "b"]);
+    expect(moveInWalk(["a", "b"], "b", 1)).toEqual(["a", "b"]);
+    expect(moveInWalk(["a", "b"], "z", 1)).toEqual(["a", "b"]);
   });
 });

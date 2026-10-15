@@ -84,6 +84,29 @@ committed). Inside the app, the same mark is `src/components/nx/fortnight-mark.t
 - A control whose drag must not dismiss a sheet carries `data-nodrag`.
 - An option control keeps emitting its `pick-<field>-<value>` test id.
 
+### 3.1 Shared parts
+
+Two parts that every screen reuses live in `src/components/ui/`, next to the
+control set rather than inside it, because each one composes the sheet store
+and the controls:
+
+- `item-menu.tsx`, `<ItemMenu item actions />`: the one "more" menu an item
+  carries. A 44px `nx-iconbtn` named "More actions for <item>" that opens a
+  sheet headed with the item's name and one `Row` per action
+  (`item-menu-<key>` unless the action brings a test id). The sheet closes
+  first, then `onSelect` runs, so an action may open a sheet of its own.
+- `status-row.tsx`, `<StatusRow message tone action />`: the one line a screen
+  uses for what is wrong. Its one `role="status"` region (`aria-live="polite"`)
+  is always mounted and empty while nothing is wrong, with no box of its own; a
+  message is rendered inside it, as a label pill and at most one ghost button, so
+  a new message is announced. The screen does not toast what the row says.
+
+Two rules sit on top of them (DESIGN.md, Named Rules): **one menu per item** (an
+item's row shows its main job; every other action is an entry in its menu) and
+**one progress counter per screen** (done over total is shown once, and a strip
+that marks position does not also fill with progress). Words for engine terms
+come from DESIGN.md's Vocabulary table, so a message is not re-worded per screen.
+
 ## 4. Sheets, toast and the coach panel
 
 `src/features/ui/sheet-store.ts` (a `useSyncExternalStore` store), `sheets.tsx`
@@ -209,7 +232,8 @@ Why each remaining file is still derived:
   adopted, with their tests. There is no visual reason to rewrite them.
 - **Body geometry**: `src/components/body-paths.ts` (MuscleMap's coordinates)
   and `src/components/body-map.tsx`, which draws them and was restyled in place.
-- **Icon paths**: `src/components/icon.tsx`. The paths are copied unchanged.
+- **Icon paths**: `src/components/icon.tsx`. The paths are copied unchanged,
+  except `more`, which CycleFit drew.
 - **Behaviour kept verbatim**: `src/features/ui/sheet-store.ts` (the sheet stack
   and toast) and `src/features/ui/theme.ts` (applying the appearance).
 - **Markup-only restyles**: `src/features/cycles/exercise-picker.tsx`,

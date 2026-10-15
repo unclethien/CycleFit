@@ -213,7 +213,9 @@ async function logAndFinishToday(page: Page): Promise<void> {
     await field(row, "load").fill("60");
     await field(row, "reps").fill("8");
     await row.getByTestId(/^complete-set-/).click();
-    await expect(row.getByTestId(/^set-sync-/)).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByTestId("workout-sync-label")).toHaveCount(0, {
+      timeout: 20_000,
+    });
   }
 
   await page.getByTestId("finish-workout").click();

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import {
@@ -15,6 +15,9 @@ import {
   withPool,
 } from "./support/cycle-journey";
 import { resetIdentity } from "./support/reset-database";
+
+/** Where a change that could not be saved shows: Review in a workout's header, a row elsewhere. */
+const FAILED_CHANGES = /^failed-operations(-review)?$/;
 
 /**
  * Screenshots of the redesigned surfaces for review, not assertions.
@@ -197,10 +200,26 @@ test.describe("workout", () => {
     started = true;
   }
 
-  /** The whole session on screen, for states that may sit past the first unit. */
-  async function overview(): Promise<void> {
-    const pick = page.getByTestId("pick-workout-view-overview");
-    if ((await pick.count()) > 0) await pick.click();
+  /**
+   * Walks the focused workout forward until the control is on screen, for
+   * states that may sit past the first exercise. False when the day has none.
+   */
+  async function walkTo(target: Locator): Promise<boolean> {
+    const next = page.getByTestId("focus-next");
+    for (let step = 0; step < 12; step += 1) {
+      if ((await target.filter({ visible: true }).count()) > 0) return true;
+      if ((await next.count()) === 0 || (await next.isDisabled())) return false;
+      await next.click();
+    }
+    return false;
+  }
+
+  /** Back to the first exercise of the day. */
+  async function walkToFirst(): Promise<void> {
+    const previous = page.getByTestId("focus-previous");
+    while ((await previous.count()) > 0 && (await previous.isEnabled())) {
+      await previous.click();
+    }
   }
 
   test("workout idle", async () => {
@@ -210,38 +229,77 @@ test.describe("workout", () => {
     await capture(page, "workout", "idle");
   });
 
-  test("workout active set", async () => {
+  test("workout first set", async () => {
     await ensureStarted();
-    await capture(page, "workout", "active-set");
+    await capture(page, "workout", "first-set");
   });
 
-  test("workout rest bar", async () => {
+  test("workout menu open", async () => {
     await ensureStarted();
-    const row = rows().first();
-    await row.getByTestId(/^complete-set-/).click();
+    await page
+      .getByTestId(/^menu-[0-9a-f-]{36}$/)
+      .filter({ visible: true })
+      .first()
+      .click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await capture(page, "workout", "menu-open");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("workout list sheet", async () => {
+    await ensureStarted();
+    await page.getByTestId("workout-list").click();
+    await expect(page.getByTestId("workout-day-sheet")).toBeVisible();
+    await capture(page, "workout", "list-sheet");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("workout mid set", async () => {
+    await ensureStarted();
+    // Two sets of the first exercise recorded, the third still to do.
+    const onScreen = rows().filter({ visible: true });
+    for (let index = 0; index < Math.min(2, await onScreen.count()); index += 1) {
+      const row = onScreen.nth(index);
+      await row.getByTestId(/^complete-set-/).click();
+      await expect(row.getByTestId(/^complete-set-/)).toBeDisabled({ timeout: 20_000 });
+    }
+    await capture(page, "workout", "mid-set");
+  });
+
+  test("workout rest bar collapsed", async () => {
+    await ensureStarted();
     await expect(page.getByTestId("timer-bar")).toBeVisible({ timeout: 20_000 });
-    await capture(page, "workout", "rest-bar");
+    await expect(page.getByTestId("rest-skip")).toHaveCount(0);
+    await capture(page, "workout", "rest-collapsed");
+  });
+
+  test("workout rest bar expanded", async () => {
+    await ensureStarted();
+    await expect(page.getByTestId("timer-bar")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("rest-toggle").click();
+    await expect(page.getByTestId("rest-skip")).toBeVisible();
+    await capture(page, "workout", "rest-expanded");
+    await page.getByTestId("rest-toggle").click();
+    await expect(page.getByTestId("rest-skip")).toHaveCount(0);
   });
 
   test("workout unilateral row", async () => {
     await ensureStarted();
-    await overview();
-    const side = page.getByTestId(/^set-side-/).first();
-    test.skip(
-      (await side.count()) === 0,
-      "today's plan has no one-side-at-a-time exercise",
-    );
-    await side.scrollIntoViewIfNeeded();
+    const side = page.getByTestId(/^set-side-/);
+    test.skip(!(await walkTo(side)), "today's plan has no one-side-at-a-time exercise");
+    await side.filter({ visible: true }).first().scrollIntoViewIfNeeded();
     await capture(page, "workout", "unilateral-row");
   });
 
   test("workout work timer", async () => {
     await ensureStarted();
-    await overview();
-    const toggle = page.getByTestId(/^work-toggle-/).first();
-    test.skip((await toggle.count()) === 0, "today's plan has no timed set");
-    await toggle.scrollIntoViewIfNeeded();
-    await toggle.click();
+    const toggle = page.getByTestId(/^work-toggle-/);
+    test.skip(!(await walkTo(toggle)), "today's plan has no timed set");
+    const first = toggle.filter({ visible: true }).first();
+    await first.scrollIntoViewIfNeeded();
+    await first.click();
     await expect(page.getByTestId("work-timer")).toBeVisible({ timeout: 20_000 });
     await capture(page, "workout", "work-timer");
     await page.getByTestId("work-stop").click();
@@ -250,7 +308,7 @@ test.describe("workout", () => {
 
   test("workout folded exercise", async () => {
     await ensureStarted();
-    await overview();
+    await walkToFirst();
     // Every set of the first exercise recorded, so its box folds to a line.
     const first = page.getByTestId(/^exercise-[0-9a-f-]{36}$/).first();
     const checks = first.getByTestId(/^complete-set-/);
@@ -311,12 +369,13 @@ test.describe("workout confirms", () => {
   });
 
   test("workout substitute picker", async () => {
-    const substitute = page
-      .getByTestId(/^substitute-[0-9a-f-]{36}$/)
+    const menu = page
+      .getByTestId(/^menu-[0-9a-f-]{36}$/)
       .filter({ visible: true })
       .first();
-    await substitute.scrollIntoViewIfNeeded();
-    await substitute.click();
+    await menu.scrollIntoViewIfNeeded();
+    await menu.click();
+    await page.getByTestId(/^substitute-[0-9a-f-]{36}$/).click();
     await expect(page.getByTestId(/^substitute-picker-/)).toBeVisible({
       timeout: 20_000,
     });
@@ -372,7 +431,7 @@ test.describe("workout failed", () => {
       });
     });
     await page.getByTestId("start-workout").click();
-    await expect(page.getByTestId("failed-operations")).toBeVisible({
+    await expect(page.getByTestId(FAILED_CHANGES).first()).toBeVisible({
       timeout: 30_000,
     });
   });
@@ -382,12 +441,12 @@ test.describe("workout failed", () => {
   });
 
   test("workout failed row", async () => {
-    await page.getByTestId("failed-operations").scrollIntoViewIfNeeded();
+    await page.getByTestId(FAILED_CHANGES).first().scrollIntoViewIfNeeded();
     await capture(page, "workout", "failed-row");
   });
 
   test("workout failed sheet", async () => {
-    await page.getByTestId("failed-operations").click();
+    await page.getByTestId(FAILED_CHANGES).first().click();
     await expect(page.getByTestId("failed-operations-sheet")).toBeVisible();
     await expect(page.getByTestId(/^recovery-/).first()).toBeVisible();
     await capture(page, "workout", "failed-sheet");

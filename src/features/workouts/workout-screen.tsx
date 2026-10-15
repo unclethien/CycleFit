@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button } from "@/components/nx";
+import { StatusRow } from "@/components/ui/status-row";
 import { useAccount } from "@/features/auth/account-provider";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import {
@@ -16,7 +17,10 @@ import { PlannedToday, startablePlan } from "@/features/today/workout-card";
 import { BodyweightSheet } from "@/features/workouts/bodyweight-sheet";
 import { CycleStrip } from "@/features/workouts/cycle-strip";
 import { ExerciseCard } from "@/features/workouts/exercise-card";
-import { FailedOperations } from "@/features/workouts/failed-operations";
+import {
+  FailedOperations,
+  openFailedOperations,
+} from "@/features/workouts/failed-operations";
 import { sessionQueueGroup } from "@/features/workouts/start-workout";
 import { StartBriefing } from "@/features/workouts/start-briefing";
 import { AbandonConfirm, FinishSheet } from "@/features/workouts/finish-workout";
@@ -24,19 +28,20 @@ import type { StoppedWork } from "@/features/workouts/set-row";
 import { TimerBar } from "@/features/workouts/timer-bar";
 import { useActiveSession } from "@/features/workouts/use-active-session";
 import { useWakeLock } from "@/features/workouts/use-wake-lock";
-import {
-  WorkoutFocusControls,
-  type WorkoutView,
-} from "@/features/workouts/workout-focus-controls";
+import { useWalkOrder } from "@/features/workouts/use-walk-order";
+import { WorkoutDaySheet } from "@/features/workouts/workout-day-sheet";
+import type { WorkoutDayUnit } from "@/features/workouts/workout-day-sheet";
+import { WorkoutFocusControls } from "@/features/workouts/workout-focus-controls";
 import { WorkTimerSheet } from "@/features/workouts/work-timer";
 import {
   deferredSlotIdsOf,
   timeBudgetOf,
 } from "@/domain/workouts/session-start-context";
 import { todayLocalDate } from "@/lib/dates/local-date";
-import type { PendingOp } from "@/lib/offline/db";
+import { deriveSyncStatus } from "@/lib/offline/sync-status";
 import {
   hasBodyweightForDate,
+  PROJECTED_OPERATION_KINDS,
   resolveKnownBodyweightKg,
 } from "@/lib/workouts/active-session";
 import { blocksFor, type WorkoutEntry } from "@/lib/workouts/exercise-groups";
@@ -45,10 +50,14 @@ import { setVariantFor } from "@/lib/workouts/modality";
 import { plannedExerciseFor, sessionPlanFor } from "@/lib/workouts/planned-exercise";
 import { formatRest, restAnchorFor } from "@/lib/workouts/rest-timer";
 import { cycleDayCountOf } from "@/lib/workouts/snapshot";
+import { workoutSyncMessage } from "@/lib/workouts/sync-message";
 import { durationFrom } from "@/lib/workouts/work-timer";
 import {
+  applyWalkOrder,
   blockSetProgress,
+  currentEntryLogId,
   focusPositionLabel,
+  moveInWalk,
   resolveFocusIndex,
   type FocusChoice,
 } from "@/lib/workouts/workout-focus";
@@ -106,7 +115,7 @@ export function WorkoutScreen() {
 }
 
 function ActiveWorkout() {
-  const { engine, db, state: syncState } = useSyncEngine();
+  const { engine, db, state: syncState, queueOwnerId } = useSyncEngine();
   const { session: active, snapshot, ops, isPending } = useActiveSession();
 
   /**
@@ -177,7 +186,7 @@ function ActiveWorkout() {
   const blocks = active === null ? [] : blocksFor({ session: active, plan });
 
   /**
-   * One unit at a time, with the whole session one tap away.
+   * One unit at a time, with the whole session one tap away in the list.
    *
    * The choice is UI state and deliberately nothing more — no column, no
    * operation, no queue entry. A reload landing back on the first unfinished
@@ -185,15 +194,26 @@ function ActiveWorkout() {
    * to introduce a write that exists only to remember where someone was
    * looking.
    */
-  const [view, setView] = useState<WorkoutView>("focus");
   const [chosen, setChosen] = useState<(FocusChoice & { sessionId: string }) | null>(
     null,
   );
 
   const activeId = active?.id ?? null;
+
+  /**
+   * The order the units are walked in. Only the walk follows it: the cards
+   * below stay in the plan's order and merely take turns being visible, so a
+   * reorder remounts nothing and a half-typed set survives it.
+   */
+  const { choice: walkChoice, change: changeWalk } = useWalkOrder(activeId);
+  const blockKeys = blocks.map((block) => block.key);
+  const walkKeys = applyWalkOrder(blockKeys, walkChoice.order, walkChoice.skipped);
+  const blocksByKey = new Map(blocks.map((block) => [block.key, block]));
+  const walk = walkKeys.flatMap((key) => blocksByKey.get(key) ?? []);
+
   const forThisSession =
     chosen !== null && chosen.sessionId === activeId ? chosen : null;
-  const focusIndex = resolveFocusIndex(blocks, forThisSession);
+  const focusIndex = resolveFocusIndex(walk, forThisSession);
 
   /**
    * Seeded once per workout, during render, and then left alone.
@@ -206,18 +226,12 @@ function ActiveWorkout() {
    * session hook gives at length: an effect would commit one frame of the wrong
    * unit first.
    */
-  if (activeId !== null && blocks.length > 0 && forThisSession === null) {
-    setChosen({ sessionId: activeId, key: blocks[focusIndex]!.key, index: focusIndex });
+  if (activeId !== null && walk.length > 0 && forThisSession === null) {
+    setChosen({ sessionId: activeId, key: walk[focusIndex]!.key, index: focusIndex });
   }
 
-  /**
-   * Bumped when the overview's own control is about to vanish under the tap
-   * that used it, so the bar can take the keyboard focus it leaves behind.
-   */
-  const [returnFocus, setReturnFocus] = useState(0);
-
   function focusUnit(index: number): void {
-    const block = blocks[index];
+    const block = walk[index];
     if (block === undefined || activeId === null) return;
     setChosen({ sessionId: activeId, key: block.key, index });
   }
@@ -228,6 +242,100 @@ function ActiveWorkout() {
   );
   const nameFor = (exerciseId: string): string =>
     exercisesById.get(exerciseId)?.name ?? "Unnamed exercise";
+
+  /**
+   * The list sheet, kept on the workout as it stands, the way the finish sheet
+   * is: the store keeps the body it was handed, so the screen re-registers it
+   * whenever what it shows changes. Its buttons call through a ref so a tap
+   * always acts on the current order, never the one the body was drawn from.
+   */
+  const dayUnits: WorkoutDayUnit[] = walk.map((block, index) => {
+    const progress = blockSetProgress(block);
+    const skipped = walkChoice.skipped.includes(block.key);
+
+    return {
+      id: block.entries[0]!.log.id,
+      key: block.key,
+      title: block.entries.map((entry) => nameFor(entry.log.exerciseId)).join(" + "),
+      kind:
+        block.group === null
+          ? null
+          : `${block.group.kind === "circuit" ? "Circuit" : "Superset"}${
+              block.label ? ` ${block.label}` : ""
+            }`,
+      done: progress.total > 0 && progress.done === progress.total,
+      skipped,
+      current: index === focusIndex,
+      canMoveUp: !skipped && index > 0,
+      canMoveDown:
+        !skipped &&
+        index < walk.length - 1 &&
+        !walkChoice.skipped.includes(walkKeys[index + 1]!),
+    };
+  });
+
+  const dayActions = useRef({
+    jump: (_key: string): void => {},
+    move: (_key: string, _by: -1 | 1): void => {},
+    skip: (_key: string, _skipped: boolean): void => {},
+  });
+  useEffect(() => {
+    dayActions.current = {
+      jump: (key) => focusUnit(walkKeys.indexOf(key)),
+      move: (key, by) =>
+        changeWalk({
+          order: moveInWalk(
+            applyWalkOrder(blockKeys, walkChoice.order, []),
+            key,
+            by,
+            walkChoice.skipped,
+          ),
+          skipped: walkChoice.skipped,
+        }),
+      skip: (key, skip) => {
+        const order = applyWalkOrder(blockKeys, walkChoice.order, []);
+        const skipped = skip
+          ? [...walkChoice.skipped.filter((id) => id !== key), key]
+          : walkChoice.skipped.filter((id) => id !== key);
+
+        changeWalk({ order, skipped });
+
+        // Setting aside the exercise on screen sends it to the end of the walk;
+        // staying on it would leave the user with no way on but backwards.
+        // Whatever now stands at its place is what comes next.
+        if (skip && walk[focusIndex]?.key === key) {
+          const next = applyWalkOrder(blockKeys, order, skipped)[focusIndex];
+          if (next !== undefined && activeId !== null) {
+            setChosen({ sessionId: activeId, key: next, index: focusIndex });
+          }
+        }
+      },
+    };
+  });
+
+  const daySheet = useRef<SheetHandle | null>(null);
+  const dayBody = useRef<SheetRender>(() => null);
+  useEffect(() => {
+    dayBody.current = (close) => (
+      <WorkoutDaySheet
+        units={dayUnits}
+        onJump={(key) => {
+          close();
+          dayActions.current.jump(key);
+        }}
+        onMove={(key, by) => dayActions.current.move(key, by)}
+        onSkip={(key, skip) => dayActions.current.skip(key, skip)}
+      />
+    );
+  });
+
+  const daySummaryKey = JSON.stringify(dayUnits);
+  useEffect(() => {
+    daySheet.current?.update(dayBody.current);
+  }, [daySummaryKey]);
+
+  // A list left open by an unmount would sit over whatever screen came next.
+  useEffect(() => () => daySheet.current?.close(), []);
 
   function startWork(setId: string): void {
     setRunning({ setId, startedAtMs: Date.now() });
@@ -501,8 +609,8 @@ function ActiveWorkout() {
   // the null check above into a function it cannot see the call sites of.
   const activeSession = active;
 
-  /** Focused mode is the default, and is meaningless with a single unit. */
-  const focused = view === "focus" && blocks.length > 1;
+  /** One unit at a time, which is meaningless with a single unit. */
+  const focused = blocks.length > 1;
 
   /**
    * The accepted shorter version, if this workout is one.
@@ -565,15 +673,16 @@ function ActiveWorkout() {
     })?.exerciseLogId ?? null;
 
   /**
-   * The exercise being worked: the first with a set still to do, counted from
-   * the unit on screen when one unit is. Only it opens a row on its own; every
-   * other card waits for a tap, so the screen never shows two places to type.
+   * The exercise being worked: the first unit with a set still to do, counted
+   * from the unit on screen when one unit is, and inside it the partner whose
+   * turn it is. Only it opens a row on its own; every other card waits for a
+   * tap, so the screen never shows two places to type.
    */
   const currentLogId =
-    blocks
+    walk
       .slice(focused ? focusIndex : 0)
-      .flatMap((block) => block.entries)
-      .find((entry) => entry.log.setLogs.some((set) => !set.completed))?.log.id ?? null;
+      .map(currentEntryLogId)
+      .find((id) => id !== null) ?? null;
 
   function openAbandon(): void {
     openSheet(
@@ -590,6 +699,10 @@ function ActiveWorkout() {
     );
   }
 
+  function openList(): void {
+    daySheet.current = openSheet(dayBody.current);
+  }
+
   function openFinish(): void {
     finishSheet.current = openSheet(finishBody.current, { kind: "center" });
   }
@@ -599,7 +712,7 @@ function ActiveWorkout() {
     next: WorkoutEntry | null,
     joined: boolean,
     /** Only an ungrouped block is its own row; a group's wrapper carries these. */
-    unitOptions: { hidden?: boolean; onFocusUnit?: (() => void) | null } = {},
+    unitOptions: { hidden?: boolean } = {},
   ) {
     /**
      * The exercise behind the log row, which carries the two columns that
@@ -627,7 +740,6 @@ function ActiveWorkout() {
       <ExerciseCard
         key={entry.log.id}
         unitHidden={unitOptions.hidden ?? false}
-        onFocusUnit={unitOptions.onFocusUnit ?? null}
         current={entry.log.id === currentLogId}
         log={entry.log}
         planned={entry.planned}
@@ -643,7 +755,6 @@ function ActiveWorkout() {
         sessionId={activeSession.id}
         exerciseNames={snapshot?.exerciseNames ?? []}
         plan={plan}
-        ops={ops}
         unitSystem={unitSystem}
         unit={unit}
         effortScale={effortScale}
@@ -656,10 +767,39 @@ function ActiveWorkout() {
     );
   }
 
-  const syncLabel = syncLabelFor({
+  const sessionGroup = sessionQueueGroup(active.id);
+  // Every change this workout has made to itself, not only the checked sets: a
+  // correction, an added or removed set, a pain flag and a substitution are as
+  // much on the phone as a set is. Starting and ending are not changes to it.
+  const changeOps = ops.filter(
+    (op) =>
+      op.queueGroup === sessionGroup &&
+      PROJECTED_OPERATION_KINDS.has(op.kind) &&
+      op.status !== "failed",
+  );
+  const failedOps = ops.filter(
+    (op) => op.queueGroup === sessionGroup && op.status === "failed",
+  );
+  const sync = workoutSyncMessage({
     reachable: syncState.reachable,
-    queuedSets: queuedSetCount(ops, active.id),
+    status: deriveSyncStatus({ ops: changeOps, reachable: syncState.reachable }),
+    queued: changeOps.length,
+    failed: failedOps.length,
   });
+
+  const reviewFailed = {
+    label: "Review",
+    testId: "failed-operations-review",
+    onSelect: () => {
+      openFailedOperations({
+        failed: failedOps,
+        group: sessionGroup,
+        engine,
+        db,
+        queueOwnerId,
+      });
+    },
+  };
 
   return (
     <main className="nx-page nx-workout">
@@ -713,30 +853,19 @@ function ActiveWorkout() {
           </p>
         )}
 
-        {syncLabel === null && cycleDay === null ? null : (
-          <div className="nx-workhdr-labels">
-            {syncLabel === null ? null : (
-              <span
-                className="nx-label"
-                data-tone={syncState.reachable ? "sending" : "offline"}
-                data-testid="workout-sync-label"
-              >
-                <i aria-hidden="true" />
-                {syncLabel}
-              </span>
-            )}
-            {cycleDay === null ? null : (
-              <CycleStrip
-                dayOffset={cycleDay.offset}
-                dayCount={cycleDay.days}
-                level={todayLevel(doneSets, totalSets)}
-              />
-            )}
-          </div>
-        )}
+        {/* Always mounted: a status line that arrives with the region is not announced. */}
+        <div className="nx-workhdr-labels">
+          <StatusRow
+            message={sync?.message}
+            tone={sync?.tone ?? "warn"}
+            testId="workout-sync-label"
+            {...(sync?.tone === "failed" ? { action: reviewFailed } : {})}
+          />
+          {cycleDay === null ? null : (
+            <CycleStrip dayOffset={cycleDay.offset} dayCount={cycleDay.days} />
+          )}
+        </div>
       </header>
-
-      <FailedOperations sessionId={activeSession.id} ops={ops} />
 
       <TimerBar
         session={active}
@@ -746,52 +875,33 @@ function ActiveWorkout() {
 
       {/*
         Offered only where there is a choice to make. One unit IS the whole
-        workout, and a Focus/Overview switch over it would be a control for a
-        decision that does not exist.
+        workout, and a bar to walk between units over it would be a control
+        for a decision that does not exist.
       */}
-      {blocks.length > 1 ? (
+      {focused ? (
         <WorkoutFocusControls
-          view={view}
-          onView={setView}
-          position={
-            view === "overview"
-              ? "Whole workout"
-              : focusPositionLabel(blocks[focusIndex]!, focusIndex, blocks.length)
-          }
-          progress={
-            view === "overview"
-              ? `${doneSets}/${totalSets} sets`
-              : `${blockSetProgress(blocks[focusIndex]!).done}/${blockSetProgress(blocks[focusIndex]!).total} sets`
-          }
-          hasPrevious={view === "focus" && focusIndex > 0}
-          hasNext={view === "focus" && focusIndex < blocks.length - 1}
+          position={focusPositionLabel(walk[focusIndex]!, focusIndex, walk.length)}
+          hasPrevious={focusIndex > 0}
+          hasNext={focusIndex < walk.length - 1}
           onPrevious={() => focusUnit(focusIndex - 1)}
           onNext={() => focusUnit(focusIndex + 1)}
-          returnFocus={returnFocus}
+          onList={openList}
         />
       ) : null}
 
       <ol className="nx-exlist" data-testid="workout-exercise-list">
-        {blocks.map((block, index) => {
+        {blocks.map((block) => {
           /**
-           * Every unit stays mounted in both views; only its visibility moves.
-           * `SetRow` holds a load and reps the user has typed but not yet
-           * completed in local state, and unmounting a unit to hide it would
-           * discard exactly that.
+           * Every unit stays mounted; only its visibility moves. `SetRow`
+           * holds a load and reps the user has typed but not yet completed in
+           * local state, and unmounting a unit to hide it would discard
+           * exactly that.
            */
-          const unitHidden = focused && index !== focusIndex;
-          const pick =
-            focused || blocks.length < 2
-              ? null
-              : () => {
-                  focusUnit(index);
-                  setView("focus");
-                  setReturnFocus((count) => count + 1);
-                };
+          const unitHidden = focused && block.key !== walk[focusIndex]?.key;
 
           return block.group === null ? (
             block.entries.map((entry) =>
-              card(entry, null, false, { hidden: unitHidden, onFocusUnit: pick }),
+              card(entry, null, false, { hidden: unitHidden }),
             )
           ) : (
             <li
@@ -818,17 +928,6 @@ function ActiveWorkout() {
                     : ` · ${block.group.rounds} rounds`}
                   {" · back-to-back, rest after all"}
                 </p>
-                {pick === null ? null : (
-                  <button
-                    type="button"
-                    className="nx-iconbtn"
-                    aria-label={`Focus ${block.label ?? "this group"}`}
-                    onClick={pick}
-                    data-testid={`focus-unit-${block.group.id}`}
-                  >
-                    <Icon name="chevronRight" />
-                  </button>
-                )}
               </div>
 
               <ol className="nx-group-list">
@@ -855,9 +954,7 @@ function ActiveWorkout() {
           data-testid="finish-workout-bottom"
           onClick={openFinish}
         >
-          {allDone
-            ? "Finish workout"
-            : `Finish workout early · ${exercisesDone}/${active.exerciseLogs.length} exercises`}
+          {allDone ? "Finish workout" : "Finish workout early"}
         </Button>
         {wakeLock.supported ? (
           <Button
@@ -874,45 +971,6 @@ function ActiveWorkout() {
       </div>
     </main>
   );
-}
-
-/**
- * The sets this workout has recorded that are still only on this phone.
- * Parked failures are left out: they have their own surface, which says what
- * went wrong, and counting them here would say they are on their way.
- */
-function queuedSetCount(ops: readonly PendingOp[], sessionId: string): number {
-  return ops.filter(
-    (op) =>
-      op.queueGroup === sessionQueueGroup(sessionId) &&
-      op.kind === "complete_set" &&
-      op.status !== "failed",
-  ).length;
-}
-
-/**
- * Said only when it is news: offline, which is when someone wonders whether a
- * set counted, or online with sets still on their way. A settled queue on a
- * connected phone has nothing to report.
- */
-function syncLabelFor({
-  reachable,
-  queuedSets,
-}: {
-  reachable: boolean;
-  queuedSets: number;
-}): string | null {
-  const sets = queuedSets === 1 ? "1 set" : `${String(queuedSets)} sets`;
-
-  if (!reachable)
-    return queuedSets === 0 ? "Offline" : `Offline · ${sets} on this phone`;
-  return queuedSets === 0 ? null : `Sending ${sets}`;
-}
-
-/** Today's square on the ramp: nothing yet, then a quarter at a time. */
-function todayLevel(done: number, total: number): number {
-  if (done === 0 || total === 0) return 0;
-  return Math.min(4, Math.max(1, Math.ceil((done / total) * 4)));
 }
 
 /**

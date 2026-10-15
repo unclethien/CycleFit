@@ -1,4 +1,5 @@
 import { formatLoad, loadFromText, type EntryUnit } from "./load-units";
+import type { SetField, SetVariant } from "./modality";
 
 /**
  * A recorded set as one line of text.
@@ -97,4 +98,60 @@ export function summarizeWorkingSets(
   if (working.length === 0) return "no working sets recorded";
 
   return working.map((set) => summarizeSet(set, unit)).join(", ");
+}
+
+/**
+ * What a set did, in the few characters a Last column has: "135×5", "45s",
+ * "1200m 300s". Only the measurements the row itself poses are said, so the
+ * column compares like with like, and null means there is nothing to compare.
+ */
+export function lastSetText(
+  set: SummarizableSet | null,
+  variant: SetVariant,
+  unit: EntryUnit,
+): string | null {
+  if (set === null) return null;
+
+  const load = (kg: string | null, sign = "") => {
+    const value = loadFromText(kg, unit);
+    return value === null ? null : `${sign}${formatLoad(value)}`;
+  };
+  const text: Record<Exclude<SetField, "effort">, string | null> = {
+    load: load(set.loadKg),
+    addedLoad: load(set.addedLoadKg, "+"),
+    assistedLoad: load(set.assistedLoadKg, "−"),
+    reps: set.reps === null ? null : String(set.reps),
+    duration: set.durationSeconds === null ? null : `${String(set.durationSeconds)}s`,
+    distance: set.distanceM === null ? null : `${set.distanceM}m`,
+    speed: set.speedKmh === null ? null : `${set.speedKmh}km/h`,
+    incline: set.inclinePct === null ? null : `${set.inclinePct}%`,
+  };
+  const said = (field: SetField): string | null =>
+    field === "effort" ? null : text[field];
+
+  const weighted = (field: SetField) =>
+    field === "load" || field === "addedLoad" || field === "assistedLoad";
+  const weight = variant.fields
+    .filter(weighted)
+    .map(said)
+    .find((part) => part !== null);
+  const reps = variant.fields.includes("reps") ? text.reps : null;
+  const lead = weight != null && reps != null ? `${weight}×${reps}` : (weight ?? reps);
+  const rest = variant.fields
+    .filter((field) => !weighted(field) && field !== "reps")
+    .map(said);
+
+  const parts = [lead, ...rest].filter((part): part is string => part != null);
+  return parts.length === 0 ? null : parts.join(" ");
+}
+
+/**
+ * The Last column in words: its text is narrow and may be clipped on a small
+ * phone, so a reader (and a long value) gets the whole of it with the unit the
+ * load is in. `lastSetText` writes a load and reps as `135×5`.
+ */
+export function lastSetLabel(text: string | null, unit: EntryUnit): string {
+  if (text === null) return "No previous set";
+
+  return `Last time ${text.replace("×", ` ${unit} by `)}`;
 }
