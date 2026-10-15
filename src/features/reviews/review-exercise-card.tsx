@@ -100,7 +100,7 @@ export function ReviewExerciseCard({
               ) : (
                 <>
                   {exercise.avgRir}
-                  <span className="nx-review-of"> RIR</span>
+                  <span className="nx-review-of"> reps left</span>
                 </>
               )}
             </dd>

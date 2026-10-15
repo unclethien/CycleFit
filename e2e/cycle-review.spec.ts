@@ -105,14 +105,20 @@ test.describe("reviewing a cycle and planning the next one", () => {
 
       // --- and the engine's moves, the ready ones and the refused ones ------
       await expect(page.getByTestId("review-actions-exercise")).toBeVisible();
-      await expect(page.getByTestId(/^review-action-/).first()).toBeVisible();
+      await expect(
+        page.locator('[data-testid^="review-action-"][data-state="ready"]').first(),
+      ).toBeVisible();
       // The inspiration pipeline does not exist yet, so its action is offered
-      // blocked with the reason rather than quietly dropped (§16).
-      const inspiration = page.getByTestId(
+      // blocked with the reason rather than quietly dropped (§16). Blocked
+      // moves wait behind the scope's one "why" disclosure, closed until asked.
+      const why = page.getByTestId("review-actions-cycle-blocked");
+      const inspiration = why.getByTestId(
         /^review-action-introduce_inspiration_exercise/,
       );
+      await expect(inspiration.first()).toBeHidden();
+      await why.getByText("Why not other changes?").click();
       await expect(inspiration.first()).toBeVisible();
-      await expect(inspiration.first()).toContainText("Blocked");
+      await expect(inspiration.first()).toHaveAttribute("data-state", "blocked");
 
       // --- the next fortnight, drafted from those moves ---------------------
       // With no model bound there is nothing to ask, so the offer is absent

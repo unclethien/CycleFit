@@ -591,7 +591,7 @@ and passed over last cycle. Being due with an empty library is its own answer
 verdict's reason code, so the sentence on the review card, the sentence the
 planner is given and the sentence in the next plan's diff are one sentence.
 
-**Use deterministic plan.** From the review, one button drafts the next cycle:
+**Plan next cycle.** From the review, one button drafts the standard next cycle:
 it keeps the previous cycle's structure and applies only the unblocked
 progression decisions, with no model involved. An unblocked `refresh_exercise`
 is one of them: the top-ranked replacement takes the accessory's place on every
@@ -916,8 +916,8 @@ compact inline list gets renumbered by the formatter.
 16. Cycle review: a finished cycle measured on request, its six metrics,
     per-exercise verdicts, and the allowed actions with the reasons the blocked
     ones carry
-17. AI next cycle generation: from a computed review, "Ask AI to plan the next
-    cycle" drafts the next fortnight from the engine's unblocked moves, and the
+17. AI next cycle generation: from a computed review, "Let the coach plan it"
+    drafts the next fortnight from the engine's unblocked moves, and the
     plan screen names its source, its changes and its reasons
 18. Plan approval: a drafted next cycle is edited, rejected, regenerated or
     swapped for the deterministic one, and approving it completes the measured
