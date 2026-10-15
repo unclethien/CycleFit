@@ -10,6 +10,7 @@ import {
   type PrescriptionInput,
 } from "./next-prescription";
 import type { Policy, SessionMode, Unit } from "./policies";
+import { applyFeel } from "./feel-rule";
 import { mapStrategy } from "./strategy-map";
 
 /**
@@ -51,6 +52,12 @@ export type HistorySetRow = {
   durationSeconds: number | null;
   /** Pain was flagged on this exercise in this session. */
   painFlag: boolean;
+  /**
+   * Effort the set was rated with, on either scale. Optional because only the
+   * progression and review readers need it; the stats readers share this type.
+   */
+  rir?: number | null | undefined;
+  rpe?: number | null | undefined;
 };
 
 /** One exercise's sets from one finished session. */
@@ -431,12 +438,22 @@ export const PAIN_HOLD_WHY =
  * It is not a hit either. It is left out: the target is whatever the engine
  * prescribed before that session, held, and said so. With nothing before it
  * the hold names no numbers, and the prefill falls back to what was lifted.
+ *
+ * With no pain, how the last workout felt can still hold or lower an "up"
+ * (`applyFeel`).
  */
 export function prescribe(
   input: Parameters<typeof toPrescriptionInput>[0],
 ): Prescription {
   const last = input.sessions[input.sessions.length - 1];
-  if (!last?.painFlag) return nextPrescription(toPrescriptionInput(input));
+  if (!last?.painFlag) {
+    const prescriptionInput = toPrescriptionInput(input);
+    return applyFeel(
+      nextPrescription(prescriptionInput),
+      prescriptionInput,
+      input.sessions,
+    );
+  }
 
   const before = nextPrescription(
     toPrescriptionInput({ ...input, sessions: input.sessions.slice(0, -1) }),

@@ -85,6 +85,8 @@ export const EXPLANATIONS: Record<ReasonCode, (args: ExplanationArgs) => string>
     args.exerciseName == null || args.exerciseName === ""
       ? "Pain was flagged this cycle, so nothing is added until it has settled."
       : `Pain was flagged on ${args.exerciseName}, so nothing is added to it until that has settled.`,
+  felt_hard: (args) =>
+    `${subject(args)} felt hard on its last set, so the weight stays or comes down a step instead of going up${at(args)}.`,
   insufficient_history: (args) => insufficientHistory(args),
   progression_off: (args) =>
     `${subject(args)} progresses by hand, so the app changes none of its targets.`,

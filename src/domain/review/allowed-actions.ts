@@ -1,4 +1,5 @@
 import type { TargetBundle } from "@/domain/planning/edit-permissions";
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/feel-rule";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   NON_EVALUABLE_WHY,
@@ -733,6 +734,9 @@ function decide(
       return { action: "keep", reasonCode: "no_change_needed" };
     }
     case "deload": {
+      // A step down for a Hard last set is the lifter's own say, not a stall.
+      if (prescription.why?.[0] === FEEL_DROP_WHY && prescription.weight !== undefined)
+        return { action: "decrease_weight", reasonCode: "felt_hard" };
       if (prescription.sets !== undefined && shrank(prescribed.sets, current.sets))
         return { action: "decrease_sets", reasonCode: "deload_due" };
       if (prescription.weight !== undefined || prescription.seconds !== undefined)
@@ -742,7 +746,7 @@ function decide(
   }
 }
 
-/** Why a hold is a hold: pain, a set ceiling, or a target that was missed. */
+/** Why a hold is a hold: pain, a Hard last set, a set ceiling, or a missed target. */
 function holdReason(
   prescription: Prescription,
   current: TargetBundle,
@@ -750,6 +754,7 @@ function holdReason(
 ): ReasonCode {
   if (prescription.why?.[0] === PAIN_HOLD_WHY) return "pain_reported";
   if (prescription.why?.[0] === NON_EVALUABLE_WHY) return "insufficient_history";
+  if (prescription.why?.[0] === FEEL_HOLD_WHY) return "felt_hard";
 
   const noLoadToAdd = repsOnly || (prescription.weight ?? 1) <= 0;
   const atCeiling = (current.sets ?? 0) >= MAX_BW_SETS;

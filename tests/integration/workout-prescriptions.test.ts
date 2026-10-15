@@ -2,6 +2,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import { FEEL_TAPS_SINCE } from "@/domain/progression/effort";
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/feel-rule";
 import { db, pool } from "@/server/db/client";
 import { exercises, plannedExercises, userProfiles, users } from "@/server/db/schema";
 import { findPlannedExercises } from "@/server/repositories/cycles";
@@ -111,6 +113,10 @@ async function performSession(input: {
   loadKg: number;
   reps: (number | null)[];
   painFlag?: boolean;
+  /** The effort saved on the last ticked set, as a tap would save it. */
+  lastSetRir?: number;
+  /** Ends the workout as abandoned, which keeps it out of progression history. */
+  abandon?: boolean;
 }): Promise<void> {
   const start = buildStartSession({
     plan: input.plan,
@@ -129,6 +135,7 @@ async function performSession(input: {
     );
   }
 
+  const lastTicked = input.reps.findLastIndex((reps) => reps != null);
   for (const [index, set] of log.setLogs.entries()) {
     const reps = input.reps[index];
     if (reps === null || reps === undefined) continue;
@@ -144,6 +151,9 @@ async function performSession(input: {
           ).toISOString(),
           reps,
           loadKg: input.loadKg,
+          ...(input.lastSetRir !== undefined && index === lastTicked
+            ? { rir: input.lastSetRir, effortScale: "rir" as const }
+            : {}),
         },
       },
     });
@@ -161,11 +171,11 @@ async function performSession(input: {
     });
   }
 
-  await applyWorkoutOperation({
+  const ended = await applyWorkoutOperation({
     userId,
     operation: {
       operationId: uuidv7(),
-      kind: "finish_session",
+      kind: input.abandon ? "abandon_session" : "finish_session",
       entityId: start.entityId,
       payload: {
         completedAt: new Date(
@@ -174,6 +184,8 @@ async function performSession(input: {
       },
     },
   });
+  if (ended.status === "rejected")
+    throw new Error(`session end refused: ${ended.message}`);
 }
 
 describe("prescriptions from logged history", () => {
@@ -376,5 +388,126 @@ describe("prescriptions from logged history", () => {
     // Every set was clean, so the engine alone would say up again; pain says hold.
     expect(prescription).toMatchObject({ kind: "hold", weight: 62.5, reps: 8 });
     expect(prescription?.why?.[0]).toContain("Pain was flagged");
+  });
+});
+
+describe("prescriptions that listen to how the last set felt", () => {
+  const DAY_MS = 86_400_000;
+  /** A workout start `days` away from the instant the taps shipped. */
+  const around = (days: number): string =>
+    new Date(
+      Date.parse(FEEL_TAPS_SINCE) + days * DAY_MS + 17 * 3_600_000,
+    ).toISOString();
+
+  async function setup() {
+    const plan = await seedPlan({
+      userId,
+      catalog,
+      startsOn: localDateIn("America/Chicago"),
+    });
+    const target = strengthOn(plan, 0);
+    await makeBilateral([target]);
+    return { plan, target };
+  }
+
+  async function prescriptionFor(target: SeededPlannedExercise) {
+    const planned = await findPlannedExercises(target.workoutDayId);
+    return (await getPrescriptions(userId, planned, "metric")).get(target.id);
+  }
+
+  it("drops one step after two clean workouts that ended Hard, once the taps exist", async () => {
+    const { plan, target } = await setup();
+    for (const startedAt of [around(2), around(4)]) {
+      await performSession({
+        plan,
+        target,
+        startedAt,
+        loadKg: 60,
+        reps: [12, 12, 12],
+        lastSetRir: 0,
+      });
+    }
+
+    const prescription = await prescriptionFor(target);
+    expect(prescription).toMatchObject({ kind: "deload", weight: 57.5, reps: 12 });
+    expect(prescription?.why).toEqual([FEEL_DROP_WHY, 2.5, "kg"]);
+  });
+
+  it("holds after one clean workout that ended Hard", async () => {
+    const { plan, target } = await setup();
+    await performSession({
+      plan,
+      target,
+      startedAt: around(2),
+      loadKg: 60,
+      reps: [12, 12, 12],
+      lastSetRir: 0,
+    });
+
+    const prescription = await prescriptionFor(target);
+    expect(prescription).toMatchObject({ kind: "hold", weight: 60, reps: 12 });
+    expect(prescription?.why).toEqual([FEEL_HOLD_WHY]);
+  });
+
+  it("goes up on Right, Easy and no tap, as before", async () => {
+    for (const lastSetRir of [2, 4, undefined]) {
+      await resetWorkouts();
+      const { plan, target } = await setup();
+      await performSession({
+        plan,
+        target,
+        startedAt: around(2),
+        loadKg: 60,
+        reps: [12, 12, 12],
+        ...(lastSetRir === undefined ? {} : { lastSetRir }),
+      });
+      expect(await prescriptionFor(target), String(lastSetRir)).toMatchObject({
+        kind: "up",
+        weight: 62.5,
+      });
+    }
+  });
+
+  it("ignores the same ratings logged before the taps shipped", async () => {
+    const { plan, target } = await setup();
+    // What the old logger left behind: RIR 0 copied onto every workout.
+    for (const startedAt of [around(-6), around(-4)]) {
+      await performSession({
+        plan,
+        target,
+        startedAt,
+        loadKg: 60,
+        reps: [12, 12, 12],
+        lastSetRir: 0,
+      });
+    }
+
+    expect(await prescriptionFor(target)).toMatchObject({ kind: "up", weight: 62.5 });
+  });
+
+  it("does not count a Hard tap from an abandoned workout", async () => {
+    const { plan, target } = await setup();
+    await performSession({
+      plan,
+      target,
+      startedAt: around(2),
+      loadKg: 60,
+      reps: [12, 12, 12],
+      lastSetRir: 0,
+    });
+    await performSession({
+      plan,
+      target,
+      startedAt: around(4),
+      loadKg: 60,
+      reps: [12, 12, 12],
+      lastSetRir: 0,
+      abandon: true,
+    });
+
+    // Only the finished workout is history: one Hard, so a hold, not a drop.
+    const prescription = await prescriptionFor(target);
+    expect(prescription).toMatchObject({ kind: "hold", weight: 60 });
+    expect(prescription?.why).toEqual([FEEL_HOLD_WHY]);
   });
 });

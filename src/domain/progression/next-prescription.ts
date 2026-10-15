@@ -188,7 +188,7 @@ export type PrescriptionInput = {
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 /** Snap to a loadable multiple of the step. */
-function snap(value: number, step: number): number {
+export function snap(value: number, step: number): number {
   if (!(step > 0)) return round1(value);
   return round1(Math.round(value / step) * step);
 }
@@ -563,7 +563,7 @@ function volumePrescription(args: {
 }
 
 /** The config read as a target, for history that never recorded its own. */
-function configTarget(config: ExerciseConfig): SessionTarget {
+export function configTarget(config: ExerciseConfig): SessionTarget {
   return {
     mode: config.mode,
     sets: config.sets,
@@ -644,14 +644,16 @@ export function sessionsFor(
   entries: readonly LoggedEntry[],
   fallback?: SessionTarget | null | undefined,
 ): Session[] {
-  return entries
-    .filter(
-      (entry) =>
-        entry.evaluation === "graded" ||
-        entry.evaluation === "non-evaluable" ||
-        entry.sets.some((set) => set.done),
-    )
-    .map((entry) => readSession(entry, fallback));
+  return entries.filter(isPerformed).map((entry) => readSession(entry, fallback));
+}
+
+/** Whether a logged entry counts as a session that happened. */
+export function isPerformed(entry: LoggedEntry): boolean {
+  return (
+    entry.evaluation === "graded" ||
+    entry.evaluation === "non-evaluable" ||
+    entry.sets.some((set) => set.done)
+  );
 }
 
 /** How many sessions in a row ended in a miss, counting back from the latest. */
@@ -666,6 +668,42 @@ export function stallCount(
   return n;
 }
 
+/** The rep range double progression works through: bottom to top. */
+function doubleRange(
+  config: ExerciseConfig,
+  goal: number,
+): { top: number; bottom: number } {
+  const top = num(config.reps) || goal || 10;
+  const bottom = Math.min(num(config.repsMin) || Math.max(1, top - 2), top);
+  return { top, bottom };
+}
+
+/** The reps double progression aims for when it keeps the weight. */
+export function doubleHoldReps(
+  config: ExerciseConfig,
+  last: Pick<RepsSession, "goal" | "low">,
+): number {
+  const { top, bottom } = doubleRange(config, last.goal);
+  return Math.min(top, Math.max(bottom, last.low + repStep(config)));
+}
+
+/**
+ * The step the engine moves a target by: the plan's own, or the default for the
+ * unit, the mode and the lift's body region. One place, so a rule that steps a
+ * weight itself moves it exactly as far as the engine would.
+ */
+export function stepOf(
+  config: ExerciseConfig,
+  unit: Unit,
+  mode: SessionMode = modeOf(config),
+): number {
+  const configured = num(config.increment);
+  if (configured > 0) return configured;
+  return mode === "time"
+    ? DEFAULT_SEC_INCREMENT
+    : defaultIncrement(unit, config.isUpper ?? true);
+}
+
 /**
  * The next prescription for one exercise. A field the policy has no opinion on
  * comes back undefined and the caller keeps whatever the plan said.
@@ -675,13 +713,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   const unit: Unit = input.unit ?? "kg";
   const mode = modeOf(config);
   const policy = policyFor(config, input.cyclePolicy, mode);
-  const configured = num(config.increment);
-  const increment =
-    configured > 0
-      ? configured
-      : mode === "time"
-        ? DEFAULT_SEC_INCREMENT
-        : defaultIncrement(unit, config.isUpper ?? true);
+  const increment = stepOf(config, unit, mode);
 
   if (policy === "off") return { policy, kind: "off" };
 
@@ -836,8 +868,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
   }
 
   if (policy === "double") {
-    const top = num(config.reps) || last.goal || 10;
-    const bottom = Math.min(num(config.repsMin) || Math.max(1, top - 2), top);
+    const { bottom } = doubleRange(config, last.goal);
     if (last.ok) {
       return {
         policy,
@@ -862,7 +893,7 @@ export function nextPrescription(input: PrescriptionInput): Prescription {
         why: ["Stalled {0} sessions — deload to {1} {2}.", stalls, deloaded, unit],
       };
     }
-    const aim = Math.min(top, Math.max(bottom, last.low + repStep(config)));
+    const aim = doubleHoldReps(config, last);
     return {
       policy,
       kind: "hold",

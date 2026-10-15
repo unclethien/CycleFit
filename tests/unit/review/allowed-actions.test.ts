@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/feel-rule";
 import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   NON_EVALUABLE_WHY,
@@ -550,6 +551,37 @@ describe("assembleAllowedActions", () => {
     const actions = forExercise(assemble({ prescriptions }), BENCH);
     expect(actions.get("keep")?.reasonCode).toBe("insufficient_history");
     expect(actions.get("keep")?.explanation).not.toContain("missed");
+  });
+
+  it("names a Hard last set as the reason for a hold, never a missed target", () => {
+    const prescriptions = new Map(PRESCRIPTIONS);
+    prescriptions.set(BENCH, {
+      policy: "linear",
+      kind: "hold",
+      weight: 60,
+      why: [FEEL_HOLD_WHY],
+    });
+    const bench = forExercise(assemble({ prescriptions }), BENCH);
+    expect(bench.get("keep")?.reasonCode).toBe("felt_hard");
+    expect(bench.get("keep")?.explanation).toContain("felt hard");
+    expect(bench.get("keep")?.explanation).not.toContain("short of");
+    expect(bench.get("increase_weight")?.blocked).toBe(true);
+  });
+
+  it("offers a Hard drop as a lighter weight for felt_hard, not a stall deload", () => {
+    const prescriptions = new Map(PRESCRIPTIONS);
+    prescriptions.set(BENCH, {
+      policy: "linear",
+      kind: "deload",
+      weight: 57.5,
+      why: [FEEL_DROP_WHY, 2.5, "kg"],
+    });
+    const bench = forExercise(assemble({ prescriptions }), BENCH);
+    const drop = bench.get("decrease_weight");
+    expect(drop?.blocked).toBe(false);
+    expect(drop?.reasonCode).toBe("felt_hard");
+    expect(drop?.proposed).toMatchObject({ targetLoad: 57.5 });
+    expect(drop?.explanation).not.toContain("stalled");
   });
 
   it("blocks volume and range changes on one session of history", () => {

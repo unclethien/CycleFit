@@ -49,6 +49,8 @@ export const REASON_CODES = [
   "stalled",
   "deload_due",
   "pain_reported",
+  /** Every rep was hit, but the last set was tapped Hard. */
+  "felt_hard",
   "insufficient_history",
   "progression_off",
   "bodyweight_max_sets",
