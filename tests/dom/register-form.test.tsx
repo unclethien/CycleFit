@@ -49,13 +49,27 @@ function registrations(): unknown[] {
     .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as unknown);
 }
 
-function renderForm(bootstrap: boolean, onRegister?: () => Promise<unknown>) {
+function modeReads(): number {
+  return request.mock.calls.filter((call) => call[0] === "/api/auth/registration-mode")
+    .length;
+}
+
+/**
+ * `mode` is the instance's answer, or a function standing in for the request
+ * when a test needs it to fail.
+ */
+function renderForm(
+  mode: boolean | (() => Promise<{ bootstrap: boolean }>),
+  onRegister?: () => Promise<unknown>,
+) {
   request.mockImplementation((url: string) => {
-    if (url === "/api/auth/registration-mode") return Promise.resolve({ bootstrap });
+    if (url === "/api/auth/registration-mode") {
+      return typeof mode === "boolean" ? Promise.resolve({ bootstrap: mode }) : mode();
+    }
     if (url === REGISTER_URL) {
       if (onRegister) return onRegister();
       answerSession(signedInAs("sam"));
-      return Promise.resolve({ ok: true, isFirstUser: bootstrap });
+      return Promise.resolve({ ok: true, isFirstUser: mode === true });
     }
     return Promise.reject(new Error(`unexpected request: ${url}`));
   });
@@ -102,6 +116,77 @@ describe("register form", () => {
 
     await screen.findByTestId("invite-input");
     expect(screen.getByText("Create your account")).toBeTruthy();
+  });
+
+  it("still asks for an invite when the sign-up mode can't be read, and checks again on request", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    renderForm(() =>
+      fail
+        ? Promise.reject(new HttpError(503, "Service unavailable."))
+        : Promise.resolve({ bootstrap: false }),
+    );
+
+    const invite = await screen.findByTestId("invite-input");
+    // The note is read with the field, not only seen near it.
+    expect(
+      document.getElementById(invite.getAttribute("aria-describedby") ?? "")?.dataset
+        .testid,
+    ).toBe("registration-mode-error");
+    expect((screen.getByTestId("register-button") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect(modeReads()).toBe(1);
+
+    fail = false;
+    await user.click(screen.getByTestId("registration-mode-retry"));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("registration-mode-retry")).toBeNull(),
+    );
+    expect(modeReads()).toBe(2);
+    expect(screen.getByTestId("invite-input")).toBeTruthy();
+  });
+
+  it("sends the invite typed while the mode is unknown, and none when left blank", async () => {
+    const user = userEvent.setup();
+    renderForm(() => Promise.reject(new HttpError(503, "Service unavailable.")));
+    await screen.findByTestId("invite-input");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.click(screen.getByTestId("register-button"));
+    await waitFor(() => expect(registrations()).toHaveLength(1));
+    expect(registrations()[0]).toEqual({
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+
+    cleanup();
+    resetTestAccount();
+    allowDocumentReplacement();
+    request.mockReset();
+    renderForm(() => Promise.reject(new HttpError(503, "Service unavailable.")));
+    await screen.findByTestId("invite-input");
+
+    await fillAccount(user, {
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+    });
+    await user.type(screen.getByTestId("invite-input"), " t0k ");
+    await user.click(screen.getByTestId("register-button"));
+    await waitFor(() => expect(registrations()).toHaveLength(1));
+    expect(registrations()[0]).toEqual({
+      username: "sam",
+      displayName: "Sam",
+      password: "correct horse battery",
+      inviteToken: "t0k",
+    });
   });
 
   it("refuses a username with a space and a short password without a request", async () => {

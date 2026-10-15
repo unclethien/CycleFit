@@ -57,7 +57,13 @@ export function RegisterForm() {
     queryFn: () => fetchJson<{ bootstrap: boolean }>("/api/auth/registration-mode"),
   });
 
-  const needsInvite = mode.data ? !mode.data.bootstrap : false;
+  /**
+   * Only a confirmed first-user instance goes without the invite field. A
+   * failed read shows it: hiding it would leave an invitee submitting into
+   * "Registration requires an invite." with nowhere to put the code, while a
+   * first user can leave it blank and still register.
+   */
+  const needsInvite = mode.data ? !mode.data.bootstrap : mode.isError;
 
   const register = useMutation({
     mutationFn: (input: {
@@ -130,7 +136,11 @@ export function RegisterForm() {
       username: parsedUsername.data,
       displayName: parsedName.data,
       password: parsedPassword.data,
-      ...(needsInvite ? { inviteToken: inviteToken.trim() } : {}),
+      // A blank code is left out rather than sent empty, so the server decides
+      // whether one was needed.
+      ...(needsInvite && inviteToken.trim() !== ""
+        ? { inviteToken: inviteToken.trim() }
+        : {}),
     });
   }
 
@@ -235,12 +245,37 @@ export function RegisterForm() {
                 onChange={(event) => setInviteToken(event.target.value)}
                 autoComplete="off"
                 spellCheck={false}
+                aria-describedby="invite-code-note"
                 data-testid="invite-input"
               />
-              <span className="nx-form-note">
-                Registration is invite-only on this instance — enter the code you were
-                given.
-              </span>
+              {mode.data ? (
+                <span className="nx-form-note" id="invite-code-note">
+                  Registration is invite-only on this instance — enter the code you were
+                  given.
+                </span>
+              ) : (
+                <>
+                  <span
+                    className="nx-form-note"
+                    id="invite-code-note"
+                    data-testid="registration-mode-error"
+                  >
+                    Couldn&rsquo;t check whether you need an invite. If you were sent a
+                    code, enter it here.
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon="reset"
+                    className="justify-self-start"
+                    disabled={mode.isFetching}
+                    onClick={() => void mode.refetch()}
+                    data-testid="registration-mode-retry"
+                  >
+                    Try again
+                  </Button>
+                </>
+              )}
             </div>
           ) : null}
 
