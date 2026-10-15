@@ -232,14 +232,32 @@ describe("cycle list", () => {
     expect(container.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
   });
 
-  it("keeps a new cycle the primary action only while nothing is live", () => {
-    renderList([
+  it("leads with a generated cycle again once nothing is live", () => {
+    const { container } = renderListIn([
       cycle({ id: "draft-1" }),
       cycle({ id: "done-1", status: "completed" }),
     ]);
-    expect(screen.getByTestId("new-cycle-link").getAttribute("data-variant")).toBe(
-      "primary",
+    const generate = screen.getByTestId("generate-cycle");
+    expect(generate.textContent).toContain("Generate a new cycle");
+    const manual = screen.getByTestId("new-cycle-link");
+    expect(manual.textContent).toContain("Plan manually");
+    expect(manual.getAttribute("data-variant")).toBe("plain");
+    expect(container.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  it("offers a generated cycle after the only one was ended", () => {
+    renderList([cycle({ id: "ended-1", status: "archived" })]);
+    expect(screen.getByTestId("no-live-cycle")).toBeDefined();
+    expect(screen.getByTestId("generate-cycle").textContent).toContain(
+      "Generate a new cycle",
     );
+    expect(screen.getByTestId("cycle-card-ended-1")).toBeDefined();
+  });
+
+  it("offers no generated cycle beside one still running", () => {
+    renderList([cycle({ id: "live-1", status: "active", ...RUNNING })]);
+    expect(screen.queryByTestId("generate-cycle")).toBeNull();
+    expect(screen.queryByTestId("no-live-cycle")).toBeNull();
   });
 
   it("does not push a new cycle over the one still running", () => {
