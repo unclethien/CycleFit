@@ -647,20 +647,19 @@ async function assertExercisesExist(
 }
 
 /**
- * Flattens the day/group/exercise tree into its three tables.
+ * The stored estimate for each day of a plan, by day offset.
  *
- * Position is assigned from array order here rather than being carried on the
- * wire: it is a property of where a thing sits in the tree, and a client-sent
- * position could disagree with the order the client itself displayed.
+ * Counts warm-up sets for the main patterns, so it needs each exercise's role,
+ * read from the same rank-1 pattern the planner uses. Throws when a day's
+ * estimate is past what the column holds, before anything is written.
  */
-async function writePlanTree(
+async function estimateDays(
   tx: TransactionRunner,
-  cycleId: string,
-  plan: CyclePlan,
-): Promise<void> {
+  days: CyclePlan["days"],
+): Promise<Map<number, number | null>> {
   const canonicalIds = [
     ...new Set(
-      plan.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),
+      days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseId)),
     ),
   ];
   const canonical = canonicalIds.length
@@ -672,9 +671,38 @@ async function writePlanTree(
   const laterality = new Map(
     canonical.map((exercise) => [exercise.id, exercise.laterality]),
   );
-  // The stored estimate counts warm-up sets for the main patterns, so it needs
-  // each exercise's role, read from the same rank-1 pattern the planner uses.
   const patternSlugs = await findPatternSlugs(canonicalIds, tx);
+
+  const estimates = new Map<number, number | null>();
+  for (const day of days) {
+    const minutes = estimateDayMinutes({
+      ...day,
+      exercises: day.exercises.map((exercise) => ({
+        ...exercise,
+        laterality: laterality.get(exercise.exerciseId),
+        patternBucket: bucketForSlug(patternSlugs.get(exercise.exerciseId)),
+      })),
+    });
+    if (!estimatedMinutesSchema.safeParse(minutes).success)
+      throw new InvalidPlanEstimateError();
+    estimates.set(day.dayOffset, minutes);
+  }
+  return estimates;
+}
+
+/**
+ * Flattens the day/group/exercise tree into its three tables.
+ *
+ * Position is assigned from array order here rather than being carried on the
+ * wire: it is a property of where a thing sits in the tree, and a client-sent
+ * position could disagree with the order the client itself displayed.
+ */
+async function writePlanTree(
+  tx: TransactionRunner,
+  cycleId: string,
+  plan: CyclePlan,
+): Promise<void> {
+  const estimates = await estimateDays(tx, plan.days);
   const dayIdByOffset = new Map<number, string>();
 
   const dayRows = plan.days.map((day) => {
@@ -687,29 +715,22 @@ async function writePlanTree(
       dayOffset: day.dayOffset,
       name: day.name,
       isRest: day.isRest,
-      estimatedMinutes: estimateDayMinutes({
-        ...day,
-        exercises: day.exercises.map((exercise) => ({
-          ...exercise,
-          laterality: laterality.get(exercise.exerciseId),
-          patternBucket: bucketForSlug(patternSlugs.get(exercise.exerciseId)),
-        })),
-      }),
+      estimatedMinutes: estimates.get(day.dayOffset) ?? null,
       notes: day.notes ?? null,
     };
   });
 
-  if (
-    dayRows.some(
-      (day) => !estimatedMinutesSchema.safeParse(day.estimatedMinutes).success,
-    )
-  ) {
-    throw new InvalidPlanEstimateError();
-  }
-
   await tx.insert(workoutDays).values(dayRows);
+  await writeDayChildren(tx, plan.days, dayIdByOffset);
+}
 
-  const groupRows = plan.days.flatMap((day) =>
+/** The groups and planned exercises of days whose rows already exist. */
+async function writeDayChildren(
+  tx: TransactionRunner,
+  days: CyclePlan["days"],
+  dayIdByOffset: ReadonlyMap<number, string>,
+): Promise<void> {
+  const groupRows = days.flatMap((day) =>
     day.groups.map((group, position) => ({
       id: group.id,
       workoutDayId: dayIdByOffset.get(day.dayOffset) as string,
@@ -723,7 +744,7 @@ async function writePlanTree(
 
   if (groupRows.length > 0) await tx.insert(exerciseGroups).values(groupRows);
 
-  const exerciseRows = plan.days.flatMap((day) => {
+  const exerciseRows = days.flatMap((day) => {
     // The 2 of an A2 — counted per group, so a superset numbers its own members
     // rather than inheriting the day's running order.
     const seenInGroup = new Map<string, number>();
