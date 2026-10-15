@@ -15,10 +15,13 @@ import {
 /**
  * What the engine says may be done next, and what may not be done yet.
  *
- * Blocked moves are listed rather than hidden: "why can I not do this?" is one
- * of the two questions the review exists to answer, and an action that
- * silently disappears reads as an app that forgot about it. They are muted
- * and carry their reasons; each scope is its own table, with a status column.
+ * Each scope is its own table, with a status column, and its rows are the
+ * moves that change something. Blocked moves are folded rather than dropped:
+ * "why can I not do this?" is one of the two questions the review exists to
+ * answer, and an action that silently disappears reads as an app that forgot
+ * about it. But a wall of moves nobody asked for buries the one that changes
+ * the plan, so each scope keeps its blocked moves, with their reasons, behind
+ * one closed "Why not other changes?" disclosure.
  *
  * Order is the server's — `allowed_actions.position` — so the same review reads
  * the same way every time it is opened, rather than in whatever order a
@@ -92,9 +95,13 @@ function ActionRow({
               </p>
             ))}
         </div>
-        <span className="nx-label" data-tone={action.blocked ? undefined : "ok"}>
-          {action.blocked ? "Blocked" : "Ready"}
-        </span>
+        {/* A blocked move sits inside the disclosure that already says it is
+            not on offer, so only a ready one carries a status. */}
+        {action.blocked ? null : (
+          <span className="nx-label" data-tone="ok">
+            Ready
+          </span>
+        )}
       </div>
       {candidates.length === 0 ? null : (
         <ul
@@ -131,12 +138,26 @@ export function ReviewActions({
   /** Exercise id to name, from the review's own metrics. */
   exerciseNames: ReadonlyMap<string, string>;
 }) {
-  const groups = ALLOWED_ACTION_SCOPES.map((scope) => ({
-    scope,
-    actions: actions.filter((action) => action.scope === scope),
-  })).filter((group) => group.actions.length > 0);
+  const groups = ALLOWED_ACTION_SCOPES.map((scope) => {
+    const inScope = actions.filter((action) => action.scope === scope);
+    return {
+      scope,
+      ready: inScope.filter((action) => !action.blocked),
+      blocked: inScope.filter((action) => action.blocked),
+    };
+  }).filter((group) => group.ready.length + group.blocked.length > 0);
 
   if (groups.length === 0) return null;
+
+  const row = (action: AllowedActionView) => (
+    <ActionRow
+      key={action.id}
+      action={action}
+      exerciseName={
+        action.exerciseId === null ? undefined : exerciseNames.get(action.exerciseId)
+      }
+    />
+  );
 
   return (
     <>
@@ -147,23 +168,24 @@ export function ReviewActions({
           data-testid={`review-actions-${group.scope}`}
         >
           <h2 className="nx-box-head">{ALLOWED_ACTION_SCOPE_LABELS[group.scope]}</h2>
-          <div className="nx-ledger-colrow" aria-hidden="true">
-            <span>Move</span>
-            <span>Status</span>
-          </div>
-          <ul>
-            {group.actions.map((action) => (
-              <ActionRow
-                key={action.id}
-                action={action}
-                exerciseName={
-                  action.exerciseId === null
-                    ? undefined
-                    : exerciseNames.get(action.exerciseId)
-                }
-              />
-            ))}
-          </ul>
+          {group.ready.length === 0 ? null : (
+            <>
+              <div className="nx-ledger-colrow" aria-hidden="true">
+                <span>Move</span>
+                <span>Status</span>
+              </div>
+              <ul>{group.ready.map(row)}</ul>
+            </>
+          )}
+          {group.blocked.length === 0 ? null : (
+            <details
+              className="nx-fold nx-move-why"
+              data-testid={`review-actions-${group.scope}-blocked`}
+            >
+              <summary>Why not other changes?</summary>
+              <ul>{group.blocked.map(row)}</ul>
+            </details>
+          )}
         </section>
       ))}
     </>

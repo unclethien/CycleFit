@@ -54,7 +54,7 @@ export function ReviewSummaryTiles({ review }: { review: CycleReviewView }) {
       */}
       {deferredSets === 0 ? null : (
         <p className="nx-review-deferred" data-testid="review-tile-deferred">
-          {deferredSets} sets deferred by time budgets
+          {deferredSets} {deferredSets === 1 ? "set" : "sets"} skipped to fit your time
         </p>
       )}
     </div>

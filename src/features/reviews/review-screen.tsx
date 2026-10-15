@@ -242,7 +242,7 @@ export function ReviewScreen({
               onClick={() => void compute.mutateAsync().catch(() => undefined)}
               data-testid="compute-review"
             >
-              {compute.isPending ? "Measuring…" : "Compute review"}
+              {compute.isPending ? "Measuring…" : "See how it went"}
             </Button>
           </div>
         </section>
@@ -346,7 +346,7 @@ export function ReviewScreen({
                       onClick={() => void aiPlan.mutateAsync().catch(() => undefined)}
                       data-testid="use-ai-plan"
                     >
-                      {aiPlan.isPending ? "Planning…" : "Ask AI to plan the next cycle"}
+                      {aiPlan.isPending ? "Planning…" : "Let the coach plan it"}
                     </Button>
                   ) : null}
                   <Button
@@ -356,7 +356,7 @@ export function ReviewScreen({
                     onClick={() => void plan.mutateAsync().catch(() => undefined)}
                     data-testid="use-deterministic-plan"
                   >
-                    {plan.isPending ? "Planning…" : "Use deterministic plan"}
+                    {plan.isPending ? "Planning…" : "Plan next cycle"}
                   </Button>
                 </>
               ) : (

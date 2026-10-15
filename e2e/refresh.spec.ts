@@ -160,11 +160,13 @@ test.describe("rotating an exercise the user does not enjoy", () => {
       await page.getByTestId("compute-review").click();
       await expect(page.getByTestId("review-tiles")).toBeVisible({ timeout: 30_000 });
 
-      // Listed rather than hidden: "why is my plan the same as last time?" is
-      // a question the review exists to answer.
-      const offer = page.getByTestId(/^review-action-refresh_exercise-/).first();
+      // Folded rather than hidden: "why is my plan the same as last time?" is
+      // a question the review exists to answer, behind the scope's one "why".
+      const why = page.getByTestId("review-actions-exercise-blocked");
+      await why.getByText("Why not other changes?").click();
+      const offer = why.getByTestId(/^review-action-refresh_exercise-/).first();
       await expect(offer).toBeVisible();
-      await expect(offer).toContainText("Blocked");
+      await expect(offer).toHaveAttribute("data-state", "blocked");
       await expect(offer).toContainText("You asked to keep the same exercises");
       await expect(offer.getByTestId(/^refresh-candidate-/)).toHaveCount(0);
 

@@ -295,6 +295,7 @@ describe("review screen", () => {
     const { fetch } = renderScreen({ eligibility: { status: "ended" }, review: null });
 
     const button = await screen.findByTestId("compute-review");
+    expect(button.textContent).toBe("See how it went");
     // Nothing is measured by opening the screen: computing completes the cycle,
     // which is a decision and not a page load.
     expect(fetch.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
@@ -307,6 +308,34 @@ describe("review screen", () => {
     expect(screen.getByTestId("review-tile-set-completion").textContent).toBe("92%");
     expect(screen.getByTestId("review-tile-workouts").textContent).toBe("4 of 6");
     expect(screen.getByTestId("review-tile-records").textContent).toBe("2");
+    // No time budget set anything aside, so there is nothing to say about it.
+    expect(screen.queryByTestId("review-tile-deferred")).toBeNull();
+  });
+
+  it("says how many sets were skipped to fit the time, in the lifter's words", async () => {
+    const view = review();
+    view.metrics = { ...view.metrics, deferredSets: 3 };
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: view,
+    });
+
+    expect((await screen.findByTestId("review-tile-deferred")).textContent).toBe(
+      "3 sets skipped to fit your time",
+    );
+  });
+
+  it("counts one skipped set as one set", async () => {
+    const view = review();
+    view.metrics = { ...view.metrics, deferredSets: 1 };
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: view,
+    });
+
+    expect((await screen.findByTestId("review-tile-deferred")).textContent).toBe(
+      "1 set skipped to fit your time",
+    );
   });
 
   it("compares captured and completed targets from the same last session", async () => {
@@ -347,8 +376,9 @@ describe("review screen", () => {
     expect(within(card).getByTestId(`review-sets-${BENCH_ID}`).textContent).toContain(
       "11",
     );
-    expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toContain(
-      "1.5",
+    // Effort in the lifter's words, never the engine's abbreviation.
+    expect(within(card).getByTestId(`review-effort-${BENCH_ID}`).textContent).toBe(
+      "1.5 reps left",
     );
     expect(within(card).getByTestId(`review-stalls-${BENCH_ID}`).textContent).toBe("0");
     // The engine hands over a template and its arguments; the sentence is made here.
@@ -402,7 +432,7 @@ describe("review screen", () => {
     expect(within(card).queryByTestId(`review-why-${BENCH_ID}`)).toBeNull();
   });
 
-  it("groups the moves by what they apply to and prints why a blocked one is", async () => {
+  it("groups the moves by what they apply to and keeps blocked ones behind one why", async () => {
     renderScreen({
       eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
       review: review({
@@ -447,13 +477,92 @@ describe("review screen", () => {
     expect(ready.textContent).toContain("Bench press");
     expect(ready.getAttribute("data-state")).not.toBe("blocked");
 
+    // A move that changes something is a row of its own, outside any fold.
+    expect(ready.closest("details")).toBeNull();
+
+    // A blocked one is not a row: it waits, with its reason, behind the
+    // scope's one "why" disclosure, which starts closed.
     const blocked = screen.getByTestId("review-action-introduce_inspiration_exercise");
     expect(blocked.getAttribute("data-state")).toBe("blocked");
     expect(blocked.textContent).toContain("The inspiration inbox is not built yet.");
+    const why = screen.getByTestId("review-actions-cycle-blocked");
+    expect(blocked.closest("details")).toBe(why);
+    expect((why as HTMLDetailsElement).open).toBe(false);
+    expect(why.querySelector("summary")?.textContent).toBe("Why not other changes?");
+    // The fold already says these are not on offer; no row repeats it.
+    expect(blocked.textContent).not.toContain("Blocked");
 
     expect(
       screen.getByTestId(`review-action-shorten_workout-${DAY_ID}`).textContent,
     ).toContain("Shorten the workout");
+  });
+
+  it("lists every blocked move of a scope under its one disclosure", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review({
+        actions: [
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a006",
+            action: "keep",
+            blocked: true,
+            reasonCode: "no_change_needed",
+            explanation: "Nothing in this cycle calls for that change.",
+            blockingReasons: [
+              {
+                reasonCode: "no_change_needed",
+                explanation: "Nothing in this cycle calls for that change.",
+              },
+            ],
+          }),
+          action(),
+          action({
+            id: "01936b3c-0000-7000-8000-00000000a007",
+            action: "decrease_weight",
+            blocked: true,
+            reasonCode: "no_change_needed",
+            explanation: "Nothing in this cycle calls for that change.",
+            blockingReasons: [
+              {
+                reasonCode: "pain_reported",
+                explanation: "You reported pain here.",
+              },
+            ],
+          }),
+        ],
+      }),
+    });
+
+    const box = await screen.findByTestId("review-actions-exercise");
+    const folds = box.querySelectorAll("details");
+    expect(folds).toHaveLength(1);
+    const why = within(box).getByTestId("review-actions-exercise-blocked");
+    expect(folds[0]).toBe(why);
+
+    // Each blocked move is named, with the exercise it is about and its reason.
+    const keep = within(why).getByTestId(`review-action-keep-${BENCH_ID}`);
+    expect(keep.textContent).toContain("Keep the same targets");
+    expect(keep.textContent).toContain("Bench press");
+    expect(keep.textContent).toContain("Nothing in this cycle calls for that change.");
+    const deload = within(why).getByTestId(`review-action-decrease_weight-${BENCH_ID}`);
+    expect(deload.textContent).toContain("Deload");
+    expect(deload.textContent).toContain("You reported pain here.");
+
+    // The one ready move stays a row of the box, with its status, outside the fold.
+    const ready = within(box).getByTestId(`review-action-increase_weight-${BENCH_ID}`);
+    expect(ready.closest("details")).toBeNull();
+    expect(ready.textContent).toContain("Ready");
+  });
+
+  it("leaves a scope with nothing blocked without a disclosure", async () => {
+    renderScreen({
+      eligibility: { status: "reviewed", reviewId: REVIEW_ID, stale: false },
+      review: review(),
+    });
+
+    const box = await screen.findByTestId("review-actions-exercise");
+    expect(box.querySelector("details")).toBeNull();
+    expect(screen.queryByTestId("review-actions-exercise-blocked")).toBeNull();
   });
 
   it("offers a refresh and withholds the next cycle while the numbers are behind", async () => {
@@ -480,6 +589,7 @@ describe("review screen", () => {
     });
 
     const plan = await screen.findByTestId("use-deterministic-plan");
+    expect(plan.textContent).toBe("Plan next cycle");
     expect((plan as HTMLButtonElement).disabled).toBe(false);
     plan.click();
 
@@ -510,9 +620,11 @@ describe("review screen", () => {
     );
 
     const ask = await screen.findByTestId("use-ai-plan");
-    expect(ask.textContent).toContain("Ask AI to plan the next cycle");
+    expect(ask.textContent).toBe("Let the coach plan it");
     // The engine's plan stays on offer beside it.
-    expect(screen.getByTestId("use-deterministic-plan")).toBeDefined();
+    expect(screen.getByTestId("use-deterministic-plan").textContent).toBe(
+      "Plan next cycle",
+    );
 
     ask.click();
 
