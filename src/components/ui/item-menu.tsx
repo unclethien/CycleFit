@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+
 import { Icon, type IconName } from "@/components/icon";
 import { Row } from "@/components/nx";
 import { openSheet } from "@/features/ui/sheet-store";
@@ -20,6 +22,8 @@ export type ItemMenuAction = {
 export type ItemMenuProps = {
   /** The item's name: the sheet's heading and the trigger's accessible name. */
   item: string;
+  /** The trigger's accessible name when "More actions for <item>" reads wrong. */
+  label?: string;
   actions: readonly ItemMenuAction[];
   disabled?: boolean;
   /** Stamps the trigger. */
@@ -35,7 +39,9 @@ export type ItemMenuProps = {
  * before the picked action runs, and Escape, the backdrop or a swipe closes it
  * with nothing run.
  */
-export function ItemMenu({ item, actions, disabled, testId }: ItemMenuProps) {
+export function ItemMenu({ item, label, actions, disabled, testId }: ItemMenuProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
+
   if (actions.length === 0) return null;
 
   const open = () => {
@@ -53,6 +59,10 @@ export function ItemMenu({ item, actions, disabled, testId }: ItemMenuProps) {
               testId={action.testId ?? `item-menu-${action.key}`}
               onClick={() => {
                 close();
+                // Back on the trigger before the action runs, so a sheet the
+                // action opens returns focus here rather than to this row,
+                // which is gone by the time that sheet closes.
+                trigger.current?.focus({ preventScroll: true });
                 action.onSelect();
               }}
             />
@@ -64,9 +74,10 @@ export function ItemMenu({ item, actions, disabled, testId }: ItemMenuProps) {
 
   return (
     <button
+      ref={trigger}
       type="button"
       className="nx-iconbtn"
-      aria-label={`More actions for ${item}`}
+      aria-label={label ?? `More actions for ${item}`}
       aria-haspopup="dialog"
       disabled={disabled}
       data-testid={testId}

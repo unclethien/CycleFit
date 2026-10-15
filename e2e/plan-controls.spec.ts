@@ -13,6 +13,7 @@ import {
   submitOnboarding,
 } from "./support/onboarding";
 import { E2E_DATABASE_URL, resetIdentity } from "./support/reset-database";
+import { openPlanChange, openPlanChangeMenu } from "./support/plan-change";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
 /**
@@ -317,6 +318,7 @@ test.describe("plan controls in a browser", () => {
       const { cycleId } = await buildAndActivate(page, ["Full body A"]);
 
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChange(page, "plan-change-reset");
       await page.getByTestId("reset-plan-begin").click();
 
       // --- the first step promises the plan is still the live one ----------
@@ -396,6 +398,7 @@ test.describe("plan controls in a browser", () => {
 
       // --- the reset explains the block rather than hiding ------------------
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChange(page, "plan-change-reset");
       await page.getByTestId("reset-plan-begin").click();
       await expect(page.getByTestId("reset-plan-error")).toContainText(
         "A workout has already started.",
@@ -582,6 +585,7 @@ test.describe("plan controls in a browser", () => {
       const second = planDate(startsOn, 8);
 
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChange(page, "plan-change-swap");
       await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
 
       // --- nothing to preview until both dates are named -------------------
@@ -598,10 +602,6 @@ test.describe("plan controls in a browser", () => {
       await expect(page.getByTestId("swap-days-review")).toBeVisible({
         timeout: 20_000,
       });
-      const moves = page.getByTestId("swap-days-moves");
-      await expect(moves).toContainText(`Full body B: ${from} → ${to}`);
-      await expect(moves).toContainText(`Rest day: ${to} → ${from}`);
-      // Every weekday is available and neither date has passed, so there is no
       // Said from the plan's today, which onboarding set to this browser's zone.
       const today = await page.evaluate(() => {
         const now = new Date();
@@ -610,6 +610,10 @@ test.describe("plan controls in a browser", () => {
           .slice(0, 10);
       });
       const [from, to] = [formatMoveDate(first, today), formatMoveDate(second, today)];
+      const moves = page.getByTestId("swap-days-moves");
+      await expect(moves).toContainText(`Full body B: ${from} → ${to}`);
+      await expect(moves).toContainText(`Rest day: ${to} → ${from}`);
+      // Every weekday is available and neither date has passed, so there is no
       // exception to confirm and no workout sent backwards.
       await expect(page.getByTestId("swap-days-acknowledge")).toHaveCount(0);
       await expect(page.getByTestId("swap-lands-in-past")).toHaveCount(0);
@@ -681,6 +685,7 @@ test.describe("plan controls in a browser", () => {
       const restDay = planDate(startsOn, 8);
 
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChange(page, "plan-change-swap");
       await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
       await page.getByTestId("swap-first").click();
       await page.getByTestId(`pick-swap-first-${today}`).click();
@@ -768,6 +773,7 @@ test.describe("plan controls in a browser", () => {
       );
 
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChange(page, "plan-change-swap");
       await expect(page.getByTestId("swap-days")).toBeVisible({ timeout: 20_000 });
       // Explained rather than silently missing from the list.
       await expect(page.getByTestId("swap-days-started")).toContainText(
@@ -805,7 +811,7 @@ test.describe("plan controls in a browser", () => {
 
       // --- a workout under way holds the plan, and the screen says why ------
       await page.goto(`/plan/${cycleId}`);
-      await page.getByTestId("plan-end-begin").click();
+      await openPlanChange(page, "plan-end-begin");
       await page.getByTestId("plan-end-confirmed").click();
       await expect(page.getByTestId("plan-exit-error")).toContainText(
         "workout in progress",
@@ -820,6 +826,8 @@ test.describe("plan controls in a browser", () => {
       await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
 
       await page.goto(`/plan/${cycleId}`);
+      await openPlanChangeMenu(page);
+      await expect(page.getByTestId("plan-end-begin")).toBeVisible();
       await expect(page.getByTestId("plan-delete-begin")).toHaveCount(0);
       await page.getByTestId("plan-end-begin").click();
       await expect(page.getByTestId("plan-end-confirm")).toContainText(
@@ -864,7 +872,7 @@ test.describe("plan controls in a browser", () => {
       const { cycleId } = await buildAndActivate(page, ["Full body A"]);
 
       await page.goto(`/plan/${cycleId}`);
-      await page.getByTestId("plan-delete-begin").click();
+      await openPlanChange(page, "plan-delete-begin");
       await expect(page.getByTestId("plan-delete-confirm")).toContainText(
         "can't be undone",
       );
@@ -997,6 +1005,7 @@ test.describe("rewriting the days ahead with a model", () => {
 
       // --- the planner redraws what is left, and the page says what changes -
       await useScenario("week_plan");
+      await openPlanChange(page, "plan-change-rewrite");
       await page.getByTestId("rewrite-remaining-begin").click();
       await expect(page.getByTestId("rewrite-remaining-confirm")).toContainText(
         "Rewrite 2 workouts",

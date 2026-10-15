@@ -3346,6 +3346,12 @@
   }
 
   /* ------------------------------------------------- reset, swap boxes -- */
+  /* A plan change opened from the header's ⋯: its box, and the rewrite's
+     list of changes under it. */
+  .nx-plan-flow {
+    display: grid;
+    gap: 16px;
+  }
   .nx-control-body {
     display: grid;
     justify-items: start;

@@ -216,9 +216,7 @@ export function CycleEditor({
   cycle,
   aiEnabled = false,
   unitSystem = "imperial",
-  resetControl = null,
-  swapControl = null,
-  rewriteControl = null,
+  changeMenu = null,
   exitControl = null,
   coachEntry = null,
   firstCycle = cycle?.firstCycle ?? false,
@@ -237,25 +235,16 @@ export function CycleEditor({
    */
   unitSystem?: UnitSystem;
   /**
-   * The reset control for an active cycle, mounted by the page because it needs
-   * the offline queue's provider and the editor itself does not.
+   * The header's one ⋯ for an active cycle: swap, rewrite, reset, end and
+   * delete, each opening its flow in a sheet. Mounted by the page because only
+   * it knows which of them the plan can offer, and the flows need the offline
+   * queue's provider, which the editor itself does not.
    */
-  resetControl?: ReactNode;
+  changeMenu?: ReactNode;
   /**
-   * The swap control for an active cycle, mounted by the page for the same
-   * reason the reset one is: it needs the offline queue's provider.
-   */
-  swapControl?: ReactNode;
-  /**
-   * The rewrite of the days still ahead, mounted by the page for the same
-   * reason: it needs the offline queue's provider, and only the page knows
-   * whether any day is left to replace.
-   */
-  rewriteControl?: ReactNode;
-  /**
-   * End and delete for a live or ended plan, mounted by the page: it knows
-   * whether anything was logged on the plan, and the control needs the offline
-   * queue's provider.
+   * Delete for an ended plan, mounted by the page for the same reasons: it
+   * knows whether anything was logged on the plan, and the control needs the
+   * offline queue's provider.
    */
   exitControl?: ReactNode;
   /** The coach entry point, when this deployment has a coach to enter. */
@@ -683,6 +672,7 @@ export function CycleEditor({
             Not started yet
           </span>
         ) : null}
+        {cycle?.status === "active" ? changeMenu : null}
       </header>
 
       <div className="grid gap-4">
@@ -739,15 +729,7 @@ export function CycleEditor({
 
         {cycle !== undefined ? coachEntry : null}
 
-        {cycle?.status === "active" ? resetControl : null}
-
-        {cycle?.status === "active" ? swapControl : null}
-
-        {cycle?.status === "active" ? rewriteControl : null}
-
-        {cycle?.status === "active" || cycle?.status === "archived"
-          ? exitControl
-          : null}
+        {cycle?.status === "archived" ? exitControl : null}
 
         <FormProvider {...form}>
           <form
@@ -833,7 +815,6 @@ export function CycleEditor({
               {/* The cycle as a history read top to bottom: each plan week a
                   rail, each day a node on it, the workout days boxes off it. */}
               {weeks.map((week, index) => {
-                          unitSystem={unitSystem}
                 const range = weekRange(startsOn, week);
                 return (
                   <section
@@ -852,6 +833,7 @@ export function CycleEditor({
                           key={`${layout}-${dayIndex}`}
                           dayIndex={dayIndex}
                           startsOn={startsOn ?? ""}
+                          unitSystem={unitSystem}
                           exerciseNames={exerciseNames}
                           lateralities={lateralities}
                           modalities={modalities}

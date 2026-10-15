@@ -13,6 +13,7 @@ import {
   fillYourWeek,
   submitOnboarding,
 } from "./support/onboarding";
+import { openPlanChange } from "./support/plan-change";
 import { resetIdentity } from "./support/reset-database";
 import { addVirtualAuthenticator } from "./support/virtual-authenticator";
 
@@ -127,6 +128,7 @@ test("rewrite preview and diff", async ({ page }) => {
     // Nothing is logged: today is part of what a rewrite covers.
     await useScenario("week_plan");
     await page.goto(`/plan/${cycleId}`);
+    await openPlanChange(page, "plan-change-rewrite");
     await expect(page.getByTestId("rewrite-remaining")).toBeVisible({
       timeout: 20_000,
     });

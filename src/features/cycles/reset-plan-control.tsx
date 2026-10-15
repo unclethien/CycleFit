@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -43,10 +43,13 @@ export function ResetPlanControl({
   cycleId,
   revision,
   aiEnabled = false,
+  onBusyChange,
 }: {
   cycleId: string;
   revision: number;
   aiEnabled?: boolean;
+  /** Told when a request starts and settles, so a sheet holding this can refuse to close mid-request. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -55,6 +58,7 @@ export function ResetPlanControl({
   const [requestId, setRequestId] = useState<string | null>(null);
   const [replacement, setReplacement] = useState<ReplacementDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
 
   const availability = planControlAvailability(state);

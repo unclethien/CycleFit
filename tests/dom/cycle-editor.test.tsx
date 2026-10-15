@@ -259,6 +259,32 @@ describe("cycle editor", () => {
     expect(screen.queryByTestId("stub-coach")).toBeNull();
   });
 
+  it("puts a live plan's changes in the header's one menu, and an ended plan's in its body", () => {
+    const menu = <button data-testid="stub-change-menu">More actions</button>;
+    const exit = <section data-testid="stub-exit">Delete plan</section>;
+
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor cycle={activeCycle()} changeMenu={menu} exitControl={exit} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("stub-change-menu").closest("header")).not.toBeNull();
+    expect(screen.queryByTestId("stub-exit")).toBeNull();
+    unmount();
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CycleEditor
+          cycle={{ ...activeCycle(), status: "archived" }}
+          changeMenu={menu}
+          exitControl={exit}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("stub-change-menu")).toBeNull();
+    expect(screen.getByTestId("stub-exit").closest("header")).toBeNull();
+  });
+
   it("starts from fourteen empty days", () => {
     renderEditor();
 
