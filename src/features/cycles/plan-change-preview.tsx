@@ -1,3 +1,5 @@
+import { formatMoveDate } from "@/features/cycles/move-date";
+import { formatDateRange } from "@/lib/cycles/describe";
 import type {
   EditPreview,
   PlanEditChange,
@@ -13,7 +15,9 @@ import type {
  * the Today card, the plan screen and a coach proposal reads the same way. It
  * renders only what the preview carries: nothing here recomputes a date, a
  * rotation or a target, because a screen that derives its own numbers can
- * disagree with the ones about to be written.
+ * disagree with the ones about to be written. Dates are only put into words,
+ * one way everywhere ("Push: today → Thu, Oct 16"), against the preview's own
+ * `today`.
  */
 
 /** Where an edit's values came from — different authority, said out loud. */
@@ -38,19 +42,18 @@ export function SkipPreviewDetails({
   testId?: string;
 }) {
   const consecutive = preview.consecutiveWorkouts[0];
+  const date = (value: string) => formatMoveDate(value, preview.today);
   return (
     <>
       <ul className="nx-moves" data-testid={testId}>
         {preview.moves.map((move) => (
-          <li key={move.workoutDayId}>
-            {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
-            {move.toDate}
-          </li>
+          <li key={move.workoutDayId}>{moveLine(move, date)}</li>
         ))}
       </ul>
       {consecutive ? (
         <p className="nx-moves-note">
-          This makes {consecutive.days} workouts in a row from {consecutive.startsOn}.
+          This makes {consecutive.days} workouts in a row from{" "}
+          {date(consecutive.startsOn)}.
         </p>
       ) : null}
     </>
@@ -75,14 +78,12 @@ export function SwapPreviewDetails({
   testId?: string;
 }) {
   const intoPast = preview.moves.filter((move) => move.landsInPast);
+  const date = (value: string) => formatMoveDate(value, preview.today);
   return (
     <>
       <ul className="nx-moves" data-testid={testId}>
         {preview.moves.map((move) => (
-          <li key={move.workoutDayId}>
-            {move.isRest ? "Rest day" : (move.name ?? "Workout")}: {move.fromDate} →{" "}
-            {move.toDate}
-          </li>
+          <li key={move.workoutDayId}>{moveLine(move, date)}</li>
         ))}
       </ul>
       {intoPast.map((move) => (
@@ -91,19 +92,29 @@ export function SwapPreviewDetails({
           className="nx-moves-warn"
           data-testid="swap-lands-in-past"
         >
-          {move.name ?? "Workout"} moves back to {move.toDate}, a date that has already
-          passed. You cannot train it on that day — this is a swap, not a shift.
+          {move.name ?? "Workout"} moves back to {date(move.toDate)}, a date that has
+          already passed. You cannot train it on that day — this is a swap, not a shift.
         </p>
       ))}
     </>
   );
 }
 
+/** `Push: today → Thu, Oct 16`: one line per day that moves. */
+function moveLine(
+  move: { name: string | null; isRest: boolean; fromDate: string; toDate: string },
+  date: (value: string) => string,
+): string {
+  const day = move.isRest ? "Rest day" : (move.name ?? "Workout");
+  return `${day}: ${date(move.fromDate)} → ${date(move.toDate)}`;
+}
+
 export function ResetPreviewDetails({ preview }: { preview: ResetPreview }) {
+  const dates = formatDateRange(preview.currentStartsOn, preview.currentEndsOn);
   return (
     <p className="nx-moves-note">
-      Your current plan ({preview.currentStartsOn} – {preview.currentEndsOn}) stays in
-      place until you approve a replacement. Nothing is archived yet.
+      Your current plan ({dates}) stays in place until you approve a replacement.
+      Nothing is archived yet.
     </p>
   );
 }

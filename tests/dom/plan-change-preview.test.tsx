@@ -1,0 +1,160 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import {
+  ResetPreviewDetails,
+  SkipPreviewDetails,
+  SwapPreviewDetails,
+} from "@/features/cycles/plan-change-preview";
+import { dayDate, formatDateRange } from "@/lib/cycles/describe";
+import type {
+  ResetPreview,
+  RestDayPreview,
+  SwapPreview,
+} from "@/lib/cycles/plan-change-client";
+
+/*
+ * How a plan change dates its moves. Every preview says a date the same way:
+ * "today" and "tomorrow" in words, any other day as its weekday and date, and
+ * never the ISO form the server sends.
+ */
+
+const CYCLE_ID = "01936b3c-0000-7000-8000-0000000000c1";
+const DAY = (n: number) => `01936b3c-0000-7000-8000-0000000000d${String(n)}`;
+const TODAY = "2026-10-14";
+
+const base = {
+  cycleId: CYCLE_ID,
+  expectedRevision: 3,
+  contextHash: "b".repeat(64),
+  today: TODAY,
+  previewOnly: true as const,
+};
+
+function skip(overrides: Partial<RestDayPreview> = {}): RestDayPreview {
+  return {
+    ...base,
+    kind: "skip",
+    restDayId: DAY(2),
+    moves: [
+      {
+        workoutDayId: DAY(0),
+        name: "Push",
+        isRest: false,
+        fromDate: TODAY,
+        toDate: "2026-10-15",
+      },
+      {
+        workoutDayId: DAY(1),
+        name: "Pull",
+        isRest: false,
+        fromDate: "2026-10-15",
+        toDate: "2026-10-16",
+      },
+      {
+        workoutDayId: DAY(2),
+        name: null,
+        isRest: true,
+        fromDate: "2026-10-16",
+        toDate: TODAY,
+      },
+    ],
+    unavailableDates: [],
+    consecutiveWorkouts: [],
+    requiresAvailabilityConfirmation: false,
+    ...overrides,
+  };
+}
+
+function swap(landsInPast = false): SwapPreview {
+  return {
+    ...base,
+    kind: "swap",
+    dates: ["2026-10-12", "2026-10-20"],
+    moves: [
+      {
+        workoutDayId: DAY(0),
+        name: "Legs",
+        isRest: false,
+        fromOffset: 0,
+        toOffset: 8,
+        fromDate: "2026-10-20",
+        toDate: "2026-10-12",
+        landsInPast,
+      },
+      {
+        workoutDayId: DAY(1),
+        name: null,
+        isRest: true,
+        fromOffset: 8,
+        toOffset: 0,
+        fromDate: "2026-10-12",
+        toDate: "2026-10-20",
+        landsInPast: false,
+      },
+    ],
+    unavailableDates: [],
+    requiresAvailabilityConfirmation: false,
+  };
+}
+
+describe("plan change previews", () => {
+  it("says a rest day's moves relative to today, in words", () => {
+    render(<SkipPreviewDetails preview={skip()} testId="moves" />);
+
+    const moves = screen.getByTestId("moves").textContent ?? "";
+    expect(moves).toContain("Push: today → tomorrow");
+    expect(moves).toContain(`Pull: tomorrow → ${dayDate("2026-10-16", 0)}`);
+    expect(moves).toContain(`Rest day: ${dayDate("2026-10-16", 0)} → today`);
+    expect(moves).not.toContain("2026-");
+  });
+
+  it("dates a run of workouts the same way as its moves", () => {
+    render(
+      <SkipPreviewDetails
+        preview={skip({
+          consecutiveWorkouts: [
+            { startsOn: "2026-10-15", endsOn: "2026-10-18", days: 4 },
+          ],
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByText("This makes 4 workouts in a row from tomorrow."),
+    ).toBeDefined();
+  });
+
+  it("dates both directions of a swap, and the passed date it warns about", () => {
+    render(<SwapPreviewDetails preview={swap(true)} testId="swap" />);
+
+    const moves = screen.getByTestId("swap").textContent ?? "";
+    const passed = dayDate("2026-10-12", 0);
+    const later = dayDate("2026-10-20", 0);
+    expect(moves).toContain(`Legs: ${later} → ${passed}`);
+    expect(moves).toContain(`Rest day: ${passed} → ${later}`);
+    expect(moves).not.toContain("2026-");
+
+    const warning = screen.getByTestId("swap-lands-in-past").textContent ?? "";
+    expect(warning).toContain(
+      `Legs moves back to ${passed}, a date that has already passed`,
+    );
+  });
+
+  it("dates the plan a reset keeps in place as a range, not ISO dates", () => {
+    const preview: ResetPreview = {
+      ...base,
+      kind: "reset",
+      currentStartsOn: "2026-10-01",
+      currentEndsOn: "2026-10-14",
+      keepsCurrentPlan: true,
+      requiresReplacementApproval: true,
+    };
+    const { container } = render(<ResetPreviewDetails preview={preview} />);
+
+    const text = container.textContent ?? "";
+    expect(text).toContain(`(${formatDateRange("2026-10-01", "2026-10-14")})`);
+    expect(text).toContain("stays in place until you approve a replacement");
+    expect(text).not.toContain("2026-");
+  });
+});

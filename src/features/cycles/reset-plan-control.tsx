@@ -13,6 +13,7 @@ import {
   assertAccountCurrent,
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
+import { formatDateRange } from "@/lib/cycles/describe";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import {
   approvePlanChange,
@@ -182,8 +183,9 @@ export function ResetPlanControl({
         >
           <legend className="nx-control-title">Reset this plan</legend>
           <p>
-            Your current plan ({preview.currentStartsOn} – {preview.currentEndsOn})
-            stays in place until you approve a replacement. Nothing is archived yet.
+            Your current plan (
+            {formatDateRange(preview.currentStartsOn, preview.currentEndsOn)}) stays in
+            place until you approve a replacement. Nothing is archived yet.
           </p>
           <div className="nx-control-acts">
             <Button

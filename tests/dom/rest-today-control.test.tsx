@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatMoveDate } from "@/features/cycles/move-date";
 import { RestTodayControl } from "@/features/today/rest-today-control";
 import type { SnapshotTodayPlanPayload } from "@/lib/workouts/snapshot";
 
@@ -208,8 +209,11 @@ describe("RestTodayControl", () => {
 
     await user.click(screen.getByTestId("rest-today-preview"));
     const moves = await screen.findByTestId("rest-today-moves");
-    expect(moves.textContent).toContain("Upper: 2026-09-07 → 2026-09-08");
-    expect(moves.textContent).toContain("Rest day: 2026-09-09 → 2026-09-07");
+    // The preview is dated Sep 7: its moves are said from that day.
+    expect(moves.textContent).toContain("Upper: today → tomorrow");
+    expect(moves.textContent).toContain(
+      `Rest day: ${formatMoveDate("2026-09-09", "2026-09-07")} → today`,
+    );
 
     await user.click(screen.getByTestId("rest-today-confirm"));
     await screen.findByTestId("rest-today-done");

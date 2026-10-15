@@ -11,6 +11,7 @@ import {
   SelectRow,
   type SelectOption,
 } from "@/components/nx";
+import { formatMoveDate } from "@/features/cycles/move-date";
 import { SwapPreviewDetails } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
@@ -266,7 +267,7 @@ export function SwapDaysControl({
       setFirst(NONE);
       setSecond(NONE);
       setDone(
-        `Swapped ${applied.result.dates[0]} and ${applied.result.dates[1]}. Nothing else moved.`,
+        `Swapped ${formatMoveDate(applied.result.dates[0], applied.result.today)} and ${formatMoveDate(applied.result.dates[1], applied.result.today)}. Nothing else moved.`,
       );
       toast("Days swapped");
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });

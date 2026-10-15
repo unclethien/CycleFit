@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page, Response, Route } from "@playwright/test";
 import { Pool } from "pg";
 
+import { formatMoveDate } from "../src/features/cycles/move-date";
 import { register } from "./support/auth";
 import { CLIENT_ADDRESS, forwardedFor } from "./support/client-address";
 import { editorDayCount, seedEarlierCycle } from "./support/cycle-journey";
@@ -598,9 +599,17 @@ test.describe("plan controls in a browser", () => {
         timeout: 20_000,
       });
       const moves = page.getByTestId("swap-days-moves");
-      await expect(moves).toContainText(`Full body B: ${first} → ${second}`);
-      await expect(moves).toContainText(`Rest day: ${second} → ${first}`);
+      await expect(moves).toContainText(`Full body B: ${from} → ${to}`);
+      await expect(moves).toContainText(`Rest day: ${to} → ${from}`);
       // Every weekday is available and neither date has passed, so there is no
+      // Said from the plan's today, which onboarding set to this browser's zone.
+      const today = await page.evaluate(() => {
+        const now = new Date();
+        return new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
+          .toISOString()
+          .slice(0, 10);
+      });
+      const [from, to] = [formatMoveDate(first, today), formatMoveDate(second, today)];
       // exception to confirm and no workout sent backwards.
       await expect(page.getByTestId("swap-days-acknowledge")).toHaveCount(0);
       await expect(page.getByTestId("swap-lands-in-past")).toHaveCount(0);

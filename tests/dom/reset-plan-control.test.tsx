@@ -169,7 +169,8 @@ describe("ResetPlanControl", () => {
 
     await user.click(screen.getByTestId("reset-plan-begin"));
     const confirm = await screen.findByTestId("reset-plan-confirm");
-    expect(confirm.textContent).toContain("2026-09-07 – 2026-09-20");
+    expect(confirm.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(confirm.textContent).toContain("Sep 7 – Sep 20");
     expect(sent.map((call) => call.url)).toEqual([
       `/api/cycles/${CYCLE_ID}/changes/preview`,
     ]);
