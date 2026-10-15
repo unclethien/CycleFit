@@ -61,23 +61,38 @@ const LASTING_READINESS_PROBLEMS: ReadonlySet<WorkoutReadinessStatus> = new Set(
 /**
  * The one thing Today's status row says, or null when everything is quiet.
  *
- * Most urgent first: a sync problem needs a person, then a device that cannot
- * open today's workout offline, then the install hint, then the notification
+ * Most urgent first: a failed sync needs a person; then a phone that cannot
+ * open today's workout offline, which also carries the count of changes still
+ * waiting so neither is hidden; then the other sync words (saving, offline,
+ * pending); then the plain offline line, the install hint and the notification
  * prompt. Anything less urgent waits until the more urgent one clears.
  */
 export function pickTodayStatus(inputs: TodayStatusInputs): TodayStatus | null {
+  if (inputs.sync?.status === "failed") return syncStatus(inputs.sync);
+
   return (
+    readinessStatus(inputs.offline, inputs.readiness, inputs.sync) ??
     syncStatus(inputs.sync) ??
-    offlineStatus(inputs.offline, inputs.readiness) ??
+    offlineLine(inputs.offline, inputs.readiness) ??
     installStatus(inputs.install) ??
     pushStatus(inputs.push)
   );
 }
 
+const TONE_SEVERITY: Record<StatusRowTone, number> = { now: 0, warn: 1, failed: 2 };
+
+function moreSevere(a: StatusRowTone, b: StatusRowTone): StatusRowTone {
+  return TONE_SEVERITY[a] >= TONE_SEVERITY[b] ? a : b;
+}
+
+function changeCount(count: number): string {
+  return `${String(count)} ${count === 1 ? "change" : "changes"}`;
+}
+
 function syncStatus(sync: TodayStatusInputs["sync"]): TodayStatus | null {
   if (sync === null) return null;
 
-  const changes = `${String(sync.pendingCount)} ${sync.pendingCount === 1 ? "change" : "changes"}`;
+  const changes = changeCount(sync.pendingCount);
   switch (sync.status) {
     case "saved":
       return null;
@@ -100,23 +115,39 @@ function syncStatus(sync: TodayStatusInputs["sync"]): TodayStatus | null {
   }
 }
 
-function offlineStatus(
+/**
+ * The copy on this phone is short of ready. Changes still waiting to sync are
+ * said in the same line, so the readiness problem never hides them.
+ */
+function readinessStatus(
   offline: boolean,
   readiness: WorkoutReadinessStatus | null,
+  sync: TodayStatusInputs["sync"],
 ): TodayStatus | null {
   const problem = readiness === null ? undefined : READINESS_PROBLEMS[readiness];
   if (
-    problem !== undefined &&
-    readiness !== null &&
-    (offline || LASTING_READINESS_PROBLEMS.has(readiness))
+    problem === undefined ||
+    readiness === null ||
+    !(offline || LASTING_READINESS_PROBLEMS.has(readiness))
   ) {
-    return {
-      kind: "offline",
-      message: offline ? `Offline. ${problem.message}` : problem.message,
-      tone: problem.tone,
-    };
+    return null;
   }
 
+  const message = offline ? `Offline. ${problem.message}` : problem.message;
+  const waiting = sync !== null && sync.status !== "saved" && sync.pendingCount > 0;
+  if (!waiting) return { kind: "offline", message, tone: problem.tone };
+
+  return {
+    kind: "offline",
+    message: `${message} ${changeCount(sync.pendingCount)} waiting to sync.`,
+    tone: moreSevere(problem.tone, syncStatus(sync)?.tone ?? "warn"),
+  };
+}
+
+function offlineLine(
+  offline: boolean,
+  readiness: WorkoutReadinessStatus | null,
+): TodayStatus | null {
   if (!offline) return null;
   return {
     kind: "offline",

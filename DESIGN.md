@@ -515,7 +515,7 @@ A plan's header carries the one "Change plan" menu for every change to a live pl
 
 ### Status row
 
-One line for what is wrong with the screen, drawn as a label pill (`now` while work is in flight, ink while it waits, `danger` once it has failed) with at most one ghost button beside it. It is silent when nothing is wrong: no pill, no reserved space. Its live region is the screen's one polite live region and stays in the page, empty, so a message that arrives is announced once; the screen does not also toast the same thing. Today's sits at the foot of the screen and speaks for the most urgent of four things: a sync problem, a phone that cannot open today's workout offline, the install hint, the notification prompt.
+One line for what is wrong with the screen, drawn as a label pill (`now` while work is in flight, ink while it waits, `danger` once it has failed) with at most one ghost button beside it. It is silent when nothing is wrong: no pill, no reserved space. Its live region is the screen's one polite live region and stays in the page, empty, so a message that arrives is announced once; the screen does not also toast the same thing. Today's sits at the foot of the screen and speaks for the most urgent of five things: a failed sync, a phone that cannot open today's workout offline (which also counts any changes still waiting to sync, so the count is never hidden), the other sync words, the install hint, the notification prompt.
 
 ### Fold
 

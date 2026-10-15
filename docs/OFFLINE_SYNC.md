@@ -713,10 +713,13 @@ read completes the row stays silent rather than guess that an unread queue is
 empty (its `data-sync` reads `checking`). Logger says it once, in its header, for
 the whole workout; a set row carries no status of its own.
 
-The row speaks for one source at a time, most urgent first: the sync status
-above, then whether this device can open today's workout offline (§2 "Local
-readiness"), then the install hint, then the notification prompt. A less urgent
-source waits until the more urgent one clears. Online, only a lasting
+The row speaks for one source at a time, most urgent first: a failed sync,
+then whether this device can open today's workout offline (§2 "Local
+readiness"), then the rest of the sync status above, then the install hint, then
+the notification prompt. A readiness problem that is spoken while changes are
+still waiting appends their count to its line ("… 3 changes waiting to sync."),
+so offline readiness never hides them. A less urgent source waits until the more
+urgent one clears. Online, only a lasting
 readiness problem is spoken (a partial copy, or a check that failed): a missing
 or stale copy is what the next refresh fixes, so it is spoken when offline.
 [`pickTodayStatus`](../src/features/today/today-status-row.tsx) owns the order.
