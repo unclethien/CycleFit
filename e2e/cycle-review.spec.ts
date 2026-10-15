@@ -73,7 +73,7 @@ test.describe("reviewing a cycle and planning the next one", () => {
 
       // --- the plan list offers the same way in, as its one primary --------
       await page.goto("/plan");
-      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveText("Ended");
+      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveText("Finished");
       const review = page.getByTestId(`cycle-review-${cycleId}`);
       await expect(review).toBeVisible();
       await expect(review).toHaveAttribute("data-variant", "primary");

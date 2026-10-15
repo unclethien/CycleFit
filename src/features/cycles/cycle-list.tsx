@@ -18,7 +18,7 @@ type Stage = Status | "ended";
  * `/plan`: every cycle this user has, as boxes of rows by where each one
  * stands. The live cycle reads blue, the world's "now"; a finished one reads
  * green, work done; drafts and archived ones stay neutral. An active cycle
- * whose days are over is no longer "now": it reads Ended, and reviewing it is
+ * whose days are over is no longer "now": it reads Finished, and reviewing it is
  * the screen's one primary action, because the next cycle is built from it.
  *
  * A Server Component. The logger never reads its plan from here (it has the
@@ -169,7 +169,7 @@ const GROUPS: { title: string; stages: Stage[] }[] = [
 
 const LOOK: Record<Stage, { label: string; icon: IconName; tint?: string }> = {
   active: { label: "Active", icon: "calendar", tint: "var(--nx-now)" },
-  ended: { label: "Ended", icon: "calendar" },
+  ended: { label: "Finished", icon: "calendar" },
   draft: { label: "Draft", icon: "pencil" },
   completed: { label: "Completed", icon: "checkCircle", tint: "var(--nx-ok-fg)" },
   archived: { label: "Archived", icon: "folder" },
@@ -196,7 +196,7 @@ function count(n: number, noun: string): string {
  * what completes it. An archived (reset) cycle and a draft never do.
  *
  * `today` is the reader's own date, read in their profile's time zone the way
- * the review screen reads it, so a cycle is never called Ended (and offered
+ * the review screen reads it, so a cycle is never called Finished (and offered
  * for review) while its last day is still running where the reader is.
  */
 function isReviewable(cycle: CycleSummary, today: string): boolean {
