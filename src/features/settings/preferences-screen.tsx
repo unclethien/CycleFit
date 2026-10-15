@@ -97,6 +97,26 @@ const COACH_LENGTH_OPTIONS = [
   { value: "detailed", label: "Detailed" },
 ] as const;
 
+/** How the account signs in, read by the page on the server. */
+export type SignInMethods = { hasPassword: boolean; passkeys: number };
+
+/**
+ * The account row's line about signing in, from the account's real methods.
+ * Null when the page could not read them: the row then says nothing it cannot
+ * stand behind. The server refuses to remove an account's last method, so the
+ * bare fallback is otherwise there for safety, not for a state it expects.
+ */
+function describeSignIn(methods: SignInMethods | null): string {
+  if (methods === null) return "Tap to rename";
+  const { hasPassword, passkeys } = methods;
+  const keys = passkeys === 1 ? "a passkey" : `${passkeys} passkeys`;
+  if (hasPassword && passkeys > 0)
+    return `Signs in with a password and ${keys} · tap to rename`;
+  if (hasPassword) return "Signs in with a password · tap to rename";
+  if (passkeys > 0) return `Signs in with ${keys} · tap to rename`;
+  return "Tap to rename";
+}
+
 /** The rest stepper moves in quarter minutes; the field still takes any second. */
 const REST_STEP_SECONDS = 15;
 
@@ -105,8 +125,11 @@ export function PreferencesScreen({
   version,
   notice,
   pushEnabled = false,
+  signIn,
 }: {
   displayName: string;
+  /** Null when the page could not read them. */
+  signIn: SignInMethods | null;
   version: string;
   /** NOTICE.md as read by the route; null when the file is not shipped. */
   notice: string | null;
@@ -140,14 +163,14 @@ export function PreferencesScreen({
           <Row
             icon="personCircle"
             title={displayName}
-            subtitle="Signed in with a passkey · tap to rename"
+            subtitle={describeSignIn(signIn)}
             accessory="chevron"
             onClick={() => openAccountNameSheet(displayName)}
             testId="account-name"
           />
           <Row
             icon="key"
-            title="Passkeys and invites"
+            title="Sign-in and security"
             href="/settings/security"
             accessory="chevron"
             testId="security-link"

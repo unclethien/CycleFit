@@ -405,6 +405,7 @@ function SettingsDocument({ person }: { person: Person }) {
           displayName={person.displayName}
           version="0.1.0"
           notice={null}
+          signIn={{ hasPassword: true, passkeys: 0 }}
         />
         <StatsCard />
         <InspirationCard />
