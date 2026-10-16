@@ -101,6 +101,8 @@ export const resetPreviewSchema = z.object({
   kind: z.literal("reset"),
   currentStartsOn: localDate,
   currentEndsOn: localDate,
+  startsOn: localDate,
+  loggedWorkouts: z.int().min(0),
   keepsCurrentPlan: z.literal(true),
   requiresReplacementApproval: z.literal(true),
 });

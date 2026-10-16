@@ -48,6 +48,7 @@ export const scheduleWishSchema = z
  * | `requestedDates` | swap                               |
  * | `assignments`    | reschedule                         |
  * | `wish`           | reset, rewrite (requests only)     |
+ * | `startsOn`       | reset                              |
  *
  * `end` carries no field at all: what it does is the whole plan, and the
  * revision and context fingerprint pin which plan that is.
@@ -61,10 +62,18 @@ export const planControlPreviewSchema = z
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
     assignments: rescheduleAssignments.optional(),
+    /** The day a reset's replacement opens on; today when absent. */
+    startsOn: z.iso.date().optional(),
   })
   .superRefine((input, ctx) => {
     if (input.kind === "reset" && input.requestedDate !== undefined) {
       ctx.addIssue({ code: "custom", message: "Reset does not accept a target date." });
+    }
+    if (input.kind !== "reset" && input.startsOn !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reset accepts a start date.",
+      });
     }
     if (
       input.kind === "end" &&
@@ -151,8 +160,20 @@ export const planChangeRequestSchema = z
      * saw rather than whatever the conversation says later.
      */
     wish: scheduleWishSchema.optional(),
+    /**
+     * The day a reset's replacement opens on, recorded with the intent so
+     * drafting and approval plan and activate the day the user reviewed, and
+     * check it against today each time. Absent means the day it is drafted.
+     */
+    startsOn: z.iso.date().optional(),
   })
   .superRefine((request, ctx) => {
+    if (request.kind !== "reset" && request.startsOn !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reset accepts a start date.",
+      });
+    }
     if (request.kind === "skip" && (!request.requestedDate || request.draftId)) {
       ctx.addIssue({
         code: "custom",

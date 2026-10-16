@@ -240,6 +240,8 @@ describe("resetting a plan when the account changes", () => {
               kind: "reset",
               currentStartsOn: "2026-09-07",
               currentEndsOn: "2026-09-20",
+              startsOn: "2026-09-07",
+              loggedWorkouts: 0,
               keepsCurrentPlan: true,
               requiresReplacementApproval: true,
             },

@@ -56,7 +56,8 @@
  * Kai reset passes on — is answered by `week_plan` with the wish honoured when
  * it asks to "start with <focus>": the first trainable day takes that focus as
  * its name. `propose_reset` is the coach side of that journey: it proposes the
- * reset the server offered, carrying the scenario's own `wish`. `propose_end`
+ * reset the server offered, carrying the scenario's own `wish` and, when it
+ * names one, the `startsOn` day. `propose_end`
  * proposes ending the plan, which the server offers whenever the plan is active
  * and no workout is running.
  *
@@ -646,7 +647,12 @@ function answerFor(prompt, schemaName) {
         body: completion(
           reply({
             reply: scenario.reply,
-            proposal: { kind: "reset_plan", wish: scenario.wish ?? null },
+            proposal: {
+              kind: "reset_plan",
+              wish: scenario.wish ?? null,
+              // A day the scenario names from the dates the server offered.
+              startsOn: scenario.startsOn ?? null,
+            },
             proposalReason: "You asked for a fresh plan.",
           }),
         ),

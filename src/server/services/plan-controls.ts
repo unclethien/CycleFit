@@ -43,7 +43,7 @@ import {
 } from "@/server/services/coach-plan-proposal";
 import {
   loadPlanControlContext,
-  hasTrainedSession,
+  hasActiveSession,
   trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
@@ -51,6 +51,7 @@ import { endActiveCycleWithin } from "@/server/services/plan-ending";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
 import {
   approveReplacementWithin,
+  resetRefusal,
   type PlanReplacementResult,
   type ReplacementFailure,
 } from "@/server/services/plan-replacement";
@@ -76,6 +77,10 @@ export type PlanControlPreview =
       kind: "reset";
       currentStartsOn: string;
       currentEndsOn: string;
+      /** The day the replacement would open on: the one named, else today. */
+      startsOn: string;
+      /** Workouts the plan's history keeps when it is archived, from the sessions the fingerprint covers. */
+      loggedWorkouts: number;
       keepsCurrentPlan: true;
       requiresReplacementApproval: true;
     })
@@ -112,7 +117,9 @@ type PlanControlFailure =
   | "not_a_permutation"
   | "no_change"
   | "nothing_to_rewrite"
-  | "workout_in_progress";
+  | "workout_in_progress"
+  | "trained_today"
+  | "invalid_start_date";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -125,7 +132,7 @@ const MESSAGES = {
   stale_revision: "The plan changed. Refresh it before previewing again.",
   invalid_request: "Preview today's workout using the current plan version.",
   profile_required: "Set your available training days before moving a workout.",
-  started_workout: "A workout has already started. Its plan cannot be moved or reset.",
+  started_workout: "A workout has already started. Its plan cannot be moved.",
   invalid_schedule:
     "This plan needs a day for every one of its dates before it can be moved.",
   outside_cycle: "Today is outside this plan's dates.",
@@ -138,7 +145,11 @@ const MESSAGES = {
     "That arrangement has to place every day it moves exactly once. Name every date that changes.",
   no_change: "That arrangement leaves every day on the date it already has.",
   workout_in_progress:
-    "Finish or abandon the workout in progress before ending this plan.",
+    "Finish or abandon the workout in progress before ending or replacing this plan.",
+  trained_today:
+    "You trained today, so a new plan can start tomorrow at the earliest. Ask Kai to start it tomorrow.",
+  invalid_start_date:
+    "That start day is no longer available. A new plan starts today or within the next 6 days.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -195,8 +206,10 @@ export async function previewPlanControl(
         request.requestedDate !== context.today
       )
         return fail("invalid_request");
-      if (request.kind === "reset" && hasTrainedSession(context))
-        return fail("started_workout");
+      if (request.kind === "reset") {
+        const refusal = await resetRefusal(tx, userId, context, request.startsOn);
+        if (refusal !== null) return fail(refusal);
+      }
       const base: PreviewBase = {
         cycleId,
         expectedRevision: context.cycle.revision,
@@ -212,13 +225,14 @@ export async function previewPlanControl(
             kind: "reset",
             currentStartsOn: context.cycle.startsOn,
             currentEndsOn: context.cycle.endsOn,
+            startsOn: request.startsOn ?? context.today,
+            loggedWorkouts: loggedWorkoutCount(context),
             keepsCurrentPlan: true,
             requiresReplacementApproval: true,
           },
         };
       if (request.kind === "end") {
-        if (context.sessions.some((session) => session.status === "active"))
-          return fail("workout_in_progress");
+        if (hasActiveSession(context)) return fail("workout_in_progress");
         return {
           ok: true,
           preview: {

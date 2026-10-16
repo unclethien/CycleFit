@@ -195,3 +195,8 @@ export function trainedDayIds(context: PlanControlContext): string[] {
 export function hasTrainedSession(context: PlanControlContext): boolean {
   return context.sessions.some(countsAsTrained);
 }
+
+/** Whether a workout on the plan is open right now, which no plan control may replace under it. */
+export function hasActiveSession(context: PlanControlContext): boolean {
+  return context.sessions.some((session) => session.status === "active");
+}

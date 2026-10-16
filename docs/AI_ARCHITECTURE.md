@@ -242,7 +242,11 @@ as `wish`, the planner as `PlanGenerationInput.scheduleWish`, and the v11 prompt
 as a fenced `schedule-request` block plus rule 17 and a sentence naming that
 block as the one exception to the shared data note; with no wish the message is
 what v10 sent (the v12 bump changed only the rewrite wording below). It is part of the run's `input_hash`. The template fallback never
-sees it, and the reset's replacement is sized as a first cycle either way.
+sees it, and the reset's replacement is sized as a first cycle either way. A
+reset proposal may also carry `startsOn`, one of the dates the offer listed
+(`startDates`, only to clients claiming `reset_starts_on`); it is recorded on the
+request, and drafting reads it back with an injected `now`, so the plan is sized
+from that day and a clock that crossed midnight is a refusal rather than a throw.
 
 No prompt tells a model that a rating scale exists or is chosen: the planner and
 coach profile blocks leave out the stored scale, and the shared rule 5 asks only

@@ -41,6 +41,8 @@ describe("coachResponseSchema", () => {
     for (const proposal of [
       { kind: "rest_today" },
       { kind: "reset_plan" },
+      { kind: "reset_plan", wish: null, startsOn: "2026-09-09" },
+      { kind: "reset_plan", wish: "start with Legs", startsOn: null },
       { kind: "end_plan" },
       { kind: "rewrite_days", wish: "more legs" },
       { kind: "rewrite_days", wish: null },
@@ -64,6 +66,45 @@ describe("coachResponseSchema", () => {
       );
       expect(parsed.success, JSON.stringify(proposal)).toBe(true);
     }
+  });
+
+  describe("a reset proposal's start day", () => {
+    const reset = (startsOn: unknown) =>
+      coachResponseSchema.safeParse(
+        response({
+          proposal: { kind: "reset_plan", wish: null, startsOn },
+          proposalReason: "You asked for a fresh plan.",
+        }),
+      );
+
+    it("is a date by its shape, or null for today", () => {
+      expect(reset("2026-09-09").success).toBe(true);
+      expect(reset(null).success).toBe(true);
+    });
+
+    it("refuses anything that is not a date, rather than guessing which day was meant", () => {
+      for (const startsOn of ["tomorrow", "2026-9-9", "09/09/2026", "", 5])
+        expect(reset(startsOn).success, String(startsOn)).toBe(false);
+    });
+
+    it("is a required string-or-null in the schema the provider is sent", () => {
+      const proposal = (
+        coachResponseJsonSchema["properties"] as Record<string, { anyOf: unknown[] }>
+      )["proposal"]!;
+      const variants = proposal.anyOf.filter(
+        (
+          variant,
+        ): variant is { properties: Record<string, unknown>; required: string[] } =>
+          typeof variant === "object" &&
+          variant !== null &&
+          "properties" in variant &&
+          "startsOn" in (variant as { properties: object }).properties,
+      );
+
+      expect(variants).toHaveLength(1);
+      expect(variants[0]!.required).toContain("startsOn");
+      expect(JSON.stringify(variants[0]!.properties["startsOn"])).toContain('"null"');
+    });
   });
 
   describe("a reset proposal's wish", () => {
