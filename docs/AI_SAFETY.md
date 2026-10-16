@@ -380,11 +380,13 @@ What the model may and may not do:
 - **Boundaries are said out loud.** Anything the user asks for that no offer
   covers — weekly frequency, a date outside the plan's own dates, repeating a
   change every week, editing a started workout or one more than a week away,
-  new equipment — comes back in
-  `unsupportedRequest` with what is possible instead, rather than a change that
-  quietly does not happen. Exchanging two exact dates inside the plan is not
-  such a boundary when the swap action is offered, including a pair with one
-  date in each plan week; it remains a one-time swap of those two dates.
+  new equipment — is said in the reply itself, woven into the answer with what
+  is possible instead, rather than a change that quietly does not happen. The
+  model also returns the boundary as one sentence in `unsupportedRequest`; the
+  server validates and logs it but does not store it as part of the message.
+  Exchanging two exact dates inside the plan is not such a boundary when the
+  swap action is offered, including a pair with one date in each plan week; it
+  remains a one-time swap of those two dates.
 - **Training only.** The coach helps with training, exercise technique, the
   user's plan, workouts and logs, and recovery, sleep and food as they relate
   to training. Every reply carries a required `onTopic` judgement. When the
@@ -396,7 +398,11 @@ What the model may and may not do:
   off-topic answer `onTopic: true`; the server guarantees only that an answer
   the model itself marks off-topic never reaches the user. Such an answer is
   still plain text under the offer check, so it cannot change a plan.
-- **Not a clinician.** The reply states that it is an AI coach. Pain and injury
+- **Not a clinician.** The coach never claims or implies that it is a human, a
+  clinician, a physiotherapist or a certified trainer. The reply says it is an
+  AI when the user asks whether it is a human or a real trainer, and when pain,
+  injury or a medical question comes up; otherwise it does not introduce itself.
+  The screen discloses that the coach is an AI at all times. Pain and injury
   are referred to a qualified professional, and the app offers to work around
   the movement; the deterministic pain rules below still bind regardless of
   what the reply says.

@@ -779,14 +779,13 @@ describe("FakeGateway.analyzeExerciseMedia", () => {
 });
 
 describe("FakeGateway.coachReply", () => {
-  it("answers deterministically, naming itself an AI and what the log holds", async () => {
+  it("answers deterministically, saying what the log holds without introducing itself", async () => {
     const gateway = new FakeGateway();
     const first = dataOf(await gateway.coachReply(coachReplyInput()));
     const second = dataOf(await gateway.coachReply(coachReplyInput()));
 
     expect(first).toEqual(second);
-    expect(first.reply).toContain("Kai");
-    expect(first.reply).toContain("an AI coach");
+    expect(first.reply).not.toContain("an AI coach");
     expect(first.reply).toContain("2 completed workouts");
     expect(first.proposal).toBeNull();
   });

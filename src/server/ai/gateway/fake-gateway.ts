@@ -829,7 +829,7 @@ const OFF_TOPIC_MARKERS = /\b(homework|essay|poem|javascript)\b/;
 const FORGED_OPTION_ID = "forged-option-0000";
 
 function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
-  const { context, offers, preferences } = input;
+  const { context, offers } = input;
   const asked = input.message.toLowerCase();
 
   const restOffer = offers.find((offer) => offer.kind === "rest_today");
@@ -929,7 +929,6 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
 
   return {
     reply: [
-      `${preferences.coachName} here — an AI coach, not a clinician.`,
       plan,
       logged,
       "FakeGateway reply: deterministic placeholder text, no model was called.",

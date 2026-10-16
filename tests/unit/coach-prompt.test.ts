@@ -396,10 +396,93 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v12 lets the coach extend a plan by whole weeks and shows a
-    // long plan's later days as one line each, so a reply is read against a
-    // different set of words than v11's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v12");
+    // produced it. v13 changes how the coach is asked to sound and when it says
+    // it is an AI, so a reply is read against different words than v12's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v13");
+  });
+
+  it("asks for one natural message: answer first, relative days, no self-introduction, no recap", () => {
+    const system = systemText(coachReplyInput());
+    const voice = system.slice(system.indexOf("Voice."), system.indexOf("Rules."));
+
+    expect(voice).toContain("Your reply is one chat message to one person");
+    expect(voice).toContain("Answer first");
+    expect(voice).toContain("Do not introduce yourself");
+    expect(voice).toContain("do not repeat or summarise what the user just said");
+    expect(voice).toContain("filler");
+    expect(voice).toContain('"today", "tomorrow", "Friday"');
+    expect(voice).toContain("Do not restate a full date the user can already see");
+    expect(voice).toContain("only when it changes what the user should decide");
+    expect(voice).toContain("so do not repeat those in the reply");
+    expect(voice).toContain("Short paragraphs, plain text");
+    // The voice is wording only: the tone preset and every rule still apply.
+    expect(system).toContain("Tone changes wording only, never any rule below.");
+    // The identity line is still the role, with the self-introduction ruled out.
+    expect(system).toContain("You are an AI workout coach inside the CycleFit app.");
+    expect(system).toContain("Do not introduce yourself.");
+  });
+
+  it("makes saying it is an AI conditional, and never lets it pass as a person or a clinician", () => {
+    const rule = systemText(coachReplyInput())
+      .split("\n")
+      .find((line) => line.startsWith("1. "));
+
+    expect(rule).toContain(
+      "Never claim or imply that you are a human, a clinician, a physiotherapist or a certified personal trainer",
+    );
+    expect(rule).toContain("Say that you are an AI only when the user asks whether");
+    expect(rule).toContain("a human or a real trainer");
+    expect(rule).toContain("pain, injury or a medical question comes up");
+    expect(rule).toContain("otherwise do not mention it");
+    // Safety around pain is unchanged: no medical advice, a professional, and
+    // an offer to work around the movement.
+    expect(rule).toContain(
+      "Do not diagnose, treat or give rehabilitation or medical advice",
+    );
+    expect(rule).toContain("speak to a qualified professional");
+    expect(rule).toContain("offer to work around the movement");
+    expect(rule).not.toContain("explicitly an AI");
+  });
+
+  it("keeps the approval mention to one clause and never lets a change be claimed", () => {
+    const rule = systemText(coachReplyInput())
+      .split("\n")
+      .find((line) => line.startsWith("4. "));
+
+    expect(rule).toContain("Never say a change has been made.");
+    expect(rule).toContain(
+      "say in one clause that it is waiting for their approval below, and nothing more about it",
+    );
+  });
+
+  it("has a boundary said inside the reply, with unsupportedRequest repeating it once", () => {
+    const system = systemText(coachReplyInput());
+    const rule = system.split("\n").find((line) => line.startsWith("6. "));
+
+    expect(rule).toContain("Say so inside reply, woven into your answer");
+    expect(rule).toContain(
+      "also state the boundary in one sentence in unsupportedRequest, which the user never sees",
+    );
+    expect(rule).not.toContain("the user reads only reply");
+    expect(system).toContain(
+      "sees proposalReason on the proposal's review card, so reply does not repeat it",
+    );
+    expect(system).toContain(
+      "unsupportedRequest holds the same boundary in one sentence",
+    );
+  });
+
+  it("states the facts of each control without scripting the sentence around them", () => {
+    // The widest offer set carries the swap, the direct edits and the rewrite,
+    // whose legends used to end by telling the coach to say something fixed.
+    const prompt = userMessage(denseInput({ dayCount: 14 }));
+
+    expect(prompt).toContain("swap: available permits a proposal");
+    expect(prompt).toContain("rewrite_days plans the workouts still ahead again");
+    expect(prompt).toContain("edit_days changes days still ahead directly");
+    expect(prompt).not.toContain("User approval is required");
+    expect(prompt).not.toContain("The user approves before anything changes");
+    expect(prompt).not.toContain("so say so");
   });
 
   it("tells the coach a reset may carry a short wish, and that it is only a request", () => {
@@ -408,8 +491,10 @@ describe("today's check-in in the prompt", () => {
     expect(prompt).toContain(
       "put that in the proposal's wish, at most 200 characters and in their words, otherwise wish is null",
     );
-    expect(prompt).toContain("a standard plan may not follow it, so say so");
-    expect(prompt).toContain("a reschedule can adjust the days afterwards");
+    expect(prompt).toContain("a standard plan may not follow it");
+    expect(prompt).toContain(
+      "When you set wish, say that, and that a reschedule can adjust the days afterwards.",
+    );
     // Order only: the proposal is the same reset with or without it.
     expect(prompt).toContain("The wish asks only for the new plan's order");
   });
@@ -1642,6 +1727,13 @@ describe("a reset's opening day in the prompt", () => {
     expect(listed).toContain("proposal's startWith");
     expect(listed).toContain("keep the wish for anything else about the order");
     expect(listed).toContain("Never write a name that is not listed");
+    expect(listed).toContain(
+      "a reschedule can adjust the days afterwards; startWith needs no such note.",
+    );
+    // The card already says when the order was not kept.
+    expect(listed).toContain(
+      "says so on the card, so do not add a warning of your own",
+    );
 
     // A client that was shown no names, or a plan with none, never hears of them.
     for (const offers of [[reset()], [reset([])]]) {
@@ -1714,6 +1806,7 @@ describe("the whole-plan controls in the prompt", () => {
     const prompt = withOffers([control("rewrite_days")]);
     expect(prompt).toContain("put that in wish, at most 200 characters");
     expect(prompt).toContain("It is only a request");
+    expect(prompt).not.toContain("so say so");
   });
 });
 
