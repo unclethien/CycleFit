@@ -63,6 +63,45 @@ describe("coachResponseSchema", () => {
     }
   });
 
+  describe("a reset proposal's wish", () => {
+    const reset = (wish?: unknown) =>
+      coachResponseSchema.safeParse(
+        response({
+          proposal: { kind: "reset_plan", ...(wish === undefined ? {} : { wish }) },
+          proposalReason: "You asked for a fresh plan.",
+        }),
+      );
+
+    it("may be absent, null, or a short request in the user's words", () => {
+      expect(reset().success).toBe(true);
+      expect(reset(null).success).toBe(true);
+      const parsed = coachResponseSchema.parse(
+        response({
+          proposal: { kind: "reset_plan", wish: "  start with Pull " },
+          proposalReason: "You asked for a fresh plan.",
+        }),
+      );
+      expect(parsed.proposal).toEqual({ kind: "reset_plan", wish: "start with Pull" });
+    });
+
+    it("is capped at 200 characters and cannot be empty", () => {
+      expect(reset("x".repeat(200)).success).toBe(true);
+      expect(reset("x".repeat(201)).success).toBe(false);
+      expect(reset("   ").success).toBe(false);
+    });
+
+    it("cannot be smuggled onto another proposal", () => {
+      expect(
+        coachResponseSchema.safeParse(
+          response({
+            proposal: { kind: "rest_today", wish: "start with Pull" },
+            proposalReason: "x",
+          }),
+        ).success,
+      ).toBe(false);
+    });
+  });
+
   it("refuses a swap that names a weekday instead of an exact date", () => {
     // "Tuesday" is two dates in an active fortnight. Resolving one here would
     // be the server picking which the user meant; the coach has to ask.

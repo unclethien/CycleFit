@@ -141,13 +141,33 @@ function moveLine(
   return `${day}: ${date(move.fromDate)} → ${date(move.toDate)}`;
 }
 
-export function ResetPreviewDetails({ preview }: { preview: ResetPreview }) {
+/**
+ * What a reset would do, and what the lifter asked of the new plan.
+ *
+ * The wish is shown as typed, as plain text, so the lifter can read the
+ * replacement against it: a model may not honour it, and a standard plan
+ * written without a model never sees it.
+ */
+export function ResetPreviewDetails({
+  preview,
+  wish,
+}: {
+  preview: ResetPreview;
+  wish?: string | undefined;
+}) {
   const dates = formatDateRange(preview.currentStartsOn, preview.currentEndsOn);
   return (
-    <p className="nx-moves-note">
-      Your current plan ({dates}) stays in place until you approve a replacement.
-      Nothing is archived yet.
-    </p>
+    <>
+      <p className="nx-moves-note">
+        Your current plan ({dates}) stays in place until you approve a replacement.
+        Nothing is archived yet.
+      </p>
+      {wish ? (
+        <p className="nx-moves-note" data-testid="reset-asked-for">
+          Asked for: {wish}
+        </p>
+      ) : null}
+    </>
   );
 }
 

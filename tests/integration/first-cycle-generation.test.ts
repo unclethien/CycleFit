@@ -352,6 +352,50 @@ describe("generateFirstCycle", () => {
     });
   });
 
+  describe("a schedule wish", () => {
+    it("goes to the model alone, and only when there is one", async () => {
+      const gateway = new FakeGateway({ runs: aiRunWriter });
+      const asked = vi.spyOn(gateway, "generateWorkoutPlan");
+      setAiGatewayForTests(gateway);
+
+      await generate();
+      await generate({ regenerate: true });
+      const outcome = await generateFirstCycle(userId, {
+        regenerate: true,
+        wish: "start with Pull",
+      });
+      if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+      expect(asked.mock.calls[0]?.[0]).not.toHaveProperty("scheduleWish");
+      expect(asked.mock.calls[2]?.[0].scheduleWish).toBe("start with Pull");
+      expect(outcome.source).toBe("ai");
+    });
+
+    it("is ignored by the template the plan falls back to", async () => {
+      setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter, failWith: "timeout" }));
+
+      await generate();
+      const wished = await generateFirstCycle(userId, {
+        regenerate: true,
+        wish: "start with Pull",
+      });
+      if (!wished.ok || wished.existing) throw new Error("expected a new cycle");
+
+      expect(wished.source).toBe("deterministic");
+      // The same template plan with or without the wish: it is not an input to it.
+      const [first, second] = await draftsOf();
+      const payloads = await db
+        .select({ id: planDrafts.id, payload: planDrafts.payload })
+        .from(planDrafts)
+        .where(eq(planDrafts.userId, userId));
+      const payloadOf = (id: string | undefined) =>
+        payloads.find((row) => row.id === id)?.payload;
+      expect(second?.status).toBe("draft");
+      expect(first?.status).toBe("superseded");
+      expect(payloadOf(second?.id)).toEqual(payloadOf(first?.id));
+    });
+  });
+
   it("starts the cycle on the user's calendar day, not on UTC's", async () => {
     // Half past ten at night in Chicago is already tomorrow in UTC. Only the
     // Date is faked: the pool's driver still needs real timers.

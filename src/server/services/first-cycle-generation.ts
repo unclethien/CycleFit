@@ -107,6 +107,12 @@ export async function generateFirstCycle(
      * Today in the profile's zone when absent, which is every other caller.
      */
     startsOn?: string;
+    /**
+     * What the lifter asked a new plan to do about its order, from Kai's reset.
+     * Goes to the model's prompt as an untrusted request and nowhere else: the
+     * template fallback ignores it, and no gate reads it.
+     */
+    wish?: string;
   } = {},
 ): Promise<FirstCycleGeneration> {
   const planning = await loadPlanningContext(userId);
@@ -145,7 +151,13 @@ export async function generateFirstCycle(
 
   let chosen: Accepted;
   try {
-    chosen = await planCycleDraft({ userId, startsOn, dayCount, planning });
+    chosen = await planCycleDraft({
+      userId,
+      startsOn,
+      dayCount,
+      planning,
+      ...(options.wish === undefined ? {} : { scheduleWish: options.wish }),
+    });
   } catch (error) {
     if (error instanceof UnsupportedScheduleError) {
       return { ok: false, reason: "unsupported_schedule", message: error.message };
@@ -199,6 +211,8 @@ type CycleRequest = {
   startsOn: string;
   dayCount: number;
   planning: PlanningContext;
+  /** A schedule wish for the model; the template fallback never sees it. */
+  scheduleWish?: string;
 };
 
 /**
@@ -268,6 +282,7 @@ export async function askThePlanner(
     profile,
     request.planning.pool,
     cycleContextOf(request, profile),
+    request.scheduleWish,
   );
 }
 
@@ -291,6 +306,7 @@ async function askTheModel(
   profile: PlannerProfile,
   pool: PlanningCandidatePool,
   context: FirstCycleContext,
+  scheduleWish?: string,
 ): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
@@ -308,6 +324,7 @@ async function askTheModel(
     profile,
     candidates: liftingCandidates(pool.candidates),
     allowedActions: [],
+    ...(scheduleWish === undefined ? {} : { scheduleWish }),
   });
 
   if (result.outcome !== "ok") return { ok: false, reason: "model_unavailable" };

@@ -115,6 +115,8 @@ export const coachProposalSchema = z.object({
   expectedRevision: z.int().min(0),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
   reason: z.string().nullable(),
+  /** What the user asked a reset's new plan to do about its order. */
+  wish: z.string().optional(),
   /**
    * What the offer was computed from on the turn that recorded it. Null on a
    * replayed turn — approval re-derives everything under the cycle's lock, so

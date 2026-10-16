@@ -97,6 +97,8 @@ export type CoachProposalView = {
   expectedRevision: number;
   contextHash: string;
   reason: string | null;
+  /** What the user asked a reset's new plan to do about its order, when they did. */
+  wish?: string;
   /**
    * The preview the offer was computed from, on the turn that recorded it. A
    * replayed turn carries null: recomputing a preview later could disagree with
@@ -322,6 +324,7 @@ export async function sendCoachMessage(
             expectedRevision: recorded.request.expectedRevision,
             contextHash: recorded.request.contextHash,
             reason: result.data.proposalReason,
+            ...(recorded.request.wish ? { wish: recorded.request.wish } : {}),
             preview: recorded.preview,
           }
         : null,
@@ -804,6 +807,10 @@ async function recordProposal(
           kind: "reset",
           expectedRevision: preview.expectedRevision,
           contextHash: preview.contextHash,
+          // The wish rides on the recorded intent, where drafting reads it.
+          ...(proposal.kind === "reset_plan" && proposal.wish
+            ? { wish: proposal.wish }
+            : {}),
         };
   const recorded = await recordPlanChangeRequest(userId, request);
   return { id: recorded.request.id, request, preview };
@@ -838,6 +845,7 @@ async function recordedProposalView(
     expectedRevision: recorded.baseRevision,
     contextHash: recorded.contextHash,
     reason: null,
+    ...(recorded.payload.wish ? { wish: recorded.payload.wish } : {}),
     preview: null,
   };
 }

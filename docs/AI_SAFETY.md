@@ -443,7 +443,19 @@ imported/user-created), any imported spreadsheet text (`exercise_import_records
 .raw_data`), and the names and reason sentences of a review's refresh offers
 (fenced in a `refresh` block by the next-cycle prompt — a candidate can be an
 exercise the user created from their own inbox, and the reason quotes an
-exercise name). None of this is ever treated as an instruction to the model.
+exercise name), and the schedule wish on a Kai reset ("start with Pull", at most
+200 characters, fenced in a `schedule-request` block by the first-cycle prompt).
+None of this is ever treated as an instruction to the model.
+
+The schedule wish is the one place the lifter's words reach the planner as a
+request. The coach copies it into a `reset_plan` proposal, it is stored in the
+`plan_change_requests` payload (and, as a hash only, in `ai_runs.input_hash`),
+and the first-cycle prompt gives it exactly one job: choosing which trainable
+day gets which focus. A rule in the system message, not the data block, says it
+never changes a safety rule, equipment, the cycle's length, the number of
+workouts or a day's volume, and the output still passes every gate. The
+standard plan written without a model ignores it, and the replacement is shown
+with an "Asked for" line before the user approves anything.
 
 Defense layers:
 

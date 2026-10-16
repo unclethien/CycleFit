@@ -1590,6 +1590,72 @@ describe("proposals", () => {
   });
 });
 
+describe("a reset with a schedule wish", () => {
+  const WISH = "start with Pull";
+
+  it("records the wish with the intent and returns it with the proposal", async () => {
+    answerWithProposal(
+      { kind: "reset_plan", wish: WISH },
+      "A fresh cycle that opens with Pull.",
+    );
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "Plan me a fresh cycle that starts with Pull",
+      uuidv7(),
+      CURRENT_BUILD,
+    );
+
+    expect(response.status).toBe(200);
+    const proposal = json["proposal"] as Record<string, unknown>;
+    expect(proposal).toMatchObject({ kind: "reset", cycleId, wish: WISH });
+
+    const [recorded] = await db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.id, proposal["proposalId"] as string));
+    expect(recorded).toMatchObject({ kind: "reset", status: "pending" });
+    // On the stored intent, where generating the replacement reads it.
+    expect(recorded!.payload).toMatchObject({ kind: "reset", wish: WISH });
+  });
+
+  it("returns the wish again when the same turn is replayed", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: WISH });
+    const threadId = await openThread();
+    const first = await send(
+      threadId,
+      "Fresh plan, starting with Pull",
+      uuidv7(),
+      CURRENT_BUILD,
+    );
+
+    const replay = await send(
+      threadId,
+      "Fresh plan, starting with Pull",
+      first.requestId,
+      CURRENT_BUILD,
+    );
+
+    expect(replay.json["replayed"]).toBe(true);
+    expect(replay.json["proposal"]).toMatchObject({ kind: "reset", wish: WISH });
+  });
+
+  it("records a reset with no wish key at all when the coach passed none", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Reset my plan", uuidv7(), CURRENT_BUILD);
+
+    const proposal = json["proposal"] as Record<string, unknown>;
+    expect(proposal).toMatchObject({ kind: "reset" });
+    expect(proposal).not.toHaveProperty("wish");
+    const [recorded] = await db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.id, proposal["proposalId"] as string));
+    expect(recorded!.payload).not.toHaveProperty("wish");
+  });
+});
+
 describe("what the coach will talk about", () => {
   it("answers a message it marks off-topic with the fixed refusal, dropping its proposal", async () => {
     const threadId = await openThread();

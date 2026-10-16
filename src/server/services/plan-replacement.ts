@@ -84,6 +84,11 @@ export async function generateReplacementCycle(
   const generated = await generateFirstCycle(userId, {
     regenerate: input.regenerate,
     replacement: true,
+    // Read from the recorded intent, never from this request: the user
+    // reviewed the wish with the proposal, and drafting again plans the same one.
+    ...(recorded.request.payload.wish === undefined
+      ? {}
+      : { wish: recorded.request.payload.wish }),
   });
   if (!generated.ok) {
     if (generated.reason === "already_active")

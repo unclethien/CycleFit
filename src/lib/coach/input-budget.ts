@@ -9,14 +9,18 @@
  * prompt, the response schema and the room a schema repair needs, not only the
  * turns.
  *
- * The token figure is sized for the plan, not the conversation: a full
- * fourteen-day cycle with a log behind every exercise is most of the prompt,
- * and the fixed parts (system rules, schema, repair reserve) are about ten
- * kilobytes before a single day is listed. At this rate the budget is
- * 73.5 kB of counted bytes, roughly 18.4k real tokens — small for every model
- * the gateway routes to. It was 72 kB until the coach's topic rule (about half
- * a kilobyte of system prompt) left the varied dense plan below no room; the
- * half-kilobyte raise pays for that rule, not for offer fan-out.
+ * The size is set by the plan, not the conversation: a full cycle with a log
+ * behind every exercise is most of the prompt, and the fixed parts (system
+ * rules, schema, repair reserve) are about ten kilobytes before a single day is
+ * listed. First plans now run up to nineteen days: the varied, dense
+ * nineteen-day fixture measured 84,618 counted bytes before the reschedule
+ * offer was added (86,087 with it and the reset's wish rule), against 72,457
+ * at fourteen days (73,926 with them), so the earlier 73.5 kB budget refused a
+ * plan the product can generate. The budget is 128 kB (131,072 counted bytes),
+ * about 43.7k estimated tokens at three bytes per token. That is small for
+ * every model the gateway routes to, whose windows are several times larger,
+ * so the room is headroom for longer plans and richer offers, not a reason to
+ * stop measuring.
  *
  * It is not a promise that every legal plan fits, and it was once written here
  * as one. What grows fastest is not the plan but what the server offers on it:
@@ -42,23 +46,31 @@
  * is today and the days left, and edit offers reach a week ahead
  * (`./plan-window`). On the first day of a second cycle written the way a
  * personal trainer writes one — twelve training days of seven lifts and a
- * cardio row, a full look-back behind every exercise — that is 63 kB counted
- * against the 75.7 kB the whole plan and every offer came to, which was refused.
- * The rate was checked against the real fast role: that turn's 57 kB request was
- * billed as 18.7k prompt tokens, 3.05 bytes per token, and the whole-plan
- * shape's 70 kB as 24.7k, 2.82 — id-heavy JSON tokenizes worst. Three bytes per
- * token is right to within a few percent, which the fast role's window absorbs
- * many times over, so the budget was not raised.
+ * cardio row, a full look-back behind every exercise — the narrowed input is
+ * 64.1 kB counted against the 76.7 kB the whole plan and every offer came to.
+ * The rate was checked against the real fast role: a 57 kB request was billed as
+ * 18.7k prompt tokens, 3.05 bytes per token, and a 70 kB one as 24.7k, 2.82 —
+ * id-heavy JSON tokenizes worst. Three bytes per token is right to within a few
+ * percent, which every routed model's window absorbs many times over.
  *
- * A plan whose every row is a different exercise still will not fit — 90,557
- * bytes, with nothing left to factor — and `fitHistoryToBudget` refuses it
- * rather than sending a truncated one: a coach reasoning from half a plan is
- * worse than one that says it cannot answer this turn.
+ * The varied dense nineteen-day first cycle, with the reschedule offer, is
+ * 86,087 bytes, two thirds of the budget; with a normal twelve-turn
+ * conversation on top it is 89,911. A conversation that does not fit beside a
+ * plan loses its oldest turns first.
+ *
+ * A plan that nothing in repeats still will not fit. Nineteen days of a six-day
+ * week where every row is a different exercise is 142,629 bytes, with nothing
+ * left to factor, and `fitHistoryToBudget` refuses it rather than sending a
+ * truncated one: a coach reasoning from half a plan is worse than one that says
+ * it cannot answer this turn.
  */
 
-export const COACH_INPUT_TOKEN_BUDGET = 24_500;
 export const COACH_BYTES_PER_TOKEN = 3;
-export const COACH_INPUT_BYTE_BUDGET = COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN;
+export const COACH_INPUT_BYTE_BUDGET = 128 * 1024;
+/** The same budget as the token figure an operator would set (rounded down). */
+export const COACH_INPUT_TOKEN_BUDGET = Math.floor(
+  COACH_INPUT_BYTE_BUDGET / COACH_BYTES_PER_TOKEN,
+);
 
 /**
  * The byte budget for a deployment: the documented one, or an operator's token

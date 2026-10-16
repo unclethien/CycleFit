@@ -216,7 +216,7 @@ describe("a first cycle written through OmniRouter", () => {
       resolvedModel: "anthropic/claude-fable-5",
       provider: "anthropic",
       latencyMs: 2431,
-      promptVersion: "first-cycle-v10",
+      promptVersion: "first-cycle-v11",
       repairAttempted: false,
       validationErrorCount: 0,
       // Nobody has looked at the plan yet.
@@ -274,6 +274,38 @@ describe("a first cycle written through OmniRouter", () => {
         withoutGroupIds(stored.days[dayOffset % WEEK_DAY_COUNT]),
       );
     }
+  });
+
+  it("sends a reset's schedule wish to the model and records it in the run's identity only", async () => {
+    const sent: string[] = [];
+    const answering = answerWith(await modelPlan());
+    const capturing: FetchLike = (url, init) => {
+      sent.push(String(init.body));
+      return answering.fetch(url, init);
+    };
+    bindGateway(capturing);
+
+    const wished = await generateFirstCycle(userId, { wish: "start with Pull" });
+    if (!wished.ok || wished.existing) throw new Error("expected a new cycle");
+    const plain = await generateFirstCycle(userId, { regenerate: true });
+    if (!plain.ok || plain.existing) throw new Error("expected a new cycle");
+
+    // The model saw the wish as fenced data, and only on the request that had one.
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toContain("schedule-request");
+    expect(sent[0]).toContain("start with Pull");
+    expect(sent[1]).not.toContain("schedule-request");
+
+    // Two runs asked different things, so their identities differ; the run row
+    // keeps the hash and not the words.
+    const runs = await db
+      .select()
+      .from(aiRuns)
+      .where(eq(aiRuns.userId, userId))
+      .orderBy(aiRuns.startedAt);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]?.inputHash).not.toBe(runs[1]?.inputHash);
+    expect(JSON.stringify(runs)).not.toContain("Pull");
   });
 
   it("still stores the model's plan when the model refuses temperature", async () => {

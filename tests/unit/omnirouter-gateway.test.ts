@@ -587,6 +587,39 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     expect(JSON.stringify(a.started)).not.toContain("82.4");
   });
 
+  it("makes a schedule wish part of what the run was asked, without keeping its words", async () => {
+    const run = async (scheduleWish?: string) => {
+      const recorded = recorder();
+      const { fetchImpl, bodies } = recordingFetch([completion(validDraft())]);
+      const gateway = new OmniRouterGateway({
+        config: CONFIG,
+        runs: recorded.runs,
+        fetch: fetchImpl,
+        sleep: () => Promise.resolve(),
+      });
+      await gateway.generateWorkoutPlan({
+        ...INPUT,
+        ...(scheduleWish === undefined ? {} : { scheduleWish }),
+      });
+      return { started: recorded.started, prompt: promptOf(bodies[0]) };
+    };
+
+    const plain = await run();
+    const wished = await run("start with Pull");
+    const other = await run("start with Legs");
+    const again = await run("start with Pull");
+
+    // A plan written for a request is a different input from one written
+    // without it, and the same request is the same input.
+    expect(wished.started[0]?.inputHash).not.toBe(plain.started[0]?.inputHash);
+    expect(wished.started[0]?.inputHash).not.toBe(other.started[0]?.inputHash);
+    expect(wished.started[0]?.inputHash).toBe(again.started[0]?.inputHash);
+    expect(JSON.stringify(wished.started)).not.toContain("Pull");
+    // The prompt carried it, as data, in the request that left.
+    expect(wished.prompt).toContain("start with Pull");
+    expect(plain.prompt).not.toContain("schedule-request");
+  });
+
   it("keeps the key out of the run row and out of the failure it reports", async () => {
     const echoed = () => {
       throw new Error(`request failed: Authorization: Bearer ${API_KEY}`);

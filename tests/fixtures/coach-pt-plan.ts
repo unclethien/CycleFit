@@ -63,20 +63,30 @@ type PtRow = {
   cardio: boolean;
 };
 
-/** Seven lifts drawn from three templates, plus one of two cardio rows. */
-function ptDayRows(dayOffset: number): PtRow[] {
+/**
+ * Seven lifts drawn from three templates, plus one of two cardio rows.
+ *
+ * With `rotating` the trainer gives every lift a new variation on every
+ * training day, so no day's exercises, history or candidate pools are shared
+ * with any other day: the shape that gives the coach the most to read.
+ */
+function ptDayRows(dayOffset: number, rotating: boolean): PtRow[] {
   const template = dayOffset % 3;
   const lifts = [
     ...PT_LIFT_NAMES[template]!,
     ...PT_LIFT_NAMES[(template + 1) % 3]!,
   ].slice(0, 7);
   const names = [...lifts, PT_CARDIO_NAMES[dayOffset % 2]!];
-  return names.map((exerciseName, position) => ({
+  return names.map((baseName, position) => ({
     plannedExerciseId: id(dayOffset * 100 + position),
     exerciseId: id(
-      7000 + [...PT_LIFT_NAMES.flat(), ...PT_CARDIO_NAMES].indexOf(exerciseName),
+      7000 +
+        [...PT_LIFT_NAMES.flat(), ...PT_CARDIO_NAMES].indexOf(baseName) +
+        (rotating ? dayOffset * 100 : 0),
     ),
-    exerciseName,
+    exerciseName: rotating
+      ? `${baseName}, variation ${String(dayOffset + 1)}`
+      : baseName,
     dayOffset,
     cardio: position === 7,
   }));
@@ -112,8 +122,8 @@ function ptSessions(row: PtRow): HistorySession[] {
 }
 
 /** What the server computes for this plan on `today`, before it narrows anything. */
-export function ptPlan(today: string) {
-  const rows = PT_TRAINING_OFFSETS.flatMap(ptDayRows);
+export function ptPlan(today: string, rotating = false) {
+  const rows = PT_TRAINING_OFFSETS.flatMap((offset) => ptDayRows(offset, rotating));
   const days: CoachContextDay[] = Array.from({ length: 14 }, (_unused, offset) => {
     const training = PT_TRAINING_OFFSETS.includes(offset);
     return {
@@ -251,8 +261,9 @@ export function ptInput(
   today: string,
   history: CoachTurn[] = [],
   narrowed = true,
+  rotating = false,
 ): CoachReplyInput {
-  const plan = ptPlan(today);
+  const plan = ptPlan(today, rotating);
   const edits = narrowed
     ? limitToEditWindow(plan.offers, plan.editLimits, PT_CYCLE, today)
     : { offers: plan.offers, limits: plan.editLimits };

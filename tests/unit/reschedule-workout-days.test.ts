@@ -4,7 +4,7 @@ import {
   type RescheduleAssignment,
 } from "@/domain/planning/reschedule-workout-days";
 import type { SwapDay } from "@/domain/planning/swap-workout-days";
-import { FIRST_CYCLE_MAX_DAYS, FIRST_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
+import { STORED_CYCLE_MAX_DAYS, STORED_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
 
 /**
  * Putting the day that sits on one date onto another, for many dates at once.
@@ -424,9 +424,9 @@ describe("previewWorkoutDayReschedule", () => {
   });
 
   describe("cycle lengths", () => {
-    // The bounds are the shared first-cycle constants, so this follows whatever
+    // The bounds are the shared stored-cycle constants, so this follows whatever
     // widening they get rather than restating a number.
-    const lengths = [FIRST_CYCLE_MIN_DAYS, 14, FIRST_CYCLE_MAX_DAYS];
+    const lengths = [STORED_CYCLE_MIN_DAYS, 14, STORED_CYCLE_MAX_DAYS];
 
     it.each(lengths)("reschedules a %i-day cycle", (length) => {
       const names = Array.from({ length }, (_, offset) =>
@@ -448,7 +448,7 @@ describe("previewWorkoutDayReschedule", () => {
     it("refuses a schedule one day outside the bounds", () => {
       const names = (length: number) =>
         Array.from({ length }, (_, offset) => `Workout ${String(offset)}`);
-      for (const length of [FIRST_CYCLE_MIN_DAYS - 1, FIRST_CYCLE_MAX_DAYS + 1]) {
+      for (const length of [STORED_CYCLE_MIN_DAYS - 1, STORED_CYCLE_MAX_DAYS + 1]) {
         expect(
           refusal(
             put([

@@ -127,8 +127,9 @@ const envSchema = z
     /**
      * How many tokens of input one coach turn may carry, counted at the rate in
      * `@/lib/coach/input-budget`. Unset keeps that module's default. A lever for
-     * the operator, not a setting to reach for: the default fits a personal
-     * trainer's second cycle on its first day, and a turn over the budget is
+     * the operator, not a setting to reach for: the default (128 kB, about
+     * 43.7k tokens) fits a personal trainer's second cycle on its first day and
+     * the longest first plan, and a turn over the budget is
      * refused rather than truncated. The floor is the fixed part of the prompt
      * (rules, schema, repair reserve) with room for a plan; the ceiling is well
      * inside the window the fast role has.

@@ -736,6 +736,78 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("a reset carries the schedule wish to the planner, and the review says what was asked", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Starting over");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_reset",
+        reply: "I can plan a fresh cycle that opens on Pull.",
+        wish: "start with Pull",
+      });
+
+      await askFromPlan(page, "Plan me a fresh cycle that starts with Pull");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      // The coach was told it may pass the wish on, and what the wish can do.
+      expect(await lastPrompt()).toContain("put that in the proposal's wish");
+      // Recorded as intent with the wish on it, and nothing has moved yet.
+      await expect(page.getByTestId("reset-asked-for")).toHaveText(
+        "Asked for: start with Pull",
+      );
+      const recorded = await withPool(async (pool) =>
+        (
+          await pool.query<{ wish: string | null }>(
+            "select payload->>'wish' as wish from plan_change_requests where cycle_id = $1 and kind = 'reset'",
+            [cycleId],
+          )
+        ).rows.map((row) => row.wish),
+      );
+      expect(recorded).toEqual(["start with Pull"]);
+      expect((await planState(cycleId)).revision).toBe(activated);
+
+      // The planner is a different request to the same model: it must be sent
+      // the wish as its own fenced block, and it answers with Pull first.
+      await useScenario({ kind: "week_plan" });
+      await page.getByTestId("coach-proposal-draft").click();
+
+      const replacement = page.getByTestId("coach-proposal-review-replacement");
+      await expect(replacement).toBeVisible({ timeout: 60_000 });
+      const prompt = await lastPrompt();
+      expect(prompt).toContain('<user-data label="schedule-request">');
+      expect(prompt).toContain("start with Pull");
+      // The line stays up beside the replacement so the two can be read together.
+      await expect(page.getByTestId("reset-asked-for")).toHaveText(
+        "Asked for: start with Pull",
+      );
+
+      const replacementId = (await replacement.getAttribute("href"))!.split(
+        "/plan/",
+      )[1]!;
+      const firstTrainingDay = await withPool(
+        async (pool) =>
+          (
+            await pool.query<{ name: string }>(
+              "select name from workout_days where cycle_id = $1 and is_rest = false order by day_offset limit 1",
+              [replacementId],
+            )
+          ).rows[0]?.name,
+      );
+      expect(firstTrainingDay).toBe("Pull");
+      // Still only a draft: the current plan is untouched until approval.
+      expect((await planState(cycleId)).revision).toBe(activated);
+    } finally {
+      await useScenario({ kind: "not_json" });
+      await authenticator.dispose();
+    }
+  });
+
   test("says so when the model is down, and the plan still works without it", async ({
     page,
   }) => {
