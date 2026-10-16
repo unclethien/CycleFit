@@ -274,9 +274,10 @@ What the model may and may not do:
   invented, repeated or read off the plan elsewhere is refused. A proposal
   naming anything else fails the turn, the assistant message is stored as
   `failed`, and no request row is written. The one exception is a whole-plan
-  control (`reset_plan`, `end_plan`, `rewrite_days`) that was offered with
-  `available: false`: the model was shown the server's reason and told to
-  explain it, so naming the control anyway is a refusal, not a forgery. The
+  control (`reset_plan`, `end_plan`, `rewrite_days`, `extend_plan`) that was
+  offered with `available: false`, or an `extend_plan` naming weeks the offer did
+  not list: the model was shown the server's reason and told to explain it, so
+  naming the control anyway is a refusal, not a forgery. The
   proposal is dropped, the reply is kept, the turn completes with no proposal
   card and no request row is written. A kind that was never offered to this
   client (no capability, no such offer) and every unavailable swap, reschedule,
@@ -289,8 +290,18 @@ What the model may and may not do:
 - **It never applies anything.** A surviving proposal is a pending request the
   user reviews. Approval re-derives the change inside a transaction that locks
   the cycle, so an answer the user liked yesterday cannot move today's plan.
-  Ending a plan and rewriting the days ahead are proposals like the rest, and
-  each is recorded as intent first and applied only on approval.
+  Ending a plan, rewriting the days ahead and adding weeks are proposals like
+  the rest, and each is recorded as intent first and applied only on approval.
+- **Extending adds copies, never rewrites, and only the weeks offered.**
+  `extend_plan` carries only a week count (1 or 2). The server previews each
+  count with the same function the approval runs: every added day copies the day
+  seven days before it, with no target load, and the longer plan is held to the
+  generator's gates against the user as they are now. The offer lists the counts
+  that passed, and the proposal must name one of them. The count is recorded as
+  intent; approval re-derives the days under the cycle's row lock, compares the
+  context fingerprint the user approved, and writes only the new days and the
+  cycle's last date, so a set logged, a profile or equipment change, or an edit
+  to the plan closes the request instead of adding weeks nobody reviewed.
 - **Ending needs an explicit ask, and deleting is never the coach's.**
   `end_plan` is offered to the model with the instruction to propose it only
   when the user plainly asks to end or stop the plan. The prompt cannot make

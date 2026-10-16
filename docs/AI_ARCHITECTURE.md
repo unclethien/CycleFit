@@ -142,12 +142,24 @@ target change exists only as an option id the app minted. An answer marked
 off-topic is replaced by a fixed refusal. The plan it reads is today and the
 days left, and its edit offers reach a week ahead
 ([`plan-window.ts`](../src/lib/coach/plan-window.ts)). It can also propose
-ending the plan and rewriting the days ahead (`end_plan`, `rewrite_days`): each is offered from the same preview the Plan
+ending the plan, rewriting the days ahead and adding whole weeks (`end_plan`,
+`rewrite_days`, `extend_plan`): each is offered from the same preview the Plan
 page's flows run, an unavailable one is listed with its reason, and one is
-offered only to a client whose capabilities claim it. It never offers a delete;
+offered only to a client whose capabilities claim it. `extend_plan` lists the
+weeks (one or two) the preview accepted, each with the date the plan would then
+end on, and the proposal may name only those. It never offers a delete;
 the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v11`); the conversation service and the safety
+(`prompt_version` `coach-v12`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
+
+A plan can now run up to 28 days, so the plan data is windowed: the first 14
+days from the first day shown are written out in full, and every later day is a
+one-line string (date, name or "Untitled", then "rest" or the exercise count)
+that carries no ids, because nothing can be edited there. The window is
+`COACH_FULL_DAY_WINDOW_DAYS` in
+[`plan-window.ts`](../src/lib/coach/plan-window.ts); the measurements for a
+28-day plan, which stays inside the 128 kB budget unchanged, are in
+`src/lib/coach/input-budget.ts`.
 
 The offered actions are written as one compact object rather than a sentence
 per offer, because an active fortnight offers something on around sixty planned

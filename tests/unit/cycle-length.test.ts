@@ -183,6 +183,20 @@ describe("planWeeks", () => {
     );
   });
 
+  it("keeps the lead-in and every existing week when whole weeks are added to the end", () => {
+    for (
+      let dayCount = STORED_CYCLE_MIN_DAYS;
+      dayCount + 7 <= STORED_CYCLE_MAX_DAYS;
+      dayCount += 1
+    ) {
+      const added = planWeeks(dayCount + 7);
+      expect(added.slice(0, -1)).toEqual(planWeeks(dayCount));
+      expect(added.at(-1)).toEqual({ first: dayCount, last: dayCount + 6 });
+    }
+    // Any other number of days regroups the weeks already trained.
+    expect(planWeeks(13 + 3).slice(0, -1)).not.toEqual(planWeeks(13));
+  });
+
   it("finds the week of every offset and nothing outside the cycle", () => {
     for (
       let dayCount = STORED_CYCLE_MIN_DAYS;

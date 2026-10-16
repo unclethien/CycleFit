@@ -137,6 +137,32 @@ export const endPreviewSchema = z.object({
 export type EndPreview = z.infer<typeof endPreviewSchema>;
 
 /**
+ * Adding whole weeks to the end of the plan.
+ *
+ * Carries every day it adds, with its date, so the card says what the plan
+ * gains before anything is written, and the day the plan then ends on. The
+ * weeks and the dates are the server's: a screen that counted them itself could
+ * disagree with the plan the approval writes.
+ */
+export const extendPreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("extend"),
+  weeks: z.int().min(1),
+  currentEndsOn: localDate,
+  endsOn: localDate,
+  dayCount: z.int().min(1),
+  days: z.array(
+    z.object({
+      dayOffset: z.int().min(0),
+      date: localDate,
+      name: z.string().nullable(),
+      isRest: z.boolean(),
+    }),
+  ),
+});
+export type ExtendPreview = z.infer<typeof extendPreviewSchema>;
+
+/**
  * One planned exercise's whole target, before and after. A bundle is applied
  * as one, so the diff is read as one: the app never pairs a load it computed
  * with a rep count from somewhere else.
@@ -215,6 +241,7 @@ const previewResponseSchema = z.object({
     reschedulePreviewSchema,
     rewritePreviewSchema,
     endPreviewSchema,
+    extendPreviewSchema,
   ]),
 });
 
@@ -222,7 +249,16 @@ const recordResponseSchema = z.object({
   replayed: z.boolean(),
   request: z.object({
     requestId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite", "end"]),
+    kind: z.enum([
+      "reset",
+      "skip",
+      "edit",
+      "swap",
+      "reschedule",
+      "rewrite",
+      "end",
+      "extend",
+    ]),
     status: z.string(),
   }),
 });
@@ -292,6 +328,15 @@ export const endResultSchema = z.object({
   appliedAt: z.iso.datetime({ offset: true }),
   loggedWorkouts: z.int().min(0),
 });
+export const extendResultSchema = z.object({
+  kind: z.literal("extend"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  revision: z.int().min(0),
+  weeks: z.int().min(1),
+  endsOn: localDate,
+  dayCount: z.int().min(1),
+});
 export const editResultSchema = z.object({
   kind: z.literal("edit"),
   cycleId: z.uuid(),
@@ -313,6 +358,7 @@ const applyResponseSchema = z.object({
     rescheduleResultSchema,
     rewriteResultSchema,
     endResultSchema,
+    extendResultSchema,
   ]),
 });
 export type PlanChangeResult = z.infer<typeof applyResponseSchema>["result"];

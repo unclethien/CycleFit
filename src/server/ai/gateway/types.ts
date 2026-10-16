@@ -282,6 +282,17 @@ export type CoachActionOffer =
   | { kind: "end_plan"; available: boolean; reason: string | null }
   | { kind: "rewrite_days"; available: boolean; reason: string | null }
   | {
+      kind: "extend_plan";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The counts of whole weeks the plan could be extended by right now, each
+       * with the day the plan would then end on. Empty when the offer is closed.
+       * The model names one of these counts and nothing else.
+       */
+      options: { weeks: 1 | 2; endsOn: string }[];
+    }
+  | {
       kind: "swap_days";
       available: boolean;
       reason: string | null;

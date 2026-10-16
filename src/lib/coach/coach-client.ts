@@ -7,6 +7,7 @@ import {
 import {
   editPreviewSchema,
   endPreviewSchema,
+  extendPreviewSchema,
   reschedulePreviewSchema,
   resetPreviewSchema,
   restDayPreviewSchema,
@@ -118,6 +119,7 @@ export const KNOWN_COACH_PROPOSAL_KINDS = [
   "reschedule",
   "rewrite",
   "end",
+  "extend",
 ] as const;
 export type KnownCoachProposalKind = (typeof KNOWN_COACH_PROPOSAL_KINDS)[number];
 
@@ -149,6 +151,7 @@ const knownCoachProposalSchema = z.object({
       reschedulePreviewSchema,
       rewritePreviewSchema,
       endPreviewSchema,
+      extendPreviewSchema,
     ])
     .nullable(),
 });

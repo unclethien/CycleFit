@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXTEND_WEEKS } from "@/domain/planning/extend-cycle";
 import { MAX_DAY_NAME_LENGTH, STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 /**
@@ -58,15 +59,28 @@ export const startWithSchema = z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH)
  * | `wish`           | reset, rewrite (requests only)     |
  * | `startsOn`       | reset                              |
  * | `startWith`      | reset                              |
+ * | `weeks`          | extend (required)                  |
  *
  * `end` carries no field at all: what it does is the whole plan, and the
  * revision and context fingerprint pin which plan that is.
  */
 
+/**
+ * How many whole weeks an extension adds. A week, because plan weeks are counted
+ * back from the last day and any other length would regroup the weeks already
+ * trained; two at most, which is as far as one request reaches before the
+ * plan's own longest length (`STORED_CYCLE_MAX_DAYS`) decides. The bounds are
+ * those of `EXTEND_WEEKS`, so the schema and the domain agree on one set.
+ */
+export const extendWeeksSchema = z
+  .int()
+  .min(Math.min(...EXTEND_WEEKS))
+  .max(Math.max(...EXTEND_WEEKS));
+
 /** The server derives mapping and context; clients cannot submit either as a preview. */
 export const planControlPreviewSchema = z
   .strictObject({
-    kind: z.enum(["reset", "skip", "swap", "reschedule", "rewrite", "end"]),
+    kind: z.enum(["reset", "skip", "swap", "reschedule", "rewrite", "end", "extend"]),
     expectedRevision: z.int().nonnegative(),
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
@@ -75,8 +89,16 @@ export const planControlPreviewSchema = z
     startsOn: z.iso.date().optional(),
     /** The training day a reset's replacement opens on; the plan's own order when absent. */
     startWith: startWithSchema.optional(),
+    /** The whole weeks an extension adds. */
+    weeks: extendWeeksSchema.optional(),
   })
   .superRefine((input, ctx) => {
+    if (input.kind === "extend" && input.weeks === undefined) {
+      ctx.addIssue({ code: "custom", message: "An extension names its whole weeks." });
+    }
+    if (input.kind !== "extend" && input.weeks !== undefined) {
+      ctx.addIssue({ code: "custom", message: "Only an extension accepts weeks." });
+    }
     if (input.kind !== "reset" && input.startWith !== undefined) {
       ctx.addIssue({
         code: "custom",
@@ -93,14 +115,17 @@ export const planControlPreviewSchema = z
       });
     }
     if (
-      input.kind === "end" &&
+      (input.kind === "end" || input.kind === "extend") &&
       (input.requestedDate !== undefined ||
         input.requestedDates !== undefined ||
         input.assignments !== undefined)
     ) {
       ctx.addIssue({
         code: "custom",
-        message: "Ending a plan takes no other field.",
+        message:
+          input.kind === "end"
+            ? "Ending a plan takes no other field."
+            : "An extension takes only its weeks.",
       });
     }
     if (input.kind === "rewrite" && input.requestedDate === undefined) {
@@ -151,7 +176,16 @@ export const planChangeRequestSchema = z
     schemaVersion: z.literal(1),
     requestId: z.uuid(),
     cycleId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite", "end"]),
+    kind: z.enum([
+      "reset",
+      "skip",
+      "edit",
+      "swap",
+      "reschedule",
+      "rewrite",
+      "end",
+      "extend",
+    ]),
     expectedRevision: z.int().nonnegative(),
     contextHash: z.string().regex(/^[a-f0-9]{64}$/),
     draftId: z.uuid().optional(),
@@ -189,8 +223,26 @@ export const planChangeRequestSchema = z
      * reviewed. Absent means the plan keeps its own order.
      */
     startWith: startWithSchema.optional(),
+    /**
+     * The whole weeks an extension adds, recorded with the intent so approval
+     * adds the weeks the user reviewed and re-checks them against the plan it
+     * finds, not the number a later conversation might name.
+     */
+    weeks: extendWeeksSchema.optional(),
   })
   .superRefine((request, ctx) => {
+    if (request.kind === "extend" && (request.weeks === undefined || request.draftId)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "An extension names its whole weeks, not a draft.",
+      });
+    }
+    if (request.kind !== "extend" && request.weeks !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only an extension accepts weeks.",
+      });
+    }
     if (request.kind !== "reset" && request.startWith !== undefined) {
       ctx.addIssue({
         code: "custom",

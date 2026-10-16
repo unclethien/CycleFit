@@ -10,6 +10,7 @@ import { Button, Check, FieldError } from "@/components/nx";
 import {
   EditPreviewDetails,
   EndPreviewDetails,
+  ExtendPreviewDetails,
   ReschedulePreviewDetails,
   ResetPreviewDetails,
   RewritePreviewDetails,
@@ -70,6 +71,7 @@ const APPROVE_LABELS: Record<KnownCoachProposal["kind"], string> = {
   reschedule: "Approve new schedule",
   rewrite: "Approve new days",
   end: "End plan",
+  extend: "Extend plan",
 };
 
 const APPLIED_TOASTS: Record<KnownCoachProposal["kind"], string> = {
@@ -80,11 +82,13 @@ const APPLIED_TOASTS: Record<KnownCoachProposal["kind"], string> = {
   reschedule: "Schedule updated.",
   rewrite: "Days rewritten",
   end: "Plan ended",
+  extend: "Plan extended",
 };
 
 /** What the settled card says for the kinds that are not just "your plan is updated". */
 const SETTLED_COPY: Partial<Record<KnownCoachProposal["kind"], string>> = {
   end: "Plan ended.",
+  extend: "Plan extended.",
 };
 
 type ReviewProps = {
@@ -298,10 +302,11 @@ function KnownProposalReview({
       router.refresh();
 
       /*
-       * A swap or a reschedule moves whole days around the fortnight, so the
-       * cached plan is wrong on exactly the dates the user is most likely to
-       * open next. The invalidation above is enough for screens that mount the
-       * snapshot query; this is for the ones that do not.
+       * A swap or a reschedule moves whole days around the fortnight, and an
+       * extension adds days the cached plan has never heard of, so the cached
+       * plan is wrong on exactly the dates the user is most likely to open next.
+       * The invalidation above is enough for screens that mount the snapshot
+       * query; this is for the ones that do not.
        *
        * `onSettled` is what takes this card off screen — the conversation drops
        * the proposal the moment it hears — so it is held back until the device
@@ -312,7 +317,8 @@ function KnownProposalReview({
       if (
         applied.result.kind === "swap" ||
         applied.result.kind === "reschedule" ||
-        applied.result.kind === "rewrite"
+        applied.result.kind === "rewrite" ||
+        applied.result.kind === "extend"
       ) {
         if (await persistSnapshot()) onSettled?.("approved");
         return;
@@ -450,6 +456,12 @@ function KnownProposalReview({
             />
           ) : null}
           {preview.kind === "end" ? <EndPreviewDetails preview={preview} /> : null}
+          {preview.kind === "extend" ? (
+            <ExtendPreviewDetails
+              preview={preview}
+              testId="coach-proposal-extend-days"
+            />
+          ) : null}
 
           {preview.kind === "edit" ? (
             <p className="nx-merge-text">

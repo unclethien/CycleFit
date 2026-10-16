@@ -945,10 +945,17 @@ describe("the next cycle after a first cycle of another length", () => {
     });
   }
 
-  // Friday 2026-08-21 to Sunday 2026-09-06, and Wednesday 2026-08-26 to it.
+  // Friday 2026-08-21 to Sunday 2026-09-06, and Wednesday 2026-08-26 to it. A
+  // plan extended by whole weeks ends on the same Sunday and runs longer: a
+  // Thursday's eighteen, a Friday's twenty-four, a Thursday's twenty-five and
+  // the longest a plan may be, twenty-eight.
   const cases = [
     { label: "seventeen", previous: () => firstCycle("2026-08-21", 17) },
     { label: "twelve", previous: () => firstCycle("2026-08-26", 12) },
+    { label: "eighteen", previous: () => firstCycle("2026-08-20", 18) },
+    { label: "twenty-four", previous: () => firstCycle("2026-08-14", 24) },
+    { label: "twenty-five", previous: () => firstCycle("2026-08-13", 25) },
+    { label: "twenty-eight", previous: () => firstCycle("2026-08-10", 28) },
   ];
 
   it.each(cases)(

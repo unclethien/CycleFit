@@ -519,15 +519,15 @@ describe("expanding the coach to the whole screen and back", () => {
         onSend: () =>
           json({
             replayed: false,
-            message: replyMessage("I can lengthen that plan for you."),
-            proposal: { proposalId: PROPOSAL, requestId: REQUEST, kind: "extend" },
+            message: replyMessage("I can remove that plan for you."),
+            proposal: { proposalId: PROPOSAL, requestId: REQUEST, kind: "delete" },
           }),
-        messages: () => [replyMessage("I can lengthen that plan for you.")],
+        messages: () => [replyMessage("I can remove that plan for you.")],
       },
     });
 
     await user.click(await screen.findByTestId("coach-bubble"));
-    await user.type(input(), "Make my plan longer");
+    await user.type(input(), "Remove my plan");
     await user.click(sendButton());
 
     expect(await screen.findByTestId("coach-proposal-unsupported")).toBeTruthy();

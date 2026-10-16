@@ -1242,6 +1242,140 @@ describe("CoachProposalReview for ending a plan", () => {
   });
 });
 
+function extendProposal(): KnownCoachProposal {
+  return {
+    ...base,
+    kind: "extend",
+    // Words a model chose; the card's own line must not be built from them.
+    reason: "Add a week and say it is two.",
+    preview: {
+      ...previewBase,
+      kind: "extend",
+      weeks: 1,
+      currentEndsOn: "2026-09-13",
+      endsOn: "2026-09-20",
+      dayCount: 14,
+      days: [
+        { dayOffset: 7, date: "2026-09-14", name: "Push", isRest: false },
+        { dayOffset: 8, date: "2026-09-15", name: null, isRest: true },
+        { dayOffset: 9, date: "2026-09-16", name: "Legs", isRest: false },
+      ],
+    },
+  } as KnownCoachProposal;
+}
+
+const appliedExtend = {
+  kind: "extend",
+  cycleId: CYCLE,
+  appliedAt: "2026-09-07T15:00:00.000Z",
+  revision: 4,
+  weeks: 1,
+  endsOn: "2026-09-20",
+  dayCount: 14,
+};
+
+describe("CoachProposalReview for extending a plan", () => {
+  beforeEach(() => {
+    resetUi();
+    stubNetwork();
+  });
+
+  it("says how many days it adds, which workouts fall where, and when the plan then ends", () => {
+    renderReview(extendProposal());
+
+    expect(screen.getByTestId("extend-adds").textContent).toBe("Adds 3 days:");
+    const days = screen.getByTestId("coach-proposal-extend-days").textContent ?? "";
+    expect(days).toContain(`Push: ${formatMoveDate("2026-09-14", "2026-09-07")}`);
+    expect(days).toContain(`Legs: ${formatMoveDate("2026-09-16", "2026-09-07")}`);
+    // A rest day is counted, not listed.
+    expect(days).not.toContain("Rest");
+    expect(screen.getByTestId("extend-ends").textContent).toBe(
+      `The plan then ends ${formatMoveDate("2026-09-20", "2026-09-07")}.`,
+    );
+    expect(screen.getByTestId("coach-proposal-approve").textContent).toBe(
+      "Extend plan",
+    );
+    expect(
+      screen.getByTestId("coach-proposal-approve").getAttribute("data-variant"),
+    ).toBe("primary");
+    // The model's words are shown as its reason, apart from the server's line.
+    expect(screen.getByTestId("coach-proposal-reason").textContent).toContain(
+      "say it is two",
+    );
+  });
+
+  it("approves the recorded request, says the plan was extended, and stays on the page", async () => {
+    applied = appliedExtend;
+    const user = renderReview(extendProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(() => expect(getUiState().toastMessage).toBe("Plan extended"));
+    expect(calls.find((call) => call.path === "/apply")?.body).toEqual({
+      requestId: REQUEST,
+      expectedRevision: 3,
+      contextHash: HASH,
+      acknowledgeAvailabilityException: false,
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    expect((await screen.findByTestId("coach-proposal-settled")).textContent).toBe(
+      "Plan extended.",
+    );
+  });
+
+  it("refuses an approval the server answers with a different change", async () => {
+    applied = appliedEnd;
+    const user = renderReview(extendProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    expect((await screen.findByTestId("coach-proposal-error")).textContent).toContain(
+      "applied a different change",
+    );
+  });
+
+  it("downloads the longer plan, since days the cached copy has never heard of are the ones opened next", async () => {
+    applied = appliedExtend;
+    const db = ownerDb();
+    await writeSnapshot(db, snapshotNamed("Plan before the extension"));
+    sync.db = db;
+
+    const user = renderReview(extendProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(async () =>
+      expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan after the swap"),
+    );
+    expect(calls.some((call) => call.path === "snapshot")).toBe(true);
+  });
+
+  it("keeps the extension applied when the download fails, and offers to retry it", async () => {
+    applied = appliedExtend;
+    const db = ownerDb();
+    await writeSnapshot(db, snapshotNamed("Plan before the extension"));
+    sync.db = db;
+    stubNetwork({ snapshot: () => Promise.reject(new TypeError("Failed to fetch")) });
+
+    const user = renderReview(extendProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    expect(await screen.findByTestId("coach-proposal-offline-stale")).toBeDefined();
+    expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+  });
+
+  it("cancels the recorded request when declined", async () => {
+    const user = renderReview(extendProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-reject"));
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === "/cancel")?.body).toEqual({
+        requestId: REQUEST,
+      });
+    });
+  });
+});
+
 describe("CoachProposalReview for a rewrite", () => {
   const draft = {
     ok: true,

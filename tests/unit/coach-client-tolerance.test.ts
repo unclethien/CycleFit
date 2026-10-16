@@ -79,7 +79,7 @@ describe("coach proposal parsing", () => {
     },
   );
 
-  it.each(["delete", "extend", "something_new"])(
+  it.each(["delete", "something_new"])(
     "parses an unknown %s proposal as one this build cannot review",
     (kind) => {
       const parsed = coachProposalSchema.parse({ ...proposal, kind });
@@ -91,8 +91,8 @@ describe("coach proposal parsing", () => {
   it("parses an unknown kind that carries a preview shape this build has no name for", () => {
     const parsed = coachProposalSchema.parse({
       ...proposal,
-      kind: "extend",
-      preview: { kind: "extend", weeks: 1 },
+      kind: "delete",
+      preview: { kind: "delete", plannedRows: 3 },
     });
     expect(isKnownCoachProposal(parsed)).toBe(false);
   });
@@ -150,6 +150,44 @@ describe("coach proposal parsing", () => {
   });
 });
 
+describe("extend preview parsing", () => {
+  const preview = {
+    cycleId: ID,
+    expectedRevision: 1,
+    contextHash: HASH,
+    today: "2026-10-15",
+    previewOnly: true,
+    kind: "extend",
+    weeks: 1,
+    currentEndsOn: "2026-10-25",
+    endsOn: "2026-11-01",
+    dayCount: 18,
+    days: [
+      { dayOffset: 11, date: "2026-10-26", name: "Pull", isRest: false },
+      { dayOffset: 12, date: "2026-10-27", name: null, isRest: true },
+    ],
+  };
+
+  it("reads the days an extension adds and the day the plan then ends", () => {
+    const parsed = coachProposalSchema.parse({ ...proposal, kind: "extend", preview });
+    expect(isKnownCoachProposal(parsed)).toBe(true);
+    expect(parsed).toMatchObject({
+      preview: { kind: "extend", weeks: 1, endsOn: "2026-11-01", dayCount: 18 },
+    });
+  });
+
+  it("refuses an extension whose preview is missing what the card states", () => {
+    const { endsOn: _endsOn, ...incomplete } = preview;
+    expect(
+      coachProposalSchema.safeParse({
+        ...proposal,
+        kind: "extend",
+        preview: incomplete,
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("edit preview parsing", () => {
   it("labels the modes this build knows", () => {
     for (const mode of ["permission", "user_explicit", "substitute"]) {
@@ -188,6 +226,7 @@ describe("coach capabilities", () => {
       "reset_start_with",
       "end_plan",
       "rewrite_days",
+      "extend_plan",
     ]);
     for (const claimed of COACH_CLIENT_CAPABILITIES) {
       expect(COACH_CAPABILITIES).toContain(claimed);

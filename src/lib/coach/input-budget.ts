@@ -58,6 +58,14 @@
  * conversation on top it is 89,911. A conversation that does not fit beside a
  * plan loses its oldest turns first.
  *
+ * A plan can now run 28 days, so the plan block shows the first fourteen days it
+ * holds in full and names every later one on a line of its own (`./plan-window`):
+ * a date, a name and a count, with no id to offer. Measured on the varied dense
+ * shape at day 0, with every offer kind present and edit offers on the fourteen
+ * days read in full, a 28-day plan is 78,280 counted bytes, and 82,104 with a
+ * twelve-turn conversation behind it, inside the same 128 kB. The window is the
+ * lever if a denser plan ever overruns, never the budget.
+ *
  * A plan that nothing in repeats still will not fit. Nineteen days of a six-day
  * week where every row is a different exercise is 142,629 bytes, with nothing
  * left to factor, and `fitHistoryToBudget` refuses it rather than sending a

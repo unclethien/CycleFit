@@ -716,7 +716,7 @@ export async function deleteDraftCycleWithin(
  */
 async function assertExercisesExist(
   tx: TransactionRunner,
-  plan: CyclePlan,
+  plan: Pick<CyclePlan, "days">,
 ): Promise<void> {
   const ids = [
     ...new Set(plan.days.flatMap((day) => day.exercises.map((e) => e.exerciseId))),
@@ -791,10 +791,19 @@ async function writePlanTree(
   cycleId: string,
   plan: CyclePlan,
 ): Promise<void> {
-  const estimates = await estimateDays(tx, plan.days);
+  await insertDays(tx, cycleId, plan.days);
+}
+
+/** The day rows of `days`, then their groups and planned exercises. */
+async function insertDays(
+  tx: TransactionRunner,
+  cycleId: string,
+  days: CyclePlan["days"],
+): Promise<void> {
+  const estimates = await estimateDays(tx, days);
   const dayIdByOffset = new Map<number, string>();
 
-  const dayRows = plan.days.map((day) => {
+  const dayRows = days.map((day) => {
     const id = uuidv7();
     dayIdByOffset.set(day.dayOffset, id);
 
@@ -810,7 +819,31 @@ async function writePlanTree(
   });
 
   await tx.insert(workoutDays).values(dayRows);
-  await writeDayChildren(tx, plan.days, dayIdByOffset);
+  await writeDayChildren(tx, days, dayIdByOffset);
+}
+
+/**
+ * Adds days to the end of a stored cycle and moves the cycle's last day to
+ * match, keeping every day it already has exactly as it is.
+ *
+ * The caller holds the cycle's lock and has captured the revision it replaces;
+ * it decides that the days continue the cycle without a gap, and which of them
+ * the user may be given. The exercises are checked here for the same reason a
+ * whole plan's are: a retired one would insert cleanly and then be unplannable.
+ */
+export async function appendCycleDays(
+  tx: TransactionRunner,
+  userId: string,
+  cycleId: string,
+  days: CyclePlan["days"],
+  endsOn: string,
+): Promise<void> {
+  await assertExercisesExist(tx, { days });
+  await insertDays(tx, cycleId, days);
+  await tx
+    .update(trainingCycles)
+    .set({ endsOn })
+    .where(and(eq(trainingCycles.id, cycleId), eq(trainingCycles.userId, userId)));
 }
 
 /**

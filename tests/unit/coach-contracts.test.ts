@@ -187,6 +187,68 @@ describe("versioned plan request contracts", () => {
     ).toBe(false);
   });
 
+  describe("an extension", () => {
+    const extend = { ...request, kind: "extend", weeks: 2 };
+    const preview = { kind: "extend", expectedRevision: 0, weeks: 2 };
+
+    it("carries its whole weeks in the request and in the preview", () => {
+      expect(planChangeRequestSchema.parse(extend)).toEqual(extend);
+      expect(planControlPreviewSchema.parse(preview)).toEqual(preview);
+      expect(planChangeRequestSchema.safeParse({ ...extend, weeks: 1 }).success).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      { weeks: undefined },
+      { weeks: 0 },
+      { weeks: 3 },
+      { weeks: 1.5 },
+      { weeks: "2" },
+      { draftId: uuidv7() },
+      { requestedDate: "2026-09-07" },
+      { wish: "more legs" },
+      { startsOn: "2026-09-07" },
+      { startWith: "Legs" },
+    ])("rejects a malformed extension request (%#)", (overrides) => {
+      expect(
+        planChangeRequestSchema.safeParse({ ...extend, ...overrides }).success,
+      ).toBe(false);
+    });
+
+    it.each([
+      { weeks: undefined },
+      { weeks: 0 },
+      { weeks: 3 },
+      { requestedDate: "2026-09-07" },
+      { requestedDates: ["2026-09-07", "2026-09-08"] },
+      { assignments: [{ date: "2026-09-07", from: "2026-09-08" }] },
+      { startsOn: "2026-09-07" },
+    ])("rejects a malformed extension preview (%#)", (overrides) => {
+      expect(
+        planControlPreviewSchema.safeParse({ ...preview, ...overrides }).success,
+      ).toBe(false);
+    });
+
+    it("is the only kind that accepts weeks", () => {
+      for (const kind of ["reset", "end", "swap", "reschedule", "rewrite"])
+        expect(
+          planControlPreviewSchema.safeParse({
+            kind,
+            expectedRevision: 0,
+            weeks: 1,
+          }).success,
+        ).toBe(false);
+      expect(
+        planChangeRequestSchema.safeParse({ ...request, kind: "end", weeks: 1 })
+          .success,
+      ).toBe(false);
+      expect(planChangeRequestSchema.safeParse({ ...request, weeks: 1 }).success).toBe(
+        false,
+      );
+    });
+  });
+
   describe("a reschedule", () => {
     const assignments = [
       { date: "2026-09-07", from: "2026-09-08" },

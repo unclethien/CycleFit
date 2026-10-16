@@ -4,6 +4,10 @@ import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { TransactionRunner } from "@/server/db/client";
 import { planChangeRequests } from "@/server/db/schema";
 import { markDecided } from "@/server/repositories/plan-drafts";
+import {
+  loadPlanControlContext,
+  type PlanControlContext,
+} from "@/server/services/plan-control-context";
 
 /**
  * What every plan control shares once a user approves a recorded request.
@@ -91,6 +95,46 @@ export async function markStale(
     .returning({ id: planChangeRequests.id });
   // Nothing to retire when the row was already decided by someone else.
   if (closed) await retireEditDraft(tx, recorded);
+}
+
+/**
+ * Re-checks a recorded request that carries nothing but the plan it was made
+ * for, under the cycle's row lock.
+ *
+ * It is as stale-sensitive as any other kind: a set logged or a workout started
+ * after the user read the card changes what the change means, so the revision and
+ * the fingerprint are read again here and a difference closes the request.
+ */
+export async function recheckWithinLock(
+  tx: TransactionRunner,
+  recorded: RecordedPlanChange,
+  userId: string,
+  now: Date,
+  kind: "end" | "extend",
+): Promise<
+  | { ok: true; context: PlanControlContext }
+  | {
+      ok: false;
+      reason: "stale_revision" | "not_found" | "not_active" | "context_changed";
+    }
+> {
+  const loaded = await loadPlanControlContext(tx, {
+    userId,
+    cycleId: recorded.cycleId,
+    kind,
+    expectedRevision: recorded.baseRevision,
+    now,
+    lock: true,
+  });
+  if (!loaded.ok) {
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
+    return loaded;
+  }
+  if (loaded.context.contextHash !== recorded.contextHash) {
+    await markStale(tx, recorded, now);
+    return { ok: false, reason: "context_changed" };
+  }
+  return loaded;
 }
 
 /**

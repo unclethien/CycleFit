@@ -29,6 +29,8 @@ export type PlanControlContextFailure = "not_found" | "not_active" | "stale_revi
 
 export type PlanControlCycle = typeof trainingCycles.$inferSelect;
 export type PlanControlDay = typeof workoutDays.$inferSelect;
+export type PlanControlPlannedExercise = typeof plannedExercises.$inferSelect;
+export type PlanControlGroup = typeof exerciseGroups.$inferSelect;
 export type PlanControlProfile = {
   timezone: string | null;
   availableDays: number[] | null;
@@ -46,6 +48,9 @@ export type PlanControlContext = {
   timeZone: string;
   today: string;
   days: PlanControlDay[];
+  /** Every planned exercise of every day, in id order; read for the fingerprint, kept for the controls that copy the plan. */
+  planned: PlanControlPlannedExercise[];
+  groups: PlanControlGroup[];
   sessions: {
     id: string;
     workoutDayId: string | null;
@@ -66,7 +71,8 @@ export async function loadPlanControlContext(
   input: {
     userId: string;
     cycleId: string;
-    kind: "reset" | "skip" | "edit" | "swap" | "reschedule" | "rewrite" | "end";
+    kind:
+      "reset" | "skip" | "edit" | "swap" | "reschedule" | "rewrite" | "end" | "extend";
     expectedRevision: number;
     now: Date;
     /** Apply takes the same row lock as session start; preview never does. */
@@ -177,7 +183,17 @@ export async function loadPlanControlContext(
 
   return {
     ok: true,
-    context: { cycle, profile, timeZone, today, days, sessions, contextHash },
+    context: {
+      cycle,
+      profile,
+      timeZone,
+      today,
+      days,
+      planned,
+      groups,
+      sessions,
+      contextHash,
+    },
   };
 }
 

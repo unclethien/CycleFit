@@ -4,6 +4,7 @@ import {
   isKnownPlanEditMode,
   type EditPreview,
   type EndPreview,
+  type ExtendPreview,
   type RewritePreview,
   type KnownPlanEditMode,
   type PlanEditChange,
@@ -225,6 +226,45 @@ export function EndPreviewDetails({ preview }: { preview: EndPreview }) {
         ? "Nothing is logged on this plan. It moves to your ended plans and won't get a review."
         : `Your ${String(loggedWorkouts)} logged ${loggedWorkouts === 1 ? "workout stays" : "workouts stay"} in history; this plan won't get a review.`}
     </p>
+  );
+}
+
+/**
+ * What an extension adds: how many days, which workouts fall on which dates, and
+ * the day the plan then ends. Every figure is the server's from the preview, and
+ * the sentence is fixed text, so nothing a model wrote can appear in it.
+ */
+export function ExtendPreviewDetails({
+  preview,
+  testId,
+}: {
+  preview: ExtendPreview;
+  testId?: string;
+}) {
+  const date = (value: string) => formatMoveDate(value, preview.today);
+  const workouts = preview.days.filter((day) => !day.isRest);
+  const count = preview.days.length;
+  return (
+    <>
+      <p className="nx-moves-note" data-testid="extend-adds">
+        Adds {String(count)} {count === 1 ? "day" : "days"}
+        {workouts.length > 0 ? ":" : "."}
+      </p>
+      <ul className="nx-moves" data-testid={testId}>
+        {workouts.map((day) => (
+          <li key={day.dayOffset}>
+            {day.name ?? "Workout"}: {date(day.date)}
+          </li>
+        ))}
+      </ul>
+      <p className="nx-moves-note" data-testid="extend-ends">
+        The plan then ends {date(preview.endsOn)}.
+      </p>
+      <p className="nx-moves-note">
+        Each new week repeats the week before it, with starting weights from your own
+        recent sets. Days you have already trained stay as they are.
+      </p>
+    </>
   );
 }
 

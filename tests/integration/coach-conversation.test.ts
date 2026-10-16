@@ -2540,6 +2540,71 @@ describe("ending and rewriting the plan", () => {
   });
 });
 
+describe("extending the plan", () => {
+  async function requests() {
+    return db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+  }
+  const extendOffer = (capture: { seen: () => CoachReplyInput }) =>
+    capture.seen().offers.find((entry) => entry.kind === "extend_plan");
+
+  it("offers it only to a client that claims it", async () => {
+    for (const claimed of [null, [], CURRENT_BUILD]) {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), claimed);
+      expect(extendOffer(capture), JSON.stringify(claimed)).toBeUndefined();
+    }
+
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), ["extend_plan"]);
+    expect(extendOffer(capture)).toMatchObject({ kind: "extend_plan" });
+  });
+
+  it("lists it closed, with the server's reason, when the plan cannot be copied", async () => {
+    // The fixture's days are not a plan a week can be copied from: most of its
+    // workout days name no exercise, so the gates refuse the longer plan.
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "Can you add a week?", uuidv7(), ["extend_plan"]);
+
+    const offer = extendOffer(capture);
+    expect(offer).toMatchObject({ kind: "extend_plan", available: false, options: [] });
+    expect(offer?.reason).toEqual(expect.any(String));
+    expect(offer?.reason).not.toBe("");
+  });
+
+  it("keeps the reply and drops the proposal when the model names a week the offer refused", async () => {
+    answerWithProposal({ kind: "extend_plan", weeks: 1 }, "Adding a week.");
+    const threadId = await openThread();
+    const { response, json } = await send(threadId, "Add a week", uuidv7(), [
+      "extend_plan",
+    ]);
+
+    // The offer existed with the server's reason, so naming it anyway is a
+    // refusal to explain, not a forgery to fail on.
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(await requests()).toHaveLength(0);
+    const stored = await readThread(threadId);
+    expect(stored.messages.at(-1)?.status).toBe("completed");
+  });
+
+  it("fails the turn for a client that was never offered it", async () => {
+    answerWithProposal({ kind: "extend_plan", weeks: 1 });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Add a week", uuidv7(), [
+      ...CURRENT_BUILD,
+    ]);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+  });
+});
+
 describe("what the coach will talk about", () => {
   it("answers a message it marks off-topic with the fixed refusal, dropping its proposal", async () => {
     const threadId = await openThread();

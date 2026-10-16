@@ -46,6 +46,8 @@ describe("coachResponseSchema", () => {
       { kind: "reset_plan", wish: null, startsOn: null, startWith: "Legs" },
       { kind: "reset_plan", wish: null, startsOn: null, startWith: null },
       { kind: "end_plan" },
+      { kind: "extend_plan", weeks: 1 },
+      { kind: "extend_plan", weeks: 2 },
       { kind: "rewrite_days", wish: "more legs" },
       { kind: "rewrite_days", wish: null },
       { kind: "apply_target_option", optionId: "opt-1" },
@@ -523,6 +525,19 @@ describe("coachResponseJsonSchema", () => {
 describe("the whole-plan proposals", () => {
   const parse = (proposal: Record<string, unknown>) =>
     coachResponseSchema.safeParse(response({ proposal, proposalReason: "x" }));
+
+  it("name the whole weeks an extension adds, one or two, and nothing else", () => {
+    expect(parse({ kind: "extend_plan", weeks: 1 }).success).toBe(true);
+    expect(parse({ kind: "extend_plan", weeks: 2 }).success).toBe(true);
+    // A count of days, a fraction, a third week and a missing count are not
+    // whole weeks from the offer.
+    for (const weeks of [0, 3, 7, 1.5, -1, "1", null, undefined])
+      expect(parse({ kind: "extend_plan", weeks }).success).toBe(false);
+    expect(parse({ kind: "extend_plan" }).success).toBe(false);
+    expect(parse({ kind: "extend_plan", weeks: 1, endsOn: "2026-11-01" }).success).toBe(
+      false,
+    );
+  });
 
   it("carry nothing the model could choose beyond a rewrite's wish", () => {
     expect(parse({ kind: "end_plan", date: "2026-10-20" }).success).toBe(false);
