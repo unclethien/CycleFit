@@ -57,6 +57,9 @@ const routes = {
   record: (await import("@/app/api/cycles/[cycleId]/changes/route")).POST,
   replacement: (await import("@/app/api/cycles/[cycleId]/changes/replacement/route"))
     .POST,
+  readReplacement: (
+    await import("@/app/api/cycles/[cycleId]/changes/replacement/route")
+  ).GET,
   apply: (await import("@/app/api/cycles/[cycleId]/changes/apply/route")).POST,
   cancel: (await import("@/app/api/cycles/[cycleId]/changes/cancel/route")).POST,
 };
@@ -111,7 +114,7 @@ async function draftStatus(draftId: string) {
 }
 
 /** Preview the reset and record it as intent, as the client would. */
-async function recordedReset(now = new Date(), wish?: string) {
+async function recordedReset(now = new Date(), wish?: string, startWith?: string) {
   const preview = await previewPlanControl(
     userId,
     cycleId,
@@ -128,6 +131,7 @@ async function recordedReset(now = new Date(), wish?: string) {
     expectedRevision: preview.preview.expectedRevision,
     contextHash: preview.preview.contextHash,
     ...(wish === undefined ? {} : { wish }),
+    ...(startWith === undefined ? {} : { startWith }),
   });
   return {
     requestId,
@@ -314,6 +318,94 @@ describe("planning the replacement", () => {
     expect((await storedRequest(requestId)).draftId).toBe(
       (await cycleRow(own))?.planDraftId,
     );
+  });
+
+  it("answers a read of the request's replacement with nothing until one is bound, then with what the planning request returned", async () => {
+    const { requestId } = await recordedReset();
+    const read = (id = requestId) =>
+      routes.readReplacement(
+        new Request(
+          `http://localhost/api/cycles/${cycleId}/changes/replacement?requestId=${id}`,
+        ),
+        httpContext(),
+      );
+
+    const waiting = await read();
+    expect(waiting.status).toBe(200);
+    expect(waiting.headers.get("Cache-Control")).toBe("no-store");
+    expect(await waiting.json()).toEqual({ replacement: null });
+
+    const planned = await routes.replacement(
+      httpRequest("/replacement", { requestId, regenerate: false }),
+      httpContext(),
+    );
+    expect(planned.status).toBe(200);
+    const { replacement: posted } = (await planned.json()) as {
+      replacement: { existing: boolean; cycleId: string };
+    };
+    expect(posted.existing).toBe(false);
+
+    const ready = await read();
+    expect(ready.status).toBe(200);
+    expect(await ready.json()).toEqual({ replacement: posted });
+    // Reading never plans: the same draft is still the one bound.
+    expect((await storedRequest(requestId)).draftId).toBe(
+      (await cycleRow(posted.cycleId))?.planDraftId,
+    );
+  });
+
+  it("reads back the session a plan could not open with, as the planning request told it", async () => {
+    const { requestId } = await recordedReset(new Date(), undefined, "Zumba");
+    const planned = await routes.replacement(
+      httpRequest("/replacement", { requestId, regenerate: false }),
+      httpContext(),
+    );
+    const { replacement: posted } = (await planned.json()) as {
+      replacement: { startWithUnmet?: { requested: string } };
+    };
+    expect(posted.startWithUnmet?.requested).toBe("Zumba");
+
+    const ready = await routes.readReplacement(
+      new Request(
+        `http://localhost/api/cycles/${cycleId}/changes/replacement?requestId=${requestId}`,
+      ),
+      httpContext(),
+    );
+    expect(await ready.json()).toEqual({ replacement: posted });
+  });
+
+  it("refuses to read a replacement for a request that is closed, unknown or someone else's", async () => {
+    const { requestId } = await recordedReset();
+    await generatedReplacement(requestId);
+    const read = (id: string) =>
+      routes.readReplacement(
+        new Request(
+          `http://localhost/api/cycles/${cycleId}/changes/replacement?requestId=${id}`,
+        ),
+        httpContext(),
+      );
+
+    expect((await read(uuidv7())).status).toBe(404);
+    const missing = await routes.readReplacement(
+      new Request(`http://localhost/api/cycles/${cycleId}/changes/replacement`),
+      httpContext(),
+    );
+    expect(missing.status).toBe(400);
+
+    const owner = signedInUser.id;
+    signedInUser.id = uuidv7();
+    try {
+      expect((await read(requestId)).status).toBe(404);
+    } finally {
+      signedInUser.id = owner;
+    }
+
+    await cancelPlanChange(userId, cycleId, requestId);
+    const closed = await read(requestId);
+    expect(closed.status).toBe(409);
+    expect(await closed.json()).toMatchObject({
+      error: { details: { reason: "not_pending" } },
+    });
   });
 
   it("refuses while a workout on the plan is in progress", async () => {

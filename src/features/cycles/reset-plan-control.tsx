@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -13,7 +13,12 @@ import {
   assertAccountCurrent,
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
+import {
+  DraftingProgress,
+  type DraftingState,
+} from "@/features/cycles/drafting-progress";
 import { ResetPreviewDetails } from "@/features/cycles/plan-change-preview";
+import type { PollPace } from "@/lib/cycles/await-written-cycle";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
 import {
   approvePlanChange,
@@ -43,11 +48,14 @@ export function ResetPlanControl({
   cycleId,
   revision,
   aiEnabled = false,
+  pace,
   onBusyChange,
 }: {
   cycleId: string;
   revision: number;
   aiEnabled?: boolean;
+  /** How long to read for a draft after the connection gives up on planning it. */
+  pace?: PollPace;
   /** Told when a request starts and settles, so a sheet holding this can refuse to close mid-request. */
   onBusyChange?: (busy: boolean) => void;
 }) {
@@ -58,8 +66,13 @@ export function ResetPlanControl({
   const [requestId, setRequestId] = useState<string | null>(null);
   const [replacement, setReplacement] = useState<ReplacementDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState<DraftingState>("idle");
   useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
+  // Ends the wait for a draft when this leaves the screen, so closing it does
+  // not leave the reads running.
+  const planning = useRef<AbortController | null>(null);
+  useEffect(() => () => planning.current?.abort(), []);
 
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
@@ -78,7 +91,7 @@ export function ResetPlanControl({
     try {
       await action(account);
     } catch (caught) {
-      if (isStaleAccountError(caught)) return;
+      if (isStaleAccountError(caught) || planning.current?.signal.aborted) return;
       setError(
         caught instanceof Error ? caught.message : "The plan could not be changed.",
       );
@@ -114,7 +127,22 @@ export function ResetPlanControl({
         expectedRevision: preview.expectedRevision,
         contextHash: preview.contextHash,
       });
-      setReplacement(await planReplacement(cycleId, { requestId, regenerate }));
+      setDrafting("drafting");
+      planning.current = new AbortController();
+      let drafted = false;
+      try {
+        setReplacement(
+          await planReplacement(
+            cycleId,
+            { requestId, regenerate },
+            planning.current.signal,
+            pace,
+          ),
+        );
+        drafted = true;
+      } finally {
+        setDrafting(drafted ? "drafted" : "idle");
+      }
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
 
@@ -266,6 +294,7 @@ export function ResetPlanControl({
           </div>
         </fieldset>
       )}
+      <DraftingProgress state={drafting} className="nx-drafting-boxed" />
       <FieldError message={error ?? undefined} testId="reset-plan-error" />
     </section>
   );

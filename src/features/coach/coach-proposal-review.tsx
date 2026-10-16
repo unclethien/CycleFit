@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon";
 import { Button, Check, FieldError } from "@/components/nx";
@@ -18,6 +18,10 @@ import {
   StartWithUnmetNote,
   SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
+import {
+  DraftingProgress,
+  type DraftingState,
+} from "@/features/cycles/drafting-progress";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
 import { refreshWorkoutSnapshot } from "@/features/workouts/use-workout-snapshot";
@@ -31,6 +35,7 @@ import {
   type CoachProposal,
   type KnownCoachProposal,
 } from "@/lib/coach/coach-client";
+import type { PollPace } from "@/lib/cycles/await-written-cycle";
 import {
   hasCoachPlanEdit,
   hasUnknownPlanEditMode,
@@ -96,6 +101,8 @@ type ReviewProps = {
   coachName: string;
   /** Told what the user decided, so the conversation can stop offering it. */
   onSettled?: (decision: "approved" | "rejected") => void;
+  /** How long to read for a draft after the connection gives up on planning it. */
+  pace?: PollPace;
 };
 
 export function CoachProposalReview({
@@ -126,6 +133,7 @@ function KnownProposalReview({
   proposal,
   coachName,
   onSettled,
+  pace,
 }: ReviewProps & { proposal: KnownCoachProposal }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -134,7 +142,12 @@ function KnownProposalReview({
   const [replacement, setReplacement] = useState<ReplacementDraft | null>(null);
   const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState<DraftingState>("idle");
   const [error, setError] = useState<string | null>(null);
+  // Ends the wait for a draft when this leaves the screen, so closing the panel
+  // does not leave the reads running.
+  const planning = useRef<AbortController | null>(null);
+  useEffect(() => () => planning.current?.abort(), []);
   const [settled, setSettled] = useState<"approved" | "rejected" | null>(null);
   /**
    * The change is applied on the server but this device's offline copy still
@@ -168,7 +181,7 @@ function KnownProposalReview({
     try {
       await action(account);
     } catch (caught) {
-      if (isStaleAccountError(caught)) return;
+      if (isStaleAccountError(caught) || planning.current?.signal.aborted) return;
       setError(
         caught instanceof Error
           ? caught.message
@@ -250,14 +263,34 @@ function KnownProposalReview({
       if (await persistSnapshot()) onSettled?.("approved");
     });
 
+  /** Runs the planner request behind a draft, with the bar shown for as long as it waits. */
+  async function whileDrafting(
+    plan: (signal: AbortSignal) => Promise<void>,
+  ): Promise<void> {
+    setDrafting("drafting");
+    const controller = new AbortController();
+    planning.current = controller;
+    let drafted = false;
+    try {
+      await plan(controller.signal);
+      drafted = true;
+    } finally {
+      setDrafting(drafted ? "drafted" : "idle");
+    }
+  }
+
   const draftReplacement = () =>
     guarded(async (account) => {
       await requireDrained(account);
-      setReplacement(
-        await planReplacement(proposal.cycleId, {
-          requestId: proposal.requestId,
-          regenerate: false,
-        }),
+      await whileDrafting(async (signal) =>
+        setReplacement(
+          await planReplacement(
+            proposal.cycleId,
+            { requestId: proposal.requestId, regenerate: false },
+            signal,
+            pace,
+          ),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
@@ -265,11 +298,15 @@ function KnownProposalReview({
   const draftRewrite = () =>
     guarded(async (account) => {
       await requireDrained(account);
-      setRewrite(
-        await planRewrite(proposal.cycleId, {
-          requestId: proposal.requestId,
-          regenerate: false,
-        }),
+      await whileDrafting(async (signal) =>
+        setRewrite(
+          await planRewrite(
+            proposal.cycleId,
+            { requestId: proposal.requestId, regenerate: false },
+            signal,
+            pace,
+          ),
+        ),
       );
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
@@ -553,6 +590,8 @@ function KnownProposalReview({
               </p>
             </div>
           ) : null}
+
+          <DraftingProgress state={drafting} />
 
           <div className="nx-coach-acts">
             {proposal.kind === "rewrite" && rewrite === null ? (

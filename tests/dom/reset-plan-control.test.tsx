@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ResetPlanControl } from "@/features/cycles/reset-plan-control";
+import type { PollPace } from "@/lib/cycles/await-written-cycle";
 
 /**
  * "Reset plan" on an active cycle's page. The current plan is never touched by
@@ -70,8 +71,8 @@ const RESET_PREVIEW = {
   requiresReplacementApproval: true,
 };
 
-let sent: { url: string; body: Record<string, unknown> }[] = [];
-let responses: Record<string, () => Response>;
+let sent: { url: string; method: string; body: Record<string, unknown> }[] = [];
+let responses: Record<string, () => Response | Promise<Response>>;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -121,20 +122,27 @@ function stubNetwork(overrides: Partial<typeof responses> = {}) {
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-      sent.push({ url, body });
-      const path = url.replace(`/api/cycles/${CYCLE_ID}/changes`, "");
+      sent.push({ url, method: init?.method ?? "GET", body });
+      const path = url
+        .replace(`/api/cycles/${CYCLE_ID}/changes`, "")
+        .replace(/\?.*$/, "");
       return Promise.resolve(responses[path]!());
     }),
   );
 }
 
-function renderControl(aiEnabled = false) {
+function renderControl(aiEnabled = false, pace?: PollPace) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
-      <ResetPlanControl cycleId={CYCLE_ID} revision={1} aiEnabled={aiEnabled} />
+      <ResetPlanControl
+        cycleId={CYCLE_ID}
+        revision={1}
+        aiEnabled={aiEnabled}
+        {...(pace ? { pace } : {})}
+      />
     </QueryClientProvider>,
   );
 }
@@ -293,5 +301,175 @@ describe("ResetPlanControl", () => {
     );
     expect(screen.getByTestId("reset-plan-confirm")).not.toBeNull();
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("shows the drafting bar while the planner works and the buttons stay disabled", async () => {
+    let finish: (response: Response) => void = () => {};
+    stubNetwork({
+      "/replacement": () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const user = userEvent.setup();
+    renderControl();
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+
+    const bar = await screen.findByTestId("drafting-progress-bar");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(screen.getByTestId("drafting-progress-bar").getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("reset-plan-draft").matches(":disabled")).toBe(true);
+    expect(screen.getByTestId("reset-plan-keep").matches(":disabled")).toBe(true);
+
+    finish(
+      json({
+        replacement: { ok: true, cycleId: REPLACEMENT_ID, existing: false },
+      }),
+    );
+    await screen.findByTestId("reset-plan-approve");
+    // It completes rather than vanishing mid-fill.
+    expect(screen.getByTestId("drafting-progress").getAttribute("data-phase")).toBe(
+      "finished",
+    );
+  });
+
+  it("takes the bar away when planning fails", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        json({ error: { code: "conflict", message: "Not now." } }, 409),
+    });
+    const user = userEvent.setup();
+    renderControl();
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+
+    await screen.findByText("Not now.");
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+  });
+
+  it("keeps waiting through a cut request and shows the draft, without asking again", async () => {
+    let release: (response: Response) => void = () => {};
+    let reads = 0;
+    stubNetwork({
+      "/replacement": () => {
+        if (sent.at(-1)!.method === "POST") return json({}, 524);
+        reads += 1;
+        if (reads === 1) return json({ replacement: null });
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const user = userEvent.setup();
+    renderControl(false, { attempts: 5, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+
+    // Between the cut and the draft the bar is still up and nothing can be tapped.
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByTestId("drafting-progress-bar")).not.toBeNull();
+    expect(screen.queryByTestId("reset-plan-error")?.textContent ?? "").toBe("");
+    expect(screen.getByTestId("reset-plan-draft").matches(":disabled")).toBe(true);
+
+    release(
+      json({
+        replacement: {
+          ok: true,
+          cycleId: REPLACEMENT_ID,
+          existing: false,
+          source: "ai",
+          summary: "Drafted while the request was cut.",
+          warnings: [],
+        },
+      }),
+    );
+    await screen.findByTestId("reset-plan-approve");
+    expect(screen.getByTestId("reset-plan-summary").textContent).toBe(
+      "Drafted while the request was cut.",
+    );
+
+    const toReplacement = sent.filter((call) =>
+      call.url.includes("/changes/replacement"),
+    );
+    expect(toReplacement.map((call) => call.method)).toEqual(["POST", "GET", "GET"]);
+    expect(toReplacement[1]!.url).toBe(
+      `/api/cycles/${CYCLE_ID}/changes/replacement?requestId=${String(sent[1]!.body.requestId)}`,
+    );
+  });
+
+  it("reports the failed request when the draft never turns up", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        sent.at(-1)!.method === "POST" ? json({}, 524) : json({ replacement: null }),
+    });
+    const user = userEvent.setup();
+    renderControl(false, { attempts: 3, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("reset-plan-error").textContent).not.toBe(""),
+    );
+    expect(screen.getByTestId("reset-plan-confirm")).not.toBeNull();
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(3);
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+  });
+
+  it("never reads back after a plan-again request is cut", async () => {
+    let posts = 0;
+    stubNetwork({
+      "/replacement": () => {
+        if (sent.at(-1)!.method === "GET")
+          throw new Error("a regenerate must not read");
+        posts += 1;
+        return posts === 1
+          ? json({
+              replacement: { ok: true, cycleId: REPLACEMENT_ID, existing: false },
+            })
+          : json({}, 524);
+      },
+    });
+    const user = userEvent.setup();
+    renderControl(true, { attempts: 3, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+    await user.click(await screen.findByTestId("reset-plan-redraft"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("reset-plan-error").textContent).not.toBe(""),
+    );
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(0);
+  });
+
+  it("stops reading for the draft when the control leaves the screen, and says nothing", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        sent.at(-1)!.method === "POST" ? json({}, 524) : json({ replacement: null }),
+    });
+    const user = userEvent.setup();
+    const { unmount } = renderControl(false, { attempts: 50, intervalMs: 5 });
+
+    await user.click(screen.getByTestId("reset-plan-begin"));
+    await user.click(await screen.findByTestId("reset-plan-draft"));
+    await waitFor(() =>
+      expect(sent.filter((call) => call.method === "GET").length).toBeGreaterThan(1),
+    );
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const reads = sent.filter((call) => call.method === "GET").length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(reads);
+    expect(reads).toBeLessThan(50);
+    expect(document.body.textContent).not.toContain("Request failed");
   });
 });

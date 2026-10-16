@@ -3,12 +3,12 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import { db, type TransactionRunner } from "@/server/db/client";
-import { planChangeRequests, trainingCycles } from "@/server/db/schema";
+import { planChangeRequests, planDrafts, trainingCycles } from "@/server/db/schema";
 import {
   advanceCycleRevision,
   captureCycleRevision,
 } from "@/server/repositories/cycle-revisions";
-import { markDecided } from "@/server/repositories/plan-drafts";
+import { markDecided, readDraftDigest } from "@/server/repositories/plan-drafts";
 import { findSessionsOn } from "@/server/repositories/sessions";
 import { activateDraftCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
@@ -151,17 +151,90 @@ export async function generateReplacementCycle(
 
   return generated.existing
     ? { ok: true, cycleId: generated.cycleId, existing: true }
-    : {
-        ok: true,
-        cycleId: generated.cycleId,
-        existing: false,
-        source: generated.source,
-        summary: generated.summary,
-        warnings: generated.warnings,
-        ...(generated.startWithUnmet === undefined
-          ? {}
-          : { startWithUnmet: generated.startWithUnmet }),
-      };
+    : draftedReplacement(generated.cycleId, generated);
+}
+
+type DraftedReplacement = Required<
+  Pick<Extract<ReplacementGeneration, { ok: true }>, "source" | "summary" | "warnings">
+> &
+  Pick<Extract<ReplacementGeneration, { ok: true }>, "startWithUnmet">;
+
+/** What a replacement that was just drafted reads like, to the POST and to a read-back alike. */
+function draftedReplacement(
+  cycleId: string,
+  drafted: DraftedReplacement,
+): ReplacementGeneration {
+  return {
+    ok: true,
+    cycleId,
+    existing: false,
+    source: drafted.source,
+    summary: drafted.summary,
+    warnings: drafted.warnings,
+    ...(drafted.startWithUnmet === undefined
+      ? {}
+      : { startWithUnmet: drafted.startWithUnmet }),
+  };
+}
+
+/**
+ * The replacement already bound to a request, for a screen whose long request
+ * was cut by the connection and is asking whether the server finished anyway.
+ * Null while none is bound; it never plans anything.
+ *
+ * Told as a draft that was just made, so what the screen shows is the same
+ * whichever answer reached it. The summary, warnings and the unmet start day come
+ * from the stored draft, which is what the plan's own review reads later.
+ */
+export async function readReplacementDraft(
+  userId: string,
+  cycleId: string,
+  requestId: string,
+): Promise<
+  | { ok: true; replacement: ReplacementGeneration | null }
+  | { ok: false; reason: "not_found" | "not_pending" }
+> {
+  if (!z.uuid().safeParse(cycleId).success) return { ok: false, reason: "not_found" };
+  const recorded = await findResetRequest(db, userId, cycleId, requestId);
+  if (!recorded.ok)
+    return {
+      ok: false,
+      reason: recorded.reason === "not_found" ? "not_found" : "not_pending",
+    };
+  const draftId = recorded.request.draftId;
+  if (draftId === null) return { ok: true, replacement: null };
+
+  const [bound] = await db
+    .select({
+      cycleId: trainingCycles.id,
+      source: trainingCycles.source,
+      payload: planDrafts.payload,
+    })
+    .from(trainingCycles)
+    .innerJoin(planDrafts, eq(planDrafts.id, trainingCycles.planDraftId))
+    .where(
+      and(
+        eq(trainingCycles.planDraftId, draftId),
+        eq(trainingCycles.userId, userId),
+        eq(trainingCycles.status, "draft"),
+        eq(planDrafts.userId, userId),
+        eq(planDrafts.status, "draft"),
+      ),
+    );
+  const digest = bound ? readDraftDigest(bound.payload) : null;
+  if (!bound || bound.source === "manual" || digest === null)
+    return { ok: true, replacement: null };
+  return {
+    ok: true,
+    replacement: draftedReplacement(bound.cycleId, {
+      source: bound.source,
+      summary: digest.summary,
+      warnings: digest.warnings,
+      ...(digest.startWithUnmet === undefined
+        ? {}
+        : { startWithUnmet: digest.startWithUnmet }),
+    }),
+  };
 }
 
 export type PlanReplacementResult = {

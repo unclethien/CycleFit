@@ -109,7 +109,7 @@ const REWRITE = {
 };
 
 let sent: { url: string; method: string; body: Record<string, unknown> }[] = [];
-let responses: Record<string, () => Response>;
+let responses: Record<string, () => Response | Promise<Response>>;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -164,7 +164,7 @@ function renderControl(pace = { attempts: 3, intervalMs: 1 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <RewriteRemainingControl
         cycleId={CYCLE_ID}
@@ -473,5 +473,80 @@ describe("RewriteRemainingControl", () => {
     );
     expect(screen.getByTestId("rewrite-remaining-confirm")).not.toBeNull();
     expect(sent.filter((call) => call.method === "GET")).toHaveLength(3);
+  });
+
+  it("shows the drafting bar while the planner works, keeps it up through a cut request, and completes with the draft", async () => {
+    const user = userEvent.setup();
+    let release: (response: Response) => void = () => {};
+    let reads = 0;
+    stubNetwork({
+      "/rewrite": () => {
+        if (sent.at(-1)!.method === "POST") return json({}, 524);
+        reads += 1;
+        if (reads === 1) return json({ rewrite: null });
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    renderControl({ attempts: 5, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByTestId("drafting-progress-bar").getAttribute("role")).toBe(
+      "progressbar",
+    );
+    expect(screen.getByTestId("rewrite-remaining-prepare").matches(":disabled")).toBe(
+      true,
+    );
+    expect(screen.queryByTestId("rewrite-remaining-error")?.textContent ?? "").toBe("");
+
+    release(json({ rewrite: REWRITE }));
+    await screen.findByTestId("rewrite-remaining-approve");
+    expect(screen.getByTestId("drafting-progress").getAttribute("data-phase")).toBe(
+      "finished",
+    );
+  });
+
+  it("takes the bar away when the rewrite cannot be prepared", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/rewrite": () =>
+        json({ error: { code: "conflict", message: "Preview again." } }, 409),
+    });
+    renderControl();
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+
+    await screen.findByText("Preview again.");
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+  });
+
+  it("stops reading for the draft when the control leaves the screen, and says nothing", async () => {
+    const user = userEvent.setup();
+    stubNetwork({
+      "/rewrite": () =>
+        sent.at(-1)!.method === "POST" ? json({}, 524) : json({ rewrite: null }),
+    });
+    const { unmount } = renderControl({ attempts: 50, intervalMs: 5 });
+
+    await user.click(screen.getByTestId("rewrite-remaining-begin"));
+    await user.click(await screen.findByTestId("rewrite-remaining-prepare"));
+    await waitFor(() =>
+      expect(sent.filter((call) => call.method === "GET").length).toBeGreaterThan(1),
+    );
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const reads = sent.filter((call) => call.method === "GET").length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(sent.filter((call) => call.method === "GET")).toHaveLength(reads);
+    expect(reads).toBeLessThan(50);
+    expect(document.body.textContent).not.toContain("Request failed");
   });
 });
