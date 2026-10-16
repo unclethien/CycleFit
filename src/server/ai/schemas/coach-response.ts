@@ -97,6 +97,17 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
      */
     wish: modelWishSchema,
   }),
+  z.strictObject({ kind: z.literal("end_plan") }),
+  z.strictObject({
+    kind: z.literal("rewrite_days"),
+    /**
+     * What the user asked the rewritten days to emphasise or how to order them
+     * ("more legs"), in their words and at most 200 characters, or null. Passed
+     * to the planner as an untrusted request, under the same fit-to-length rule
+     * as a reset's wish.
+     */
+    wish: modelWishSchema,
+  }),
   z.strictObject({
     kind: z.literal("apply_target_option"),
     /** One of the `target_option` offers, by its server-minted id. */

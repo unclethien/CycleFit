@@ -219,7 +219,7 @@ async function liveRevision(): Promise<number> {
   return cycle!.revision;
 }
 
-async function recordRewrite() {
+async function recordRewrite(wish?: string) {
   const preview = await previewPlanControl(
     userId,
     plan.cycleId,
@@ -236,6 +236,7 @@ async function recordRewrite() {
     expectedRevision: preview.preview.expectedRevision,
     contextHash: preview.preview.contextHash,
     requestedDate: preview.preview.today,
+    ...(wish === undefined ? {} : { wish }),
   });
   return {
     requestId,
@@ -900,6 +901,39 @@ describe("generating with the planner", () => {
     expect(row.aiRunId).not.toBeNull();
     const [run] = await db.select().from(aiRuns).where(eq(aiRuns.id, row.aiRunId!));
     expect(run).toMatchObject({ task: "plan_generation", status: "succeeded" });
+  });
+
+  it("asks in the rewrite wording, with the recorded wish, every time it plans", async () => {
+    await trainOnTheFixtureDays(90);
+    const asked = bindPlanner();
+    const { requestId } = await recordRewrite("more legs");
+
+    await generated(requestId);
+    await generated(requestId, true);
+
+    expect(asked).toHaveBeenCalledTimes(2);
+    for (const call of asked.mock.calls)
+      expect(call[0]).toMatchObject({ rewrite: true, scheduleWish: "more legs" });
+  });
+
+  it("sends no wish when none was recorded, and still says it is a rewrite", async () => {
+    await trainOnTheFixtureDays(90);
+    const asked = bindPlanner();
+    const { requestId } = await recordRewrite();
+
+    await generated(requestId);
+
+    expect(asked.mock.calls[0]![0]).toMatchObject({ rewrite: true });
+    expect(asked.mock.calls[0]![0]).not.toHaveProperty("scheduleWish");
+  });
+
+  it("never gives the trim a wish to act on", async () => {
+    await trainOnTheFixtureDays();
+    const { requestId } = await recordRewrite("more legs");
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("trim");
   });
 
   it("writes the planner's days over the replaceable ones and leaves every other row alone", async () => {

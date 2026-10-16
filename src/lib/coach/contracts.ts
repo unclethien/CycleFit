@@ -65,6 +65,8 @@ export type CoachClientCapability = (typeof COACH_CAPABILITIES)[number];
 export const COACH_CLIENT_CAPABILITIES = [
   "swap_days",
   "reschedule_days",
+  "end_plan",
+  "rewrite_days",
 ] as const satisfies readonly CoachClientCapability[];
 
 /**

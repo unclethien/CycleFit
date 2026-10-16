@@ -443,7 +443,13 @@ export async function generateRewrite(
 
   // The model first, which can take minutes; the trim answers for every way it
   // can come back without a usable plan.
-  const attempt = await planWithModel(userId, read, planning, now);
+  const attempt = await planWithModel(
+    userId,
+    read,
+    planning,
+    now,
+    recorded.payload.wish,
+  );
   const drafted = attempt.ok
     ? attempt.drafted
     : await trimRemainingDays(userId, read, planning, attempt.fallbackReason);
@@ -705,6 +711,7 @@ async function planWithModel(
   read: RewriteInputs,
   planning: PlanningContext,
   now: Date,
+  wish: string | undefined,
 ): Promise<
   | { ok: true; drafted: Extract<Drafted, { ok: true }> }
   | { ok: false; fallbackReason: string | null }
@@ -717,6 +724,8 @@ async function planWithModel(
       startsOn: editable.startsOn,
       dayCount: dayCountOf(editable.startsOn, editable.endsOn),
       planning: pinnedToPlanSchedule(planning, editable),
+      rewrite: true,
+      ...(wish === undefined ? {} : { scheduleWish: wish }),
     });
   } catch (error) {
     // A schedule the planner cannot fill is the profile's, not the model's;

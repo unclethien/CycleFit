@@ -526,7 +526,7 @@ describe("rest-day rotation apply", () => {
 });
 
 describe("a recorded kind this build cannot run", () => {
-  it.each(["end", "delete", "extend"] as const)(
+  it.each(["delete", "extend"] as const)(
     "refuses a pending %s request and leaves it pending with the plan untouched",
     async (kind) => {
       const { approval } = await recordedRotation();

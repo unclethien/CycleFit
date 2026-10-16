@@ -412,6 +412,12 @@ export type PlanGenerationInput = {
    */
   scheduleWish?: string | undefined;
   /**
+   * The plan redraws days of a plan that already exists. The prompt then drops
+   * "no training history" and lets the wish name an emphasis as well as an
+   * order. Part of the input's identity, since it changes what was asked.
+   */
+  rewrite?: true | undefined;
+  /**
    * Present exactly when `cycleReviewId` is set: the review the next fortnight
    * is adapted from, and the cycle it reviewed. Absent for a first cycle, which
    * has nothing to adapt.

@@ -29,6 +29,14 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version ten adds two more actions: ending the plan, and planning the days
+ * still ahead again with an optional wish about what they emphasise. Each has
+ * one line in the controls legend, written only when that control is offered,
+ * and ending is proposed only on an explicit request. Deleting a plan is never
+ * offered; the legend says so, so the coach can point to the Plan page. The
+ * cards the user approves carry a consequence line the server writes, never the
+ * model's reply.
+ *
  * Version nine adds the reschedule action: a rearrangement of the days still
  * ahead, proposed as the full set of dates that change. Rule 6 now says it is
  * offered when listed, and the offers carry one more block. A reset may also
@@ -43,7 +51,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v9";
+export const COACH_PROMPT_VERSION = "coach-v10";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -462,6 +470,8 @@ function offeredActions(
     switch (offer.kind) {
       case "rest_today":
       case "reset_plan":
+      case "end_plan":
+      case "rewrite_days":
         controls.push(
           offer.reason === null
             ? [offer.kind, offer.available]
@@ -539,10 +549,22 @@ function offerLegend(
   hasLimits: boolean,
   hasSwap: boolean,
   hasReschedule: boolean,
+  controlKinds: ReadonlySet<string>,
 ): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
     "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile; when the user asks for a fresh plan and says how its days should be ordered (\"start with Pull\"), put that in the proposal's wish, at most 200 characters and in their words, otherwise wish is null. The wish asks only for the new plan's order: it is passed on as a request, a standard plan may not follow it, so say so and that a reschedule can adjust the days afterwards. An unavailable one is a boundary to explain, never a proposal.",
+    ...(controlKinds.has("end_plan")
+      ? [
+          "end_plan stops this plan now: logged workouts stay in the history and it gets no review. Propose it only when the user explicitly asks to end or stop the plan.",
+        ]
+      : []),
+    "You cannot delete a plan. When the user asks to delete one, say they can delete it themselves from the Plan page, and propose nothing.",
+    ...(controlKinds.has("rewrite_days")
+      ? [
+          'rewrite_days plans the workouts still ahead again; trained and past days stay as they are. When the user says what they want more of or how to order them ("more legs"), put that in wish, at most 200 characters and in their words, otherwise null. It is only a request: the planner may not follow it fully, so say so.',
+        ]
+      : []),
     `rows: one per planned exercise — p is its plannedExerciseId, d its day offset, n a key into the exercise-names block, t its target options, s its substitute pool${hasLimits ? ", w why it has no target option" : ""}.`,
     "t: [optionId, mode, text key for what it sets]. Propose one with kind apply_target_option and that optionId. Mode keep leaves the targets as they are; prescribed applies the app's computed next targets. The third field is a key in text, holding the app's own description of that option — read it as this option's description, not a number for you to alter or restate as your own.",
     "s: the key in pools of the exercises that row may be replaced by; pools maps that key to [exerciseId, name key] entries. Propose one with kind substitute_exercise naming that row's own p and that exerciseId. Rows offered an identical list share one pool entry to save space, and sharing means nothing more: a candidate is offered only to a row whose s names its pool, and to no other row. An exerciseId from another pool, or an exercise named anywhere else in this prompt, is not offered here.",
@@ -605,6 +627,7 @@ function offerSection(input: CoachReplyInput): string[] {
       actions.rows.some((row) => row.w !== undefined),
       actions.swap !== undefined,
       actions.reschedule !== undefined,
+      new Set(actions.controls.map(([kind]) => kind)),
     ),
     compact(actions),
     "",

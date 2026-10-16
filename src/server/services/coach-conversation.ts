@@ -83,17 +83,10 @@ export type CoachMessageView = {
 };
 
 /**
- * The kinds a turn records as it makes a proposal. A rewrite of the rest of the
- * plan is started from the plan screen only; a turn does not record one.
- */
-type CoachRequest = PlanChangeRequest & {
-  kind: Exclude<PlanChangeRequest["kind"], "rewrite">;
-};
-
-/**
  * Every kind a recorded request can have, which is what a replayed turn can
- * show. Wider than what a turn records: the capability gates below decide which
- * of these a given client is told about.
+ * show. Wider than what a turn records (an extend is recorded by a later
+ * change): the capability gates below decide which of these a given client is
+ * told about.
  */
 export type CoachProposalKind = RecordedPlanChange["kind"];
 
@@ -461,8 +454,10 @@ async function offersFor(
   if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
   const canSwap = clientCanShow("swap", capabilities);
   const canReschedule = clientCanShow("reschedule", capabilities);
-
-  const [rest, reset, edits, swap] = await Promise.all([
+  // A kind the client cannot show is not even previewed: an offer nobody can
+  // display is budget spent on a proposal the model must be told not to make.
+  const exitRequest = { expectedRevision: cycle.revision } as const;
+  const [rest, reset, edits, swap, end, rewrite] = await Promise.all([
     previewPlanControl(
       userId,
       cycle.id,
@@ -486,6 +481,18 @@ async function offersFor(
     // dates from today on, so one read serves both.
     canSwap || canReschedule
       ? readSwapDayOptions(userId, cycle.id, cycle.revision, now)
+      : null,
+    clientCanShow("end", capabilities)
+      ? previewPlanControl(userId, cycle.id, { kind: "end", ...exitRequest }, now)
+      : null,
+    // The date is the server's today, never a value the model names.
+    clientCanShow("rewrite", capabilities)
+      ? previewPlanControl(
+          userId,
+          cycle.id,
+          { kind: "rewrite", ...exitRequest, requestedDate: assembled.context.today },
+          now,
+        )
       : null,
   ]);
 
@@ -518,6 +525,8 @@ async function offersFor(
             offer: { kind: "reset_plan", available: false, reason: reset.message },
             preview: null,
           },
+      ...(end === null ? [] : [controlOffer("end_plan", end)]),
+      ...(rewrite === null ? [] : [controlOffer("rewrite_days", rewrite)]),
       ...(swap === null || !canSwap ? [] : [swapOffer(swap)]),
       ...(swap === null || !canReschedule ? [] : [rescheduleOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
@@ -527,6 +536,20 @@ async function offersFor(
     // answer to "why can't I go up?", and only the server knows it.
     limits: window.limits,
   };
+}
+
+/**
+ * A whole-plan control as an offer, available exactly when the same read-only
+ * preview the Plan page's flow starts from accepts it, and otherwise listed with
+ * the server's reason so the coach can say why rather than guess.
+ */
+function controlOffer(
+  kind: "end_plan" | "rewrite_days",
+  previewed: Awaited<ReturnType<typeof previewPlanControl>>,
+): OfferWithPreview {
+  return previewed.ok
+    ? { offer: { kind, available: true, reason: null }, preview: previewed.preview }
+    : { offer: { kind, available: false, reason: previewed.message }, preview: null };
 }
 
 /**
@@ -634,7 +657,14 @@ function rescheduleOffer(
 /**
  * A proposal is accepted only when it names an offer that was made and is
  * available. Anything else — a kind nobody offered, an id that matches nothing,
- * an unavailable action — is a forged or stale action and fails the turn.
+ * an unavailable swap, reschedule or rest day — is a forged or stale action and
+ * fails the turn.
+ *
+ * The one softer case is a whole-plan control (`reset_plan`, `end_plan`,
+ * `rewrite_days`) that was offered and is currently unavailable. The model was
+ * shown the server's reason and is told to explain it, so naming the control
+ * anyway is a refusal rather than a forgery: the proposal is dropped, the reply
+ * stays, and nothing is recorded.
  */
 function acceptProposal(
   proposal: CoachProposal | null,
@@ -648,6 +678,10 @@ function acceptProposal(
         return offer.kind === "rest_today" && offer.available;
       case "reset_plan":
         return offer.kind === "reset_plan" && offer.available;
+      case "end_plan":
+        return offer.kind === "end_plan" && offer.available;
+      case "rewrite_days":
+        return offer.kind === "rewrite_days" && offer.available;
       case "apply_target_option":
         return offer.kind === "target_option" && offer.optionId === proposal.optionId;
       case "substitute_exercise":
@@ -691,12 +725,20 @@ function acceptProposal(
     }
   });
 
-  return match ? { ok: true, offer: match } : { ok: false };
+  if (match) return { ok: true, offer: match };
+  if (
+    (proposal.kind === "reset_plan" ||
+      proposal.kind === "end_plan" ||
+      proposal.kind === "rewrite_days") &&
+    offers.some(({ offer }) => offer.kind === proposal.kind)
+  )
+    return { ok: true, offer: null };
+  return { ok: false };
 }
 
 type RecordedProposal = {
   id: string;
-  request: CoachRequest;
+  request: PlanChangeRequest;
   preview: PlanControlPreview | PlanEditPreview;
 };
 
@@ -772,7 +814,7 @@ async function recordProposal(
     if (!previewed.ok || previewed.preview.kind !== "swap")
       throw new CoachRepositoryError("conflict");
     const swapPreview = previewed.preview;
-    const swapRequest: CoachRequest = {
+    const swapRequest: PlanChangeRequest = {
       schemaVersion: 1,
       requestId: uuidv7(),
       cycleId,
@@ -803,7 +845,7 @@ async function recordProposal(
     if (!previewed.ok || previewed.preview.kind !== "reschedule")
       throw new CoachRepositoryError("conflict");
     const reschedulePreview = previewed.preview;
-    const rescheduleRequest: CoachRequest = {
+    const rescheduleRequest: PlanChangeRequest = {
       schemaVersion: 1,
       requestId: uuidv7(),
       cycleId,
@@ -823,29 +865,39 @@ async function recordProposal(
   const preview = accepted.preview;
   if (preview === null) throw new CoachRepositoryError("conflict");
 
-  const request: CoachRequest =
-    preview.kind === "skip"
-      ? {
-          schemaVersion: 1,
-          requestId: uuidv7(),
-          cycleId,
-          kind: "skip",
-          expectedRevision: preview.expectedRevision,
-          contextHash: preview.contextHash,
-          requestedDate: preview.today,
-        }
-      : {
-          schemaVersion: 1,
-          requestId: uuidv7(),
-          cycleId,
-          kind: "reset",
-          expectedRevision: preview.expectedRevision,
-          contextHash: preview.contextHash,
-          // The wish rides on the recorded intent, where drafting reads it.
-          ...(proposal.kind === "reset_plan" && proposal.wish
-            ? { wish: proposal.wish }
-            : {}),
-        };
+  const base = {
+    schemaVersion: 1,
+    requestId: uuidv7(),
+    cycleId,
+    expectedRevision: preview.expectedRevision,
+    contextHash: preview.contextHash,
+  } as const;
+  const wish =
+    (proposal.kind === "reset_plan" || proposal.kind === "rewrite_days") &&
+    proposal.wish
+      ? { wish: proposal.wish }
+      : {};
+  let request: PlanChangeRequest;
+  switch (preview.kind) {
+    case "skip":
+      request = { ...base, kind: "skip", requestedDate: preview.today };
+      break;
+    case "reset":
+      // The wish rides on the recorded intent, where drafting reads it.
+      request = { ...base, kind: "reset", ...wish };
+      break;
+    case "end":
+      request = { ...base, kind: "end" };
+      break;
+    case "rewrite":
+      // The date is the preview's, which the server read from the user's zone;
+      // nothing the model wrote reaches it.
+      request = { ...base, kind: "rewrite", requestedDate: preview.today, ...wish };
+      break;
+    default:
+      // A swap or a reschedule was recorded above; no other offer has a preview.
+      throw new CoachRepositoryError("conflict");
+  }
   const recorded = await recordPlanChangeRequest(userId, request);
   return { id: recorded.request.id, request, preview };
 }

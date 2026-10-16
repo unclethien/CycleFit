@@ -262,6 +262,8 @@ export type CoachContext = {
 export type CoachActionOffer =
   | { kind: "rest_today"; available: boolean; reason: string | null }
   | { kind: "reset_plan"; available: boolean; reason: string | null }
+  | { kind: "end_plan"; available: boolean; reason: string | null }
+  | { kind: "rewrite_days"; available: boolean; reason: string | null }
   | {
       kind: "swap_days";
       available: boolean;

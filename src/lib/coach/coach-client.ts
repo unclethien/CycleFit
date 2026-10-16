@@ -6,9 +6,11 @@ import {
 } from "@/lib/coach/contracts";
 import {
   editPreviewSchema,
+  endPreviewSchema,
   reschedulePreviewSchema,
   resetPreviewSchema,
   restDayPreviewSchema,
+  rewritePreviewSchema,
   swapPreviewSchema,
 } from "@/lib/cycles/plan-change-client";
 import { accountFetch } from "@/lib/query/account-fetch";
@@ -114,6 +116,8 @@ export const KNOWN_COACH_PROPOSAL_KINDS = [
   "edit",
   "swap",
   "reschedule",
+  "rewrite",
+  "end",
 ] as const;
 export type KnownCoachProposalKind = (typeof KNOWN_COACH_PROPOSAL_KINDS)[number];
 
@@ -129,7 +133,7 @@ const knownCoachProposalSchema = z.object({
   expectedRevision: z.int().min(0),
   contextHash: z.string().regex(/^[a-f0-9]{64}$/),
   reason: z.string().nullable(),
-  /** What the user asked a reset's new plan to do about its order. */
+  /** What the user asked a reset's or a rewrite's new days to do. */
   wish: z.string().optional(),
   /**
    * What the offer was computed from on the turn that recorded it. Null on a
@@ -143,6 +147,8 @@ const knownCoachProposalSchema = z.object({
       editPreviewSchema,
       swapPreviewSchema,
       reschedulePreviewSchema,
+      rewritePreviewSchema,
+      endPreviewSchema,
     ])
     .nullable(),
 });

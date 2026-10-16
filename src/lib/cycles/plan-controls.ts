@@ -38,10 +38,25 @@ export const scheduleWishSchema = z
   .min(1)
   .max(SCHEDULE_WISH_MAX_LENGTH);
 
+/*
+ * Which optional field belongs to which kind. A field on any other kind is
+ * refused, so a request never carries something its approval would ignore.
+ *
+ * | field            | kinds                              |
+ * | ---------------- | ---------------------------------- |
+ * | `requestedDate`  | skip, rewrite                      |
+ * | `requestedDates` | swap                               |
+ * | `assignments`    | reschedule                         |
+ * | `wish`           | reset, rewrite (requests only)     |
+ *
+ * `end` carries no field at all: what it does is the whole plan, and the
+ * revision and context fingerprint pin which plan that is.
+ */
+
 /** The server derives mapping and context; clients cannot submit either as a preview. */
 export const planControlPreviewSchema = z
   .strictObject({
-    kind: z.enum(["reset", "skip", "swap", "reschedule", "rewrite"]),
+    kind: z.enum(["reset", "skip", "swap", "reschedule", "rewrite", "end"]),
     expectedRevision: z.int().nonnegative(),
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
@@ -50,6 +65,17 @@ export const planControlPreviewSchema = z
   .superRefine((input, ctx) => {
     if (input.kind === "reset" && input.requestedDate !== undefined) {
       ctx.addIssue({ code: "custom", message: "Reset does not accept a target date." });
+    }
+    if (
+      input.kind === "end" &&
+      (input.requestedDate !== undefined ||
+        input.requestedDates !== undefined ||
+        input.assignments !== undefined)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Ending a plan takes no other field.",
+      });
     }
     if (input.kind === "rewrite" && input.requestedDate === undefined) {
       ctx.addIssue({
@@ -99,7 +125,7 @@ export const planChangeRequestSchema = z
     schemaVersion: z.literal(1),
     requestId: z.uuid(),
     cycleId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite", "end"]),
     expectedRevision: z.int().nonnegative(),
     contextHash: z.string().regex(/^[a-f0-9]{64}$/),
     draftId: z.uuid().optional(),
@@ -120,7 +146,7 @@ export const planChangeRequestSchema = z
      */
     assignments: rescheduleAssignments.optional(),
     /**
-     * The schedule wish a reset carries to the planner, recorded with the
+     * The wish a reset or a rewrite carries to the planner, recorded with the
      * intent so drafting, and drafting again, plans the same request the user
      * saw rather than whatever the conversation says later.
      */
@@ -176,10 +202,20 @@ export const planChangeRequestSchema = z
         message: "Only a reschedule accepts assignments.",
       });
     }
-    if (request.kind !== "reset" && request.wish !== undefined) {
+    if (
+      request.kind !== "reset" &&
+      request.kind !== "rewrite" &&
+      request.wish !== undefined
+    ) {
       ctx.addIssue({
         code: "custom",
-        message: "Only a reset accepts a schedule wish.",
+        message: "Only a reset or a rewrite accepts a schedule wish.",
+      });
+    }
+    if (request.kind === "end" && request.draftId) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Ending a plan has no draft.",
       });
     }
     if (request.kind === "edit" && !request.draftId) {

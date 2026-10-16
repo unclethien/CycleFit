@@ -47,6 +47,8 @@ import {
   trainedDayIds,
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
+import { endActiveCycleWithin } from "@/server/services/plan-ending";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
 import {
   approveReplacementWithin,
   type PlanReplacementResult,
@@ -86,7 +88,12 @@ export type PlanControlPreview =
         kind: "reschedule";
         requiresAvailabilityConfirmation: boolean;
       })
-  | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" });
+  | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" })
+  | (PreviewBase & {
+      kind: "end";
+      /** Workouts that stay in the history, from the sessions the fingerprint covers. */
+      loggedWorkouts: number;
+    });
 
 type PlanControlFailure =
   | "not_found"
@@ -104,7 +111,8 @@ type PlanControlFailure =
   | "in_past"
   | "not_a_permutation"
   | "no_change"
-  | "nothing_to_rewrite";
+  | "nothing_to_rewrite"
+  | "workout_in_progress";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -129,6 +137,8 @@ const MESSAGES = {
   not_a_permutation:
     "That arrangement has to place every day it moves exactly once. Name every date that changes.",
   no_change: "That arrangement leaves every day on the date it already has.",
+  workout_in_progress:
+    "Finish or abandon the workout in progress before ending this plan.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -206,6 +216,18 @@ export async function previewPlanControl(
             requiresReplacementApproval: true,
           },
         };
+      if (request.kind === "end") {
+        if (context.sessions.some((session) => session.status === "active"))
+          return fail("workout_in_progress");
+        return {
+          ok: true,
+          preview: {
+            ...base,
+            kind: "end",
+            loggedWorkouts: loggedWorkoutCount(context),
+          },
+        };
+      }
       if (request.kind === "rewrite") {
         const rewrite = previewRewriteDetails(context);
         if (!rewrite.ok) return fail(rewrite.reason);
@@ -255,6 +277,11 @@ export async function previewPlanControl(
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+/** Workouts the plan's history keeps, counted the way the delete refusal counts them. */
+function loggedWorkoutCount(context: PlanControlContext): number {
+  return context.sessions.filter(countsAsTrained).length;
 }
 
 function rotationFor(
@@ -364,7 +391,15 @@ export type WorkoutDayRescheduleResult = {
   unavailableDates: string[];
 };
 
+export type PlanEndedResult = {
+  kind: "end";
+  cycleId: string;
+  appliedAt: string;
+  loggedWorkouts: number;
+};
+
 export type PlanChangeResult =
+  | PlanEndedResult
   | RestDayRotationResult
   | WorkoutDaySwapResult
   | WorkoutDayRescheduleResult
@@ -473,6 +508,7 @@ export async function applyRecordedPlanChange(
     case "rewrite":
       return applyRewriteWithin(tx, userId, recorded, approval, now);
     case "end":
+      return applyEndWithin(tx, userId, recorded, now);
     case "delete":
     case "extend":
       return fail("unsupported_kind");
@@ -482,6 +518,75 @@ export async function applyRecordedPlanChange(
       return fail("unsupported_kind");
     }
   }
+}
+
+/**
+ * Re-checks a recorded end under the cycle's row lock.
+ *
+ * It is as stale-sensitive as any other kind: a set logged or a workout started
+ * after the user read the card changes what ending means, so the revision and
+ * the fingerprint are read again here and a difference closes the request.
+ */
+async function recheckWithinLock(
+  tx: TransactionRunner,
+  recorded: RecordedPlanChange,
+  userId: string,
+  now: Date,
+): Promise<
+  | { ok: true; context: PlanControlContext }
+  | {
+      ok: false;
+      reason: "stale_revision" | "not_found" | "not_active" | "context_changed";
+    }
+> {
+  const loaded = await loadPlanControlContext(tx, {
+    userId,
+    cycleId: recorded.cycleId,
+    kind: "end",
+    expectedRevision: recorded.baseRevision,
+    now,
+    lock: true,
+  });
+  if (!loaded.ok) {
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
+    return loaded;
+  }
+  if (loaded.context.contextHash !== recorded.contextHash) {
+    await markStale(tx, recorded, now);
+    return { ok: false, reason: "context_changed" };
+  }
+  return loaded;
+}
+
+/**
+ * Ends the plan through the same function the Plan page's route calls. The
+ * request being applied is excluded from the sweep of pending changes, so the
+ * approval ends `applied` rather than being cancelled by its own effect.
+ */
+async function applyEndWithin(
+  tx: TransactionRunner,
+  userId: string,
+  recorded: RecordedPlanChange,
+  now: Date,
+): Promise<PlanControlApplyOutcome> {
+  const checked = await recheckWithinLock(tx, recorded, userId, now);
+  if (!checked.ok) return fail(checked.reason);
+
+  const ended = await endActiveCycleWithin(tx, userId, recorded.cycleId, now, {
+    exceptRequestId: recorded.id,
+  });
+  if (!ended.ok) {
+    await markStale(tx, recorded, now);
+    return fail(ended.reason);
+  }
+  const result: PlanEndedResult = {
+    kind: "end",
+    cycleId: recorded.cycleId,
+    appliedAt: now.toISOString(),
+    loggedWorkouts: loggedWorkoutCount(checked.context),
+  };
+  await markApplied(tx, recorded.id, result, now);
+  return { ok: true, result, replayed: false };
 }
 
 async function applyRotationWithin(
