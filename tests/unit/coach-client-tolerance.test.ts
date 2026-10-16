@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  coachProposalSchema,
+  isKnownCoachProposal,
+  KNOWN_COACH_PROPOSAL_KINDS,
+} from "@/lib/coach/coach-client";
+import {
+  COACH_CAPABILITIES,
+  COACH_CLIENT_CAPABILITIES,
+  coachClientCapabilitiesSchema,
+} from "@/lib/coach/contracts";
+import {
+  editPreviewSchema,
+  isKnownPlanEditMode,
+} from "@/lib/cycles/plan-change-client";
+
+/**
+ * An installed app parses what a newer server sends. A kind or mode it has
+ * never heard of must not fail the whole reply: the send would look failed
+ * while a request sat pending on the server.
+ */
+
+const ID = "0192f2c2-9f3a-7000-8000-000000000001";
+const OTHER_ID = "0192f2c2-9f3a-7000-8000-000000000002";
+const HASH = "a".repeat(64);
+
+const proposal = {
+  proposalId: ID,
+  requestId: OTHER_ID,
+  cycleId: ID,
+  expectedRevision: 1,
+  contextHash: HASH,
+  reason: null,
+  preview: null,
+};
+
+const change = (mode: string) => ({
+  plannedExerciseId: ID,
+  dayOffset: 1,
+  exerciseName: "Back Squat",
+  mode,
+  before: {
+    exerciseId: ID,
+    sets: 3,
+    repMin: 8,
+    repMax: 8,
+    targetLoad: 60,
+    targetDurationSeconds: null,
+  },
+  after: {
+    exerciseId: ID,
+    sets: 3,
+    repMin: 8,
+    repMax: 8,
+    targetLoad: 62.5,
+    targetDurationSeconds: null,
+  },
+  why: null,
+});
+
+const editPreview = (mode: string) => ({
+  kind: "edit",
+  cycleId: ID,
+  expectedRevision: 1,
+  contextHash: HASH,
+  unit: "kg",
+  changes: [change(mode)],
+  warnings: [],
+});
+
+describe("coach proposal parsing", () => {
+  it.each(KNOWN_COACH_PROPOSAL_KINDS)(
+    "keeps a known %s proposal's own fields",
+    (kind) => {
+      const parsed = coachProposalSchema.parse({ ...proposal, kind });
+      expect(isKnownCoachProposal(parsed)).toBe(true);
+      expect(parsed).toMatchObject({ kind, cycleId: ID, expectedRevision: 1 });
+    },
+  );
+
+  it.each(["end", "delete", "extend", "rewrite", "something_new"])(
+    "parses an unknown %s proposal as one this build cannot review",
+    (kind) => {
+      const parsed = coachProposalSchema.parse({ ...proposal, kind });
+      expect(isKnownCoachProposal(parsed)).toBe(false);
+      expect(parsed.kind).toBe(kind);
+    },
+  );
+
+  it("parses an unknown kind that carries a preview shape this build has no name for", () => {
+    const parsed = coachProposalSchema.parse({
+      ...proposal,
+      kind: "end",
+      preview: { kind: "end", endsOn: "2026-10-20" },
+    });
+    expect(isKnownCoachProposal(parsed)).toBe(false);
+  });
+
+  it("still refuses a known kind whose body is malformed", () => {
+    expect(
+      coachProposalSchema.safeParse({ ...proposal, kind: "reset", contextHash: "nope" })
+        .success,
+    ).toBe(false);
+    expect(
+      coachProposalSchema.safeParse({
+        ...proposal,
+        kind: "swap",
+        preview: { kind: "swap" },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("edit preview parsing", () => {
+  it("labels the modes this build knows", () => {
+    for (const mode of ["permission", "user_explicit", "substitute"]) {
+      expect(isKnownPlanEditMode(mode)).toBe(true);
+      expect(editPreviewSchema.safeParse(editPreview(mode)).success).toBe(true);
+    }
+  });
+
+  it("parses a mode a newer server names, and reports it as unknown", () => {
+    const parsed = editPreviewSchema.parse(editPreview("coach_set_values"));
+    expect(parsed.changes[0]!.mode).toBe("coach_set_values");
+    expect(isKnownPlanEditMode(parsed.changes[0]!.mode)).toBe(false);
+  });
+});
+
+describe("coach capabilities", () => {
+  it("lets the server gate every behaviour that has a flag", () => {
+    expect([...COACH_CAPABILITIES]).toEqual([
+      "swap_days",
+      "reschedule_days",
+      "reset_starts_on",
+      "end_plan",
+      "delete_plan",
+      "rewrite_days",
+      "extend_plan",
+      "coach_day_edits",
+    ]);
+  });
+
+  it("claims only what this build can display", () => {
+    expect([...COACH_CLIENT_CAPABILITIES]).toEqual(["swap_days", "reschedule_days"]);
+    for (const claimed of COACH_CLIENT_CAPABILITIES) {
+      expect(COACH_CAPABILITIES).toContain(claimed);
+    }
+  });
+
+  it("reads a claim of any known capability, in the server's order, and drops the rest", () => {
+    expect(
+      coachClientCapabilitiesSchema.parse([
+        "extend_plan",
+        "unheard_of",
+        "swap_days",
+        "end_plan",
+        "swap_days",
+      ]),
+    ).toEqual(["swap_days", "end_plan", "extend_plan"]);
+  });
+});

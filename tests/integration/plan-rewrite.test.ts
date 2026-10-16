@@ -1443,7 +1443,7 @@ describe("a workout queued for a day the rewrite left whole", () => {
 // --- dispatch ----------------------------------------------------------------
 
 describe("running a recorded change", () => {
-  it("throws on a kind it has no branch for instead of applying it as something else", async () => {
+  it("refuses a kind it has no branch for instead of applying it as something else", async () => {
     const { requestId, approval } = await readyRewrite();
     const [row] = await db
       .select()
@@ -1452,11 +1452,11 @@ describe("running a recorded change", () => {
     const unknown = { ...row!, kind: "unrecognised" } as unknown as RecordedPlanChange;
     const before = await snapshotOf(ALL_OFFSETS);
 
-    await expect(
-      db.transaction((tx) =>
+    expect(
+      await db.transaction((tx) =>
         applyRecordedPlanChange(tx, userId, unknown, approval, NOW),
       ),
-    ).rejects.toThrow("Unhandled plan change kind: unrecognised");
+    ).toMatchObject({ ok: false, reason: "unsupported_kind" });
     expect(await snapshotOf(ALL_OFFSETS)).toEqual(before);
   });
 });

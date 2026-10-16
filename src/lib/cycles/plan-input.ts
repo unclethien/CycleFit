@@ -38,13 +38,15 @@ export const FIRST_CYCLE_MAX_DAYS = CYCLE_DAY_COUNT + 5;
 
 /**
  * The lengths a stored cycle may have, which every schema and reader accepts.
- * Wider than a new first cycle's range at the low end: cycles written when the
- * first cycle ended on the nearest Sunday run 11 to 17 days, and they still
- * load, swap, skip, rewrite and review. The write path checks which length a
- * new cycle must have.
+ * Wider than a new first cycle's range at both ends: cycles written when the
+ * first cycle ended on the nearest Sunday run 11 to 17 days and still load,
+ * swap, skip, rewrite and review, and the upper bound is the longest a cycle
+ * may become once it is extended in whole weeks. The write path checks which
+ * length a new cycle must have, so a generated plan is still
+ * `FIRST_CYCLE_MIN_DAYS` to `FIRST_CYCLE_MAX_DAYS`.
  */
 export const STORED_CYCLE_MIN_DAYS = CYCLE_DAY_COUNT - 3;
-export const STORED_CYCLE_MAX_DAYS = FIRST_CYCLE_MAX_DAYS;
+export const STORED_CYCLE_MAX_DAYS = CYCLE_DAY_COUNT * 2;
 
 /**
  * The planned week the cycle is two of.

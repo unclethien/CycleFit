@@ -1560,6 +1560,143 @@ describe("proposals", () => {
     });
   });
 
+  /**
+   * Recorded kinds that a newer build can display and an older one cannot.
+   *
+   * The turn is recorded as a swap and the row's kind is then changed to the one
+   * under test, which the widened check admits. That is the state a newer
+   * server leaves behind: a pending request of a kind this build has no offer
+   * for, replayed to whichever client retries the send.
+   */
+  describe("recorded kinds that need a newer client", () => {
+    const CASES = [
+      { kind: "rewrite", capability: "rewrite_days" },
+      { kind: "end", capability: "end_plan" },
+      { kind: "delete", capability: "delete_plan" },
+      { kind: "extend", capability: "extend_plan" },
+    ] as const;
+
+    it.each(CASES)(
+      "withholds a recorded $kind request on replay unless $capability is claimed",
+      async ({ kind, capability }) => {
+        const first = addDays(START, 1);
+        const second = addDays(START, 8);
+        const text = `Swap ${first} and ${second}`;
+        const threadId = await openThread();
+        const original = await send(threadId, text, uuidv7(), CURRENT_BUILD);
+        const proposalId = (original.json["proposal"] as { proposalId: string })
+          .proposalId;
+        await db
+          .update(planChangeRequests)
+          .set({ kind })
+          .where(eq(planChangeRequests.id, proposalId));
+
+        for (const claimed of [null, [], CURRENT_BUILD]) {
+          const replay = await send(threadId, text, original.requestId, claimed);
+          expect(replay.json["replayed"]).toBe(true);
+          expect(replay.json["proposal"], JSON.stringify(claimed)).toBeNull();
+        }
+
+        const shown = await send(threadId, text, original.requestId, [capability]);
+        expect(shown.json["proposal"]).toMatchObject({ proposalId, kind });
+        // Withheld is not withdrawn: the row never left pending.
+        const [recorded] = await db
+          .select()
+          .from(planChangeRequests)
+          .where(eq(planChangeRequests.id, proposalId));
+        expect(recorded).toMatchObject({ kind, status: "pending" });
+      },
+    );
+
+    it("offers nothing new to a client that claims every capability it has today", async () => {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+
+      expect(capture.seen().offers.map((offer) => offer.kind)).toEqual([
+        "rest_today",
+        "reset_plan",
+        "swap_days",
+        "reschedule_days",
+      ]);
+    });
+
+    it("replays a swap unchanged for a client that claims it", async () => {
+      const first = addDays(START, 1);
+      const second = addDays(START, 8);
+      const threadId = await openThread();
+      const original = await send(
+        threadId,
+        `Swap ${first} and ${second}`,
+        uuidv7(),
+        CURRENT_BUILD,
+      );
+      const replay = await send(
+        threadId,
+        `Swap ${first} and ${second}`,
+        original.requestId,
+        CURRENT_BUILD,
+      );
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"]).toMatchObject({ kind: "swap" });
+    });
+  });
+
+  it("stores the widened request kinds and the load source, and refuses anything else", async () => {
+    const [cycle] = await db
+      .select({ id: trainingCycles.id })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.userId, ownerId));
+    const row = (kind: string) => ({
+      userId: ownerId,
+      cycleId: cycle!.id,
+      requestId: uuidv7(),
+      payloadHash: "0".repeat(64),
+      kind: kind as "end",
+      baseRevision: 0,
+      contextHash: "0".repeat(64),
+      payload: {} as never,
+    });
+    for (const kind of ["end", "delete", "extend"]) {
+      await db.insert(planChangeRequests).values(row(kind));
+    }
+    await expect(
+      db.insert(planChangeRequests).values(row("teleport")),
+    ).rejects.toThrow();
+
+    const [planned] = await db
+      .select({ id: plannedExercises.id })
+      .from(plannedExercises)
+      .innerJoin(workoutDays, eq(workoutDays.id, plannedExercises.workoutDayId))
+      .where(eq(workoutDays.cycleId, cycle!.id))
+      .limit(1);
+    expect(
+      (
+        await db
+          .select({ source: plannedExercises.targetLoadSource })
+          .from(plannedExercises)
+          .where(eq(plannedExercises.id, planned!.id))
+      )[0]?.source,
+    ).toBeNull();
+    for (const source of [
+      "seeded_same_day",
+      "seeded_any_day",
+      "user",
+      "coach",
+    ] as const) {
+      await db
+        .update(plannedExercises)
+        .set({ targetLoadSource: source })
+        .where(eq(plannedExercises.id, planned!.id));
+    }
+    await expect(
+      db
+        .update(plannedExercises)
+        .set({ targetLoadSource: "guess" as "user" })
+        .where(eq(plannedExercises.id, planned!.id)),
+    ).rejects.toThrow();
+  });
+
   it("fails the turn when the model proposes an action nobody offered", async () => {
     bindFake("forged_action");
     const threadId = await openThread();

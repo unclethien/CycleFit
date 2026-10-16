@@ -289,15 +289,17 @@ describe("the snapshot wire contract", () => {
         ...populated,
         todayPlan: { ...populated.todayPlan!, cycleDayCount },
       }).success;
-    // Cycles of 11 to 19 days are stored: the earlier nearest-Sunday rule's 11
-    // and 12, and a new first cycle's 13 to 19.
-    expect([10, 11, 12, 18, 19, 20].map(bound)).toEqual([
+    // Only the lower bound is checked: a plan longer than any the app has seen
+    // must parse, or an installed client would keep a stale cache.
+    expect([10, 11, 12, 18, 19, 20, 28, 35].map(bound)).toEqual([
       false,
       true,
       true,
       true,
       true,
-      false,
+      true,
+      true,
+      true,
     ]);
 
     const { cycleDayCount: _omitted, ...legacy } = populated.todayPlan!;

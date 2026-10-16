@@ -22,8 +22,13 @@ import {
   assertAccountCurrent,
   type AccountSnapshot,
 } from "@/lib/auth/active-account";
-import type { CoachProposal } from "@/lib/coach/coach-client";
 import {
+  isKnownCoachProposal,
+  type CoachProposal,
+  type KnownCoachProposal,
+} from "@/lib/coach/coach-client";
+import {
+  hasUnknownPlanEditMode,
   approvePlanChange,
   cancelPlanChange,
   planReplacement,
@@ -48,7 +53,7 @@ import { cycleKeys, workoutKeys } from "@/lib/query/keys";
  * is drafted and reviewed, and only the second approval archives it.
  */
 
-const APPROVE_LABELS: Record<CoachProposal["kind"], string> = {
+const APPROVE_LABELS: Record<KnownCoachProposal["kind"], string> = {
   skip: "Take the rest day",
   reset: "Approve reset",
   edit: "Apply this change",
@@ -56,7 +61,7 @@ const APPROVE_LABELS: Record<CoachProposal["kind"], string> = {
   reschedule: "Approve new schedule",
 };
 
-const APPLIED_TOASTS: Record<CoachProposal["kind"], string> = {
+const APPLIED_TOASTS: Record<KnownCoachProposal["kind"], string> = {
   skip: "Rest day taken",
   reset: "Plan reset",
   edit: "Plan updated",
@@ -64,16 +69,41 @@ const APPLIED_TOASTS: Record<CoachProposal["kind"], string> = {
   reschedule: "Schedule updated.",
 };
 
-export function CoachProposalReview({
-  proposal,
-  coachName,
-  onSettled,
-}: {
-  proposal: CoachProposal;
+type ReviewProps = {
   coachName: string;
   /** Told what the user decided, so the conversation can stop offering it. */
   onSettled?: (decision: "approved" | "rejected") => void;
-}) {
+};
+
+export function CoachProposalReview({
+  proposal,
+  ...rest
+}: ReviewProps & { proposal: CoachProposal }) {
+  if (!isKnownCoachProposal(proposal)) {
+    return (
+      <section className="nx-box nx-merge" data-testid="coach-proposal-unsupported">
+        <div className="nx-merge-status">
+          <span className="nx-merge-icon" aria-hidden="true">
+            <Icon name="sparkles" />
+          </span>
+          <div>
+            <h3 className="nx-merge-title">{rest.coachName} suggests a change</h3>
+            <p className="nx-merge-text">
+              Update the app to see this suggestion. Nothing has changed in your plan.
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+  return <KnownProposalReview proposal={proposal} {...rest} />;
+}
+
+function KnownProposalReview({
+  proposal,
+  coachName,
+  onSettled,
+}: ReviewProps & { proposal: KnownCoachProposal }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { db, engine, state, queueOwnerId } = useSyncEngine();
@@ -91,6 +121,9 @@ export function CoachProposalReview({
   const preview = proposal.preview;
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
+  // A change this build cannot describe is never approved from here: the user
+  // would be agreeing to something the screen cannot show.
+  const unreadable = preview?.kind === "edit" && hasUnknownPlanEditMode(preview);
   const needsAcknowledgement =
     (preview?.kind === "skip" ||
       preview?.kind === "swap" ||
@@ -434,6 +467,10 @@ export function CoachProposalReview({
               >
                 {busy ? "Planning…" : "Draft a replacement"}
               </Button>
+            ) : unreadable ? (
+              <p className="nx-merge-text" data-testid="coach-proposal-unreadable">
+                Update the app to see this suggestion. Nothing has changed in your plan.
+              </p>
             ) : (
               <Button
                 variant="primary"

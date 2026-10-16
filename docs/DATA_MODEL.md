@@ -333,7 +333,9 @@ coach. Drafting endpoint:
 Rewriting the days ahead is the `rewrite` kind (the kind check, widened by
 [migration 0027](../drizzle/0027_rewrite-plan-change-kind.sql), admits `reset`,
 `skip`, `edit`, `swap` and `rewrite`; [migration 0028](../drizzle/0028_reschedule-plan-change-kind.sql)
-adds `reschedule`). It is recorded, drafted and approved like
+adds `reschedule`; [migration 0029](../drizzle/0029_widen-plan-change-kinds-and-load-source.sql)
+adds `end`, `delete` and `extend`, which no build can apply yet: approving one
+refuses with `unsupported_kind` and leaves the request pending). It is recorded, drafted and approved like
 a reset, and the [service](../src/server/services/plan-rewrite.ts) owns the
 rules: the replacement days are a `plan_drafts` envelope (no `cycle_review_id`;
 `ai_run_id` only when the model wrote them) bound to the request through
@@ -379,7 +381,10 @@ rest_seconds int, progression_strategy enum(`manual`,`linear`,
 `training_max`,`volume_progression`,`wave_531`) default `manual`,
 progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
 `incrementSeconds`; see PROGRESSION_ENGINE.md — never hardcode +5),
-training_max_kg numeric(6,2) nullable (the reference a percentage-based
+target_load_source text nullable (`seeded_same_day`, `seeded_any_day`, `user`
+or `coach`: where a target load came from when it was not the engine's own
+prescription; null for every row the engine prescribes for), training_max_kg
+numeric(6,2) nullable (the reference a percentage-based
 strategy prescribes from; null means the engine reads the exercise's stored
 best estimate instead),
 source_type enum(`established`,`progression`,`inspiration`,`refresh`), note

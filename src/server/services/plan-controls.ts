@@ -112,6 +112,7 @@ export type PlanControlPreviewOutcome =
 
 const MESSAGES = {
   not_found: "That cycle does not exist.",
+  unsupported_kind: "This version of the app cannot apply that change.",
   not_active: "Only the current active plan can use this control.",
   stale_revision: "The plan changed. Refresh it before previewing again.",
   invalid_request: "Preview today's workout using the current plan version.",
@@ -383,7 +384,8 @@ export type PlanControlApplyOutcome =
         | "context_changed"
         | "not_pending"
         | "availability_unconfirmed"
-        | "approval_mismatch";
+        | "approval_mismatch"
+        | "unsupported_kind";
       message: string;
     };
 
@@ -444,8 +446,10 @@ type RecordedChangeOutcome =
  * Every kind is named. A swap that fell through to the edit handler would be
  * approved as something the user never reviewed, so the dispatch is exhaustive
  * rather than an else: a kind added to the schema without a branch here fails
- * to compile, and one that reaches the end at runtime throws instead of
- * applying as whatever the last branch happens to do.
+ * to compile, and one that reaches the end at runtime is refused, leaving the
+ * request pending, instead of applying as whatever the last branch happens to
+ * do. A kind a newer build recorded and this one cannot run is the same
+ * refusal.
  */
 export async function applyRecordedPlanChange(
   tx: TransactionRunner,
@@ -468,9 +472,14 @@ export async function applyRecordedPlanChange(
       return applyEditWithin(tx, userId, recorded, approval, now);
     case "rewrite":
       return applyRewriteWithin(tx, userId, recorded, approval, now);
+    case "end":
+    case "delete":
+    case "extend":
+      return fail("unsupported_kind");
     default: {
       const unhandled: never = kind;
-      throw new Error(`Unhandled plan change kind: ${String(unhandled)}`);
+      void unhandled;
+      return fail("unsupported_kind");
     }
   }
 }

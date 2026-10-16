@@ -1,12 +1,14 @@
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { formatDateRange } from "@/lib/cycles/describe";
-import type {
-  EditPreview,
-  PlanEditChange,
-  ResetPreview,
-  ReschedulePreview,
-  RestDayPreview,
-  SwapPreview,
+import {
+  isKnownPlanEditMode,
+  type EditPreview,
+  type KnownPlanEditMode,
+  type PlanEditChange,
+  type ResetPreview,
+  type ReschedulePreview,
+  type RestDayPreview,
+  type SwapPreview,
 } from "@/lib/cycles/plan-change-client";
 
 /**
@@ -22,18 +24,21 @@ import type {
  */
 
 /** Where an edit's values came from — different authority, said out loud. */
-const MODE_LABELS: Record<PlanEditChange["mode"], string> = {
+const MODE_LABELS: Record<KnownPlanEditMode, string> = {
   permission: "App’s computed option",
   user_explicit: "Your confirmed values",
   substitute: "Exercise swap",
 };
 
-const MODE_TITLES: Record<PlanEditChange["mode"], string> = {
+const MODE_TITLES: Record<KnownPlanEditMode, string> = {
   permission:
     "Computed by the app from your logged sets. The coach could only pick it.",
   user_explicit: "The exact values you typed and confirmed, not a suggestion.",
   substitute: "A different exercise in the same slot, from the app’s candidates.",
 };
+
+const UNKNOWN_MODE_TITLE =
+  "A kind of change this version of the app has no name for. Update the app to see where its values came from.";
 
 export function SkipPreviewDetails({
   preview,
@@ -185,9 +190,15 @@ export function EditPreviewDetails({
           <li key={change.plannedExerciseId} className="nx-change">
             <div className="nx-change-head">
               <span className="nx-change-name">{change.exerciseName}</span>
-              <span className="nx-chip" title={MODE_TITLES[change.mode]}>
-                {MODE_LABELS[change.mode]}
-              </span>
+              {isKnownPlanEditMode(change.mode) ? (
+                <span className="nx-chip" title={MODE_TITLES[change.mode]}>
+                  {MODE_LABELS[change.mode]}
+                </span>
+              ) : (
+                <span className="nx-chip" title={UNKNOWN_MODE_TITLE}>
+                  Other change
+                </span>
+              )}
             </div>
             <div className="nx-change-sub">Day {change.dayOffset + 1}</div>
             <ChangeRows change={change} unit={preview.unit} />

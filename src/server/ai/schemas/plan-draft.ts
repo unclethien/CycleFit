@@ -247,10 +247,10 @@ export type PlanWeekPayload = z.infer<typeof planWeekSchema>;
 /**
  * The payload as `plan_drafts.payload` holds it, load included.
  *
- * Fourteen days, or a first cycle's eleven to nineteen: a first cycle ends
- * on a Sunday (`@/lib/cycles/cycle-length`). Whether this draft's
- * count is the right one for its start date is the gates' question; the shape
- * only holds every offset from 0 to the last exactly once.
+ * Any stored length, 11 to 28 days (`STORED_CYCLE_MIN_DAYS` to
+ * `STORED_CYCLE_MAX_DAYS`). Whether this draft's count is the right one for its
+ * start date is the gates' question; the shape only holds every offset from 0
+ * to the last exactly once.
  */
 export const storedPlanDraftSchema = draftSchemaOf(
   draftDaySchemaOf(

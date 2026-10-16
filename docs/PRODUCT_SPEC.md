@@ -325,8 +325,10 @@ start, so the second starts on a Monday and every cycle after it lines up with
 the calendar week: Monday 14, Tuesday 13, Wednesday 19, Thursday 18, Friday 17,
 Saturday 16, Sunday 15. Only the first cycle adjusts: a cycle started late from
 a review is still 14 days from that day. Cycles stored under the earlier
-nearest-Sunday rule run 11 to 17 days; every reader accepts 11 to 19 days, so
-they still load, swap, skip, rewrite and review. A first cycle is one with no previous cycle, for a user who has never
+nearest-Sunday rule run 11 to 17 days; every reader accepts 11 to 28 days
+(`STORED_CYCLE_MIN_DAYS` to `STORED_CYCLE_MAX_DAYS`), so they still load, swap,
+skip, rewrite and review. A new first cycle is still 13 to 19 days
+(`FIRST_CYCLE_MIN_DAYS` to `FIRST_CYCLE_MAX_DAYS`): the write path checks it. A first cycle is one with no previous cycle, for a user who has never
 completed one — onboarding's draft, a manual first plan and the replacement
 after a reset alike (`isFirstCycle` in `src/server/repositories/cycle-editor.ts`).
 The rule lives in `src/lib/cycles/cycle-length.ts`; the server refuses a write

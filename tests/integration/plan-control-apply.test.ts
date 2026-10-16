@@ -524,3 +524,33 @@ describe("rest-day rotation apply", () => {
     });
   });
 });
+
+describe("a recorded kind this build cannot run", () => {
+  it.each(["end", "delete", "extend"] as const)(
+    "refuses a pending %s request and leaves it pending with the plan untouched",
+    async (kind) => {
+      const { approval } = await recordedRotation();
+      await db
+        .update(planChangeRequests)
+        .set({ kind })
+        .where(eq(planChangeRequests.requestId, approval.requestId));
+
+      expect(await applyPlanChange(ownerId, cycleId, approval, NOW)).toMatchObject({
+        ok: false,
+        reason: "unsupported_kind",
+      });
+      expect(await storedRequest(approval.requestId)).toMatchObject({
+        kind,
+        status: "pending",
+      });
+      expect((await offsets()).map((day) => day.id)).toEqual(dayIds);
+      expect(await revisionOf()).toBe(0);
+
+      const response = await POST(httpRequest(approval), httpContext());
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: { code: "conflict", details: { reason: "unsupported_kind" } },
+      });
+    },
+  );
+});

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { getUiState, resetUi } from "@/features/ui/sheet-store";
-import type { CoachProposal } from "@/lib/coach/coach-client";
+import type { CoachProposal, KnownCoachProposal } from "@/lib/coach/coach-client";
 import {
   createOfflineDb,
   offlineDatabaseName,
@@ -92,7 +92,7 @@ const bundle = (targetLoad: number | null, exerciseId = EXERCISE) => ({
   targetDurationSeconds: null,
 });
 
-function editProposal(overrides: Partial<CoachProposal> = {}): CoachProposal {
+function editProposal(overrides: Partial<KnownCoachProposal> = {}): KnownCoachProposal {
   return {
     ...base,
     kind: "edit",
@@ -117,10 +117,10 @@ function editProposal(overrides: Partial<CoachProposal> = {}): CoachProposal {
       warnings: ["Back Squat: pain was flagged last time."],
     },
     ...overrides,
-  } as CoachProposal;
+  } as KnownCoachProposal;
 }
 
-function skipProposal(unavailableDates: string[] = []): CoachProposal {
+function skipProposal(unavailableDates: string[] = []): KnownCoachProposal {
   return {
     ...base,
     kind: "skip",
@@ -146,10 +146,10 @@ function skipProposal(unavailableDates: string[] = []): CoachProposal {
       consecutiveWorkouts: [],
       requiresAvailabilityConfirmation: unavailableDates.length > 0,
     },
-  } as CoachProposal;
+  } as KnownCoachProposal;
 }
 
-function resetProposal(): CoachProposal {
+function resetProposal(): KnownCoachProposal {
   return {
     ...base,
     kind: "reset",
@@ -166,7 +166,7 @@ function resetProposal(): CoachProposal {
       keepsCurrentPlan: true,
       requiresReplacementApproval: true,
     },
-  } as CoachProposal;
+  } as KnownCoachProposal;
 }
 
 type Call = { path: string; body: Record<string, unknown> };
@@ -175,7 +175,7 @@ let applied: unknown;
 let opened: OfflineDb[] = [];
 
 /** A swap the coach proposed, as the send response carries it. */
-function swapProposal(): CoachProposal {
+function swapProposal(): KnownCoachProposal {
   return {
     ...base,
     kind: "swap",
@@ -213,7 +213,7 @@ function swapProposal(): CoachProposal {
       unavailableDates: [],
       requiresAvailabilityConfirmation: false,
     },
-  } as CoachProposal;
+  } as KnownCoachProposal;
 }
 
 /** The applied swap the server answers an approval with. */
@@ -242,7 +242,7 @@ const appliedSwap = {
 };
 
 /** Pull onto today, today's Push to the next day: a reschedule is not limited to a pair. */
-function rescheduleProposal(unavailableDates: string[] = []): CoachProposal {
+function rescheduleProposal(unavailableDates: string[] = []): KnownCoachProposal {
   return {
     ...base,
     kind: "reschedule",
@@ -279,7 +279,7 @@ function rescheduleProposal(unavailableDates: string[] = []): CoachProposal {
       unavailableDates,
       requiresAvailabilityConfirmation: unavailableDates.length > 0,
     },
-  } as CoachProposal;
+  } as KnownCoachProposal;
 }
 
 /** The applied reschedule the server answers an approval with. */
@@ -951,5 +951,35 @@ describe("CoachProposalReview and this device's offline copy", () => {
 
     await screen.findByTestId("coach-proposal-offline-stale");
     expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan before the swap");
+  });
+
+  it("shows an update-the-app card, with nothing to approve, for a kind this build does not know", () => {
+    renderReview({
+      proposalId: base.proposalId,
+      requestId: base.requestId,
+      kind: "teleport_plan",
+    });
+
+    const card = screen.getByTestId("coach-proposal-unsupported");
+    expect(card.textContent).toContain("Update the app to see this suggestion");
+    expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+    expect(screen.queryByTestId("coach-proposal-reject")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("labels an edit mode this build does not know without failing the review", () => {
+    const proposal = editProposal();
+    const preview = proposal.preview as { changes: { mode: string }[] };
+    preview.changes[0]!.mode = "coach_set_values";
+    renderReview(proposal);
+
+    const diff = screen.getByTestId("coach-proposal-diff");
+    expect(diff.textContent).toContain("Other change");
+    // Nothing to approve: the screen cannot show what this mode would write.
+    expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-unreadable").textContent).toContain(
+      "Update the app to see this suggestion",
+    );
+    expect(screen.getByTestId("coach-proposal-reject")).toBeDefined();
   });
 });

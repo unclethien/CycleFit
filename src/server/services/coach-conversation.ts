@@ -49,6 +49,7 @@ import {
   readSwapDayOptions,
   type PlanControlPreview,
 } from "@/server/services/plan-controls";
+import type { RecordedPlanChange } from "@/server/services/plan-change-approval";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
 
 /**
@@ -82,11 +83,44 @@ export type CoachMessageView = {
 };
 
 /**
- * The changes the coach can propose. A rewrite of the rest of the plan is
- * started from the plan screen only; the coach never offers one.
+ * The kinds a turn records as it makes a proposal. A rewrite of the rest of the
+ * plan is started from the plan screen only; a turn does not record one.
  */
-export type CoachProposalKind = Exclude<PlanChangeRequest["kind"], "rewrite">;
-type CoachRequest = PlanChangeRequest & { kind: CoachProposalKind };
+type CoachRequest = PlanChangeRequest & {
+  kind: Exclude<PlanChangeRequest["kind"], "rewrite">;
+};
+
+/**
+ * Every kind a recorded request can have, which is what a replayed turn can
+ * show. Wider than what a turn records: the capability gates below decide which
+ * of these a given client is told about.
+ */
+export type CoachProposalKind = RecordedPlanChange["kind"];
+
+/**
+ * The capability a client must have claimed before it is offered or shown a
+ * kind. A kind missing here is displayable by every client, including one that
+ * sends no capabilities at all (an empty set). This table and `clientCanShow`
+ * are the one place a kind and its capability are paired: the offers, and so
+ * their acceptance and record, and the replay of a recorded request all ask it,
+ * so they cannot disagree about who may see a kind.
+ */
+const KIND_CAPABILITY: Partial<Record<CoachProposalKind, CoachClientCapability>> = {
+  swap: "swap_days",
+  reschedule: "reschedule_days",
+  rewrite: "rewrite_days",
+  end: "end_plan",
+  delete: "delete_plan",
+  extend: "extend_plan",
+};
+
+function clientCanShow(
+  kind: CoachProposalKind,
+  capabilities: ReadonlySet<CoachClientCapability>,
+): boolean {
+  const required = KIND_CAPABILITY[kind];
+  return required === undefined || capabilities.has(required);
+}
 
 /** What a client needs to review and approve the proposal, and nothing it could alter. */
 export type CoachProposalView = {
@@ -425,8 +459,8 @@ async function offersFor(
 ): Promise<{ offers: OfferWithPreview[]; limits: CoachEditLimit[] }> {
   const cycle = assembled.cycle;
   if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
-  const canSwap = capabilities.has("swap_days");
-  const canReschedule = capabilities.has("reschedule_days");
+  const canSwap = clientCanShow("swap", capabilities);
+  const canReschedule = clientCanShow("reschedule", capabilities);
 
   const [rest, reset, edits, swap] = await Promise.all([
     previewPlanControl(
@@ -832,11 +866,7 @@ async function recordedProposalView(
   if (proposalId === null) return null;
   const recorded = await findPlanChangeRequestById(userId, proposalId);
   if (!recorded) return null;
-  // Only a coach turn records a proposal here, and the coach never offers a rewrite.
-  if (recorded.kind === "rewrite") return null;
-  if (recorded.kind === "swap" && !capabilities.has("swap_days")) return null;
-  if (recorded.kind === "reschedule" && !capabilities.has("reschedule_days"))
-    return null;
+  if (!clientCanShow(recorded.kind, capabilities)) return null;
   return {
     proposalId: recorded.id,
     requestId: recorded.requestId,

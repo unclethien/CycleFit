@@ -279,6 +279,20 @@ describe("versioned plan request contracts", () => {
       });
     });
 
+    it("accepts 28 entries, a stored cycle at its longest, and refuses 29", () => {
+      const many = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          date: `2026-10-${String(index + 1).padStart(2, "0")}`,
+          from: `2026-10-${String(((index + 1) % count) + 1).padStart(2, "0")}`,
+        }));
+      const parse = (count: number) =>
+        planChangeRequestSchema.safeParse({
+          ...reschedule,
+          assignments: many(count),
+        }).success;
+      expect([parse(19), parse(28), parse(29)]).toEqual([true, true, false]);
+    });
+
     it("allows no more entries than the longest cycle has days", () => {
       const many = (count: number) =>
         Array.from({ length: count }, (_, index) => ({

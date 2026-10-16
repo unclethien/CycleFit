@@ -6,11 +6,7 @@ import {
 } from "@/domain/workouts/exercise-target-snapshot";
 import { sessionStartContextSchema } from "@/domain/workouts/session-start-context";
 import { readPlannedSets } from "@/domain/workouts/planned-set-prescription";
-import {
-  CYCLE_DAY_COUNT,
-  STORED_CYCLE_MAX_DAYS,
-  STORED_CYCLE_MIN_DAYS,
-} from "@/lib/cycles/plan-input";
+import { CYCLE_DAY_COUNT, STORED_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
 import { MAX_PREPARATION_TOKEN_LENGTH } from "./workout-preparation";
 
 import { POLICIES, PRESCRIPTION_KINDS } from "@/domain/progression/policies";
@@ -204,16 +200,13 @@ const snapshotTodayPlan = z.object({
   planRevision: z.int().min(0).optional(),
   cycleStartsOn: localDate,
   /**
-   * How many days the cycle runs: fourteen, or 11-19 for a first cycle, which
-   * ends on a Sunday. Optional so a snapshot cached before it existed still
+   * How many days the cycle runs. The server decides the length, so only the
+   * lower bound is checked here: a longer plan must never fail a parse and pin
+   * a stale cache. Optional so a snapshot cached before it existed still
    * reads; `cycleDayCountOf` reads that as fourteen, which every cycle such a
    * snapshot describes was.
    */
-  cycleDayCount: z
-    .int()
-    .min(STORED_CYCLE_MIN_DAYS)
-    .max(STORED_CYCLE_MAX_DAYS)
-    .optional(),
+  cycleDayCount: z.int().min(STORED_CYCLE_MIN_DAYS).optional(),
   /** The user's local date, which is what decides "today" (§2). */
   date: localDate,
   dayOffset: z.int(),

@@ -214,7 +214,7 @@ describe("storedPlanDraftSchema", () => {
     expect(parsed.data?.days[0]?.exercises[0]?.targetLoadKg).toBeNull();
   });
 
-  it.for([11, 17, 18, 19])("accepts a stored cycle of %i days", (dayCount) => {
+  it.for([11, 17, 18, 19, 28])("accepts a stored cycle of %i days", (dayCount) => {
     const base = draft();
     const days = Array.from({ length: dayCount }, (_unused, dayOffset) => ({
       ...base.days[dayOffset % base.days.length]!,
@@ -223,7 +223,7 @@ describe("storedPlanDraftSchema", () => {
     expect(storedPlanDraftSchema.safeParse({ ...base, days }).success).toBe(true);
   });
 
-  it.for([10, 20])("refuses %i days", (dayCount) => {
+  it.for([10, 29])("refuses %i days", (dayCount) => {
     const base = draft();
     const days = Array.from({ length: dayCount }, (_unused, dayOffset) => ({
       ...base.days[dayOffset % base.days.length]!,

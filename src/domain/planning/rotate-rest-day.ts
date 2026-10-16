@@ -61,8 +61,8 @@ export function previewRestDayRotation(input: {
   const start = calendarTime(input.startsOn);
   const today = calendarTime(input.today);
   const days = [...input.days].sort((a, b) => a.dayOffset - b.dayOffset);
-  // Fourteen days, or a first cycle's eleven to nineteen: the schedule is
-  // whole when it holds every offset from 0 to its last exactly once.
+  // Any stored length, 11 to 28 days: the schedule is whole when it holds every
+  // offset from 0 to its last exactly once.
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(today) ||

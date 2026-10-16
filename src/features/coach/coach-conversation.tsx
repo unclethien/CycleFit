@@ -14,6 +14,7 @@ import {
   CoachError,
   createCoachThread,
   deleteCoachThread,
+  isKnownCoachProposal,
   listCoachThreads,
   readCoachThread,
   sendCoachMessage,
@@ -154,7 +155,8 @@ export function CoachConversation({
    * say so.
    */
   useEffect(() => {
-    setCoachProposalPending(proposal !== null);
+    // An unknown kind has nothing to approve, so there is no review to bring back.
+    setCoachProposalPending(proposal !== null && isKnownCoachProposal(proposal));
   }, [proposal]);
   useEffect(() => () => setCoachProposalPending(false), []);
 

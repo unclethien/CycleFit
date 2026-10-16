@@ -478,6 +478,21 @@ describe("a cycle's length at the write boundary", () => {
     });
   });
 
+  it("refuses a plan longer than any first cycle even though a stored cycle may run 28 days", async () => {
+    for (const dayCount of [20, 28]) {
+      const response = await createCycleRoute(
+        json("/api/cycles", "POST", emptyCyclePlan(WEDNESDAY, dayCount)),
+      );
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.details).toEqual({
+        reason: "wrong_cycle_length",
+        expectedDays: 19,
+      });
+    }
+    expect(await db.select().from(trainingCycles)).toHaveLength(0);
+  });
+
   it("refuses a later plan that is not fourteen days", async () => {
     await finishACycle();
 

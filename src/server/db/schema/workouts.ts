@@ -246,6 +246,19 @@ export const exerciseGroups = pgTable(
   (table) => [index("exercise_groups_workout_day_id_idx").on(table.workoutDayId)],
 );
 
+/**
+ * Where a planned exercise's target load came from, when it was not the
+ * engine's own prescription: a start taken from the user's recent same-named
+ * days, from any day that included the exercise, or a load the user or the
+ * coach set explicitly. Null is every row the engine prescribes for.
+ */
+export const TARGET_LOAD_SOURCES = [
+  "seeded_same_day",
+  "seeded_any_day",
+  "user",
+  "coach",
+] as const;
+
 export const plannedExercises = pgTable(
   "planned_exercises",
   {
@@ -289,12 +302,18 @@ export const plannedExercises = pgTable(
      */
     trainingMaxKg: numeric("training_max_kg", { precision: 6, scale: 2 }),
     sourceType: plannedExerciseSource("source_type").notNull().default("established"),
+    /** See `TARGET_LOAD_SOURCES`. */
+    targetLoadSource: text("target_load_source", { enum: TARGET_LOAD_SOURCES }),
     note: text("note"),
   },
   (table) => [
     index("planned_exercises_workout_day_id_idx").on(table.workoutDayId),
     index("planned_exercises_group_id_idx").on(table.groupId),
     index("planned_exercises_exercise_id_idx").on(table.exerciseId),
+    check(
+      "planned_exercises_target_load_source_check",
+      sql`${table.targetLoadSource} is null or ${table.targetLoadSource} in ('seeded_same_day','seeded_any_day','user','coach')`,
+    ),
   ],
 );
 
