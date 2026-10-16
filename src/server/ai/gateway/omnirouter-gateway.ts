@@ -41,6 +41,7 @@ import {
   callForJson,
   redactKey,
   type FetchLike,
+  type ReasoningEffort,
   type ResponseMetadata,
   type StructuredResult,
   type TransportPolicy,
@@ -84,6 +85,8 @@ export type OmniRouterConfig = {
   baseUrl: string;
   apiKey: string;
   plannerModel: string;
+  /** Sent as `reasoning_effort` on plan requests; omitted when unset. */
+  plannerReasoningEffort?: ReasoningEffort | undefined;
   /** The `video` role: it must be vision-capable, since it is sent frames. */
   videoModel: string;
   /** The `fast` role: the coach answers inside a 45-second budget. */
@@ -221,6 +224,9 @@ export class OmniRouterGateway implements AiGateway {
         schemaName: PLAN_WEEK_SCHEMA_NAME,
         jsonSchema: planWeekJsonSchema,
         temperature: PLANNER_TEMPERATURE,
+        ...(config.plannerReasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: config.plannerReasoningEffort }),
       },
       planWeekSchema,
       {
@@ -430,6 +436,7 @@ export function resolveOmniRouterConfig(source: {
   AI_PLANNER_MODEL?: string | undefined;
   AI_VIDEO_MODEL?: string | undefined;
   AI_FAST_MODEL?: string | undefined;
+  AI_PLANNER_REASONING_EFFORT?: ReasoningEffort | undefined;
 }): OmniRouterConfig {
   const missing = (
     [
@@ -457,6 +464,9 @@ export function resolveOmniRouterConfig(source: {
     plannerModel: source.AI_PLANNER_MODEL ?? "",
     videoModel: source.AI_VIDEO_MODEL ?? "",
     fastModel: source.AI_FAST_MODEL ?? "",
+    ...(source.AI_PLANNER_REASONING_EFFORT === undefined
+      ? {}
+      : { plannerReasoningEffort: source.AI_PLANNER_REASONING_EFFORT }),
   };
 }
 

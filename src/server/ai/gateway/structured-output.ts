@@ -98,6 +98,9 @@ export type ChatMessage = {
   content: string | ContentPart[];
 };
 
+/** How hard a reasoning model thinks before it answers. */
+export type ReasoningEffort = "low" | "medium" | "high";
+
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export type StructuredRequest = {
@@ -118,6 +121,11 @@ export type StructuredRequest = {
    * asking for a repair would only spend the budget a second time.
    */
   maxOutputTokens?: number | undefined;
+  /**
+   * Sent as `reasoning_effort` when set. The router passes it to the provider,
+   * which spends fewer thinking tokens before the answer at `low`.
+   */
+  reasoningEffort?: ReasoningEffort | undefined;
 };
 
 /**
@@ -455,7 +463,8 @@ type PostResult =
  * 5xx and a refused connection are retried because they say nothing about the
  * request. 4xx is terminal because it says everything about it, and sending a
  * malformed request three times only spends the user's patience; the one
- * exception, a refused `temperature`, is corrected and sent once more. A timeout is
+ * exception, an optional setting the model refuses (`temperature`,
+ * `reasoning_effort`), is dropped and the request sent once more. A timeout is
  * terminal for a reason the status codes do not cover: three attempts at a
  * 150-second deadline is seven and a half minutes of someone watching a spinner
  * when a deterministic plan was available the whole time.
@@ -469,7 +478,8 @@ async function post(
   const sleep =
     deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
 
-  const bodyWith = (sendTemperature: boolean) =>
+  const refused = refusedSettingsOf(request.model);
+  const bodyWith = () =>
     JSON.stringify({
       model: request.model,
       // Streamed on purpose. The relay in front of the strongest planner model
@@ -478,10 +488,13 @@ async function post(
       // identical request streams to completion because the router emits a
       // keepalive chunk every 15 seconds. The pieces are put back together below.
       stream: true,
-      ...(sendTemperature ? { temperature: request.temperature } : {}),
+      ...(refused.has("temperature") ? {} : { temperature: request.temperature }),
       ...(request.maxOutputTokens === undefined
         ? {}
         : { max_tokens: request.maxOutputTokens }),
+      ...(request.reasoningEffort === undefined || refused.has("reasoning_effort")
+        ? {}
+        : { reasoning_effort: request.reasoningEffort }),
       messages,
       response_format: {
         type: "json_schema",
@@ -493,29 +506,26 @@ async function post(
       },
     });
 
-  let body = bodyWith(!modelsRefusingTemperature.has(request.model));
-  let corrected = false;
+  let body = bodyWith();
   let attempt = 0;
 
   for (;;) {
     const sent = await sendOnce(request, body, deps.fetch, budget);
 
-    // A model that refuses `temperature` is sent the request again without it,
-    // once. This is allowed even when `retryTransport` is off: that switch
-    // forbids replaying a delivery that failed, and this is not a replay. The
-    // gateway read the request and said which field it objected to; what goes
-    // out next is a different, corrected request. It still spends the same
-    // budget, and a second refusal is final.
-    if (
-      !corrected &&
-      sent.rejection !== undefined &&
-      refusesTemperature(sent.rejection)
-    ) {
-      rememberTemperatureRefusal(request.model);
+    // A model that refuses an optional setting is sent the request again
+    // without it, once per setting. This is allowed even when `retryTransport`
+    // is off: that switch forbids replaying a delivery that failed, and this is
+    // not a replay. The gateway read the request and said which field it
+    // objected to; what goes out next is a different, corrected request. It
+    // still spends the same budget, and a setting already dropped cannot be
+    // dropped again, so a second refusal of it is final.
+    const setting =
+      sent.rejection === undefined ? null : refusedSetting(sent.rejection, body);
+    if (setting !== null && !refused.has(setting)) {
+      rememberRefusal(request.model, setting);
 
       if (budget.remaining() > 0) {
-        corrected = true;
-        body = bodyWith(false);
+        body = bodyWith();
         continue;
       }
     }
@@ -533,39 +543,65 @@ async function post(
   }
 }
 
+/** The settings a request may go without when the model refuses them. */
+type OptionalSetting = "temperature" | "reasoning_effort";
+
 /**
- * Models the gateway has refused a `temperature` for, for the life of the
- * process. Newer models deprecate the setting; remembering the refusal means one
- * failed request per model per process rather than one per call. A restart
- * forgets, which is the right amount of memory for a provider that can change
- * its mind on a deploy.
+ * The optional settings the gateway has refused, per model, for the life of the
+ * process. Newer models deprecate `temperature`, and not every model takes a
+ * `reasoning_effort`; remembering the refusal means one failed request per
+ * model and setting per process rather than one per call. A restart forgets,
+ * which is the right amount of memory for a provider that can change its mind
+ * on a deploy.
  */
-const modelsRefusingTemperature = new Set<string>();
+const refusedSettings = new Map<string, Set<OptionalSetting>>();
+
+function refusedSettingsOf(model: string): Set<OptionalSetting> {
+  let known = refusedSettings.get(model);
+  if (known === undefined) {
+    known = new Set();
+    refusedSettings.set(model, known);
+  }
+  return known;
+}
 
 /** Test-only: a refusal remembered by one case must not leak into the next. */
 export function forgetRefusedSamplingForTests(): void {
-  modelsRefusingTemperature.clear();
+  refusedSettings.clear();
 }
 
 /** A rejected request, as much of it as the correction needs to read. */
 type Rejection = { status: number; body: string };
 
-function refusesTemperature(rejection: Rejection): boolean {
-  if (rejection.status !== 400) return false;
+/**
+ * The optional setting a 400 objects to, when the request carried it; null when
+ * the refusal is about anything else. The setting is matched in either spelling
+ * ("reasoning_effort", "reasoning effort").
+ */
+function refusedSetting(
+  rejection: Rejection,
+  sentBody: string,
+): OptionalSetting | null {
+  if (rejection.status !== 400) return null;
 
   const text = rejection.body.toLowerCase();
+  if (!/deprecated|not supported|unsupported|unknown|unrecognized|invalid/.test(text))
+    return null;
 
-  return (
-    text.includes("temperature") && /deprecated|not supported|unsupported/.test(text)
-  );
+  if (text.includes("temperature") && sentBody.includes('"temperature"'))
+    return "temperature";
+  if (/reasoning[_ ]effort/.test(text) && sentBody.includes('"reasoning_effort"'))
+    return "reasoning_effort";
+  return null;
 }
 
-function rememberTemperatureRefusal(model: string): void {
-  if (modelsRefusingTemperature.has(model)) return;
+function rememberRefusal(model: string, setting: OptionalSetting): void {
+  const known = refusedSettingsOf(model);
+  if (known.has(setting)) return;
 
-  modelsRefusingTemperature.add(model);
+  known.add(setting);
   console.warn(
-    `The model gateway refuses "temperature" for model "${model}"; requests to it omit the setting from now on.`,
+    `The model gateway refuses "${setting}" for model "${model}"; requests to it omit the setting from now on.`,
   );
 }
 

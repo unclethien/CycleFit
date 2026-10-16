@@ -149,6 +149,93 @@ describe("startWithDay", () => {
     if (result.ok) expect(result.days[0]?.name).toBe("Legs");
   });
 
+  it("finds the session under the planner's own name for it", () => {
+    const week = [
+      training(0, "Chest & Triceps"),
+      training(1, "Back & Biceps"),
+      rest(2),
+      training(3, "Legs A: Sumo Deadlift & Squat"),
+      training(4, "Shoulders"),
+      rest(5),
+      training(6, "Leg Day"),
+    ];
+    const days = layWeekOntoCycle(week, 14);
+
+    const legs = startWithDay(days, "Legs");
+    expect(legs.ok).toBe(true);
+    if (legs.ok) expect(legs.days[0]?.name).toBe("Legs A: Sumo Deadlift & Squat");
+
+    const leg = startWithDay(days, "leg day");
+    expect(leg.ok).toBe(true);
+    if (leg.ok) expect(leg.days[0]?.name).toBe("Leg Day");
+  });
+
+  it("prefers the same name, then a name that opens with it, over one that only carries it", () => {
+    const week = [
+      training(0, "Lower Body (Legs)"),
+      training(1, "Legs B"),
+      rest(2),
+      training(3, "Upper"),
+      training(4, "Legs"),
+      rest(5),
+      rest(6),
+    ];
+    const days = layWeekOntoCycle(week, 14);
+
+    const exact = startWithDay(days, "Legs");
+    expect(exact.ok).toBe(true);
+    if (exact.ok) expect(exact.days[0]?.name).toBe("Legs");
+
+    const withoutExact = week.map((day) =>
+      day.name === "Legs" ? rest(day.dayOffset) : day,
+    );
+    const opening = startWithDay(layWeekOntoCycle(withoutExact, 14), "Legs");
+    expect(opening.ok).toBe(true);
+    if (opening.ok) expect(opening.days[0]?.name).toBe("Legs B");
+  });
+
+  it("does not take part of a word for the name", () => {
+    const week = [
+      training(0, "Pushups & Core"),
+      training(1, "Pull"),
+      rest(2),
+      training(3, "Legs"),
+      rest(4),
+      rest(5),
+      rest(6),
+    ];
+
+    expect(startWithDay(layWeekOntoCycle(week, 14), "Push")).toEqual({
+      ok: false,
+      firstDayName: "Pushups & Core",
+    });
+
+    const hyphenated = week.map((day) =>
+      day.name === "Pushups & Core" ? { ...day, name: "Push-ups & Core" } : day,
+    );
+    expect(startWithDay(layWeekOntoCycle(hyphenated, 14), "Push")).toEqual({
+      ok: false,
+      firstDayName: "Push-ups & Core",
+    });
+  });
+
+  it('looks past filler such as "Day" in the name asked for', () => {
+    const week = [
+      training(0, "Upper"),
+      training(1, "Legs A: Sumo Deadlift & Squat"),
+      rest(2),
+      training(3, "Upper"),
+      training(4, "Legs B"),
+      rest(5),
+      rest(6),
+    ];
+
+    const result = startWithDay(layWeekOntoCycle(week, 14), "Leg Day");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.days[0]?.name).toBe("Legs A: Sumo Deadlift & Squat");
+  });
+
   it("opens on the first training day by offset when the plan starts on a rest day", () => {
     const week = [
       rest(0),
