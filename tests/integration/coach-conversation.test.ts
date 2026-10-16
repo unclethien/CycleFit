@@ -34,7 +34,7 @@ import {
 } from "@/server/ai/gateway";
 import { COACH_OFF_TOPIC_REPLY } from "@/lib/coach/contracts";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
-import type { CoachProposal } from "@/server/ai/gateway/types";
+import type { CoachProposal, CoachReply } from "@/server/ai/gateway/types";
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import { apiError } from "@/server/http/request";
 import { resetRateLimits } from "@/server/http/rate-limit";
@@ -1718,12 +1718,84 @@ describe("proposals", () => {
     const { json } = await send(threadId, "Make it four days a week");
 
     expect(json["proposal"]).toBeNull();
-    expect((json["message"] as { text: string }).text).toMatch(/frequency/);
+    // The one-sentence boundary is validated, not stored: the coach says it in
+    // its reply, and this fake's reply does not.
+    expect((json["message"] as { text: string }).text).not.toMatch(/frequency/);
     const [profile] = await db
       .select()
       .from(userProfiles)
       .where(eq(userProfiles.userId, ownerId));
     expect(profile!.workoutsPerWeek).toBeNull();
+  });
+});
+
+describe("the stored coach message", () => {
+  /** The fake model, with the fields of its answer this test names replaced. */
+  function answerWith(fields: Partial<CoachReply>): void {
+    const fake = new FakeGateway({ runs: aiRunWriter });
+    setAiGatewayForTests({
+      ...fake,
+      coachReply: async (input, options) => {
+        const result = await fake.coachReply(input, options);
+        return result.outcome === "ok"
+          ? { ...result, data: { ...result.data, ...fields } }
+          : result;
+      },
+    } as AiGateway);
+  }
+
+  const storedCoachText = async (threadId: string): Promise<string[]> =>
+    (await readThread(threadId)).messages
+      .filter((row) => row.role === "assistant")
+      .map((row) => row.text);
+
+  it("keeps the reply alone while the send response carries the proposal reason", async () => {
+    const REASON = "Pull first, as you asked, with everything else after it.";
+    answerWith({
+      reply: "Done deciding: I would put Pull first.",
+      proposal: { kind: "reset_plan", wish: null },
+      proposalReason: REASON,
+    });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Fresh plan please", uuidv7(), CURRENT_BUILD);
+
+    expect(json["proposal"]).toMatchObject({ kind: "reset", reason: REASON });
+    expect((json["message"] as { text: string }).text).toBe(
+      "Done deciding: I would put Pull first.",
+    );
+    expect(await storedCoachText(threadId)).toEqual([
+      "Done deciding: I would put Pull first.",
+    ]);
+  });
+
+  it("does not append the boundary sentence the model also returned", async () => {
+    const BOUNDARY =
+      "Changing weekly frequency needs a new plan; reset and plan again.";
+    answerWith({
+      reply: "I cannot change how many days you train here; a fresh plan can.",
+      unsupportedRequest: BOUNDARY,
+    });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Make it four days a week");
+
+    expect(json["proposal"]).toBeNull();
+    const [text] = await storedCoachText(threadId);
+    expect(text).toBe(
+      "I cannot change how many days you train here; a fresh plan can.",
+    );
+    expect(text).not.toContain(BOUNDARY);
+  });
+
+  it("does not store a proposal reason when no proposal was recorded", async () => {
+    answerWith({
+      reply: "Today looks like a light day.",
+      proposal: null,
+      proposalReason: "A reason for a proposal that was never made.",
+    });
+    const threadId = await openThread();
+    await send(threadId, "How does today look?");
+
+    expect(await storedCoachText(threadId)).toEqual(["Today looks like a light day."]);
   });
 });
 

@@ -34,8 +34,9 @@ export const COACH_RESPONSE_SCHEMA_VERSION = 2;
 export const MAX_COACH_NOTE_LENGTH = 500;
 
 /**
- * The reply itself leaves room for both notes: the stored assistant message is
- * the reply with the notes appended, and the column holds 16,000 characters.
+ * The reply itself leaves room for notes: the stored assistant message is the
+ * reply with the server's refusal note appended, and the column holds 16,000
+ * characters. The room reserved is generous on purpose.
  */
 export const MAX_COACH_REPLY_LENGTH =
   COACH_RESPONSE_CHARACTER_LIMIT - 2 * (MAX_COACH_NOTE_LENGTH + 2);

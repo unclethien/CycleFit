@@ -341,7 +341,7 @@ export async function sendCoachMessage(
     }
 
     const completed = await completeCoachTurn(userId, threadId, requestId, {
-      text: assistantText(result.data, recorded !== null, refusalNote),
+      text: assistantText(result.data, refusalNote),
       ...(isUuid(result.runId) ? { aiRunId: result.runId } : {}),
       ...(recorded ? { proposalId: recorded.id } : {}),
     });
@@ -1373,14 +1373,14 @@ async function recordedProposalView(
 
 // --- text -------------------------------------------------------------------
 
-function assistantText(
-  reply: CoachReply,
-  proposalRecorded: boolean,
-  refusalNote: string | null,
-): string {
+/**
+ * The stored message is what the coach said, as one message. The proposal's
+ * reason is shown on the review card, and the boundary sentence is validated
+ * and logged but not repeated here: the coach says the boundary inside its
+ * reply.
+ */
+function assistantText(reply: CoachReply, refusalNote: string | null): string {
   const parts = [reply.reply];
-  if (proposalRecorded && reply.proposalReason) parts.push(reply.proposalReason);
-  if (reply.unsupportedRequest) parts.push(reply.unsupportedRequest);
   // The server's own words for why an edit was not drafted, so the boundary is
   // said rather than a change quietly not appearing.
   if (refusalNote) parts.push(refusalNote.slice(0, MAX_COACH_NOTE_LENGTH));
