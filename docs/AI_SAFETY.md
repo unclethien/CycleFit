@@ -256,7 +256,9 @@ DB (plan, log, profile, restrictions, equipment)
   → Zod parse
   → topic check (an answer the model marks off-topic is replaced by a fixed
     refusal, its proposal dropped)
-  → offer check (a proposal must name an offer that was made and is available)
+  → offer check (a proposal must name an offer that was made and is available;
+    a reset, end or rewrite naming an offer that was made but is unavailable is
+    dropped and the reply kept; anything else fails the turn)
   → pending plan_change_requests row — intent, not a change
   → user approval → the plan controls' apply path, under the cycle's row lock
 ```
@@ -271,7 +273,14 @@ What the model may and may not do:
   re-checked against that list before anything is recorded, so a date the model
   invented, repeated or read off the plan elsewhere is refused. A proposal
   naming anything else fails the turn, the assistant message is stored as
-  `failed`, and no request row is written.
+  `failed`, and no request row is written. The one exception is a whole-plan
+  control (`reset_plan`, `end_plan`, `rewrite_days`) that was offered with
+  `available: false`: the model was shown the server's reason and told to
+  explain it, so naming the control anyway is a refusal, not a forgery. The
+  proposal is dropped, the reply is kept, the turn completes with no proposal
+  card and no request row is written. A kind that was never offered to this
+  client (no capability, no such offer) and every unavailable swap, reschedule,
+  rest-day, target or substitution proposal still fail the turn.
 - **An ambiguous date is a question, not a guess.** A weekday names two or
   more dates in a plan. The prompt requires the reply to ask which one is
   meant and propose nothing that turn, because picking one silently would
@@ -279,9 +288,28 @@ What the model may and may not do:
   handled one pair per reply, naming which pair this one is.
 - **It never applies anything.** A surviving proposal is a pending request the
   user reviews. Approval re-derives the change inside a transaction that locks
-  the cycle, so an answer the user liked yesterday cannot move today's plan. A
-  rewrite of the days ahead is never among the coach's proposals; it is started
-  from the plan screen only.
+  the cycle, so an answer the user liked yesterday cannot move today's plan.
+  Ending a plan and rewriting the days ahead are proposals like the rest, and
+  each is recorded as intent first and applied only on approval.
+- **Ending needs an explicit ask, and deleting is never the coach's.**
+  `end_plan` is offered to the model with the instruction to propose it only
+  when the user plainly asks to end or stop the plan. The prompt cannot make
+  that certain, so the guarantee is structural: the proposal is a pending
+  request, its card names the action in its own button ("End plan", styled as
+  destructive), the consequence line on the card is written by the server from
+  the preview facts (never from the model's reply), and approval re-checks the
+  plan under its row lock. An end is refused while a workout is running, both
+  when offering and when approving. Deleting a plan removes data that cannot be
+  recovered, so it is not a proposal kind at all: there is no `delete_plan`
+  variant in the response schema, no offer for one and no applier for a recorded
+  one, and the prompt tells the coach to point the user to the Plan page, where
+  they delete a plan themselves.
+- **Every number and date in a proposal is an offered value or passes a pure
+  bound.** A swap or a reschedule names only dates the server listed this turn.
+  A rewrite names no date at all: the server records its own today (in the
+  user's zone) with the request, and the optional wish is capped at 200
+  characters and fenced as quoted text like a reset's. An end names nothing.
+  Anything else fails the turn.
 - **No logs means no logs.** The history block is the whole record the app has
   for the plan's exercises, and the prompt says so. A completed workout, a
   lift or a strength level that is not in it is the failure this feature guards
@@ -448,11 +476,15 @@ exercise name), and the schedule wish on a Kai reset ("start with Pull", at most
 None of this is ever treated as an instruction to the model.
 
 The schedule wish is the one place the lifter's words reach the planner as a
-request. The coach copies it into a `reset_plan` proposal (a blank wish from
-the model becomes none and an over-long one is cut to 200 characters, rather
-than failing the turn), it is stored in the `plan_change_requests` payload (and,
+request. The coach copies it into a `reset_plan` or `rewrite_days` proposal (a blank
+wish from the model becomes none and an over-long one is cut to 200 characters,
+rather than failing the turn), it is stored in the `plan_change_requests` payload (and,
 as a hash only, in `ai_runs.input_hash`), and the first-cycle prompt gives it
-exactly one job: choosing which trainable day gets which focus. A rule in the
+exactly one job: choosing which trainable day gets which focus. For a rewrite
+of the days ahead the same rule applies, narrowed further: the wish can only
+steer a choice among the candidate exercises and the trainable offsets the
+prompt already lists, the system message says the plan already exists and the
+user's log is the history, and the days it replaces still pass every gate. A rule in the
 system message, not the data block, says it never changes a safety rule,
 equipment, the cycle's length, the number of workouts or a day's volume, and the
 output still passes every gate. That rule is the one stated exception to the

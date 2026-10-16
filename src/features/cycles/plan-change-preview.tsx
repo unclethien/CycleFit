@@ -3,6 +3,8 @@ import { formatDateRange } from "@/lib/cycles/describe";
 import {
   isKnownPlanEditMode,
   type EditPreview,
+  type EndPreview,
+  type RewritePreview,
   type KnownPlanEditMode,
   type PlanEditChange,
   type ResetPreview,
@@ -169,6 +171,61 @@ export function ResetPreviewDetails({
       </p>
       {wish ? (
         <p className="nx-moves-note" data-testid="reset-asked-for">
+          Asked for: {wish}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What ending the plan keeps and what it gives up, in the app's own words.
+ *
+ * The count is the preview's, from the sessions the server read, and the rest
+ * is fixed text: this line is the guard on a destructive proposal, so nothing a
+ * model wrote can appear in it.
+ */
+export function EndPreviewDetails({ preview }: { preview: EndPreview }) {
+  const { loggedWorkouts } = preview;
+  return (
+    <p className="nx-moves-note" data-testid="end-consequence">
+      {loggedWorkouts === 0
+        ? "Nothing is logged on this plan. It moves to your ended plans and won't get a review."
+        : `Your ${String(loggedWorkouts)} logged ${loggedWorkouts === 1 ? "workout stays" : "workouts stay"} in history; this plan won't get a review.`}
+    </p>
+  );
+}
+
+/**
+ * The days a rewrite would plan again, and what the lifter asked of them. The
+ * days are the server's; the wish is shown as typed, because the planner may
+ * not follow it fully.
+ */
+export function RewritePreviewDetails({
+  preview,
+  wish,
+  testId,
+}: {
+  preview: RewritePreview;
+  wish?: string | undefined;
+  testId?: string;
+}) {
+  const date = (value: string) => formatMoveDate(value, preview.today);
+  return (
+    <>
+      <ul className="nx-moves" data-testid={testId}>
+        {preview.dates.map((day) => (
+          <li key={day.dayOffset}>
+            {day.name ?? "Workout"}: {date(day.date)}
+          </li>
+        ))}
+      </ul>
+      <p className="nx-moves-note">
+        Days behind you and workouts you have trained stay as they are. Nothing changes
+        until you approve the new days.
+      </p>
+      {wish ? (
+        <p className="nx-moves-note" data-testid="rewrite-asked-for">
           Asked for: {wish}
         </p>
       ) : null}

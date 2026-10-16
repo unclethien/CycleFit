@@ -9,8 +9,10 @@ import { Icon } from "@/components/icon";
 import { Button, Check, FieldError } from "@/components/nx";
 import {
   EditPreviewDetails,
+  EndPreviewDetails,
   ReschedulePreviewDetails,
   ResetPreviewDetails,
+  RewritePreviewDetails,
   SkipPreviewDetails,
   SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
@@ -32,10 +34,12 @@ import {
   approvePlanChange,
   cancelPlanChange,
   planReplacement,
+  planRewrite,
   PLAN_CONTROL_UNAVAILABLE,
   planControlAvailability,
   type ReplacementDraft,
 } from "@/lib/cycles/plan-change-client";
+import type { RewriteDraft } from "@/lib/cycles/rewrite-proposal";
 import { isStaleAccountError } from "@/lib/query/account-fetch";
 import { cycleKeys, workoutKeys } from "@/lib/query/keys";
 
@@ -50,7 +54,11 @@ import { cycleKeys, workoutKeys } from "@/lib/query/keys";
  * server re-derives all of it under the cycle's lock before writing.
  *
  * A reset keeps its two steps. The current plan stays live while a replacement
- * is drafted and reviewed, and only the second approval archives it.
+ * is drafted and reviewed, and only the second approval archives it. A rewrite
+ * has the same two: the new days are drafted and read first, and only the
+ * second approval writes them. Ending and deleting a plan are one tap each,
+ * because the card is the confirmation, and each states its consequence in the
+ * app's own words from the preview the server computed.
  */
 
 const APPROVE_LABELS: Record<KnownCoachProposal["kind"], string> = {
@@ -59,6 +67,8 @@ const APPROVE_LABELS: Record<KnownCoachProposal["kind"], string> = {
   edit: "Apply this change",
   swap: "Swap these two days",
   reschedule: "Approve new schedule",
+  rewrite: "Approve new days",
+  end: "End plan",
 };
 
 const APPLIED_TOASTS: Record<KnownCoachProposal["kind"], string> = {
@@ -67,6 +77,13 @@ const APPLIED_TOASTS: Record<KnownCoachProposal["kind"], string> = {
   edit: "Plan updated",
   swap: "Days swapped",
   reschedule: "Schedule updated.",
+  rewrite: "Days rewritten",
+  end: "Plan ended",
+};
+
+/** What the settled card says for the kinds that are not just "your plan is updated". */
+const SETTLED_COPY: Partial<Record<KnownCoachProposal["kind"], string>> = {
+  end: "Plan ended.",
 };
 
 type ReviewProps = {
@@ -109,6 +126,7 @@ function KnownProposalReview({
   const { db, engine, state, queueOwnerId } = useSyncEngine();
   const [acknowledged, setAcknowledged] = useState(false);
   const [replacement, setReplacement] = useState<ReplacementDraft | null>(null);
+  const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [settled, setSettled] = useState<"approved" | "rejected" | null>(null);
@@ -238,6 +256,18 @@ function KnownProposalReview({
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
 
+  const draftRewrite = () =>
+    guarded(async (account) => {
+      await requireDrained(account);
+      setRewrite(
+        await planRewrite(proposal.cycleId, {
+          requestId: proposal.requestId,
+          regenerate: false,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
+    });
+
   const approve = () =>
     guarded(async (account) => {
       await requireDrained(account);
@@ -250,10 +280,16 @@ function KnownProposalReview({
       if (applied.result.kind !== proposal.kind)
         throw new Error("The server applied a different change.");
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
-      if (queueOwnerId)
+      if (queueOwnerId) {
         void queryClient.invalidateQueries({
           queryKey: workoutKeys.liveSnapshot(queueOwnerId),
         });
+        // An ended plan leaves nothing for the cached copy to show.
+        if (applied.result.kind === "end")
+          void queryClient.invalidateQueries({
+            queryKey: workoutKeys.cachedSnapshot(queueOwnerId),
+          });
+      }
       setSettled("approved");
       toast(APPLIED_TOASTS[proposal.kind]);
       if (applied.result.kind === "reset")
@@ -272,7 +308,11 @@ function KnownProposalReview({
        * this component while the download was still running, and the warning
        * and its retry were then written into a component nobody could see.
        */
-      if (applied.result.kind === "swap" || applied.result.kind === "reschedule") {
+      if (
+        applied.result.kind === "swap" ||
+        applied.result.kind === "reschedule" ||
+        applied.result.kind === "rewrite"
+      ) {
         if (await persistSnapshot()) onSettled?.("approved");
         return;
       }
@@ -301,7 +341,7 @@ function KnownProposalReview({
             data-testid="coach-proposal-settled"
           >
             {settled === "approved"
-              ? "Applied. Your plan is updated."
+              ? (SETTLED_COPY[proposal.kind] ?? "Applied. Your plan is updated.")
               : "Not applied. Your plan is unchanged."}
           </p>
         </div>
@@ -401,6 +441,14 @@ function KnownProposalReview({
           {preview.kind === "edit" ? (
             <EditPreviewDetails preview={preview} testId="coach-proposal-diff" />
           ) : null}
+          {preview.kind === "rewrite" ? (
+            <RewritePreviewDetails
+              preview={preview}
+              wish={proposal.wish}
+              testId="coach-proposal-rewrite-days"
+            />
+          ) : null}
+          {preview.kind === "end" ? <EndPreviewDetails preview={preview} /> : null}
 
           {preview.kind === "edit" ? (
             <p className="nx-merge-text">
@@ -456,8 +504,46 @@ function KnownProposalReview({
             </div>
           ) : null}
 
+          {proposal.kind === "rewrite" && rewrite !== null ? (
+            <div className="nx-coach-replacement" data-testid="coach-proposal-rewrite">
+              <p data-testid="coach-proposal-rewrite-summary">{rewrite.summary}</p>
+              {rewrite.warnings.length > 0 ? (
+                <ul className="nx-draft-warnings">
+                  {rewrite.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {rewrite.changedExercises.length > 0 ? (
+                <ul className="nx-moves" data-testid="coach-proposal-rewrite-changed">
+                  {rewrite.changedExercises.map((change) => (
+                    <li
+                      key={`${change.change}-${String(change.dayOffset)}-${change.exerciseId}`}
+                    >
+                      {change.change === "removed" ? "Out" : "In"}: {change.name}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="nx-merge-text">
+                Approving replaces these days. Until then your current plan is the one
+                that counts.
+              </p>
+            </div>
+          ) : null}
+
           <div className="nx-coach-acts">
-            {proposal.kind === "reset" && replacement === null ? (
+            {proposal.kind === "rewrite" && rewrite === null ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!ready || busy}
+                onClick={() => void draftRewrite()}
+                data-testid="coach-proposal-draft"
+              >
+                {busy ? "Planning…" : "Draft new days"}
+              </Button>
+            ) : proposal.kind === "reset" && replacement === null ? (
               <Button
                 variant="primary"
                 size="sm"
@@ -473,8 +559,10 @@ function KnownProposalReview({
               </p>
             ) : (
               <Button
-                variant="primary"
+                // Ending wears the Plan page's destructive style.
+                variant={proposal.kind === "end" ? "danger" : "primary"}
                 size="sm"
+                {...(proposal.kind === "end" ? { icon: "flag" as const } : {})}
                 disabled={!ready || busy || (needsAcknowledgement && !acknowledged)}
                 onClick={() => void approve()}
                 data-testid="coach-proposal-approve"
