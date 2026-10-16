@@ -319,6 +319,19 @@ What the model may and may not do:
   has passed becomes a stale refusal, never an error. The consequence line on the
   card (the logged workouts that stay in the history, and that the plan gets no
   review) is written by the server from the preview.
+- **A reset's opening day is an offered name.** A client that claims
+  `reset_start_with` is offered `startWithDays`: the distinct training-day names of
+  the current plan, trimmed, in order of first appearance. The proposal's
+  `startWith` must be one of them (trimmed, without regard to case). A name not
+  listed, or any name for a client shown no list, fails the turn like any forged
+  value; a list on an offer that is closed anyway drops the proposal and keeps the
+  reply, and a name the live plan no longer carries is refused at preview. A
+  recorded reset carrying `startWith` is withheld on replay from a client that does
+  not claim the capability and stays pending. The prompt shows the names as keys
+  of the fenced `exercise-names` block, so a user-authored day name is data and
+  never an instruction. The server, not the model, puts the day first, and when it
+  cannot (no day carries the name, or a gate refuses the reordered plan) it keeps
+  the original order and says so on the review card.
 - **Every number and date in a proposal is an offered value or passes a pure
   bound.** A swap or a reschedule names only dates the server listed this turn.
   A rewrite names no date at all: the server records its own today (in the

@@ -172,7 +172,7 @@ async function onboard(page: Page): Promise<void> {
  */
 async function buildAndActivate(
   page: Page,
-  options: { regularCycle?: boolean } = {},
+  options: { regularCycle?: boolean; dayNames?: [string, string] } = {},
 ): Promise<string> {
   await expect(page).toHaveURL(/\/plan\/[0-9a-f-]{36}/, { timeout: 20_000 });
   // Onboarding's own generated draft is discarded: a leftover draft is what a
@@ -187,8 +187,10 @@ async function buildAndActivate(
   await expect(page.getByTestId("cycle-form")).toBeVisible();
   await page.getByTestId("cycle-goal-input").fill("Base building");
 
-  for (const dayIndex of [0, 2]) {
-    await page.getByTestId(`day-name-${String(dayIndex)}`).fill(`Full body`);
+  for (const [position, dayIndex] of [0, 2].entries()) {
+    await page
+      .getByTestId(`day-name-${String(dayIndex)}`)
+      .fill(options.dayNames?.[position] ?? "Full body");
     await page.getByTestId(`add-exercise-${String(dayIndex)}`).click();
     await page.getByTestId("exercise-search-input").fill("Bench Variation 00");
     const offered = page.getByTestId(/^pick-exercise-/).first();
@@ -844,7 +846,8 @@ test.describe("asking the coach in a browser", () => {
     try {
       await register(page, "Fresh start");
       await onboard(page);
-      const cycleId = await buildAndActivate(page);
+      // The days the plan trains are the names Kai may offer to open with.
+      const cycleId = await buildAndActivate(page, { dayNames: ["Push", "Legs"] });
       await logAndFinishToday(page);
       const activated = (await planState(cycleId)).revision;
       const tomorrow = chicagoDate(1);
@@ -853,6 +856,7 @@ test.describe("asking the coach in a browser", () => {
         reply: "A fresh plan from tomorrow, with Legs first.",
         wish: "start with Legs",
         startsOn: tomorrow,
+        startWith: "Legs",
       });
 
       await askFromPlan(page, "A fresh plan from tomorrow, Legs first");
@@ -862,10 +866,11 @@ test.describe("asking the coach in a browser", () => {
       const asked = await lastPrompt();
       expect(asked).toContain("proposal's startsOn");
       expect(asked).toContain(tomorrow);
+      expect(asked).toContain("resetStartWith lists name keys");
       // Today is closed to a start by the workout just logged, so the card
       // leads with the day the plan will actually open and what that costs.
-      await expect(page.getByTestId("reset-starts")).toContainText(
-        `Starts ${shownDate(tomorrow)}`,
+      await expect(page.getByTestId("reset-starts")).toHaveText(
+        `Starts ${shownDate(tomorrow)} with Legs`,
       );
       await expect(page.getByTestId("reset-consequence")).toContainText(
         "stays in history",
@@ -884,10 +889,12 @@ test.describe("asking the coach in a browser", () => {
       expect(recorded).toEqual([tomorrow]);
       expect((await planState(cycleId)).revision).toBe(activated);
 
-      await useScenario({ kind: "week_plan" });
+      // The planner writes Push first; opening with Legs is the app's doing.
+      await useScenario({ kind: "week_plan", names: ["Push", "Legs"] });
       await page.getByTestId("coach-proposal-draft").click();
       const replacement = page.getByTestId("coach-proposal-review-replacement");
       await expect(replacement).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId("start-with-unmet")).toHaveCount(0);
       const replacementId = (await replacement.getAttribute("href"))!.split(
         "/plan/",
       )[1]!;
@@ -910,14 +917,14 @@ test.describe("asking the coach in a browser", () => {
           "select count(*)::int as n from workout_sessions where cycle_id = $1",
           [cycleId],
         );
-        const firstDay = await pool.query<{ name: string }>(
-          "select name from workout_days where cycle_id = $1 and is_rest = false order by day_offset limit 1",
+        const days = await pool.query<{ name: string }>(
+          "select name from workout_days where cycle_id = $1 and is_rest = false order by day_offset limit 2",
           [replacementId],
         );
         return {
           cycles: cycles.rows,
           sessions: sessions.rows[0]!.n,
-          firstDay: firstDay.rows[0]?.name,
+          openingDays: days.rows.map((day) => day.name),
         };
       });
       expect(state.cycles.find((cycle) => cycle.id === cycleId)?.status).toBe(
@@ -929,7 +936,8 @@ test.describe("asking the coach in a browser", () => {
       });
       // Archived, not erased: the workout stays with the old plan.
       expect(state.sessions).toBe(1);
-      expect(state.firstDay).toBe("Legs");
+      // Day 0 is the named session, and the one the planner wrote first follows.
+      expect(state.openingDays).toEqual(["Legs", "Push"]);
 
       await page.goto("/today");
       const upcoming = page.getByTestId("today-workout-upcoming");

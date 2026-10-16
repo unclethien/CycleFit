@@ -152,7 +152,7 @@ function skipProposal(unavailableDates: string[] = []): KnownCoachProposal {
 
 /** A reset on a trained plan that starts on a later day, as the preview states it. */
 function trainedResetProposal(
-  overrides: { startsOn: string; loggedWorkouts: number } = {
+  overrides: { startsOn: string; loggedWorkouts: number; startWith?: string } = {
     startsOn: "2026-09-08",
     loggedWorkouts: 3,
   },
@@ -672,6 +672,80 @@ describe("CoachProposalReview", () => {
     expect(screen.getByTestId("coach-proposal-review").textContent).not.toContain(
       "2026-",
     );
+  });
+
+  it("names the session the new plan opens with beside the day it starts", () => {
+    renderReview(
+      trainedResetProposal({
+        startsOn: "2026-09-08",
+        loggedWorkouts: 3,
+        startWith: "Legs",
+      }),
+    );
+
+    expect(screen.getByTestId("reset-starts").textContent).toBe(
+      `Starts ${dayDate("2026-09-08", 0)} with Legs`,
+    );
+  });
+
+  it("shows the session as plain text, never as markup", () => {
+    renderReview(
+      trainedResetProposal({
+        startsOn: "2026-09-08",
+        loggedWorkouts: 0,
+        startWith: "<b>Legs</b>",
+      }),
+    );
+
+    const starts = screen.getByTestId("reset-starts");
+    expect(starts.textContent).toContain("with <b>Legs</b>");
+    expect(starts.querySelector("b")).toBeNull();
+  });
+
+  it("says plainly when the drafted replacement could not open with the session", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        json({
+          replacement: {
+            ok: true,
+            cycleId: NEW_CYCLE,
+            existing: false,
+            source: "deterministic",
+            summary: "Four days a week, same equipment.",
+            warnings: [],
+            startWithUnmet: { requested: "Legs", actual: "Push" },
+          },
+        }),
+    });
+    const user = renderReview(
+      trainedResetProposal({
+        startsOn: "2026-09-08",
+        loggedWorkouts: 0,
+        startWith: "Legs",
+      }),
+    );
+    expect(screen.queryByTestId("start-with-unmet")).toBeNull();
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+    await screen.findByTestId("coach-proposal-replacement");
+
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Legs; this plan starts with Push.",
+    );
+  });
+
+  it("says nothing about a session when the drafted replacement opens with it", async () => {
+    const user = renderReview(
+      trainedResetProposal({
+        startsOn: "2026-09-08",
+        loggedWorkouts: 0,
+        startWith: "Legs",
+      }),
+    );
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+    await screen.findByTestId("coach-proposal-replacement");
+
+    expect(screen.queryByTestId("start-with-unmet")).toBeNull();
   });
 
   it("states no cost for a reset of a plan nothing was logged on", () => {

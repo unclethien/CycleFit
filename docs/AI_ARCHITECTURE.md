@@ -146,7 +146,7 @@ ending the plan and rewriting the days ahead (`end_plan`, `rewrite_days`): each 
 page's flows run, an unavailable one is listed with its reason, and one is
 offered only to a client whose capabilities claim it. It never offers a delete;
 the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v10`); the conversation service and the safety
+(`prompt_version` `coach-v11`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
@@ -247,6 +247,14 @@ reset proposal may also carry `startsOn`, one of the dates the offer listed
 (`startDates`, only to clients claiming `reset_starts_on`); it is recorded on the
 request, and drafting reads it back with an injected `now`, so the plan is sized
 from that day and a clock that crossed midnight is a refusal rather than a throw.
+A reset may also carry `startWith`, the name of a training day of the current
+plan, chosen from the `resetStartWith` keys the coach prompt lists (only to
+clients claiming `reset_start_with`). Drafting reads it back and, on both the AI
+and the template path, rotates the week's training days after they are produced
+and before the starting weights are seeded, so the first training day on or after
+`startsOn` has that name; the first-cycle gates run again on the result. The
+planner prompt does not change, so a wish that says the same thing is still only
+advice to the model.
 
 No prompt tells a model that a rating scale exists or is chosen: the planner and
 coach profile blocks leave out the stored scale, and the shared rule 5 asks only

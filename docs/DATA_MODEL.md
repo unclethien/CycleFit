@@ -319,7 +319,9 @@ zone) and a `wish`; there is no column or kind for it. Preview, drafting and
 approval each re-check the day (`workout_in_progress`, `invalid_start_date` and
 `trained_today` refusals) before the fingerprint, and a refusal under the lock
 marks the request stale. The replacement is sized from `startsOn` as a first
-cycle. A reset snapshots and archives the old cycle, links the replacement through
+cycle. It may also carry `startWith`, the name of one of the old plan's training
+days; the preview echoes it, and drafting reorders the new plan so that day comes
+first (see below). A reset snapshots and archives the old cycle, links the replacement through
 `previous_cycle_id` and activates it in one transaction (see the
 [replacement service](../src/server/services/plan-replacement.ts)); a
 [cancel](../src/app/api/cycles/[cycleId]/changes/cancel/route.ts) discards the draft.
@@ -669,7 +671,10 @@ cycle), created_at, decided_at. The payload of a generated draft also
 records `startingLoads`, an array of `{dayOffset, exerciseId, loadKg, source,
 sessions}` for every load the server seeded (source `same_day` or `any_day`), so
 the review can say where each came from; the model-output schema has no such
-field. Approval writes cycle rows in ONE transaction
+field. A reset that asked to open with a named day and could not be given it also
+records `startWithUnmet: true`, `startWithRequested` (the name asked for) and, when
+the plan trains at all, `startWithActual` (the name the plan opens with); all three
+are optional and written only by the app. Approval writes cycle rows in ONE transaction
 and stamps training_cycles.plan_draft_id. For a first cycle the rows are
 written when the draft is created, so the cycle carries plan_draft_id from the
 start and approval is activation: the same transaction re-runs the gates, sets

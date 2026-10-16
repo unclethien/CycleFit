@@ -171,6 +171,7 @@ describe("coach capabilities", () => {
       "swap_days",
       "reschedule_days",
       "reset_starts_on",
+      "reset_start_with",
       "end_plan",
       "delete_plan",
       "rewrite_days",
@@ -184,6 +185,7 @@ describe("coach capabilities", () => {
       "swap_days",
       "reschedule_days",
       "reset_starts_on",
+      "reset_start_with",
       "end_plan",
       "rewrite_days",
     ]);

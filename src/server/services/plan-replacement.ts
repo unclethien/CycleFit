@@ -63,6 +63,8 @@ export type ReplacementGeneration =
       source?: "deterministic" | "ai";
       summary?: string;
       warnings?: string[];
+      /** Set when the plan was asked to open on a named session and does not. */
+      startWithUnmet?: { requested: string; actual: string | null };
     }
   | { ok: false; reason: ReplacementFailure; message?: string };
 
@@ -110,6 +112,11 @@ export async function generateReplacementCycle(
     ...(recorded.request.payload.wish === undefined
       ? {}
       : { wish: recorded.request.payload.wish }),
+    // Read from the recorded intent for the same reason: the session the user
+    // reviewed on the card, not one named by this request.
+    ...(recorded.request.payload.startWith === undefined
+      ? {}
+      : { startWith: recorded.request.payload.startWith }),
   });
   if (!generated.ok) {
     if (generated.reason === "already_active")
@@ -151,6 +158,9 @@ export async function generateReplacementCycle(
         source: generated.source,
         summary: generated.summary,
         warnings: generated.warnings,
+        ...(generated.startWithUnmet === undefined
+          ? {}
+          : { startWithUnmet: generated.startWithUnmet }),
       };
 }
 

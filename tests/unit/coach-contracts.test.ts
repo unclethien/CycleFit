@@ -216,6 +216,63 @@ describe("versioned plan request contracts", () => {
       ).toBe(false);
     });
 
+    describe("a reset's opening day", () => {
+      it("is kept trimmed on a reset request and its preview", () => {
+        expect(
+          planChangeRequestSchema.parse({ ...request, startWith: "  Legs " }).startWith,
+        ).toBe("Legs");
+        expect(
+          planControlPreviewSchema.parse({
+            kind: "reset",
+            expectedRevision: 0,
+            startWith: " Legs ",
+          }).startWith,
+        ).toBe("Legs");
+      });
+
+      it("is optional, and a request without one is unchanged", () => {
+        expect(planChangeRequestSchema.parse(request)).not.toHaveProperty("startWith");
+        expect(
+          planControlPreviewSchema.parse({ kind: "reset", expectedRevision: 0 }),
+        ).not.toHaveProperty("startWith");
+      });
+
+      it("allows the longest day name and refuses one character more, or nothing", () => {
+        expect(
+          planChangeRequestSchema.safeParse({ ...request, startWith: "x".repeat(80) })
+            .success,
+        ).toBe(true);
+        for (const startWith of ["x".repeat(81), "", "   "])
+          expect(
+            planChangeRequestSchema.safeParse({ ...request, startWith }).success,
+          ).toBe(false);
+      });
+
+      it.each([
+        { kind: "skip", requestedDate: "2026-09-07" },
+        { kind: "rewrite", requestedDate: "2026-09-07" },
+        { kind: "end" },
+      ])(
+        "is for a reset and nothing else: not a $kind request or preview",
+        (fields) => {
+          expect(
+            planChangeRequestSchema.safeParse({
+              ...request,
+              ...fields,
+              startWith: "Legs",
+            }).success,
+          ).toBe(false);
+          expect(
+            planControlPreviewSchema.safeParse({
+              ...fields,
+              expectedRevision: 0,
+              startWith: "Legs",
+            }).success,
+          ).toBe(false);
+        },
+      );
+    });
+
     describe("a reset's schedule wish", () => {
       it("is kept trimmed on a reset", () => {
         const parsed = planChangeRequestSchema.parse({

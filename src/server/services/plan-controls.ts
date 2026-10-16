@@ -48,6 +48,7 @@ import {
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
 import { endActiveCycleWithin } from "@/server/services/plan-ending";
+import { dayNameKey } from "@/domain/planning/start-with-day";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
 import {
   approveReplacementWithin,
@@ -79,6 +80,8 @@ export type PlanControlPreview =
       currentEndsOn: string;
       /** The day the replacement would open on: the one named, else today. */
       startsOn: string;
+      /** The training day the replacement should open on, when one was asked for. */
+      startWith?: string;
       /** Workouts the plan's history keeps when it is archived, from the sessions the fingerprint covers. */
       loggedWorkouts: number;
       keepsCurrentPlan: true;
@@ -209,6 +212,17 @@ export async function previewPlanControl(
       if (request.kind === "reset") {
         const refusal = await resetRefusal(tx, userId, context, request.startsOn);
         if (refusal !== null) return fail(refusal);
+        // A session to open with has to be one this plan trains; the card names
+        // it, so a name the plan does not carry is not previewed.
+        if (
+          request.startWith !== undefined &&
+          !context.days.some(
+            (day) =>
+              !day.isRest &&
+              dayNameKey(day.name ?? "") === dayNameKey(request.startWith ?? ""),
+          )
+        )
+          return fail("invalid_request");
       }
       const base: PreviewBase = {
         cycleId,
@@ -226,6 +240,9 @@ export async function previewPlanControl(
             currentStartsOn: context.cycle.startsOn,
             currentEndsOn: context.cycle.endsOn,
             startsOn: request.startsOn ?? context.today,
+            ...(request.startWith === undefined
+              ? {}
+              : { startWith: request.startWith }),
             loggedWorkouts: loggedWorkoutCount(context),
             keepsCurrentPlan: true,
             requiresReplacementApproval: true,

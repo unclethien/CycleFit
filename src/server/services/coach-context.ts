@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
+import { dayNameKey } from "@/domain/planning/start-with-day";
 import { groupHistory, loggedWeightKg } from "@/domain/progression/from-cyclefit";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
 import { addDays, remainingCycleDays } from "@/lib/coach/plan-window";
@@ -58,8 +59,28 @@ export type CoachContextRead = {
   context: CoachContext;
   /** The cycle the context was read from, for offers and proposals. */
   cycle: { id: string; revision: number; status: string } | null;
+  /**
+   * The distinct names of the whole cycle's training days, trimmed, in the order
+   * they first appear: the days already behind the context's window included,
+   * because a fresh plan may open with a session the plan trained last week.
+   */
+  trainingDayNames: string[];
   timeZone: string;
 };
+
+function trainingDayNames(
+  days: readonly { name: string | null; isRest: boolean }[],
+): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const day of days) {
+    const name = day.isRest ? "" : (day.name ?? "").trim();
+    if (name === "" || seen.has(dayNameKey(name))) continue;
+    seen.add(dayNameKey(name));
+    names.push(name);
+  }
+  return names;
+}
 
 export async function assembleCoachContext(
   userId: string,
@@ -162,6 +183,7 @@ export async function assembleCoachContext(
     cycle: cycleRow
       ? { id: cycleRow.id, revision: cycleRow.revision, status: cycleRow.status }
       : null,
+    trainingDayNames: trainingDayNames(wholeCycle?.days ?? []),
     timeZone,
   };
 }

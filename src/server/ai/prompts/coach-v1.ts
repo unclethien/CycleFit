@@ -29,6 +29,10 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version eleven lets a reset name the training day the fresh plan opens with,
+ * chosen from the plan's own day names, which the legend explains when the offer
+ * lists them. The wish keeps its job for anything else about the order.
+ *
  * Version ten adds two more actions: ending the plan, and planning the days
  * still ahead again with an optional wish about what they emphasise. Each has
  * one line in the controls legend, written only when that control is offered,
@@ -53,7 +57,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v10";
+export const COACH_PROMPT_VERSION = "coach-v11";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -321,6 +325,8 @@ type OfferedActions = {
   controls: ControlOffer[];
   /** The days a fresh plan may start on, when the reset offer lists them. */
   resetStarts?: string[];
+  /** Name keys of the training days a fresh plan may open with. */
+  resetStartWith?: string[];
   rows: OfferRow[];
   swap?: SwapOffer;
   reschedule?: RescheduleOffer;
@@ -441,6 +447,7 @@ function offeredActions(
   let swap: SwapOffer | undefined;
   let reschedule: Extract<CoachActionOffer, { kind: "reschedule_days" }> | undefined;
   let resetStarts: string[] | undefined;
+  let resetStartWith: string[] | undefined;
 
   /*
    * Keyed by everything the row states, not by the id alone: two entries that
@@ -481,6 +488,8 @@ function offeredActions(
         );
         if (offer.startDates !== undefined && offer.startDates.length > 0)
           resetStarts = offer.startDates;
+        if (offer.startWithDays !== undefined && offer.startWithDays.length > 0)
+          resetStartWith = offer.startWithDays.map((name) => names.keyFor(name));
         break;
       case "rest_today":
       case "end_plan":
@@ -535,6 +544,7 @@ function offeredActions(
   return {
     controls,
     ...(resetStarts === undefined ? {} : { resetStarts }),
+    ...(resetStartWith === undefined ? {} : { resetStartWith }),
     rows: [...rows.values()],
     ...(swap === undefined ? {} : { swap }),
     ...(reschedule === undefined
@@ -565,6 +575,7 @@ function offerLegend(
   hasReschedule: boolean,
   controlKinds: ReadonlySet<string>,
   hasResetStarts: boolean,
+  hasResetStartWith: boolean,
 ): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
@@ -572,6 +583,11 @@ function offerLegend(
     ...(hasResetStarts
       ? [
           'resetStarts lists the days a fresh plan may start on. A reset may follow training: logged workouts stay in the history, this plan stops when the user approves, and it gets no review. When the user names a day ("from tomorrow"), put that date from resetStarts in the proposal\'s startsOn; otherwise startsOn is null and the plan starts today, which only works when today is listed. If the day is ambiguous, ask which date and propose nothing. Days before the start have no plan, so say when it starts.',
+        ]
+      : []),
+    ...(hasResetStartWith
+      ? [
+          "resetStartWith lists name keys, one per training day of this plan. When the user names the day the fresh plan should open with (\"Legs first\"), put that day's name, as its key resolves in exercise-names and copied exactly, in the proposal's startWith, and keep the wish for anything else about the order; otherwise startWith is null. Never write a name that is not listed. The app starts the plan on that day when it can, and otherwise keeps its own order and says so on the card.",
         ]
       : []),
     ...(controlKinds.has("end_plan")
@@ -649,6 +665,7 @@ function offerSection(input: CoachReplyInput): string[] {
       actions.reschedule !== undefined,
       new Set(actions.controls.map(([kind]) => kind)),
       actions.resetStarts !== undefined,
+      actions.resetStartWith !== undefined,
     ),
     compact(actions),
     "",

@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlanCandidate, PlannerProfile } from "@/domain/planning/contract";
+import {
+  TEMPLATE_BUCKETS,
+  slugsForBucket,
+  type TemplateBucket,
+} from "@/domain/planning/pattern-slugs";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import {
   generateFirstCycle,
@@ -398,5 +403,177 @@ describe("first-cycle frequency generation", () => {
     expect(stubs.insert).not.toHaveBeenCalled();
     expect(stubs.create).not.toHaveBeenCalled();
     expect(stubs.transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("a plan that opens with the session the lifter named", () => {
+  // A Thursday; the plan opens the next day, a Friday, on five weekdays of training.
+  const NOW = new Date("2026-10-15T10:00:00Z");
+  const FRIDAY = "2026-10-16";
+  const FIVE_DAYS = { availableDays: [1, 2, 3, 4, 5], workoutsPerWeek: 5 };
+
+  let counter = 0;
+  const POOL: PlanCandidate[] = TEMPLATE_BUCKETS.filter(
+    (bucket): bucket is Exclude<TemplateBucket, "other"> => bucket !== "other",
+  ).flatMap((bucket) =>
+    slugsForBucket(bucket)
+      .slice(0, 2)
+      .flatMap((patternSlug) =>
+        Array.from({ length: 3 }, (_unused, n) => {
+          counter += 1;
+          return {
+            exerciseId: `00000000-0000-4000-8000-${String(counter).padStart(12, "0")}`,
+            name: `${patternSlug} ${String(n)}`,
+            modality: bucket === "core" ? "isometric" : "strength",
+            laterality: "bilateral",
+            difficulty: "beginner",
+            patternSlug,
+            equipmentSlug: "barbell",
+          };
+        }),
+      ),
+  );
+
+  function splitPlanning(): PlanningContext {
+    const context = planning(POOL);
+    context.profile = { ...PROFILE, ...FIVE_DAYS };
+    context.gates.profile = context.profile;
+    return context;
+  }
+
+  type StoredDay = { dayOffset: number; name: string; isRest: boolean };
+  const stored = () =>
+    stubs.insert.mock.calls.at(-1)![0].payload as {
+      days: StoredDay[];
+      [key: string]: unknown;
+    };
+  const sessions = (days: StoredDay[]) =>
+    days.filter((day) => !day.isRest).map((day) => day.name);
+
+  beforeEach(() => {
+    stubs.load.mockResolvedValue(splitPlanning());
+    stubs.first.mockResolvedValue(true);
+  });
+
+  it("opens the standard plan with it and rotates the rest of the week", async () => {
+    await generateFirstCycle("user-id", { startsOn: FRIDAY, now: NOW });
+    const plain = stored().days;
+    expect(sessions(plain).slice(0, 5)).toEqual([
+      "Push",
+      "Pull",
+      "Legs",
+      "Push",
+      "Pull",
+    ]);
+
+    stubs.insert.mockClear();
+    expect(
+      await generateFirstCycle("user-id", {
+        startsOn: FRIDAY,
+        now: NOW,
+        startWith: "Legs",
+      }),
+    ).toMatchObject({ ok: true, source: "deterministic" });
+
+    const payload = stored();
+    expect(sessions(payload.days).slice(0, 5)).toEqual([
+      "Legs",
+      "Push",
+      "Pull",
+      "Push",
+      "Pull",
+    ]);
+    // The first training day on or after the start is the named one, rest days
+    // are where they were, and the weeks after repeat the first.
+    expect(payload.days.find((day) => !day.isRest)?.name).toBe("Legs");
+    expect(payload.days.map((day) => day.isRest)).toEqual(
+      plain.map((day) => day.isRest),
+    );
+    expect(payload.days).toHaveLength(17);
+    expect(payload.days.slice(7, 14).map((day) => day.name)).toEqual(
+      payload.days.slice(0, 7).map((day) => day.name),
+    );
+    expect(payload).not.toHaveProperty("startWithUnmet");
+  });
+
+  it("opens the model's plan with it, though the model wrote Push first", async () => {
+    stubs.gateway.mockReturnValue({
+      generateWorkoutPlan: vi.fn(
+        async (input: {
+          startsOn: string;
+          dayCount: number;
+          profile: PlannerProfile;
+        }) => ({
+          outcome: "ok",
+          runId: "run-id",
+          data: templateFirstCycle(input.profile, POOL, input.startsOn, input.dayCount),
+        }),
+      ),
+    });
+
+    expect(
+      await generateFirstCycle("user-id", {
+        startsOn: FRIDAY,
+        now: NOW,
+        startWith: "  lEGS ",
+      }),
+    ).toMatchObject({ ok: true, source: "ai" });
+
+    expect(sessions(stored().days).slice(0, 3)).toEqual(["Legs", "Push", "Pull"]);
+    expect(stored()).not.toHaveProperty("startWithUnmet");
+  });
+
+  it("seeds starting weights after the reorder, so seeding sees the final day names", async () => {
+    stubs.seed.mockImplementation(async (_userId: string, days: StoredDay[]) => {
+      expect(days.find((day) => !day.isRest)?.name).toBe("Legs");
+      return [];
+    });
+
+    await generateFirstCycle("user-id", {
+      startsOn: FRIDAY,
+      now: NOW,
+      startWith: "Legs",
+    });
+
+    expect(stubs.seed).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the plan's order and records the miss when no day carries the name", async () => {
+    const outcome = await generateFirstCycle("user-id", {
+      startsOn: FRIDAY,
+      now: NOW,
+      startWith: "Arms",
+    });
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      startWithUnmet: { requested: "Arms", actual: "Push" },
+    });
+    const payload = stored();
+    expect(sessions(payload.days).slice(0, 3)).toEqual(["Push", "Pull", "Legs"]);
+    expect(payload).toMatchObject({
+      startWithUnmet: true,
+      startWithRequested: "Arms",
+      startWithActual: "Push",
+    });
+  });
+
+  it("leaves the plan's order alone, and writes no field, when nothing was named", async () => {
+    const outcome = await generateFirstCycle("user-id", { startsOn: FRIDAY, now: NOW });
+
+    expect(outcome).not.toHaveProperty("startWithUnmet");
+    expect(sessions(stored().days)[0]).toBe("Push");
+    expect(stored()).not.toHaveProperty("startWithUnmet");
+  });
+
+  it("changes nothing when the named session already opens the plan", async () => {
+    const outcome = await generateFirstCycle("user-id", {
+      startsOn: FRIDAY,
+      now: NOW,
+      startWith: "push",
+    });
+
+    expect(outcome).not.toHaveProperty("startWithUnmet");
+    expect(sessions(stored().days).slice(0, 3)).toEqual(["Push", "Pull", "Legs"]);
   });
 });

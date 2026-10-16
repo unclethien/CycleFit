@@ -5,6 +5,7 @@ import {
   ReschedulePreviewDetails,
   ResetPreviewDetails,
   SkipPreviewDetails,
+  StartWithUnmetNote,
   SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
@@ -219,6 +220,25 @@ describe("plan change previews", () => {
     expect(starts.textContent).not.toContain("2026-");
   });
 
+  it("names the session the replacement should open with", () => {
+    const preview: ResetPreview = {
+      ...base,
+      kind: "reset",
+      currentStartsOn: "2026-10-01",
+      currentEndsOn: "2026-10-14",
+      startsOn: "2026-10-16",
+      startWith: "Legs",
+      loggedWorkouts: 0,
+      keepsCurrentPlan: true,
+      requiresReplacementApproval: true,
+    };
+    render(<ResetPreviewDetails preview={preview} />);
+
+    const starts = screen.getByTestId("reset-starts");
+    expect(starts.textContent).toBe(`Starts ${dayDate("2026-10-16", 0)} with Legs`);
+    expect(starts.textContent).toMatch(/^Starts \w{3}, \w{3} 16 with Legs$/);
+  });
+
   it.each([
     [
       1,
@@ -263,5 +283,35 @@ describe("plan change previews", () => {
     const line = screen.getByTestId("reset-asked-for");
     expect(line.textContent).toBe("Asked for: start with <b>Pull</b>");
     expect(line.querySelector("b")).toBeNull();
+  });
+});
+
+describe("StartWithUnmetNote", () => {
+  it("says which session could not open the plan and which one does", () => {
+    render(<StartWithUnmetNote unmet={{ requested: "Legs", actual: "Push" }} />);
+
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Legs; this plan starts with Push.",
+    );
+  });
+
+  it("says only what could not be done when no day trains", () => {
+    render(<StartWithUnmetNote unmet={{ requested: "Legs", actual: null }} />);
+
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Legs.",
+    );
+  });
+
+  it("shows both names as plain text", () => {
+    render(
+      <StartWithUnmetNote
+        unmet={{ requested: "<i>Legs</i>", actual: "<b>Push</b>" }}
+      />,
+    );
+
+    const note = screen.getByTestId("start-with-unmet");
+    expect(note.textContent).toContain("<i>Legs</i>");
+    expect(note.querySelector("b, i")).toBeNull();
   });
 });

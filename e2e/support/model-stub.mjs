@@ -57,7 +57,10 @@
  * it asks to "start with <focus>": the first trainable day takes that focus as
  * its name. `propose_reset` is the coach side of that journey: it proposes the
  * reset the server offered, carrying the scenario's own `wish` and, when it
- * names one, the `startsOn` day. `propose_end`
+ * names one, the `startsOn` day and the `startWith` session. A `week_plan`
+ * that carries `names` writes the plan itself: its trainable days take those
+ * names in turn, and the wish renames nothing, so the order the app ends up
+ * with is the server's own doing. `propose_end`
  * proposes ending the plan, which the server offers whenever the plan is active
  * and no workout is running.
  *
@@ -442,7 +445,7 @@ function requestedFirstFocus(prompt) {
  * a rewritten day carries exercises the journey can name, and the server's own
  * top-up and gates still run on it.
  */
-function weekPlan(prompt) {
+function weekPlan(prompt, names) {
   const lifts = offeredLifts(prompt).slice(0, 3);
   if (lifts.length < 3)
     throw new Error("the prompt offers fewer than three loaded lifts");
@@ -450,8 +453,14 @@ function weekPlan(prompt) {
   const trainable = new Set(trainableOffsets);
   // The lifter's schedule request, when the prompt carries one: "start with
   // Pull" names the focus the first training day takes.
-  const firstFocus = requestedFirstFocus(prompt);
+  // A scenario that names the week's days writes the plan itself, so the wish
+  // does not rename its first day.
+  const firstFocus = names === undefined ? requestedFirstFocus(prompt) : null;
   const first = Math.min(...trainableOffsets);
+  const nameOf = (dayOffset) =>
+    names === undefined
+      ? `Planned day ${String(dayOffset + 1)}`
+      : names[trainableOffsets.indexOf(dayOffset) % names.length];
 
   const days = Array.from({ length: 7 }, (_unused, dayOffset) => ({
     dayOffset,
@@ -459,7 +468,7 @@ function weekPlan(prompt) {
       ? "Rest"
       : firstFocus !== null && dayOffset === first
         ? firstFocus
-        : `Planned day ${String(dayOffset + 1)}`,
+        : nameOf(dayOffset),
     isRest: !trainable.has(dayOffset),
     groups: [],
     exercises: trainable.has(dayOffset)
@@ -652,6 +661,8 @@ function answerFor(prompt, schemaName) {
               wish: scenario.wish ?? null,
               // A day the scenario names from the dates the server offered.
               startsOn: scenario.startsOn ?? null,
+              // A session the scenario names from the days the server offered.
+              startWith: scenario.startWith ?? null,
             },
             proposalReason: "You asked for a fresh plan.",
           }),
@@ -707,7 +718,10 @@ function answerFor(prompt, schemaName) {
     }
     case "week_plan":
       // Throws when the prompt carries no offsets or lifts; see the handler.
-      return { status: 200, body: completion(JSON.stringify(weekPlan(prompt))) };
+      return {
+        status: 200,
+        body: completion(JSON.stringify(weekPlan(prompt, scenario.names))),
+      };
     case "media_analysis":
       // The media scenario answers media requests only; a planner or coach
       // request that reached it is a routing bug, not something to invent an
