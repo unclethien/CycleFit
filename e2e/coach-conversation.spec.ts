@@ -86,6 +86,35 @@ test.beforeEach(async () => {
   await useScenario({ kind: "answer", reply: "Your plan has one workout today." });
 });
 
+/**
+ * A date in the browser's zone, `offset` days from today, as `YYYY-MM-DD`.
+ * The journeys run in Chicago, which is where the server reads "today" from.
+ */
+function chicagoDate(offset: number): string {
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const date = new Date(`${today}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * A `YYYY-MM-DD` date as the app words it ("Sat, 17 Oct"). The browser runs in
+ * en-US, so the zone-free UTC reading of the date is pinned the same way here.
+ */
+function shownDate(date: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T12:00:00Z`));
+}
+
 async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> {
   const pool = new Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
   try {
@@ -802,6 +831,113 @@ test.describe("asking the coach in a browser", () => {
       expect(firstTrainingDay).toBe("Pull");
       // Still only a draft: the current plan is untouched until approval.
       expect((await planState(cycleId)).revision).toBe(activated);
+    } finally {
+      await useScenario({ kind: "not_json" });
+      await authenticator.dispose();
+    }
+  });
+
+  test("Kai plans a fresh start for tomorrow after training today", async ({
+    page,
+  }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Fresh start");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      await logAndFinishToday(page);
+      const activated = (await planState(cycleId)).revision;
+      const tomorrow = chicagoDate(1);
+      await useScenario({
+        kind: "propose_reset",
+        reply: "A fresh plan from tomorrow, with Legs first.",
+        wish: "start with Legs",
+        startsOn: tomorrow,
+      });
+
+      await askFromPlan(page, "A fresh plan from tomorrow, Legs first");
+
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+      // The coach was offered the days, and may name one of them.
+      const asked = await lastPrompt();
+      expect(asked).toContain("proposal's startsOn");
+      expect(asked).toContain(tomorrow);
+      // Today is closed to a start by the workout just logged, so the card
+      // leads with the day the plan will actually open and what that costs.
+      await expect(page.getByTestId("reset-starts")).toContainText(
+        `Starts ${shownDate(tomorrow)}`,
+      );
+      await expect(page.getByTestId("reset-consequence")).toContainText(
+        "stays in history",
+      );
+      await expect(page.getByTestId("reset-asked-for")).toHaveText(
+        "Asked for: start with Legs",
+      );
+      const recorded = await withPool(async (pool) =>
+        (
+          await pool.query<{ startsOn: string | null }>(
+            "select payload->>'startsOn' as \"startsOn\" from plan_change_requests where cycle_id = $1 and kind = 'reset'",
+            [cycleId],
+          )
+        ).rows.map((row) => row.startsOn),
+      );
+      expect(recorded).toEqual([tomorrow]);
+      expect((await planState(cycleId)).revision).toBe(activated);
+
+      await useScenario({ kind: "week_plan" });
+      await page.getByTestId("coach-proposal-draft").click();
+      const replacement = page.getByTestId("coach-proposal-review-replacement");
+      await expect(replacement).toBeVisible({ timeout: 60_000 });
+      const replacementId = (await replacement.getAttribute("href"))!.split(
+        "/plan/",
+      )[1]!;
+
+      await page.getByTestId("coach-proposal-approve").click();
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0, {
+        timeout: 30_000,
+      });
+
+      const state = await withPool(async (pool) => {
+        const cycles = await pool.query<{
+          id: string;
+          status: string;
+          startsOn: string;
+        }>(
+          'select id, status, starts_on::text as "startsOn" from training_cycles where user_id = (select user_id from training_cycles where id = $1)',
+          [cycleId],
+        );
+        const sessions = await pool.query<{ n: number }>(
+          "select count(*)::int as n from workout_sessions where cycle_id = $1",
+          [cycleId],
+        );
+        const firstDay = await pool.query<{ name: string }>(
+          "select name from workout_days where cycle_id = $1 and is_rest = false order by day_offset limit 1",
+          [replacementId],
+        );
+        return {
+          cycles: cycles.rows,
+          sessions: sessions.rows[0]!.n,
+          firstDay: firstDay.rows[0]?.name,
+        };
+      });
+      expect(state.cycles.find((cycle) => cycle.id === cycleId)?.status).toBe(
+        "archived",
+      );
+      expect(state.cycles.find((cycle) => cycle.id === replacementId)).toMatchObject({
+        status: "active",
+        startsOn: tomorrow,
+      });
+      // Archived, not erased: the workout stays with the old plan.
+      expect(state.sessions).toBe(1);
+      expect(state.firstDay).toBe("Legs");
+
+      await page.goto("/today");
+      const upcoming = page.getByTestId("today-workout-upcoming");
+      await expect(upcoming).toBeVisible({ timeout: 20_000 });
+      await expect(upcoming).toContainText(
+        `Your new plan starts ${shownDate(tomorrow)}`,
+      );
+      await expect(upcoming).toContainText("No planned workout until then");
     } finally {
       await useScenario({ kind: "not_json" });
       await authenticator.dispose();

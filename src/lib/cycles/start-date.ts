@@ -42,3 +42,26 @@ export function startDateIssue(startsOn: string, today: string): string | null {
     return `Start within the next ${String(MAX_START_OFFSET_DAYS)} days.`;
   return null;
 }
+
+/**
+ * How far ahead Kai's fresh plan may start: today through today plus six, so a
+ * replacement never leaves more than a week with no plan. Tighter than a first
+ * cycle's window on purpose: the user is replacing a plan that is running now.
+ */
+export const MAX_RESET_START_OFFSET_DAYS = 6;
+
+/** `null` when a reset's replacement may open on this date, otherwise why not. */
+export function resetStartDateIssue(startsOn: string, today: string): string | null {
+  if (startsOn < today) return "A new plan cannot start in the past.";
+  if (startsOn > shiftDate(today, MAX_RESET_START_OFFSET_DAYS))
+    return `A new plan starts within the next ${String(MAX_RESET_START_OFFSET_DAYS)} days.`;
+  return null;
+}
+
+/** Every date a reset's replacement may open on, from `first` on, in order. */
+export function resetStartDates(today: string, first: string = today): string[] {
+  const last = shiftDate(today, MAX_RESET_START_OFFSET_DAYS);
+  const dates: string[] = [];
+  for (let date = first; date <= last; date = shiftDate(date, 1)) dates.push(date);
+  return dates;
+}

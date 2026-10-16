@@ -5,10 +5,12 @@ import { db, pool } from "@/server/db/client";
 import {
   equipment,
   exerciseGroups,
+  exerciseLogs,
   exercises,
   movementRestrictions,
   planChangeRequests,
   plannedExercises,
+  setLogs,
   trainingCycles,
   userEquipment,
   userProfiles,
@@ -59,7 +61,11 @@ const skip = () => ({
   expectedRevision: 0,
   requestedDate: START,
 });
-const reset = () => ({ kind: "reset" as const, expectedRevision: 0 });
+const reset = (startsOn?: string) => ({
+  kind: "reset" as const,
+  expectedRevision: 0,
+  ...(startsOn === undefined ? {} : { startsOn }),
+});
 
 async function seedCycle(userId: string) {
   const [cycle] = await db
@@ -437,18 +443,36 @@ describe("read-only plan control service", () => {
     expect(await storedState()).toEqual(before);
   });
 
+  it("blocks reset while a workout on the plan is open", async () => {
+    await seedSession("active", 10, 0);
+    const before = await storedState();
+    for (const startsOn of [undefined, "2026-09-08"])
+      expect(
+        await previewPlanControl(ownerId, cycleId, reset(startsOn), NOW),
+      ).toMatchObject({ ok: false, reason: "workout_in_progress" });
+    expect(await storedState()).toEqual(before);
+  });
+
   it.each([
-    ["active", 0],
     ["completed", 0],
     ["abandoned", 1],
   ] as const)(
-    "blocks reset for a %s session holding %i logged sets",
+    "lets a plan with a %s session holding %i logged sets be replaced from a later day, and counts it",
     async (status, completedSets) => {
       await seedSession(status, 10, completedSets);
       const before = await storedState();
-      expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
-        ok: false,
-        reason: "started_workout",
+
+      // Trained today, so a replacement that opens today is refused, however
+      // the day is named; any later day is open.
+      for (const startsOn of [undefined, START])
+        expect(
+          await previewPlanControl(ownerId, cycleId, reset(startsOn), NOW),
+        ).toMatchObject({ ok: false, reason: "trained_today" });
+      expect(
+        await previewPlanControl(ownerId, cycleId, reset("2026-09-08"), NOW),
+      ).toMatchObject({
+        ok: true,
+        preview: { kind: "reset", startsOn: "2026-09-08", loggedWorkouts: 1 },
       });
       expect(await storedState()).toEqual(before);
     },
@@ -547,7 +571,7 @@ describe("read-only plan control service", () => {
     await seedSession("abandoned", 0, 1);
     expect(await previewPlanControl(ownerId, cycleId, reset(), NOW)).toMatchObject({
       ok: false,
-      reason: "started_workout",
+      reason: "trained_today",
     });
     expect(
       await db
@@ -555,6 +579,134 @@ describe("read-only plan control service", () => {
         .from(planChangeRequests)
         .where(eq(planChangeRequests.userId, ownerId)),
     ).toEqual([]);
+  });
+});
+
+/** A workout on no plan at all, as the logger saves one the user started on their own. */
+async function seedAdHocSession(
+  status: "completed" | "abandoned",
+  startedAt: Date,
+  completedSets: number,
+) {
+  const [session] = await db
+    .insert(workoutSessions)
+    .values({
+      userId: ownerId,
+      cycleId: null,
+      workoutDayId: null,
+      status,
+      startedAt,
+      completedAt: startedAt,
+      timezone: "America/Chicago",
+    })
+    .returning({ id: workoutSessions.id });
+  const exerciseLogId = uuidv7();
+  await db.insert(exerciseLogs).values({
+    id: exerciseLogId,
+    sessionId: session!.id,
+    exerciseId,
+    position: 0,
+    exerciseNameSnapshot: "Ad hoc lift",
+    exerciseSlugSnapshot: "ad-hoc-lift",
+    exerciseModalitySnapshot: "strength",
+    exerciseLateralitySnapshot: "bilateral",
+  });
+  await db.insert(setLogs).values(
+    Array.from({ length: Math.max(completedSets, 1) }, (_, index) => ({
+      id: uuidv7(),
+      exerciseLogId,
+      setNumber: index + 1,
+      completed: index < completedSets,
+      reps: index < completedSets ? 8 : null,
+      completedAt: index < completedSets ? startedAt : null,
+    })),
+  );
+}
+
+describe("a reset's start day", () => {
+  const preview = (startsOn?: string) =>
+    previewPlanControl(ownerId, cycleId, reset(startsOn), NOW);
+
+  it("is today when none is named, and states nothing was logged", async () => {
+    expect(await preview()).toMatchObject({
+      ok: true,
+      preview: { kind: "reset", startsOn: START, loggedWorkouts: 0 },
+    });
+  });
+
+  it.each(["2026-09-07", "2026-09-08", "2026-09-13"])(
+    "accepts %s, within today and the six days after it",
+    async (startsOn) => {
+      expect(await preview(startsOn)).toMatchObject({
+        ok: true,
+        preview: { kind: "reset", startsOn },
+      });
+    },
+  );
+
+  it.each([
+    ["the seventh day out", "2026-09-14"],
+    ["a date that has passed", "2026-09-06"],
+    ["a forged date far away", "2031-01-01"],
+  ])("refuses %s as no longer available", async (_label, startsOn) => {
+    const before = await storedState();
+    expect(await preview(startsOn)).toMatchObject({
+      ok: false,
+      reason: "invalid_start_date",
+    });
+    expect(await storedState()).toEqual(before);
+  });
+
+  it("refuses a value that is not a date, and a start day on any other kind", async () => {
+    expect(await preview("tomorrow")).toMatchObject({
+      ok: false,
+      reason: "invalid_request",
+    });
+    expect(
+      await previewPlanControl(
+        ownerId,
+        cycleId,
+        { ...skip(), startsOn: "2026-09-08" } as never,
+        NOW,
+      ),
+    ).toMatchObject({ ok: false, reason: "invalid_request" });
+  });
+
+  it("refuses today when an ad-hoc workout was trained today, and allows any later day", async () => {
+    await seedAdHocSession("completed", NOW, 3);
+
+    expect(await preview(START)).toMatchObject({
+      ok: false,
+      reason: "trained_today",
+    });
+    expect(await preview("2026-09-08")).toMatchObject({ ok: true });
+  });
+
+  it("does not count a workout discarded with nothing logged, or one from another day", async () => {
+    await seedAdHocSession("abandoned", NOW, 0);
+    await seedAdHocSession("completed", new Date("2026-09-06T15:00:00Z"), 3);
+
+    expect(await preview(START)).toMatchObject({ ok: true });
+  });
+
+  it("reads today in the user's zone, not UTC's", async () => {
+    // 22:00 on the 7th in Chicago is already the 8th in UTC.
+    await seedAdHocSession("completed", new Date("2026-09-08T03:00:00Z"), 2);
+    expect(await preview(START)).toMatchObject({ ok: false, reason: "trained_today" });
+
+    // 01:00 on the 8th in Chicago is the 8th in both.
+    await db.delete(workoutSessions).where(eq(workoutSessions.userId, ownerId));
+    await seedAdHocSession("completed", new Date("2026-09-08T06:00:00Z"), 2);
+    expect(await preview(START)).toMatchObject({ ok: true });
+  });
+
+  it("leaves an untrained plan reset with no day exactly as it was, whatever else was logged today", async () => {
+    await seedAdHocSession("completed", NOW, 3);
+
+    expect(await preview()).toMatchObject({
+      ok: true,
+      preview: { kind: "reset", startsOn: START, loggedWorkouts: 0 },
+    });
   });
 });
 

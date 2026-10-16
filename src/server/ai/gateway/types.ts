@@ -261,7 +261,17 @@ export type CoachContext = {
  */
 export type CoachActionOffer =
   | { kind: "rest_today"; available: boolean; reason: string | null }
-  | { kind: "reset_plan"; available: boolean; reason: string | null }
+  | {
+      kind: "reset_plan";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The days a fresh plan may start on, in order, when the client can show
+       * the day it starts on. Absent for a client that cannot, whose reset
+       * always starts today and never follows training.
+       */
+      startDates?: string[];
+    }
   | { kind: "end_plan"; available: boolean; reason: string | null }
   | { kind: "rewrite_days"; available: boolean; reason: string | null }
   | {

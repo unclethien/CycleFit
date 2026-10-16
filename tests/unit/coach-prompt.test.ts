@@ -686,7 +686,13 @@ function denseOffers(
 ): { offers: CoachActionOffer[]; limits: CoachEditLimit[] } {
   const offers: CoachActionOffer[] = [
     { kind: "rest_today", available: true, reason: null },
-    { kind: "reset_plan", available: false, reason: "This plan started today." },
+    // Offered at its widest: with the week of days a fresh plan may start on.
+    {
+      kind: "reset_plan",
+      available: true,
+      reason: null,
+      startDates: Array.from({ length: 7 }, (_unused, offset) => denseDate(offset)),
+    },
     // The whole-plan controls at their widest: one offered with nothing to say,
     // and a refusal with a reason the server writes.
     { kind: "end_plan", available: true, reason: null },
@@ -855,6 +861,7 @@ function denseInput(
 
 type ParsedActions = {
   controls: [string, boolean, string?][];
+  resetStarts?: string[];
   rows: {
     p: string;
     d: number;
@@ -952,7 +959,7 @@ describe("a production-shaped fortnight of offered actions", () => {
 
     expect(actions.controls).toEqual([
       ["rest_today", true],
-      ["reset_plan", false, "This plan started today."],
+      ["reset_plan", true],
       ["end_plan", true],
       ["rewrite_days", false, "There is no day left in this plan to plan again."],
     ]);
@@ -1360,6 +1367,43 @@ describe("the reschedule offer in the prompt", () => {
       available: false,
       why: "There are not two days left in this plan that could be rearranged.",
     });
+  });
+});
+
+describe("a reset's start day in the prompt", () => {
+  const reset = (startDates?: string[]): CoachActionOffer => ({
+    kind: "reset_plan",
+    available: true,
+    reason: null,
+    ...(startDates === undefined ? {} : { startDates }),
+  });
+  const withOffers = (offers: CoachActionOffer[]) =>
+    userMessage(coachReplyInput({ offers }));
+  const DAYS = ["2026-10-16", "2026-10-17", "2026-10-18"];
+
+  it("lists the days a fresh plan may start on as their own field", () => {
+    const actions = offeredActions(withOffers([reset(DAYS)]));
+    expect(actions.controls).toEqual([["reset_plan", true]]);
+    expect(actions.resetStarts).toEqual(DAYS);
+  });
+
+  it("explains the start day, and that a reset may follow training, only when days are listed", () => {
+    const listed = withOffers([reset(DAYS)]);
+    expect(listed).toContain("resetStarts lists the days a fresh plan may start on");
+    expect(listed).toContain("A reset may follow training");
+    expect(listed).toContain("this plan stops when the user approves");
+    expect(listed).toContain(
+      "put that date from resetStarts in the proposal's startsOn",
+    );
+    expect(listed).toContain("If the day is ambiguous, ask which date");
+
+    // A client that was shown no days, or none are open, never hears of them.
+    for (const offers of [[reset()], [reset([])]]) {
+      const prompt = withOffers(offers);
+      expect(prompt).not.toContain("resetStarts");
+      expect(prompt).not.toContain("proposal's startsOn");
+      expect(offeredActions(prompt).resetStarts).toBeUndefined();
+    }
   });
 });
 

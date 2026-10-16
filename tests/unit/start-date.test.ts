@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MAX_RESET_START_OFFSET_DAYS,
   MAX_START_OFFSET_DAYS,
+  resetStartDateIssue,
+  resetStartDates,
   shiftDate,
   startDateIssue,
 } from "@/lib/cycles/start-date";
@@ -45,5 +48,51 @@ describe("startDateIssue", () => {
     expect(startDateIssue("2027-01-31", "2026-12-31")).toBe(
       "Start within the next 30 days.",
     );
+  });
+});
+
+describe("resetStartDateIssue", () => {
+  it("accepts today and the six days after it", () => {
+    for (let offset = 0; offset <= MAX_RESET_START_OFFSET_DAYS; offset += 1)
+      expect(resetStartDateIssue(shiftDate(TODAY, offset), TODAY)).toBeNull();
+  });
+
+  it("refuses yesterday and the seventh day out", () => {
+    expect(resetStartDateIssue(shiftDate(TODAY, -1), TODAY)).toBe(
+      "A new plan cannot start in the past.",
+    );
+    expect(
+      resetStartDateIssue(shiftDate(TODAY, MAX_RESET_START_OFFSET_DAYS + 1), TODAY),
+    ).toBe("A new plan starts within the next 6 days.");
+  });
+
+  it("reads the window across a month boundary", () => {
+    expect(resetStartDateIssue("2026-10-06", "2026-09-30")).toBeNull();
+    expect(resetStartDateIssue("2026-10-07", "2026-09-30")).not.toBeNull();
+  });
+});
+
+describe("resetStartDates", () => {
+  it("lists today through today plus six, in order", () => {
+    expect(resetStartDates(TODAY)).toEqual([
+      "2026-09-16",
+      "2026-09-17",
+      "2026-09-18",
+      "2026-09-19",
+      "2026-09-20",
+      "2026-09-21",
+      "2026-09-22",
+    ]);
+  });
+
+  it("starts at a later day when asked, and still ends at the window's end", () => {
+    expect(resetStartDates(TODAY, shiftDate(TODAY, 1))).toEqual([
+      "2026-09-17",
+      "2026-09-18",
+      "2026-09-19",
+      "2026-09-20",
+      "2026-09-21",
+      "2026-09-22",
+    ]);
   });
 });

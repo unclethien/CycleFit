@@ -880,6 +880,33 @@ describe("FakeGateway.coachReply", () => {
     expect(never.proposal).toBeNull();
   });
 
+  it("starts a proposed reset on the first day the offer listed, and on none when it listed none", async () => {
+    const gateway = new FakeGateway();
+    const ask = async (startDates?: string[]) =>
+      dataOf(
+        await gateway.coachReply(
+          coachReplyInput({
+            message: "Please reset my plan",
+            offers: [
+              {
+                kind: "reset_plan",
+                available: true,
+                reason: null,
+                ...(startDates === undefined ? {} : { startDates }),
+              },
+            ],
+          }),
+        ),
+      );
+
+    expect((await ask(["2026-09-08", "2026-09-09"])).proposal).toEqual({
+      kind: "reset_plan",
+      startsOn: "2026-09-08",
+    });
+    expect((await ask([])).proposal).toEqual({ kind: "reset_plan" });
+    expect((await ask()).proposal).toEqual({ kind: "reset_plan" });
+  });
+
   it("picks an offered target option by id and refuses one that was not offered", async () => {
     const gateway = new FakeGateway();
 

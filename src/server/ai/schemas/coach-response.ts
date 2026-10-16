@@ -96,6 +96,14 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
      * always writes it, and an older stored proposal without it still parses.
      */
     wish: modelWishSchema,
+    /**
+     * The day the fresh plan starts on, one of the dates the reset offer lists,
+     * or null to start today. Checked against that list by the server; a date
+     * it never listed is a forgery. Strict structured output has no optional
+     * field, so the model always writes it, and an older stored proposal
+     * without it still parses.
+     */
+    startsOn: planDate.nullable().optional(),
   }),
   z.strictObject({ kind: z.literal("end_plan") }),
   z.strictObject({

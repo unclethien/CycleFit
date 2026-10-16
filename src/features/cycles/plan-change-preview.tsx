@@ -1,5 +1,5 @@
 import { formatMoveDate } from "@/features/cycles/move-date";
-import { formatDateRange } from "@/lib/cycles/describe";
+import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import {
   isKnownPlanEditMode,
   type EditPreview,
@@ -153,7 +153,8 @@ function moveLine(
  *
  * The wish is shown as typed, as plain text, so the lifter can read the
  * replacement against it: a model may not honour it, and a standard plan
- * written without a model never sees it.
+ * written without a model never sees it. The start day and the cost of
+ * archiving a trained plan are the preview's, from the server, in fixed words.
  */
 export function ResetPreviewDetails({
   preview,
@@ -163,12 +164,21 @@ export function ResetPreviewDetails({
   wish?: string | undefined;
 }) {
   const dates = formatDateRange(preview.currentStartsOn, preview.currentEndsOn);
+  const { loggedWorkouts } = preview;
   return (
     <>
       <p className="nx-moves-note">
         Your current plan ({dates}) stays in place until you approve a replacement.
         Nothing is archived yet.
       </p>
+      <p className="nx-moves-note" data-testid="reset-starts">
+        Starts {dayDate(preview.startsOn, 0) || preview.startsOn}
+      </p>
+      {loggedWorkouts > 0 ? (
+        <p className="nx-moves-note" data-testid="reset-consequence">
+          {`Your ${String(loggedWorkouts)} logged ${loggedWorkouts === 1 ? "workout stays" : "workouts stay"} in history; your current plan won't get a review.`}
+        </p>
+      ) : null}
       {wish ? (
         <p className="nx-moves-note" data-testid="reset-asked-for">
           Asked for: {wish}

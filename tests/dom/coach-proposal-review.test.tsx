@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { getUiState, resetUi } from "@/features/ui/sheet-store";
+import { dayDate } from "@/lib/cycles/describe";
 import type { CoachProposal, KnownCoachProposal } from "@/lib/coach/coach-client";
 import {
   createOfflineDb,
@@ -149,6 +150,18 @@ function skipProposal(unavailableDates: string[] = []): KnownCoachProposal {
   } as KnownCoachProposal;
 }
 
+/** A reset on a trained plan that starts on a later day, as the preview states it. */
+function trainedResetProposal(
+  overrides: { startsOn: string; loggedWorkouts: number } = {
+    startsOn: "2026-09-08",
+    loggedWorkouts: 3,
+  },
+): KnownCoachProposal {
+  const proposal = resetProposal();
+  if (proposal.preview?.kind !== "reset") throw new Error("expected a reset preview");
+  return { ...proposal, preview: { ...proposal.preview, ...overrides } };
+}
+
 function resetProposal(): KnownCoachProposal {
   return {
     ...base,
@@ -163,6 +176,8 @@ function resetProposal(): KnownCoachProposal {
       previewOnly: true,
       currentStartsOn: "2026-09-01",
       currentEndsOn: "2026-09-14",
+      startsOn: "2026-09-07",
+      loggedWorkouts: 0,
       keepsCurrentPlan: true,
       requiresReplacementApproval: true,
     },
@@ -642,6 +657,30 @@ describe("CoachProposalReview", () => {
     expect(screen.getByTestId("reset-asked-for").textContent).toBe(
       "Asked for: start with Pull",
     );
+  });
+
+  it("names the day the new plan starts and what archiving a trained plan costs", () => {
+    renderReview(trainedResetProposal());
+
+    expect(screen.getByTestId("reset-starts").textContent).toBe(
+      `Starts ${dayDate("2026-09-08", 0)}`,
+    );
+    expect(screen.getByTestId("reset-consequence").textContent).toBe(
+      "Your 3 logged workouts stay in history; your current plan won't get a review.",
+    );
+    // Both are the server's facts, never the coach's words.
+    expect(screen.getByTestId("coach-proposal-review").textContent).not.toContain(
+      "2026-",
+    );
+  });
+
+  it("states no cost for a reset of a plan nothing was logged on", () => {
+    renderReview(trainedResetProposal({ startsOn: "2026-09-07", loggedWorkouts: 0 }));
+
+    expect(screen.getByTestId("reset-starts").textContent).toBe(
+      `Starts ${dayDate("2026-09-07", 0)}`,
+    );
+    expect(screen.queryByTestId("reset-consequence")).toBeNull();
   });
 
   it("shows no request line for a reset that carried no wish", () => {

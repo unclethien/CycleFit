@@ -145,6 +145,7 @@ describe("the snapshot's shape", () => {
       timezone: "America/Chicago",
       // There is a plan for today, so no cycle is waiting to begin.
       upcomingCycleStartsOn: null,
+      upcomingCycleHasEarlierPlan: false,
     });
   });
 
@@ -205,6 +206,7 @@ describe("the snapshot's shape", () => {
       // the one the device has to compare its saved date against.
       timezone: "America/Chicago",
       upcomingCycleStartsOn: null,
+      upcomingCycleHasEarlierPlan: false,
     });
   });
 
@@ -310,6 +312,24 @@ describe("today's plan", () => {
     // Without this the logger says "nothing planned" over a plan that exists
     // and offers to build another one.
     expect(snapshot.preferences.upcomingCycleStartsOn).toBe(startsOn);
+    expect(snapshot.preferences.upcomingCycleHasEarlierPlan).toBe(false);
+  });
+
+  it("says an earlier plan sits behind the cycle that is still ahead", async () => {
+    const today = localDateIn("America/Chicago");
+    await seedPlan({
+      userId,
+      catalog,
+      status: "archived",
+      startsOn: addDays(today, -5),
+    });
+    await seedPlan({ userId, catalog, startsOn: addDays(today, 1) });
+
+    const snapshot = await getWorkoutSnapshot(userId, NOW);
+
+    expect(snapshot.todayPlan).toBeNull();
+    expect(snapshot.preferences.upcomingCycleStartsOn).toBe(addDays(today, 1));
+    expect(snapshot.preferences.upcomingCycleHasEarlierPlan).toBe(true);
   });
 
   it("ignores a draft cycle", async () => {

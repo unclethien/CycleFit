@@ -9,6 +9,7 @@ import {
   captureCycleRevision,
 } from "@/server/repositories/cycle-revisions";
 import { markDecided } from "@/server/repositories/plan-drafts";
+import { findSessionsOn } from "@/server/repositories/sessions";
 import { activateDraftCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
 import {
@@ -18,18 +19,26 @@ import {
   type RecordedPlanChange,
 } from "@/server/services/plan-change-approval";
 import {
+  hasActiveSession,
   hasTrainedSession,
   loadPlanControlContext,
+  type PlanControlContext,
 } from "@/server/services/plan-control-context";
+import { countsAsTrained } from "@/domain/workouts/trained-session";
+import { resetStartDateIssue } from "@/lib/cycles/start-date";
 
 /**
- * Resetting a plan the user never started.
+ * Resetting a plan, trained on or not, to a fresh one that opens today or on a
+ * day within the next week.
  *
  * Three steps, each its own request: record the intent (`recordPlanChangeRequest`),
  * generate a replacement draft while the current plan stays live, then approve.
  * Only approval archives the old cycle and activates the new one, in one commit
  * under the same row lock a session start takes. Cancelling, a failed
  * generation or an invalid replacement all leave the old plan exactly as it was.
+ *
+ * Archiving keeps every session, so the history and the stats still read them;
+ * what a trained plan gives up is its review, which an archived plan never gets.
  */
 
 export type ReplacementFailure =
@@ -38,7 +47,9 @@ export type ReplacementFailure =
   | "not_active"
   | "stale_revision"
   | "context_changed"
-  | "started_workout"
+  | "workout_in_progress"
+  | "trained_today"
+  | "invalid_start_date"
   | "not_onboarded"
   | "unsupported_schedule"
   | "no_replacement"
@@ -81,9 +92,16 @@ export async function generateReplacementCycle(
   );
   if (!eligible.ok) return eligible;
 
+  const startsOn = recorded.request.payload.startsOn;
   const generated = await generateFirstCycle(userId, {
     regenerate: input.regenerate,
     replacement: true,
+    // The same instant the eligibility above was judged at, so the plan opens
+    // on a day that check accepted.
+    now,
+    // Read from the recorded intent like the wish: the date the user reviewed,
+    // never one from this request.
+    ...(startsOn === undefined ? {} : { startsOn }),
     // Only this request's own draft is handed back: one drafted for an earlier
     // request never saw this request's wish.
     reuseDraftId: recorded.request.draftId,
@@ -96,10 +114,11 @@ export async function generateReplacementCycle(
   if (!generated.ok) {
     if (generated.reason === "already_active")
       throw new Error("Replacement generation must not refuse a live cycle.");
-    // A replacement takes today, never a date from the request, so the
-    // generator has nothing to refuse here.
+    // Eligibility accepted the date a moment ago, so this only fires when the
+    // clock crossed midnight between the two reads: the same stale refusal as
+    // a date that has passed, not a fault.
     if (generated.reason === "invalid_start_date")
-      throw new Error("Replacement generation never asks for a start date.");
+      return { ok: false, reason: "invalid_start_date", message: generated.message };
     return generated.reason === "unsupported_schedule"
       ? { ok: false, reason: "unsupported_schedule", message: generated.message }
       : { ok: false, reason: generated.reason };
@@ -312,9 +331,38 @@ async function findResetRequest(
 }
 
 /**
- * Reset needs a plan nobody has trained on. A session counts unless it was
- * abandoned with nothing logged, and the fingerprint must still be the one the
- * user reviewed. Under the lock a failed check also closes the request.
+ * Why a reset to `startsOn` cannot happen right now, or null when it can.
+ *
+ * Read against state the caller already loaded, so a preview and an approval
+ * under the lock ask the same question of their own snapshot of it. A workout
+ * open on the plan is refused, as ending it is. The date has to be today or
+ * within the next week of the user's zone. And a replacement that opens today
+ * needs a today nobody has trained: the plan context sees only this cycle's
+ * sessions, so another plan's and ad-hoc ones are read by date. That check runs
+ * for an explicit date and for a trained plan, whose replacement otherwise
+ * opens today; an untrained plan reset with no date is judged as it always was.
+ */
+export async function resetRefusal(
+  tx: TransactionRunner,
+  userId: string,
+  context: PlanControlContext,
+  startsOn: string | undefined,
+): Promise<"workout_in_progress" | "invalid_start_date" | "trained_today" | null> {
+  if (hasActiveSession(context)) return "workout_in_progress";
+  if (startsOn !== undefined && resetStartDateIssue(startsOn, context.today) !== null)
+    return "invalid_start_date";
+  const opensToday = (startsOn ?? context.today) === context.today;
+  if (opensToday && (startsOn !== undefined || hasTrainedSession(context))) {
+    const today = await findSessionsOn(userId, context.today, context.timeZone, tx);
+    if (today.some(countsAsTrained)) return "trained_today";
+  }
+  return null;
+}
+
+/**
+ * A reset needs no open workout and a start day that is still available, and
+ * the fingerprint must still be the one the user reviewed. Under the lock a
+ * failed check also closes the request.
  */
 async function resetEligibility(
   tx: TransactionRunner,
@@ -336,7 +384,15 @@ async function resetEligibility(
     return { ok: false as const, reason };
   };
   if (!loaded.ok) return refuse(loaded.reason);
-  if (hasTrainedSession(loaded.context)) return refuse("started_workout");
+  // Before the fingerprint, which holds today and so also changes once the day
+  // moves: a start day that has passed is told as that, not as "plan changed".
+  const refusal = await resetRefusal(
+    tx,
+    userId,
+    loaded.context,
+    recorded.payload.startsOn,
+  );
+  if (refusal !== null) return refuse(refusal);
   if (loaded.context.contextHash !== recorded.contextHash)
     return refuse("context_changed");
   return { ok: true };

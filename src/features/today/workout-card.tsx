@@ -82,13 +82,20 @@ export function PlannedToday({
 }) {
   const plan = snapshot?.todayPlan ?? null;
   const upcoming = snapshot?.preferences.upcomingCycleStartsOn ?? null;
+  const followsEarlier = snapshot?.preferences.upcomingCycleHasEarlierPlan === true;
 
   if (plan === null && upcoming !== null) {
     return (
       <section className="nx-box" data-testid="today-workout-upcoming">
-        <DayHead title={`Your first cycle starts ${dayDate(upcoming, 0)}`} />
+        <DayHead
+          title={`Your ${followsEarlier ? "new plan" : "first cycle"} starts ${dayDate(upcoming, 0)}`}
+        />
         <div className="nx-day-body">
-          <p>Nothing to log until then. Your plan is ready to look over.</p>
+          <p>
+            {followsEarlier
+              ? "No planned workout until then. Your new plan is ready to look over."
+              : "Nothing to log until then. Your plan is ready to look over."}
+          </p>
           <Link href="/plan" className="nx-link" data-testid="today-plan-link">
             View your plan
           </Link>

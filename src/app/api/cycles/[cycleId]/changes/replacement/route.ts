@@ -17,7 +17,12 @@ const MESSAGES = {
   stale_revision: "The plan changed since you reviewed it. Preview again.",
   context_changed:
     "Your plan or preferences changed since you reviewed it. Preview again.",
-  started_workout: "This plan has a logged workout, so it cannot be reset.",
+  workout_in_progress:
+    "Finish or abandon the workout in progress before planning a replacement.",
+  trained_today:
+    "You trained today, so a new plan can start tomorrow at the earliest. Ask Kai to start it tomorrow.",
+  invalid_start_date:
+    "That start day is no longer available. Ask for a new plan again.",
   not_onboarded: "Finish onboarding before planning a replacement.",
   unsupported_schedule: "Adjust your training schedule before planning a replacement.",
   no_replacement: "Plan a replacement before approving the reset.",
