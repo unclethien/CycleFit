@@ -6,6 +6,11 @@ import {
   type RestDayRotation,
 } from "@/domain/planning/rotate-rest-day";
 import {
+  previewWorkoutDayReschedule,
+  type RescheduleAssignment,
+  type WorkoutDayReschedule,
+} from "@/domain/planning/reschedule-workout-days";
+import {
   previewWorkoutDaySwap,
   swapDayOptions,
   type SwapDayOption,
@@ -76,6 +81,11 @@ export type PlanControlPreview =
       RestDayRotation & { kind: "skip"; requiresAvailabilityConfirmation: boolean })
   | (PreviewBase &
       WorkoutDaySwap & { kind: "swap"; requiresAvailabilityConfirmation: boolean })
+  | (PreviewBase &
+      WorkoutDayReschedule & {
+        kind: "reschedule";
+        requiresAvailabilityConfirmation: boolean;
+      })
   | (PreviewBase & RewritePreviewDetails & { kind: "rewrite" });
 
 type PlanControlFailure =
@@ -91,6 +101,9 @@ type PlanControlFailure =
   | "no_future_rest"
   | "same_date"
   | "rest_to_rest"
+  | "in_past"
+  | "not_a_permutation"
+  | "no_change"
   | "nothing_to_rewrite";
 
 export type PlanControlPreviewOutcome =
@@ -111,6 +124,10 @@ const MESSAGES = {
   no_future_rest: "There is no later rest day in this plan week to bring forward.",
   same_date: "A swap needs two different dates.",
   rest_to_rest: "Both of those days are rest days, so swapping them changes nothing.",
+  in_past: "Only today and the days after it can be moved to a new date.",
+  not_a_permutation:
+    "That arrangement has to place every day it moves exactly once. Name every date that changes.",
+  no_change: "That arrangement leaves every day on the date it already has.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -207,6 +224,21 @@ export async function previewPlanControl(
           },
         };
       }
+      if (request.kind === "reschedule") {
+        if (request.assignments === undefined) return fail("invalid_request");
+        const reschedule = rescheduleFor(context, request.assignments);
+        if (!reschedule.ok) return fail(reschedule.reason);
+        return {
+          ok: true,
+          preview: {
+            ...base,
+            ...reschedule.preview,
+            kind: "reschedule",
+            requiresAvailabilityConfirmation:
+              reschedule.preview.unavailableDates.length > 0,
+          },
+        };
+      }
       const rotation = rotationFor(context);
       if (!rotation.ok) return fail(rotation.reason);
       return {
@@ -262,6 +294,32 @@ function swapFor(
   });
 }
 
+/**
+ * An arrangement of the remaining days, computed from state read under the lock.
+ *
+ * Its own predicate beside the swap's: a swap is told a pair and asks whether
+ * it may, this is told a whole arrangement and asks the same. Both read the
+ * profile first, because where a workout lands is only a problem against the
+ * days the user trains.
+ */
+function rescheduleFor(
+  context: PlanControlContext,
+  assignments: readonly RescheduleAssignment[],
+):
+  | { ok: true; preview: WorkoutDayReschedule }
+  | { ok: false; reason: PlanControlFailure } {
+  if (!context.profile?.availableDays?.length)
+    return { ok: false, reason: "profile_required" };
+  return previewWorkoutDayReschedule({
+    startsOn: context.cycle.startsOn,
+    today: context.today,
+    days: context.days,
+    availableWeekdays: context.profile.availableDays,
+    trainedDayIds: trainedDayIds(context),
+    assignments,
+  });
+}
+
 export type RestDayRotationResult = {
   kind: "skip";
   cycleId: string;
@@ -289,9 +347,26 @@ export type WorkoutDaySwapResult = {
   unavailableDates: string[];
 };
 
+export type WorkoutDayRescheduleResult = {
+  kind: "reschedule";
+  cycleId: string;
+  appliedAt: string;
+  revision: number;
+  today: string;
+  /** Only the days that changed date, in calendar order. */
+  moves: {
+    workoutDayId: string;
+    fromDate: string;
+    toDate: string;
+    landsInPast: boolean;
+  }[];
+  unavailableDates: string[];
+};
+
 export type PlanChangeResult =
   | RestDayRotationResult
   | WorkoutDaySwapResult
+  | WorkoutDayRescheduleResult
   | PlanReplacementResult
   | PlanEditResult
   | PlanRewriteResult;
@@ -387,6 +462,8 @@ export async function applyRecordedPlanChange(
       return applyRotationWithin(tx, userId, recorded, approval, now);
     case "swap":
       return applySwapWithin(tx, userId, recorded, approval, now);
+    case "reschedule":
+      return applyRescheduleWithin(tx, userId, recorded, approval, now);
     case "edit":
       return applyEditWithin(tx, userId, recorded, approval, now);
     case "rewrite":
@@ -530,6 +607,79 @@ async function applySwapWithin(
       landsInPast: move.landsInPast,
     })),
     unavailableDates: swap.preview.unavailableDates,
+  };
+  await markApplied(tx, recorded.id, result, now);
+  return { ok: true, result, replayed: false };
+}
+
+/**
+ * Applies a recorded arrangement of the remaining days under the cycle's row lock.
+ *
+ * The assignments come from the recorded request, never from the approval, and
+ * everything that decides whether they still hold — a session started since, a
+ * profile or plan that moved, a new day — is recomputed from state read inside
+ * the lock and compared against the fingerprint that was approved. Exercises
+ * are not touched: only the offsets the moved days sit at.
+ */
+async function applyRescheduleWithin(
+  tx: TransactionRunner,
+  userId: string,
+  recorded: RecordedPlanChange,
+  approval: PlanChangeApproval,
+  now: Date,
+): Promise<PlanControlApplyOutcome> {
+  const loaded = await loadPlanControlContext(tx, {
+    userId,
+    cycleId: recorded.cycleId,
+    kind: "reschedule",
+    expectedRevision: recorded.baseRevision,
+    now,
+    lock: true,
+  });
+  if (!loaded.ok) {
+    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
+    return fail(loaded.reason);
+  }
+  const context = loaded.context;
+  if (context.contextHash !== recorded.contextHash) {
+    await markStale(tx, recorded, now);
+    return fail("context_changed");
+  }
+  const assignments = recorded.payload.assignments;
+  // A recorded reschedule always carries its arrangement; a row without one is
+  // broken, and refusing beats applying an arrangement nobody named.
+  if (assignments === undefined) {
+    await markStale(tx, recorded, now);
+    return fail("invalid_request");
+  }
+  const reschedule = rescheduleFor(context, assignments);
+  if (!reschedule.ok) {
+    await markStale(tx, recorded, now);
+    return fail(reschedule.reason);
+  }
+  if (
+    reschedule.preview.unavailableDates.length > 0 &&
+    !approval.acknowledgeAvailabilityException
+  )
+    return fail("availability_unconfirmed");
+
+  await captureCycleRevision(tx, userId, recorded.cycleId);
+  await moveDayOffsets(tx, recorded.cycleId, reschedule.preview.moves);
+  await advanceCycleRevision(tx, userId, recorded.cycleId);
+
+  const result: WorkoutDayRescheduleResult = {
+    kind: "reschedule",
+    cycleId: recorded.cycleId,
+    appliedAt: now.toISOString(),
+    revision: context.cycle.revision + 1,
+    today: context.today,
+    moves: reschedule.preview.moves.map((move) => ({
+      workoutDayId: move.workoutDayId,
+      fromDate: move.fromDate,
+      toDate: move.toDate,
+      landsInPast: move.landsInPast,
+    })),
+    unavailableDates: reschedule.preview.unavailableDates,
   };
   await markApplied(tx, recorded.id, result, now);
   return { ok: true, result, replayed: false };

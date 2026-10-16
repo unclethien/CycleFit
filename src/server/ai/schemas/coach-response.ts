@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
+import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
 
@@ -33,6 +34,17 @@ export const MAX_COACH_NOTE_LENGTH = 500;
 export const MAX_COACH_REPLY_LENGTH =
   COACH_RESPONSE_CHARACTER_LIMIT - 2 * (MAX_COACH_NOTE_LENGTH + 2);
 
+/**
+ * A civil date as the model writes it, checked by its shape only.
+ *
+ * `z.iso.date()` emits the whole calendar as a regular expression, and this
+ * schema travels with every turn: spelled out for both sides of every
+ * assignment it cost more than the rest of the variant. Nothing is lost by the
+ * shorter form — a date has to be one the turn offered, and the preview parses
+ * it as a real date before anything is recorded.
+ */
+const planDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
 export const coachProposalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rest_today") }),
   z.strictObject({ kind: z.literal("reset_plan") }),
@@ -59,6 +71,49 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
     firstDate: z.iso.date(),
     secondDate: z.iso.date(),
   }),
+  z
+    .strictObject({
+      kind: z.literal("reschedule_days"),
+      /**
+       * Put the day that now sits on `from` onto `date`, for every date that
+       * changes.
+       *
+       * The whole arrangement rather than the one day the user named: the days it
+       * displaces have to go somewhere, and a list that left them out is refused
+       * as not a permutation rather than completed on the model's behalf. Two
+       * entries is the least that moves anything; one per day of the longest
+       * cycle is the most there is.
+       */
+      assignments: z
+        .array(z.strictObject({ date: planDate, from: planDate }))
+        .min(2)
+        .max(FIRST_CYCLE_MAX_DAYS),
+    })
+    .superRefine((proposal, ctx) => {
+      // A shape rule, so a partial list is sent back for one repair rather than
+      // failing the turn: the dates that receive a day are exactly the dates that
+      // give one up, each once, and at least one day changes date.
+      const { assignments } = proposal;
+      const receiving = new Set(assignments.map((entry) => entry.date));
+      const giving = new Set(assignments.map((entry) => entry.from));
+      if (
+        receiving.size !== assignments.length ||
+        giving.size !== assignments.length ||
+        [...receiving].some((date) => !giving.has(date))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["assignments"],
+          message:
+            "Every date that receives a day must also give one up, each exactly once: list every date that changes as a date and as a from, so no day is lost or doubled.",
+        });
+      else if (assignments.every((entry) => entry.date === entry.from))
+        ctx.addIssue({
+          code: "custom",
+          path: ["assignments"],
+          message: "At least one day has to move to a different date.",
+        });
+    }),
 ]);
 
 export const coachResponseSchema = z.strictObject({

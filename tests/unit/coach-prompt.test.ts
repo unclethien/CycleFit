@@ -387,9 +387,9 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v8 stops sending the stored effort scale in the profile block,
-    // so a reply is read against a different set of words than v7's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v8");
+    // produced it. v9 adds the reschedule action to the rules and the offers, so
+    // a reply is read against a different set of words than v8's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v9");
   });
 
   it("marks a day trained, never started, in the plan block", () => {
@@ -426,6 +426,16 @@ describe("today's check-in in the prompt", () => {
     expect(scope).toContain("A mixed message asking for training help is on-topic");
     expect(scope).toContain("Medical questions follow rule 1.");
     expect(system).toContain("reply, onTopic, proposal (or null)");
+  });
+
+  it("tells the coach a rearrangement of the remaining days is offered when listed", () => {
+    const system = buildCoachMessages(coachReplyInput()).find(
+      (entry) => entry.role === "system",
+    );
+    expect(system?.content).toContain(
+      "IS offered when the reschedule action is listed",
+    );
+    expect(system?.content).toContain("as a one-time change, never a recurring one");
   });
 
   it("bounds a moved day by the plan's own dates, whatever its length", () => {
@@ -659,6 +669,7 @@ function denseOffers(
     { kind: "rest_today", available: true, reason: null },
     { kind: "reset_plan", available: false, reason: "This plan started today." },
     denseSwapOffer(dayCount),
+    denseRescheduleOffer(dayCount),
   ];
   const limits: CoachEditLimit[] = [];
 
@@ -713,6 +724,22 @@ function denseSwapOffer(dayCount: number): CoachActionOffer {
         : "Rest",
       isRest: !training.includes(offset),
     })),
+    trainedDates: [],
+  };
+}
+
+/**
+ * The reschedule capability at its largest, beside the swap's: every date of a
+ * plan that starts tomorrow is ahead, and none is trained.
+ */
+function denseRescheduleOffer(dayCount: number): CoachActionOffer {
+  const swap = denseSwapOffer(dayCount);
+  if (swap.kind !== "swap_days") throw new Error("expected the swap offer");
+  return {
+    kind: "reschedule_days",
+    available: true,
+    reason: null,
+    eligibleDates: swap.eligibleDates,
     trainedDates: [],
   };
 }
@@ -897,7 +924,8 @@ describe("a production-shaped fortnight of offered actions", () => {
       if (
         offer.kind === "rest_today" ||
         offer.kind === "reset_plan" ||
-        offer.kind === "swap_days"
+        offer.kind === "swap_days" ||
+        offer.kind === "reschedule_days"
       )
         continue;
       const row = actions.rows.find((entry) => entry.p === offer.plannedExerciseId);
@@ -1178,5 +1206,83 @@ describe("a second cycle on its first day", () => {
     expect(planRule).toContain("today and the days left");
     expect(planRule).toContain("earlier days are in the history block");
     expect(rules).toContain("more than a week away");
+  });
+});
+
+describe("the reschedule offer in the prompt", () => {
+  const rescheduleOffer = (
+    overrides: Partial<Extract<CoachActionOffer, { kind: "reschedule_days" }>> = {},
+  ): CoachActionOffer => ({
+    kind: "reschedule_days",
+    available: true,
+    reason: null,
+    eligibleDates: [
+      { date: "2026-09-07", name: "Full body A", isRest: false },
+      { date: "2026-09-08", name: "Rest", isRest: true },
+    ],
+    trainedDates: [],
+    ...overrides,
+  });
+
+  const withOffers = (offers: CoachActionOffer[]) =>
+    userMessage(coachReplyInput({ offers }));
+  const swapOnly = coachReplyInput().offers.filter(
+    (offer) => offer.kind === "swap_days",
+  );
+  const parsed = (prompt: string) =>
+    JSON.parse(
+      prompt.split("\n").find((row) => row.startsWith('{"controls":')) ?? "{}",
+    ) as {
+      swap?: { dates: string[] };
+      reschedule?: {
+        available: boolean;
+        dates?: string[];
+        blocked?: string[];
+        why?: string;
+      };
+    };
+
+  it("explains how to propose one, and what to prefer to it, only when it is offered", () => {
+    const offered = withOffers([...swapOnly, rescheduleOffer()]);
+    expect(offered).toContain("Propose reschedule_days with assignments");
+    expect(offered).toContain("for exactly two days use swap_days");
+    expect(offered).toContain("no day is lost or doubled");
+
+    expect(withOffers(swapOnly)).not.toContain("reschedule_days");
+    expect(withOffers(swapOnly)).not.toContain('"reschedule"');
+  });
+
+  it("writes the dates once, under the swap, when both are offered", () => {
+    const actions = parsed(withOffers([...swapOnly, rescheduleOffer()]));
+    expect(actions.swap?.dates).toEqual(["2026-09-07", "2026-09-08"]);
+    expect(actions.reschedule).toEqual({ available: true });
+  });
+
+  it("writes its own dates when there is no swap beside it", () => {
+    const actions = parsed(
+      withOffers([rescheduleOffer({ trainedDates: ["2026-09-08"] })]),
+    );
+    expect(actions.reschedule).toEqual({
+      available: true,
+      dates: ["2026-09-07", "2026-09-08"],
+      blocked: ["2026-09-08"],
+    });
+  });
+
+  it("keeps the server's reason when it is not available", () => {
+    const actions = parsed(
+      withOffers([
+        ...swapOnly,
+        rescheduleOffer({
+          available: false,
+          reason: "There are not two days left in this plan that could be rearranged.",
+          eligibleDates: [],
+        }),
+      ]),
+    );
+    expect(actions.reschedule).toEqual({
+      available: false,
+      why: "There are not two days left in this plan that could be rearranged.",
+    });
   });
 });

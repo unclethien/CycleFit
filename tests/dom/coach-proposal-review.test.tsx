@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
 import { formatMoveDate } from "@/features/cycles/move-date";
+import { getUiState, resetUi } from "@/features/ui/sheet-store";
 import type { CoachProposal } from "@/lib/coach/coach-client";
 import {
   createOfflineDb,
@@ -233,6 +234,71 @@ const appliedSwap = {
     {
       workoutDayId: "01936b3c-0000-7000-8000-0000000000d2",
       fromDate: "2026-09-11",
+      toDate: "2026-09-08",
+      landsInPast: false,
+    },
+  ],
+  unavailableDates: [],
+};
+
+/** Pull onto today, today's Push to the next day: a reschedule is not limited to a pair. */
+function rescheduleProposal(unavailableDates: string[] = []): CoachProposal {
+  return {
+    ...base,
+    kind: "reschedule",
+    reason: "You wanted to start with Pull.",
+    preview: {
+      kind: "reschedule",
+      cycleId: CYCLE,
+      expectedRevision: 3,
+      contextHash: HASH,
+      today: "2026-09-07",
+      previewOnly: true,
+      moves: [
+        {
+          workoutDayId: DAY,
+          name: "Pull",
+          isRest: false,
+          fromOffset: 1,
+          toOffset: 0,
+          fromDate: "2026-09-08",
+          toDate: "2026-09-07",
+          landsInPast: false,
+        },
+        {
+          workoutDayId: "01936b3c-0000-7000-8000-0000000000d2",
+          name: "Push",
+          isRest: false,
+          fromOffset: 0,
+          toOffset: 1,
+          fromDate: "2026-09-07",
+          toDate: "2026-09-08",
+          landsInPast: false,
+        },
+      ],
+      unavailableDates,
+      requiresAvailabilityConfirmation: unavailableDates.length > 0,
+    },
+  } as CoachProposal;
+}
+
+/** The applied reschedule the server answers an approval with. */
+const appliedReschedule = {
+  kind: "reschedule",
+  cycleId: CYCLE,
+  appliedAt: "2026-09-07T15:00:00.000Z",
+  revision: 4,
+  today: "2026-09-07",
+  moves: [
+    {
+      workoutDayId: DAY,
+      fromDate: "2026-09-08",
+      toDate: "2026-09-07",
+      landsInPast: false,
+    },
+    {
+      workoutDayId: "01936b3c-0000-7000-8000-0000000000d2",
+      fromDate: "2026-09-07",
       toDate: "2026-09-08",
       landsInPast: false,
     },
@@ -609,6 +675,87 @@ describe("CoachProposalReview", () => {
     expect(diff.textContent).toContain("Back Squat → Goblet Squat");
     expect(diff.textContent).toContain("Exercise swap");
     expect(screen.getByTestId("plan-edit-after-load").textContent).toBe("—");
+  });
+});
+
+/**
+ * A rearrangement of the remaining days, reviewed like a swap.
+ *
+ * Every day that changes date is a line in the review, the approval says what
+ * it does in its own words, and an applied schedule reaches this device's copy
+ * of the plan the same way an applied swap does.
+ */
+describe("CoachProposalReview for a reschedule", () => {
+  beforeEach(() => {
+    resetUi();
+    applied = appliedReschedule;
+    stubNetwork();
+  });
+
+  it("lists every day that moves, in words, and says the exercises are kept", () => {
+    renderReview(rescheduleProposal());
+
+    const moves = screen.getByTestId("coach-proposal-reschedule").textContent ?? "";
+    expect(moves).toContain("Pull: tomorrow → today");
+    expect(moves).toContain("Push: today → tomorrow");
+    expect(moves).not.toContain("2026-");
+    expect(screen.getByTestId("coach-proposal-review").textContent).toContain(
+      "Only the dates change. Every workout keeps its exercises.",
+    );
+    expect(screen.getByTestId("coach-proposal-approve").textContent).toBe(
+      "Approve new schedule",
+    );
+  });
+
+  it("approves the recorded request, says the schedule is updated, and downloads the plan", async () => {
+    const db = ownerDb();
+    await writeSnapshot(db, snapshotNamed("Plan before the swap"));
+    sync.db = db;
+
+    const user = renderReview(rescheduleProposal());
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(async () =>
+      expect((await readSnapshot(db))?.todayPlan?.name).toBe("Plan after the swap"),
+    );
+    expect(calls.find((call) => call.path === "/apply")?.body).toEqual({
+      requestId: REQUEST,
+      expectedRevision: 3,
+      contextHash: HASH,
+      acknowledgeAvailabilityException: false,
+    });
+    expect(getUiState().toastMessage).toBe("Schedule updated.");
+  });
+
+  it("makes a workout on an unavailable date an explicit acknowledgement", async () => {
+    const user = renderReview(rescheduleProposal(["2026-09-13"]));
+
+    const approve = screen.getByTestId("coach-proposal-approve") as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(screen.getByTestId("coach-proposal-review").textContent).toContain(
+      "A workout lands on 2026-09-13",
+    );
+
+    await user.click(screen.getByTestId("coach-proposal-acknowledge"));
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === "/apply")?.body).toMatchObject({
+        acknowledgeAvailabilityException: true,
+      });
+    });
+  });
+
+  it("refuses an approval the server answers with a different change", async () => {
+    applied = appliedSwap;
+    const user = renderReview(rescheduleProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    expect((await screen.findByTestId("coach-proposal-error")).textContent).toContain(
+      "applied a different change",
+    );
+    expect(screen.queryByTestId("coach-proposal-settled")).toBeNull();
   });
 });
 

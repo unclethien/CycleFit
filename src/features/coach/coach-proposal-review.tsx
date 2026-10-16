@@ -9,6 +9,7 @@ import { Icon } from "@/components/icon";
 import { Button, Check, FieldError } from "@/components/nx";
 import {
   EditPreviewDetails,
+  ReschedulePreviewDetails,
   ResetPreviewDetails,
   SkipPreviewDetails,
   SwapPreviewDetails,
@@ -52,6 +53,7 @@ const APPROVE_LABELS: Record<CoachProposal["kind"], string> = {
   reset: "Approve reset",
   edit: "Apply this change",
   swap: "Swap these two days",
+  reschedule: "Approve new schedule",
 };
 
 const APPLIED_TOASTS: Record<CoachProposal["kind"], string> = {
@@ -59,6 +61,7 @@ const APPLIED_TOASTS: Record<CoachProposal["kind"], string> = {
   reset: "Plan reset",
   edit: "Plan updated",
   swap: "Days swapped",
+  reschedule: "Schedule updated.",
 };
 
 export function CoachProposalReview({
@@ -89,7 +92,9 @@ export function CoachProposalReview({
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
   const needsAcknowledgement =
-    (preview?.kind === "skip" || preview?.kind === "swap") &&
+    (preview?.kind === "skip" ||
+      preview?.kind === "swap" ||
+      preview?.kind === "reschedule") &&
     preview.requiresAvailabilityConfirmation;
 
   /**
@@ -223,10 +228,10 @@ export function CoachProposalReview({
       router.refresh();
 
       /*
-       * A swap moves whole days around the fortnight, so the cached plan is
-       * wrong on exactly the two dates the user is most likely to open next.
-       * The invalidation above is enough for screens that mount the snapshot
-       * query; this is for the ones that do not.
+       * A swap or a reschedule moves whole days around the fortnight, so the
+       * cached plan is wrong on exactly the dates the user is most likely to
+       * open next. The invalidation above is enough for screens that mount the
+       * snapshot query; this is for the ones that do not.
        *
        * `onSettled` is what takes this card off screen — the conversation drops
        * the proposal the moment it hears — so it is held back until the device
@@ -234,7 +239,7 @@ export function CoachProposalReview({
        * this component while the download was still running, and the warning
        * and its retry were then written into a component nobody could see.
        */
-      if (applied.result.kind === "swap") {
+      if (applied.result.kind === "swap" || applied.result.kind === "reschedule") {
         if (await persistSnapshot()) onSettled?.("approved");
         return;
       }
@@ -351,6 +356,12 @@ export function CoachProposalReview({
           {preview.kind === "swap" ? (
             <SwapPreviewDetails preview={preview} testId="coach-proposal-swap" />
           ) : null}
+          {preview.kind === "reschedule" ? (
+            <ReschedulePreviewDetails
+              preview={preview}
+              testId="coach-proposal-reschedule"
+            />
+          ) : null}
           {preview.kind === "reset" ? <ResetPreviewDetails preview={preview} /> : null}
           {preview.kind === "edit" ? (
             <EditPreviewDetails preview={preview} testId="coach-proposal-diff" />
@@ -364,7 +375,9 @@ export function CoachProposalReview({
           ) : null}
 
           {needsAcknowledgement &&
-          (preview.kind === "skip" || preview.kind === "swap") ? (
+          (preview.kind === "skip" ||
+            preview.kind === "swap" ||
+            preview.kind === "reschedule") ? (
             <label className="nx-control-ack">
               <Check
                 checked={acknowledged}

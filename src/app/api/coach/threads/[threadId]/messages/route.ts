@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { coachClientCapabilitySchema, coachSendSchema } from "@/lib/coach/contracts";
+import { coachClientCapabilitiesSchema, coachSendSchema } from "@/lib/coach/contracts";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import {
@@ -26,9 +26,11 @@ export const dynamic = "force-dynamic";
  *
  * Absent means a build from before the capability existed — the oldest client
  * is the one that cannot say anything, so silence has to read as "nothing new".
+ * Unknown names are dropped rather than refused, for the opposite direction of
+ * the same skew: a newer bundle against an older server.
  */
 const sendBodySchema = coachSendSchema.omit({ threadId: true }).extend({
-  capabilities: z.array(coachClientCapabilitySchema).optional(),
+  capabilities: coachClientCapabilitiesSchema.optional(),
 });
 
 const ERROR_CODES: Record<CoachSendFailure, ApiErrorCode> = {

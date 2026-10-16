@@ -423,6 +423,7 @@ async function offersFor(
   const cycle = assembled.cycle;
   if (cycle === null || cycle.status !== "active") return { offers: [], limits: [] };
   const canSwap = capabilities.has("swap_days");
+  const canReschedule = capabilities.has("reschedule_days");
 
   const [rest, reset, edits, swap] = await Promise.all([
     previewPlanControl(
@@ -444,8 +445,11 @@ async function offersFor(
     computeEditOffers(userId, cycle.id, cycle.revision, now),
     // Not even read for a client that could not show the result: the dates are
     // the offer, and an offer nobody can display is budget spent on a proposal
-    // the model must then be told not to make.
-    canSwap ? readSwapDayOptions(userId, cycle.id, cycle.revision, now) : null,
+    // the model must then be told not to make. A reschedule offers the same
+    // dates from today on, so one read serves both.
+    canSwap || canReschedule
+      ? readSwapDayOptions(userId, cycle.id, cycle.revision, now)
+      : null,
   ]);
 
   // Edits reach a week ahead; the plan the coach reads is today and what is
@@ -477,7 +481,8 @@ async function offersFor(
             offer: { kind: "reset_plan", available: false, reason: reset.message },
             preview: null,
           },
-      ...(swap === null ? [] : [swapOffer(swap)]),
+      ...(swap === null || !canSwap ? [] : [swapOffer(swap)]),
+      ...(swap === null || !canReschedule ? [] : [rescheduleOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
       ...window.offers.map((offer) => ({ offer, preview: null })),
     ],
@@ -540,6 +545,56 @@ function swapOffer(
 }
 
 /**
+ * The dates a rearrangement of the remaining days may name, as one offer.
+ *
+ * The swap's dates without the ones behind us: a rearrangement moves today and
+ * what follows, so a date before today is neither offered nor accepted. A day
+ * already trained is listed apart for the same reason the swap lists it — the
+ * coach should be able to say why a date cannot move. Like the swap it carries
+ * no preview, because the preview is a fact about the arrangement the model
+ * proposes, and `recordProposal` runs it before anything is recorded.
+ */
+function rescheduleOffer(
+  swap: Awaited<ReturnType<typeof readSwapDayOptions>>,
+): OfferWithPreview {
+  if (!swap.ok)
+    return {
+      offer: {
+        kind: "reschedule_days",
+        available: false,
+        reason: swap.message,
+        eligibleDates: [],
+        trainedDates: [],
+      },
+      preview: null,
+    };
+
+  const ahead = swap.options.filter((option) => !option.inPast);
+  const movable = ahead.filter((option) => !option.trained);
+  // Rest days are interchangeable, so a plan whose movable days are all rest
+  // days has nothing to rearrange.
+  const available = movable.length >= 2 && movable.some((option) => !option.isRest);
+  return {
+    offer: {
+      kind: "reschedule_days",
+      available,
+      reason: available
+        ? null
+        : "There are not two days left in this plan that could be rearranged.",
+      eligibleDates: movable.map((option) => ({
+        date: option.date,
+        name: option.name,
+        isRest: option.isRest,
+      })),
+      trainedDates: ahead
+        .filter((option) => option.trained)
+        .map((option) => option.date),
+    },
+    preview: null,
+  };
+}
+
+/**
  * A proposal is accepted only when it names an offer that was made and is
  * available. Anything else — a kind nobody offered, an id that matches nothing,
  * an unavailable action — is a forged or stale action and fails the turn.
@@ -574,6 +629,26 @@ function acceptProposal(
           proposal.firstDate !== proposal.secondDate &&
           offered.has(proposal.firstDate) &&
           offered.has(proposal.secondDate)
+        );
+      }
+      case "reschedule_days": {
+        if (offer.kind !== "reschedule_days" || !offer.available) return false;
+        // Every date on either side must be one this turn showed the model:
+        // the dates it may move, the ones blocked, and, for a build that also
+        // offers a swap, that offer's dates, which reach back before today. A
+        // date it was shown but may not use — behind today, or already
+        // trained — is a refusal for the preview to make against the plan the
+        // server reads, and it drops the proposal. A date it was never shown
+        // is forged. Whether the list is a permutation is the response
+        // schema's question.
+        const shown = new Set<string>();
+        for (const { offer: other } of offers) {
+          if (other.kind !== "reschedule_days" && other.kind !== "swap_days") continue;
+          for (const entry of other.eligibleDates) shown.add(entry.date);
+          for (const date of other.trainedDates) shown.add(date);
+        }
+        return proposal.assignments.every(
+          (entry) => shown.has(entry.date) && shown.has(entry.from),
         );
       }
     }
@@ -677,6 +752,37 @@ async function recordProposal(
     };
   }
 
+  /*
+   * A reschedule is previewed here for the same reason a swap is: the
+   * arrangement only exists once the model has named it. A list the live plan
+   * refuses is a proposal that is never recorded.
+   */
+  if (proposal.kind === "reschedule_days") {
+    const previewed = await previewPlanControl(userId, cycleId, {
+      kind: "reschedule",
+      expectedRevision: cycle.revision,
+      assignments: proposal.assignments,
+    });
+    if (!previewed.ok || previewed.preview.kind !== "reschedule")
+      throw new CoachRepositoryError("conflict");
+    const reschedulePreview = previewed.preview;
+    const rescheduleRequest: CoachRequest = {
+      schemaVersion: 1,
+      requestId: uuidv7(),
+      cycleId,
+      kind: "reschedule",
+      expectedRevision: reschedulePreview.expectedRevision,
+      contextHash: reschedulePreview.contextHash,
+      assignments: proposal.assignments,
+    };
+    const recordedReschedule = await recordPlanChangeRequest(userId, rescheduleRequest);
+    return {
+      id: recordedReschedule.request.id,
+      request: rescheduleRequest,
+      preview: reschedulePreview,
+    };
+  }
+
   const preview = accepted.preview;
   if (preview === null) throw new CoachRepositoryError("conflict");
 
@@ -722,6 +828,8 @@ async function recordedProposalView(
   // Only a coach turn records a proposal here, and the coach never offers a rewrite.
   if (recorded.kind === "rewrite") return null;
   if (recorded.kind === "swap" && !capabilities.has("swap_days")) return null;
+  if (recorded.kind === "reschedule" && !capabilities.has("reschedule_days"))
+    return null;
   return {
     proposalId: recorded.id,
     requestId: recorded.requestId,

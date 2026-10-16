@@ -332,7 +332,8 @@ coach. Drafting endpoint:
 [/api/cycles/[cycleId]/changes/edit](../src/app/api/cycles/[cycleId]/changes/edit/route.ts).
 Rewriting the days ahead is the `rewrite` kind (the kind check, widened by
 [migration 0027](../drizzle/0027_rewrite-plan-change-kind.sql), admits `reset`,
-`skip`, `edit`, `swap` and `rewrite`). It is recorded, drafted and approved like
+`skip`, `edit`, `swap` and `rewrite`; [migration 0028](../drizzle/0028_reschedule-plan-change-kind.sql)
+adds `reschedule`). It is recorded, drafted and approved like
 a reset, and the [service](../src/server/services/plan-rewrite.ts) owns the
 rules: the replacement days are a `plan_drafts` envelope (no `cycle_review_id`;
 `ai_run_id` only when the model wrote them) bound to the request through
@@ -341,6 +342,11 @@ named, capturing a cycle revision first and advancing it after. Cancelling or
 withdrawing the request rejects the envelope. Drafting endpoint:
 [/api/cycles/[cycleId]/changes/rewrite](../src/app/api/cycles/[cycleId]/changes/rewrite/route.ts);
 how the days are planned is in [AI_ARCHITECTURE](./AI_ARCHITECTURE.md#rewrite-days-ahead).
+A `reschedule` request carries `assignments` (`{date, from}` pairs) in its
+payload and moves only `workout_days.day_offset`, capturing a cycle revision
+first and advancing it after, exactly as a swap does; it has no UI outside the
+coach, though the plan-control API also accepts it and apply re-checks
+everything.
 **Take rest today** sits on the Today card; every other change to an active plan
 (swap two days, rewrite days ahead, reset, end, delete) is an item in the one
 menu on the plan's header. All of them are hidden behind the device's queue — see the [client gate](../src/lib/cycles/plan-change-client.ts) — and the recorded kinds re-check it immediately before approving. A successful apply also closes the cycle's other pending requests, since each was reviewed against a plan that no longer exists.
