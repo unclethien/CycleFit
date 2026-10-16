@@ -517,22 +517,34 @@ function checkExercises(
   }
 }
 
+/**
+ * The minutes gate 9 prices a day at: the day's own estimator with each
+ * exercise's laterality and pattern read off the pool, so a stored day is
+ * priced exactly as a generated one.
+ */
+export function gateDayMinutes(
+  day: GateDay,
+  context: Pick<GateContext, "candidatesById">,
+): number {
+  return estimateDayMinutes({
+    ...day,
+    exercises: day.exercises.map((exercise) => {
+      const candidate = context.candidatesById.get(exercise.exerciseId);
+      return {
+        ...exercise,
+        laterality: candidate?.laterality,
+        patternBucket: bucketForSlug(candidate?.patternSlug),
+      };
+    }),
+  });
+}
+
 /** Gate 9: no day longer than the user said they have. */
 function checkBudget(days: readonly GateDay[], context: GateContext, fail: Fail): void {
   for (const [index, day] of days.entries()) {
     if (day.isRest) continue;
 
-    const minutes = estimateDayMinutes({
-      ...day,
-      exercises: day.exercises.map((exercise) => {
-        const candidate = context.candidatesById.get(exercise.exerciseId);
-        return {
-          ...exercise,
-          laterality: candidate?.laterality,
-          patternBucket: bucketForSlug(candidate?.patternSlug),
-        };
-      }),
-    });
+    const minutes = gateDayMinutes(day, context);
     if (minutes > context.profile.maxWorkoutMinutes) {
       fail(
         9,

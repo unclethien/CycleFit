@@ -137,9 +137,10 @@ deterministic explanations for tone, and the coach conversation.
 The coach turn (`coachReply`) is a `fast`-role call with a strict
 `coach_response_v1` schema: a plain-text reply, an `onTopic` judgement, and at
 most one proposal drawn from the actions the server computed before the prompt
-was built. It cannot write a weight, a rep count or a set count as a change — a
-target change exists only as an option id the app minted. An answer marked
-off-topic is replaced by a fixed refusal. The plan it reads is today and the
+was built. Its targets for the next week are options the app minted, named by
+id; the only numbers it writes itself are in an `edit_days` proposal, which the
+server bounds (below). An answer marked off-topic is replaced by a fixed
+refusal. The plan it reads is today and the
 days left, and its edit offers reach a week ahead
 ([`plan-window.ts`](../src/lib/coach/plan-window.ts)). It can also propose
 ending the plan, rewriting the days ahead and adding whole weeks (`end_plan`,
@@ -147,7 +148,16 @@ ending the plan, rewriting the days ahead and adding whole weeks (`end_plan`,
 page's flows run, an unavailable one is listed with its reason, and one is
 offered only to a client whose capabilities claim it. `extend_plan` lists the
 weeks (one or two) the preview accepted, each with the date the plan would then
-end on, and the proposal may name only those. It never offers a delete;
+end on, and the proposal may name only those. `edit_days` changes days still
+ahead: it adds an exercise, removes one, or sets a row's sets, reps and weight.
+Each row of the offered actions carries an `e` object saying which of the three
+edits it takes (`t` targets, `s` sets, `x` removal) and, where the engine has
+history to anchor a weight, an `l` range of the weights the proposal may name;
+a top-level `add` lists the days an exercise may be added to, and the exercises
+come from the pools substitutes already share, so the offer adds no per-row list.
+The limits (`COACH_EDIT_LIMITS`) are printed once in the legend. Targets are
+offered for the next seven days and additions and removals inside the 14-day
+window, never for today or a trained day. It never offers a delete;
 the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
 (`prompt_version` `coach-v12`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".

@@ -1,0 +1,355 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  checkLoad,
+  checkNewRow,
+  checkRemoval,
+  checkTargets,
+  checkVolume,
+  COACH_EDIT_LIMITS,
+  coachLoadAnchor,
+  loadRange,
+  numbersWithinLimits,
+  workingSetsOf,
+  type EditableRow,
+  type VolumeRow,
+} from "@/domain/planning/coach-edit-bounds";
+import type {
+  ExerciseFacts,
+  HistorySession,
+  HistorySetRow,
+} from "@/domain/progression/from-cyclefit";
+
+/**
+ * What Kai may set, decided without the model: each limit at its edge, the
+ * weight band around the engine's own number, and the cases where there is no
+ * number to anchor to.
+ */
+
+const EXERCISE = "0192f2c2-9f3a-7000-8000-000000000a01";
+
+const row = (overrides: Partial<EditableRow> = {}): EditableRow => ({
+  sets: 3,
+  repMin: 5,
+  repMax: 8,
+  hasSetSequence: false,
+  grouped: false,
+  repBased: true,
+  ...overrides,
+});
+
+describe("sets and reps", () => {
+  it("accepts the edges and refuses one past them", () => {
+    for (const sets of [1, 6]) expect(checkTargets(row(), { sets })).toBeNull();
+    for (const sets of [0, 7, 2.5])
+      expect(checkTargets(row(), { sets })?.reason).toBe("sets_range");
+
+    for (const [repMin, repMax] of [
+      [1, 30],
+      [30, 30],
+    ] as const)
+      expect(checkTargets(row(), { repMin, repMax })).toBeNull();
+    for (const [repMin, repMax] of [
+      [0, 8],
+      [5, 31],
+      [9, 8],
+    ] as const)
+      expect(checkTargets(row(), { repMin, repMax })?.reason).toBe("reps_range");
+  });
+
+  it("judges a one-sided rep edit against the other bound the row already has", () => {
+    expect(checkTargets(row({ repMax: 8 }), { repMin: 9 })?.reason).toBe("reps_range");
+    expect(checkTargets(row({ repMin: 5 }), { repMax: 4 })?.reason).toBe("reps_range");
+    expect(checkTargets(row({ repMax: 8 }), { repMin: 8 })).toBeNull();
+  });
+
+  it("checks the numbers a proposal names before any plan is read", () => {
+    expect(numbersWithinLimits({ sets: 6, repMin: 1, repMax: 30 })).toBeNull();
+    expect(numbersWithinLimits({})).toBeNull();
+    expect(numbersWithinLimits({ sets: 7 })?.reason).toBe("sets_range");
+    expect(numbersWithinLimits({ repMax: 31 })?.reason).toBe("reps_range");
+  });
+
+  it("judges the sets of a row only when the edit names them", () => {
+    const heavy = row({ sets: 8 });
+    expect(checkTargets(heavy, { repMax: 10 })).toBeNull();
+    expect(checkTargets(heavy, { sets: 6 })).toBeNull();
+    expect(checkTargets(heavy, { sets: 7 })?.reason).toBe("sets_range");
+  });
+
+  it("refuses sets on a grouped row, and sets or reps on one with written sets", () => {
+    expect(checkTargets(row({ grouped: true }), { sets: 4 })?.reason).toBe(
+      "grouped_row",
+    );
+    // Reps and weight on a grouped row are allowed.
+    expect(checkTargets(row({ grouped: true }), { repMin: 6 })).toBeNull();
+
+    const written = row({ hasSetSequence: true });
+    expect(checkTargets(written, { sets: 4 })?.reason).toBe("set_sequence");
+    expect(checkTargets(written, { repMin: 6 })?.reason).toBe("set_sequence");
+  });
+
+  it("gives a timed exercise no reps", () => {
+    expect(checkTargets(row({ repBased: false }), { repMin: 6 })?.reason).toBe(
+      "reps_not_applicable",
+    );
+    expect(checkTargets(row({ repBased: false }), { sets: 4 })).toBeNull();
+  });
+
+  it("counts the working sets of a written sequence, not its warm-ups", () => {
+    const plannedSets = {
+      version: 1,
+      items: [
+        { setNumber: 1, role: "warmup", reps: 10, durationSeconds: null, tempo: null },
+        { setNumber: 2, role: "working", reps: 5, durationSeconds: null, tempo: null },
+        { setNumber: 3, role: "working", reps: 5, durationSeconds: null, tempo: null },
+      ],
+    };
+    expect(workingSetsOf({ sets: 3, plannedSets })).toBe(2);
+    expect(workingSetsOf({ sets: 4, plannedSets: null })).toBe(4);
+    expect(workingSetsOf({ sets: null })).toBe(0);
+  });
+});
+
+describe("a new row", () => {
+  it("needs sets in range, and reps for a rep-based exercise only", () => {
+    const base = { sets: 3, repMin: 8, repMax: 12, repBased: true };
+    expect(checkNewRow(base)).toBeNull();
+    expect(checkNewRow({ ...base, sets: 7 })?.reason).toBe("sets_range");
+    expect(checkNewRow({ ...base, repMin: null })?.reason).toBe("reps_range");
+    expect(checkNewRow({ ...base, repMax: 31 })?.reason).toBe("reps_range");
+
+    const timed = { sets: 3, repMin: null, repMax: null, repBased: false };
+    expect(checkNewRow(timed)).toBeNull();
+    expect(checkNewRow({ ...timed, repMin: 8 })?.reason).toBe("reps_not_applicable");
+  });
+});
+
+describe("removing a row", () => {
+  it("keeps at least one exercise on the day and leaves a grouped row alone", () => {
+    expect(checkRemoval({ grouped: false, dayExerciseCount: 2 })).toBeNull();
+    expect(checkRemoval({ grouped: false, dayExerciseCount: 1 })?.reason).toBe(
+      "empty_day",
+    );
+    expect(checkRemoval({ grouped: true, dayExerciseCount: 4 })?.reason).toBe(
+      "grouped_row",
+    );
+  });
+});
+
+describe("volume", () => {
+  const rows = (
+    dayOffset: number,
+    count: number,
+    workingSets: number,
+    muscles = ["chest"],
+  ): VolumeRow[] =>
+    Array.from({ length: count }, () => ({ dayOffset, workingSets, muscles }));
+
+  it("refuses a day pushed past its working sets", () => {
+    // No muscle is named, so only the day's own limit is in play.
+    const before = rows(1, 5, 6, []);
+    expect(COACH_EDIT_LIMITS.setsPerDay).toBe(30);
+    expect(
+      checkVolume({
+        before,
+        after: [...before, ...rows(1, 1, 1, [])],
+        touchedDays: [1],
+        dayCount: 14,
+      })?.reason,
+    ).toBe("day_sets");
+    expect(
+      checkVolume({
+        before: rows(1, 5, 5, []),
+        after: [...rows(1, 5, 5, []), ...rows(1, 1, 5, [])],
+        touchedDays: [1],
+        dayCount: 14,
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses a muscle pushed past its sets in one plan week, and counts the weeks apart", () => {
+    const before = [...rows(0, 4, 6), ...rows(2, 0, 0)];
+    const after = [...before, ...rows(2, 1, 2)];
+    // 24 sets, then 26 in the same week.
+    const refused = checkVolume({ before, after, touchedDays: [2], dayCount: 14 });
+    expect(refused?.reason).toBe("weekly_muscle_sets");
+    expect(refused?.message).toMatch(/would go from 24 to 26 working sets this week/);
+    // The same two sets a week later start a fresh count.
+    expect(
+      checkVolume({
+        before,
+        after: [...before, ...rows(8, 1, 2)],
+        touchedDays: [8],
+        dayCount: 14,
+      }),
+    ).toBeNull();
+    // Exactly the limit is allowed.
+    expect(
+      checkVolume({
+        before,
+        after: [...before, ...rows(2, 1, 1)],
+        touchedDays: [2],
+        dayCount: 14,
+      }),
+    ).toBeNull();
+  });
+
+  it("never blames an edit for a limit the plan already broke", () => {
+    const over = rows(1, 6, 6);
+    // 36 sets before: trimming, or leaving the day alone, is fine.
+    expect(
+      checkVolume({
+        before: over,
+        after: over.slice(1),
+        touchedDays: [1],
+        dayCount: 14,
+      }),
+    ).toBeNull();
+    expect(
+      checkVolume({ before: over, after: over, touchedDays: [1], dayCount: 14 }),
+    ).toBeNull();
+    // Adding to it is not.
+    expect(
+      checkVolume({
+        before: over,
+        after: [...over, ...rows(1, 1, 1)],
+        touchedDays: [1],
+        dayCount: 14,
+      })?.reason,
+    ).toBe("day_sets");
+  });
+});
+
+describe("the weight band", () => {
+  const facts: ExerciseFacts = { modality: "strength", targetMuscleSlugs: ["legs"] };
+  const planned = {
+    sets: 3,
+    repMin: 5,
+    repMax: 8,
+    targetDurationSeconds: null,
+    progressionStrategy: "double_progression",
+    plannedSets: null,
+  };
+
+  const session = (
+    index: number,
+    loadKg: number,
+    options: { pain?: boolean; reps?: number } = {},
+  ): HistorySession => {
+    const sessionId = `${EXERCISE}-s${String(index)}`;
+    const startedAt = `2026-09-0${String(index + 1)}T10:00:00.000Z`;
+    return {
+      sessionId,
+      performedAt: startedAt,
+      painFlag: options.pain === true,
+      sets: Array.from({ length: 4 }, (_unused, setIndex): HistorySetRow => ({
+        exerciseId: EXERCISE,
+        sessionId,
+        startedAt,
+        setNumber: setIndex + 1,
+        isWarmup: false,
+        completed: true,
+        loadKg: loadKg.toFixed(2),
+        addedLoadKg: null,
+        assistedLoadKg: null,
+        reps: options.reps ?? 8,
+        durationSeconds: null,
+        painFlag: options.pain === true,
+      })),
+    };
+  };
+  const trained = (loadKg: number) => [0, 1, 2].map((i) => session(i, loadKg));
+
+  const anchorFor = (sessions: HistorySession[], overrides = {}) =>
+    coachLoadAnchor({
+      row: { ...planned, ...overrides },
+      facts,
+      sessions,
+      unit: "kg",
+    });
+
+  it("anchors to the engine's own next weight, not the row's", () => {
+    const result = anchorFor(trained(60));
+    expect(result).toEqual({ ok: true, anchor: { weight: 62.5, painHold: false } });
+    expect(loadRange({ weight: 62.5, painHold: false })).toEqual({ min: 50, max: 75 });
+  });
+
+  it("moves with what the lifter has actually trained", () => {
+    const heavier = anchorFor(trained(70));
+    expect(heavier.ok && heavier.anchor.weight).toBeGreaterThan(62.5);
+  });
+
+  it("states no weight when nothing was logged", () => {
+    expect(anchorFor([])).toEqual({ ok: false, reason: "load_without_history" });
+  });
+
+  it("states no weight for an exercise that carries none, or one read from a max", () => {
+    expect(
+      coachLoadAnchor({
+        row: planned,
+        facts: { modality: "cardio", targetMuscleSlugs: [] },
+        sessions: trained(60),
+        unit: "kg",
+      }),
+    ).toEqual({ ok: false, reason: "load_not_applicable" });
+    for (const progressionStrategy of ["percentage_based", "training_max", "wave_531"])
+      expect(anchorFor(trained(60), { progressionStrategy })).toEqual({
+        ok: false,
+        reason: "load_not_applicable",
+      });
+  });
+
+  it("holds the row for pain: the band ends at the anchor", () => {
+    const sessions = [session(0, 60), session(1, 60), session(2, 60, { pain: true })];
+    const result = anchorFor(sessions);
+    expect(result.ok && result.anchor.painHold).toBe(true);
+    if (!result.ok) throw new Error("expected an anchor");
+    const range = loadRange(result.anchor);
+    expect(range.max).toBe(result.anchor.weight);
+    expect(range.min).toBeLessThan(range.max);
+
+    expect(checkLoad(result.anchor.weight, result, "kg")).toBeNull();
+    expect(checkLoad(range.min, result, "kg")).toBeNull();
+    expect(checkLoad(result.anchor.weight + 2.5, result, "kg")?.reason).toBe(
+      "pain_hold",
+    );
+  });
+
+  it("holds the weight to twenty percent either side, edges included", () => {
+    const anchor = { ok: true as const, anchor: { weight: 62.5, painHold: false } };
+    expect(checkLoad(50, anchor, "kg")).toBeNull();
+    expect(checkLoad(75, anchor, "kg")).toBeNull();
+    expect(checkLoad(49.99, anchor, "kg")?.reason).toBe("load_range");
+    expect(checkLoad(75.01, anchor, "kg")?.reason).toBe("load_range");
+    expect(checkLoad(62.5, anchor, "kg")).toBeNull();
+  });
+
+  it("rounds the band inward so what is printed is what is allowed", () => {
+    // 0.8 × 185 is 148.00000000000003 in floating point.
+    expect(loadRange({ weight: 185, painHold: false })).toEqual({ min: 148, max: 222 });
+    expect(loadRange({ weight: 61.1, painHold: false })).toEqual({
+      min: 48.88,
+      max: 73.32,
+    });
+  });
+
+  it("refuses a weight where there is no anchor, with the reason", () => {
+    expect(
+      checkLoad(60, { ok: false, reason: "load_without_history" }, "kg")?.reason,
+    ).toBe("load_without_history");
+    expect(
+      checkLoad(60, { ok: false, reason: "load_not_applicable" }, "kg")?.reason,
+    ).toBe("load_not_applicable");
+  });
+
+  it("reads the anchor in the user's unit", () => {
+    const result = coachLoadAnchor({
+      row: planned,
+      facts,
+      sessions: trained(60),
+      unit: "lb",
+    });
+    expect(result.ok && result.anchor.weight).toBeGreaterThan(130);
+  });
+});

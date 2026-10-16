@@ -9,6 +9,7 @@ import type { CoachActionOffer, CoachEditLimit } from "@/server/ai/gateway/types
 import { buildCoachMessages } from "@/server/ai/prompts/coach-v1";
 import {
   OFFER_LEGEND_START,
+  offeredAddition,
   offeredRescheduleDates,
   offeredTargetOptionId,
 } from "../../e2e/support/coach-offers.mjs";
@@ -303,5 +304,82 @@ describe("remainingCycleDays", () => {
     // A finished plan has no days left; the whole of it is what happened.
     expect(remainingCycleDays(days, CYCLE, addDays(START, 20))).toEqual(days);
     expect(remainingCycleDays(days, CYCLE, addDays(START, -2))).toEqual(days);
+  });
+});
+
+describe("offeredAddition", () => {
+  const dayEdits = (
+    addDays: number[],
+    addExerciseIds: string[],
+    sets = true,
+  ): CoachActionOffer => ({
+    kind: "day_edits",
+    rows: [
+      {
+        plannedExerciseId: COACH_PLANNED_EXERCISE_ID,
+        exerciseName: "Barbell Back Squat",
+        dayOffset: 0,
+        targets: true,
+        sets,
+        remove: true,
+      },
+    ],
+    addDays,
+    addExerciseIds,
+  });
+  const substituteOf = (
+    candidates: { exerciseId: string; name: string }[],
+  ): CoachActionOffer => ({
+    kind: "substitute",
+    plannedExerciseId: COACH_PLANNED_EXERCISE_ID,
+    exerciseName: "Barbell Back Squat",
+    dayOffset: 0,
+    candidates,
+  });
+  const goblet = { exerciseId: COACH_REPLACEMENT_ID, name: "Goblet Squat" };
+  const substitute = substituteOf([goblet]);
+
+  it("reads the first day and the first pooled exercise, with its name", () => {
+    const prompt = promptFor([substitute, dayEdits([2, 3], [COACH_REPLACEMENT_ID])]);
+
+    expect(offeredAddition(prompt)).toEqual({
+      dayOffset: 2,
+      exerciseId: COACH_REPLACEMENT_ID,
+      name: "Goblet Squat",
+    });
+  });
+
+  it("skips an exercise the day already holds", () => {
+    const held = {
+      exerciseId: "0192f2c2-9f3a-7000-8000-00000000e003",
+      name: "Barbell Back Squat",
+    };
+    const prompt = promptFor([
+      substituteOf([held, goblet]),
+      dayEdits([0], [held.exerciseId, goblet.exerciseId]),
+    ]);
+
+    expect(offeredAddition(prompt).name).toBe("Goblet Squat");
+  });
+
+  it("takes candidates only from a row whose sets and reps may change", () => {
+    const prompt = promptFor([
+      substitute,
+      dayEdits([2], [COACH_REPLACEMENT_ID], false),
+    ]);
+
+    expect(() => offeredAddition(prompt)).toThrow(/no exercise to add/);
+  });
+
+  it("throws when no day takes an addition", () => {
+    const prompt = promptFor([substitute, dayEdits([], [COACH_REPLACEMENT_ID])]);
+
+    expect(() => offeredAddition(prompt)).toThrow(/no day to add/);
+  });
+
+  it("throws when the offers carry no pool to draw from", () => {
+    expect(() => offeredAddition(promptFor([dayEdits([2], [])]))).toThrow(
+      /no exercise to add/,
+    );
   });
 });

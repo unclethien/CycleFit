@@ -182,6 +182,8 @@ const MESSAGES = {
     "The replacement no longer passes its checks. Plan it again before approving.",
   invalid_edit: "That edit names something the plan does not offer.",
   not_editable: "Only future workouts that have not been started can be edited.",
+  out_of_bounds:
+    "That edit goes beyond what the coach may set on a plan, or no longer fits it. Review it again.",
   evidence_consumed:
     "That progression was already applied from the same workouts. Log another session before raising it again.",
   ...REWRITE_MESSAGES,

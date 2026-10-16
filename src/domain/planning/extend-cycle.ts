@@ -157,17 +157,44 @@ function copiedDay(
  * copy would repeat is another matter, and so is a week that no longer fits the
  * schedule. Both read as a path, a gate and a sentence that the plan did not
  * have before, because the paths of the days it already had do not move.
+ *
+ * An edit that adds or removes an exercise does move the paths of the rows
+ * after it, so there `identity: "exercise"` names a problem by its gate, its
+ * sentence and the exercise it is about, and counts how many of each there are:
+ * a row that slid one place is the same problem, a second copy of it is not.
  */
 export function introducedIssues(
   current: Pick<CyclePlan, "startsOn" | "goal" | "days">,
   extended: Pick<CyclePlan, "startsOn" | "goal" | "days">,
   gates: NonNullable<ExtendContext["gates"]>,
+  identity: "path" | "exercise" = "path",
 ): GateError[] {
-  const known = new Set(revalidateStoredCycle(current, gates).map(issueKey));
-  return revalidateStoredCycle(extended, gates).filter(
-    (issue) => !known.has(issueKey(issue)),
-  );
+  if (identity === "path") {
+    const known = new Set(revalidateStoredCycle(current, gates).map(pathKey));
+    return revalidateStoredCycle(extended, gates).filter(
+      (issue) => !known.has(pathKey(issue)),
+    );
+  }
+  const known = new Map<string, number>();
+  for (const issue of revalidateStoredCycle(current, gates)) {
+    const key = exerciseKey(current, issue);
+    known.set(key, (known.get(key) ?? 0) + 1);
+  }
+  return revalidateStoredCycle(extended, gates).filter((issue) => {
+    const key = exerciseKey(extended, issue);
+    const left = known.get(key) ?? 0;
+    known.set(key, left - 1);
+    return left <= 0;
+  });
 }
 
-const issueKey = (issue: GateError): string =>
+const pathKey = (issue: GateError): string =>
   `${String(issue.gate)}|${issue.path}|${issue.message}`;
+
+const exerciseKey = (plan: Pick<CyclePlan, "days">, issue: GateError): string => {
+  const row = /^days\[(\d+)\]\.exercises\[(\d+)\]/.exec(issue.path);
+  const exerciseId = row
+    ? plan.days[Number(row[1])]?.exercises[Number(row[2])]?.exerciseId
+    : undefined;
+  return `${String(issue.gate)}|${exerciseId ?? issue.path}|${issue.message}`;
+};

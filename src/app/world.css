@@ -3320,6 +3320,12 @@
     line-height: 1.4;
     color: var(--nx-muted);
   }
+  /* A coach edit reads as one sentence, not as a diff. */
+  .nx-change-line {
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
   .nx-change-fields {
     display: grid;
     gap: 2px;

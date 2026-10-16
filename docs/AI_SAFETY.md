@@ -265,10 +265,12 @@ DB (plan, log, profile, restrictions, equipment)
 
 What the model may and may not do:
 
-- **It may pick, never author.** A rest-day move, a reset, a target bundle, a
-  substitution and a two-date swap are all offered by the server first; the
-  reply may name one by its exact id. It cannot write a weight, a rep count or
-  a set count as a change. A swap is the one proposal that names dates, and it
+- **It may pick, and it may author only inside bounds the server checks.** A
+  rest-day move, a reset, a target bundle, a substitution and a two-date swap
+  are all offered by the server first; the reply may name one by its exact id.
+  The one exception is `edit_days` (see "Deterministic edit permissions"), whose
+  sets, reps and weights the model writes but the server holds to fixed limits.
+  A swap is the one proposal that names dates, and it
   may name only two of the dates the server listed for this turn: the pair is
   re-checked against that list before anything is recorded, so a date the model
   invented, repeated or read off the plan elsewhere is refused. A proposal
@@ -292,6 +294,14 @@ What the model may and may not do:
   the cycle, so an answer the user liked yesterday cannot move today's plan.
   Ending a plan, rewriting the days ahead and adding weeks are proposals like
   the rest, and each is recorded as intent first and applied only on approval.
+- **Day edits fail closed.** An `edit_days` item naming a row, a day or an
+  exercise the offer did not list is a forgery and fails the turn. An item the
+  offer listed but does not allow (a row offered only for removal, a number
+  outside the limits) drops the proposal and keeps the reply. A refusal the
+  server finds while drafting, such as a weight outside the band, is appended to
+  the reply so the user hears why. A client that never claimed the capability is
+  never offered the edits and cannot propose them; a stored edit that carries
+  them is withheld from such a client when the conversation is replayed.
 - **Extending adds copies, never rewrites, and only the weeks offered.**
   `extend_plan` carries only a week count (1 or 2). The server previews each
   count with the same function the approval runs: every added day copies the day
@@ -457,6 +467,37 @@ per planned exercise, the options a person may be shown:
   and is applied with a warning that the app has not checked them against the
   log. The envelope refuses a coach-sourced proposal that contains one — the
   model does not get to call its numbers the user's.
+- **The coach's own numbers are bounded, not engine-derived.** Kai may add an
+  exercise, remove one, or set a row's sets, reps and weight on a day strictly
+  after today that has not been trained: targets for the next seven days,
+  additions and removals inside the 14-day window. This reverses the earlier rule
+  that a coach never writes a number; what replaces it is approval plus limits
+  the server computes, in
+  [`coach-edit-bounds.ts`](../src/domain/planning/coach-edit-bounds.ts), with
+  their own item schema (`coachEditItemSchema`) that a person's request cannot
+  carry. A row ends with 1 to 6 sets and reps from 1 to 30, lower number first;
+  a day keeps at most 30 working sets and at least one exercise; a muscle gets
+  at most 25 working sets in a plan week (primary target muscles); and the day
+  must still fit the user's session length. A limit refuses an edit only when
+  the edit pushes the figure over it, so trimming an already heavy day is always
+  allowed.
+- **A weight stays within 20% of what the engine would prescribe.** The anchor
+  is the progression engine's own output for that row from the user's logged
+  history (pain hold and effort applied), never the weight the row holds now, so
+  repeated edits cannot walk a weight away. With no history, or a row whose sets
+  are written one by one, the coach may not set a weight. When pain was flagged
+  the weight may not exceed the hold. An approved weight is stored as
+  `target_load_source = 'coach'` and the logger shows it as "Kai set this at
+  your request".
+- **Structure is protected.** Sets and removal are refused on a row inside a
+  superset or circuit and on a row with a written set sequence; an added exercise
+  never joins a group or lands between a group's members, and it comes only from
+  the candidate pool the planner offered for this user's equipment and
+  restrictions.
+- **Approval checks everything again.** The applier locks the cycle, requires
+  the same revision and context fingerprint, re-runs the limits and the plan
+  gates on the edited plan, and writes nothing if any fails, so editing a stored
+  proposal cannot get past them.
 
 ## Safety rules independent of AI
 

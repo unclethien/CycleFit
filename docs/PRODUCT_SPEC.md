@@ -490,6 +490,23 @@ and the editor's week groups all read these weeks.
   confirmation. The button reads "Approve new schedule" and the confirmation
   "Schedule updated." Online-only and applied against the reviewed revision,
   like a swap.
+- **Edit days** (asked of the coach, not in the menu): Kai adds an exercise to
+  a day, removes one, or sets a row's sets, reps and weight ("add face pulls to
+  Tuesday, 3 sets of 12", "make bench 4x6 at 82.5"). Only days after today that
+  have not been trained can change: targets for the next seven days, additions
+  and removals within the next 14. The review lists one line per change ("Add
+  Face Pull 3x12 on Tue", "Remove Shrug from Thu", "Bench Press: 4x6 at 82.5 kg
+  (was 3x8 at 80 kg)") and the button reads "Apply changes". Kai stays inside
+  fixed limits: 1 to 6 sets and 1 to 30 reps per exercise, 30 working sets in a
+  day, 25 working sets per muscle in a plan week, the user's session length, and
+  at least one exercise on every training day. A weight must be within 20% of
+  what the app would prescribe from the user's logged sets, and Kai cannot set
+  one for an exercise with no history; the workout then shows it as set at the
+  user's request, and the next session progresses from what was actually lifted.
+  An exercise inside a superset or circuit keeps its sets and place, and an
+  exercise with individually written sets keeps them. An edit past a limit is
+  refused with the reason, which Kai relays. Online-only and applied against the
+  reviewed revision, like a swap.
 - **Short on time**: before a workout starts, Today and the Start tab offer a
   one-off duration for that day alone. The user names the minutes they have and
   sees, before committing to anything, which whole blocks would be kept, which

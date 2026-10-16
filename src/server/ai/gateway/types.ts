@@ -325,6 +325,21 @@ export type CoachActionOffer =
       trainedDates: string[];
     }
   | {
+      kind: "day_edits";
+      /**
+       * Rows that may take a direct edit, each with what it may take. A row
+       * absent from the list may take none.
+       */
+      rows: CoachDayEditRow[];
+      /** The day offsets an exercise may be added to. */
+      addDays: number[];
+      /**
+       * The exercises an addition may name: the candidates the substitute offers
+       * list, so they are written once in the prompt and nowhere else.
+       */
+      addExerciseIds: string[];
+    }
+  | {
       kind: "target_option";
       optionId: string;
       plannedExerciseId: string;
@@ -340,6 +355,21 @@ export type CoachActionOffer =
       dayOffset: number;
       candidates: { exerciseId: string; name: string }[];
     };
+
+/** One planned row and the direct edits the server would accept for it. */
+export type CoachDayEditRow = {
+  plannedExerciseId: string;
+  exerciseName: string;
+  dayOffset: number;
+  /** Reps and weight may be edited. */
+  targets: boolean;
+  /** Sets may be edited too: the row is not in a group and has no written sets. */
+  sets: boolean;
+  /** The row may be taken off its day. */
+  remove: boolean;
+  /** The weights an edit may set, in the user's unit; absent when none may be set. */
+  load?: { min: number; max: number };
+};
 
 /**
  * Why an exercise carries no numeric option this turn.

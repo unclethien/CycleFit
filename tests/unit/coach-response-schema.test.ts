@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
 import {
   COACH_RESPONSE_SCHEMA_VERSION,
+  coachEditItemsOf,
   coachResponseJsonSchema,
   coachResponseSchema,
+  MAX_COACH_DAY_EDIT_ITEMS,
   MAX_COACH_NOTE_LENGTH,
   MAX_COACH_REPLY_LENGTH,
 } from "@/server/ai/schemas/coach-response";
@@ -19,6 +21,30 @@ import {
 
 const PLANNED = "0192f2c2-9f3a-7000-8000-00000000a001";
 const REPLACEMENT = "0192f2c2-9f3a-7000-8000-00000000e002";
+
+const removeItem = (plannedExerciseId: string) => ({
+  mode: "remove_exercise",
+  plannedExerciseId,
+});
+const targetsItem = (overrides: Record<string, unknown> = {}) => ({
+  mode: "coach_targets",
+  plannedExerciseId: PLANNED,
+  sets: null,
+  repMin: null,
+  repMax: null,
+  targetLoad: null,
+  ...overrides,
+});
+const addItem = (overrides: Record<string, unknown> = {}) => ({
+  mode: "add_exercise",
+  dayOffset: 3,
+  exerciseId: REPLACEMENT,
+  sets: 3,
+  repMin: 10,
+  repMax: 12,
+  targetLoad: null,
+  ...overrides,
+});
 
 function response(overrides: Record<string, unknown> = {}) {
   return {
@@ -57,6 +83,7 @@ describe("coachResponseSchema", () => {
         replacementExerciseId: REPLACEMENT,
       },
       { kind: "swap_days", firstDate: "2026-09-08", secondDate: "2026-09-15" },
+      { kind: "edit_days", items: [removeItem(PLANNED)] },
       {
         kind: "reschedule_days",
         assignments: [
@@ -556,5 +583,79 @@ describe("the whole-plan proposals", () => {
       throw new Error("expected a rewrite proposal");
     expect(parsed.data.proposal.wish?.length).toBeLessThanOrEqual(200);
     expect(parse({ kind: "rewrite_days", wish: "   " }).success).toBe(true);
+  });
+});
+
+describe("edit_days", () => {
+  const edit = (items: unknown[]) =>
+    coachResponseSchema.safeParse(response({ proposal: { kind: "edit_days", items } }));
+
+  it("accepts each of the three edits, with null for what stays", () => {
+    expect(
+      edit([
+        targetsItem({ sets: 4, repMin: 6, repMax: 8, targetLoad: 82.5 }),
+        addItem(),
+        removeItem(PLANNED),
+      ]).success,
+    ).toBe(true);
+  });
+
+  it("needs one edit and takes at most the cap", () => {
+    expect(edit([]).success).toBe(false);
+    expect(
+      edit(Array.from({ length: MAX_COACH_DAY_EDIT_ITEMS }, () => removeItem(PLANNED)))
+        .success,
+    ).toBe(true);
+    expect(
+      edit(
+        Array.from({ length: MAX_COACH_DAY_EDIT_ITEMS + 1 }, () => removeItem(PLANNED)),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("refuses a field an edit does not name, a missing one, and ids that are not uuids", () => {
+    expect(edit([{ ...removeItem(PLANNED), sets: 1 }]).success).toBe(false);
+    const { targetLoad: _targetLoad, ...incomplete } = targetsItem();
+    expect(edit([incomplete]).success).toBe(false);
+    expect(edit([removeItem("day-1-squat")]).success).toBe(false);
+    expect(edit([addItem({ exerciseId: "face-pull" })]).success).toBe(false);
+    expect(edit([{ mode: "user_explicit", plannedExerciseId: PLANNED }]).success).toBe(
+      false,
+    );
+  });
+
+  it("carries numbers beyond the coach's limits through, for the server to refuse", () => {
+    // A set too many is not worth failing a turn for: the server drops the
+    // proposal and the reply stays.
+    expect(edit([targetsItem({ sets: 9 })]).success).toBe(true);
+  });
+
+  it("turns the model's nulls into the plan's own edit items", () => {
+    const parsed = edit([
+      targetsItem({ sets: 4, targetLoad: 82.5 }),
+      addItem({ repMin: null, repMax: null }),
+      removeItem(PLANNED),
+    ]);
+    if (!parsed.success || parsed.data.proposal?.kind !== "edit_days")
+      throw new Error("expected day edits");
+
+    expect(coachEditItemsOf(parsed.data.proposal.items)).toEqual([
+      { mode: "coach_targets", plannedExerciseId: PLANNED, sets: 4, targetLoad: 82.5 },
+      {
+        mode: "add_exercise",
+        dayOffset: 3,
+        exerciseId: REPLACEMENT,
+        sets: 3,
+      },
+      { mode: "remove_exercise", plannedExerciseId: PLANNED },
+    ]);
+  });
+
+  it("refuses a whole list when an edit names nothing to change", () => {
+    const parsed = edit([removeItem(PLANNED), targetsItem()]);
+    if (!parsed.success || parsed.data.proposal?.kind !== "edit_days")
+      throw new Error("expected day edits");
+
+    expect(coachEditItemsOf(parsed.data.proposal.items)).toBeNull();
   });
 });
