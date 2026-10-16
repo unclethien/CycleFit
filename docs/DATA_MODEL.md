@@ -281,7 +281,9 @@ external_id text, unique(source_id, entity_type, external_id).
 `archived`), starts_on date, ends_on date (the last date the cycle's days
 cover: starts_on + 13 for a fortnight, a Sunday 12 to 18 days on for a first
 cycle — PRODUCT_SPEC §12; cycles stored under the earlier nearest-Sunday rule
-can end as soon as 10 or 11 days on; written from the days, never recomputed), goal text,
+can end as soon as 10 or 11 days on; written from the days, never recomputed,
+and moved only by an approved `extend`, which adds whole weeks up to 28 days in
+all), goal text,
 previous_cycle_id FK nullable, source enum(`manual`,`deterministic`,`ai`),
 plan_draft_id FK plan_drafts nullable (plan_drafts ships in the same phase —
 the AI first cycle moved ai_runs/plan_drafts into M2), approved_at
@@ -341,7 +343,7 @@ Rewriting the days ahead is the `rewrite` kind (the kind check, widened by
 [migration 0027](../drizzle/0027_rewrite-plan-change-kind.sql), admits `reset`,
 `skip`, `edit`, `swap` and `rewrite`; [migration 0028](../drizzle/0028_reschedule-plan-change-kind.sql)
 adds `reschedule`; [migration 0029](../drizzle/0029_widen-plan-change-kinds-and-load-source.sql)
-adds `end`, `delete` and `extend`; `end` is applied by approval, while approving `delete` or `extend` still
+adds `end`, `delete` and `extend`; `end` and `extend` are applied by approval, while approving `delete` still
 refuses with `unsupported_kind` and leaves the request pending: deleting a plan is the plan page's own action and
 the coach never records one). It is recorded, drafted and approved like
 a reset, and the [service](../src/server/services/plan-rewrite.ts) owns the
@@ -352,6 +354,9 @@ named, capturing a cycle revision first and advancing it after. Cancelling or
 withdrawing the request rejects the envelope. Drafting endpoint:
 [/api/cycles/[cycleId]/changes/rewrite](../src/app/api/cycles/[cycleId]/changes/rewrite/route.ts);
 how the days are planned is in [AI_ARCHITECTURE](./AI_ARCHITECTURE.md#rewrite-days-ahead).
+An `extend` request's payload carries `weeks` (1 or 2); the
+[service](../src/server/services/plan-extension.ts) appends the copied days after
+the last offset and moves `ends_on`, leaving every existing day untouched.
 A `reschedule` request carries `assignments` (`{date, from}` pairs) in its
 payload and moves only `workout_days.day_offset`, capturing a cycle revision
 first and advancing it after, exactly as a swap does; it has no UI outside the

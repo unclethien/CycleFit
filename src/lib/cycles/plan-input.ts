@@ -109,11 +109,13 @@ export type TrainingCycleStatus = (typeof TRAINING_CYCLE_STATUSES)[number];
 /**
  * The body cap of the routes that save a whole plan, above the 64 KiB default.
  *
- * A plan is sent whole, and the longest first cycle is nineteen days. Written
- * the way a trainer writes one — every day trained, seven exercises of four
- * individually written sets, a superset and notes of a sentence or two — that
- * body measures about 130 kB, twice the default. 256 KiB leaves it room to
- * grow by half again before a save is refused.
+ * A plan is sent whole, and the longest plan a save route takes is a draft of
+ * nineteen days, the longest first cycle. Written the way a trainer writes one
+ * — every day trained, seven exercises of four individually written sets, a
+ * superset and notes of a sentence or two — that body measures about 130 kB,
+ * twice the default. 256 KiB leaves it room to grow by half again before a save
+ * is refused. An active cycle may grow to 28 days through an extension, but that
+ * is applied on the server and never sent whole.
  */
 export const MAX_CYCLE_PLAN_BODY_BYTES = 256 * 1024;
 

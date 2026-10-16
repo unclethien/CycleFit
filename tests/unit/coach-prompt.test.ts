@@ -387,9 +387,10 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v11 lets a reset name the training day the plan opens with,
-    // so a reply is read against a different set of words than v10's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v11");
+    // produced it. v12 lets the coach extend a plan by whole weeks and shows a
+    // long plan's later days as one line each, so a reply is read against a
+    // different set of words than v11's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v12");
   });
 
   it("tells the coach a reset may carry a short wish, and that it is only a request", () => {
@@ -683,6 +684,7 @@ function denseOffers(
   loadFor: LoadShape = flatLoad,
   dayCount = 14,
   weekdays: readonly number[] = DENSE_WEEKDAYS,
+  rowDays = dayCount,
 ): { offers: CoachActionOffer[]; limits: CoachEditLimit[] } {
   const offers: CoachActionOffer[] = [
     { kind: "rest_today", available: true, reason: null },
@@ -703,12 +705,24 @@ function denseOffers(
       available: false,
       reason: "There is no day left in this plan to plan again.",
     },
+    // Both counts, each with the day the plan then ends on.
+    {
+      kind: "extend_plan",
+      available: true,
+      reason: null,
+      options: [
+        { weeks: 1, endsOn: denseDate(dayCount + 6) },
+        { weeks: 2, endsOn: denseDate(dayCount + 13) },
+      ],
+    },
     denseSwapOffer(dayCount, weekdays),
     denseRescheduleOffer(dayCount, weekdays),
   ];
   const limits: CoachEditLimit[] = [];
 
-  for (const row of denseRows(loadFor, denseTrainingDays(dayCount, weekdays))) {
+  // Edit offers reach a week ahead in production; a fixture may widen them to
+  // the days the coach reads in full, and no further.
+  for (const row of denseRows(loadFor, denseTrainingDays(rowDays, weekdays))) {
     const permission = editPermissionsFor(densePermissionInput(row));
     const at = {
       plannedExerciseId: row.plannedExerciseId,
@@ -832,6 +846,8 @@ function denseInput(
     loadFor?: LoadShape;
     dayCount?: number;
     weekdays?: readonly number[];
+    /** How many days carry edit offers; every day of the plan unless said. */
+    rowDays?: number;
   } & Partial<CoachReplyInput> = {},
 ): CoachReplyInput {
   const {
@@ -839,9 +855,10 @@ function denseInput(
     loadFor = flatLoad,
     dayCount = 14,
     weekdays = DENSE_WEEKDAYS,
+    rowDays = dayCount,
     ...overrides
   } = options;
-  const built = denseOffers(poolFor, loadFor, dayCount, weekdays);
+  const built = denseOffers(poolFor, loadFor, dayCount, weekdays, rowDays);
   return coachReplyInput({
     context: {
       ...coachContext,
@@ -865,6 +882,7 @@ type ParsedActions = {
   controls: [string, boolean, string?][];
   resetStarts?: string[];
   resetStartWith?: string[];
+  extend?: { weeks: number; endsOn: string }[];
   rows: {
     p: string;
     d: number;
@@ -965,6 +983,7 @@ describe("a production-shaped fortnight of offered actions", () => {
       ["reset_plan", true],
       ["end_plan", true],
       ["rewrite_days", false, "There is no day left in this plan to plan again."],
+      ["extend_plan", true],
     ]);
     // One entry per planned row, whatever it was offered: the row is where a
     // day, an exercise, its options and its candidates all belong together.
@@ -977,6 +996,7 @@ describe("a production-shaped fortnight of offered actions", () => {
         offer.kind === "reset_plan" ||
         offer.kind === "end_plan" ||
         offer.kind === "rewrite_days" ||
+        offer.kind === "extend_plan" ||
         offer.kind === "swap_days" ||
         offer.kind === "reschedule_days"
       )
@@ -1211,6 +1231,152 @@ describe("a production-shaped fortnight of offered actions", () => {
     // actually have; it is not a promise that every legal plan fits, and a
     // coach shown half a plan is worse than one that says it cannot answer.
     expect(fitted).toMatchObject({ ok: false, reason: "context_too_large" });
+  });
+});
+
+describe("a four-week plan in the prompt", () => {
+  const FOUR_WEEKS = 28;
+  /** Every day of the plan is read; edit offers cover the days read in full. */
+  const fourWeeks = (options: Parameters<typeof denseInput>[0] = {}) =>
+    denseInput({
+      dayCount: FOUR_WEEKS,
+      rowDays: 14,
+      poolFor: variedPool,
+      loadFor: variedLoad,
+      ...options,
+    });
+
+  it("shows the first fourteen days in full and every later day on one line", () => {
+    const prompt = userMessage(fourWeeks());
+    const plan = JSON.parse(dataBlock(prompt, "plan")) as {
+      days: { dayOffset: number; date: string; exercises: unknown[] }[];
+      later?: string[];
+    };
+
+    expect(plan.days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: 14 }, (_unused, offset) => offset),
+    );
+    expect(plan.later).toHaveLength(14);
+    // A date, a name and a count, in the order of the plan, and nothing a
+    // proposal could name: a later day has no ids to offer or to forge.
+    expect(plan.later![0]).toBe(`${denseDate(14)} · Full body C · 6 exercises`);
+    expect(plan.later![3]).toBe(`${denseDate(17)} · Rest · rest`);
+    for (const line of plan.later!) expect(line).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+    expect(plan.later!.at(-1)?.startsWith(denseDate(27))).toBe(true);
+  });
+
+  it("writes nothing extra for a plan that fits the window", () => {
+    const plan = dataBlock(userMessage(denseInput({ dayCount: 14 })), "plan");
+    expect(plan).not.toContain("later");
+    expect((JSON.parse(plan) as { days: unknown[] }).days).toHaveLength(14);
+  });
+
+  it("counts the window from the first day the coach is shown, not from the plan's start", () => {
+    const days = denseCycleDays(variedLoad, FOUR_WEEKS).slice(10);
+    const prompt = userMessage(
+      coachReplyInput({
+        context: {
+          ...coachContext,
+          today: denseDate(10),
+          cycle: { ...coachContext.cycle!, days },
+        },
+        offers: [],
+      }),
+    );
+    const plan = JSON.parse(dataBlock(prompt, "plan")) as {
+      days: { dayOffset: number }[];
+      later?: string[];
+    };
+
+    expect(plan.days[0]?.dayOffset).toBe(10);
+    expect(plan.days.at(-1)?.dayOffset).toBe(23);
+    expect(plan.later?.map((line) => line.slice(0, 10))).toEqual(
+      [24, 25, 26, 27].map(denseDate),
+    );
+  });
+
+  it("lists the weeks an extension may add, each with the day the plan then ends", () => {
+    const prompt = userMessage(fourWeeks());
+    const actions = offeredActions(prompt);
+
+    expect(actions.controls).toContainEqual(["extend_plan", true]);
+    expect(actions.extend).toEqual([
+      { weeks: 1, endsOn: denseDate(FOUR_WEEKS + 6) },
+      { weeks: 2, endsOn: denseDate(FOUR_WEEKS + 13) },
+    ]);
+  });
+
+  it("measures the longest plan at day 0 within the budget, with and without a conversation", () => {
+    const none = coachInputBytes(fourWeeks());
+    const talking = coachInputBytes(fourWeeks({ history: fullConversation() }));
+
+    // The window is fourteen days: shrinking it would be the response to this
+    // failing, and the budget itself is not the number to move.
+    expect(none).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
+    expect(talking).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
+    expect(talking).toBeGreaterThan(none);
+  });
+
+  it("is no larger than the varied 19-day plan by more than the one-line days cost", () => {
+    const nineteen = coachInputBytes(
+      denseInput({
+        dayCount: LONGEST_DENSE_CYCLE,
+        rowDays: 14,
+        poolFor: variedPool,
+        loadFor: variedLoad,
+      }),
+    );
+    const longest = coachInputBytes(fourWeeks());
+
+    // Five more full days a plan of nineteen reads in full, against nine
+    // lines of a name, a date and a count. The window holds the growth to what
+    // the lines and the wider swap offer cost.
+    expect(longest - nineteen).toBeLessThan(10_000);
+  });
+});
+
+describe("the extend offer in the prompt", () => {
+  const extend = (
+    options: { weeks: 1 | 2; endsOn: string }[],
+    reason: string | null = null,
+  ): CoachActionOffer => ({
+    kind: "extend_plan",
+    available: options.length > 0,
+    reason,
+    options,
+  });
+  const withOffers = (offers: CoachActionOffer[]) =>
+    userMessage(coachReplyInput({ offers }));
+
+  it("says nothing about extending until it is offered", () => {
+    expect(
+      withOffers([{ kind: "rest_today", available: true, reason: null }]),
+    ).not.toContain("extend_plan");
+  });
+
+  it("explains whole weeks, the cap and the weeks it may name, and says to name an end date", () => {
+    const prompt = withOffers([extend([{ weeks: 1, endsOn: "2026-10-25" }])]);
+    expect(prompt).toContain("extend_plan adds whole weeks");
+    expect(prompt).toContain("up to 28 days in all");
+    expect(prompt).toContain("extend lists the weeks you may propose");
+    expect(prompt).toContain("suggest a fresh plan");
+  });
+
+  it("lists only the weeks the server accepted, and the reason when none is", () => {
+    const one = offeredActions(
+      withOffers([extend([{ weeks: 1, endsOn: "2026-10-25" }])]),
+    );
+    expect(one.extend).toEqual([{ weeks: 1, endsOn: "2026-10-25" }]);
+
+    const closed = offeredActions(
+      withOffers([extend([], "A plan can run 28 days at most.")]),
+    );
+    expect(closed.controls).toContainEqual([
+      "extend_plan",
+      false,
+      "A plan can run 28 days at most.",
+    ]);
+    expect(closed.extend).toBeUndefined();
   });
 });
 

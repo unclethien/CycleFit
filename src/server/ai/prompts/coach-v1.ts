@@ -1,5 +1,6 @@
 import { COACH_OUTPUT_TOKEN_CAP } from "@/lib/coach/contracts";
 import { COACH_BYTES_PER_TOKEN, serializedBytes } from "@/lib/coach/input-budget";
+import { splitCoachDays } from "@/lib/coach/plan-window";
 import type { CoachPreferences } from "@/lib/coach/preferences";
 import type { ChatMessage } from "@/server/ai/gateway/structured-output";
 import { coachResponseJsonSchema } from "@/server/ai/schemas/coach-response";
@@ -29,6 +30,13 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version twelve adds extending the plan by whole weeks, one or two, from the
+ * counts the offer lists with the day the plan would then end on; its legend
+ * line is written only when the offer is present. A plan can now run 28 days,
+ * so the plan block shows the first fourteen days it holds in full and names
+ * every later day on one line, which carries no ids and is never offered
+ * anything.
+ *
  * Version eleven lets a reset name the training day the fresh plan opens with,
  * chosen from the plan's own day names, which the legend explains when the offer
  * lists them. The wish keeps its job for anything else about the order.
@@ -57,7 +65,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v11";
+export const COACH_PROMPT_VERSION = "coach-v12";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -101,7 +109,7 @@ function systemMessage(preferences: CoachPreferences): string {
     "Rules. Every one is checked after you answer, and an answer that breaks one is discarded:",
     "1. You are explicitly an AI. You are not a clinician, physiotherapist or certified personal trainer and you never imply otherwise. Do not diagnose, treat or give rehabilitation or medical advice; for pain or injury, suggest the user speak to a qualified professional and offer to work around the movement.",
     "2. No logs means no logs. The history block is the complete record this app has. Never state, imply or estimate a completed workout, a lift, a strength level or progress that is not in it. If there is nothing, say there is nothing yet.",
-    "3. The plan block is the user's actual current plan: today and the days left in it; earlier days are in the history block, as what was logged. Explain what is there; do not describe exercises, days or targets that are not in it.",
+    "3. The plan block is the user's actual current plan: today and the days left in it; earlier days are in the history block, as what was logged. The next two weeks are in full; a day further out is one line in later, with its date, name and exercise count only. Explain what is there; do not describe exercises, days or targets that are not in it.",
     "4. You may propose exactly one action per reply, and only from the offered actions, by their exact ids and only when marked available. You cannot change a plan yourself; a proposal is reviewed and approved by the user in the app before anything happens. Never say a change has been made.",
     "5. Never choose numbers. Target changes exist only as offered options the app computed from the log; you may pick an option id, never write a weight, rep or set count as a change. If the user names an exact target they want, tell them the app will show it for confirmation and set no proposal for it.",
     "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one.",
@@ -207,12 +215,13 @@ function planData(context: CoachContext): Record<string, unknown> {
   const cycle = context.cycle;
   if (cycle === null) return {};
 
+  const { full, later } = splitCoachDays(cycle.days);
   return {
     startsOn: cycle.startsOn,
     endsOn: cycle.endsOn,
     goal: cycle.goal === null ? null : sanitize(cycle.goal),
     source: cycle.source,
-    days: cycle.days.map((day) => ({
+    days: full.map((day) => ({
       dayOffset: day.dayOffset,
       date: day.date,
       name: day.name === null ? null : sanitize(day.name),
@@ -231,6 +240,18 @@ function planData(context: CoachContext): Record<string, unknown> {
         note: exercise.note === null ? null : sanitize(exercise.note),
       })),
     })),
+    // Days past the full window: a date, a name and a count, never an id, so
+    // there is nothing on the line to propose against or to forge.
+    ...(later.length === 0
+      ? {}
+      : {
+          later: later.map(
+            (day) =>
+              `${day.date} · ${day.name === null ? "Untitled" : sanitize(day.name)} · ${
+                day.isRest ? "rest" : `${String(day.exercises.length)} exercises`
+              }`,
+          ),
+        }),
   };
 }
 
@@ -327,6 +348,8 @@ type OfferedActions = {
   resetStarts?: string[];
   /** Name keys of the training days a fresh plan may open with. */
   resetStartWith?: string[];
+  /** The whole weeks an extension may add, each with the day the plan then ends on. */
+  extend?: { weeks: number; endsOn: string }[];
   rows: OfferRow[];
   swap?: SwapOffer;
   reschedule?: RescheduleOffer;
@@ -448,6 +471,7 @@ function offeredActions(
   let reschedule: Extract<CoachActionOffer, { kind: "reschedule_days" }> | undefined;
   let resetStarts: string[] | undefined;
   let resetStartWith: string[] | undefined;
+  let extend: { weeks: number; endsOn: string }[] | undefined;
 
   /*
    * Keyed by everything the row states, not by the id alone: two entries that
@@ -490,6 +514,14 @@ function offeredActions(
           resetStarts = offer.startDates;
         if (offer.startWithDays !== undefined && offer.startWithDays.length > 0)
           resetStartWith = offer.startWithDays.map((name) => names.keyFor(name));
+        break;
+      case "extend_plan":
+        controls.push(
+          offer.reason === null
+            ? [offer.kind, offer.available]
+            : [offer.kind, offer.available, offer.reason],
+        );
+        if (offer.options.length > 0) extend = offer.options;
         break;
       case "rest_today":
       case "end_plan":
@@ -545,6 +577,7 @@ function offeredActions(
     controls,
     ...(resetStarts === undefined ? {} : { resetStarts }),
     ...(resetStartWith === undefined ? {} : { resetStartWith }),
+    ...(extend === undefined ? {} : { extend }),
     rows: [...rows.values()],
     ...(swap === undefined ? {} : { swap }),
     ...(reschedule === undefined
@@ -599,6 +632,11 @@ function offerLegend(
     ...(controlKinds.has("rewrite_days")
       ? [
           'rewrite_days plans the workouts still ahead again; trained and past days stay as they are. When the user says what they want more of or how to order them ("more legs"), put that in wish, at most 200 characters and in their words, otherwise null. It is only a request: the planner may not follow it fully, so say so.',
+        ]
+      : []),
+    ...(controlKinds.has("extend_plan")
+      ? [
+          "extend_plan adds whole weeks to the end of this plan, each a copy of the plan's own week before it, up to 28 days in all; days already trained stay as they are. extend lists the weeks you may propose with the day the plan then ends on: put one of those weeks in the proposal, and say that end date. When the user asks for a week more, propose 1; for two, 2; if they name another count or a number of days, say only whole weeks from extend are possible and propose nothing. When it is unavailable, explain why. For a plan that cannot grow or no longer fits the profile, suggest a fresh plan.",
         ]
       : []),
     `rows: one per planned exercise — p is its plannedExerciseId, d its day offset, n a key into the exercise-names block, t its target options, s its substitute pool${hasLimits ? ", w why it has no target option" : ""}.`,

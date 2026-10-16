@@ -347,6 +347,28 @@ one the model names. The scope is
 [`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts), the
 generation [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 
+**Extend the plan**: an active plan can run longer by whole weeks, one or two,
+as long as it stays within 28 days. Every day added repeats the session on the
+same weekday a week earlier (a second week repeats the first), so the weekly
+rhythm and every week already trained stay as they were, and nothing already in
+the plan changes. The new days carry no target weights: their starting weights
+are seeded the same way a new plan's are, from the user's recent sessions. The
+review lists the days added ("Adds 7 days: …"), the date the plan then ends and
+says the weeks copy the one before; the button reads "Extend plan" and the toast
+"Plan extended". The longer plan must still pass the checks a generated plan
+passes against the user's current schedule, equipment and session length, so a
+week that no longer fits is refused rather than copied. It is online-only,
+waits for the device's queue and is applied against the reviewed revision; a
+workout set, a changed profile or an edited plan since the review closes the
+request. A queued start from a device that has not yet synced the longer plan
+is rejected as a conflict like any other plan change. The coach can propose it
+when the user asks for more weeks, naming only the counts the server offered.
+The review after the plan keeps reading the last 14 days, and the next plan
+starts on the day after the last day of the extended plan. Endpoint contract:
+docs/DATA_MODEL.md; the copy is
+[`extend-cycle.ts`](../src/domain/planning/extend-cycle.ts), the approval
+[`plan-extension.ts`](../src/server/services/plan-extension.ts).
+
 **Starting weights for a new plan.** A new plan's exercises start at the weight
 the user would be prescribed for them today. The planner never writes a load;
 after its plan passes the gates the server fills the rows that have none, from
@@ -382,7 +404,7 @@ start, so the second starts on a Monday and every cycle after it lines up with
 the calendar week: Monday 14, Tuesday 13, Wednesday 19, Thursday 18, Friday 17,
 Saturday 16, Sunday 15. Only the first cycle adjusts: a cycle started late from
 a review is still 14 days from that day. Cycles stored under the earlier
-nearest-Sunday rule run 11 to 17 days; every reader accepts 11 to 28 days
+nearest-Sunday rule run 11 to 17 days, and an extended plan runs up to 28; every reader accepts 11 to 28 days
 (`STORED_CYCLE_MIN_DAYS` to `STORED_CYCLE_MAX_DAYS`), so they still load, swap,
 skip, rewrite and review. A new first cycle is still 13 to 19 days
 (`FIRST_CYCLE_MIN_DAYS` to `FIRST_CYCLE_MAX_DAYS`): the write path checks it. A first cycle is one with no previous cycle, for a user who has never

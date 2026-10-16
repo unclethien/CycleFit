@@ -33,6 +33,7 @@ import {
   markOthersStale,
   markStale,
   PlanChangeRolledBack,
+  recheckWithinLock,
   resolveApproval,
   type RecordedPlanChange,
 } from "@/server/services/plan-change-approval";
@@ -50,6 +51,13 @@ import {
 import { endActiveCycleWithin } from "@/server/services/plan-ending";
 import { dayNameKey } from "@/domain/planning/start-with-day";
 import { countsAsTrained } from "@/domain/workouts/trained-session";
+import {
+  applyExtendWithin,
+  previewExtendDetails,
+  type ExtendFailure,
+  type ExtendPreviewDetails,
+  type PlanExtendedResult,
+} from "@/server/services/plan-extension";
 import {
   approveReplacementWithin,
   resetRefusal,
@@ -101,7 +109,8 @@ export type PlanControlPreview =
       kind: "end";
       /** Workouts that stay in the history, from the sessions the fingerprint covers. */
       loggedWorkouts: number;
-    });
+    })
+  | (PreviewBase & ExtendPreviewDetails & { kind: "extend" });
 
 type PlanControlFailure =
   | "not_found"
@@ -122,7 +131,11 @@ type PlanControlFailure =
   | "nothing_to_rewrite"
   | "workout_in_progress"
   | "trained_today"
-  | "invalid_start_date";
+  | "invalid_start_date"
+  | "not_onboarded"
+  | "too_long"
+  | "ended"
+  | "schedule_changed";
 
 export type PlanControlPreviewOutcome =
   | { ok: true; preview: PlanControlPreview }
@@ -153,6 +166,10 @@ const MESSAGES = {
     "You trained today, so a new plan can start tomorrow at the earliest. Ask Kai to start it tomorrow.",
   invalid_start_date:
     "That start day is no longer available. A new plan starts today or within the next 6 days.",
+  too_long: "A plan can run 28 days at most. Ask for a fresh plan to go further.",
+  ended: "This plan has already run its last day. Review it and plan the next one.",
+  schedule_changed:
+    "This plan no longer fits your schedule, equipment or session length, or cannot be repeated as it stands. Ask for a fresh plan instead.",
   context_changed: "The plan changed since you reviewed this move. Review it again.",
   not_pending: "That request was already decided.",
   availability_unconfirmed:
@@ -258,6 +275,18 @@ export async function previewPlanControl(
             loggedWorkouts: loggedWorkoutCount(context),
           },
         };
+      }
+      if (request.kind === "extend") {
+        // The schema requires the weeks on an extend; the check is for the types.
+        if (request.weeks !== 1 && request.weeks !== 2) return fail("invalid_request");
+        const extension = await previewExtendDetails(
+          tx,
+          userId,
+          context,
+          request.weeks,
+        );
+        if (!extension.ok) return fail(extension.reason);
+        return { ok: true, preview: { ...base, ...extension.details, kind: "extend" } };
       }
       if (request.kind === "rewrite") {
         const rewrite = previewRewriteDetails(context);
@@ -431,6 +460,7 @@ export type PlanEndedResult = {
 
 export type PlanChangeResult =
   | PlanEndedResult
+  | PlanExtendedResult
   | RestDayRotationResult
   | WorkoutDaySwapResult
   | WorkoutDayRescheduleResult
@@ -447,6 +477,7 @@ export type PlanControlApplyOutcome =
         | ReplacementFailure
         | EditFailure
         | RewriteFailure
+        | ExtendFailure
         | "context_changed"
         | "not_pending"
         | "availability_unconfirmed"
@@ -540,8 +571,9 @@ export async function applyRecordedPlanChange(
       return applyRewriteWithin(tx, userId, recorded, approval, now);
     case "end":
       return applyEndWithin(tx, userId, recorded, now);
-    case "delete":
     case "extend":
+      return applyExtendWithin(tx, userId, recorded, now);
+    case "delete":
       return fail("unsupported_kind");
     default: {
       const unhandled: never = kind;
@@ -549,44 +581,6 @@ export async function applyRecordedPlanChange(
       return fail("unsupported_kind");
     }
   }
-}
-
-/**
- * Re-checks a recorded end under the cycle's row lock.
- *
- * It is as stale-sensitive as any other kind: a set logged or a workout started
- * after the user read the card changes what ending means, so the revision and
- * the fingerprint are read again here and a difference closes the request.
- */
-async function recheckWithinLock(
-  tx: TransactionRunner,
-  recorded: RecordedPlanChange,
-  userId: string,
-  now: Date,
-): Promise<
-  | { ok: true; context: PlanControlContext }
-  | {
-      ok: false;
-      reason: "stale_revision" | "not_found" | "not_active" | "context_changed";
-    }
-> {
-  const loaded = await loadPlanControlContext(tx, {
-    userId,
-    cycleId: recorded.cycleId,
-    kind: "end",
-    expectedRevision: recorded.baseRevision,
-    now,
-    lock: true,
-  });
-  if (!loaded.ok) {
-    if (loaded.reason === "stale_revision") await markStale(tx, recorded, now);
-    return loaded;
-  }
-  if (loaded.context.contextHash !== recorded.contextHash) {
-    await markStale(tx, recorded, now);
-    return { ok: false, reason: "context_changed" };
-  }
-  return loaded;
 }
 
 /**
@@ -600,7 +594,7 @@ async function applyEndWithin(
   recorded: RecordedPlanChange,
   now: Date,
 ): Promise<PlanControlApplyOutcome> {
-  const checked = await recheckWithinLock(tx, recorded, userId, now);
+  const checked = await recheckWithinLock(tx, recorded, userId, now, "end");
   if (!checked.ok) return fail(checked.reason);
 
   const ended = await endActiveCycleWithin(tx, userId, recorded.cycleId, now, {

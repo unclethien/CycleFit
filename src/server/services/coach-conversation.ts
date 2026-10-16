@@ -11,6 +11,7 @@ import { coachInputByteBudget, fitHistoryToBudget } from "@/lib/coach/input-budg
 import { limitToEditWindow } from "@/lib/coach/plan-window";
 import { withCoachDefaults } from "@/lib/coach/preferences";
 import type { PlanChangeRequest } from "@/lib/cycles/plan-controls";
+import { EXTEND_WEEKS } from "@/domain/planning/extend-cycle";
 import { dayNameKey } from "@/domain/planning/start-with-day";
 import { resetStartDates, shiftDate } from "@/lib/cycles/start-date";
 import { getAiGateway } from "@/server/ai/gateway";
@@ -86,7 +87,7 @@ export type CoachMessageView = {
 
 /**
  * Every kind a recorded request can have, which is what a replayed turn can
- * show. Wider than what a turn records (an extend is recorded by a later
+ * show. Wider than what a turn records (a delete is recorded by a later
  * change): the capability gates below decide which of these a given client is
  * told about.
  */
@@ -469,64 +470,78 @@ async function offersFor(
   // A kind the client cannot show is not even previewed: an offer nobody can
   // display is budget spent on a proposal the model must be told not to make.
   const exitRequest = { expectedRevision: cycle.revision } as const;
-  const [rest, resetNow, resetLater, edits, swap, end, rewrite] = await Promise.all([
-    previewPlanControl(
-      userId,
-      cycle.id,
-      {
-        kind: "skip",
-        expectedRevision: cycle.revision,
-        requestedDate: assembled.context.today,
-      },
-      now,
-    ),
-    // A client that can show the day a plan starts on is offered the whole
-    // window, so today and tomorrow are asked separately: a day trained today
-    // closes today only, and the days after it stay open. Any other client's
-    // reset opens today, as it always did.
-    previewPlanControl(
-      userId,
-      cycle.id,
-      {
-        kind: "reset",
-        expectedRevision: cycle.revision,
-        ...(canChooseStart ? { startsOn: today } : {}),
-      },
-      now,
-    ),
-    canChooseStart
-      ? previewPlanControl(
-          userId,
-          cycle.id,
-          {
-            kind: "reset",
-            expectedRevision: cycle.revision,
-            startsOn: shiftDate(today, 1),
-          },
-          now,
-        )
-      : null,
-    computeEditOffers(userId, cycle.id, cycle.revision, now),
-    // Not even read for a client that could not show the result: the dates are
-    // the offer, and an offer nobody can display is budget spent on a proposal
-    // the model must then be told not to make. A reschedule offers the same
-    // dates from today on, so one read serves both.
-    canSwap || canReschedule
-      ? readSwapDayOptions(userId, cycle.id, cycle.revision, now)
-      : null,
-    clientCanShow("end", capabilities)
-      ? previewPlanControl(userId, cycle.id, { kind: "end", ...exitRequest }, now)
-      : null,
-    // The date is the server's today, never a value the model names.
-    clientCanShow("rewrite", capabilities)
-      ? previewPlanControl(
-          userId,
-          cycle.id,
-          { kind: "rewrite", ...exitRequest, requestedDate: assembled.context.today },
-          now,
-        )
-      : null,
-  ]);
+  const [rest, resetNow, resetLater, edits, swap, end, rewrite, ...extended] =
+    await Promise.all([
+      previewPlanControl(
+        userId,
+        cycle.id,
+        {
+          kind: "skip",
+          expectedRevision: cycle.revision,
+          requestedDate: assembled.context.today,
+        },
+        now,
+      ),
+      // A client that can show the day a plan starts on is offered the whole
+      // window, so today and tomorrow are asked separately: a day trained today
+      // closes today only, and the days after it stay open. Any other client's
+      // reset opens today, as it always did.
+      previewPlanControl(
+        userId,
+        cycle.id,
+        {
+          kind: "reset",
+          expectedRevision: cycle.revision,
+          ...(canChooseStart ? { startsOn: today } : {}),
+        },
+        now,
+      ),
+      canChooseStart
+        ? previewPlanControl(
+            userId,
+            cycle.id,
+            {
+              kind: "reset",
+              expectedRevision: cycle.revision,
+              startsOn: shiftDate(today, 1),
+            },
+            now,
+          )
+        : null,
+      computeEditOffers(userId, cycle.id, cycle.revision, now),
+      // Not even read for a client that could not show the result: the dates are
+      // the offer, and an offer nobody can display is budget spent on a proposal
+      // the model must then be told not to make. A reschedule offers the same
+      // dates from today on, so one read serves both.
+      canSwap || canReschedule
+        ? readSwapDayOptions(userId, cycle.id, cycle.revision, now)
+        : null,
+      clientCanShow("end", capabilities)
+        ? previewPlanControl(userId, cycle.id, { kind: "end", ...exitRequest }, now)
+        : null,
+      // The date is the server's today, never a value the model names.
+      clientCanShow("rewrite", capabilities)
+        ? previewPlanControl(
+            userId,
+            cycle.id,
+            { kind: "rewrite", ...exitRequest, requestedDate: assembled.context.today },
+            now,
+          )
+        : null,
+      // Each count the offer may list is previewed on its own, because what a week
+      // adds and where the plan then ends are the server's to state, and the model
+      // is only ever shown a count that preview accepted.
+      ...EXTEND_WEEKS.map((weeks) =>
+        clientCanShow("extend", capabilities)
+          ? previewPlanControl(
+              userId,
+              cycle.id,
+              { kind: "extend", ...exitRequest, weeks },
+              now,
+            )
+          : null,
+      ),
+    ]);
 
   // Edits reach a week ahead; the plan the coach reads is today and what is
   // left, so a row outside the window has neither an offer nor a reason.
@@ -551,6 +566,13 @@ async function offersFor(
       resetOffer(resetNow, resetLater, today, canChooseStart, startWithDays),
       ...(end === null ? [] : [controlOffer("end_plan", end)]),
       ...(rewrite === null ? [] : [controlOffer("rewrite_days", rewrite)]),
+      ...(extended.some((previewed) => previewed === null)
+        ? []
+        : [
+            extendOffer(
+              extended.flatMap((previewed) => (previewed ? [previewed] : [])),
+            ),
+          ]),
       ...(swap === null || !canSwap ? [] : [swapOffer(swap)]),
       ...(swap === null || !canReschedule ? [] : [rescheduleOffer(swap)]),
       // Edit offers carry their whole bundle in the option id; the draft records them.
@@ -658,6 +680,35 @@ function controlOffer(
   return previewed.ok
     ? { offer: { kind, available: true, reason: null }, preview: previewed.preview }
     : { offer: { kind, available: false, reason: previewed.message }, preview: null };
+}
+
+/**
+ * The extend offer: the counts of weeks the server would add right now, each
+ * with the day the plan would then end on. Available when any count is; when
+ * none is, the offer is listed with the reason the shortest extension was
+ * refused for, so the coach can say why a plan cannot grow.
+ *
+ * It carries no preview. The weeks the model names pick one of these, and
+ * `recordProposal` previews that exact count again before anything is recorded.
+ */
+function extendOffer(
+  previews: Awaited<ReturnType<typeof previewPlanControl>>[],
+): OfferWithPreview {
+  const options = previews.flatMap((previewed) =>
+    previewed.ok && previewed.preview.kind === "extend"
+      ? [{ weeks: previewed.preview.weeks, endsOn: previewed.preview.endsOn }]
+      : [],
+  );
+  const refused = previews.find((previewed) => !previewed.ok);
+  return {
+    offer: {
+      kind: "extend_plan",
+      available: options.length > 0,
+      reason: options.length > 0 || !refused || refused.ok ? null : refused.message,
+      options,
+    },
+    preview: null,
+  };
 }
 
 /**
@@ -769,10 +820,11 @@ function rescheduleOffer(
  * fails the turn.
  *
  * The one softer case is a whole-plan control (`reset_plan`, `end_plan`,
- * `rewrite_days`) that was offered and is currently unavailable. The model was
- * shown the server's reason and is told to explain it, so naming the control
- * anyway is a refusal rather than a forgery: the proposal is dropped, the reply
- * stays, and nothing is recorded. A reset's start day follows the same line: a
+ * `rewrite_days`, `extend_plan`) that was offered and is currently unavailable.
+ * The model was shown the server's reason and is told to explain it, so naming
+ * the control anyway is a refusal rather than a forgery: the proposal is dropped,
+ * the reply stays, and nothing is recorded. An extension whose weeks the offer
+ * did not list (two weeks on a plan with room for one) is the same refusal. A reset's start day follows the same line: a
  * day the turn listed is accepted, a day inside the window that was not listed
  * (today, after a workout today) drops the proposal, and a day outside the
  * window, or any day for a client that was never shown one, is forged. So is
@@ -801,6 +853,12 @@ function acceptProposal(
         return offer.kind === "end_plan" && offer.available;
       case "rewrite_days":
         return offer.kind === "rewrite_days" && offer.available;
+      case "extend_plan":
+        return (
+          offer.kind === "extend_plan" &&
+          offer.available &&
+          offer.options.some((option) => option.weeks === proposal.weeks)
+        );
       case "apply_target_option":
         return offer.kind === "target_option" && offer.optionId === proposal.optionId;
       case "substitute_exercise":
@@ -855,7 +913,9 @@ function acceptProposal(
     return { ok: false };
   }
   if (
-    (proposal.kind === "end_plan" || proposal.kind === "rewrite_days") &&
+    (proposal.kind === "end_plan" ||
+      proposal.kind === "rewrite_days" ||
+      proposal.kind === "extend_plan") &&
     offers.some(({ offer }) => offer.kind === proposal.kind)
   )
     return { ok: true, offer: null };
@@ -1043,6 +1103,38 @@ async function recordProposal(
       id: recordedReschedule.request.id,
       request: rescheduleRequest,
       preview: reschedulePreview,
+    };
+  }
+
+  /*
+   * An extension is previewed here for the same reason a swap is: the count of
+   * weeks is the model's choice among the offered ones, and the card must show
+   * what that count adds. A count the live plan refuses is never recorded.
+   */
+  if (proposal.kind === "extend_plan") {
+    const previewed = await previewPlanControl(
+      userId,
+      cycleId,
+      { kind: "extend", expectedRevision: cycle.revision, weeks: proposal.weeks },
+      now,
+    );
+    if (!previewed.ok || previewed.preview.kind !== "extend")
+      throw new CoachRepositoryError("conflict");
+    const extendPreview = previewed.preview;
+    const extendRequest: PlanChangeRequest = {
+      schemaVersion: 1,
+      requestId: uuidv7(),
+      cycleId,
+      kind: "extend",
+      expectedRevision: extendPreview.expectedRevision,
+      contextHash: extendPreview.contextHash,
+      weeks: extendPreview.weeks,
+    };
+    const recordedExtend = await recordPlanChangeRequest(userId, extendRequest);
+    return {
+      id: recordedExtend.request.id,
+      request: extendRequest,
+      preview: extendPreview,
     };
   }
 

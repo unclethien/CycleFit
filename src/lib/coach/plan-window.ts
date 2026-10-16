@@ -12,6 +12,13 @@
 /** Edit offers cover today and the six days after it. */
 export const EDIT_OFFER_WINDOW_DAYS = 7;
 
+/**
+ * How many days the coach is shown in full: today (or the plan's first day) and
+ * the thirteen after it. Later days of a longer plan are named, one line each,
+ * so a plan extended to four weeks costs about what a nineteen-day plan does.
+ */
+export const COACH_FULL_DAY_WINDOW_DAYS = 14;
+
 export function addDays(date: string, days: number): string {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
@@ -30,6 +37,22 @@ export function remainingCycleDays<T extends { date: string }>(
 ): T[] {
   if (cycle.status !== "active" || today > cycle.endsOn) return [...days];
   return days.filter((day) => day.date >= today);
+}
+
+/**
+ * The days the coach reads in full and the days it reads as one line, split at
+ * the full-day window counted from the first day it is shown. Order is kept.
+ */
+export function splitCoachDays<T extends { date: string }>(
+  days: readonly T[],
+): { full: T[]; later: T[] } {
+  const first = days[0];
+  if (first === undefined) return { full: [], later: [] };
+  const edge = addDays(first.date, COACH_FULL_DAY_WINDOW_DAYS);
+  return {
+    full: days.filter((day) => day.date < edge),
+    later: days.filter((day) => day.date >= edge),
+  };
 }
 
 /**

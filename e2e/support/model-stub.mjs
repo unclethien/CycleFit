@@ -62,7 +62,9 @@
  * names in turn, and the wish renames nothing, so the order the app ends up
  * with is the server's own doing. `propose_end`
  * proposes ending the plan, which the server offers whenever the plan is active
- * and no workout is running.
+ * and no workout is running. `propose_extend` proposes adding the scenario's
+ * `weeks` (one by default) to the end of the plan, a count the extend offer lists
+ * whenever the plan has room for it.
  *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
@@ -676,6 +678,17 @@ function answerFor(prompt, schemaName) {
             reply: scenario.reply,
             proposal: { kind: "end_plan" },
             proposalReason: "You asked to stop this plan.",
+          }),
+        ),
+      };
+    case "propose_extend":
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: { kind: "extend_plan", weeks: scenario.weeks ?? 1 },
+            proposalReason: "You asked for more weeks on this plan.",
           }),
         ),
       };

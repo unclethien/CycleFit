@@ -5,6 +5,7 @@ import {
   cyclePlanSchema,
   MAX_CYCLE_PLAN_BODY_BYTES,
   MAX_NOTE_LENGTH,
+  STORED_CYCLE_MAX_DAYS,
   type CyclePlan,
 } from "@/lib/cycles/plan-input";
 vi.mock("@/server/env", () => ({ env: { TRUSTED_PROXY_HOPS: 0 } }));
@@ -21,15 +22,16 @@ import { MAX_JSON_BODY_BYTES } from "@/server/http/request";
  */
 
 const DAYS = 19;
+const EXTENDED_DAYS = STORED_CYCLE_MAX_DAYS;
 const EXERCISES_PER_DAY = 7;
 const SETS = 4;
 const NOTE = "Control the lowering for three seconds, pause at the bottom, ".repeat(3);
 
-function heaviestPlan(): CyclePlan {
+function heaviestPlan(dayCount: number): CyclePlan {
   const plan = {
     startsOn: "2026-09-30",
     goal: NOTE.slice(0, 150),
-    days: Array.from({ length: DAYS }, (_unused, dayOffset) => {
+    days: Array.from({ length: dayCount }, (_unused, dayOffset) => {
       const groupId = uuidv7();
       return {
         dayOffset,
@@ -85,7 +87,7 @@ function heaviestPlan(): CyclePlan {
 
 describe("the largest generated 19-day plan", () => {
   it("fits the body cap of the cycle save routes with room to spare", () => {
-    const plan = heaviestPlan();
+    const plan = heaviestPlan(DAYS);
     expect(plan.days).toHaveLength(DAYS);
     expect(NOTE.slice(0, 150).length).toBeLessThanOrEqual(MAX_NOTE_LENGTH);
 
@@ -93,5 +95,18 @@ describe("the largest generated 19-day plan", () => {
     expect(MAX_CYCLE_PLAN_BODY_BYTES).toBeGreaterThan(MAX_JSON_BODY_BYTES);
     // Clear headroom: half again as much would still be accepted.
     expect(bytes * 1.5).toBeLessThan(MAX_CYCLE_PLAN_BODY_BYTES);
+  });
+
+  it("does not send a 28-day extended cycle through the save cap", () => {
+    // The save routes take a draft, at most the 19 days a first cycle runs. An
+    // active cycle grows to 28 days through an approved extension that the server
+    // appends itself, so a plan that long is never one request body. The cap is
+    // sized for the draft, so a dense 28-day plan is allowed to leave it less than
+    // the 1.5x headroom the draft has; it must still be under it.
+    const plan = heaviestPlan(EXTENDED_DAYS);
+    expect(plan.days).toHaveLength(EXTENDED_DAYS);
+
+    const bytes = new TextEncoder().encode(JSON.stringify(plan)).length;
+    expect(bytes).toBeLessThan(MAX_CYCLE_PLAN_BODY_BYTES);
   });
 });

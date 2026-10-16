@@ -1010,6 +1010,77 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("Kai extends by a week", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "More weeks");
+      await onboard(page);
+      // The plan onboarding generated, lived as it is: a generated plan is one
+      // the gates accept, so a week copied from it is too.
+      await page.getByTestId("activate-cycle").click();
+      await expect(page).toHaveURL(/\/today/, { timeout: 20_000 });
+
+      const shape = () =>
+        withPool(async (pool) => {
+          const cycle = await pool.query<{ id: string; ends_on: string }>(
+            "select id, ends_on::text as ends_on from training_cycles where status = 'active'",
+          );
+          const row = cycle.rows[0]!;
+          const days = await pool.query<{ count: string }>(
+            "select count(*) from workout_days where cycle_id = $1",
+            [row.id],
+          );
+          return {
+            cycleId: row.id,
+            endsOn: row.ends_on,
+            dayCount: Number(days.rows[0]!.count),
+          };
+        });
+      const before = await shape();
+      const activated = (await planState(before.cycleId)).revision;
+
+      await useScenario({
+        kind: "propose_extend",
+        weeks: 1,
+        reply: "I can add a week to this plan.",
+      });
+      await askFromPlan(page, "Add a week to my plan");
+
+      await expect(page.getByTestId("coach-proposal")).toBeVisible({ timeout: 60_000 });
+      // The coach was offered the control and the weeks it may name.
+      expect(await lastPrompt()).toContain("extend_plan");
+      // What the plan gains is the server's own line, not the model's reply.
+      await expect(page.getByTestId("extend-adds")).toContainText("Adds 7 days");
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveText(
+        "Extend plan",
+      );
+      // Intent only: no day was added and the revision has not moved.
+      expect(await shape()).toEqual(before);
+      expect(await planState(before.cycleId)).toEqual({
+        revision: activated,
+        requests: [{ status: "pending", kind: "extend" }],
+      });
+
+      await page.getByTestId("coach-proposal-approve").click();
+
+      await expect(page.getByTestId("toast")).toHaveText("Plan extended", {
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+      const after = await shape();
+      expect(after.dayCount).toBe(before.dayCount + 7);
+      const endsOn = new Date(`${before.endsOn}T00:00:00Z`);
+      endsOn.setUTCDate(endsOn.getUTCDate() + 7);
+      expect(after.endsOn).toBe(endsOn.toISOString().slice(0, 10));
+      const applied = await planState(before.cycleId);
+      expect(applied.revision).toBe(activated + 1);
+      expect(applied.requests).toEqual([{ status: "applied", kind: "extend" }]);
+    } finally {
+      await useScenario({ kind: "not_json" });
+      await authenticator.dispose();
+    }
+  });
+
   test("says so when the model is down, and the plan still works without it", async ({
     page,
   }) => {

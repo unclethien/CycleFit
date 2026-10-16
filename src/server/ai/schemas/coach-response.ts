@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
 import {
+  extendWeeksSchema,
   SCHEDULE_WISH_MAX_LENGTH,
   scheduleWishSchema,
 } from "@/lib/cycles/plan-controls";
@@ -131,6 +132,15 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
     startWith: modelStartWithSchema,
   }),
   z.strictObject({ kind: z.literal("end_plan") }),
+  z.strictObject({
+    kind: z.literal("extend_plan"),
+    /**
+     * Whole weeks to add to the end of the plan, one of the counts the extend
+     * offer lists (each with the day the plan then ends on). Checked against
+     * that list by the server; a count it never listed is not recorded.
+     */
+    weeks: extendWeeksSchema,
+  }),
   z.strictObject({
     kind: z.literal("rewrite_days"),
     /**

@@ -372,7 +372,8 @@ async function buildTodayPlan(
   // Before it starts or after it ends there is no "today" in this cycle. The
   // offset is not clamped: clamping would show the last day's workout every day
   // for as long as nobody built the next cycle. The end is the cycle's own —
-  // a first cycle runs eleven to nineteen days (DATA_MODEL.md).
+  // a stored cycle runs eleven to nineteen days when first made and may grow
+  // to twenty-eight through an extension (DATA_MODEL.md).
   if (dayOffset < 0 || dayOffset >= dayCountOf(cycle.startsOn, cycle.endsOn))
     return null;
 

@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import {
+  ExtendPreviewDetails,
   ReschedulePreviewDetails,
   ResetPreviewDetails,
   SkipPreviewDetails,
@@ -10,6 +11,7 @@ import {
 } from "@/features/cycles/plan-change-preview";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import type {
+  ExtendPreview,
   ReschedulePreview,
   ResetPreview,
   RestDayPreview,
@@ -283,6 +285,77 @@ describe("plan change previews", () => {
     const line = screen.getByTestId("reset-asked-for");
     expect(line.textContent).toBe("Asked for: start with <b>Pull</b>");
     expect(line.querySelector("b")).toBeNull();
+  });
+});
+
+describe("ExtendPreviewDetails", () => {
+  const extend = (overrides: Partial<ExtendPreview> = {}): ExtendPreview => ({
+    ...base,
+    kind: "extend",
+    weeks: 1,
+    currentEndsOn: "2026-10-18",
+    endsOn: "2026-10-25",
+    dayCount: 18,
+    days: [
+      { dayOffset: 11, date: "2026-10-19", name: "Pull", isRest: false },
+      { dayOffset: 12, date: "2026-10-20", name: null, isRest: true },
+      { dayOffset: 13, date: "2026-10-21", name: "Legs", isRest: false },
+    ],
+    ...overrides,
+  });
+
+  it("counts every day it adds and lists the workouts by weekday and date", () => {
+    render(<ExtendPreviewDetails preview={extend()} testId="days" />);
+
+    expect(screen.getByTestId("extend-adds").textContent).toBe("Adds 3 days:");
+    const days = screen.getByTestId("days").textContent ?? "";
+    expect(days).toContain(`Pull: ${dayDate("2026-10-19", 0)}`);
+    expect(days).toContain(`Legs: ${dayDate("2026-10-21", 0)}`);
+    expect(days).not.toContain("2026-");
+  });
+
+  it("says when the plan then ends in the same words as every other date", () => {
+    render(<ExtendPreviewDetails preview={extend()} />);
+
+    expect(screen.getByTestId("extend-ends").textContent).toBe(
+      `The plan then ends ${dayDate("2026-10-25", 0)}.`,
+    );
+  });
+
+  it("reads a single day in the singular, and a week of rest without a list", () => {
+    const { unmount } = render(
+      <ExtendPreviewDetails
+        preview={extend({
+          days: [{ dayOffset: 11, date: "2026-10-19", name: "Pull", isRest: false }],
+        })}
+      />,
+    );
+    expect(screen.getByTestId("extend-adds").textContent).toBe("Adds 1 day:");
+    unmount();
+
+    render(
+      <ExtendPreviewDetails
+        preview={extend({
+          days: [{ dayOffset: 11, date: "2026-10-19", name: null, isRest: true }],
+        })}
+        testId="days"
+      />,
+    );
+    expect(screen.getByTestId("extend-adds").textContent).toBe("Adds 1 day.");
+    expect(screen.getByTestId("days").children).toHaveLength(0);
+  });
+
+  it("names tomorrow in words when an added day falls on it", () => {
+    render(
+      <ExtendPreviewDetails
+        preview={extend({
+          days: [{ dayOffset: 11, date: "2026-10-15", name: "Pull", isRest: false }],
+        })}
+        testId="days"
+      />,
+    );
+
+    expect(screen.getByTestId("days").textContent).toContain("Pull: tomorrow");
   });
 });
 
