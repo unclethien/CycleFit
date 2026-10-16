@@ -26,13 +26,13 @@ import {
 /**
  * How long the first cycle runs from this date, and why.
  *
- * A first cycle ends on the nearest Sunday, so the user is told the length and
- * the end before the plan is written rather than finding a 17-day cycle on
- * Today afterwards.
+ * A first cycle ends on the first Sunday at least 13 days out, so the user is
+ * told the length and the end before the plan is written rather than finding a
+ * 19-day cycle on Today afterwards.
  */
 function firstCycleNote(startsOn: string): string {
   if (!z.iso.date().safeParse(startsOn).success) {
-    return "Your first cycle runs to the nearest Sunday, so the next one starts on a Monday.";
+    return "Your first cycle runs to the first Sunday at least 13 days out, so the next one starts on a Monday.";
   }
   const dayCount = firstCycleDayCount(startsOn);
   const through = `Your first cycle runs ${String(dayCount)} days, through ${dayDate(startsOn, dayCount - 1)}`;

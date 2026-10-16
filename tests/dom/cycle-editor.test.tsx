@@ -1736,6 +1736,15 @@ describe("cycle editor on a cycle's real length", () => {
     expect(note).toContain("changes made only to earlier days are lost");
   });
 
+  it("lays a 19-day first cycle out as a five-day lead-in and two full weeks", () => {
+    renderEditor(firstCycleDraft("2026-09-02", "2026-09-20", 19));
+
+    expect(screen.getByTestId("day-card-18")).toBeDefined();
+    expect(screen.queryByTestId("day-card-19")).toBeNull();
+    expect(weekHeads()).toEqual(["Week 1", "Week 2", "Week 3"]);
+    expect(weekSizes()).toEqual([5, 7, 7]);
+  });
+
   it("lays an 11-day first cycle out as a four-day lead-in and one full week", () => {
     renderEditor(firstCycleDraft("2026-08-27", "2026-09-06", 11));
 
@@ -1751,6 +1760,18 @@ describe("cycle editor on a cycle's real length", () => {
     expect(screen.getByTestId("cycle-length-note").textContent).toBe(
       "14 days from the start date.",
     );
+  });
+
+  it("re-lays a first-cycle draft from the new length, 19 days on a Wednesday", () => {
+    // Friday 4 September runs seventeen days; Wednesday 9 September, nineteen.
+    renderEditor(firstCycleDraft("2026-09-04", "2026-09-20", 17));
+
+    fireEvent.change(screen.getByTestId("starts-on-input"), {
+      target: { value: "2026-09-09" },
+    });
+
+    expect(screen.getByTestId("day-card-18")).toBeDefined();
+    expect(weekSizes()).toEqual([5, 7, 7]);
   });
 
   it("re-lays a first-cycle draft by weekday when a new start date changes its length", async () => {
@@ -1796,14 +1817,14 @@ describe("cycle editor on a cycle's real length", () => {
   });
 
   it("leaves the days where they are when a new start date keeps the length", () => {
-    renderEditor(firstCycleDraft("2026-09-02", "2026-09-13", 12));
+    renderEditor(firstCycleDraft("2026-09-02", "2026-09-20", 19));
 
-    // Another Wednesday: still twelve days, so nothing moves.
+    // Another Wednesday: still nineteen days, so nothing moves.
     fireEvent.change(screen.getByTestId("starts-on-input"), {
       target: { value: "2026-09-09" },
     });
 
-    expect(weekSizes()).toEqual([5, 7]);
+    expect(weekSizes()).toEqual([5, 7, 7]);
     expect((screen.getByTestId("day-name-0") as HTMLInputElement).value).toBe("Wed");
   });
 });

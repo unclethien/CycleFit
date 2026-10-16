@@ -1,4 +1,4 @@
-import { FIRST_CYCLE_MAX_DAYS, FIRST_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
+import { STORED_CYCLE_MAX_DAYS, STORED_CYCLE_MIN_DAYS } from "@/lib/cycles/plan-input";
 
 export type SwapDay = {
   id: string;
@@ -79,12 +79,12 @@ function sortedDays(days: readonly SwapDay[]): SwapDay[] {
 /**
  * The rows have to be a complete, distinct schedule from offset 0 to the
  * cycle's last to index by offset: fourteen days, or a first cycle's eleven to
- * seventeen.
+ * nineteen.
  */
 function isCompleteSchedule(days: readonly SwapDay[]): boolean {
   return (
-    days.length >= FIRST_CYCLE_MIN_DAYS &&
-    days.length <= FIRST_CYCLE_MAX_DAYS &&
+    days.length >= STORED_CYCLE_MIN_DAYS &&
+    days.length <= STORED_CYCLE_MAX_DAYS &&
     days.every((day, index) => day.dayOffset === index && Boolean(day.id)) &&
     new Set(days.map((day) => day.id)).size === days.length
   );

@@ -320,19 +320,19 @@ loads and training max in an exercise's settings are typed and read in the
 user's own unit and stored as kilograms.
 
 **Cycle length.** Every cycle is 14 days except a user's first. Weeks start on
-Monday, and the first cycle ends on the Sunday nearest its fourteenth day, so
-the second starts on a Monday and every cycle after it lines up with the
-calendar week. With one to three days left in the start week the first cycle
-stretches (Friday 17, Saturday 16, Sunday 15); with four to six it shortens
-(Tuesday 13, Wednesday 12, Thursday 11); a Monday start is 14. Only the first
-cycle adjusts: a cycle started late from a review is still 14 days from that
-day. A first cycle is one with no previous cycle, for a user who has never
+Monday, and the first cycle ends on the first Sunday at least 13 days from its
+start, so the second starts on a Monday and every cycle after it lines up with
+the calendar week: Monday 14, Tuesday 13, Wednesday 19, Thursday 18, Friday 17,
+Saturday 16, Sunday 15. Only the first cycle adjusts: a cycle started late from
+a review is still 14 days from that day. Cycles stored under the earlier
+nearest-Sunday rule run 11 to 17 days; every reader accepts 11 to 19 days, so
+they still load, swap, skip, rewrite and review. A first cycle is one with no previous cycle, for a user who has never
 completed one — onboarding's draft, a manual first plan and the replacement
 after a reset alike (`isFirstCycle` in `src/server/repositories/cycle-editor.ts`).
 The rule lives in `src/lib/cycles/cycle-length.ts`; the server refuses a write
 of the wrong length (`wrong_cycle_length`) and derives the end date from the
-days written. Drafts written before the rule existed keep their 14 days and can
-still be started as they are. In the editor, a new start date that changes a
+days written. Drafts written under an earlier rule keep their length and can
+still be saved and started as they are while their start date is unchanged. In the editor, a new start date that changes a
 first-cycle draft's length rebuilds every day by weekday from the plan's last
 week, so edits made only to earlier days are dropped; the editor's length note
 says so before the date is changed.

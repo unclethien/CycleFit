@@ -193,7 +193,7 @@ describe("generateFirstCycle", () => {
     expect(cycle?.planDraftId).toBe(drafted?.id);
   });
 
-  it("plans through the nearest Sunday and trains only on the weekdays the user offered", async () => {
+  it("plans to a Sunday at least 13 days out and trains only on the weekdays the user offered", async () => {
     const cycleId = await generate();
 
     const [row] = await db
@@ -211,6 +211,7 @@ describe("generateFirstCycle", () => {
     expect(new Set(days.map((day) => day.dayOffset)).size).toBe(dayCount);
     expect(dayCountOf(row?.startsOn as string, row?.endsOn as string)).toBe(dayCount);
     expect(new Date(`${row?.endsOn as string}T00:00:00Z`).getUTCDay()).toBe(0);
+    expect(dayCount).toBeGreaterThanOrEqual(13);
 
     const training = days.filter((day) => !day.isRest);
     for (const week of planWeeks(dayCount)) {
@@ -235,7 +236,9 @@ describe("generateFirstCycle", () => {
 
     it.each([
       ["a Monday", "2026-09-28", 14, "2026-10-11"],
-      ["a Wednesday", "2026-09-30", 12, "2026-10-11"],
+      ["a Tuesday", "2026-09-29", 13, "2026-10-11"],
+      ["a Wednesday", "2026-09-30", 19, "2026-10-18"],
+      ["a Thursday", "2026-10-01", 18, "2026-10-18"],
       ["a Friday", "2026-10-02", 17, "2026-10-18"],
     ])(
       "%s start stores %i days ending %s",
@@ -256,6 +259,97 @@ describe("generateFirstCycle", () => {
         expect(days).toHaveLength(dayCount);
       },
     );
+
+    it.each([
+      ["a Wednesday", "2026-09-30", 19],
+      ["a Thursday", "2026-10-01", 18],
+    ])(
+      "a model's plan for %s start passes the gates at %i days",
+      async (_day, startsOn, dayCount) => {
+        setAiGatewayForTests(new FakeGateway({ runs: aiRunWriter }));
+
+        const outcome = await generateFirstCycle(userId, { startsOn });
+        if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+        expect(outcome.source).toBe("ai");
+
+        const days = await db
+          .select({ dayOffset: workoutDays.dayOffset })
+          .from(workoutDays)
+          .where(eq(workoutDays.cycleId, outcome.cycleId));
+        expect(days).toHaveLength(dayCount);
+        const [drafted] = await draftsOf();
+        const [stored] = await db
+          .select({ payload: planDrafts.payload })
+          .from(planDrafts)
+          .where(eq(planDrafts.id, drafted?.id ?? ""));
+        expect((stored?.payload as PlanDraftPayload).days).toHaveLength(dayCount);
+      },
+    );
+  });
+
+  describe("for a user who has finished a cycle", () => {
+    /** A Wednesday: a first-cycle plan from here is nineteen days, to 2026-11-01. */
+    const WEDNESDAY = "2026-10-14";
+
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(`${WEDNESDAY}T12:00:00Z`));
+      await db.insert(trainingCycles).values({
+        id: uuidv7(),
+        userId,
+        status: "completed",
+        startsOn: "2026-08-24",
+        endsOn: "2026-09-06",
+        source: "manual",
+      });
+    });
+
+    async function storedLength(cycleId: string): Promise<number> {
+      const days = await db
+        .select({ dayOffset: workoutDays.dayOffset })
+        .from(workoutDays)
+        .where(eq(workoutDays.cycleId, cycleId));
+      const [row] = await db
+        .select({ startsOn: trainingCycles.startsOn, endsOn: trainingCycles.endsOn })
+        .from(trainingCycles)
+        .where(eq(trainingCycles.id, cycleId));
+      expect(dayCountOf(row?.startsOn as string, row?.endsOn as string)).toBe(
+        days.length,
+      );
+      return days.length;
+    }
+
+    it("sizes a reset's replacement as a first cycle: 19 days from a Wednesday", async () => {
+      const live = uuidv7();
+      await db.insert(trainingCycles).values({
+        id: live,
+        userId,
+        status: "active",
+        startsOn: "2026-10-05",
+        endsOn: "2026-10-18",
+        source: "manual",
+      });
+
+      const outcome = await generateFirstCycle(userId, {
+        replacement: true,
+        startsOn: WEDNESDAY,
+      });
+      if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+      expect(await storedLength(outcome.cycleId)).toBe(19);
+      const [replacement] = await db
+        .select({ status: trainingCycles.status, endsOn: trainingCycles.endsOn })
+        .from(trainingCycles)
+        .where(eq(trainingCycles.id, outcome.cycleId));
+      expect(replacement).toEqual({ status: "draft", endsOn: "2026-11-01" });
+    });
+
+    it("still plans fourteen days when nothing is being reset", async () => {
+      const outcome = await generateFirstCycle(userId, { startsOn: WEDNESDAY });
+      if (!outcome.ok || outcome.existing) throw new Error("expected a new cycle");
+
+      expect(await storedLength(outcome.cycleId)).toBe(14);
+    });
   });
 
   it("starts the cycle on the user's calendar day, not on UTC's", async () => {

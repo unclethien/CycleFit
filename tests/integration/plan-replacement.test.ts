@@ -268,7 +268,7 @@ describe("planning the replacement", () => {
     expect((await storedRequest(requestId)).draftId).toBe(replacement?.planDraftId);
     expect((await storedRequest(requestId)).status).toBe("pending");
     // Nothing was finished before the reset, so the replacement is still a
-    // first cycle and ends on the nearest Sunday.
+    // first cycle and ends on the first Sunday 13 days or more out.
     expect(
       dayCountOf(replacement?.startsOn as string, replacement?.endsOn as string),
     ).toBe(firstCycleDayCount(replacement?.startsOn as string));

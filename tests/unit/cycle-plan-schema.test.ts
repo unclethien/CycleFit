@@ -58,8 +58,8 @@ describe("cycle shape", () => {
     expect(cyclePlanSchema.safeParse(validPlan()).success).toBe(true);
   });
 
-  it.for([11, 12, 13, 15, 16, 17])(
-    "accepts a first cycle of %i days, which ends on the nearest Sunday",
+  it.for([11, 12, 13, 15, 16, 17, 18, 19])(
+    "accepts a stored cycle of %i days, new first cycles being 13 to 19",
     (dayCount) => {
       expect(
         cyclePlanSchema.safeParse(emptyCyclePlan("2026-09-07", dayCount)).success,
@@ -67,7 +67,7 @@ describe("cycle shape", () => {
     },
   );
 
-  it.for([10, 18])("refuses %i days, outside any cycle's length", (dayCount) => {
+  it.for([10, 20])("refuses %i days, outside any cycle's length", (dayCount) => {
     expect(
       cyclePlanSchema.safeParse(emptyCyclePlan("2026-09-07", dayCount)).success,
     ).toBe(false);

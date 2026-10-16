@@ -749,11 +749,15 @@ describe("templateFirstCycle naming the exact lift", () => {
   });
 });
 
-describe("templateFirstCycle for a first cycle through the nearest Sunday", () => {
+describe("templateFirstCycle for a first cycle through a Sunday", () => {
   it.each([
+    ["2026-09-08", 13],
+    ["2026-09-09", 19],
+    ["2026-09-10", 18],
+    ["2026-09-11", 17],
+    // Cycles written under the earlier nearest-Sunday rule.
     ["2026-09-09", 12],
     ["2026-09-10", 11],
-    ["2026-09-11", 17],
   ])("lays a %s start across %i days by weekday", (startsOn, dayCount) => {
     const input = profile({ availableDays: [1, 3, 5], workoutsPerWeek: 3 });
     const draft = templateFirstCycle(input, POOL, startsOn, dayCount);

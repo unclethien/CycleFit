@@ -51,6 +51,24 @@ describe("relayWeekByWeekday", () => {
     expect(days[10]?.name).toBe("Mon");
   });
 
+  it("lays a Wednesday start's nineteen days from the last full week", () => {
+    const days = relayWeekByWeekday(
+      wednesdayPlan().days,
+      "2026-09-02",
+      "2026-09-09",
+      19,
+      mintId,
+    );
+
+    expect(days.map((day) => day.dayOffset)).toEqual([...Array(19).keys()]);
+    // Wednesday 9 September: the Mondays are offsets 5 and 12.
+    expect(days[5]?.name).toBe("Mon");
+    expect(days[12]?.name).toBe("Mon");
+    expect(
+      cyclePlanSchema.safeParse({ startsOn: "2026-09-09", goal: null, days }).success,
+    ).toBe(true);
+  });
+
   it("keeps the first copy's ids and re-keys later copies with their groups", () => {
     const days = relayWeekByWeekday(
       wednesdayPlan().days,

@@ -98,7 +98,7 @@ async function addExercise(page: Page, dayIndex: number): Promise<void> {
  * Returns the cycle's id and the start date the server gave it, so a journey
  * can prove afterwards that a move changed the schedule and not the dates.
  *
- * A first cycle runs to the nearest Sunday, so its length and its plan weeks
+ * A first cycle runs to the first Sunday at least 13 days out, so its length and its plan weeks
  * follow the weekday the suite runs on. `regularCycle` puts a finished cycle
  * behind the user first, which makes this one fourteen days with weeks from
  * today, for the journeys that take a rest day from later in today's week.

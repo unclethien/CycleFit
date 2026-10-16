@@ -1662,7 +1662,8 @@ describe("the model's fortnight after a first cycle of another length", () => {
   }
 
   it.each([
-    { startsOn: "2026-08-26", length: 12 },
+    { startsOn: "2026-08-19", length: 19 },
+    { startsOn: "2026-08-20", length: 18 },
     { startsOn: "2026-08-21", length: 17 },
   ])(
     "shows the planner the window's week and writes fourteen days ($length-day cycle)",

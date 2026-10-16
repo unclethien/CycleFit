@@ -38,23 +38,23 @@ export async function withPool<T>(work: (pool: Pool) => Promise<T>): Promise<T> 
 }
 
 /**
- * How long a first cycle starting on `startsOn` runs: through the nearest
- * Sunday, so the next one starts on a Monday.
+ * How long a first cycle starting on `startsOn` runs: through the first
+ * Sunday at least 13 days out, so the next one starts on a Monday.
  *
  * Written out as a table on purpose, so the browser journeys check the app's
  * rule against the product decision rather than against the app's own code.
  */
 export function expectedFirstCycleDays(startsOn: string): number {
   // Sunday first, as getUTCDay counts.
-  const DAYS_BY_START_WEEKDAY = [15, 14, 13, 12, 11, 17, 16];
+  const DAYS_BY_START_WEEKDAY = [15, 14, 13, 19, 18, 17, 16];
   return DAYS_BY_START_WEEKDAY[new Date(`${startsOn}T00:00:00Z`).getUTCDay()]!;
 }
 
 /**
  * How many days the plan in the editor has.
  *
- * A first cycle ends on the nearest Sunday, so its length depends on the
- * weekday the suite runs on (11 to 17 days). Journeys count the day cards the
+ * A first cycle ends on the first Sunday at least 13 days out, so its length
+ * depends on the weekday the suite runs on (13 to 19 days). Journeys count the day cards the
  * editor rendered rather than assuming a fortnight.
  */
 export async function editorDayCount(page: Page): Promise<number> {

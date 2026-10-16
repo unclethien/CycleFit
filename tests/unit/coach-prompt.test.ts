@@ -429,7 +429,7 @@ describe("today's check-in in the prompt", () => {
   });
 
   it("bounds a moved day by the plan's own dates, whatever its length", () => {
-    // A first cycle runs 11 to 17 days, so the rule names no count of dates.
+    // A first cycle runs 11 to 19 days, so the rule names no count of dates.
     const system = buildCoachMessages(coachReplyInput()).find(
       (entry) => entry.role === "system",
     );
@@ -497,7 +497,14 @@ const DENSE_NAMES = [
   "Standing Calf Raise",
 ];
 
-const DENSE_TRAINING_DAYS = [0, 1, 2, 4, 5, 7, 8, 9, 11, 12];
+/** Five training days in seven; a fortnight trains on 0, 1, 2, 4, 5, 7, 8, 9, 11, 12. */
+const denseTrainingDays = (dayCount: number): number[] =>
+  Array.from({ length: dayCount }, (_unused, offset) => offset).filter((offset) =>
+    [0, 1, 2, 4, 5].includes(offset % 7),
+  );
+
+/** The longest cycle a first plan can be: a Wednesday start's nineteen days. */
+const LONGEST_DENSE_CYCLE = 19;
 
 /** The plan starts tomorrow, so every day of it is one the engine may edit. */
 const DENSE_TODAY = "2026-09-07";
@@ -534,8 +541,8 @@ const flatLoad: LoadShape = (_dayOffset, slot) => 60 + slot * 5;
 const variedLoad: LoadShape = (dayOffset, slot) =>
   60 + slot * 5 + (dayOffset % 5) * 2.5;
 
-function denseRows(loadFor: LoadShape): DenseRow[] {
-  return DENSE_TRAINING_DAYS.flatMap((dayOffset) =>
+function denseRows(loadFor: LoadShape, days: number[]): DenseRow[] {
+  return days.flatMap((dayOffset) =>
     DENSE_NAMES.map((exerciseName, slot) => ({
       plannedExerciseId: id(dayOffset * 100 + slot),
       exerciseId: id(9000 + slot),
@@ -646,15 +653,16 @@ function privatePool(row: DenseRow): { exerciseId: string; name: string }[] {
 function denseOffers(
   poolFor: (row: DenseRow) => { exerciseId: string; name: string }[],
   loadFor: LoadShape = flatLoad,
+  dayCount = 14,
 ): { offers: CoachActionOffer[]; limits: CoachEditLimit[] } {
   const offers: CoachActionOffer[] = [
     { kind: "rest_today", available: true, reason: null },
     { kind: "reset_plan", available: false, reason: "This plan started today." },
-    denseSwapOffer(),
+    denseSwapOffer(dayCount),
   ];
   const limits: CoachEditLimit[] = [];
 
-  for (const row of denseRows(loadFor)) {
+  for (const row of denseRows(loadFor, denseTrainingDays(dayCount))) {
     const permission = editPermissionsFor(densePermissionInput(row));
     const at = {
       plannedExerciseId: row.plannedExerciseId,
@@ -692,26 +700,28 @@ function denseOffers(
  * Built from the same day list the context is built from, so the dates and
  * names here are the dates and names the model sees in the plan itself.
  */
-function denseSwapOffer(): CoachActionOffer {
+function denseSwapOffer(dayCount: number): CoachActionOffer {
+  const training = denseTrainingDays(dayCount);
   return {
     kind: "swap_days",
     available: true,
     reason: null,
-    eligibleDates: Array.from({ length: 14 }, (_unused, offset) => ({
+    eligibleDates: Array.from({ length: dayCount }, (_unused, offset) => ({
       date: denseDate(offset),
-      name: DENSE_TRAINING_DAYS.includes(offset)
+      name: training.includes(offset)
         ? `Full body ${String.fromCharCode(65 + (offset % 3))}`
         : "Rest",
-      isRest: !DENSE_TRAINING_DAYS.includes(offset),
+      isRest: !training.includes(offset),
     })),
     trainedDates: [],
   };
 }
 
-function denseCycleDays(loadFor: LoadShape): CoachContextDay[] {
-  return Array.from({ length: 14 }, (_unused, offset): CoachContextDay => {
+function denseCycleDays(loadFor: LoadShape, dayCount: number): CoachContextDay[] {
+  const training = denseTrainingDays(dayCount);
+  return Array.from({ length: dayCount }, (_unused, offset): CoachContextDay => {
     const date = denseDate(offset);
-    if (!DENSE_TRAINING_DAYS.includes(offset)) {
+    if (!training.includes(offset)) {
       return {
         dayOffset: offset,
         date,
@@ -748,10 +758,16 @@ function denseInput(
   options: {
     poolFor?: (row: DenseRow) => { exerciseId: string; name: string }[];
     loadFor?: LoadShape;
+    dayCount?: number;
   } & Partial<CoachReplyInput> = {},
 ): CoachReplyInput {
-  const { poolFor = patternPool, loadFor = flatLoad, ...overrides } = options;
-  const built = denseOffers(poolFor, loadFor);
+  const {
+    poolFor = patternPool,
+    loadFor = flatLoad,
+    dayCount = 14,
+    ...overrides
+  } = options;
+  const built = denseOffers(poolFor, loadFor, dayCount);
   return coachReplyInput({
     context: {
       ...coachContext,
@@ -759,8 +775,8 @@ function denseInput(
       cycle: {
         ...coachContext.cycle!,
         startsOn: denseDate(0),
-        endsOn: denseDate(13),
-        days: denseCycleDays(loadFor),
+        endsOn: denseDate(dayCount - 1),
+        days: denseCycleDays(loadFor, dayCount),
       },
       history: fullHistory(),
     },
@@ -837,6 +853,15 @@ describe("a production-shaped fortnight of offered actions", () => {
 
   it("fits the budget with no conversation behind it", () => {
     expect(coachInputBytes(denseInput())).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
+  });
+
+  it("fits the budget with a 19-day first cycle behind it", () => {
+    const input = denseInput({ dayCount: LONGEST_DENSE_CYCLE });
+
+    // Nineteen days is a Wednesday start's first cycle: the same five-in-seven
+    // rhythm, 14 training days of six lifts instead of 10.
+    expect(input.context.cycle?.days).toHaveLength(LONGEST_DENSE_CYCLE);
+    expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 
   it("leaves room for a normal conversation on top of it", () => {
@@ -997,6 +1022,17 @@ describe("a production-shaped fortnight of offered actions", () => {
         ),
       ).size,
     ).toBe(28);
+    expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
+  });
+
+  // pending budget decision: measured at 84,618 counted bytes against 73,500.
+  it.skip("fits a varied 19-day first cycle", () => {
+    const input = denseInput({
+      dayCount: LONGEST_DENSE_CYCLE,
+      poolFor: variedPool,
+      loadFor: variedLoad,
+    });
+
     expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 

@@ -56,8 +56,8 @@ export type GateContext = {
   startsOn: string;
   /**
    * How many days this cycle must have: fourteen, or a first cycle's length
-   * through its nearest Sunday (`cycleDayCount`). Absent means fourteen, which
-   * is every next cycle's.
+   * through its first Sunday at least thirteen days out (`cycleDayCount`).
+   * Absent means fourteen, which is every next cycle's.
    */
   dayCount?: number;
   profile: PlannerProfile;

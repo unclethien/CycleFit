@@ -2,21 +2,30 @@ import {
   CYCLE_DAY_COUNT,
   FIRST_CYCLE_MAX_DAYS,
   FIRST_CYCLE_MIN_DAYS,
+  STORED_CYCLE_MAX_DAYS,
+  STORED_CYCLE_MIN_DAYS,
   WEEK_DAY_COUNT,
 } from "./plan-input";
 
-export { FIRST_CYCLE_MAX_DAYS, FIRST_CYCLE_MIN_DAYS };
+export {
+  FIRST_CYCLE_MAX_DAYS,
+  FIRST_CYCLE_MIN_DAYS,
+  STORED_CYCLE_MAX_DAYS,
+  STORED_CYCLE_MIN_DAYS,
+};
 
 /**
  * How long a cycle is, and how its days fall into plan weeks.
  *
- * Every cycle is fourteen days except the first. A first cycle ends on the
- * Sunday nearest its fourteenth day, so the one after it starts on a Monday and
- * every later cycle lines up with the calendar week:
- * with one to three days left in the start week it stretches to 15-17 days,
- * with four to six it shortens to 11-13, and a Monday start is the ordinary
- * fourteen. The length is decided once, when the cycle is written; everything
- * that reads a cycle afterwards takes it from the cycle's own dates.
+ * Every cycle is fourteen days except the first, and a plan that replaces an
+ * untouched first one. A first cycle ends on the first Sunday at least thirteen
+ * days from its start, so the one after it starts on a Monday and every later
+ * cycle lines up with the calendar week: a Monday start is the ordinary
+ * fourteen, a Tuesday start thirteen, and a Wednesday to Sunday start runs
+ * 19 down to 15 days. The length is decided once, when the cycle is written;
+ * everything that reads a cycle afterwards takes it from the cycle's own dates,
+ * and accepts the 11 to 19 days that cycles written under the earlier
+ * nearest-Sunday rule and this one can have (`STORED_CYCLE_MIN_DAYS`).
  *
  * Plan weeks are counted back from the end: the last seven days are a week, the
  * seven before them another, and whatever is left at the front is a short
@@ -41,17 +50,17 @@ function daysLeftInWeek(startsOn: string): number {
 }
 
 /**
- * The first cycle's length for a start date: through the nearest Sunday.
+ * The first cycle's length for a start date: through the first Sunday at least
+ * `FIRST_CYCLE_MIN_DAYS` days out.
  *
- * A Monday start leaves a whole week and is fourteen days. Otherwise the start
- * week's remainder is added to one full week when it is long (four to six
- * days) and to two when it is short (one to three), whichever lands closer to
- * fourteen.
+ * The start week's remainder is added to one full week when that reaches
+ * thirteen days (a Monday or Tuesday start), and to two otherwise.
  */
 export function firstCycleDayCount(startsOn: string): number {
-  const left = daysLeftInWeek(startsOn);
-  if (left === WEEK_DAY_COUNT) return CYCLE_DAY_COUNT;
-  return left >= 4 ? left + WEEK_DAY_COUNT : left + CYCLE_DAY_COUNT;
+  const withOneWeek = daysLeftInWeek(startsOn) + WEEK_DAY_COUNT;
+  return withOneWeek >= FIRST_CYCLE_MIN_DAYS
+    ? withOneWeek
+    : withOneWeek + WEEK_DAY_COUNT;
 }
 
 /** A cycle's length: the first-cycle rule for a first cycle, fourteen otherwise. */

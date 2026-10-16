@@ -180,6 +180,19 @@ describe("layWeekOntoCycle", () => {
     expect(days[16]?.name).toBe("Upper");
   });
 
+  it("lays a Wednesday week onto a nineteen-day first cycle with unique group ids", () => {
+    // 2026-09-30 is a Wednesday; nineteen days run to Sunday 2026-10-18.
+    const days = layWeekOntoCycle(week().days, 19);
+
+    expect(days.map((day) => day.dayOffset)).toEqual(
+      Array.from({ length: 19 }, (_unused, index) => index),
+    );
+    expect(days[14]?.groups?.map((group) => group.id)).toEqual(["pair-a~3"]);
+    expect(days[18]?.name).toBe(days[4]?.name);
+    const ids = days.flatMap((day) => day.groups ?? []).map((group) => group.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("reads the week from a shifted start when the cycle opens on another weekday", () => {
     // The cycle starts two weekdays after the week did, so its day 0 is the
     // week's day 2.

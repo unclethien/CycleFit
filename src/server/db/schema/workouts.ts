@@ -177,7 +177,10 @@ export const trainingCycles = pgTable(
     status: trainingCycleStatus("status").notNull().default("draft"),
     revision: integer("revision").notNull().default(0),
     startsOn: date("starts_on").notNull(),
-    /** Inclusive: `starts_on + 13` for a fortnight, 10-16 for a first cycle. */
+    /**
+     * Inclusive: `starts_on + 13` for a fortnight. A first cycle runs +10 to +18
+     * as stored (+12 to +18 for new ones, through the first Sunday 13+ days out).
+     */
     endsOn: date("ends_on").notNull(),
     goal: text("goal"),
     previousCycleId: uuid("previous_cycle_id").references(
@@ -213,7 +216,7 @@ export const workoutDays = pgTable(
     cycleId: uuid("cycle_id")
       .notNull()
       .references(() => trainingCycles.id, { onDelete: "cascade" }),
-    /** 0-13 within the cycle. */
+    /** 0-13 within the cycle; a first cycle runs up to 0-18. */
     dayOffset: integer("day_offset").notNull(),
     name: text("name"),
     isRest: boolean("is_rest").notNull().default(false),

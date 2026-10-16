@@ -284,6 +284,22 @@ describe("the snapshot wire contract", () => {
     }).todayPlan!;
     expect(cycleDayCountOf(seventeen)).toBe(17);
 
+    const bound = (cycleDayCount: number) =>
+      workoutSnapshotSchema.safeParse({
+        ...populated,
+        todayPlan: { ...populated.todayPlan!, cycleDayCount },
+      }).success;
+    // Cycles of 11 to 19 days are stored: the earlier nearest-Sunday rule's 11
+    // and 12, and a new first cycle's 13 to 19.
+    expect([10, 11, 12, 18, 19, 20].map(bound)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+
     const { cycleDayCount: _omitted, ...legacy } = populated.todayPlan!;
     const cached = workoutSnapshotSchema.parse({ ...populated, todayPlan: legacy });
     expect(cached.todayPlan).not.toHaveProperty("cycleDayCount");

@@ -8,18 +8,21 @@ import {
   firstCycleDayCount,
   planWeekOf,
   planWeeks,
+  STORED_CYCLE_MAX_DAYS,
+  STORED_CYCLE_MIN_DAYS,
 } from "@/lib/cycles/cycle-length";
 import { cycleEndDate } from "@/lib/cycles/plan-input";
 
 /**
- * A first cycle ends on the nearest Sunday so the next one starts on a Monday.
- * One case per weekday, from the week of Monday 2026-09-28.
+ * A first cycle ends on the first Sunday at least 13 days from its start, so
+ * the next one starts on a Monday. One case per weekday, from the week of Monday
+ * 2026-09-28.
  */
 const WEEK = [
   { startsOn: "2026-09-28", weekday: "Monday", days: 14, endsOn: "2026-10-11" },
   { startsOn: "2026-09-29", weekday: "Tuesday", days: 13, endsOn: "2026-10-11" },
-  { startsOn: "2026-09-30", weekday: "Wednesday", days: 12, endsOn: "2026-10-11" },
-  { startsOn: "2026-10-01", weekday: "Thursday", days: 11, endsOn: "2026-10-11" },
+  { startsOn: "2026-09-30", weekday: "Wednesday", days: 19, endsOn: "2026-10-18" },
+  { startsOn: "2026-10-01", weekday: "Thursday", days: 18, endsOn: "2026-10-18" },
   { startsOn: "2026-10-02", weekday: "Friday", days: 17, endsOn: "2026-10-18" },
   { startsOn: "2026-10-03", weekday: "Saturday", days: 16, endsOn: "2026-10-18" },
   { startsOn: "2026-10-04", weekday: "Sunday", days: 15, endsOn: "2026-10-18" },
@@ -40,6 +43,27 @@ describe("firstCycleDayCount", () => {
     const counts = WEEK.map((day) => firstCycleDayCount(day.startsOn));
     expect(Math.min(...counts)).toBe(FIRST_CYCLE_MIN_DAYS);
     expect(Math.max(...counts)).toBe(FIRST_CYCLE_MAX_DAYS);
+    expect([FIRST_CYCLE_MIN_DAYS, FIRST_CYCLE_MAX_DAYS]).toEqual([13, 19]);
+  });
+
+  it("is never shorter than thirteen days and always ends on a Sunday, any date", () => {
+    for (let offset = 0; offset < 366; offset += 1) {
+      const startsOn = new Date(Date.UTC(2026, 0, 1) + offset * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const days = firstCycleDayCount(startsOn);
+      expect(days).toBeGreaterThanOrEqual(FIRST_CYCLE_MIN_DAYS);
+      expect(days).toBeLessThanOrEqual(FIRST_CYCLE_MAX_DAYS);
+      expect(new Date(`${cycleEndDate(startsOn, days)}T00:00:00Z`).getUTCDay()).toBe(0);
+    }
+  });
+});
+
+describe("stored cycle bounds", () => {
+  it("accept the 11 and 12 day cycles written under the earlier rule", () => {
+    expect([STORED_CYCLE_MIN_DAYS, STORED_CYCLE_MAX_DAYS]).toEqual([11, 19]);
+    expect(STORED_CYCLE_MIN_DAYS).toBeLessThan(FIRST_CYCLE_MIN_DAYS);
+    expect(STORED_CYCLE_MAX_DAYS).toBe(FIRST_CYCLE_MAX_DAYS);
   });
 });
 
@@ -110,6 +134,22 @@ describe("planWeeks", () => {
         [10, 16],
       ],
     ],
+    [
+      18,
+      [
+        [0, 3],
+        [4, 10],
+        [11, 17],
+      ],
+    ],
+    [
+      19,
+      [
+        [0, 4],
+        [5, 11],
+        [12, 18],
+      ],
+    ],
   ])("counts %i days back from the end", (dayCount, blocks) => {
     expect(planWeeks(dayCount)).toEqual(
       blocks.map(([first, last]) => ({ first, last })),
@@ -118,8 +158,8 @@ describe("planWeeks", () => {
 
   it("finds the week of every offset and nothing outside the cycle", () => {
     for (
-      let dayCount = FIRST_CYCLE_MIN_DAYS;
-      dayCount <= FIRST_CYCLE_MAX_DAYS;
+      let dayCount = STORED_CYCLE_MIN_DAYS;
+      dayCount <= STORED_CYCLE_MAX_DAYS;
       dayCount += 1
     ) {
       const weeks = planWeeks(dayCount);

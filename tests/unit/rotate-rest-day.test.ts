@@ -246,9 +246,9 @@ describe("same-week rest-day rotation", () => {
   it.each([
     { startsOn: "2026-02-30" },
     { today: "not-a-date" },
-    // Shorter than any first cycle, and longer than any.
+    // Shorter than any stored cycle, and longer than any.
     { days: input().days.slice(0, 10) },
-    { days: daysWithWorkouts([0, 1, 3], 18) },
+    { days: daysWithWorkouts([0, 1, 3], 20) },
     {
       days: [...input().days, { id: "extra", dayOffset: 15, name: null, isRest: true }],
     },
@@ -341,8 +341,32 @@ describe("rest-day rotation on a first cycle's length", () => {
     });
   });
 
+  it("keeps a nineteen-day cycle's lead-in week to its five days", () => {
+    // Wednesday 9 September to Sunday 27 September: offsets 0-4 lead in, 5-11
+    // and 12-18 are the full weeks.
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(WEDNESDAY, 19, [0, 2, 3, 12, 14, 16]),
+        today: dateAt(2, WEDNESDAY),
+      }),
+    ).toMatchObject({
+      ok: true,
+      preview: { weekStartOffset: 0, restDayId: "day-4" },
+    });
+    expect(
+      previewRestDayRotation({
+        ...firstCycle(WEDNESDAY, 19, [0, 2, 3, 12, 14, 16]),
+        today: dateAt(16, WEDNESDAY),
+      }),
+    ).toMatchObject({
+      ok: true,
+      preview: { weekStartOffset: 12, restDayId: "day-17" },
+    });
+  });
+
   it.each([
     { startsOn: WEDNESDAY, length: 12 },
+    { startsOn: WEDNESDAY, length: 19 },
     { startsOn: FRIDAY, length: 17 },
   ])("refuses the day after a $length-day cycle ends", ({ startsOn, length }) => {
     expect(

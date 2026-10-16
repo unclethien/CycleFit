@@ -267,7 +267,7 @@ export type RotatedPreviousCycle = {
 /**
  * The fourteen days of the reviewed cycle the next one is built from.
  *
- * A first cycle runs 11 to 17 days so that it ends on a Sunday; every cycle
+ * A first cycle runs 11 to 19 days so that it ends on a Sunday; every cycle
  * after it is a fortnight. The window always ends on the reviewed cycle's last
  * day: its last fourteen days when it has at least fourteen, or its last full
  * week twice when it is shorter, the second copy re-keying its groups (`~2`) so

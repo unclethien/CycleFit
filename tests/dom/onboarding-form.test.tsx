@@ -556,8 +556,10 @@ describe("onboarding form", () => {
     }
 
     const cases = [
-      { startsOn: next(3), days: 12, explained: true },
+      { startsOn: next(3), days: 19, explained: true },
+      { startsOn: next(4), days: 18, explained: true },
       { startsOn: next(5), days: 17, explained: true },
+      { startsOn: next(2), days: 13, explained: true },
       { startsOn: next(1), days: 14, explained: false },
     ];
 

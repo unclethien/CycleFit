@@ -259,7 +259,7 @@ export async function activateDraftCycle(
     return { ok: false, reason: "invalid" } as const;
   }
 
-  // The schema accepts any cycle length from eleven to seventeen days; the
+  // The schema accepts any cycle length from eleven to nineteen days; the
   // cycle's own dates say which one this is. A day missing from the end would
   // otherwise activate and leave /today with nothing to schedule.
   if (persistedPlan.data.days.length !== dayCountOf(cycle.startsOn, cycle.endsOn)) {

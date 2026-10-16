@@ -165,8 +165,9 @@ substitute_exercise|finish_session|checkin|flag_pain|abandon_session`).
   in an offline cold start, and `progress` (finished sessions in the cycle,
   week streak) for the Today screen's cycle card. `progress` carries a Zod
   `.default()` so a snapshot cached before it existed still reads. Optional
-  `cycleDayCount` is the active cycle's length (a first cycle runs 11 to 17
-  days, PRODUCT_SPEC §12); a snapshot cached before it existed reads as 14. Each planned
+  `cycleDayCount` is the active cycle's length (a first cycle runs 13 to 19
+  days, 11 to 17 for one stored earlier, PRODUCT_SPEC §12); a snapshot cached
+  before it existed reads as 14. Each planned
   exercise also carries `prescription` — the progression engine's next
   prescription (`docs/PROGRESSION_ENGINE.md`), computed server-side from several
   sessions the snapshot does not ship, in the user's unit with the unit

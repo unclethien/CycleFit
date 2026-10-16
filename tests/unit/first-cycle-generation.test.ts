@@ -216,7 +216,7 @@ describe("first-cycle frequency generation", () => {
     expect(stubs.insert.mock.calls[1]![0]).toMatchObject({ status: "draft" });
   });
 
-  describe("a first cycle ends on the nearest Sunday", () => {
+  describe("a first cycle ends on the first Sunday at least 13 days out", () => {
     beforeEach(() => {
       // A Saturday, so both starts below are within the thirty-day window.
       vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-26T12:00:00Z") });
@@ -228,8 +228,12 @@ describe("first-cycle frequency generation", () => {
 
     it.each([
       ["2026-09-28", 14],
-      ["2026-09-30", 12],
+      ["2026-09-29", 13],
+      ["2026-09-30", 19],
+      ["2026-10-01", 18],
       ["2026-10-02", 17],
+      ["2026-10-03", 16],
+      ["2026-10-04", 15],
     ])("a template plan starting %s stores %i days", async (startsOn, dayCount) => {
       expect(await generateFirstCycle("user-id", { startsOn })).toMatchObject({
         ok: true,
@@ -271,8 +275,8 @@ describe("first-cycle frequency generation", () => {
       expect(
         await generateFirstCycle("user-id", { startsOn: "2026-09-30" }),
       ).toMatchObject({ ok: true, source: "ai" });
-      expect(model.mock.calls[0]![0]).toMatchObject({ dayCount: 12 });
-      expect(stubs.create.mock.calls[0]![1].days).toHaveLength(12);
+      expect(model.mock.calls[0]![0]).toMatchObject({ dayCount: 19 });
+      expect(stubs.create.mock.calls[0]![1].days).toHaveLength(19);
     });
 
     it("plans fourteen days once the user has finished a cycle", async () => {

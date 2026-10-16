@@ -262,9 +262,9 @@ describe("a first cycle written through OmniRouter", () => {
     expect(cycle?.planDraftId).toBe(draft?.id);
 
     // The model was asked for seven days and the stored plan is the whole
-    // first cycle, through the nearest Sunday: every later date is the app's
-    // copy of the week's day on the same weekday, written before anything
-    // downstream — gates, diff, draft — ever saw the answer.
+    // first cycle, through the first Sunday at least 13 days out: every later
+    // date is the app's copy of the week's day on the same weekday, written
+    // before anything downstream — gates, diff, draft — ever saw the answer.
     const stored = storedPlanDraftSchema.parse(draft?.payload);
     const dayCount = firstCycleDayCount(cycle!.startsOn);
     expect(stored.days).toHaveLength(dayCount);
