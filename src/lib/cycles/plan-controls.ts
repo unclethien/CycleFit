@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
+import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 /**
  * The two exact dates a swap exchanges.
@@ -22,7 +22,21 @@ const swapDates = z.tuple([z.iso.date(), z.iso.date()]);
 const rescheduleAssignments = z
   .array(z.strictObject({ date: z.iso.date(), from: z.iso.date() }))
   .min(2)
-  .max(FIRST_CYCLE_MAX_DAYS);
+  .max(STORED_CYCLE_MAX_DAYS);
+
+export const SCHEDULE_WISH_MAX_LENGTH = 200;
+
+/**
+ * What a lifter asked a fresh plan to do about its order, in their own words
+ * ("start with Pull"). Short on purpose: it is a nudge to the planner's
+ * ordering, not a second place to describe a plan, and it reaches a model, so
+ * every character is one more an instruction could hide in.
+ */
+export const scheduleWishSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(SCHEDULE_WISH_MAX_LENGTH);
 
 /** The server derives mapping and context; clients cannot submit either as a preview. */
 export const planControlPreviewSchema = z
@@ -105,6 +119,12 @@ export const planChangeRequestSchema = z
      * propose later.
      */
     assignments: rescheduleAssignments.optional(),
+    /**
+     * The schedule wish a reset carries to the planner, recorded with the
+     * intent so drafting, and drafting again, plans the same request the user
+     * saw rather than whatever the conversation says later.
+     */
+    wish: scheduleWishSchema.optional(),
   })
   .superRefine((request, ctx) => {
     if (request.kind === "skip" && (!request.requestedDate || request.draftId)) {
@@ -154,6 +174,12 @@ export const planChangeRequestSchema = z
       ctx.addIssue({
         code: "custom",
         message: "Only a reschedule accepts assignments.",
+      });
+    }
+    if (request.kind !== "reset" && request.wish !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reset accepts a schedule wish.",
       });
     }
     if (request.kind === "edit" && !request.draftId) {

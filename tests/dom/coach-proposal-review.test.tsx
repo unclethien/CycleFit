@@ -625,6 +625,27 @@ describe("CoachProposalReview", () => {
     });
   });
 
+  it("says what the lifter asked of the replacement, before and after it is drafted", async () => {
+    const user = renderReview({ ...resetProposal(), wish: "start with Pull" });
+
+    expect(screen.getByTestId("reset-asked-for").textContent).toBe(
+      "Asked for: start with Pull",
+    );
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+    await screen.findByTestId("coach-proposal-replacement");
+
+    // Still on screen beside the replacement it is to be read against.
+    expect(screen.getByTestId("reset-asked-for").textContent).toBe(
+      "Asked for: start with Pull",
+    );
+  });
+
+  it("shows no request line for a reset that carried no wish", () => {
+    renderReview(resetProposal());
+
+    expect(screen.queryByTestId("reset-asked-for")).toBeNull();
+  });
+
   it("cannot approve while this device still has something queued", () => {
     sync.state = {
       initialized: true,

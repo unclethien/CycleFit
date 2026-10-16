@@ -31,7 +31,9 @@ import type {
  *
  * Version nine adds the reschedule action: a rearrangement of the days still
  * ahead, proposed as the full set of dates that change. Rule 6 now says it is
- * offered when listed, and the offers carry one more block.
+ * offered when listed, and the offers carry one more block. A reset may also
+ * carry a short wish about the order of the fresh plan, which the controls
+ * legend explains and says is only a request.
  *
  * Version eight stops sending the stored effort scale in the profile block: no
  * screen sets it any more, so the model has nothing to say about it. No rule
@@ -228,7 +230,7 @@ function planData(context: CoachContext): Record<string, unknown> {
  * movement pattern's pool — around ninety options and three hundred and sixty
  * candidates. Written as prose, each one repeated the exercise name, the day
  * and the whole "proposal kind …" instruction, and the offers alone came to
- * about 64 kB of a 72 kB budget: an ordinary turn was refused before the model
+ * about 64 kB of the 72 kB budget of the day: an ordinary turn was refused before the model
  * was ever called. The instructions are the same instructions every time, so
  * they are said once above the data instead of once per candidate.
  *
@@ -540,7 +542,7 @@ function offerLegend(
 ): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
-    "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile. An unavailable one is a boundary to explain, never a proposal.",
+    "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile; when the user asks for a fresh plan and says how its days should be ordered (\"start with Pull\"), put that in the proposal's wish, short and in their words, otherwise wish is null. The wish asks only for the new plan's order: it is passed on as a request, a standard plan may not follow it, so say so and that a reschedule can adjust the days afterwards. An unavailable one is a boundary to explain, never a proposal.",
     `rows: one per planned exercise — p is its plannedExerciseId, d its day offset, n a key into the exercise-names block, t its target options, s its substitute pool${hasLimits ? ", w why it has no target option" : ""}.`,
     "t: [optionId, mode, text key for what it sets]. Propose one with kind apply_target_option and that optionId. Mode keep leaves the targets as they are; prescribed applies the app's computed next targets. The third field is a key in text, holding the app's own description of that option — read it as this option's description, not a number for you to alter or restate as your own.",
     "s: the key in pools of the exercises that row may be replaced by; pools maps that key to [exerciseId, name key] entries. Propose one with kind substitute_exercise naming that row's own p and that exerciseId. Rows offered an identical list share one pool entry to save space, and sharing means nothing more: a candidate is offered only to a row whose s names its pool, and to no other row. An exerciseId from another pool, or an exercise named anywhere else in this prompt, is not offered here.",

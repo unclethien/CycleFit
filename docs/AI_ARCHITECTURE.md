@@ -217,8 +217,16 @@ versioned individual set targets; the runtime reader retains v1 compatibility.
 The strict wire schema is generated from
 [`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
 owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
-historical filename (`prompt_version` `first-cycle-v10`). Group/per-set business rules still run in domain validation
+historical filename (`prompt_version` `first-cycle-v11`). Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
+
+A reset can carry a schedule wish (`reset_plan.wish`, 1-200 trimmed characters,
+or null), recorded on the `reset` request and read back when the replacement is
+drafted, including each time it is drafted again. It reaches `generateFirstCycle`
+as `wish`, the planner as `PlanGenerationInput.scheduleWish`, and the v11 prompt
+as a fenced `schedule-request` block plus rule 17; with no wish the message is
+what v10 sent. It is part of the run's `input_hash`. The template fallback never
+sees it, and the reset's replacement is sized as a first cycle either way.
 
 No prompt tells a model that a rating scale exists or is chosen: the planner and
 coach profile blocks leave out the stored scale, and the shared rule 5 asks only

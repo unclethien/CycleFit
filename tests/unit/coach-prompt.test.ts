@@ -392,6 +392,18 @@ describe("today's check-in in the prompt", () => {
     expect(COACH_PROMPT_VERSION).toBe("coach-v9");
   });
 
+  it("tells the coach a reset may carry a short wish, and that it is only a request", () => {
+    const prompt = userMessage(coachReplyInput());
+
+    expect(prompt).toContain(
+      "put that in the proposal's wish, short and in their words, otherwise wish is null",
+    );
+    expect(prompt).toContain("a standard plan may not follow it, so say so");
+    expect(prompt).toContain("a reschedule can adjust the days afterwards");
+    // Order only: the proposal is the same reset with or without it.
+    expect(prompt).toContain("The wish asks only for the new plan's order");
+  });
+
   it("marks a day trained, never started, in the plan block", () => {
     const base = coachReplyInput();
     const cycle = base.context.cycle!;
@@ -508,9 +520,15 @@ const DENSE_NAMES = [
 ];
 
 /** Five training days in seven; a fortnight trains on 0, 1, 2, 4, 5, 7, 8, 9, 11, 12. */
-const denseTrainingDays = (dayCount: number): number[] =>
+const DENSE_WEEKDAYS = [0, 1, 2, 4, 5];
+/** Six in seven, for the plan that is the largest a person could be given. */
+const DENSE_SIX_DAY_WEEK = [0, 1, 2, 3, 4, 5];
+const denseTrainingDays = (
+  dayCount: number,
+  weekdays: readonly number[] = DENSE_WEEKDAYS,
+): number[] =>
   Array.from({ length: dayCount }, (_unused, offset) => offset).filter((offset) =>
-    [0, 1, 2, 4, 5].includes(offset % 7),
+    weekdays.includes(offset % 7),
   );
 
 /** The longest cycle a first plan can be: a Wednesday start's nineteen days. */
@@ -664,16 +682,17 @@ function denseOffers(
   poolFor: (row: DenseRow) => { exerciseId: string; name: string }[],
   loadFor: LoadShape = flatLoad,
   dayCount = 14,
+  weekdays: readonly number[] = DENSE_WEEKDAYS,
 ): { offers: CoachActionOffer[]; limits: CoachEditLimit[] } {
   const offers: CoachActionOffer[] = [
     { kind: "rest_today", available: true, reason: null },
     { kind: "reset_plan", available: false, reason: "This plan started today." },
-    denseSwapOffer(dayCount),
-    denseRescheduleOffer(dayCount),
+    denseSwapOffer(dayCount, weekdays),
+    denseRescheduleOffer(dayCount, weekdays),
   ];
   const limits: CoachEditLimit[] = [];
 
-  for (const row of denseRows(loadFor, denseTrainingDays(dayCount))) {
+  for (const row of denseRows(loadFor, denseTrainingDays(dayCount, weekdays))) {
     const permission = editPermissionsFor(densePermissionInput(row));
     const at = {
       plannedExerciseId: row.plannedExerciseId,
@@ -711,8 +730,11 @@ function denseOffers(
  * Built from the same day list the context is built from, so the dates and
  * names here are the dates and names the model sees in the plan itself.
  */
-function denseSwapOffer(dayCount: number): CoachActionOffer {
-  const training = denseTrainingDays(dayCount);
+function denseSwapOffer(
+  dayCount: number,
+  weekdays: readonly number[] = DENSE_WEEKDAYS,
+): CoachActionOffer {
+  const training = denseTrainingDays(dayCount, weekdays);
   return {
     kind: "swap_days",
     available: true,
@@ -732,8 +754,11 @@ function denseSwapOffer(dayCount: number): CoachActionOffer {
  * The reschedule capability at its largest, beside the swap's: every date of a
  * plan that starts tomorrow is ahead, and none is trained.
  */
-function denseRescheduleOffer(dayCount: number): CoachActionOffer {
-  const swap = denseSwapOffer(dayCount);
+function denseRescheduleOffer(
+  dayCount: number,
+  weekdays: readonly number[] = DENSE_WEEKDAYS,
+): CoachActionOffer {
+  const swap = denseSwapOffer(dayCount, weekdays);
   if (swap.kind !== "swap_days") throw new Error("expected the swap offer");
   return {
     kind: "reschedule_days",
@@ -744,8 +769,12 @@ function denseRescheduleOffer(dayCount: number): CoachActionOffer {
   };
 }
 
-function denseCycleDays(loadFor: LoadShape, dayCount: number): CoachContextDay[] {
-  const training = denseTrainingDays(dayCount);
+function denseCycleDays(
+  loadFor: LoadShape,
+  dayCount: number,
+  weekdays: readonly number[] = DENSE_WEEKDAYS,
+): CoachContextDay[] {
+  const training = denseTrainingDays(dayCount, weekdays);
   return Array.from({ length: dayCount }, (_unused, offset): CoachContextDay => {
     const date = denseDate(offset);
     if (!training.includes(offset)) {
@@ -786,15 +815,17 @@ function denseInput(
     poolFor?: (row: DenseRow) => { exerciseId: string; name: string }[];
     loadFor?: LoadShape;
     dayCount?: number;
+    weekdays?: readonly number[];
   } & Partial<CoachReplyInput> = {},
 ): CoachReplyInput {
   const {
     poolFor = patternPool,
     loadFor = flatLoad,
     dayCount = 14,
+    weekdays = DENSE_WEEKDAYS,
     ...overrides
   } = options;
-  const built = denseOffers(poolFor, loadFor, dayCount);
+  const built = denseOffers(poolFor, loadFor, dayCount, weekdays);
   return coachReplyInput({
     context: {
       ...coachContext,
@@ -803,7 +834,7 @@ function denseInput(
         ...coachContext.cycle!,
         startsOn: denseDate(0),
         endsOn: denseDate(dayCount - 1),
-        days: denseCycleDays(loadFor, dayCount),
+        days: denseCycleDays(loadFor, dayCount, weekdays),
       },
       history: fullHistory(),
     },
@@ -1053,8 +1084,7 @@ describe("a production-shaped fortnight of offered actions", () => {
     expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 
-  // pending budget decision: measured at 84,618 counted bytes against 73,500.
-  it.skip("fits a varied 19-day first cycle", () => {
+  it("fits a varied 19-day first cycle", () => {
     const input = denseInput({
       dayCount: LONGEST_DENSE_CYCLE,
       poolFor: variedPool,
@@ -1064,24 +1094,46 @@ describe("a production-shaped fortnight of offered actions", () => {
     expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 
-  it("trims the conversation rather than refusing when that varied plan carries one", () => {
-    const turns = fullConversation();
+  it("keeps headroom for the varied 19-day first cycle with a normal conversation", () => {
+    const input = denseInput({
+      dayCount: LONGEST_DENSE_CYCLE,
+      poolFor: variedPool,
+      loadFor: variedLoad,
+      history: fullConversation(),
+    });
+
+    // The densest plan a first cycle can be, with the conversation a person
+    // actually has, still leaves a fifth of the budget unspent.
+    expect(coachInputBytes(input)).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET * 0.8);
+  });
+
+  it("trims the conversation rather than refusing when that varied plan carries a long one", () => {
+    // Twelve long turns, the history cap, each as long as a reply the coach
+    // writes at its fullest: enough on top of the plan to pass the budget.
+    const turns = Array.from({ length: 12 }, (_unused, index): CoachTurn => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      text: `Turn ${String(index)}: ${"talking about the week ahead. ".repeat(200)}`,
+    }));
+    const planFor = (history: CoachTurn[]) =>
+      denseInput({
+        dayCount: LONGEST_DENSE_CYCLE,
+        poolFor: variedPool,
+        loadFor: variedLoad,
+        history,
+        historyTrimmed: history.length < turns.length,
+      });
+
+    expect(coachInputBytes(planFor(turns))).toBeGreaterThan(COACH_INPUT_BYTE_BUDGET);
     const fitted = fitHistoryToBudget(turns, (history) =>
-      coachInputBytes(
-        denseInput({
-          poolFor: variedPool,
-          loadFor: variedLoad,
-          history,
-          historyTrimmed: history.length < turns.length,
-        }),
-      ),
+      coachInputBytes(planFor(history)),
     );
 
-    // The varied plan leaves less room than the ordinary one, so the oldest
+    // The longest plan leaves less room than the ordinary one, so the oldest
     // turns go. That is the budget working as designed; the turn is answered.
     expect(fitted.ok).toBe(true);
     if (!fitted.ok) return;
     expect(fitted.trimmed).toBe(true);
+    expect(fitted.history.length).toBeLessThan(turns.length);
     expect(fitted.bytes).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 
@@ -1114,14 +1166,20 @@ describe("a production-shaped fortnight of offered actions", () => {
     );
   });
 
-  it("still refuses a fortnight of sixty different exercises, rather than trimming it", () => {
-    const input = denseInput({ poolFor: privatePool, loadFor: variedLoad });
+  it("still refuses a nineteen-day plan of different exercises, rather than trimming it", () => {
+    const input = denseInput({
+      dayCount: LONGEST_DENSE_CYCLE,
+      weekdays: DENSE_SIX_DAY_WEEK,
+      poolFor: privatePool,
+      loadFor: variedLoad,
+    });
     const prompt = userMessage(input);
 
-    // Sixty rows, sixty pools, three hundred and sixty candidate ids and names
-    // none of which recurs: there is nothing left to factor, and the ids alone
-    // are more than the budget has room for.
-    expect(Object.keys(offeredActions(prompt).pools ?? {})).toHaveLength(60);
+    // Seventeen training days of six lifts, a hundred and two pools and six
+    // hundred and twelve candidate ids and names none of which recurs: there is
+    // nothing left to factor, and the ids alone are more than the budget has
+    // room for.
+    expect(Object.keys(offeredActions(prompt).pools ?? {})).toHaveLength(102);
     expect(coachInputBytes(input)).toBeGreaterThan(COACH_INPUT_BYTE_BUDGET);
 
     const fitted = fitHistoryToBudget([], () => coachInputBytes(input));
@@ -1153,7 +1211,9 @@ describe("a second cycle on its first day", () => {
   });
 
   it("is refused when the plan is sent whole, which is what the narrowing is for", () => {
-    const whole = ptInput(ptDate(0), ptConversation(), false);
+    // A trainer who gives every lift a new variation each day, the plan with
+    // the most to read: nothing in it repeats, so nothing is shared.
+    const whole = ptInput(ptDate(0), ptConversation(), false, true);
 
     // On day 0 there are no earlier days to drop, so the days left are all of
     // them and the saving is entirely the offers: a fixture that fitted anyway
@@ -1162,6 +1222,10 @@ describe("a second cycle on its first day", () => {
     expect(
       fitHistoryToBudget([], () => coachInputBytes({ ...whole, history: [] })),
     ).toMatchObject({ ok: false, reason: "context_too_large" });
+    // What the server sends instead fits, which is the narrowing doing its job.
+    expect(
+      coachInputBytes(ptInput(ptDate(0), ptConversation(), true, true)),
+    ).toBeLessThanOrEqual(COACH_INPUT_BYTE_BUDGET);
   });
 
   it("fits the coach budget with a conversation behind it", () => {

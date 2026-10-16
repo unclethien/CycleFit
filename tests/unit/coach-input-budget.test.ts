@@ -67,10 +67,11 @@ describe("fitHistoryToBudget", () => {
 
   it("keeps the documented conservative rate, not a chars-over-four guess", () => {
     expect(COACH_BYTES_PER_TOKEN).toBe(3);
-    expect(COACH_INPUT_BYTE_BUDGET).toBe(
-      COACH_INPUT_TOKEN_BUDGET * COACH_BYTES_PER_TOKEN,
+    expect(COACH_INPUT_TOKEN_BUDGET).toBe(
+      Math.floor(COACH_INPUT_BYTE_BUDGET / COACH_BYTES_PER_TOKEN),
     );
-    expect(COACH_INPUT_TOKEN_BUDGET).toBe(24_500);
+    expect(COACH_INPUT_BYTE_BUDGET).toBe(128 * 1024);
+    expect(COACH_INPUT_TOKEN_BUDGET).toBe(43_690);
   });
 });
 

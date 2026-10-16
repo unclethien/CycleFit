@@ -404,6 +404,13 @@ export type PlanGenerationInput = {
   /** Empty for the first cycle; the engine's legal moves for later ones. */
   allowedActions: AllowedAction[];
   /**
+   * What the lifter asked a fresh plan to do about its order ("start with
+   * Pull"), for a first-cycle plan only. Untrusted text: the prompt fences it as
+   * data and honours it only where the profile and the gates allow, and it is
+   * part of the input's identity because it changes what was asked.
+   */
+  scheduleWish?: string | undefined;
+  /**
    * Present exactly when `cycleReviewId` is set: the review the next fortnight
    * is adapted from, and the cycle it reviewed. Absent for a first cycle, which
    * has nothing to adapt.

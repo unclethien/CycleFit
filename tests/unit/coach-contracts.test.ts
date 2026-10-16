@@ -12,8 +12,9 @@ import {
   planChangeApprovalSchema,
   planChangeRequestSchema,
   planControlPreviewSchema,
+  SCHEDULE_WISH_MAX_LENGTH,
 } from "@/lib/cycles/plan-controls";
-import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
+import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 const send = { requestId: uuidv7(), threadId: uuidv7(), text: "Help me plan." };
 const request = {
@@ -215,6 +216,69 @@ describe("versioned plan request contracts", () => {
       ).toBe(false);
     });
 
+    describe("a reset's schedule wish", () => {
+      it("is kept trimmed on a reset", () => {
+        const parsed = planChangeRequestSchema.parse({
+          ...request,
+          wish: "  start with Pull  ",
+        });
+        expect(parsed.wish).toBe("start with Pull");
+      });
+
+      it("is optional, and a request without one is unchanged", () => {
+        expect(planChangeRequestSchema.parse(request)).not.toHaveProperty("wish");
+      });
+
+      it("allows exactly the cap and refuses one character more", () => {
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...request,
+            wish: "x".repeat(SCHEDULE_WISH_MAX_LENGTH),
+          }).success,
+        ).toBe(true);
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...request,
+            wish: "x".repeat(SCHEDULE_WISH_MAX_LENGTH + 1),
+          }).success,
+        ).toBe(false);
+        // The cap is on the trimmed text, so padding does not spend it.
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...request,
+            wish: `  ${"x".repeat(SCHEDULE_WISH_MAX_LENGTH)}  `,
+          }).success,
+        ).toBe(true);
+      });
+
+      it.each(["", "   \n\t"])("refuses a wish with nothing in it (%#)", (wish) => {
+        expect(planChangeRequestSchema.safeParse({ ...request, wish }).success).toBe(
+          false,
+        );
+      });
+
+      it("is only for a reset", () => {
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...request,
+            kind: "skip",
+            requestedDate: "2026-09-07",
+            wish: "start with Pull",
+          }).success,
+        ).toBe(false);
+      });
+
+      it("is not something a client may submit as a preview", () => {
+        expect(
+          planControlPreviewSchema.safeParse({
+            kind: "reset",
+            expectedRevision: 0,
+            wish: "start with Pull",
+          }).success,
+        ).toBe(false);
+      });
+    });
+
     it("allows no more entries than the longest cycle has days", () => {
       const many = (count: number) =>
         Array.from({ length: count }, (_, index) => ({
@@ -224,13 +288,13 @@ describe("versioned plan request contracts", () => {
       expect(
         planChangeRequestSchema.safeParse({
           ...reschedule,
-          assignments: many(FIRST_CYCLE_MAX_DAYS),
+          assignments: many(STORED_CYCLE_MAX_DAYS),
         }).success,
       ).toBe(true);
       expect(
         planChangeRequestSchema.safeParse({
           ...reschedule,
-          assignments: many(FIRST_CYCLE_MAX_DAYS + 1),
+          assignments: many(STORED_CYCLE_MAX_DAYS + 1),
         }).success,
       ).toBe(false);
     });

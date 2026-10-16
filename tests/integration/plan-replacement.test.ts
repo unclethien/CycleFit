@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { resetAiGateway } from "@/server/ai/gateway";
+import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
+import { FakeGateway } from "@/server/ai/gateway/fake-gateway";
+import type { PlanGenerationInput } from "@/domain/planning/contract";
 import { dayCountOf, firstCycleDayCount } from "@/lib/cycles/cycle-length";
 import { db, pool } from "@/server/db/client";
 import {
@@ -20,6 +22,7 @@ import {
   workoutSessions,
 } from "@/server/db/schema";
 import { resetRateLimits } from "@/server/http/rate-limit";
+import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { recordPlanChangeRequest } from "@/server/repositories/coach";
 import { activateCycle } from "@/server/services/cycle-activation";
 import { generateFirstCycle } from "@/server/services/first-cycle-generation";
@@ -108,7 +111,7 @@ async function draftStatus(draftId: string) {
 }
 
 /** Preview the reset and record it as intent, as the client would. */
-async function recordedReset(now = new Date()) {
+async function recordedReset(now = new Date(), wish?: string) {
   const preview = await previewPlanControl(
     userId,
     cycleId,
@@ -124,6 +127,7 @@ async function recordedReset(now = new Date()) {
     kind: "reset",
     expectedRevision: preview.preview.expectedRevision,
     contextHash: preview.preview.contextHash,
+    ...(wish === undefined ? {} : { wish }),
   });
   return {
     requestId,
@@ -320,6 +324,113 @@ describe("planning the replacement", () => {
         regenerate: false,
       }),
     ).toEqual({ ok: false, reason: "not_found" });
+  });
+});
+
+/**
+ * A planner that honours "start with <focus>" the way a model is asked to:
+ * the first training day of its week takes that name.
+ */
+class WishHonouringGateway extends FakeGateway {
+  readonly inputs: PlanGenerationInput[] = [];
+
+  constructor() {
+    super({ runs: aiRunWriter });
+  }
+
+  override async generateWorkoutPlan(input: PlanGenerationInput) {
+    this.inputs.push(input);
+    const result = await super.generateWorkoutPlan(input);
+    const focus = /start with (\w+)/i.exec(input.scheduleWish ?? "")?.[1];
+    if (focus === undefined || result.data === null) return result;
+    const first = Math.min(
+      ...result.data.days.filter((day) => !day.isRest).map((day) => day.dayOffset),
+    );
+    return {
+      ...result,
+      data: {
+        ...result.data,
+        days: result.data.days.map((day) =>
+          day.dayOffset === first ? { ...day, name: focus } : day,
+        ),
+      },
+    };
+  }
+}
+
+async function firstTrainingDayName(id: string) {
+  const [day] = await db
+    .select({ name: workoutDays.name })
+    .from(workoutDays)
+    .where(and(eq(workoutDays.cycleId, id), eq(workoutDays.isRest, false)))
+    .orderBy(asc(workoutDays.dayOffset))
+    .limit(1);
+  return day?.name;
+}
+
+describe("a schedule wish on the reset", () => {
+  it("is planned with the wish the request recorded, again after planning again", async () => {
+    const gateway = new WishHonouringGateway();
+    setAiGatewayForTests(gateway);
+    const { requestId } = await recordedReset(new Date(), "start with Pull");
+    expect((await storedRequest(requestId)).payload.wish).toBe("start with Pull");
+
+    const first = await generatedReplacement(requestId);
+    const second = await generatedReplacement(requestId, true);
+
+    expect(gateway.inputs.map((input) => input.scheduleWish)).toEqual([
+      "start with Pull",
+      "start with Pull",
+    ]);
+    // The model's plan honoured it, and it is the replacement the request is bound to.
+    expect(await firstTrainingDayName(second)).toBe("Pull");
+    expect(first).not.toBe(second);
+    expect((await cycleRow(second))?.status).toBe("draft");
+    expect((await cycleRow())?.status).toBe("active");
+  });
+
+  it("asks the model nothing extra when the reset carried no wish", async () => {
+    const gateway = new WishHonouringGateway();
+    setAiGatewayForTests(gateway);
+    const { requestId } = await recordedReset();
+
+    const replacement = await generatedReplacement(requestId);
+
+    expect(gateway.inputs).toHaveLength(1);
+    expect(gateway.inputs[0]).not.toHaveProperty("scheduleWish");
+    expect(await firstTrainingDayName(replacement)).not.toBe("Pull");
+  });
+
+  it("is ignored by the standard plan when no model answers, and the reset still works", async () => {
+    // No gateway is bound (the suite runs with AI off), so the template plans it.
+    const { requestId, approval } = await recordedReset(new Date(), "start with Pull");
+
+    const outcome = await generateReplacementCycle(userId, cycleId, {
+      requestId,
+      regenerate: false,
+    });
+    if (!outcome.ok || outcome.existing) throw new Error("expected a replacement");
+
+    expect(outcome.source).toBe("deterministic");
+    expect(await firstTrainingDayName(outcome.cycleId)).not.toBe("Pull");
+    // The wish changes nothing about what approval does.
+    expect(await applyPlanChange(userId, cycleId, approval)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("does not let the wish change the plan's length", async () => {
+    setAiGatewayForTests(new WishHonouringGateway());
+    const { requestId } = await recordedReset(
+      new Date(),
+      "start with Pull and make it a 30 day cycle",
+    );
+
+    const replacement = await cycleRow(await generatedReplacement(requestId));
+
+    expect(
+      dayCountOf(replacement?.startsOn as string, replacement?.endsOn as string),
+    ).toBe(firstCycleDayCount(replacement?.startsOn as string));
   });
 });
 

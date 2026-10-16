@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
-import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
+import { scheduleWishSchema } from "@/lib/cycles/plan-controls";
+import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
 
@@ -47,7 +48,17 @@ const planDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const coachProposalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rest_today") }),
-  z.strictObject({ kind: z.literal("reset_plan") }),
+  z.strictObject({
+    kind: z.literal("reset_plan"),
+    /**
+     * What the user asked a fresh plan to do about its order ("start with
+     * Pull"), in their words and short, or null. Passed to the planner as an
+     * untrusted request about ordering only; the proposal is the same reset
+     * either way. Strict structured output has no optional field, so the model
+     * always writes it, and an older stored proposal without it still parses.
+     */
+    wish: scheduleWishSchema.nullish(),
+  }),
   z.strictObject({
     kind: z.literal("apply_target_option"),
     /** One of the `target_option` offers, by its server-minted id. */
@@ -87,7 +98,7 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
       assignments: z
         .array(z.strictObject({ date: planDate, from: planDate }))
         .min(2)
-        .max(FIRST_CYCLE_MAX_DAYS),
+        .max(STORED_CYCLE_MAX_DAYS),
     })
     .superRefine((proposal, ctx) => {
       // A shape rule, so a partial list is sent back for one repair rather than

@@ -362,7 +362,9 @@ export function CoachProposalReview({
               testId="coach-proposal-reschedule"
             />
           ) : null}
-          {preview.kind === "reset" ? <ResetPreviewDetails preview={preview} /> : null}
+          {preview.kind === "reset" ? (
+            <ResetPreviewDetails preview={preview} wish={proposal.wish} />
+          ) : null}
           {preview.kind === "edit" ? (
             <EditPreviewDetails preview={preview} testId="coach-proposal-diff" />
           ) : null}

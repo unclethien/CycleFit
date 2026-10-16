@@ -52,6 +52,12 @@
  * day of the week. A prompt it cannot read them from is answered with a 500,
  * like the other scenarios that read the prompt back.
  *
+ * A first-cycle prompt that carries a `schedule-request` block — the wish a
+ * Kai reset passes on — is answered by `week_plan` with the wish honoured when
+ * it asks to "start with <focus>": the first trainable day takes that focus as
+ * its name. `propose_reset` is the coach side of that journey: it proposes the
+ * reset the server offered, carrying the scenario's own `wish`.
+ *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
  * prompt: a request whose `response_format.json_schema.name` is
@@ -414,6 +420,19 @@ function trainableOffsetsOf(prompt) {
 }
 
 /**
+ * The focus a schedule request asks to start with ("start with pull" gives
+ * "Pull"), or null when the prompt has no request or it asks for no focus.
+ */
+function requestedFirstFocus(prompt) {
+  const request = untrustedJson(prompt, "schedule-request")?.request;
+  if (typeof request !== "string") return null;
+  const match = /start with ([a-z]+)/i.exec(request);
+  if (match === null) return null;
+  const word = match[1];
+  return `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`;
+}
+
+/**
  * One seven-day week of the same three lifts on every trainable day.
  *
  * Repeating one list is the point: whatever the plan being rewritten holds,
@@ -424,11 +443,20 @@ function weekPlan(prompt) {
   const lifts = offeredLifts(prompt).slice(0, 3);
   if (lifts.length < 3)
     throw new Error("the prompt offers fewer than three loaded lifts");
-  const trainable = new Set(trainableOffsetsOf(prompt));
+  const trainableOffsets = trainableOffsetsOf(prompt);
+  const trainable = new Set(trainableOffsets);
+  // The lifter's schedule request, when the prompt carries one: "start with
+  // Pull" names the focus the first training day takes.
+  const firstFocus = requestedFirstFocus(prompt);
+  const first = Math.min(...trainableOffsets);
 
   const days = Array.from({ length: 7 }, (_unused, dayOffset) => ({
     dayOffset,
-    name: trainable.has(dayOffset) ? `Planned day ${String(dayOffset + 1)}` : "Rest",
+    name: !trainable.has(dayOffset)
+      ? "Rest"
+      : firstFocus !== null && dayOffset === first
+        ? firstFocus
+        : `Planned day ${String(dayOffset + 1)}`,
     isRest: !trainable.has(dayOffset),
     groups: [],
     exercises: trainable.has(dayOffset)
@@ -608,6 +636,19 @@ function answerFor(prompt, schemaName) {
         ),
       };
     }
+    case "propose_reset":
+      // The reset the server offered, carrying the user's schedule wish. The
+      // scenario states the wish verbatim, as the model would copy it.
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: { kind: "reset_plan", wish: scenario.wish ?? null },
+            proposalReason: "You asked for a fresh plan.",
+          }),
+        ),
+      };
     case "propose_rest":
       return {
         status: 200,

@@ -504,6 +504,8 @@ function hashInput(input: PlanGenerationInput): string {
       startsOn: input.startsOn,
       // Only when it is not the fortnight, so every existing run keeps its hash.
       ...(input.dayCount === undefined ? {} : { dayCount: input.dayCount }),
+      // Likewise: a run with no wish keeps the hash it always had.
+      ...(input.scheduleWish === undefined ? {} : { scheduleWish: input.scheduleWish }),
       profile: firstCycleProfileData(input.profile),
       candidateIds: input.candidates.map((candidate) => candidate.exerciseId),
     }),

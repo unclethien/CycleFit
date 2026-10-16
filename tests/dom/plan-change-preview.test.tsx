@@ -194,5 +194,22 @@ describe("plan change previews", () => {
     expect(text).toContain(`(${formatDateRange("2026-10-01", "2026-10-14")})`);
     expect(text).toContain("stays in place until you approve a replacement");
     expect(text).not.toContain("2026-");
+    expect(screen.queryByTestId("reset-asked-for")).toBeNull();
+  });
+
+  it("says what the lifter asked the replacement for, as plain text", () => {
+    const preview: ResetPreview = {
+      ...base,
+      kind: "reset",
+      currentStartsOn: "2026-10-01",
+      currentEndsOn: "2026-10-14",
+      keepsCurrentPlan: true,
+      requiresReplacementApproval: true,
+    };
+    render(<ResetPreviewDetails preview={preview} wish="start with <b>Pull</b>" />);
+
+    const line = screen.getByTestId("reset-asked-for");
+    expect(line.textContent).toBe("Asked for: start with <b>Pull</b>");
+    expect(line.querySelector("b")).toBeNull();
   });
 });
