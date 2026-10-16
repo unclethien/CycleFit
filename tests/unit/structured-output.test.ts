@@ -363,6 +363,79 @@ describe("callForJson", () => {
     expect(delays).toEqual([]);
   });
 
+  describe("a model that refuses reasoning_effort", () => {
+    const withEffort = { ...request, reasoningEffort: "low" as const };
+    const refusal = (setting: string) =>
+      new Response(
+        JSON.stringify({
+          error: { message: `[400]: \`${setting}\` is not supported for this model.` },
+        }),
+        { status: 400, statusText: "Bad Request" },
+      );
+    const answer = () => completion(JSON.stringify({ name: "ok", count: 1 }));
+
+    beforeEach(() => {
+      forgetRefusedSamplingForTests();
+      vi.restoreAllMocks();
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    it("sends it when set and resends once without it when refused", async () => {
+      const { fetch, calls } = stubFetch([refusal("reasoning_effort"), answer()]);
+
+      const result = await callForJson(withEffort, schema, deps(fetch));
+
+      expect(result.outcome).toBe("ok");
+      expect(calls).toHaveLength(2);
+      expect(bodyOf(calls[0]?.init as RequestInit)["reasoning_effort"]).toBe("low");
+      const resent = bodyOf(calls[1]?.init as RequestInit);
+      expect(resent).not.toHaveProperty("reasoning_effort");
+      expect(resent["temperature"]).toBe(0.4);
+    });
+
+    it("drops each refused setting once in the same request", async () => {
+      const { fetch, calls } = stubFetch([
+        refusal("temperature"),
+        refusal("reasoning_effort"),
+        answer(),
+      ]);
+
+      const result = await callForJson(withEffort, schema, deps(fetch));
+
+      expect(result.outcome).toBe("ok");
+      expect(calls).toHaveLength(3);
+      const last = bodyOf(calls[2]?.init as RequestInit);
+      expect(last).not.toHaveProperty("temperature");
+      expect(last).not.toHaveProperty("reasoning_effort");
+    });
+
+    it("remembers the refusal for later requests to the same model", async () => {
+      await callForJson(
+        withEffort,
+        schema,
+        deps(stubFetch([refusal("reasoning_effort"), answer()]).fetch),
+      );
+
+      const second = stubFetch([answer()]);
+      await callForJson(withEffort, schema, deps(second.fetch));
+
+      expect(second.calls).toHaveLength(1);
+      expect(bodyOf(second.calls[0]?.init as RequestInit)).not.toHaveProperty(
+        "reasoning_effort",
+      );
+    });
+
+    it("is never sent when no effort is set", async () => {
+      const { fetch, calls } = stubFetch([answer()]);
+
+      await callForJson(request, schema, deps(fetch));
+
+      expect(bodyOf(calls[0]?.init as RequestInit)).not.toHaveProperty(
+        "reasoning_effort",
+      );
+    });
+  });
+
   describe("a model that refuses temperature", () => {
     const refusal = () =>
       new Response(

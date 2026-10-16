@@ -401,6 +401,23 @@ describe("OmniRouterGateway.generateWorkoutPlan", () => {
     expect(result.outcome).toBe("ok");
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toMatchObject({ model: "planner-role", temperature: 0.4 });
+    expect(bodies[0]).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("asks the planner for the configured reasoning effort", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validDraft())]);
+    const gateway = new OmniRouterGateway({
+      config: { ...CONFIG, plannerReasoningEffort: "low" },
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.generateWorkoutPlan(INPUT);
+
+    expect(result.outcome).toBe("ok");
+    expect(bodies[0]).toMatchObject({ model: "planner-role", reasoning_effort: "low" });
   });
 
   it("writes the second week itself from the one week the model answered", async () => {
@@ -723,6 +740,22 @@ function recordingFetch(responses: (Response | (() => never))[]) {
 }
 
 describe("OmniRouterGateway.coachReply", () => {
+  it("never sends the planner's reasoning effort", async () => {
+    const recorded = recorder();
+    const { fetchImpl, bodies } = recordingFetch([completion(validCoachAnswer())]);
+    const gateway = new OmniRouterGateway({
+      config: { ...CONFIG, plannerReasoningEffort: "low" },
+      runs: recorded.runs,
+      fetch: fetchImpl,
+      sleep: () => Promise.resolve(),
+    });
+
+    const result = await gateway.coachReply(coachReplyInput());
+
+    expect(result.outcome).toBe("ok");
+    expect(bodies[0]).not.toHaveProperty("reasoning_effort");
+  });
+
   it("asks the fast role, caps the output and records the run under coach_conversation", async () => {
     const recorded = recorder();
     const { fetchImpl, bodies } = recordingFetch([completion(validCoachAnswer())]);
@@ -1098,6 +1131,22 @@ describe("resolveOmniRouterConfig", () => {
         AI_FAST_MODEL: "fast-role",
       }).videoModel,
     ).toBe("video-role");
+  });
+
+  it("carries the planner's reasoning effort only when one is set", () => {
+    const base = {
+      AI_GATEWAY_BASE_URL: "https://router.example.test/v1",
+      AI_GATEWAY_API_KEY: API_KEY,
+      AI_PLANNER_MODEL: "planner-role",
+      AI_VIDEO_MODEL: "video-role",
+      AI_FAST_MODEL: "fast-role",
+    };
+
+    expect(
+      resolveOmniRouterConfig({ ...base, AI_PLANNER_REASONING_EFFORT: "low" })
+        .plannerReasoningEffort,
+    ).toBe("low");
+    expect(resolveOmniRouterConfig(base)).not.toHaveProperty("plannerReasoningEffort");
   });
 
   it("refuses to build a gateway with no video role", () => {

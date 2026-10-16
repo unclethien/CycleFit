@@ -125,6 +125,14 @@ const envSchema = z
     AI_EMBEDDING_MODEL: z.string().trim().min(1).optional(),
 
     /**
+     * How hard the planner role thinks before it writes, sent as
+     * `reasoning_effort`. Unset sends nothing and leaves the provider's default.
+     * Most of a plan's time is the writing, so this trims rather than halves it:
+     * one measured Opus run took 105 s by default and 90 s at `low`.
+     */
+    AI_PLANNER_REASONING_EFFORT: z.enum(["low", "medium", "high"]).optional(),
+
+    /**
      * How many tokens of input one coach turn may carry, counted at the rate in
      * `@/lib/coach/input-budget`. Unset keeps that module's default. A lever for
      * the operator, not a setting to reach for: the default (128 kB, about

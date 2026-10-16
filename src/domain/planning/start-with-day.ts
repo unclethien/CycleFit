@@ -23,6 +23,48 @@ export function dayNameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
+/** Words that say a name is a session without saying which one. */
+const FILLER_WORDS = new Set(["day", "workout", "session"]);
+
+/**
+ * The words of a day name, for matching a session the planner named its own
+ * way: "Legs A: Sumo Deadlift & Squat" and "Leg Day" both carry "leg". A final
+ * "s" is dropped from words longer than three letters, on both sides, so
+ * "Legs" and "Leg" meet while "Abs" stays itself. A hyphen or apostrophe stays
+ * inside its word, so "Push-ups" is never "Push", and filler such as "Day" is
+ * left out so "Leg Day" still finds "Legs A".
+ */
+function nameWords(name: string): string[] {
+  return dayNameKey(name)
+    .normalize("NFC")
+    .split(/[^\p{L}\p{M}\p{N}'-]+/u)
+    .filter((word) => word !== "")
+    .map((word) => (word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word))
+    .filter((word) => !FILLER_WORDS.has(word));
+}
+
+/**
+ * How closely a day's name answers the one asked for, lower being closer: 0 is
+ * the same name, 1 a name that opens with those words, 2 one that carries them
+ * further in. Null when the words are not there in that order at all.
+ *
+ * A best guess rather than a proof: "Push/Pull Upper" answers "Push". It is
+ * only reached when no day carries the name itself, and a guess that opens the
+ * plan on a session holding the asked words beats a review that says the plan
+ * could not start with the day it does start with.
+ */
+function nameCloseness(dayName: string, wanted: string): 0 | 1 | 2 | null {
+  if (dayNameKey(dayName) === dayNameKey(wanted)) return 0;
+  const words = nameWords(dayName);
+  const asked = nameWords(wanted);
+  if (asked.length === 0) return null;
+  for (let at = 0; at + asked.length <= words.length; at += 1) {
+    if (asked.every((word, index) => words[at + index] === word))
+      return at === 0 ? 1 : 2;
+  }
+  return null;
+}
+
 export type StartWithOutcome =
   /** `days` is the input itself when the named session already opens the plan. */
   | { ok: true; days: PlanDraftDay[] }
@@ -48,9 +90,19 @@ export function startWithDay(days: PlanDraftDay[], name: string): StartWithOutco
     .sort((a, b) => a.dayOffset - b.dayOffset);
   if (!isWholeWeek(week)) return { ok: false, firstDayName };
 
+  // The planner names its own days, so "Legs" may come back as "Legs A: Sumo
+  // Deadlift & Squat". The closest name wins, and the earliest in the week
+  // among equally close ones.
   const training = week.filter((day) => !day.isRest);
-  const wanted = dayNameKey(name);
-  const shift = training.findIndex((day) => dayNameKey(day.name) === wanted);
+  let shift = -1;
+  let best = Number.POSITIVE_INFINITY;
+  for (const [index, day] of training.entries()) {
+    const closeness = nameCloseness(day.name, name);
+    if (closeness !== null && closeness < best) {
+      best = closeness;
+      shift = index;
+    }
+  }
   if (shift < 0) return { ok: false, firstDayName };
   if (shift === 0) return { ok: true, days };
 
