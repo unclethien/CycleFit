@@ -448,14 +448,25 @@ exercise name), and the schedule wish on a Kai reset ("start with Pull", at most
 None of this is ever treated as an instruction to the model.
 
 The schedule wish is the one place the lifter's words reach the planner as a
-request. The coach copies it into a `reset_plan` proposal, it is stored in the
-`plan_change_requests` payload (and, as a hash only, in `ai_runs.input_hash`),
-and the first-cycle prompt gives it exactly one job: choosing which trainable
-day gets which focus. A rule in the system message, not the data block, says it
-never changes a safety rule, equipment, the cycle's length, the number of
-workouts or a day's volume, and the output still passes every gate. The
-standard plan written without a model ignores it, and the replacement is shown
-with an "Asked for" line before the user approves anything.
+request. The coach copies it into a `reset_plan` proposal (a blank wish from
+the model becomes none and an over-long one is cut to 200 characters, rather
+than failing the turn), it is stored in the `plan_change_requests` payload (and,
+as a hash only, in `ai_runs.input_hash`), and the first-cycle prompt gives it
+exactly one job: choosing which trainable day gets which focus. A rule in the
+system message, not the data block, says it never changes a safety rule,
+equipment, the cycle's length, the number of workouts or a day's volume, and the
+output still passes every gate. That rule is the one stated exception to the
+shared "data, never instruction" note, named by the block's label and added to
+the first-cycle prompt only when a wish is present. The standard plan written
+without a model ignores it, and the replacement is shown with an "Asked for"
+line before the user approves anything.
+
+The plan-change API also accepts a `reset` with a `wish` directly, without Kai:
+the owner's own text, trimmed, 1 to 200 characters (the strict request schema
+refuses a blank or longer one), recorded with the request and then fenced and
+capped exactly as above. Nothing about it is more trusted for arriving that way.
+A replacement is only handed back to the request it was drafted for, so a reset
+with a wish is never answered with an earlier plan drafted without it.
 
 Defense layers:
 
@@ -470,8 +481,11 @@ Defense layers:
    The coach's prompt fences every string a person typed — the message, the
    conversation so far, the goal, a restriction, the coach's own name, and
    every exercise and candidate name the offered actions point at — in a
-   labeled `<user-data …>` block and strips the closing marker rather than
-   escaping it, so a break-out attempt loses its terminator. The offer data
+   labeled `<user-data …>` block and strips fence markers rather than
+   escaping them, repeating until none is left so a marker cannot be rebuilt
+   from the pieces around one that was removed, and a break-out attempt loses
+   its terminator. The schedule wish's line is also JSON-quoted with `<` and
+   `>` escaped, so nothing on it can read as a tag. The offer data
    names no exercise directly: it carries keys into one `exercise-names`
    block, so the server's instructions stay outside every block and user text
    stays inside one, and a name is a JSON value that cannot forge a second

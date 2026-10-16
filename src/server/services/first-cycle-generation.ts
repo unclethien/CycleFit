@@ -113,6 +113,14 @@ export async function generateFirstCycle(
      * template fallback ignores it, and no gate reads it.
      */
     wish?: string;
+    /**
+     * Hand back the waiting draft only when it is this one; `null` means none
+     * is, so a waiting draft is replaced. For a caller whose draft is bound to
+     * a request that carries its own wish: a draft planned for an earlier
+     * request would hand back a plan that never saw it. Absent for every other
+     * caller, which takes whichever draft is waiting.
+     */
+    reuseDraftId?: string | null;
   } = {},
 ): Promise<FirstCycleGeneration> {
   const planning = await loadPlanningContext(userId);
@@ -127,7 +135,11 @@ export async function generateFirstCycle(
   // Regenerating is an explicit ask. Without it, handing back the draft the
   // user already has beats quietly producing a second one they never asked
   // for and would have to choose between.
-  if (waiting && options.regenerate !== true) {
+  if (
+    waiting &&
+    options.regenerate !== true &&
+    (options.reuseDraftId === undefined || waiting.planDraftId === options.reuseDraftId)
+  ) {
     return { ok: true, existing: true, cycleId: waiting.cycleId };
   }
 

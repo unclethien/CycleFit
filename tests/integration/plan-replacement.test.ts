@@ -297,6 +297,25 @@ describe("planning the replacement", () => {
     );
   });
 
+  it("hands back a draft only to the request it was planned for", async () => {
+    const { requestId } = await recordedReset();
+    const own = await generatedReplacement(requestId);
+
+    // Drafting the same request again, twice, never produces a second plan.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect(
+        await generateReplacementCycle(userId, cycleId, {
+          requestId,
+          regenerate: false,
+        }),
+      ).toMatchObject({ ok: true, cycleId: own, existing: true });
+    }
+    expect((await cycleRow(own))?.status).toBe("draft");
+    expect((await storedRequest(requestId)).draftId).toBe(
+      (await cycleRow(own))?.planDraftId,
+    );
+  });
+
   it("refuses once any workout on the plan has been started", async () => {
     const { requestId } = await recordedReset();
     await startedSession();
@@ -387,6 +406,28 @@ describe("a schedule wish on the reset", () => {
     expect(first).not.toBe(second);
     expect((await cycleRow(second))?.status).toBe("draft");
     expect((await cycleRow())?.status).toBe("active");
+  });
+
+  it("is not answered with an earlier reset's draft that never saw it", async () => {
+    const gateway = new WishHonouringGateway();
+    setAiGatewayForTests(gateway);
+    const { requestId: plainId } = await recordedReset();
+    const plain = await generatedReplacement(plainId);
+    expect(await firstTrainingDayName(plain)).not.toBe("Pull");
+
+    const { requestId: wishedId } = await recordedReset(new Date(), "start with Pull");
+    const wished = await generatedReplacement(wishedId);
+
+    expect(wished).not.toBe(plain);
+    expect(gateway.inputs).toHaveLength(2);
+    expect(gateway.inputs[0]).not.toHaveProperty("scheduleWish");
+    expect(gateway.inputs[1]?.scheduleWish).toBe("start with Pull");
+    expect(await firstTrainingDayName(wished)).toBe("Pull");
+    // The earlier draft was superseded, and the new request is bound to its own.
+    expect(await cycleRow(plain)).toBeUndefined();
+    expect((await storedRequest(wishedId)).draftId).toBe(
+      (await cycleRow(wished))?.planDraftId,
+    );
   });
 
   it("asks the model nothing extra when the reset carried no wish", async () => {

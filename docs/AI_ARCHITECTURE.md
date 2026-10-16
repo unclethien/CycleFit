@@ -224,7 +224,8 @@ A reset can carry a schedule wish (`reset_plan.wish`, 1-200 trimmed characters,
 or null), recorded on the `reset` request and read back when the replacement is
 drafted, including each time it is drafted again. It reaches `generateFirstCycle`
 as `wish`, the planner as `PlanGenerationInput.scheduleWish`, and the v11 prompt
-as a fenced `schedule-request` block plus rule 17; with no wish the message is
+as a fenced `schedule-request` block plus rule 17 and a sentence naming that
+block as the one exception to the shared data note; with no wish the message is
 what v10 sent. It is part of the run's `input_hash`. The template fallback never
 sees it, and the reset's replacement is sized as a first cycle either way.
 

@@ -84,6 +84,9 @@ export async function generateReplacementCycle(
   const generated = await generateFirstCycle(userId, {
     regenerate: input.regenerate,
     replacement: true,
+    // Only this request's own draft is handed back: one drafted for an earlier
+    // request never saw this request's wish.
+    reuseDraftId: recorded.request.draftId,
     // Read from the recorded intent, never from this request: the user
     // reviewed the wish with the proposal, and drafting again plans the same one.
     ...(recorded.request.payload.wish === undefined

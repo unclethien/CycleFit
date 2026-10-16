@@ -84,10 +84,70 @@ describe("coachResponseSchema", () => {
       expect(parsed.proposal).toEqual({ kind: "reset_plan", wish: "start with Pull" });
     });
 
-    it("is capped at 200 characters and cannot be empty", () => {
-      expect(reset("x".repeat(200)).success).toBe(true);
-      expect(reset("x".repeat(201)).success).toBe(false);
-      expect(reset("   ").success).toBe(false);
+    const wishOf = (wish: unknown) => {
+      const parsed = reset(wish);
+      if (!parsed.success) throw new Error("expected the reply to parse");
+      return (parsed.data.proposal as { wish?: string | null }).wish;
+    };
+
+    it("keeps a wish of exactly 200 characters whole", () => {
+      expect(wishOf("x".repeat(200))).toBe("x".repeat(200));
+    });
+
+    it("turns a blank wish into no wish instead of failing the reply", () => {
+      expect(wishOf("   ")).toBeNull();
+      expect(wishOf("\n\t ")).toBeNull();
+      expect(wishOf("")).toBeNull();
+    });
+
+    it("cuts a longer wish at the last word boundary inside the limit", () => {
+      const words = "start with Pull then ";
+      const long = words.repeat(20);
+      const wish = wishOf(long) as string;
+
+      expect(long.length).toBeGreaterThan(200);
+      expect(wish.length).toBeLessThanOrEqual(200);
+      expect(wish).toBe(wish.trim());
+      // Whole words only, so it is a prefix that ends where a word ends.
+      expect(long.startsWith(wish)).toBe(true);
+      expect(/\s/.test(long.charAt(wish.length))).toBe(true);
+    });
+
+    it("cuts a long wish with no spaces at the limit", () => {
+      expect(wishOf("x".repeat(500))).toBe("x".repeat(200));
+    });
+
+    it("keeps a word that ends exactly at the limit", () => {
+      expect(wishOf(`${"x".repeat(197)} yz and more`)).toBe(`${"x".repeat(197)} yz`);
+    });
+
+    it("does not leave half a surrogate pair at the cut", () => {
+      const wish = wishOf(`${"x".repeat(199)}\u{1F4AA}\u{1F4AA}`) as string;
+
+      expect(wish).toBe("x".repeat(199));
+    });
+
+    it("is still a plain string or null in the schema sent to the provider", () => {
+      const proposal = (
+        coachResponseJsonSchema["properties"] as Record<string, { anyOf: unknown[] }>
+      )["proposal"]!;
+      const variants = proposal.anyOf.filter(
+        (variant): variant is { properties: Record<string, unknown> } =>
+          typeof variant === "object" &&
+          variant !== null &&
+          "properties" in variant &&
+          "wish" in (variant as { properties: object }).properties,
+      );
+
+      expect(variants).toHaveLength(1);
+      expect(variants[0]!.properties["wish"]).toEqual({
+        anyOf: [{ type: "string", minLength: 1, maxLength: 200 }, { type: "null" }],
+      });
+    });
+
+    it("still refuses a wish that is not text", () => {
+      expect(reset(5).success).toBe(false);
+      expect(reset({}).success).toBe(false);
     });
 
     it("cannot be smuggled onto another proposal", () => {
