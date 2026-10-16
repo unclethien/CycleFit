@@ -398,6 +398,16 @@ and the editor's week groups all read these weeks.
   not offered while this device's queue holds work. The coach can propose
   one the same way, naming two exact dates it was offered; approval is the
   user's.
+- **Reschedule** (asked of the coach, not in the menu): puts the days still
+  ahead into a new arrangement, one time — "start with Pull", "legs on Monday",
+  "shift the rest". The coach names the date each moved day goes to; the plan
+  has to keep every one of those days exactly once, only today and later move,
+  nothing already trained moves or is moved onto, and at least one day changes
+  date. The preview lists each move by date, workouts keep their exercises, and
+  a workout landing on a day the user does not train needs the same one-off
+  confirmation. The button reads "Approve new schedule" and the confirmation
+  "Schedule updated." Online-only and applied against the reviewed revision,
+  like a swap.
 - **Short on time**: before a workout starts, Today and the Start tab offer a
   one-off duration for that day alone. The user names the minutes they have and
   sees, before committing to anything, which whole blocks would be kept, which

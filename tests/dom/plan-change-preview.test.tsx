@@ -2,12 +2,14 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import {
+  ReschedulePreviewDetails,
   ResetPreviewDetails,
   SkipPreviewDetails,
   SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
 import { dayDate, formatDateRange } from "@/lib/cycles/describe";
 import type {
+  ReschedulePreview,
   ResetPreview,
   RestDayPreview,
   SwapPreview,
@@ -98,6 +100,26 @@ function swap(landsInPast = false): SwapPreview {
   };
 }
 
+function reschedule(): ReschedulePreview {
+  const move = (n: number, name: string | null, from: number, to: number) => ({
+    workoutDayId: DAY(n),
+    name,
+    isRest: name === null,
+    fromOffset: from,
+    toOffset: to,
+    fromDate: `2026-10-${String(14 + from)}`,
+    toDate: `2026-10-${String(14 + to)}`,
+    landsInPast: false,
+  });
+  return {
+    ...base,
+    kind: "reschedule",
+    moves: [move(1, "Pull", 1, 0), move(0, "Push", 0, 1), move(2, null, 2, 4)],
+    unavailableDates: [],
+    requiresAvailabilityConfirmation: false,
+  };
+}
+
 describe("plan change previews", () => {
   it("says a rest day's moves relative to today, in words", () => {
     render(<SkipPreviewDetails preview={skip()} testId="moves" />);
@@ -139,6 +161,22 @@ describe("plan change previews", () => {
     expect(warning).toContain(
       `Legs moves back to ${passed}, a date that has already passed`,
     );
+  });
+
+  it("dates every move of a reschedule, rest days included, without a past warning", () => {
+    render(<ReschedulePreviewDetails preview={reschedule()} testId="reschedule" />);
+
+    const moves = screen.getByTestId("reschedule").textContent ?? "";
+    expect(moves).toContain("Pull: tomorrow → today");
+    expect(moves).toContain("Push: today → tomorrow");
+    expect(moves).toContain(
+      `Rest day: ${dayDate("2026-10-16", 0)} → ${dayDate("2026-10-18", 0)}`,
+    );
+    expect(moves).not.toContain("2026-");
+    expect(screen.queryByTestId("swap-lands-in-past")).toBeNull();
+    expect(
+      screen.getByText("Only the dates change. Every workout keeps its exercises."),
+    ).toBeDefined();
   });
 
   it("dates the plan a reset keeps in place as a range, not ISO dates", () => {

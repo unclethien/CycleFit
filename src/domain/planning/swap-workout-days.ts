@@ -219,3 +219,11 @@ export function swapDayOptions(input: {
     inPast: day.dayOffset < todayOffset,
   }));
 }
+
+/**
+ * The calendar and schedule helpers a sibling change over the same days shares,
+ * so the rule for "a complete schedule" and for civil-date arithmetic has one
+ * home. Exported here at the end rather than inline so the declarations above
+ * stay as they were.
+ */
+export { calendarTime, dateAt, DAY_MS, isCompleteSchedule, sortedDays };

@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { uuidv7 } from "uuidv7";
-import { z } from "zod";
 import {
-  coachClientCapabilitySchema,
+  coachClientCapabilitiesSchema,
   coachCompletionSchema,
   coachSendSchema,
   COACH_RESPONSE_CHARACTER_LIMIT,
@@ -12,7 +11,9 @@ import { hashPayload } from "@/server/workouts/payload-hash";
 import {
   planChangeApprovalSchema,
   planChangeRequestSchema,
+  planControlPreviewSchema,
 } from "@/lib/cycles/plan-controls";
+import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 const send = { requestId: uuidv7(), threadId: uuidv7(), text: "Help me plan." };
 const request = {
@@ -112,7 +113,7 @@ describe("private coach message contracts", () => {
     // absent is a build from before capabilities existed, which is the oldest
     // client and therefore the safest default.
     const body = coachSendSchema.omit({ threadId: true }).extend({
-      capabilities: z.array(coachClientCapabilitySchema).optional(),
+      capabilities: coachClientCapabilitiesSchema.optional(),
     });
     const { threadId: _threadId, ...withoutThread } = send;
     expect(body.safeParse(withoutThread).success).toBe(true);
@@ -120,10 +121,24 @@ describe("private coach message contracts", () => {
     expect(
       body.parse({ ...withoutThread, capabilities: ["swap_days"] }).capabilities,
     ).toEqual(["swap_days"]);
-    // A capability this build does not know is a malformed claim, not a new one.
     expect(
-      body.safeParse({ ...withoutThread, capabilities: ["delete_everything"] }).success,
-    ).toBe(false);
+      body.parse({ ...withoutThread, capabilities: ["swap_days", "reschedule_days"] })
+        .capabilities,
+    ).toEqual(["swap_days", "reschedule_days"]);
+    // A capability this build does not know is dropped, not refused: a newer
+    // bundle against this server must still get its reply.
+    expect(
+      body.parse({
+        ...withoutThread,
+        capabilities: ["future_thing", "reschedule_days", "swap_days", "swap_days"],
+      }).capabilities,
+    ).toEqual(["swap_days", "reschedule_days"]);
+    expect(
+      body.parse({ ...withoutThread, capabilities: ["delete_everything"] })
+        .capabilities,
+    ).toEqual([]);
+    // Only strings are claims; anything else is still a malformed body.
+    expect(body.safeParse({ ...withoutThread, capabilities: [7] }).success).toBe(false);
   });
 });
 
@@ -169,6 +184,74 @@ describe("versioned plan request contracts", () => {
     expect(
       planChangeRequestSchema.safeParse({ ...request, ...overrides }).success,
     ).toBe(false);
+  });
+
+  describe("a reschedule", () => {
+    const assignments = [
+      { date: "2026-09-07", from: "2026-09-08" },
+      { date: "2026-09-08", from: "2026-09-07" },
+    ];
+    const reschedule = { ...request, kind: "reschedule", assignments };
+    const preview = { kind: "reschedule", expectedRevision: 0, assignments };
+
+    it("carries its assignments in the request and in the preview", () => {
+      expect(planChangeRequestSchema.parse(reschedule)).toEqual(reschedule);
+      expect(planControlPreviewSchema.parse(preview)).toEqual(preview);
+    });
+
+    it.each([
+      { assignments: undefined },
+      { assignments: [] },
+      { assignments: [assignments[0]] },
+      { assignments: [{ date: "2026-09-07" }, assignments[1]] },
+      { assignments: [{ ...assignments[0], extra: 1 }, assignments[1]] },
+      { assignments: [{ date: "tomorrow", from: "2026-09-07" }, assignments[1]] },
+      { draftId: uuidv7() },
+      { requestedDate: "2026-09-07" },
+      { requestedDates: ["2026-09-07", "2026-09-08"] },
+    ])("rejects a malformed reschedule request (%#)", (overrides) => {
+      expect(
+        planChangeRequestSchema.safeParse({ ...reschedule, ...overrides }).success,
+      ).toBe(false);
+    });
+
+    it("allows no more entries than the longest cycle has days", () => {
+      const many = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          date: `2026-10-${String(index + 1).padStart(2, "0")}`,
+          from: `2026-10-${String(((index + 1) % count) + 1).padStart(2, "0")}`,
+        }));
+      expect(
+        planChangeRequestSchema.safeParse({
+          ...reschedule,
+          assignments: many(FIRST_CYCLE_MAX_DAYS),
+        }).success,
+      ).toBe(true);
+      expect(
+        planChangeRequestSchema.safeParse({
+          ...reschedule,
+          assignments: many(FIRST_CYCLE_MAX_DAYS + 1),
+        }).success,
+      ).toBe(false);
+    });
+
+    it("keeps assignments to a reschedule and previews to their own shape", () => {
+      expect(
+        planChangeRequestSchema.safeParse({ ...request, kind: "reset", assignments })
+          .success,
+      ).toBe(false);
+      expect(
+        planControlPreviewSchema.safeParse({ ...preview, assignments: undefined })
+          .success,
+      ).toBe(false);
+      expect(
+        planControlPreviewSchema.safeParse({ ...preview, kind: "swap" }).success,
+      ).toBe(false);
+      expect(
+        planControlPreviewSchema.safeParse({ ...preview, requestedDate: "2026-09-07" })
+          .success,
+      ).toBe(false);
+    });
   });
 
   it("requires revision and context on approval without assuming a legacy revision", () => {

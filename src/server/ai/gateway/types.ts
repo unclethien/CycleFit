@@ -280,6 +280,21 @@ export type CoachActionOffer =
       trainedDates: string[];
     }
   | {
+      kind: "reschedule_days";
+      available: boolean;
+      reason: string | null;
+      /**
+       * The dates a rearrangement may name: today and later, nothing trained.
+       *
+       * The swap offer's list without its past dates. The prompt does not
+       * repeat it when the swap offer is listed beside this one; the server
+       * validates every date a proposal names against this list either way.
+       */
+      eligibleDates: { date: string; name: string | null; isRest: boolean }[];
+      /** Dates from today on that are already trained, which cannot move. */
+      trainedDates: string[];
+    }
+  | {
       kind: "target_option";
       optionId: string;
       plannedExerciseId: string;

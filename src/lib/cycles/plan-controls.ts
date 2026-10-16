@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FIRST_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 /**
  * The two exact dates a swap exchanges.
@@ -10,13 +11,27 @@ import { z } from "zod";
  */
 const swapDates = z.tuple([z.iso.date(), z.iso.date()]);
 
+/**
+ * "Put the day that now sits on `from` onto `date`", one entry per date involved.
+ *
+ * At least two, because a change that moves any day moves at least a pair, and
+ * at most one per day of the longest cycle. Whether the entries make a
+ * permutation of the plan's real dates is the domain's question, asked against
+ * the plan as the server reads it; this is only the shape.
+ */
+const rescheduleAssignments = z
+  .array(z.strictObject({ date: z.iso.date(), from: z.iso.date() }))
+  .min(2)
+  .max(FIRST_CYCLE_MAX_DAYS);
+
 /** The server derives mapping and context; clients cannot submit either as a preview. */
 export const planControlPreviewSchema = z
   .strictObject({
-    kind: z.enum(["reset", "skip", "swap", "rewrite"]),
+    kind: z.enum(["reset", "skip", "swap", "reschedule", "rewrite"]),
     expectedRevision: z.int().nonnegative(),
     requestedDate: z.iso.date().optional(),
     requestedDates: swapDates.optional(),
+    assignments: rescheduleAssignments.optional(),
   })
   .superRefine((input, ctx) => {
     if (input.kind === "reset" && input.requestedDate !== undefined) {
@@ -43,6 +58,24 @@ export const planControlPreviewSchema = z
         message: "A swap names its dates as a pair, not as a single date.",
       });
     }
+    if (input.kind === "reschedule" && input.assignments === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A reschedule names the date each day moves to.",
+      });
+    }
+    if (input.kind !== "reschedule" && input.assignments !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reschedule accepts assignments.",
+      });
+    }
+    if (input.kind === "reschedule" && input.requestedDate !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A reschedule names its dates as assignments, not as a single date.",
+      });
+    }
   });
 export type PlanControlPreviewInput = z.infer<typeof planControlPreviewSchema>;
 
@@ -52,7 +85,7 @@ export const planChangeRequestSchema = z
     schemaVersion: z.literal(1),
     requestId: z.uuid(),
     cycleId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "rewrite"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite"]),
     expectedRevision: z.int().nonnegative(),
     contextHash: z.string().regex(/^[a-f0-9]{64}$/),
     draftId: z.uuid().optional(),
@@ -65,6 +98,13 @@ export const planChangeRequestSchema = z
      * same reasoning would pick tomorrow.
      */
     requestedDates: swapDates.optional(),
+    /**
+     * The arrangement a reschedule puts the remaining days into, recorded with
+     * the intent for the same reason a swap records its pair: approval must
+     * apply what the user reviewed, not whatever the same reasoning would
+     * propose later.
+     */
+    assignments: rescheduleAssignments.optional(),
   })
   .superRefine((request, ctx) => {
     if (request.kind === "skip" && (!request.requestedDate || request.draftId)) {
@@ -102,6 +142,18 @@ export const planChangeRequestSchema = z
       ctx.addIssue({
         code: "custom",
         message: "Only a swap accepts a pair of dates.",
+      });
+    }
+    if (request.kind === "reschedule" && (!request.assignments || request.draftId)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A reschedule requires its assignments, not a draft.",
+      });
+    }
+    if (request.kind !== "reschedule" && request.assignments) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reschedule accepts assignments.",
       });
     }
     if (request.kind === "edit" && !request.draftId) {

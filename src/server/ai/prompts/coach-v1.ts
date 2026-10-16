@@ -29,6 +29,10 @@ import type {
  * name, the exercise names the offers point at — is fenced as data
  * (docs/AI_SAFETY.md, "Prompt injection").
  *
+ * Version nine adds the reschedule action: a rearrangement of the days still
+ * ahead, proposed as the full set of dates that change. Rule 6 now says it is
+ * offered when listed, and the offers carry one more block.
+ *
  * Version eight stops sending the stored effort scale in the profile block: no
  * screen sets it any more, so the model has nothing to say about it. No rule
  * changed.
@@ -37,7 +41,7 @@ import type {
  * days are in the history block, as what was logged.
  */
 
-export const COACH_PROMPT_VERSION = "coach-v8";
+export const COACH_PROMPT_VERSION = "coach-v9";
 
 const PERSONALITY: Record<CoachPreferences["coachPersonality"], string> = {
   supportive: "warm and encouraging, practical first, never guilt-tripping",
@@ -84,7 +88,7 @@ function systemMessage(preferences: CoachPreferences): string {
     "3. The plan block is the user's actual current plan: today and the days left in it; earlier days are in the history block, as what was logged. Explain what is there; do not describe exercises, days or targets that are not in it.",
     "4. You may propose exactly one action per reply, and only from the offered actions, by their exact ids and only when marked available. You cannot change a plan yourself; a proposal is reviewed and approved by the user in the app before anything happens. Never say a change has been made.",
     "5. Never choose numbers. Target changes exist only as offered options the app computed from the log; you may pick an option id, never write a weight, rep or set count as a change. If the user names an exact target they want, tell them the app will show it for confirmation and set no proposal for it.",
-    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change.",
+    "6. Anything the user asks for that no offered action covers — changing weekly frequency, moving a day outside this plan's dates, repeating a change every week, editing a workout already started or more than a week away, adding equipment — goes in unsupportedRequest with one sentence on what is possible instead (often: reset and plan again). Do not pretend to do it. Exchanging two exact dates inside this plan IS offered when the swap action is listed below, including a pair with one date in each plan week; that is a one-time swap of those two dates and never a recurring change. Rearranging the days still ahead IS offered when the reschedule action is listed, as a one-time change, never a recurring one.",
     '7. A statement about preferences ("I want to train four days") is information, not a setting. Do not treat it as saved.',
     "8. You have no reviewed training knowledge base and no citations. Give general, widely agreed guidance in plain words and say when something is general rather than specific to this user's data. Never cite a source.",
     "9. Write plain text. No markdown, no links, no HTML.",
@@ -286,10 +290,26 @@ type SwapOffer = {
   why?: string;
 };
 
+/**
+ * A rearrangement of the days still ahead.
+ *
+ * Its dates are the swap's from today on, so they are written once: beside a
+ * swap offer this carries no list of its own, and the legend says which of the
+ * swap's dates it may name. Without a swap offer there is nothing to point at,
+ * so the list is written here.
+ */
+type RescheduleOffer = {
+  available: boolean;
+  dates?: string[];
+  blocked?: string[];
+  why?: string;
+};
+
 type OfferedActions = {
   controls: ControlOffer[];
   rows: OfferRow[];
   swap?: SwapOffer;
+  reschedule?: RescheduleOffer;
   pools?: Record<string, CandidatePool>;
   text?: Record<string, string>;
 };
@@ -405,6 +425,7 @@ function offeredActions(
   const rows = new Map<string, OfferRow>();
   const candidatesByRow = new Map<string, CandidatePool>();
   let swap: SwapOffer | undefined;
+  let reschedule: Extract<CoachActionOffer, { kind: "reschedule_days" }> | undefined;
 
   /*
    * Keyed by everything the row states, not by the id alone: two entries that
@@ -458,6 +479,9 @@ function offeredActions(
           ...(offer.reason === null ? {} : { why: offer.reason }),
         };
         break;
+      case "reschedule_days":
+        reschedule = offer;
+        break;
       case "substitute": {
         rowFor(offer);
         const key = rowKey(offer);
@@ -487,13 +511,33 @@ function offeredActions(
     controls,
     rows: [...rows.values()],
     ...(swap === undefined ? {} : { swap }),
+    ...(reschedule === undefined
+      ? {}
+      : {
+          reschedule: {
+            available: reschedule.available,
+            ...(swap === undefined
+              ? {
+                  dates: reschedule.eligibleDates.map((entry) => entry.date),
+                  ...(reschedule.trainedDates.length === 0
+                    ? {}
+                    : { blocked: reschedule.trainedDates }),
+                }
+              : {}),
+            ...(reschedule.reason === null ? {} : { why: reschedule.reason }),
+          },
+        }),
     ...(Object.keys(poolEntries).length === 0 ? {} : { pools: poolEntries }),
     ...(Object.keys(textEntries).length === 0 ? {} : { text: textEntries }),
   };
 }
 
 /** What the fields mean, stated once, outside the data they describe. */
-function offerLegend(hasLimits: boolean, hasSwap: boolean): string[] {
+function offerLegend(
+  hasLimits: boolean,
+  hasSwap: boolean,
+  hasReschedule: boolean,
+): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
     "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile. An unavailable one is a boundary to explain, never a proposal.",
@@ -522,6 +566,11 @@ function offerLegend(hasLimits: boolean, hasSwap: boolean): string[] {
           "swap: available permits a proposal; dates lists eligible dates; blocked lists trained dates (a workout was started there and not discarded empty) that cannot move; why explains unavailability. Propose kind swap_days with two distinct eligible dates as firstDate/secondDate. Exchange their complete contents once; leave every other date unchanged. Cross-week and untouched past dates are allowed; rest/rest is not. Explain both moves, especially a future workout moving into the past. User approval is required. For ambiguous weekdays, ask for exact dates and propose nothing. For multiple swaps, propose one named pair per reply; never imply others were done.",
         ]
       : []),
+    ...(hasReschedule
+      ? [
+          `reschedule: available permits a proposal. Movable dates: ${hasSwap ? "the swap dates from today on, not blocked" : "those in dates, not blocked"}. Propose reschedule_days with assignments [{date, from}]: the day on from goes onto date. List every changed date once as date and once as from, so no day is lost or doubled. For "start with X", "move X to <day>", "shift the rest"; for exactly two days use swap_days. Explain the new order. Ambiguous weekday: ask, propose nothing.`,
+        ]
+      : []),
     ...(hasLimits
       ? [
           "w: a key in text holding Why some exercises have no target option, in the app's own words — relay these reasons; do not invent another.",
@@ -544,7 +593,8 @@ function offerSection(input: CoachReplyInput): string[] {
   if (
     actions.controls.length === 0 &&
     actions.rows.length === 0 &&
-    actions.swap === undefined
+    actions.swap === undefined &&
+    actions.reschedule === undefined
   )
     return ["Offered actions: none.", ""];
 
@@ -552,6 +602,7 @@ function offerSection(input: CoachReplyInput): string[] {
     ...offerLegend(
       actions.rows.some((row) => row.w !== undefined),
       actions.swap !== undefined,
+      actions.reschedule !== undefined,
     ),
     compact(actions),
     "",
