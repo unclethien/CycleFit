@@ -56,7 +56,9 @@
  * Kai reset passes on — is answered by `week_plan` with the wish honoured when
  * it asks to "start with <focus>": the first trainable day takes that focus as
  * its name. `propose_reset` is the coach side of that journey: it proposes the
- * reset the server offered, carrying the scenario's own `wish`.
+ * reset the server offered, carrying the scenario's own `wish`. `propose_end`
+ * proposes ending the plan, which the server offers whenever the plan is active
+ * and no workout is running.
  *
  * `media_analysis` answers the vision role instead of the planner, and is
  * routed by the schema the request asked for rather than by guessing from the
@@ -646,6 +648,17 @@ function answerFor(prompt, schemaName) {
             reply: scenario.reply,
             proposal: { kind: "reset_plan", wish: scenario.wish ?? null },
             proposalReason: "You asked for a fresh plan.",
+          }),
+        ),
+      };
+    case "propose_end":
+      return {
+        status: 200,
+        body: completion(
+          reply({
+            reply: scenario.reply,
+            proposal: { kind: "end_plan" },
+            proposalReason: "You asked to stop this plan.",
           }),
         ),
       };

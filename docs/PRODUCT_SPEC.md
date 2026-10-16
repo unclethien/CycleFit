@@ -292,7 +292,15 @@ and its session row stays in the history — can be deleted
 instead, whether active or already ended; a completed cycle and a trained one
 cannot. Both ask for confirmation, wait for the device's queue like the other
 plan controls, and withdraw the cycle's pending changes, discarding a reset's
-drafted replacement and any next plan already drafted from it.
+drafted replacement and any next plan already drafted from it. The coach can
+propose an end, but only when the user explicitly asks to end or stop the plan,
+and the user approves it in the same review card as any other coach proposal:
+the button reads "End plan", styled as destructive, and the card's consequence
+line (how many logged workouts stay in the history, and that the plan gets no
+review) is written by the server, never the model. An end that was proposed and
+then went stale because a workout started or the plan changed is refused. The
+coach never proposes a delete: when asked, it says the user can delete the plan
+themselves from the Plan page.
 
 **Rewrite days ahead**: the workouts still ahead in an active plan can be
 planned again so each fits the user's session length. It replaces the contents
@@ -306,7 +314,12 @@ waits for this device's queue to drain and is applied against the reviewed
 revision. When the planner model is available it redraws the days, which may
 change their exercises; when it is off, unreachable or answers something the
 gates refuse, the days are trimmed instead, whole exercises from the back, so
-every exercise keeps its identity. The coach never proposes one. The scope is
+every exercise keeps its identity. The coach can propose one when the user asks
+for it, optionally carrying a short schedule wish ("more legs", "start with
+Pull"); the wish rides with the recorded request and the planner reads it as
+quoted user text that can only steer a choice among the exercises and days
+already offered, and the date it applies from is the server's own today, never
+one the model names. The scope is
 [`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts), the
 generation [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 

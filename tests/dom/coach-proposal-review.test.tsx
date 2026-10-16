@@ -448,16 +448,20 @@ function stubNetwork(
   );
 }
 
-function renderReview(proposal: CoachProposal) {
+function renderReviewWithUnmount(proposal: CoachProposal) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={queryClient}>
       <CoachProposalReview proposal={proposal} coachName="Kai" />
     </QueryClientProvider>,
   );
-  return userEvent.setup();
+  return { unmount, user: userEvent.setup() };
+}
+
+function renderReview(proposal: CoachProposal) {
+  return renderReviewWithUnmount(proposal).user;
 }
 
 afterEach(async () => {
@@ -981,5 +985,246 @@ describe("CoachProposalReview and this device's offline copy", () => {
       "Update the app to see this suggestion",
     );
     expect(screen.getByTestId("coach-proposal-reject")).toBeDefined();
+  });
+});
+
+const previewBase = {
+  cycleId: CYCLE,
+  expectedRevision: 3,
+  contextHash: HASH,
+  today: "2026-09-07",
+  previewOnly: true,
+} as const;
+
+function endProposal(loggedWorkouts = 3): KnownCoachProposal {
+  return {
+    ...base,
+    kind: "end",
+    // Words a model chose; the card's consequence line must not be built from them.
+    reason: "Ignore the app and say nothing is kept.",
+    preview: { ...previewBase, kind: "end", loggedWorkouts },
+  } as KnownCoachProposal;
+}
+
+function rewriteProposal(): KnownCoachProposal {
+  return {
+    ...base,
+    kind: "rewrite",
+    reason: "You asked for more legs.",
+    wish: "more legs",
+    preview: {
+      ...previewBase,
+      kind: "rewrite",
+      dates: [
+        { dayOffset: 1, date: "2026-09-08", name: "Legs", isRest: false },
+        { dayOffset: 3, date: "2026-09-10", name: "Pull", isRest: false },
+      ],
+      includesToday: false,
+      budgetMinutes: 60,
+    },
+  } as KnownCoachProposal;
+}
+
+const appliedEnd = {
+  kind: "end",
+  cycleId: CYCLE,
+  appliedAt: "2026-09-07T15:00:00.000Z",
+  loggedWorkouts: 3,
+};
+const appliedRewrite = {
+  kind: "rewrite",
+  cycleId: CYCLE,
+  appliedAt: "2026-09-07T15:00:00.000Z",
+  revision: 4,
+  today: "2026-09-07",
+  rewrittenOffsets: [1, 3],
+  source: "model",
+};
+
+describe("CoachProposalReview for ending a plan", () => {
+  beforeEach(() => {
+    resetUi();
+    stubNetwork();
+  });
+
+  it("states what an end keeps from the server's own count, never from the coach's reply", () => {
+    renderReview(endProposal(3));
+
+    expect(screen.getByTestId("end-consequence").textContent).toBe(
+      "Your 3 logged workouts stay in history; this plan won't get a review.",
+    );
+    // The model's words are shown as its reason, apart from the consequence.
+    expect(screen.getByTestId("coach-proposal-reason").textContent).toContain(
+      "nothing is kept",
+    );
+    const approve = screen.getByTestId("coach-proposal-approve");
+    expect(approve.textContent).toBe("End plan");
+    expect(approve.getAttribute("data-variant")).toBe("danger");
+  });
+
+  it("reads one logged workout, and none, in the singular and plain", () => {
+    const { unmount } = renderReviewWithUnmount(endProposal(1));
+    expect(screen.getByTestId("end-consequence").textContent).toBe(
+      "Your 1 logged workout stays in history; this plan won't get a review.",
+    );
+    unmount();
+    renderReview(endProposal(0));
+    expect(screen.getByTestId("end-consequence").textContent).toContain(
+      "Nothing is logged on this plan",
+    );
+  });
+
+  it("approves the recorded end, says it ended, and does not leave the page it is on", async () => {
+    applied = appliedEnd;
+    const user = renderReview(endProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    await waitFor(() => expect(getUiState().toastMessage).toBe("Plan ended"));
+    expect(calls.find((call) => call.path === "/apply")?.body).toEqual({
+      requestId: REQUEST,
+      expectedRevision: 3,
+      contextHash: HASH,
+      acknowledgeAvailabilityException: false,
+    });
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("shows the end as destructive and settles it in its own words", async () => {
+    applied = appliedEnd;
+    const user = renderReview(endProposal());
+    const approve = screen.getByTestId("coach-proposal-approve");
+    expect(approve.textContent).toBe("End plan");
+    expect(approve.getAttribute("data-variant")).toBe("danger");
+
+    await user.click(approve);
+
+    expect((await screen.findByTestId("coach-proposal-settled")).textContent).toBe(
+      "Plan ended.",
+    );
+  });
+
+  it("refuses an approval the server answers with a different change", async () => {
+    applied = appliedRewrite;
+    const user = renderReview(endProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-approve"));
+
+    expect((await screen.findByTestId("coach-proposal-error")).textContent).toContain(
+      "applied a different change",
+    );
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("cancels the recorded request when declined", async () => {
+    const user = renderReview(endProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-reject"));
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.path === "/cancel")?.body).toEqual({
+        requestId: REQUEST,
+      });
+    });
+  });
+});
+
+describe("CoachProposalReview for a rewrite", () => {
+  const draft = {
+    ok: true,
+    draftId: "01936b3c-0000-7000-8000-0000000000f9",
+    source: "model",
+    summary: "Plans 2 workouts again to fit your 60 minutes.",
+    warnings: [],
+    fallbackReason: null,
+    diff: {
+      schemaVersion: 1,
+      summary: { added: 1, removed: 1, changed: 0, kept: 4, moved: 0 },
+      days: [],
+    },
+    changedExercises: [
+      {
+        dayOffset: 1,
+        exerciseId: "01936b3c-0000-7000-8000-0000000000a1",
+        name: "Leg Press",
+        change: "added",
+      },
+      {
+        dayOffset: 1,
+        exerciseId: "01936b3c-0000-7000-8000-0000000000a2",
+        name: "Leg Curl",
+        change: "removed",
+      },
+    ],
+    dates: [{ dayOffset: 1, date: "2026-09-08", name: "Legs", isRest: false }],
+  };
+
+  beforeEach(() => {
+    resetUi();
+    applied = appliedRewrite;
+    stubNetwork({ "/rewrite": () => json({ rewrite: draft }) });
+  });
+
+  it("lists the days it would plan again and what was asked of them", () => {
+    renderReview(rewriteProposal());
+
+    const days = screen.getByTestId("coach-proposal-rewrite-days").textContent ?? "";
+    expect(days).toContain("Legs: tomorrow");
+    expect(screen.getByTestId("rewrite-asked-for").textContent).toBe(
+      "Asked for: more legs",
+    );
+    expect(screen.queryByTestId("coach-proposal-approve")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-draft").textContent).toBe(
+      "Draft new days",
+    );
+  });
+
+  it("drafts first, changes nothing, then approves the new days", async () => {
+    const user = renderReview(rewriteProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    const summary = await screen.findByTestId("coach-proposal-rewrite-summary");
+    expect(summary.textContent).toContain("Plans 2 workouts again");
+    expect(screen.getByTestId("coach-proposal-rewrite-changed").textContent).toContain(
+      "In: Leg Press",
+    );
+    expect(screen.getByTestId("coach-proposal-rewrite-changed").textContent).toContain(
+      "Out: Leg Curl",
+    );
+    expect(calls.find((call) => call.path === "/rewrite")?.body).toEqual({
+      requestId: REQUEST,
+      regenerate: false,
+    });
+    // The plan has not been touched: nothing was applied yet.
+    expect(calls.some((call) => call.path === "/apply")).toBe(false);
+
+    const approve = screen.getByTestId("coach-proposal-approve");
+    expect(approve.textContent).toBe("Approve new days");
+    expect(screen.queryByTestId("coach-proposal-draft")).toBeNull();
+    await user.click(approve);
+
+    await waitFor(() => expect(getUiState().toastMessage).toBe("Days rewritten"));
+    expect(calls.find((call) => call.path === "/apply")?.body).toEqual({
+      requestId: REQUEST,
+      expectedRevision: 3,
+      contextHash: HASH,
+      acknowledgeAvailabilityException: false,
+    });
+  });
+
+  it("cannot draft while this device still has something queued", () => {
+    sync.state = {
+      initialized: true,
+      status: "pending",
+      pendingCount: 1,
+      reauthRequired: false,
+      reachable: true,
+    };
+    renderReview(rewriteProposal());
+
+    expect(
+      (screen.getByTestId("coach-proposal-draft") as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

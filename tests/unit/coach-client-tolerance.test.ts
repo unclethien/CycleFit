@@ -79,7 +79,7 @@ describe("coach proposal parsing", () => {
     },
   );
 
-  it.each(["end", "delete", "extend", "rewrite", "something_new"])(
+  it.each(["delete", "extend", "something_new"])(
     "parses an unknown %s proposal as one this build cannot review",
     (kind) => {
       const parsed = coachProposalSchema.parse({ ...proposal, kind });
@@ -91,8 +91,8 @@ describe("coach proposal parsing", () => {
   it("parses an unknown kind that carries a preview shape this build has no name for", () => {
     const parsed = coachProposalSchema.parse({
       ...proposal,
-      kind: "end",
-      preview: { kind: "end", endsOn: "2026-10-20" },
+      kind: "extend",
+      preview: { kind: "extend", weeks: 1 },
     });
     expect(isKnownCoachProposal(parsed)).toBe(false);
   });
@@ -109,6 +109,44 @@ describe("coach proposal parsing", () => {
         preview: { kind: "swap" },
       }).success,
     ).toBe(false);
+    expect(
+      coachProposalSchema.safeParse({
+        ...proposal,
+        kind: "end",
+        preview: { kind: "end", endsOn: "2026-10-20" },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("reads an end and a rewrite preview with the facts the card states", () => {
+    const base = {
+      cycleId: ID,
+      expectedRevision: 1,
+      contextHash: HASH,
+      today: "2026-10-15",
+      previewOnly: true,
+    };
+    expect(
+      coachProposalSchema.parse({
+        ...proposal,
+        kind: "end",
+        preview: { ...base, kind: "end", loggedWorkouts: 3 },
+      }),
+    ).toMatchObject({ preview: { kind: "end", loggedWorkouts: 3 } });
+    expect(
+      coachProposalSchema.parse({
+        ...proposal,
+        kind: "rewrite",
+        wish: "more legs",
+        preview: {
+          ...base,
+          kind: "rewrite",
+          dates: [{ dayOffset: 2, date: "2026-10-17", name: "Legs", isRest: false }],
+          includesToday: false,
+          budgetMinutes: 60,
+        },
+      }),
+    ).toMatchObject({ wish: "more legs", preview: { kind: "rewrite" } });
   });
 });
 
@@ -142,7 +180,12 @@ describe("coach capabilities", () => {
   });
 
   it("claims only what this build can display", () => {
-    expect([...COACH_CLIENT_CAPABILITIES]).toEqual(["swap_days", "reschedule_days"]);
+    expect([...COACH_CLIENT_CAPABILITIES]).toEqual([
+      "swap_days",
+      "reschedule_days",
+      "end_plan",
+      "rewrite_days",
+    ]);
     for (const claimed of COACH_CLIENT_CAPABILITIES) {
       expect(COACH_CAPABILITIES).toContain(claimed);
     }

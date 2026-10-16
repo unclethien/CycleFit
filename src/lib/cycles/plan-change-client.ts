@@ -122,6 +122,17 @@ export const rewritePreviewSchema = z.object({
 export type RewritePreview = z.infer<typeof rewritePreviewSchema>;
 
 /**
+ * Ending the plan: what stays, said from the sessions the server counted, so the
+ * line a card writes never depends on anything a model said.
+ */
+export const endPreviewSchema = z.object({
+  ...previewBase,
+  kind: z.literal("end"),
+  loggedWorkouts: z.int().min(0),
+});
+export type EndPreview = z.infer<typeof endPreviewSchema>;
+
+/**
  * One planned exercise's whole target, before and after. A bundle is applied
  * as one, so the diff is read as one: the app never pairs a load it computed
  * with a rep count from somewhere else.
@@ -199,6 +210,7 @@ const previewResponseSchema = z.object({
     swapPreviewSchema,
     reschedulePreviewSchema,
     rewritePreviewSchema,
+    endPreviewSchema,
   ]),
 });
 
@@ -206,7 +218,7 @@ const recordResponseSchema = z.object({
   replayed: z.boolean(),
   request: z.object({
     requestId: z.uuid(),
-    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite"]),
+    kind: z.enum(["reset", "skip", "edit", "swap", "reschedule", "rewrite", "end"]),
     status: z.string(),
   }),
 });
@@ -270,6 +282,12 @@ export const rewriteResultSchema = z.object({
   rewrittenOffsets: z.array(z.int().min(0)),
   source: z.enum(["trim", "model"]),
 });
+export const endResultSchema = z.object({
+  kind: z.literal("end"),
+  cycleId: z.uuid(),
+  appliedAt: z.iso.datetime({ offset: true }),
+  loggedWorkouts: z.int().min(0),
+});
 export const editResultSchema = z.object({
   kind: z.literal("edit"),
   cycleId: z.uuid(),
@@ -290,6 +308,7 @@ const applyResponseSchema = z.object({
     swapResultSchema,
     rescheduleResultSchema,
     rewriteResultSchema,
+    endResultSchema,
   ]),
 });
 export type PlanChangeResult = z.infer<typeof applyResponseSchema>["result"];

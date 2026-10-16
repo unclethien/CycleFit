@@ -223,8 +223,14 @@ type CycleRequest = {
   startsOn: string;
   dayCount: number;
   planning: PlanningContext;
-  /** A schedule wish for the model; the template fallback never sees it. */
+  /** A wish for the model; the template fallback never sees it. */
   scheduleWish?: string;
+  /**
+   * The plan is a rewrite of days that already exist, so the model is asked in
+   * the rewrite wording: the lifter does have a history, and may name an
+   * emphasis as well as an order.
+   */
+  rewrite?: true;
 };
 
 /**
@@ -295,6 +301,7 @@ export async function askThePlanner(
     request.planning.pool,
     cycleContextOf(request, profile),
     request.scheduleWish,
+    request.rewrite,
   );
 }
 
@@ -319,6 +326,7 @@ async function askTheModel(
   pool: PlanningCandidatePool,
   context: FirstCycleContext,
   scheduleWish?: string,
+  rewrite?: true,
 ): Promise<{ ok: true; draft: Accepted } | { ok: false; reason: PlannerMiss }> {
   const gateway = getAiGateway();
 
@@ -337,6 +345,7 @@ async function askTheModel(
     candidates: liftingCandidates(pool.candidates),
     allowedActions: [],
     ...(scheduleWish === undefined ? {} : { scheduleWish }),
+    ...(rewrite === undefined ? {} : { rewrite }),
   });
 
   if (result.outcome !== "ok") return { ok: false, reason: "model_unavailable" };

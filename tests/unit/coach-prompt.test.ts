@@ -387,9 +387,9 @@ describe("today's check-in in the prompt", () => {
 
   it("is a new prompt generation, because it changed what the model is told", () => {
     // `ai_runs.prompt_version` is how a reply is traced back to the text that
-    // produced it. v9 adds the reschedule action to the rules and the offers, so
-    // a reply is read against a different set of words than v8's.
-    expect(COACH_PROMPT_VERSION).toBe("coach-v9");
+    // produced it. v10 adds the end and rewrite actions to the offers,
+    // so a reply is read against a different set of words than v9's.
+    expect(COACH_PROMPT_VERSION).toBe("coach-v10");
   });
 
   it("tells the coach a reset may carry a short wish, and that it is only a request", () => {
@@ -687,6 +687,14 @@ function denseOffers(
   const offers: CoachActionOffer[] = [
     { kind: "rest_today", available: true, reason: null },
     { kind: "reset_plan", available: false, reason: "This plan started today." },
+    // The whole-plan controls at their widest: one offered with nothing to say,
+    // and a refusal with a reason the server writes.
+    { kind: "end_plan", available: true, reason: null },
+    {
+      kind: "rewrite_days",
+      available: false,
+      reason: "There is no day left in this plan to plan again.",
+    },
     denseSwapOffer(dayCount, weekdays),
     denseRescheduleOffer(dayCount, weekdays),
   ];
@@ -945,6 +953,8 @@ describe("a production-shaped fortnight of offered actions", () => {
     expect(actions.controls).toEqual([
       ["rest_today", true],
       ["reset_plan", false, "This plan started today."],
+      ["end_plan", true],
+      ["rewrite_days", false, "There is no day left in this plan to plan again."],
     ]);
     // One entry per planned row, whatever it was offered: the row is where a
     // day, an exercise, its options and its candidates all belong together.
@@ -955,6 +965,8 @@ describe("a production-shaped fortnight of offered actions", () => {
       if (
         offer.kind === "rest_today" ||
         offer.kind === "reset_plan" ||
+        offer.kind === "end_plan" ||
+        offer.kind === "rewrite_days" ||
         offer.kind === "swap_days" ||
         offer.kind === "reschedule_days"
       )
@@ -1348,5 +1360,62 @@ describe("the reschedule offer in the prompt", () => {
       available: false,
       why: "There are not two days left in this plan that could be rearranged.",
     });
+  });
+});
+
+describe("the whole-plan controls in the prompt", () => {
+  const control = (
+    kind: "end_plan" | "rewrite_days",
+    available = true,
+    reason: string | null = null,
+  ): CoachActionOffer => ({ kind, available, reason });
+  const withOffers = (offers: CoachActionOffer[]) =>
+    userMessage(coachReplyInput({ offers }));
+
+  it("lists each control the way the other controls are listed, with the server's reason", () => {
+    const actions = offeredActions(
+      withOffers([
+        control("end_plan"),
+        control("rewrite_days", false, "There is no day left to plan again."),
+      ]),
+    );
+    expect(actions.controls).toEqual([
+      ["end_plan", true],
+      ["rewrite_days", false, "There is no day left to plan again."],
+    ]);
+  });
+
+  it("explains a control only when it is offered", () => {
+    const none = withOffers([{ kind: "rest_today", available: true, reason: null }]);
+    expect(none).not.toContain("end_plan");
+    expect(none).not.toContain("rewrite_days");
+
+    const ended = withOffers([control("end_plan")]);
+    expect(ended).toContain("end_plan stops this plan now");
+    expect(ended).not.toContain("rewrite_days");
+
+    const both = withOffers([control("end_plan"), control("rewrite_days")]);
+    expect(both).toContain("rewrite_days plans the workouts still ahead again");
+  });
+
+  it("asks for an explicit request before an end", () => {
+    const prompt = withOffers([control("end_plan")]);
+    expect(prompt).toContain(
+      "only when the user explicitly asks to end or stop the plan",
+    );
+  });
+
+  it("says the coach cannot delete a plan and sends the user to the Plan page", () => {
+    const prompt = withOffers([control("end_plan"), control("rewrite_days")]);
+    expect(prompt).toContain("You cannot delete a plan");
+    expect(prompt).toContain("delete it themselves from the Plan page");
+    // No delete is ever on offer for the model to pick.
+    expect(prompt).not.toContain("delete_plan");
+  });
+
+  it("lets a rewrite carry a short wish, and says it is only a request", () => {
+    const prompt = withOffers([control("rewrite_days")]);
+    expect(prompt).toContain("put that in wish, at most 200 characters");
+    expect(prompt).toContain("It is only a request");
   });
 });

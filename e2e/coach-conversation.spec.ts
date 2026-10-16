@@ -808,6 +808,64 @@ test.describe("asking the coach in a browser", () => {
     }
   });
 
+  test("Kai ends the plan on request", async ({ page }) => {
+    const authenticator = await addVirtualAuthenticator(page);
+    try {
+      await register(page, "Wrapping up");
+      await onboard(page);
+      const cycleId = await buildAndActivate(page);
+      const activated = (await planState(cycleId)).revision;
+      await useScenario({
+        kind: "propose_end",
+        reply: "I can end this plan for you.",
+      });
+
+      await askFromPlan(page, "End my plan");
+
+      const proposal = page.getByTestId("coach-proposal");
+      await expect(proposal).toBeVisible({ timeout: 60_000 });
+      // The coach was told it may offer the control, and when not to use it.
+      expect(await lastPrompt()).toContain("end_plan");
+      // The consequence is the server's own line, not the model's reply.
+      await expect(page.getByTestId("end-consequence")).toContainText(
+        "won't get a review",
+      );
+      await expect(page.getByTestId("coach-proposal-approve")).toHaveText("End plan");
+      // Intent only: the plan is still live and the revision has not moved.
+      expect(await planState(cycleId)).toEqual({
+        revision: activated,
+        requests: [{ status: "pending", kind: "end" }],
+      });
+
+      await page.getByTestId("coach-proposal-approve").click();
+
+      await expect(page.getByText("Plan ended")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("coach-proposal-review")).toHaveCount(0);
+      // Ended, not withdrawn: the request that did it is the one marked applied.
+      const ended = await planState(cycleId);
+      expect(ended.revision).toBe(activated + 1);
+      expect(ended.requests).toEqual([{ status: "applied", kind: "end" }]);
+      const status = await withPool(
+        async (pool) =>
+          (
+            await pool.query<{ status: string }>(
+              "select status from training_cycles where id = $1",
+              [cycleId],
+            )
+          ).rows[0]?.status,
+      );
+      expect(status).toBe("archived");
+
+      // The Plan page now offers a new plan in its place.
+      await page.goto("/plan");
+      await expect(page.getByTestId(`cycle-status-${cycleId}`)).toHaveText("Archived");
+      await expect(page.getByTestId("no-live-cycle")).toBeVisible({ timeout: 20_000 });
+    } finally {
+      await useScenario({ kind: "not_json" });
+      await authenticator.dispose();
+    }
+  });
+
   test("says so when the model is down, and the plan still works without it", async ({
     page,
   }) => {
