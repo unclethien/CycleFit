@@ -5,6 +5,7 @@ import type {
   UNIT_SYSTEMS,
 } from "@/lib/onboarding/profile";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
+import type { StartingLoadRecord } from "@/domain/progression/starting-load";
 
 /**
  * What a plan generator is given and what it must return.
@@ -497,4 +498,10 @@ export type PlanDraftPayload = {
    * the field, so a model cannot claim to be a fallback for itself.
    */
   fallbackReason?: string | null;
+  /**
+   * The rows whose load the app took from the user's own recent sessions, and
+   * from which. Written by the app alone, after the model's plan passed the
+   * gates; the model-output schema refuses the field.
+   */
+  startingLoads?: StartingLoadRecord[] | undefined;
 };

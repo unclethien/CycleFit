@@ -1828,3 +1828,121 @@ describe("cycle editor on a cycle's real length", () => {
     expect((screen.getByTestId("day-name-0") as HTMLInputElement).value).toBe("Wed");
   });
 });
+
+describe("where a seeded starting weight came from", () => {
+  const SEEDED_ROW = "01936b3c-0000-7000-8000-0000000000d1";
+
+  function draftWithSquat(
+    loadKg: number,
+    note: { text: string; loadKg: number } | null,
+  ): EditableCycle {
+    const base = reviewDraft({ diff: null });
+    return {
+      ...base,
+      days: base.days.map((day) =>
+        day.dayOffset === 0
+          ? {
+              ...day,
+              name: "Pull",
+              exercises: [
+                {
+                  id: SEEDED_ROW,
+                  exerciseId: SQUAT.id,
+                  exerciseName: SQUAT.name,
+                  groupId: null,
+                  sets: 3,
+                  repMin: 8,
+                  repMax: 12,
+                  targetLoadKg: loadKg,
+                  targetLoadSource: note === null ? null : "seeded_same_day",
+                  loadSourceNote: note,
+                  modality: "strength",
+                  trainingMaxKg: null,
+                  percentOfMax: null,
+                  targetAssistedLoadKg: null,
+                  targetRir: null,
+                  targetRpe: null,
+                  targetDurationSeconds: null,
+                  targetDistanceM: null,
+                  restSeconds: 120,
+                  progressionStrategy: "double_progression",
+                  sourceType: "established",
+                  note: null,
+                },
+              ],
+            }
+          : day,
+      ),
+    };
+  }
+
+  it("says so under the exercise, in the words the logger uses", () => {
+    renderEditor(
+      draftWithSquat(67.5, { text: "From your last 3 Pull days", loadKg: 67.5 }),
+    );
+
+    expect(screen.getByTestId("exercise-load-source-0-0").textContent).toBe(
+      "From your last 3 Pull days",
+    );
+  });
+
+  it("says nothing about a weight nobody seeded", () => {
+    renderEditor(draftWithSquat(67.5, null));
+
+    expect(screen.getByTestId("exercise-row-0-0")).toBeTruthy();
+    expect(screen.queryByTestId("exercise-load-source-0-0")).toBeNull();
+  });
+
+  it("drops the line once the weight is no longer the one that was seeded", () => {
+    renderEditor(
+      draftWithSquat(70, { text: "From your last 3 Pull days", loadKg: 67.5 }),
+    );
+
+    expect(screen.queryByTestId("exercise-load-source-0-0")).toBeNull();
+  });
+  async function savedFirstExercise(
+    user: ReturnType<typeof userEvent.setup>,
+  ): Promise<{ targetLoadKg: number | null; targetLoadSource: string | null }> {
+    await user.click(screen.getByTestId("save-cycle"));
+    await waitFor(() =>
+      expect(sent.some((request) => request.method === "PUT")).toBe(true),
+    );
+    const body = sent.find((request) => request.method === "PUT")?.body as {
+      days: {
+        exercises: { targetLoadKg: number | null; targetLoadSource: string | null }[];
+      }[];
+    };
+    return body.days[0]!.exercises[0]!;
+  }
+
+  it("keeps the seeded source when the plan is saved untouched", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      draftWithSquat(67.5, { text: "From your last 3 Pull days", loadKg: 67.5 }),
+    );
+
+    expect(await savedFirstExercise(user)).toMatchObject({
+      targetLoadKg: 67.5,
+      targetLoadSource: "seeded_same_day",
+    });
+  });
+
+  it("makes a load typed in the settings an ordinary plan load", async () => {
+    const user = userEvent.setup();
+    renderEditor(
+      draftWithSquat(67.5, { text: "From your last 3 Pull days", loadKg: 67.5 }),
+    );
+
+    await user.click(screen.getByTestId("exercise-row-0-0"));
+    const field = screen.getByTestId("load-0-0-value");
+    await user.clear(field);
+    await user.type(field, "70");
+    await user.click(screen.getByTestId("exercise-settings-done-0-0"));
+
+    expect(screen.queryByTestId("exercise-load-source-0-0")).toBeNull();
+    expect(await savedFirstExercise(user)).toMatchObject({
+      targetLoadKg: 70,
+      targetLoadSource: null,
+    });
+  });
+});

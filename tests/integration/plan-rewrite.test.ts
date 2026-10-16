@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
+import type * as SeedModule from "@/server/services/seed-starting-loads";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
@@ -75,6 +76,17 @@ const signedInUser = { id: "", displayName: "Rewrite fixture", isAdmin: false };
 vi.mock("@/server/auth/middleware", () => ({
   requireApiUser: () => Promise.resolve({ ok: true, user: signedInUser }),
 }));
+const seeding = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/server/services/seed-starting-loads", async (importOriginal) => {
+  const actual = await importOriginal<typeof SeedModule>();
+  return {
+    ...actual,
+    seedStartingLoads: (...args: Parameters<typeof actual.seedStartingLoads>) =>
+      seeding.fail
+        ? Promise.reject(new Error("history query failed"))
+        : actual.seedStartingLoads(...args),
+  };
+});
 const rewriteRoute = await import("@/app/api/cycles/[cycleId]/changes/rewrite/route");
 
 const TIMEZONE = "America/Chicago";
@@ -849,6 +861,22 @@ describe("generating with the planner", () => {
   });
   afterEach(() => {
     resetAiGateway();
+    seeding.fail = false;
+  });
+
+  it("still rewrites when seeding the new rows fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await trainOnTheFixtureDays(90);
+    bindPlanner();
+    seeding.fail = true;
+    const { requestId } = await recordRewrite();
+
+    const outcome = await generated(requestId);
+
+    expect(outcome.source).toBe("model");
+    expect(outcome.fallbackReason).toBeNull();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("asks for the live plan's dates and length, and takes only the days it may replace", async () => {

@@ -7,6 +7,7 @@ import {
   emptyCyclePlan,
   EXERCISE_GROUP_KINDS,
   PLANNED_EXERCISE_SOURCES,
+  PLANNED_LOAD_SOURCES,
   PROGRESSION_STRATEGIES,
   TRAINING_CYCLE_SOURCES,
   TRAINING_CYCLE_STATUSES,
@@ -16,6 +17,7 @@ import {
   exerciseGroupKind,
   plannedExerciseSource,
   progressionStrategy,
+  TARGET_LOAD_SOURCES,
   trainingCycleSource,
   trainingCycleStatus,
 } from "@/server/db/schema/workouts";
@@ -48,6 +50,7 @@ describe("enum tuples pinned against the Postgres enums", () => {
     expect([...PLANNED_EXERCISE_SOURCES]).toEqual([
       ...plannedExerciseSource.enumValues,
     ]);
+    expect([...PLANNED_LOAD_SOURCES]).toEqual([...TARGET_LOAD_SOURCES]);
     expect([...TRAINING_CYCLE_STATUSES]).toEqual([...trainingCycleStatus.enumValues]);
     expect([...TRAINING_CYCLE_SOURCES]).toEqual([...trainingCycleSource.enumValues]);
   });

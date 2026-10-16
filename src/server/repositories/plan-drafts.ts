@@ -5,6 +5,8 @@ import { z } from "zod";
 
 import type { PlanDraftPayload } from "@/domain/planning/contract";
 import type { GateError } from "@/domain/planning/validate-first-cycle";
+import type { StartingLoadRecord } from "@/domain/progression/starting-load";
+import { startingLoadRecordSchema } from "@/server/ai/schemas/plan-draft";
 import type { PlanDiff } from "@/lib/cycles/plan-diff";
 import { db, type TransactionRunner } from "@/server/db/client";
 import { planDrafts, trainingCycles } from "@/server/db/schema";
@@ -186,6 +188,20 @@ const digestSchema = z.object({
   warnings: z.array(z.string()),
   fallbackReason: z.string().nullish(),
 });
+
+/**
+ * The weights the app seeded into a draft, for the review to say where they came
+ * from. Read as leniently as the digest: a payload that predates the field, or
+ * that some other build wrote, has none.
+ */
+const startingLoadsSchema = z.object({
+  startingLoads: z.array(startingLoadRecordSchema).catch([]),
+});
+
+export function readStartingLoads(payload: unknown): StartingLoadRecord[] {
+  const parsed = startingLoadsSchema.safeParse(payload);
+  return parsed.success ? parsed.data.startingLoads : [];
+}
 
 export function readDraftDigest(payload: unknown): PlanDraftDigest | null {
   const parsed = digestSchema.safeParse(payload);

@@ -78,6 +78,7 @@ export function DayCard({
   lateralities,
   patternSlugs,
   modalities,
+  loadNotes,
   unitSystem,
   onOpenSheet,
   onNameExercise,
@@ -94,6 +95,12 @@ export function DayCard({
    * has not been read for yet, which the sheet reads as "no restriction".
    */
   modalities?: Map<string, string | null>;
+  /**
+   * Where a seeded load came from, by planned-exercise id, with the load the
+   * line describes. The line is dropped as soon as the row's load is no longer
+   * that number.
+   */
+  loadNotes?: ReadonlyMap<string, { text: string; loadKg: number }>;
   /**
    * What each exercise's rank-1 movement pattern is, so the estimate can count
    * warm-up sets the way the server's stored estimate does. Absent for a row the
@@ -337,6 +344,12 @@ export function DayCard({
                     group !== undefined &&
                     bracketRowByGroupId.get(group.id) === exerciseIndex;
                   const strategy = exercise?.progressionStrategy ?? "manual";
+                  const note =
+                    exercise === undefined ? undefined : loadNotes?.get(exercise.id);
+                  const sourceLine =
+                    note !== undefined && Number(exercise?.targetLoadKg) === note.loadKg
+                      ? note.text
+                      : null;
 
                   return (
                     <li key={field.id} data-grouped={group !== undefined || undefined}>
@@ -368,6 +381,14 @@ export function DayCard({
                             {strategy === "manual" ? null : (
                               <span className="nx-label">
                                 {PROGRESSION_STRATEGY_LABELS[strategy]}
+                              </span>
+                            )}
+                            {sourceLine === null ? null : (
+                              <span
+                                className="block text-nx-muted"
+                                data-testid={`exercise-load-source-${dayIndex}-${exerciseIndex}`}
+                              >
+                                {sourceLine}
                               </span>
                             )}
                           </>

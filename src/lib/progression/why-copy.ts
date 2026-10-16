@@ -1,5 +1,13 @@
-import { FEEL_DROP_WHY } from "@/domain/progression/effort";
-import type { PrescriptionKind } from "@/domain/progression/next-prescription";
+import { FEEL_DROP_WHY, FEEL_HOLD_WHY } from "@/domain/progression/effort";
+import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
+import {
+  NON_EVALUABLE_WHY,
+  type PrescriptionKind,
+} from "@/domain/progression/next-prescription";
+import {
+  SOURCE_NAMED_SESSIONS,
+  type RowHistorySource,
+} from "@/domain/progression/starting-load";
 import { formatLoad } from "@/lib/workouts/load-units";
 
 /**
@@ -36,6 +44,51 @@ export function renderWhy(why: Why | null | undefined): string | null {
     const value = args[Number(index)];
     return value === undefined ? slot : String(value);
   });
+}
+
+/**
+ * Where a seeded starting weight came from, in the words the plan review and the
+ * logger share: "From your last 3 Pull days" when same-named days supplied it,
+ * "From your recent Row sessions" when only another day's sessions of the
+ * exercise did. The count is capped at what the line promises to name.
+ */
+export function startingLoadCopy(
+  source: { kind: RowHistorySource; sessions: number },
+  names: { dayName: string; exerciseName: string },
+): string {
+  if (source.kind === "any_day")
+    return `From your recent ${names.exerciseName} sessions`;
+  const count = Math.max(1, Math.min(source.sessions, SOURCE_NAMED_SESSIONS));
+  return count === 1
+    ? `From your last ${names.dayName} day`
+    : `From your last ${String(count)} ${names.dayName} days`;
+}
+
+/** Reasons other code recognises by their exact text, so they are never reworded. */
+const FIXED_WHY: ReadonlySet<string> = new Set([
+  FEEL_DROP_WHY,
+  FEEL_HOLD_WHY,
+  PAIN_HOLD_WHY,
+  NON_EVALUABLE_WHY,
+]);
+
+/**
+ * A prescription's reason with the starting-weight source added as a closing
+ * sentence, carried as one more argument of the template.
+ *
+ * A reason other code recognises by its exact text (a pain hold, a felt-hard
+ * hold, a step down the lifter asked for) is returned unchanged: rewording it
+ * would change what it means to them, and the source says nothing about why
+ * those hold.
+ */
+export function withStartingLoadSource(
+  why: Why | null,
+  copy: string,
+): [string, ...(string | number)[]] | null {
+  if (!why) return [`${copy}.`];
+  const [template, ...args] = why;
+  if (FIXED_WHY.has(template)) return [template, ...args];
+  return [`${template} {${String(args.length)}}.`, ...args, copy];
 }
 
 /**

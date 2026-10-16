@@ -7,6 +7,7 @@ import {
   cyclePlanSchema,
   estimatedMinutesSchema,
   type CyclePlan,
+  type CyclePlanExercise,
   type ExerciseGroupKind,
   type TrainingCycleStatus,
 } from "@/lib/cycles/plan-input";
@@ -18,6 +19,11 @@ import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
 import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { readPercentOfMax } from "@/domain/progression/from-cyclefit";
+import {
+  startingLoadKey,
+  type StartingLoadRecord,
+} from "@/domain/progression/starting-load";
+import { startingLoadCopy } from "@/lib/progression/why-copy";
 import {
   captureCycleRevision,
   advanceCycleRevision,
@@ -33,6 +39,7 @@ import {
 import {
   markDecided,
   readDraftDigest,
+  readStartingLoads,
   type PlanDraftDigest,
 } from "@/server/repositories/plan-drafts";
 
@@ -83,6 +90,14 @@ export type EditableExercise = {
   repMin: number | null;
   repMax: number | null;
   targetLoadKg: number | null;
+  /** Whose number the load is; see `PLANNED_LOAD_SOURCES`. Carried so a save keeps it. */
+  targetLoadSource?: CyclePlanExercise["targetLoadSource"];
+  /**
+   * Where a seeded load came from, in words, with the load it describes so the
+   * editor can drop the line the moment the number is changed. Null for every
+   * row whose load nobody seeded.
+   */
+  loadSourceNote?: { text: string; loadKg: number } | null;
   /**
    * The reference a training-max scheme works from, and the share of it the
    * working sets are taken at. The share lives in `progression_config`
@@ -288,6 +303,7 @@ export async function findEditableCycle(
               repMin: plannedExercises.repMin,
               repMax: plannedExercises.repMax,
               targetLoadKg: plannedExercises.targetLoadKg,
+              targetLoadSource: plannedExercises.targetLoadSource,
               trainingMaxKg: plannedExercises.trainingMaxKg,
               progressionConfig: plannedExercises.progressionConfig,
               targetAssistedLoadKg: plannedExercises.targetAssistedLoadKg,
@@ -313,6 +329,12 @@ export async function findEditableCycle(
   const firstCycle = await isFirstCycle(db, userId, {
     previousCycleId: cycleRow.previousCycleId,
   });
+  const seeded = new Map(
+    readStartingLoads(draftPayload).map((load) => [
+      startingLoadKey(load.dayOffset, load.exerciseId),
+      load,
+    ]),
+  );
 
   return {
     ...cycleRow,
@@ -334,6 +356,13 @@ export async function findEditableCycle(
           ...exercise,
           primaryPatternSlug: patternSlugs.get(exercise.exerciseId) ?? null,
           targetLoadKg: toNumber(exercise.targetLoadKg),
+          loadSourceNote: loadSourceNoteOf(
+            exercise.targetLoadSource,
+            seeded.get(startingLoadKey(day.dayOffset, exercise.exerciseId)),
+            toNumber(exercise.targetLoadKg),
+            day.name,
+            exercise.exerciseName,
+          ),
           trainingMaxKg: toNumber(exercise.trainingMaxKg),
           percentOfMax: readPercentOfMax(progressionConfig) ?? null,
           targetAssistedLoadKg: toNumber(exercise.targetAssistedLoadKg),
@@ -341,6 +370,29 @@ export async function findEditableCycle(
           targetDistanceM: toNumber(exercise.targetDistanceM),
         })),
     })),
+  };
+}
+
+/**
+ * The line under a seeded exercise, or null when the row is not marked as seeded
+ * or its load is no longer the one that was seeded: a number edited since is
+ * nobody's recorded history.
+ */
+function loadSourceNoteOf(
+  rowSource: string | null,
+  record: StartingLoadRecord | undefined,
+  loadKg: number | null,
+  dayName: string | null,
+  exerciseName: string,
+): { text: string; loadKg: number } | null {
+  if (rowSource !== "seeded_same_day" && rowSource !== "seeded_any_day") return null;
+  if (record === undefined || loadKg === null || record.loadKg !== loadKg) return null;
+  return {
+    text: startingLoadCopy(
+      { kind: record.source, sessions: record.sessions },
+      { dayName: dayName ?? "", exerciseName },
+    ),
+    loadKg,
   };
 }
 
@@ -867,6 +919,7 @@ async function writeDayChildren(
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg?.toFixed(2) ?? null,
+        targetLoadSource: exercise.targetLoadSource ?? null,
         trainingMaxKg: exercise.trainingMaxKg?.toFixed(2) ?? null,
         /*
          * The share of that reference, kept where the engine looks for it. The

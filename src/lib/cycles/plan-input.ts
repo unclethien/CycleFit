@@ -81,6 +81,19 @@ export const PLANNED_EXERCISE_SOURCES = [
   "refresh",
 ] as const;
 
+/**
+ * Whose number a planned load is, when it is not the engine's own prescription
+ * (`planned_exercises.target_load_source`): a start taken from the user's recent
+ * same-named days or from any day, or a load the user or Kai set. Pinned against
+ * the column's check by unit test.
+ */
+export const PLANNED_LOAD_SOURCES = [
+  "seeded_same_day",
+  "seeded_any_day",
+  "user",
+  "coach",
+] as const;
+
 export const TRAINING_CYCLE_STATUSES = [
   "draft",
   "active",
@@ -206,6 +219,11 @@ const plannedExercise = z
     repMin: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
     repMax: bounded(z.int(), PLANNED_TARGET_BOUNDS.reps).nullable().default(null),
     targetLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
+    /**
+     * Absent unless the row's load has an owner. Optional rather than defaulted
+     * so a plan that never names one parses to exactly what it did before.
+     */
+    targetLoadSource: z.enum(PLANNED_LOAD_SOURCES).nullable().optional(),
     targetAssistedLoadKg: nonNegative(MAX_NUMERIC_6_2).nullable().default(null),
     targetRir: bounded(z.int(), PLANNED_TARGET_BOUNDS.rir).nullable().default(null),
     targetRpe: bounded(z.number(), PLANNED_TARGET_BOUNDS.rpe).nullable().default(null),

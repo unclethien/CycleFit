@@ -32,6 +32,8 @@ import {
   type PlanEditResult,
 } from "@/server/services/coach-plan-proposal";
 import { applyPlanChange } from "@/server/services/plan-controls";
+import { findPlannedExercises } from "@/server/repositories/cycles";
+import { getPrescriptions } from "@/server/services/workout-prescriptions";
 import { cancelPlanChange } from "@/server/services/plan-replacement";
 import { addDays, daysBefore, localDateIn, weekdayOf } from "../fixtures/local-dates";
 import { seedSessionWithSets } from "../fixtures/session-with-sets";
@@ -227,6 +229,8 @@ async function seedCompletedSession(
   exercise: string,
   startedAt: Date,
   loadKg: string,
+  /** The day name the session recorded when it ran; absent for a legacy session. */
+  dayName?: string,
 ) {
   const [session] = await db
     .insert(workoutSessions)
@@ -238,6 +242,14 @@ async function seedCompletedSession(
       timezone: "UTC",
     })
     .returning();
+  if (dayName !== undefined) {
+    // The insert trigger records the joined day's name (none here), so a session
+    // whose day was later deleted is stood in for by writing the snapshot after.
+    await db
+      .update(workoutSessions)
+      .set({ dayNameSnapshot: dayName, dayNameSnapshotCaptured: true })
+      .where(eq(workoutSessions.id, session!.id));
+  }
   const logId = uuidv7();
   await db.insert(exerciseLogs).values({
     id: logId,
@@ -409,6 +421,28 @@ describe("edit offers", () => {
       new Set([altSquatId, otherOwnersExerciseId]),
     );
     expect(substitutes.map((c) => c.exerciseId)).not.toContain(lungeId);
+  });
+
+  it("anchors a day's next bundle on the sessions of the day with the same name", async () => {
+    // Older than the any-day session seeded for every test, and far heavier.
+    await seedCompletedSession(
+      ownerId,
+      squatId,
+      daysBefore(10, NOW),
+      "100.00",
+      `Day ${String(FUTURE_DAY)}`,
+    );
+
+    const computed = await offers();
+
+    // The same-named day reads only its own sessions: 100 kg, then up.
+    expect(
+      prescribedOption(computed, plannedFuture)?.bundle.targetLoad,
+    ).toBeGreaterThan(100);
+    // A day no session was named for reads every day, newest last: the 60 kg one.
+    const elsewhere = prescribedOption(computed, plannedLater)?.bundle.targetLoad;
+    expect(elsewhere).toBeGreaterThan(60);
+    expect(elsewhere).toBeLessThan(70);
   });
 
   it("never offers cardio as a substitute for a lift of the same pattern", async () => {
@@ -900,9 +934,24 @@ describe("user-entered targets", () => {
       repMin: 6,
       repMax: 10,
       targetLoadKg: "52.50",
+      targetLoadSource: "user",
       restSeconds: 120,
     });
     if (applied.ok) expect((applied.result as PlanEditResult).consumed).toEqual([]);
+
+    // The typed target is what the logger prescribes, even though the exercise
+    // has history that would otherwise outrank a plan row's load.
+    const row = await plannedRow(plannedLater);
+    const planned = await findPlannedExercises(row.workoutDayId);
+    const prescriptions = await getPrescriptions(ownerId, planned, "metric", {
+      dayName: null,
+      now: new Date(),
+    });
+    expect(prescriptions.get(plannedLater)).toMatchObject({
+      kind: "hold",
+      weight: 52.5,
+      why: ["Your own target"],
+    });
   });
 
   it("refuses values outside the plan editor's bounds before anything is recorded", async () => {

@@ -49,6 +49,13 @@ export type PlannedExerciseRow = {
   repMin: number | null;
   repMax: number | null;
   targetLoadKg: string | null;
+  /**
+   * Whose number `targetLoadKg` is: a user's or Kai's own choice outranks the
+   * engine, a seeded one is the engine's own answer written ahead of time, and
+   * null is a load nobody vouched for (a hand-built plan, a review's carry-over).
+   */
+  targetLoadSource?:
+    (typeof plannedExercises.targetLoadSource.enumValues)[number] | null | undefined;
   targetRir: number | null;
   targetRpe: string | null;
   targetDurationSeconds: number | null;
@@ -128,6 +135,7 @@ export async function findPlannedExercises(
         repMin: plannedExercises.repMin,
         repMax: plannedExercises.repMax,
         targetLoadKg: plannedExercises.targetLoadKg,
+        targetLoadSource: plannedExercises.targetLoadSource,
         targetRir: plannedExercises.targetRir,
         targetRpe: plannedExercises.targetRpe,
         targetDurationSeconds: plannedExercises.targetDurationSeconds,

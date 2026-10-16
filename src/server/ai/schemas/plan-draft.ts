@@ -245,6 +245,20 @@ export const planWeekSchema = draftSchemaOf(planWeekDaySchema, WEEK_DAY_COUNT);
 export type PlanWeekPayload = z.infer<typeof planWeekSchema>;
 
 /**
+ * One seeded weight and where it came from. App-written, never model output.
+ */
+export const startingLoadRecordSchema = z.strictObject({
+  dayOffset: z
+    .int()
+    .min(0)
+    .max(STORED_CYCLE_MAX_DAYS - 1),
+  exerciseId: z.uuid(),
+  loadKg: z.number().gt(0).max(MAX_TARGET_LOAD_KG),
+  source: z.enum(["same_day", "any_day"]),
+  sessions: z.int().min(1).max(100),
+});
+
+/**
  * The payload as `plan_drafts.payload` holds it, load included.
  *
  * Any stored length, 11 to 28 days (`STORED_CYCLE_MIN_DAYS` to
@@ -266,6 +280,15 @@ export const storedPlanDraftSchema = draftSchemaOf(
      * draft written before the field existed and on every model-written one.
      */
     fallbackReason: z.string().max(40).nullable().default(null),
+    /**
+     * The rows whose load the app took from the user's own recent sessions, for
+     * the review to say so. Absent when nothing was seeded, and on every draft written
+     * before seeding existed.
+     */
+    startingLoads: z
+      .array(startingLoadRecordSchema)
+      .max(STORED_CYCLE_MAX_DAYS * MAX_EXERCISES_PER_DAY)
+      .optional(),
   })
   .refine(
     (draft) =>
