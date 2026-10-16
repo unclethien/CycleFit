@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Button, FieldError } from "@/components/nx";
+import {
+  DraftingProgress,
+  type DraftingState,
+} from "@/features/cycles/drafting-progress";
 import { PlanDiffPanel } from "@/features/cycles/plan-diff-panel";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
 import { toast } from "@/features/ui/sheet-store";
@@ -81,6 +85,7 @@ export function RewriteRemainingControl({
   const [requestId, setRequestId] = useState<string | null>(null);
   const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState<DraftingState>("idle");
   useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -90,6 +95,10 @@ export function RewriteRemainingControl({
   // Decided synchronously: two taps before the next render would otherwise both
   // see an enabled button and record two requests for one reviewed rewrite.
   const inFlight = useRef(false);
+  // Ends the wait for a draft when this leaves the screen, so closing it does
+  // not leave the reads running.
+  const planning = useRef<AbortController | null>(null);
+  useEffect(() => () => planning.current?.abort(), []);
 
   const availability = planControlAvailability(state);
   const ready = availability === "ready" && engine !== null;
@@ -106,7 +115,7 @@ export function RewriteRemainingControl({
     try {
       await action(account);
     } catch (caught) {
-      if (isStaleAccountError(caught)) return;
+      if (isStaleAccountError(caught) || planning.current?.signal.aborted) return;
       setError(
         caught instanceof Error
           ? caught.message
@@ -189,9 +198,22 @@ export function RewriteRemainingControl({
         contextHash: preview.contextHash,
         requestedDate: preview.today,
       });
-      setRewrite(
-        await planRewrite(cycleId, { requestId, regenerate: false }, undefined, pace),
-      );
+      setDrafting("drafting");
+      planning.current = new AbortController();
+      let drafted = false;
+      try {
+        setRewrite(
+          await planRewrite(
+            cycleId,
+            { requestId, regenerate: false },
+            planning.current.signal,
+            pace,
+          ),
+        );
+        drafted = true;
+      } finally {
+        setDrafting(drafted ? "drafted" : "idle");
+      }
       void queryClient.invalidateQueries({ queryKey: cycleKeys.all });
     });
 
@@ -386,6 +408,7 @@ export function RewriteRemainingControl({
             </div>
           </fieldset>
         )}
+        <DraftingProgress state={drafting} className="nx-drafting-boxed" />
         <FieldError message={error ?? undefined} testId="rewrite-remaining-error" />
       </section>
       {rewrite === null ? null : (

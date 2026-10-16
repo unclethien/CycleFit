@@ -3993,6 +3993,34 @@
     font-size: var(--nx-fs-secondary);
     line-height: 1.45;
   }
+  /* The wait for a plan to draft: a track filling toward the expected time,
+     and a line saying how long that usually takes. */
+  .nx-drafting {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    font-size: var(--nx-fs-secondary);
+    line-height: 1.45;
+  }
+  /* Under a control box's body, which pads its own content by 12px. */
+  .nx-drafting-boxed {
+    padding: 0 12px 12px;
+  }
+  .nx-drafting-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--nx-raised);
+  }
+  .nx-drafting-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--nx-now);
+    transition: width 1s linear;
+  }
+  .nx-drafting-text {
+    color: var(--nx-muted);
+  }
   .nx-merge > .nx-field-error {
     margin: 0;
     padding: 0 12px 12px;

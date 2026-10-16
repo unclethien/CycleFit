@@ -570,7 +570,11 @@ later using real data, not guesses.
     connection on the generate call as undecided: it reads `/api/cycles` back
     every five seconds for up to two minutes and opens the cycle if one appears,
     reporting the failure only when the list stays empty
-    (`src/lib/cycles/await-written-cycle.ts`).
+    (`src/lib/cycles/await-written-cycle.ts`). The reset and rewrite reviews
+    do the same for their draft after a cut request: they read it back by
+    request id (`GET /changes/replacement` and `GET /changes/rewrite`,
+    `DRAFT_POLL_PACE` in `src/lib/cycles/plan-change-client.ts`, 36 reads
+    5 s apart) and show it when it appears.
 - Embedding endpoints use `AI_EMBEDDING_TIMEOUT_MS` independently for primary
   and fallback calls (default 30 seconds). A primary request failure (transport,
   non-2xx response, or endpoint-local timeout) may try the optional fallback.

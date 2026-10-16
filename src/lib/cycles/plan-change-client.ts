@@ -491,39 +491,18 @@ export async function approvePlanChange(
   );
 }
 
-export async function planReplacement(
-  cycleId: string,
-  input: { requestId: string; regenerate: boolean },
-  signal?: AbortSignal,
-): Promise<ReplacementDraft> {
-  return replacementResponseSchema.parse(
-    await post(changes(cycleId, "/replacement"), input, signal),
-  ).replacement;
-}
-
 const rewriteResponseSchema = z.object({ rewrite: rewriteDraftSchema });
 const waitingRewriteSchema = z.object({ rewrite: rewriteDraftSchema.nullable() });
+const waitingReplacementSchema = z.object({
+  replacement: replacementResponseSchema.shape.replacement.nullable(),
+});
 
 /**
- * How long a screen keeps asking for a rewrite whose request the connection
- * gave up on: three minutes of reads, five seconds apart, which outlasts the
+ * How long a screen keeps asking for a draft whose request the connection gave
+ * up on: three minutes of reads, five seconds apart, which outlasts the
  * planner's own request budget plus one repair.
  */
-export const REWRITE_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
-
-/** The draft the server has bound to a recorded rewrite, or null while it is still planning one. */
-export async function readRewrite(
-  cycleId: string,
-  requestId: string,
-  signal?: AbortSignal,
-): Promise<RewriteDraft | null> {
-  return waitingRewriteSchema.parse(
-    await fetchJson<unknown>(
-      changes(cycleId, `/rewrite?requestId=${encodeURIComponent(requestId)}`),
-      signal ? { signal } : {},
-    ),
-  ).rewrite;
-}
+export const DRAFT_POLL_PACE: PollPace = { attempts: 36, intervalMs: 5_000 };
 
 /**
  * Reads for the draft until one is bound or the attempts run out. A read that
@@ -531,19 +510,18 @@ export async function readRewrite(
  * request, and the next one may get through. An answer the server gave on
  * purpose — the request was closed, say — ends the wait.
  */
-async function awaitRewriteDraft(
-  cycleId: string,
-  requestId: string,
+async function awaitBoundDraft<T>(
+  read: (signal?: AbortSignal) => Promise<T | null>,
   pace: PollPace,
   signal?: AbortSignal,
-): Promise<RewriteDraft | null> {
+): Promise<T | null> {
   const account = activeAccount();
   for (let attempt = 0; attempt < pace.attempts; attempt += 1) {
     if (attempt > 0) await sleep(pace.intervalMs, signal);
     if (signal?.aborted) return null;
     assertAccountCurrent(account);
     try {
-      const draft = await readRewrite(cycleId, requestId, signal);
+      const draft = await read(signal);
       if (draft !== null) return draft;
     } catch (error) {
       if (isStaleAccountError(error)) throw error;
@@ -554,31 +532,99 @@ async function awaitRewriteDraft(
 }
 
 /**
- * Writes the replacement days as a draft for the recorded rewrite; nothing goes live.
+ * Plans a draft with one long request.
  *
  * Planning with the model is one long request, and a tunnel answers 524 before
  * the server has finished. The server keeps going and binds the draft, so a
  * failure of that shape is read back for a while before it is reported, rather
- * than asking again and starting a second plan.
+ * than asking again and starting a second plan. A regenerate never reads back:
+ * it leaves the draft it replaces bound until the new one lands, so a read could
+ * hand that one back as if it were the answer.
  */
+async function planOrAwaitBound<T>(
+  send: () => Promise<T>,
+  read: (signal?: AbortSignal) => Promise<T | null>,
+  regenerate: boolean,
+  pace: PollPace,
+  signal?: AbortSignal,
+): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    if (regenerate || !mayHaveLandedAnyway(error)) throw error;
+    const written = await awaitBoundDraft(read, pace, signal);
+    if (written === null) throw error;
+    return written;
+  }
+}
+
+const requestPath = (kind: "replacement" | "rewrite", requestId: string) =>
+  `/${kind}?requestId=${encodeURIComponent(requestId)}`;
+
+/** The replacement the server has bound to a recorded reset, or null while it is still planning one. */
+export async function readReplacement(
+  cycleId: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<ReplacementDraft | null> {
+  return waitingReplacementSchema.parse(
+    await fetchJson<unknown>(
+      changes(cycleId, requestPath("replacement", requestId)),
+      signal ? { signal } : {},
+    ),
+  ).replacement;
+}
+
+/** Writes the replacement cycle as a draft for the recorded reset; nothing goes live. */
+export async function planReplacement(
+  cycleId: string,
+  input: { requestId: string; regenerate: boolean },
+  signal?: AbortSignal,
+  pace: PollPace = DRAFT_POLL_PACE,
+): Promise<ReplacementDraft> {
+  return planOrAwaitBound(
+    async () =>
+      replacementResponseSchema.parse(
+        await post(changes(cycleId, "/replacement"), input, signal),
+      ).replacement,
+    (readSignal) => readReplacement(cycleId, input.requestId, readSignal),
+    input.regenerate,
+    pace,
+    signal,
+  );
+}
+
+/** The draft the server has bound to a recorded rewrite, or null while it is still planning one. */
+export async function readRewrite(
+  cycleId: string,
+  requestId: string,
+  signal?: AbortSignal,
+): Promise<RewriteDraft | null> {
+  return waitingRewriteSchema.parse(
+    await fetchJson<unknown>(
+      changes(cycleId, requestPath("rewrite", requestId)),
+      signal ? { signal } : {},
+    ),
+  ).rewrite;
+}
+
+/** Writes the replacement days as a draft for the recorded rewrite; nothing goes live. */
 export async function planRewrite(
   cycleId: string,
   input: { requestId: string; regenerate: boolean },
   signal?: AbortSignal,
-  pace: PollPace = REWRITE_POLL_PACE,
+  pace: PollPace = DRAFT_POLL_PACE,
 ): Promise<RewriteDraft> {
-  try {
-    return rewriteResponseSchema.parse(
-      await post(changes(cycleId, "/rewrite"), input, signal),
-    ).rewrite;
-  } catch (error) {
-    // A regenerate leaves the draft it replaces bound until the new one lands,
-    // so a read could hand that one back as if it were the answer.
-    if (input.regenerate || !mayHaveLandedAnyway(error)) throw error;
-    const written = await awaitRewriteDraft(cycleId, input.requestId, pace, signal);
-    if (written === null) throw error;
-    return written;
-  }
+  return planOrAwaitBound(
+    async () =>
+      rewriteResponseSchema.parse(
+        await post(changes(cycleId, "/rewrite"), input, signal),
+      ).rewrite,
+    (readSignal) => readRewrite(cycleId, input.requestId, readSignal),
+    input.regenerate,
+    pace,
+    signal,
+  );
 }
 
 export async function cancelPlanChange(

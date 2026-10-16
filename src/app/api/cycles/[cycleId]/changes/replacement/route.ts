@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireApiUser } from "@/server/auth/middleware";
 import { MUTATION_RATE_LIMIT } from "@/server/http/rate-limit";
 import { apiError, enforceRateLimit, parseJsonBody } from "@/server/http/request";
 import { WrongCycleLengthError } from "@/server/repositories/cycle-editor";
 import {
   generateReplacementCycle,
+  readReplacementDraft,
   replacementGenerationSchema,
 } from "@/server/services/plan-replacement";
 
@@ -71,6 +73,47 @@ export async function POST(
   }
   return NextResponse.json(
     { replacement: outcome },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/**
+ * The replacement bound to a recorded reset, or `{ replacement: null }` while the
+ * server is still planning it.
+ *
+ * Planning with the model outlasts what a tunnel waits for, so the screen whose
+ * POST was cut reads here until the draft appears instead of asking again, which
+ * would start a second plan.
+ */
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ cycleId: string }> },
+): Promise<NextResponse> {
+  const limited = enforceRateLimit(
+    request,
+    "cycle-change-replacement-read",
+    MUTATION_RATE_LIMIT,
+  );
+  if (limited) return limited;
+  const auth = await requireApiUser();
+  if (!auth.ok) return auth.response;
+  const requestId = z
+    .uuid()
+    .safeParse(new URL(request.url).searchParams.get("requestId"));
+  if (!requestId.success)
+    return apiError("bad_request", "A reset request id is required.");
+  const { cycleId } = await context.params;
+
+  const outcome = await readReplacementDraft(auth.user.id, cycleId, requestId.data);
+  if (!outcome.ok) {
+    return apiError(
+      outcome.reason === "not_found" ? "not_found" : "conflict",
+      MESSAGES[outcome.reason],
+      { details: { reason: outcome.reason } },
+    );
+  }
+  return NextResponse.json(
+    { replacement: outcome.replacement },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

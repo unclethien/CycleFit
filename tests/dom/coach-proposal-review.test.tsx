@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CoachProposalReview } from "@/features/coach/coach-proposal-review";
+import type { PollPace } from "@/lib/cycles/await-written-cycle";
 import { formatMoveDate } from "@/features/cycles/move-date";
 import { getUiState, resetUi } from "@/features/ui/sheet-store";
 import { dayDate } from "@/lib/cycles/describe";
@@ -184,7 +185,7 @@ function resetProposal(): KnownCoachProposal {
   } as KnownCoachProposal;
 }
 
-type Call = { path: string; body: Record<string, unknown> };
+type Call = { path: string; method: string; body: Record<string, unknown> };
 let calls: Call[] = [];
 let applied: unknown;
 let opened: OfflineDb[] = [];
@@ -450,9 +451,10 @@ function stubNetwork(
     vi.fn((url: string, init?: RequestInit) => {
       const path = url.startsWith("/api/workouts/snapshot")
         ? "snapshot"
-        : url.replace(`/api/cycles/${CYCLE}/changes`, "");
+        : url.replace(`/api/cycles/${CYCLE}/changes`, "").replace(/\?.*$/, "");
       calls.push({
         path,
+        method: init?.method ?? "GET",
         body:
           typeof init?.body === "string"
             ? (JSON.parse(init.body) as Record<string, unknown>)
@@ -463,20 +465,24 @@ function stubNetwork(
   );
 }
 
-function renderReviewWithUnmount(proposal: CoachProposal) {
+function renderReviewWithUnmount(proposal: CoachProposal, pace?: PollPace) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const { unmount } = render(
     <QueryClientProvider client={queryClient}>
-      <CoachProposalReview proposal={proposal} coachName="Kai" />
+      <CoachProposalReview
+        proposal={proposal}
+        coachName="Kai"
+        {...(pace ? { pace } : {})}
+      />
     </QueryClientProvider>,
   );
   return { unmount, user: userEvent.setup() };
 }
 
-function renderReview(proposal: CoachProposal) {
-  return renderReviewWithUnmount(proposal).user;
+function renderReview(proposal: CoachProposal, pace?: PollPace) {
+  return renderReviewWithUnmount(proposal, pace).user;
 }
 
 afterEach(async () => {
@@ -642,6 +648,126 @@ describe("CoachProposalReview", () => {
     await waitFor(() => {
       expect(router.push).toHaveBeenCalledWith(`/plan/${NEW_CYCLE}`);
     });
+  });
+
+  it("shows the drafting bar while the replacement is planned, and keeps the buttons off", async () => {
+    let finish: (response: Response) => void = () => {};
+    stubNetwork({
+      "/replacement": () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const user = renderReview(resetProposal());
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    const bar = await screen.findByTestId("drafting-progress-bar");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(screen.getByTestId("drafting-progress-text").textContent).toBe(
+      "Drafting your plan · usually about a minute and a half",
+    );
+    expect(screen.getByTestId("coach-proposal-draft").matches(":disabled")).toBe(true);
+    expect(screen.getByTestId("coach-proposal-reject").matches(":disabled")).toBe(true);
+
+    finish(
+      json({
+        replacement: {
+          ok: true,
+          cycleId: NEW_CYCLE,
+          existing: false,
+          summary: "Done.",
+        },
+      }),
+    );
+    await screen.findByTestId("coach-proposal-replacement");
+    expect(screen.getByTestId("drafting-progress").getAttribute("data-phase")).toBe(
+      "finished",
+    );
+  });
+
+  it("keeps waiting through a cut request and shows the replacement, without asking again", async () => {
+    let release: (response: Response) => void = () => {};
+    let reads = 0;
+    stubNetwork({
+      "/replacement": () => {
+        if (calls.at(-1)!.method === "POST") return json({}, 524);
+        reads += 1;
+        if (reads === 1) return json({ replacement: null });
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    const user = renderReview(resetProposal(), { attempts: 5, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    // The cut is not an error: the bar stays up while the read waits.
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByTestId("drafting-progress-bar")).not.toBeNull();
+    expect(screen.queryByTestId("coach-proposal-error")?.textContent ?? "").toBe("");
+
+    release(
+      json({
+        replacement: {
+          ok: true,
+          cycleId: NEW_CYCLE,
+          existing: false,
+          source: "ai",
+          summary: "Drafted while the request was cut.",
+          warnings: [],
+        },
+      }),
+    );
+    const replacement = await screen.findByTestId("coach-proposal-replacement");
+    expect(replacement.textContent).toContain("Drafted while the request was cut.");
+    expect(
+      calls.filter((call) => call.path === "/replacement").map((call) => call.method),
+    ).toEqual(["POST", "GET", "GET"]);
+  });
+
+  it("stops reading for the replacement when the panel closes, and says nothing", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        calls.at(-1)!.method === "POST" ? json({}, 524) : json({ replacement: null }),
+    });
+    const { unmount, user } = renderReviewWithUnmount(resetProposal(), {
+      attempts: 50,
+      intervalMs: 5,
+    });
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "GET").length).toBeGreaterThan(1),
+    );
+
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const reads = calls.filter((call) => call.method === "GET").length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(calls.filter((call) => call.method === "GET")).toHaveLength(reads);
+    expect(reads).toBeLessThan(50);
+    expect(document.body.textContent).not.toContain("Request failed");
+  });
+
+  it("reports the failed request, with no bar left, when the replacement never turns up", async () => {
+    stubNetwork({
+      "/replacement": () =>
+        calls.at(-1)!.method === "POST" ? json({}, 524) : json({ replacement: null }),
+    });
+    const user = renderReview(resetProposal(), { attempts: 3, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("coach-proposal-error").textContent).not.toBe(""),
+    );
+    expect(screen.queryByTestId("drafting-progress")).toBeNull();
+    expect(screen.getByTestId("coach-proposal-draft")).not.toBeNull();
+    expect(calls.filter((call) => call.method === "GET")).toHaveLength(3);
   });
 
   it("says what the lifter asked of the replacement, before and after it is drafted", async () => {
@@ -1458,6 +1584,47 @@ describe("CoachProposalReview for a rewrite", () => {
       contextHash: HASH,
       acknowledgeAvailabilityException: false,
     });
+  });
+
+  it("shows the drafting bar while the new days are planned, and keeps the buttons off", async () => {
+    let finish: (response: Response) => void = () => {};
+    stubNetwork({
+      "/rewrite": () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const user = renderReview(rewriteProposal());
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    const bar = await screen.findByTestId("drafting-progress-bar");
+    expect(bar.getAttribute("aria-valuetext")).toBe("Just started");
+    expect(screen.getByTestId("coach-proposal-draft").matches(":disabled")).toBe(true);
+    expect(screen.getByTestId("coach-proposal-reject").matches(":disabled")).toBe(true);
+
+    finish(json({ rewrite: draft }));
+    await screen.findByTestId("coach-proposal-rewrite-summary");
+  });
+
+  it("keeps waiting through a cut request and shows the new days, without asking again", async () => {
+    let reads = 0;
+    stubNetwork({
+      "/rewrite": () => {
+        if (calls.at(-1)!.method === "POST") return json({}, 524);
+        reads += 1;
+        return json({ rewrite: reads < 3 ? null : draft });
+      },
+    });
+    const user = renderReview(rewriteProposal(), { attempts: 5, intervalMs: 1 });
+
+    await user.click(screen.getByTestId("coach-proposal-draft"));
+
+    await screen.findByTestId("coach-proposal-rewrite-summary");
+    expect(
+      calls.filter((call) => call.path === "/rewrite").map((call) => call.method),
+    ).toEqual(["POST", "GET", "GET", "GET"]);
+    expect(screen.queryByTestId("coach-proposal-error")?.textContent ?? "").toBe("");
   });
 
   it("cannot draft while this device still has something queued", () => {
