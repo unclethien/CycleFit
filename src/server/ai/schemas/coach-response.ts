@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { COACH_RESPONSE_CHARACTER_LIMIT } from "@/lib/coach/contracts";
-import { scheduleWishSchema } from "@/lib/cycles/plan-controls";
+import {
+  SCHEDULE_WISH_MAX_LENGTH,
+  scheduleWishSchema,
+} from "@/lib/cycles/plan-controls";
 import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
@@ -46,18 +49,53 @@ export const MAX_COACH_REPLY_LENGTH =
  */
 const planDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+/**
+ * A wish as the model writes it, made fit rather than refused.
+ *
+ * The request schema a person's own call goes through rejects a blank or an
+ * over-long wish, and should. A model's reply is different: a stray blank or one
+ * sentence too many is not worth failing a whole turn, and the repair attempt
+ * costs another call. Blank becomes null (no wish); too long is cut at the last
+ * word boundary inside the limit, or at the limit when there is none. The result
+ * is checked by the same `scheduleWishSchema`, so nothing reaches a planner that
+ * the strict schema would not accept.
+ *
+ * A preprocess, not a transform, so the JSON schema sent to the provider is
+ * still the plain string-or-null it always was.
+ */
+function fitModelWish(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (trimmed.length <= SCHEDULE_WISH_MAX_LENGTH) return trimmed;
+
+  const head = trimmed.slice(0, SCHEDULE_WISH_MAX_LENGTH);
+  // The cut already falls between words when the next character is a space.
+  const boundary = /\s/.test(trimmed.charAt(SCHEDULE_WISH_MAX_LENGTH))
+    ? head.length
+    : head.search(/\s\S*$/);
+  const cut = boundary > 0 ? head.slice(0, boundary) : head;
+  // Never leave half of a surrogate pair at the end.
+  return cut.replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+}
+
+const modelWishSchema = z
+  .preprocess(fitModelWish, scheduleWishSchema.nullable())
+  .optional();
+
 export const coachProposalSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("rest_today") }),
   z.strictObject({
     kind: z.literal("reset_plan"),
     /**
      * What the user asked a fresh plan to do about its order ("start with
-     * Pull"), in their words and short, or null. Passed to the planner as an
+     * Pull"), in their words and at most 200 characters, or null; a blank one
+     * becomes null and a longer one is cut to fit. Passed to the planner as an
      * untrusted request about ordering only; the proposal is the same reset
      * either way. Strict structured output has no optional field, so the model
      * always writes it, and an older stored proposal without it still parses.
      */
-    wish: scheduleWishSchema.nullish(),
+    wish: modelWishSchema,
   }),
   z.strictObject({
     kind: z.literal("apply_target_option"),

@@ -396,7 +396,7 @@ describe("today's check-in in the prompt", () => {
     const prompt = userMessage(coachReplyInput());
 
     expect(prompt).toContain(
-      "put that in the proposal's wish, short and in their words, otherwise wish is null",
+      "put that in the proposal's wish, at most 200 characters and in their words, otherwise wish is null",
     );
     expect(prompt).toContain("a standard plan may not follow it, so say so");
     expect(prompt).toContain("a reschedule can adjust the days afterwards");

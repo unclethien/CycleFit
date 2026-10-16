@@ -23,7 +23,17 @@ export const BLOCK = { open: "<user-data", close: "</user-data>" } as const;
  * tag — the strictness of the check has to match the tolerance of the reader,
  * not the precision of the writer. Opening forms go too, so text inside the
  * block cannot imitate the structure at all.
+ *
+ * Repeated until the text stops changing: removing a marker can join the
+ * characters either side of it into a new one (`</user<user-data>-data>` is a
+ * closing tag once the inner tag is gone), so one pass is not enough. Every
+ * pass shortens the text, so the loop ends.
  */
 export function sanitizeUserText(text: string): string {
-  return text.replace(/<\s*\/?\s*user-data\b[^>]*>/gi, "");
+  let current = text;
+  for (;;) {
+    const next = current.replace(/<\s*\/?\s*user-data\b[^>]*>/gi, "");
+    if (next === current) return current;
+    current = next;
+  }
 }
