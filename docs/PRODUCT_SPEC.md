@@ -310,6 +310,26 @@ every exercise keeps its identity. The coach never proposes one. The scope is
 [`rewritable-days.ts`](../src/domain/planning/rewritable-days.ts), the
 generation [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 
+**Starting weights for a new plan.** A new plan's exercises start at the weight
+the user would be prescribed for them today. The planner never writes a load;
+after its plan passes the gates the server fills the rows that have none, from
+the same history and the same engine the logger's prescription uses
+([PROGRESSION_ENGINE](./PROGRESSION_ENGINE.md)). A row asks for its own day name
+first, so a Pull day reads the last Pull days (trimmed, case-insensitive: "Pull"
+is not "Pull A"), then any day's sessions of that exercise, then nothing, and
+only sessions up to 42 days old count. No history means no load, and the logger
+prefills the last weight lifted as before. Exercises that log no load, rows on a
+maximum-based rule (percentage, training max, 5/3/1) and rows that already carry
+a load are left alone. This runs for a generated first cycle (model or template
+path) and for the new days of a rewrite. The plan review says where a seeded
+weight came from, quietly, under the exercise ("From your last 3 Pull days" or
+"From your recent Row sessions") and the logger's reason uses the same words.
+Because the seed and Today share one computation, they show one number unless a
+workout of that exercise is logged between planning and the day, or the sessions
+the seed came from grow older than 42 days by then. A pain flag on a newer
+session of another day name still makes the lift hold, and a row on a
+maximum-based rule is neither seeded nor narrowed to its day name.
+
 **The plan page's one menu.** An active plan carries a single "Change plan" ⋯
 menu in its header: Swap two days, Rewrite days ahead, Reset plan, End plan and
 Delete plan, each opening its own sheet so one change is in progress at a time

@@ -273,9 +273,11 @@ export function ExerciseSettingsSheet({
           value={shown(exercise.targetLoadKg)}
           step={loadStep}
           nullable
-          onChange={(value) =>
-            form.setValue(`${base}.targetLoadKg`, stored(value), write)
-          }
+          onChange={(value) => {
+            form.setValue(`${base}.targetLoadKg`, stored(value), write);
+            // A number typed here is an ordinary plan load, whoever supplied the last one.
+            form.setValue(`${base}.targetLoadSource`, null, write);
+          }}
         />
         <Stepper
           label="Rest (s)"

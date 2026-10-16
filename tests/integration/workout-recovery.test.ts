@@ -302,7 +302,8 @@ describe("explicit original-workout recovery", () => {
     const livePlan = await db
       .select()
       .from(plannedExercises)
-      .where(inArray(plannedExercises.id, plannedIds));
+      .where(inArray(plannedExercises.id, plannedIds))
+      .orderBy(plannedExercises.id);
     const selected = await candidate();
     expect(selected).toMatchObject({
       revision: 0,
@@ -356,7 +357,8 @@ describe("explicit original-workout recovery", () => {
       await db
         .select()
         .from(plannedExercises)
-        .where(inArray(plannedExercises.id, plannedIds)),
+        .where(inArray(plannedExercises.id, plannedIds))
+        .orderBy(plannedExercises.id),
     ).toEqual(livePlan);
     expect(
       (await db.select().from(trainingCycles).where(eq(trainingCycles.id, cycleId)))[0]!

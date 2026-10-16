@@ -6,23 +6,42 @@ import {
   readPlannedSets,
 } from "@/domain/workouts/planned-set-prescription";
 
-import { groupHistory, prescribe } from "@/domain/progression/from-cyclefit";
+import {
+  PAIN_HOLD_WHY,
+  groupHistory,
+  prescribe,
+  type HistorySession,
+} from "@/domain/progression/from-cyclefit";
 import type {
   Prescription,
   PrescriptionKind,
 } from "@/domain/progression/next-prescription";
 import type { Policy, Unit } from "@/domain/progression/policies";
-import { entryUnitFor, type UnitSystem } from "@/lib/workouts/load-units";
+import { REFERENCE_MAX_STRATEGIES } from "@/domain/progression/strategy-map";
+import {
+  engineTargetsOf,
+  historySinceOf,
+  namedSessionCount,
+} from "@/domain/progression/starting-load";
+import { startingLoadCopy, withStartingLoadSource } from "@/lib/progression/why-copy";
+import {
+  entryUnitFor,
+  fromKilograms,
+  type UnitSystem,
+} from "@/lib/workouts/load-units";
 import {
   findPlannedExerciseProgressionConfigs,
   type PlannedExerciseRow,
 } from "@/server/repositories/cycles";
-import { findExerciseProgressionFacts } from "@/server/repositories/exercises";
+import {
+  findExerciseNamesByIds,
+  findExerciseProgressionFacts,
+} from "@/server/repositories/exercises";
 import {
   findBestEstimated1RMs,
   findPlannedTrainingMaxes,
 } from "@/server/repositories/progression-references";
-import { findExerciseHistory } from "@/server/repositories/sessions";
+import { findExerciseHistory, findRowHistory } from "@/server/repositories/sessions";
 
 /**
  * The next target for each planned exercise, computed here and shipped in the
@@ -70,18 +89,53 @@ export type SnapshotPrescription = {
  * nothing, so the logger can tell "progression is off" from "this snapshot
  * predates prescriptions". Three queries for the whole day, not three per
  * exercise.
+ *
+ * History is the day's own: the sessions on a day of the same name as this one
+ * first, any day's after that, and nothing older than the seeding cutoff
+ * (`SEED_HISTORY_MAX_AGE_DAYS`), measured from `now`. The seeding of a new plan
+ * reads the same history through the same function, so the load a plan was
+ * created with is the load Today prescribes.
+ *
+ * A row with a target the user or Kai set (`target_load_source`) keeps that
+ * target as its prescription. Only a pain flag from last time overrides it: the
+ * engine's hold is the one thing that is a safety statement rather than a
+ * preference.
  */
 export async function getPrescriptions(
   userId: string,
   planned: readonly PlannedExerciseRow[],
   unitSystem: UnitSystem,
+  context: { dayName: string | null; now: Date },
   tx: TransactionRunner = db,
 ): Promise<Map<string, SnapshotPrescription>> {
   if (planned.length === 0) return new Map();
 
   const unit = entryUnitFor(unitSystem);
   const exerciseIds = [...new Set(planned.map((row) => row.exerciseId))];
-  const history = await findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS, tx);
+  const histories = await findRowHistory(
+    userId,
+    context.dayName,
+    exerciseIds,
+    { since: historySinceOf(context.now), sessionsPerExercise: HISTORY_SESSIONS },
+    tx,
+  );
+  /*
+   * A rule that reads a maximum keeps the history it always had: every day's
+   * last eight sessions, however old. Its wave week and its misses count the
+   * sessions it is handed, so narrowing them to a day name or a cutoff would
+   * move its prescription for no reason the lifter gave.
+   */
+  const readsMaximum = (row: PlannedExerciseRow): boolean =>
+    REFERENCE_MAX_STRATEGIES.some((strategy) => strategy === row.progressionStrategy);
+  const maximumIds = [
+    ...new Set(planned.filter(readsMaximum).map((row) => row.exerciseId)),
+  ];
+  const wholeHistories =
+    maximumIds.length === 0
+      ? new Map<string, HistorySession[]>()
+      : groupHistory(
+          await findExerciseHistory(userId, maximumIds, HISTORY_SESSIONS, tx),
+        );
   const facts = await findExerciseProgressionFacts(exerciseIds, tx);
   const configs = await findPlannedExerciseProgressionConfigs(
     planned.map((row) => row.id),
@@ -97,7 +151,25 @@ export async function getPrescriptions(
     tx,
   );
   const referenceMaxes = await findBestEstimated1RMs(userId, exerciseIds, tx);
-  const sessions = groupHistory(history);
+  /*
+   * Only a seeded row that fell back to another day's sessions names its
+   * exercise ("your recent Row sessions"); the common case needs no lookup.
+   */
+  const namedExerciseIds = [
+    ...new Set(
+      planned.flatMap((row) =>
+        isSeeded(row) && histories.get(row.exerciseId)?.source === "any_day"
+          ? [row.exerciseId]
+          : [],
+      ),
+    ),
+  ];
+  const exerciseNames = new Map(
+    (await findExerciseNamesByIds(namedExerciseIds, tx)).map((row) => [
+      row.id,
+      row.name,
+    ]),
+  );
 
   const out = new Map<string, SnapshotPrescription>();
   for (const row of planned) {
@@ -120,27 +192,92 @@ export async function getPrescriptions(
       });
       continue;
     }
-    const uniform = setTargets?.items[0];
 
+    const history = readsMaximum(row) ? undefined : histories.get(row.exerciseId);
+    const sessions = readsMaximum(row)
+      ? (wholeHistories.get(row.exerciseId) ?? [])
+      : (history?.sessions ?? []);
     const prescription = prescribe({
       planned: {
-        sets: row.sets,
-        repMin: uniform?.reps ?? row.repMin,
-        repMax: uniform?.reps ?? row.repMax,
-        targetDurationSeconds: uniform?.durationSeconds ?? row.targetDurationSeconds,
-        progressionStrategy: row.progressionStrategy,
+        ...engineTargetsOf(row),
         progressionConfig: configs.get(row.id),
         trainingMaxKg: trainingMaxes.get(row.id) ?? null,
         referenceMaxKg: referenceMaxes.get(row.exerciseId) ?? null,
       },
       facts: { modality: fact.modality, targetMuscleSlugs: fact.targetMuscleSlugs },
-      sessions: sessions.get(row.exerciseId) ?? [],
+      sessions,
       unit,
     });
-    out.set(row.id, toSnapshotPrescription(prescription, unit));
+
+    const explicit = explicitPrescription(row, prescription, unit);
+    if (explicit !== null) {
+      out.set(row.id, explicit);
+      continue;
+    }
+    const snapshot = toSnapshotPrescription(prescription, unit);
+    out.set(
+      row.id,
+      isSeeded(row) && history !== undefined
+        ? {
+            ...snapshot,
+            why: withStartingLoadSource(
+              snapshot.why,
+              startingLoadCopy(
+                {
+                  kind: history.source,
+                  sessions: namedSessionCount(history),
+                },
+                {
+                  dayName: context.dayName ?? "",
+                  exerciseName: exerciseNames.get(row.exerciseId) ?? "",
+                },
+              ),
+            ),
+          }
+        : snapshot,
+    );
   }
   return out;
 }
+
+const isSeeded = (row: Pick<PlannedExerciseRow, "targetLoadSource">): boolean =>
+  row.targetLoadSource === "seeded_same_day" ||
+  row.targetLoadSource === "seeded_any_day";
+
+/**
+ * The prescription for a row whose load the user or Kai chose: a hold at that
+ * load, saying whose it is. Null when the row has no such load, and when last
+ * time's pain flag has the engine holding the target instead.
+ *
+ * A hold rather than a new kind of prescription, because a cached client
+ * snapshot validates the kind against a closed list; reps, sets and seconds stay
+ * with the plan row, which is where the logger already reads them from.
+ */
+function explicitPrescription(
+  row: PlannedExerciseRow,
+  engine: Prescription,
+  unit: Unit,
+): SnapshotPrescription | null {
+  if (row.targetLoadSource !== "user" && row.targetLoadSource !== "coach") return null;
+  if (row.targetLoadKg === null) return null;
+  if (engine.why?.[0] === PAIN_HOLD_WHY) return null;
+
+  const weight = fromKilograms(Number(row.targetLoadKg), unit);
+  if (!Number.isFinite(weight) || weight <= 0) return null;
+  return {
+    policy: engine.policy,
+    kind: "hold",
+    unit,
+    weight,
+    reps: null,
+    sets: null,
+    seconds: null,
+    why: [row.targetLoadSource === "user" ? OWN_TARGET_WHY : COACH_TARGET_WHY],
+  };
+}
+
+const OWN_TARGET_WHY = "Your own target";
+const COACH_TARGET_WHY = "Kai set this at your request";
 
 function toSnapshotPrescription(
   prescription: Prescription,

@@ -7,6 +7,7 @@ import {
   TemplateRejectedError,
 } from "@/server/services/first-cycle-generation";
 import type { PlanningContext } from "@/server/services/planning-context";
+import type * as SeedModule from "@/server/services/seed-starting-loads";
 
 const stubs = vi.hoisted(() => ({
   load: vi.fn(),
@@ -18,6 +19,7 @@ const stubs = vi.hoisted(() => ({
   first: vi.fn(),
   supersede: vi.fn(),
   transaction: vi.fn(),
+  seed: vi.fn(),
 }));
 vi.mock("@/server/env", () => ({ env: { DEFAULT_TIMEZONE: "UTC" } }));
 vi.mock("@/server/services/planning-context", () => ({
@@ -32,6 +34,10 @@ vi.mock("@/server/repositories/plan-drafts", () => ({
 vi.mock("@/server/repositories/cycle-editor", () => ({
   createCycle: stubs.create,
   isFirstCycle: stubs.first,
+}));
+vi.mock("@/server/services/seed-starting-loads", async (importOriginal) => ({
+  ...(await importOriginal<typeof SeedModule>()),
+  seedStartingLoads: stubs.seed,
 }));
 vi.mock("@/server/db/client", () => ({
   db: {
@@ -87,6 +93,7 @@ beforeEach(() => {
   stubs.load.mockResolvedValue(planning());
   stubs.gateway.mockReturnValue(null);
   stubs.active.mockResolvedValue([]);
+  stubs.seed.mockResolvedValue([]);
   stubs.waiting.mockResolvedValue(null);
   stubs.insert.mockResolvedValue("draft-id");
   stubs.create.mockResolvedValue("cycle-id");
@@ -167,6 +174,99 @@ describe("first-cycle frequency generation", () => {
     expect(payload.days.filter((day: { isRest: boolean }) => !day.isRest)).toHaveLength(
       4,
     );
+  });
+
+  it("seeds the template plan's empty loads, remembers where they came from and stores the source on the rows", async () => {
+    stubs.seed.mockImplementation(
+      async (_userId: string, days: { dayOffset: number; isRest: boolean }[]) => {
+        const first = days.find((day) => !day.isRest)!;
+        return [
+          {
+            dayOffset: first.dayOffset,
+            exerciseId: BENCH.exerciseId,
+            loadKg: 62.5,
+            source: "same_day",
+            sessions: 3,
+          },
+        ];
+      },
+    );
+
+    expect(await generateFirstCycle("user-id")).toMatchObject({ ok: true });
+
+    const payload = stubs.insert.mock.calls[0]![0].payload;
+    expect(payload.startingLoads).toEqual([
+      expect.objectContaining({ exerciseId: BENCH.exerciseId, loadKg: 62.5 }),
+    ]);
+    const seededDay = payload.days.find(
+      (day: { dayOffset: number }) =>
+        day.dayOffset === payload.startingLoads[0].dayOffset,
+    );
+    expect(seededDay.exercises[0].targetLoadKg).toBe(62.5);
+
+    const plan = stubs.create.mock.calls[0]![1] as {
+      days: {
+        dayOffset: number;
+        exercises: { targetLoadKg: number | null; targetLoadSource?: string }[];
+      }[];
+    };
+    const stored = plan.days.find(
+      (day) => day.dayOffset === payload.startingLoads[0].dayOffset,
+    )!;
+    expect(stored.exercises[0]).toMatchObject({
+      targetLoadKg: 62.5,
+      targetLoadSource: "seeded_same_day",
+    });
+    // Every other row stays as the planner left it: no load, no source.
+    const others = plan.days
+      .flatMap((day) => day.exercises)
+      .filter((exercise) => exercise !== stored.exercises[0]);
+    expect(others.every((exercise) => exercise.targetLoadKg === null)).toBe(true);
+    expect(others.every((exercise) => exercise.targetLoadSource === undefined)).toBe(
+      true,
+    );
+  });
+
+  it("keeps the unseeded plan when the gates refuse a seeded load", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // A load beyond the plan schema's ceiling stands in for any seed gate 8 or 7 refuses.
+    stubs.seed.mockImplementation(
+      async (_userId: string, days: { dayOffset: number; isRest: boolean }[]) => [
+        {
+          dayOffset: days.find((day) => !day.isRest)!.dayOffset,
+          exerciseId: BENCH.exerciseId,
+          loadKg: 99_999,
+          source: "any_day",
+          sessions: 1,
+        },
+      ],
+    );
+
+    expect(await generateFirstCycle("user-id")).toMatchObject({ ok: true });
+
+    expect(stubs.insert.mock.calls[0]![0].payload.startingLoads).toBeUndefined();
+    const plan = stubs.create.mock.calls[0]![1] as {
+      days: { exercises: { targetLoadKg: number | null }[] }[];
+    };
+    expect(
+      plan.days
+        .flatMap((day) => day.exercises)
+        .every((exercise) => exercise.targetLoadKg === null),
+    ).toBe(true);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("keeps the unseeded plan when seeding itself fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    stubs.seed.mockRejectedValue(new Error("history query failed"));
+
+    expect(await generateFirstCycle("user-id")).toMatchObject({ ok: true });
+
+    expect(stubs.insert.mock.calls[0]![0].payload.startingLoads).toBeUndefined();
+    expect(stubs.create).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("returns an actionable unsupported schedule without replacing the waiting draft", async () => {

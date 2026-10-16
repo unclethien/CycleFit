@@ -241,7 +241,7 @@ read, and cached snapshots keep the old target until they refresh.
 
 `src/server/services/workout-prescriptions.ts` computes one prescription per
 planned exercise of the day — five queries: the last eight finished sessions per
-exercise (`findExerciseHistory`, keeping unticked sets), modality and target
+exercise (`findRowHistory`, keeping unticked sets; same-day history, below), modality and target
 muscles (`findExerciseProgressionFacts`), `progression_config`
 (`findPlannedExerciseProgressionConfigs`), and the two references above
 (`findPlannedTrainingMaxes`, `findBestEstimated1RMs`) — and the workout snapshot ships the
@@ -277,6 +277,63 @@ the service emits `off` with an explanation and the editor displays why. The
 logger also guards against applying an old repeated progression result to such
 a sequence. Historical warm-up loads never seed working sets or vice versa.
 No per-set load is generated, and recorded values always win.
+
+## Same-day history and starting weights
+
+A planned row reads the sessions of **its own day name** first. `findRowHistory`
+(`src/server/repositories/sessions.ts`) returns, per exercise, the last eight
+finished sessions of days named like the row's day (trimmed, case-insensitive,
+exact: "Pull" is not "Pull A"); when no same-named session performed the
+exercise it returns the last eight sessions of any day; when none did, nothing.
+A session's name is the one it captured, else its plan day's current name, which
+is how a session from before names were captured still matches. Only sessions
+started within `SEED_HISTORY_MAX_AGE_DAYS` (42) of the caller's clock count, so
+past six weeks a lift is a stranger again and the prescription is `first`. The
+query takes that cutoff as a parameter and never reads the database clock. The
+look-back stays eight sessions, because the wave week and deload detection depend
+on how many sessions the engine is given. Where each exercise sits on one day
+name and every session is within the cutoff, this is the any-day history as it
+was; it differs when an exercise is trained under two names, and past the cutoff.
+
+**Pain crosses day names.** The engine holds only when the newest session it is
+given flagged pain. When same-day history is chosen and the newest session of any
+day flagged pain and is not one of the same-day sessions, that one session is
+appended, so Upper A still holds a bench lift after pain on Upper B. Only the pain
+flag travels: how a lift felt, and how it went, stay with the day that logged it.
+The carried session is not counted among the named days ("your last 3 Pull
+days"). This holds for Today, the seed, Kai's prescribed weights and the explicit
+`user` / `coach` exception below.
+
+**Rules that read a maximum keep the old history.** `percentage_based`,
+`training_max` and `wave_531` rows are given every day's last eight sessions with
+no cutoff, as before: the wave's week is the number of sessions it is handed, and
+narrowing them by day name or age would move a lifter's week. Such rows are not
+seeded either.
+
+The same function seeds new plans. `startingLoad`
+(`src/domain/progression/starting-load.ts`) runs `prescribe` over the row's
+history and returns the engine's next weight and where the history came from;
+`seedStartingLoads` (`src/server/services/seed-starting-loads.ts`) applies it to
+the empty-load rows of a draft, one history query per distinct day name. It
+returns nothing for an exercise whose modality has no load field, a row on
+`percentage_based`, `training_max` or `wave_531` (their reference is per-row
+configuration a new row lacks), a row whose sets follow their own sequence, a
+row on `manual`, and a history that leaves the engine with `first`. A row that
+already has a load is never touched. The seed equals Today's prescription as long
+as nothing is logged in between and the row's rule reads history.
+
+A source is recorded on the row (`planned_exercises.target_load_source`):
+`seeded_same_day` and `seeded_any_day` for a seed, `user` for a target the user
+typed, `coach` for one Kai set at the user's request. A seeded row's prescription
+is the engine's own, with its reason extended by the source ("From your last 3
+Pull days", "From your recent Row sessions"); the engine's pain, felt-hard and
+non-evaluable reasons keep their exact text. **An explicit source wins in the
+logger:** a `user` or `coach` row prescribes `hold` at the row's own target with
+"Your own target" or "Kai set this at your request", whatever the history says,
+except that an engine pain hold still wins. No new prescription kind exists, so
+a cached client reads the same shape. This also fixes a gap: a user's own target
+used to be hidden whenever history existed, because the logger resolves
+prescription, then previous, then plan target.
 
 ## Estimated 1RM and effort
 

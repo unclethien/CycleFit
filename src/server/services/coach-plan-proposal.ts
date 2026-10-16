@@ -12,7 +12,8 @@ import {
   type TargetBundle,
   type TargetOption,
 } from "@/domain/planning/edit-permissions";
-import { groupHistory } from "@/domain/progression/from-cyclefit";
+import type { HistorySession } from "@/domain/progression/from-cyclefit";
+import { historySinceOf, type RowHistory } from "@/domain/progression/starting-load";
 import type { Unit } from "@/domain/progression/policies";
 import {
   editProposalSchema,
@@ -48,7 +49,7 @@ import {
   findPlanningCandidates,
   type PlanningCandidatePool,
 } from "@/server/repositories/planning-candidates";
-import { findExerciseHistory } from "@/server/repositories/sessions";
+import { findRowHistory } from "@/server/repositories/sessions";
 import {
   markApplied,
   markStale,
@@ -171,7 +172,12 @@ type EditInputs = {
   planned: PlannedRow[];
   configs: Map<string, unknown>;
   facts: Awaited<ReturnType<typeof findExerciseProgressionFacts>>;
-  sessions: ReturnType<typeof groupHistory>;
+  /**
+   * Each planned row's finished sessions, oldest first, read the way Today
+   * reads them: the sessions of a day with the row's own day name before any
+   * other day's. Keyed by row because two days may carry one exercise.
+   */
+  sessions: Map<string, HistorySession[]>;
   pool: PlanningCandidatePool;
   patternByExercise: Map<string, string>;
   restrictedPatterns: ReadonlySet<string>;
@@ -233,6 +239,7 @@ async function loadEditInputs(
   tx: TransactionRunner,
   userId: string,
   context: PlanControlContext,
+  now: Date,
 ): Promise<EditInputs> {
   const unit = entryUnitFor(
     context.profile?.unitSystem === "imperial" ? "imperial" : "metric",
@@ -264,13 +271,13 @@ async function loadEditInputs(
   const experience = (context.profile?.trainingExperience ??
     "beginner") as PlannerProfile["experience"];
 
-  const [configs, facts, history, pool, patterns, consumed] = await Promise.all([
+  const [configs, facts, rowHistory, pool, patterns, consumed] = await Promise.all([
     findPlannedExerciseProgressionConfigs(
       planned.map((row) => row.id),
       tx,
     ),
     findExerciseProgressionFacts(exerciseIds, tx),
-    findExerciseHistory(userId, exerciseIds, HISTORY_SESSIONS, tx),
+    loadRowSessions(tx, userId, context, planned, now),
     findPlanningCandidates(userId, experience, tx),
     exerciseIds.length
       ? tx
@@ -300,13 +307,56 @@ async function loadEditInputs(
     planned,
     configs,
     facts,
-    sessions: groupHistory(history),
+    sessions: rowHistory,
     pool,
     patternByExercise: new Map(patterns.map((row) => [row.exerciseId, row.slug])),
     restrictedPatterns: restrictedPatternSlugsOf({ restrictions: pool.restrictions }),
     restrictedExercises: new Set(pool.restrictedExerciseIds),
     consumed,
   };
+}
+
+/**
+ * Sessions for each planned row, one history query per distinct day name.
+ * `findRowHistory` is the function Today and the seeding read, so the number an
+ * edit is anchored to is the number the logger shows.
+ */
+async function loadRowSessions(
+  tx: TransactionRunner,
+  userId: string,
+  context: PlanControlContext,
+  planned: readonly PlannedRow[],
+  now: Date,
+): Promise<Map<string, HistorySession[]>> {
+  const nameOfDay = new Map(context.days.map((day) => [day.id, day.name]));
+  const idsByName = new Map<
+    string,
+    { name: string | null; exerciseIds: Set<string> }
+  >();
+  for (const row of planned) {
+    const name = nameOfDay.get(row.workoutDayId) ?? null;
+    const key = name?.trim().toLowerCase() ?? "";
+    const group = idsByName.get(key) ?? { name, exerciseIds: new Set<string>() };
+    group.exerciseIds.add(row.exerciseId);
+    idsByName.set(key, group);
+  }
+
+  const window = { since: historySinceOf(now), sessionsPerExercise: HISTORY_SESSIONS };
+  const byName = new Map<string, Map<string, RowHistory>>();
+  for (const [key, group] of idsByName) {
+    byName.set(
+      key,
+      await findRowHistory(userId, group.name, [...group.exerciseIds], window, tx),
+    );
+  }
+
+  const out = new Map<string, HistorySession[]>();
+  for (const row of planned) {
+    const key = nameOfDay.get(row.workoutDayId)?.trim().toLowerCase() ?? "";
+    const history = byName.get(key)?.get(row.exerciseId);
+    if (history) out.set(row.id, history.sessions);
+  }
+  return out;
 }
 
 function permissionFor(
@@ -346,7 +396,7 @@ function permissionFor(
       plannedSets: row.plannedSets,
     },
     facts: facts ?? null,
-    sessions: inputs.sessions.get(row.exerciseId) ?? [],
+    sessions: inputs.sessions.get(row.id) ?? [],
     unit: inputs.unit,
     restricted:
       inputs.restrictedExercises.has(row.exerciseId) ||
@@ -461,7 +511,7 @@ export async function computeEditOffers(
         lock: false,
       });
       if (!loaded.ok) return null;
-      const inputs = await loadEditInputs(tx, userId, loaded.context);
+      const inputs = await loadEditInputs(tx, userId, loaded.context, now);
       return offersFrom(inputs, userId);
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -483,6 +533,12 @@ type Resolved = {
     repMin: number | null;
     repMax: number | null;
     targetLoadKg: string | null;
+    /**
+     * Whose number the load is from now on. The user's own typed target is
+     * `user`; every other write is the engine's number or no load, which nobody
+     * needs to vouch for, so the previous owner's claim is cleared.
+     */
+    targetLoadSource: "user" | null;
     targetDurationSeconds: number | null;
     restSeconds: number | null;
   };
@@ -559,6 +615,7 @@ function resolveItems(
           repMin: option.bundle.repMin,
           repMax: option.bundle.repMax,
           targetLoadKg: kgText(option.bundle.targetLoad, inputs.unit),
+          targetLoadSource: null,
           targetDurationSeconds: option.bundle.targetDurationSeconds,
           restSeconds: row.restSeconds,
         },
@@ -593,6 +650,7 @@ function resolveItems(
           repMin: row.repMin,
           repMax: row.repMax,
           targetLoadKg: null,
+          targetLoadSource: null,
           targetDurationSeconds: row.targetDurationSeconds,
           restSeconds: row.restSeconds,
         },
@@ -628,6 +686,7 @@ function resolveItems(
         repMin: targets.repMin,
         repMax: targets.repMax,
         targetLoadKg: kgText(targets.targetLoad, inputs.unit),
+        targetLoadSource: targets.targetLoad === null ? null : "user",
         targetDurationSeconds: targets.targetDurationSeconds,
         restSeconds: targets.restSeconds,
       },
@@ -667,7 +726,7 @@ export async function draftEditProposal(
         lock: false,
       });
       if (!loaded.ok) return { ok: false as const, reason: loaded.reason };
-      const inputs = await loadEditInputs(tx, userId, loaded.context);
+      const inputs = await loadEditInputs(tx, userId, loaded.context, now);
       const items = resolveItems(inputs, userId, input.items);
       if (!items.ok) return items;
       return { ok: true as const, inputs, resolved: items.resolved };
@@ -743,7 +802,7 @@ function warningsFor(item: Resolved, inputs: EditInputs): string[] {
       `${item.change.exerciseName}: the new exercise starts without a target load; log the first working weight.`,
     );
   if (item.change.mode === "user_explicit") {
-    const sessions = inputs.sessions.get(item.row.exerciseId) ?? [];
+    const sessions = inputs.sessions.get(item.row.id) ?? [];
     const last = sessions.at(-1);
     if (last?.painFlag)
       warnings.push(
@@ -817,7 +876,7 @@ export async function applyEditWithin(
     return { ok: false, reason: "invalid_edit" };
   }
 
-  const inputs = await loadEditInputs(tx, userId, context);
+  const inputs = await loadEditInputs(tx, userId, context, now);
   if (inputs.unit !== envelope.data.unit) {
     await markStale(tx, recorded, now);
     return { ok: false, reason: "context_changed" };
@@ -847,6 +906,7 @@ export async function applyEditWithin(
         repMin: item.write.repMin,
         repMax: item.write.repMax,
         targetLoadKg: item.write.targetLoadKg,
+        targetLoadSource: item.write.targetLoadSource,
         targetDurationSeconds: item.write.targetDurationSeconds,
         restSeconds: item.write.restSeconds,
         ...(item.change.mode === "substitute" ? { targetAssistedLoadKg: null } : {}),

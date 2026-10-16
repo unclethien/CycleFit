@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { FEEL_DROP_WHY } from "@/domain/progression/effort";
+import { PAIN_HOLD_WHY } from "@/domain/progression/from-cyclefit";
 import {
   KIND_CHIP,
   chipOf,
   describeTarget,
   isFeelDrop,
   renderWhy,
+  startingLoadCopy,
+  withStartingLoadSource,
   type PrescriptionCopyInput,
 } from "@/lib/progression/why-copy";
 import { PRESCRIPTION_KINDS } from "@/domain/progression/policies";
@@ -111,5 +114,57 @@ describe("describeTarget", () => {
   it("has no target line when the prescription names no number", () => {
     expect(describeTarget({ ...base, kind: "first" })).toBeNull();
     expect(describeTarget({ ...base, weight: 60 })).toBe("60 kg");
+  });
+});
+
+describe("startingLoadCopy", () => {
+  const names = { dayName: "Pull", exerciseName: "Barbell row" };
+
+  it("names the last same-named days, at most three", () => {
+    expect(startingLoadCopy({ kind: "same_day", sessions: 3 }, names)).toBe(
+      "From your last 3 Pull days",
+    );
+    expect(startingLoadCopy({ kind: "same_day", sessions: 8 }, names)).toBe(
+      "From your last 3 Pull days",
+    );
+    expect(startingLoadCopy({ kind: "same_day", sessions: 2 }, names)).toBe(
+      "From your last 2 Pull days",
+    );
+    expect(startingLoadCopy({ kind: "same_day", sessions: 1 }, names)).toBe(
+      "From your last Pull day",
+    );
+  });
+
+  it("names the exercise when only other days supplied the weight", () => {
+    expect(startingLoadCopy({ kind: "any_day", sessions: 4 }, names)).toBe(
+      "From your recent Barbell row sessions",
+    );
+  });
+});
+
+describe("withStartingLoadSource", () => {
+  it("adds the source as a closing sentence without changing the engine's slots", () => {
+    const why = withStartingLoadSource(
+      ["Held every set — target up by {0} {1}.", 2.5, "kg"],
+      "From your last 3 Pull days",
+    );
+
+    expect(renderWhy(why)).toBe(
+      "Held every set — target up by 2.5 kg. From your last 3 Pull days.",
+    );
+  });
+
+  it("says only the source when the engine gave no reason", () => {
+    expect(renderWhy(withStartingLoadSource(null, "From your last Pull day"))).toBe(
+      "From your last Pull day.",
+    );
+  });
+
+  it("leaves a reason other code recognises by its text exactly as it was", () => {
+    for (const fixed of [FEEL_DROP_WHY, PAIN_HOLD_WHY]) {
+      expect(
+        withStartingLoadSource([fixed, 1, "kg"], "From your last Pull day"),
+      ).toEqual([fixed, 1, "kg"]);
+    }
   });
 });

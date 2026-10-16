@@ -30,6 +30,10 @@ import {
   loadPlanningContext,
   type PlanningContext,
 } from "@/server/services/planning-context";
+import {
+  seedStartingLoads,
+  withDraftLoads,
+} from "@/server/services/seed-starting-loads";
 import { localDate, resolveTimeZone } from "@/server/time/zone";
 
 /**
@@ -225,6 +229,11 @@ type CycleRequest = {
   planning: PlanningContext;
   /** A schedule wish for the model; the template fallback never sees it. */
   scheduleWish?: string;
+  /**
+   * The instant the seeded weights are read as of; their history window ends
+   * here. The current time when absent.
+   */
+  now?: Date;
 };
 
 /**
@@ -267,15 +276,60 @@ function cycleContextOf(
  */
 export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
   const asked = await askThePlanner(request);
-  if (asked.ok) return asked.draft;
   const profile = plannerProfileOf(request.planning);
-  return fromTemplate(
-    profile,
-    request.planning.pool,
-    request.startsOn,
-    request.dayCount,
-    cycleContextOf(request, profile),
-  );
+  const accepted = asked.ok
+    ? asked.draft
+    : fromTemplate(
+        profile,
+        request.planning.pool,
+        request.startsOn,
+        request.dayCount,
+        cycleContextOf(request, profile),
+      );
+  return withStartingLoads(accepted, request, profile);
+}
+
+/**
+ * The accepted draft with its empty-load rows given the weight the user would be
+ * prescribed for them (`seedStartingLoads`), on either path.
+ *
+ * Seeding happens after the planner's gates because a model's plan has no load
+ * for them to judge, and the gates then run once more on the seeded rows: gate
+ * 7 refuses a load on an exercise that cannot log one, and approval re-runs it,
+ * so a seed it would refuse could never be activated. Seeding only improves a
+ * plan, so a seeded tree the gates refuse is dropped and the plan stands as it
+ * was.
+ */
+async function withStartingLoads(
+  accepted: Accepted,
+  request: CycleRequest,
+  profile: PlannerProfile,
+): Promise<Accepted> {
+  try {
+    const loads = await seedStartingLoads(request.userId, accepted.payload.days, {
+      unitSystem: profile.unitSystem,
+      now: request.now ?? new Date(),
+    });
+    if (loads.length === 0) return accepted;
+
+    const payload: PlanDraftPayload = {
+      ...accepted.payload,
+      days: withDraftLoads(accepted.payload.days, loads),
+      startingLoads: loads,
+    };
+    const gated = validateFirstCycle(payload, cycleContextOf(request, profile));
+    if (!gated.ok) {
+      console.warn(
+        "seeded starting loads refused by the planning gates; keeping the unseeded plan",
+        gated.errors.map((error) => `${error.path}: ${error.message}`),
+      );
+      return accepted;
+    }
+    return { ...accepted, payload, plan: gated.plan, warnings: gated.warnings };
+  } catch (error) {
+    console.warn("seeding starting loads failed; keeping the unseeded plan", error);
+    return accepted;
+  }
 }
 
 /**

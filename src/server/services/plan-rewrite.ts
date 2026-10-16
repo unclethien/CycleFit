@@ -21,6 +21,7 @@ import { dayCountOf } from "@/lib/cycles/cycle-length";
 import type { PlanChangeApproval } from "@/lib/cycles/plan-controls";
 import type { PlanDiff } from "@/lib/cycles/plan-diff";
 import { cyclePlanSchema, type CyclePlan } from "@/lib/cycles/plan-input";
+import type { UnitSystem } from "@/lib/workouts/load-units";
 import {
   REWRITE_PROPOSAL_SCHEMA_VERSION,
   rewriteProposalSchema,
@@ -55,6 +56,10 @@ import {
   type PlanControlContext,
 } from "@/server/services/plan-control-context";
 import { askThePlanner } from "@/server/services/first-cycle-generation";
+import {
+  seedStartingLoads,
+  withPlanLoads,
+} from "@/server/services/seed-starting-loads";
 import {
   loadPlanningContext,
   type PlanningContext,
@@ -272,6 +277,10 @@ function planDayInput(
       repMin: exercise.repMin,
       repMax: exercise.repMax,
       targetLoadKg: exercise.targetLoadKg,
+      // Kept through a trim, which carries the load: its owner goes with it.
+      ...(exercise.targetLoadSource == null
+        ? {}
+        : { targetLoadSource: exercise.targetLoadSource }),
       targetAssistedLoadKg: exercise.targetAssistedLoadKg,
       targetRir: targetRirOf(exercise),
       targetRpe: null,
@@ -434,7 +443,7 @@ export async function generateRewrite(
 
   // The model first, which can take minutes; the trim answers for every way it
   // can come back without a usable plan.
-  const attempt = await planWithModel(userId, read, planning);
+  const attempt = await planWithModel(userId, read, planning, now);
   const drafted = attempt.ok
     ? attempt.drafted
     : await trimRemainingDays(userId, read, planning, attempt.fallbackReason);
@@ -657,6 +666,27 @@ async function composeProposal(
 }
 
 /**
+ * The redrawn days with their empty-load rows seeded. Seeding only improves a
+ * rewrite, so a failure is logged and the new rows stay without a load.
+ */
+async function withSeededLoads(
+  userId: string,
+  days: CyclePlan["days"],
+  unitSystem: UnitSystem,
+  now: Date,
+): Promise<CyclePlan["days"]> {
+  try {
+    return withPlanLoads(
+      days,
+      await seedStartingLoads(userId, days, { unitSystem, now }),
+    );
+  } catch (error) {
+    console.warn("seeding starting loads failed; keeping the unseeded rows", error);
+    return days;
+  }
+}
+
+/**
  * The model rung: the planner redraws the whole cycle from the live plan's own
  * start date and length, and only the days the rewrite may replace are taken.
  *
@@ -674,6 +704,7 @@ async function planWithModel(
   userId: string,
   read: RewriteInputs,
   planning: PlanningContext,
+  now: Date,
 ): Promise<
   | { ok: true; drafted: Extract<Drafted, { ok: true }> }
   | { ok: false; fallbackReason: string | null }
@@ -713,9 +744,19 @@ async function planWithModel(
   );
   if (!covered) return { ok: false, fallbackReason: "schedule_differs" };
 
+  // The redrawn workouts are all new rows, so each starts from the weight the
+  // user would be prescribed for it, as a new plan's do. A rest day keeps its rows.
+  const redrawn = editable.days.flatMap((day) =>
+    replaced.has(day.dayOffset) && !day.isRest ? [planned.get(day.dayOffset)!] : [],
+  );
+  const seeded = new Map(
+    (await withSeededLoads(userId, redrawn, planning.profile.unitSystem, now)).map(
+      (day) => [day.dayOffset, day] as const,
+    ),
+  );
   const nextDays = editable.days.map((day) => {
     if (!replaced.has(day.dayOffset)) return planDayInput(day);
-    return day.isRest ? withFreshIds(planDayInput(day)) : planned.get(day.dayOffset)!;
+    return day.isRest ? withFreshIds(planDayInput(day)) : seeded.get(day.dayOffset)!;
   });
   const redrawnCount = scope.workoutOffsets.length;
   const composed = await composeProposal(userId, read, planning, {

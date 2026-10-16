@@ -73,6 +73,11 @@ afterAll(async () => {
   await pool.end();
 });
 
+/** What a day's prescriptions are read against: its name, and the pinned clock. */
+function contextFor(target: SeededPlannedExercise) {
+  return { dayName: `Training day ${target.dayOffset}`, now: NOW };
+}
+
 /** The strength exercise of one training day: the first planned one. */
 function strengthOn(plan: SeededPlan, dayOffset: number): SeededPlannedExercise {
   const planned = plannedForDay(plan, dayOffset)[0];
@@ -236,7 +241,12 @@ describe("prescriptions from logged history", () => {
         [up, hold, deload].map((target) => findPlannedExercises(target.workoutDayId)),
       )
     ).flat();
-    const prescriptions = await getPrescriptions(userId, planned, "metric");
+    const prescriptions = await getPrescriptions(
+      userId,
+      planned,
+      "metric",
+      contextFor(up),
+    );
 
     // A back exercise: the heavy 5 kg step, not 2.5.
     expect(prescriptions.get(up.id)).toMatchObject({
@@ -326,7 +336,9 @@ describe("prescriptions from logged history", () => {
   it("has nothing to compute for a day with no planned exercises", async () => {
     // Nothing planned, nothing queried: the map comes back empty rather than
     // the history query being asked about an empty list.
-    expect((await getPrescriptions(userId, [], "metric")).size).toBe(0);
+    expect(
+      (await getPrescriptions(userId, [], "metric", { dayName: null, now: NOW })).size,
+    ).toBe(0);
   });
 
   it("speaks pounds to an imperial lifter, on the pound plate step", async () => {
@@ -346,9 +358,9 @@ describe("prescriptions from logged history", () => {
     });
 
     const planned = await findPlannedExercises(target.workoutDayId);
-    const prescription = (await getPrescriptions(userId, planned, "imperial")).get(
-      target.id,
-    );
+    const prescription = (
+      await getPrescriptions(userId, planned, "imperial", contextFor(target))
+    ).get(target.id);
 
     // 60 kg is 132.3 lb; a chest lift steps 5 lb, so 137.3 snaps to 135 — the
     // engine works in the lifter's unit, it does not convert a kilogram answer.
@@ -381,9 +393,9 @@ describe("prescriptions from logged history", () => {
     });
 
     const planned = await findPlannedExercises(target.workoutDayId);
-    const prescription = (await getPrescriptions(userId, planned, "metric")).get(
-      target.id,
-    );
+    const prescription = (
+      await getPrescriptions(userId, planned, "metric", contextFor(target))
+    ).get(target.id);
 
     // Every set was clean, so the engine alone would say up again; pain says hold.
     expect(prescription).toMatchObject({ kind: "hold", weight: 62.5, reps: 8 });
@@ -412,7 +424,9 @@ describe("prescriptions that listen to how the last set felt", () => {
 
   async function prescriptionFor(target: SeededPlannedExercise) {
     const planned = await findPlannedExercises(target.workoutDayId);
-    return (await getPrescriptions(userId, planned, "metric")).get(target.id);
+    return (await getPrescriptions(userId, planned, "metric", contextFor(target))).get(
+      target.id,
+    );
   }
 
   it("drops one step after two clean workouts that ended Hard, once the taps exist", async () => {

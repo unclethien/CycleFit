@@ -5,6 +5,11 @@ import {
 } from "@/lib/cycles/plan-input";
 import { planWeeks } from "@/lib/cycles/cycle-length";
 import { targetRirOf } from "@/domain/progression/effort";
+import {
+  seededSourceOf,
+  startingLoadKey,
+  type StartingLoadRecord,
+} from "@/domain/progression/starting-load";
 import { strategyAllowsModality } from "@/domain/progression/strategy-map";
 import { validatePlannedTargets } from "@/domain/workouts/planned-targets";
 import { scheduleIssue } from "@/lib/onboarding/training-schedule";
@@ -141,6 +146,12 @@ export function toCyclePlan(
   context: Pick<FirstCycleContext, "startsOn" | "newId"> &
     Partial<Pick<FirstCycleContext, "candidatesById">>,
 ): unknown {
+  const seeded = new Map(
+    (draft.startingLoads ?? []).map((record) => [
+      startingLoadKey(record.dayOffset, record.exerciseId),
+      record,
+    ]),
+  );
   return {
     startsOn: context.startsOn,
     goal: draft.cycleTitle,
@@ -181,6 +192,7 @@ export function toCyclePlan(
           repMin: exercise.repMin,
           repMax: exercise.repMax,
           targetLoadKg: exercise.targetLoadKg ?? null,
+          ...seededLoadSource(seeded, day.dayOffset, exercise),
           targetAssistedLoadKg: null,
           targetRir: targetRirOf(exercise),
           targetRpe: null,
@@ -194,6 +206,22 @@ export function toCyclePlan(
       };
     }),
   };
+}
+
+/**
+ * The source a draft row's load is stored with, when the app seeded it. Kept
+ * only while the row still carries the weight that was seeded: a number edited
+ * since is nobody's recorded history.
+ */
+function seededLoadSource(
+  seeded: ReadonlyMap<string, StartingLoadRecord>,
+  dayOffset: number,
+  exercise: { exerciseId: string; targetLoadKg?: number | null | undefined },
+): { targetLoadSource?: ReturnType<typeof seededSourceOf> } {
+  const record = seeded.get(startingLoadKey(dayOffset, exercise.exerciseId));
+  return record !== undefined && record.loadKg === exercise.targetLoadKg
+    ? { targetLoadSource: seededSourceOf(record.source) }
+    : {};
 }
 
 export function validateFirstCycle(

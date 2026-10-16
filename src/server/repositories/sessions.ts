@@ -1,3 +1,4 @@
+import { chooseRowHistory, type RowHistory } from "@/domain/progression/starting-load";
 import {
   needsManualSetProgression,
   readPlannedSets,
@@ -20,7 +21,7 @@ import {
 } from "@/domain/workouts/time-budget-variant";
 import { verifyPreparationProof } from "@/server/workouts/preparation-token";
 import "server-only";
-import { and, asc, count, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -1808,24 +1809,7 @@ export async function findExerciseHistory(
 
   const ranked = tx
     .select({
-      exerciseId: exerciseLogs.exerciseId,
-      exerciseLogId: exerciseLogs.id,
-      targetSnapshot: exerciseLogs.targetSnapshot,
-      side: setLogs.side,
-      sessionId: sql<string>`${workoutSessions.id}`.as("session_id"),
-      startedAt: workoutSessions.startedAt,
-      setLogId: sql<string>`${setLogs.id}`.as("set_log_id"),
-      setNumber: setLogs.setNumber,
-      isWarmup: setLogs.isWarmup,
-      completed: setLogs.completed,
-      loadKg: setLogs.loadKg,
-      addedLoadKg: setLogs.addedLoadKg,
-      assistedLoadKg: setLogs.assistedLoadKg,
-      reps: setLogs.reps,
-      durationSeconds: setLogs.durationSeconds,
-      rir: setLogs.rir,
-      rpe: setLogs.rpe,
-      painFlag: exerciseLogs.painFlag,
+      ...historyColumns(),
       rank: sql<number>`dense_rank() over (
         partition by ${exerciseLogs.exerciseId}
         order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
@@ -1863,6 +1847,130 @@ export async function findExerciseHistory(
     isWarmup: row.isWarmup ?? false,
     completed: row.completed ?? false,
   }));
+}
+
+/**
+ * The columns both history queries return, listed once. A measurement added to
+ * one list and forgotten in the other would drop out of the progression engine's
+ * view silently, which is the failure that kept the prefill query from sharing a
+ * hand-copied list.
+ */
+function historyColumns() {
+  return {
+    exerciseId: exerciseLogs.exerciseId,
+    exerciseLogId: exerciseLogs.id,
+    targetSnapshot: exerciseLogs.targetSnapshot,
+    side: setLogs.side,
+    sessionId: sql<string>`${workoutSessions.id}`.as("session_id"),
+    startedAt: workoutSessions.startedAt,
+    setLogId: sql<string>`${setLogs.id}`.as("set_log_id"),
+    setNumber: setLogs.setNumber,
+    isWarmup: setLogs.isWarmup,
+    completed: setLogs.completed,
+    loadKg: setLogs.loadKg,
+    addedLoadKg: setLogs.addedLoadKg,
+    assistedLoadKg: setLogs.assistedLoadKg,
+    reps: setLogs.reps,
+    durationSeconds: setLogs.durationSeconds,
+    rir: setLogs.rir,
+    rpe: setLogs.rpe,
+    painFlag: exerciseLogs.painFlag,
+  };
+}
+
+/**
+ * Each exercise's history as a planned row on a day called `dayName` reads it:
+ * the last `sessionsPerExercise` finished sessions on a day of that name, or
+ * when none of them performed the exercise, the last that many on any day. Only
+ * sessions that started at or after `since` count, so an exercise last done
+ * months ago has no history here at all.
+ *
+ * Ranked per exercise inside the name filter. `findExerciseHistory` takes the
+ * newest eight of an exercise across every day, so filtering its result by name
+ * could leave a day that was last run nine sessions ago with nothing. Two ranks
+ * are computed instead — over all days, and over the same-named ones — and a row
+ * is kept when it is inside either window.
+ *
+ * The day name is the one the session recorded when it ran (`captured` says the
+ * column was written, since null is also a legitimate recorded name), falling
+ * back to the day row for a session that predates the snapshot. Compared trimmed
+ * and case-insensitively; "Pull" and "Pull A" are different days. A blank name
+ * matches nothing. The clock is the caller's, never `now()`.
+ */
+export async function findRowHistory(
+  userId: string,
+  dayName: string | null,
+  exerciseIds: string[],
+  window: { since: Date; sessionsPerExercise: number },
+  tx: TransactionRunner = db,
+): Promise<Map<string, RowHistory>> {
+  if (exerciseIds.length === 0 || window.sessionsPerExercise < 1) return new Map();
+
+  const wanted = dayName?.trim() ?? "";
+  const recordedName = sql`lower(trim(case
+    when ${workoutSessions.dayNameSnapshotCaptured} then ${workoutSessions.dayNameSnapshot}
+    else ${workoutDays.name}
+  end))`;
+  const sameDay = sql<boolean>`coalesce(${
+    wanted === "" ? sql`false` : sql`${recordedName} = lower(${wanted})`
+  }, false)`;
+
+  const ranked = tx
+    .select({
+      ...historyColumns(),
+      sameDay: sameDay.as("same_day"),
+      rankAny: sql<number>`dense_rank() over (
+        partition by ${exerciseLogs.exerciseId}
+        order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
+      )`.as("rank_any"),
+      rankSame: sql<number>`dense_rank() over (
+        partition by ${exerciseLogs.exerciseId}, ${sameDay}
+        order by ${workoutSessions.startedAt} desc, ${workoutSessions.id} desc
+      )`.as("rank_same"),
+    })
+    .from(exerciseLogs)
+    .leftJoin(setLogs, eq(exerciseLogs.id, setLogs.exerciseLogId))
+    .innerJoin(workoutSessions, eq(workoutSessions.id, exerciseLogs.sessionId))
+    .leftJoin(workoutDays, eq(workoutDays.id, workoutSessions.workoutDayId))
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        eq(workoutSessions.status, "completed"),
+        gte(workoutSessions.startedAt, window.since),
+        inArray(exerciseLogs.exerciseId, exerciseIds),
+      ),
+    )
+    .as("ranked");
+
+  const rows = await tx
+    .select()
+    .from(ranked)
+    .where(
+      or(
+        lte(ranked.rankAny, window.sessionsPerExercise),
+        and(ranked.sameDay, lte(ranked.rankSame, window.sessionsPerExercise)),
+      ),
+    )
+    .orderBy(
+      ranked.exerciseId,
+      ranked.startedAt,
+      ranked.sessionId,
+      ranked.setNumber,
+      ranked.setLogId,
+    );
+
+  return chooseRowHistory(
+    rows.map(
+      ({ rankAny: _any, rankSame: _same, setLogId: _setLogId, rpe, ...row }) => ({
+        ...row,
+        rpe: rpe === null ? null : Number(rpe),
+        setNumber: row.setNumber ?? 0,
+        side: row.side ?? "both",
+        isWarmup: row.isWarmup ?? false,
+        completed: row.completed ?? false,
+      }),
+    ),
+  );
 }
 
 export type ActiveSessionRow = {

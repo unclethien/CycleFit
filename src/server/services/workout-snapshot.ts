@@ -373,7 +373,13 @@ async function buildTodayPlan(
     planned.map((row) => row.exerciseId),
     tx,
   );
-  const prescriptions = await getPrescriptions(userId, planned, unitSystem, tx);
+  const prescriptions = await getPrescriptions(
+    userId,
+    planned,
+    unitSystem,
+    { dayName: day.name, now },
+    tx,
+  );
   const [completed] = await tx
     .select({ id: workoutSessions.id })
     .from(workoutSessions)
@@ -416,7 +422,9 @@ async function buildTodayPlan(
     estimatedMinutes: await liveEstimatedMinutes(day, planned, groups, slugs, tx),
     notes: day.notes,
     groups,
-    plannedExercises: planned.map((row) => ({
+    // The load's source has done its work in the prescription; the snapshot, and
+    // the start context frozen from it, stay as they were.
+    plannedExercises: planned.map(({ targetLoadSource: _source, ...row }) => ({
       ...row,
       previousPerformance: previous.get(row.exerciseId) ?? null,
       prescription: prescriptions.get(row.id) ?? null,

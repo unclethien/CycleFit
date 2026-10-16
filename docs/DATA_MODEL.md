@@ -383,7 +383,10 @@ progression_config jsonb (read by the engine: `incrementKg`, `incrementLb`,
 `incrementSeconds`; see PROGRESSION_ENGINE.md — never hardcode +5),
 target_load_source text nullable (`seeded_same_day`, `seeded_any_day`, `user`
 or `coach`: where a target load came from when it was not the engine's own
-prescription; null for every row the engine prescribes for), training_max_kg
+prescription; null for every row the engine prescribes for. The seeded values
+are written by `seedStartingLoads`, `user` by the coach's `user_explicit` edit and
+a generated plan's source is derived from the draft's `startingLoads` only while
+the row still carries the seeded load), training_max_kg
 numeric(6,2) nullable (the reference a percentage-based
 strategy prescribes from; null means the engine reads the exercise's stored
 best estimate instead),
@@ -656,7 +659,11 @@ user_approved bool nullable, cost_metadata jsonb nullable, created_at.
 nullable (null = deterministic fallback draft), payload jsonb (PlanDraft,
 schemaVersion inside), status enum(`draft`,`approved`,`rejected`,`superseded`,
 `invalid`), validation_errors jsonb, diff jsonb (precomputed vs previous
-cycle), created_at, decided_at. Approval writes cycle rows in ONE transaction
+cycle), created_at, decided_at. The payload of a generated draft also
+records `startingLoads`, an array of `{dayOffset, exerciseId, loadKg, source,
+sessions}` for every load the server seeded (source `same_day` or `any_day`), so
+the review can say where each came from; the model-output schema has no such
+field. Approval writes cycle rows in ONE transaction
 and stamps training_cycles.plan_draft_id. For a first cycle the rows are
 written when the draft is created, so the cycle carries plan_draft_id from the
 start and approval is activation: the same transaction re-runs the gates, sets

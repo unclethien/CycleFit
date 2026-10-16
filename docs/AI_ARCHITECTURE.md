@@ -419,6 +419,26 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
 - **Not for the coach.** The coach cannot propose it (AI_SAFETY, "The coach").
   Which gates judge a rewrite is in [AI safety](./AI_SAFETY.md).
 
+## Starting weights are server-seeded
+
+The planner never writes a load: rule 6 of the first-cycle prompt still forbids
+it, and a model's output carries no load field the app trusts. After the gates
+accept a plan (the model's or the template's) `seedStartingLoads`
+([`seed-starting-loads.ts`](../src/server/services/seed-starting-loads.ts))
+fills the rows with no load from the user's recent days of the same name, then
+any day, then leaves them empty, and the gates run again on the seeded plan. If
+the seeded plan is refused, the unseeded plan is kept and a warning is logged.
+The seeds are recorded as `startingLoads` in the stored draft payload, an
+app-written field the model-output schema does not have, and the same seed is
+applied for the days a rewrite replaces. The prompt is unchanged. Details:
+[PROGRESSION_ENGINE](./PROGRESSION_ENGINE.md).
+
+Two readers of history stay different on purpose. The coach's context
+(`readHistory` in `coach-context.ts`) keeps any-day history, because it reports
+when an exercise was last performed whatever the day was called. Kai's prescribed
+weight bundle for a plan edit uses the same-day history as Today and the seed, so
+the three agree.
+
 ## ai_runs tracking
 
 Schema: DATA_MODEL `ai_runs`. Written by every `AiGateway` call, pass or fail:

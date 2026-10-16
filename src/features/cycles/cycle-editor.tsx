@@ -75,6 +75,10 @@ function toFormValues(cycle: EditableCycle): CyclePlanInput {
         repMin: exercise.repMin,
         repMax: exercise.repMax,
         targetLoadKg: exercise.targetLoadKg,
+        // Round-tripped untouched, so saving a plan never strips who owns a load.
+        ...(exercise.targetLoadSource == null
+          ? {}
+          : { targetLoadSource: exercise.targetLoadSource }),
         trainingMaxKg: exercise.trainingMaxKg,
         percentOfMax: exercise.percentOfMax,
         targetAssistedLoadKg: exercise.targetAssistedLoadKg,
@@ -306,6 +310,17 @@ export function CycleEditor({
           ),
         ),
       ),
+  );
+
+  /** Where each seeded load came from, as the server read it when the plan loaded. */
+  const loadNotes = new Map(
+    (cycle?.days ?? []).flatMap((day) =>
+      day.exercises.flatMap((exercise) =>
+        exercise.loadSourceNote
+          ? [[exercise.id, exercise.loadSourceNote] as const]
+          : [],
+      ),
+    ),
   );
 
   const [patternSlugs, setPatternSlugs] = useState(
@@ -838,6 +853,7 @@ export function CycleEditor({
                           exerciseNames={exerciseNames}
                           lateralities={lateralities}
                           modalities={modalities}
+                          loadNotes={loadNotes}
                           patternSlugs={patternSlugs}
                           onOpenSheet={trackSheet}
                           onNameExercise={(exercise) => {
