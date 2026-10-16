@@ -1793,6 +1793,334 @@ describe("a reset with a schedule wish", () => {
   });
 });
 
+describe("ending and rewriting the plan", () => {
+  const ALL_CONTROLS = ["end_plan", "rewrite_days"];
+
+  async function requests() {
+    return db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+  }
+  async function cycleStatus() {
+    const [row] = await db
+      .select({ status: trainingCycles.status })
+      .from(trainingCycles)
+      .where(eq(trainingCycles.id, cycleId));
+    return row?.status;
+  }
+  function offerKinds(capture: { seen: () => CoachReplyInput }) {
+    return capture.seen().offers.map((offer) => offer.kind);
+  }
+  /** A workout open on the plan's first day, which holds an end back. */
+  async function startWorkoutOnFirstDay() {
+    const [day] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(workoutDays.dayOffset);
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: day!.id,
+      exerciseId,
+      status: "active",
+      completedSets: 0,
+    });
+  }
+
+  it("offers each control only to a client that claims it", async () => {
+    for (const kind of ALL_CONTROLS) {
+      const capture = captureInput();
+      const threadId = await openThread();
+      await send(threadId, "What is my plan?", uuidv7(), [kind]);
+
+      expect(offerKinds(capture), kind).toContain(kind);
+      for (const other of ALL_CONTROLS.filter((entry) => entry !== kind))
+        expect(offerKinds(capture), `${kind} without ${other}`).not.toContain(other);
+    }
+  });
+
+  it("offers none of them to a client that claims nothing about them", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), CURRENT_BUILD);
+    for (const kind of ALL_CONTROLS) expect(offerKinds(capture)).not.toContain(kind);
+
+    await sendLegacy(threadId, "And now?");
+    for (const kind of ALL_CONTROLS) expect(offerKinds(capture)).not.toContain(kind);
+  });
+
+  it("offers end and rewrite as available on an untouched plan", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), ALL_CONTROLS);
+
+    for (const kind of ALL_CONTROLS) {
+      const offer = capture.seen().offers.find((entry) => entry.kind === kind);
+      expect(offer, kind).toMatchObject({ kind, available: true, reason: null });
+    }
+  });
+
+  it("is never offered a delete, whatever the client claims", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "Delete my plan", uuidv7(), [
+      ...ALL_CONTROLS,
+      "delete_plan",
+      "extend_plan",
+    ]);
+
+    expect(offerKinds(capture)).not.toContain("delete_plan");
+    // The coach is told, in words, that the Plan page is where a plan is deleted.
+    const prompt = buildCoachMessages(capture.seen())
+      .map((message) => message.content)
+      .join("\n");
+    expect(prompt).toContain("You cannot delete a plan");
+    expect(prompt).not.toContain("delete_plan");
+  });
+
+  it("fails the turn and records nothing when the model proposes a delete anyway", async () => {
+    answerWithProposal({ kind: "delete_plan" } as unknown as CoachProposal);
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Delete my plan", uuidv7(), ALL_CONTROLS);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+    expect(await cycleStatus()).toBe("active");
+  });
+
+  it("lists an end with the server's reason while a workout is in progress", async () => {
+    await startWorkoutOnFirstDay();
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), ALL_CONTROLS);
+
+    const end = capture.seen().offers.find((entry) => entry.kind === "end_plan");
+    expect(end).toMatchObject({ kind: "end_plan", available: false });
+    expect(end?.reason).toEqual(expect.any(String));
+    expect(end?.reason).not.toBe("");
+  });
+
+  it("records an end as intent, with its consequence, and ends the plan only on approval", async () => {
+    answerWithProposal({ kind: "end_plan" }, "Stopping the plan, as you asked.");
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "End my plan",
+      uuidv7(),
+      ALL_CONTROLS,
+    );
+
+    expect(response.status).toBe(200);
+    const proposal = json["proposal"] as Record<string, unknown>;
+    expect(proposal).toMatchObject({
+      kind: "end",
+      cycleId,
+      preview: { kind: "end", loggedWorkouts: 0 },
+    });
+    const [recorded] = await requests();
+    expect(recorded).toMatchObject({ kind: "end", status: "pending" });
+    expect(await cycleStatus()).toBe("active");
+
+    const applied = await applyPlanChange(ownerId, cycleId, {
+      requestId: recorded!.requestId,
+      expectedRevision: recorded!.baseRevision,
+      contextHash: recorded!.contextHash,
+      acknowledgeAvailabilityException: false,
+    });
+    expect(applied).toMatchObject({ ok: true, result: { kind: "end" } });
+    expect(await cycleStatus()).toBe("archived");
+  });
+
+  it("keeps the reply and drops the proposal when the model names an end the offer refused", async () => {
+    await startWorkoutOnFirstDay();
+    answerWithProposal({ kind: "end_plan" }, "Ending it now.");
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "End my plan",
+      uuidv7(),
+      ALL_CONTROLS,
+    );
+
+    // The offer existed and carried the server's reason, so naming it anyway is a
+    // refusal to explain, not a forgery to fail on.
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(await requests()).toHaveLength(0);
+    expect(await cycleStatus()).toBe("active");
+    const stored = await readThread(threadId);
+    expect(stored.messages.at(-1)?.status).toBe("completed");
+  });
+
+  it("does the same for a reset the offer refused", async () => {
+    // A trained day makes the reset unavailable, with the server's reason.
+    const [day] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(eq(workoutDays.cycleId, cycleId))
+      .orderBy(workoutDays.dayOffset);
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: day!.id,
+      exerciseId,
+      status: "completed",
+      completedSets: 1,
+    });
+    answerWithProposal({ kind: "reset_plan", wish: null });
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "Start me a fresh plan",
+      uuidv7(),
+      ALL_CONTROLS,
+    );
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("still fails the turn for an unavailable swap", async () => {
+    // The only workout days are all trained, so no pair can be offered.
+    const rows = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.isRest, false)));
+    for (const row of rows)
+      await seedSessionWithSets({
+        userId: ownerId,
+        cycleId,
+        workoutDayId: row.id,
+        exerciseId,
+        status: "completed",
+        completedSets: 1,
+      });
+    answerWithProposal({
+      kind: "swap_days",
+      firstDate: addDays(START, 1),
+      secondDate: addDays(START, 8),
+    });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Swap them", uuidv7(), [
+      ...ALL_CONTROLS,
+      "swap_days",
+    ]);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("still fails the turn for a kind that was never offered", async () => {
+    answerWithProposal({ kind: "end_plan" });
+    const threadId = await openThread();
+    // No end_plan claimed, so no end offer exists to be refused.
+    const { response, json } = await send(threadId, "End my plan", uuidv7(), [
+      "swap_days",
+    ]);
+
+    expect(response.status).toBe(503);
+    expect(json).toMatchObject({ error: { details: { reason: "failed" } } });
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it.each([
+    { proposal: { kind: "end_plan" }, claimed: ["swap_days", "rewrite_days"] },
+    {
+      proposal: { kind: "rewrite_days", wish: null },
+      claimed: ["swap_days", "end_plan"],
+    },
+  ] as const)(
+    "fails the turn when a client that never saw the $proposal.kind offer receives one",
+    async ({ proposal, claimed }) => {
+      answerWithProposal(proposal);
+      const threadId = await openThread();
+      const { response } = await send(threadId, "Do it", uuidv7(), [...claimed]);
+
+      expect(response.status).toBe(503);
+      expect(await requests()).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    { proposal: { kind: "end_plan" }, kind: "end" },
+    { proposal: { kind: "rewrite_days", wish: null }, kind: "rewrite" },
+  ] as const)(
+    "withholds a recorded $kind from a client that claims only swap and reschedule, without withdrawing it",
+    async ({ proposal, kind }) => {
+      answerWithProposal(proposal);
+      const threadId = await openThread();
+      const original = await send(threadId, "Do it", uuidv7(), ALL_CONTROLS);
+      const proposalId = (original.json["proposal"] as { proposalId: string })
+        .proposalId;
+
+      const older = await send(threadId, "Do it", original.requestId, CURRENT_BUILD);
+      expect(older.json["replayed"]).toBe(true);
+      expect(older.json["proposal"]).toBeNull();
+
+      const [row] = await requests();
+      expect(row).toMatchObject({ id: proposalId, kind, status: "pending" });
+      const current = await send(threadId, "Do it", original.requestId, ALL_CONTROLS);
+      expect(current.json["proposal"]).toMatchObject({ proposalId, kind });
+    },
+  );
+
+  describe("a rewrite", () => {
+    it("records the wish with the intent and the date from the server's clock", async () => {
+      answerWithProposal(
+        { kind: "rewrite_days", wish: "more legs" },
+        "New days, with more legs.",
+      );
+      const threadId = await openThread();
+      const { response, json } = await send(
+        threadId,
+        "Rewrite the days ahead and more legs",
+        uuidv7(),
+        ALL_CONTROLS,
+      );
+
+      expect(response.status).toBe(200);
+      const proposal = json["proposal"] as Record<string, unknown>;
+      expect(proposal).toMatchObject({ kind: "rewrite", cycleId });
+      const [recorded] = await requests();
+      expect(recorded).toMatchObject({ kind: "rewrite", status: "pending" });
+      // The model names no date: the intent carries today, as the user's zone sees it.
+      expect(recorded!.payload).toMatchObject({
+        kind: "rewrite",
+        requestedDate: TODAY,
+        wish: "more legs",
+      });
+    });
+
+    it("records a rewrite with no wish key when the coach passed none", async () => {
+      answerWithProposal({ kind: "rewrite_days", wish: null });
+      const threadId = await openThread();
+      await send(threadId, "Rewrite the days ahead", uuidv7(), ALL_CONTROLS);
+
+      const [recorded] = await requests();
+      expect(recorded).toMatchObject({ kind: "rewrite" });
+      expect(recorded!.payload).toMatchObject({ requestedDate: TODAY });
+      expect(recorded!.payload).not.toHaveProperty("wish");
+    });
+
+    it("returns the same proposal when the turn is replayed", async () => {
+      answerWithProposal({ kind: "rewrite_days", wish: "start with Pull" });
+      const threadId = await openThread();
+      const first = await send(threadId, "Rewrite", uuidv7(), ALL_CONTROLS);
+      const replay = await send(threadId, "Rewrite", first.requestId, ALL_CONTROLS);
+
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"]).toMatchObject({
+        kind: "rewrite",
+        proposalId: (first.json["proposal"] as { proposalId: string }).proposalId,
+      });
+      expect(await requests()).toHaveLength(1);
+    });
+  });
+});
+
 describe("what the coach will talk about", () => {
   it("answers a message it marks off-topic with the fixed refusal, dropping its proposal", async () => {
     const threadId = await openThread();

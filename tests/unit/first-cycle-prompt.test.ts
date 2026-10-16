@@ -121,7 +121,7 @@ describe("the first-cycle prompt", () => {
   });
 
   it("is versioned, because a bad plan is traced back through this string", () => {
-    expect(PROMPT_VERSION).toBe("first-cycle-v11");
+    expect(PROMPT_VERSION).toBe("first-cycle-v12");
   });
 
   describe("a schedule request", () => {
@@ -399,5 +399,60 @@ describe("the first-cycle prompt", () => {
       expect(system).not.toMatch(/records effort as/i);
       expect(user).not.toContain("effortScale");
     }
+  });
+});
+
+describe("the rewrite wording", () => {
+  const rewriteMessages = (scheduleWish?: string) => {
+    const input: PlanGenerationInput = {
+      userId: "user-1",
+      cycleReviewId: null,
+      startsOn: STARTS_ON,
+      dayCount: 14,
+      profile: profileWith(),
+      candidates: CANDIDATES,
+      allowedActions: [],
+      rewrite: true,
+      ...(scheduleWish === undefined ? {} : { scheduleWish }),
+    };
+    const [system, user] = buildFirstCycleMessages(input);
+    return { system: contentText(system?.content), user: contentText(user?.content) };
+  };
+
+  it("does not tell the model the lifter has no training history", () => {
+    const { system } = rewriteMessages();
+    expect(system).not.toContain("They have no training history");
+    expect(system).not.toContain("first training cycle");
+    expect(system).toContain("The plan already exists");
+    // A first plan keeps saying it.
+    expect(messagesFor(profileWith()).system).toContain(
+      "They have no training history in this app",
+    );
+  });
+
+  it("lets the request name what the new days emphasise, still by choosing among the candidates", () => {
+    const { system, user } = rewriteMessages("more legs");
+    expect(system).toContain("17. The lifter's request");
+    expect(system).toContain("what the rewritten days should emphasise");
+    expect(system).toContain(
+      "Honour it only by choosing among the candidate exercises",
+    );
+    expect(system).toContain("the rule about the lifter's request allows");
+    expect(system).not.toContain("17. The lifter's schedule request");
+    // Still fenced as data, in the same labelled block a reset's wish uses.
+    expect(user).toContain('label="schedule-request"');
+    expect(user).toContain('"request":"more legs"');
+  });
+
+  it("never gives a first plan or a reset the emphasis rule", () => {
+    const { system } = messagesFor(profileWith(), undefined, "start with Pull");
+    expect(system).toContain("17. The lifter's schedule request");
+    expect(system).not.toContain("emphasise");
+  });
+
+  it("writes no request rule when there is no wish", () => {
+    const { system, user } = rewriteMessages();
+    expect(system).not.toContain("17.");
+    expect(user).not.toContain("schedule-request");
   });
 });

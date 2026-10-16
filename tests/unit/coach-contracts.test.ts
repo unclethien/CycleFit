@@ -257,7 +257,7 @@ describe("versioned plan request contracts", () => {
         );
       });
 
-      it("is only for a reset", () => {
+      it("is for a reset or a rewrite and nothing else", () => {
         expect(
           planChangeRequestSchema.safeParse({
             ...request,
@@ -268,14 +268,85 @@ describe("versioned plan request contracts", () => {
         ).toBe(false);
       });
 
-      it("is not something a client may submit as a preview", () => {
+      it("is kept on a rewrite, which records it for the planner", () => {
+        const rewrite = {
+          ...request,
+          kind: "rewrite",
+          requestedDate: "2026-09-07",
+        };
         expect(
-          planControlPreviewSchema.safeParse({
-            kind: "reset",
-            expectedRevision: 0,
-            wish: "start with Pull",
+          planChangeRequestSchema.parse({ ...rewrite, wish: "  more legs " }).wish,
+        ).toBe("more legs");
+        expect(planChangeRequestSchema.safeParse(rewrite).success).toBe(true);
+        expect(
+          planChangeRequestSchema.safeParse({
+            ...rewrite,
+            wish: "x".repeat(SCHEDULE_WISH_MAX_LENGTH + 1),
           }).success,
         ).toBe(false);
+        expect(
+          planChangeRequestSchema.safeParse({ ...rewrite, wish: "  " }).success,
+        ).toBe(false);
+      });
+
+      it.each([{ kind: "reset" }, { kind: "rewrite", requestedDate: "2026-09-07" }])(
+        "is not something a client may submit as a $kind preview",
+        (fields) => {
+          expect(
+            planControlPreviewSchema.safeParse({
+              ...fields,
+              expectedRevision: 0,
+              wish: "start with Pull",
+            }).success,
+          ).toBe(false);
+        },
+      );
+    });
+
+    describe("an end", () => {
+      it.each(["end"])("records a %s with no field of its own", (kind) => {
+        const recorded = { ...request, kind };
+        expect(planChangeRequestSchema.parse(recorded)).toEqual(recorded);
+        expect(planControlPreviewSchema.parse({ kind, expectedRevision: 3 })).toEqual({
+          kind,
+          expectedRevision: 3,
+        });
+      });
+
+      it.each([
+        { requestedDate: "2026-09-07" },
+        { requestedDates: ["2026-09-07", "2026-09-08"] },
+        { draftId: uuidv7() },
+        { wish: "now" },
+        { assignments: assignments },
+      ])("refuse an extra field on a request (%#)", (extra) => {
+        for (const kind of ["end"])
+          expect(
+            planChangeRequestSchema.safeParse({ ...request, kind, ...extra }).success,
+          ).toBe(false);
+      });
+
+      it("has no delete beside it: neither a request nor a preview may name one", () => {
+        expect(
+          planChangeRequestSchema.safeParse({ ...request, kind: "delete" }).success,
+        ).toBe(false);
+        expect(
+          planControlPreviewSchema.safeParse({ kind: "delete", expectedRevision: 0 })
+            .success,
+        ).toBe(false);
+      });
+
+      it.each([
+        { requestedDate: "2026-09-07" },
+        { requestedDates: ["2026-09-07", "2026-09-08"] },
+        { wish: "now" },
+        { assignments: assignments },
+      ])("refuse an extra field on a preview (%#)", (extra) => {
+        for (const kind of ["end"])
+          expect(
+            planControlPreviewSchema.safeParse({ kind, expectedRevision: 0, ...extra })
+              .success,
+          ).toBe(false);
       });
     });
 

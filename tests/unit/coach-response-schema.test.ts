@@ -41,6 +41,9 @@ describe("coachResponseSchema", () => {
     for (const proposal of [
       { kind: "rest_today" },
       { kind: "reset_plan" },
+      { kind: "end_plan" },
+      { kind: "rewrite_days", wish: "more legs" },
+      { kind: "rewrite_days", wish: null },
       { kind: "apply_target_option", optionId: "opt-1" },
       {
         kind: "substitute_exercise",
@@ -139,10 +142,12 @@ describe("coachResponseSchema", () => {
           "wish" in (variant as { properties: object }).properties,
       );
 
-      expect(variants).toHaveLength(1);
-      expect(variants[0]!.properties["wish"]).toEqual({
-        anyOf: [{ type: "string", minLength: 1, maxLength: 200 }, { type: "null" }],
-      });
+      // A reset and a rewrite carry the same wish.
+      expect(variants).toHaveLength(2);
+      for (const variant of variants)
+        expect(variant.properties["wish"]).toEqual({
+          anyOf: [{ type: "string", minLength: 1, maxLength: 200 }, { type: "null" }],
+        });
     });
 
     it("still refuses a wish that is not text", () => {
@@ -396,5 +401,29 @@ describe("coachResponseJsonSchema", () => {
       );
       expect(node["required"]).toEqual(properties);
     }
+  });
+});
+
+describe("the whole-plan proposals", () => {
+  const parse = (proposal: Record<string, unknown>) =>
+    coachResponseSchema.safeParse(response({ proposal, proposalReason: "x" }));
+
+  it("carry nothing the model could choose beyond a rewrite's wish", () => {
+    expect(parse({ kind: "end_plan", date: "2026-10-20" }).success).toBe(false);
+    // Deleting a plan is the lifter's own action on the Plan page, not a proposal.
+    expect(parse({ kind: "delete_plan" }).success).toBe(false);
+    expect(parse({ kind: "end_plan", wish: "now" }).success).toBe(false);
+    expect(parse({ kind: "rewrite_days", requestedDate: "2026-10-20" }).success).toBe(
+      false,
+    );
+  });
+
+  it("fit a rewrite's wish to the limit as a reset's is fitted", () => {
+    const parsed = parse({ kind: "rewrite_days", wish: `${"word ".repeat(60)}` });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success || parsed.data.proposal?.kind !== "rewrite_days")
+      throw new Error("expected a rewrite proposal");
+    expect(parsed.data.proposal.wish?.length).toBeLessThanOrEqual(200);
+    expect(parse({ kind: "rewrite_days", wish: "   " }).success).toBe(true);
   });
 });

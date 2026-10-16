@@ -141,9 +141,12 @@ was built. It cannot write a weight, a rep count or a set count as a change — 
 target change exists only as an option id the app minted. An answer marked
 off-topic is replaced by a fixed refusal. The plan it reads is today and the
 days left, and its edit offers reach a week ahead
-([`plan-window.ts`](../src/lib/coach/plan-window.ts)); it never proposes a
-rewrite of the days ahead, which only the plan screen starts. Prompt: `src/server/ai/prompts/coach-v1.ts`
-(`prompt_version` `coach-v9`); the conversation service and the safety
+([`plan-window.ts`](../src/lib/coach/plan-window.ts)). It can also propose
+ending the plan and rewriting the days ahead (`end_plan`, `rewrite_days`): each is offered from the same preview the Plan
+page's flows run, an unavailable one is listed with its reason, and one is
+offered only to a client whose capabilities claim it. It never offers a delete;
+the prompt says the user deletes a plan from the Plan page. Prompt: `src/server/ai/prompts/coach-v1.ts`
+(`prompt_version` `coach-v10`); the conversation service and the safety
 properties are in `docs/AI_SAFETY.md`, "The coach".
 
 The offered actions are written as one compact object rather than a sentence
@@ -229,7 +232,7 @@ versioned individual set targets; the runtime reader retains v1 compatibility.
 The strict wire schema is generated from
 [`plan-draft.ts`](../src/server/ai/schemas/plan-draft.ts); the prompt version is
 owned by [`first-cycle-v1.ts`](../src/server/ai/prompts/first-cycle-v1.ts), not its
-historical filename (`prompt_version` `first-cycle-v11`). Group/per-set business rules still run in domain validation
+historical filename (`prompt_version` `first-cycle-v12`). Group/per-set business rules still run in domain validation
 and again at activation. See [AI safety](./AI_SAFETY.md) for those boundaries.
 
 A reset can carry a schedule wish (`reset_plan.wish`, 1-200 trimmed characters,
@@ -238,7 +241,7 @@ drafted, including each time it is drafted again. It reaches `generateFirstCycle
 as `wish`, the planner as `PlanGenerationInput.scheduleWish`, and the v11 prompt
 as a fenced `schedule-request` block plus rule 17 and a sentence naming that
 block as the one exception to the shared data note; with no wish the message is
-what v10 sent. It is part of the run's `input_hash`. The template fallback never
+what v10 sent (the v12 bump changed only the rewrite wording below). It is part of the run's `input_hash`. The template fallback never
 sees it, and the reset's replacement is sized as a first cycle either way.
 
 No prompt tells a model that a rating scale exists or is chosen: the planner and
@@ -416,8 +419,18 @@ named. Owner: [`plan-rewrite.ts`](../src/server/services/plan-rewrite.ts).
   time?" choice ([`trim-day-to-session.ts`](../src/domain/planning/trim-day-to-session.ts)),
   so it needs no model and never adds or swaps an exercise. The proposal
   records which rung wrote it and why the model's was not used.
-- **Not for the coach.** The coach cannot propose it (AI_SAFETY, "The coach").
-  Which gates judge a rewrite is in [AI safety](./AI_SAFETY.md).
+- **The coach can propose it, with a wish.** `rewrite_days` may carry a short
+  wish (1-200 trimmed characters, or null), recorded on the `rewrite` request
+  next to a `requestedDate` the server sets from the user's own today, never one
+  the model names. Drafting reads the wish back from the recorded intent and
+  hands it to `askThePlanner` as `scheduleWish` together with `rewrite: true`;
+  the trim fallback ignores it. A rewrite prompt differs from a first-cycle
+  one: the system message says the plan already exists and the user's log is the
+  history (it drops "no training history" and "first training cycle"), the
+  wish rule lets the wish steer only a choice among the candidate exercises and
+  the trainable offsets the prompt lists, and `rewrite` joins the run's
+  `input_hash` only when set. Which gates judge a rewrite is in
+  [AI safety](./AI_SAFETY.md).
 
 ## Starting weights are server-seeded
 
