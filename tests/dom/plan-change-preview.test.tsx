@@ -185,6 +185,8 @@ describe("plan change previews", () => {
       kind: "reset",
       currentStartsOn: "2026-10-01",
       currentEndsOn: "2026-10-14",
+      startsOn: base.today,
+      loggedWorkouts: 0,
       keepsCurrentPlan: true,
       requiresReplacementApproval: true,
     };
@@ -195,7 +197,55 @@ describe("plan change previews", () => {
     expect(text).toContain("stays in place until you approve a replacement");
     expect(text).not.toContain("2026-");
     expect(screen.queryByTestId("reset-asked-for")).toBeNull();
+    // Nothing is logged on the plan, so there is no cost of archiving to state.
+    expect(screen.queryByTestId("reset-consequence")).toBeNull();
   });
+
+  it("names the day the replacement starts, as a weekday and date", () => {
+    const preview: ResetPreview = {
+      ...base,
+      kind: "reset",
+      currentStartsOn: "2026-10-01",
+      currentEndsOn: "2026-10-14",
+      startsOn: "2026-10-16",
+      loggedWorkouts: 0,
+      keepsCurrentPlan: true,
+      requiresReplacementApproval: true,
+    };
+    render(<ResetPreviewDetails preview={preview} />);
+
+    const starts = screen.getByTestId("reset-starts");
+    expect(starts.textContent).toBe(`Starts ${dayDate("2026-10-16", 0)}`);
+    expect(starts.textContent).not.toContain("2026-");
+  });
+
+  it.each([
+    [
+      1,
+      "Your 1 logged workout stays in history; your current plan won't get a review.",
+    ],
+    [
+      3,
+      "Your 3 logged workouts stay in history; your current plan won't get a review.",
+    ],
+  ])(
+    "states what archiving a trained plan costs, from the server's count (%i)",
+    (loggedWorkouts, line) => {
+      const preview: ResetPreview = {
+        ...base,
+        kind: "reset",
+        currentStartsOn: "2026-10-01",
+        currentEndsOn: "2026-10-14",
+        startsOn: "2026-10-16",
+        loggedWorkouts,
+        keepsCurrentPlan: true,
+        requiresReplacementApproval: true,
+      };
+      render(<ResetPreviewDetails preview={preview} />);
+
+      expect(screen.getByTestId("reset-consequence").textContent).toBe(line);
+    },
+  );
 
   it("says what the lifter asked the replacement for, as plain text", () => {
     const preview: ResetPreview = {
@@ -203,6 +253,8 @@ describe("plan change previews", () => {
       kind: "reset",
       currentStartsOn: "2026-10-01",
       currentEndsOn: "2026-10-14",
+      startsOn: base.today,
+      loggedWorkouts: 0,
       keepsCurrentPlan: true,
       requiresReplacementApproval: true,
     };

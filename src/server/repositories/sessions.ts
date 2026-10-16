@@ -47,6 +47,7 @@ import {
   type CycleRevisionSnapshot,
 } from "@/server/db/schema/cycle-revisions";
 import { refreshSessionRecords } from "@/server/services/records";
+import { completedSetCount } from "@/server/repositories/trained-sessions";
 import { upsertPerformed } from "@/server/repositories/user-exercise-preferences";
 import {
   expectedPlannedSetRows,
@@ -2062,6 +2063,36 @@ export async function findCompletedSessionStarts(
         gte(workoutSessions.startedAt, since),
       ),
     );
+}
+
+/**
+ * Every session of the user that began on one calendar day of their zone,
+ * whatever it was logged against: a planned day of any cycle, or an ad-hoc
+ * workout with none. The cycle-scoped plan context has neither another cycle's
+ * sessions nor ad-hoc ones, so a question about a whole day has to read here.
+ * Each carries its completed sets, so the caller can tell a workout that was
+ * trained from one discarded with nothing logged.
+ */
+export async function findSessionsOn(
+  userId: string,
+  day: string,
+  timeZone: string,
+  tx: TransactionRunner = db,
+): Promise<{ id: string; status: string; completedSets: number }[]> {
+  return tx
+    .select({
+      id: workoutSessions.id,
+      status: workoutSessions.status,
+      completedSets: completedSetCount(),
+    })
+    .from(workoutSessions)
+    .where(
+      and(
+        eq(workoutSessions.userId, userId),
+        sql`(${workoutSessions.startedAt} at time zone ${timeZone})::date = ${day}::date`,
+      ),
+    )
+    .orderBy(asc(workoutSessions.id));
 }
 
 export async function findActiveSession(

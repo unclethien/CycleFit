@@ -183,6 +183,7 @@ describe("coach capabilities", () => {
     expect([...COACH_CLIENT_CAPABILITIES]).toEqual([
       "swap_days",
       "reschedule_days",
+      "reset_starts_on",
       "end_plan",
       "rewrite_days",
     ]);

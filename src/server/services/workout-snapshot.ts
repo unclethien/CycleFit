@@ -7,6 +7,7 @@ import { db, type Database, type TransactionRunner } from "@/server/db/client";
 import { bodyweightEntries, exercises, workoutSessions } from "@/server/db/schema";
 import {
   findActiveCycle,
+  hasEarlierCycle,
   findExerciseGroups,
   findPlannedExercises,
   findWorkoutDay,
@@ -171,6 +172,12 @@ export type SnapshotPreferences = {
    * "nothing planned today" would read as a fault and offer to plan again.
    */
   upcomingCycleStartsOn: string | null;
+  /**
+   * Whether the user has an earlier plan behind the one that is waiting, so the
+   * card can say "your new plan" rather than "your first cycle". False whenever
+   * `upcomingCycleStartsOn` is null.
+   */
+  upcomingCycleHasEarlierPlan: boolean;
 };
 
 export type WorkoutSnapshot = {
@@ -192,6 +199,7 @@ const DEFAULT_PREFERENCES: SnapshotPreferences = {
   // column has no default zone, but the day was still decided in one.
   timezone: null,
   upcomingCycleStartsOn: null,
+  upcomingCycleHasEarlierPlan: false,
 };
 
 /** How far back the week streak looks: a year of weeks is as long as it shows. */
@@ -244,6 +252,10 @@ async function buildWorkoutSnapshot(
   const upcoming = todayPlan === null ? await findActiveCycle(userId, tx) : null;
   const upcomingCycleStartsOn =
     upcoming && upcoming.startsOn > today ? upcoming.startsOn : null;
+  const upcomingCycleHasEarlierPlan =
+    upcoming && upcomingCycleStartsOn !== null
+      ? await hasEarlierCycle(userId, upcoming.id, tx)
+      : false;
 
   const referenced = new Set<string>();
   for (const planned of todayPlan?.plannedExercises ?? []) {
@@ -275,6 +287,7 @@ async function buildWorkoutSnapshot(
           wakeLockEnabled: settings.wakeLockEnabled,
           timezone,
           upcomingCycleStartsOn,
+          upcomingCycleHasEarlierPlan,
         }
       : {
           ...DEFAULT_PREFERENCES,
@@ -282,6 +295,7 @@ async function buildWorkoutSnapshot(
           bodyweightRecordedOn: bodyweight?.measuredOn ?? null,
           timezone,
           upcomingCycleStartsOn,
+          upcomingCycleHasEarlierPlan,
         },
   };
 }

@@ -377,6 +377,12 @@ const snapshotPreferences = z.object({
    * which is what every cached copy written before the field meant.
    */
   upcomingCycleStartsOn: z.string().nullable().optional(),
+  /**
+   * Whether an earlier plan sits behind the waiting cycle, so the card can call
+   * it a new plan. Optional, never defaulted, for the same reason: a copy cached
+   * before it existed reads as the first cycle's wording it always showed.
+   */
+  upcomingCycleHasEarlierPlan: z.boolean().optional(),
 });
 
 export const workoutSnapshotSchema = z.object({

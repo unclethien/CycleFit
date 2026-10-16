@@ -32,7 +32,9 @@ import type {
  * Version ten adds two more actions: ending the plan, and planning the days
  * still ahead again with an optional wish about what they emphasise. Each has
  * one line in the controls legend, written only when that control is offered,
- * and ending is proposed only on an explicit request. Deleting a plan is never
+ * and ending is proposed only on an explicit request. A reset may now follow
+ * training and start on a named day within the week; its legend line is
+ * written only when the offer lists those days. Deleting a plan is never
  * offered; the legend says so, so the coach can point to the Plan page. The
  * cards the user approves carry a consequence line the server writes, never the
  * model's reply.
@@ -317,6 +319,8 @@ type RescheduleOffer = {
 
 type OfferedActions = {
   controls: ControlOffer[];
+  /** The days a fresh plan may start on, when the reset offer lists them. */
+  resetStarts?: string[];
   rows: OfferRow[];
   swap?: SwapOffer;
   reschedule?: RescheduleOffer;
@@ -436,6 +440,7 @@ function offeredActions(
   const candidatesByRow = new Map<string, CandidatePool>();
   let swap: SwapOffer | undefined;
   let reschedule: Extract<CoachActionOffer, { kind: "reschedule_days" }> | undefined;
+  let resetStarts: string[] | undefined;
 
   /*
    * Keyed by everything the row states, not by the id alone: two entries that
@@ -468,8 +473,16 @@ function offeredActions(
 
   for (const offer of offers) {
     switch (offer.kind) {
-      case "rest_today":
       case "reset_plan":
+        controls.push(
+          offer.reason === null
+            ? [offer.kind, offer.available]
+            : [offer.kind, offer.available, offer.reason],
+        );
+        if (offer.startDates !== undefined && offer.startDates.length > 0)
+          resetStarts = offer.startDates;
+        break;
+      case "rest_today":
       case "end_plan":
       case "rewrite_days":
         controls.push(
@@ -521,6 +534,7 @@ function offeredActions(
   const textEntries = text.entries();
   return {
     controls,
+    ...(resetStarts === undefined ? {} : { resetStarts }),
     rows: [...rows.values()],
     ...(swap === undefined ? {} : { swap }),
     ...(reschedule === undefined
@@ -550,10 +564,16 @@ function offerLegend(
   hasSwap: boolean,
   hasReschedule: boolean,
   controlKinds: ReadonlySet<string>,
+  hasResetStarts: boolean,
 ): string[] {
   return [
     "Offered actions, as one object. Propose only these, by their exact ids, and only when available:",
     "controls: [kind, available, why not]. An available one is proposed with that kind: rest_today makes today a rest day by bringing the next rest day in this plan week forward; reset_plan archives this plan and plans a fresh one from the current profile; when the user asks for a fresh plan and says how its days should be ordered (\"start with Pull\"), put that in the proposal's wish, at most 200 characters and in their words, otherwise wish is null. The wish asks only for the new plan's order: it is passed on as a request, a standard plan may not follow it, so say so and that a reschedule can adjust the days afterwards. An unavailable one is a boundary to explain, never a proposal.",
+    ...(hasResetStarts
+      ? [
+          'resetStarts lists the days a fresh plan may start on. A reset may follow training: logged workouts stay in the history, this plan stops when the user approves, and it gets no review. When the user names a day ("from tomorrow"), put that date from resetStarts in the proposal\'s startsOn; otherwise startsOn is null and the plan starts today, which only works when today is listed. If the day is ambiguous, ask which date and propose nothing. Days before the start have no plan, so say when it starts.',
+        ]
+      : []),
     ...(controlKinds.has("end_plan")
       ? [
           "end_plan stops this plan now: logged workouts stay in the history and it gets no review. Propose it only when the user explicitly asks to end or stop the plan.",
@@ -628,6 +648,7 @@ function offerSection(input: CoachReplyInput): string[] {
       actions.swap !== undefined,
       actions.reschedule !== undefined,
       new Set(actions.controls.map(([kind]) => kind)),
+      actions.resetStarts !== undefined,
     ),
     compact(actions),
     "",

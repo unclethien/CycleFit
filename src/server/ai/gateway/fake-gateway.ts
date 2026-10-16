@@ -878,7 +878,13 @@ function fakeCoachReply(input: CoachReplyInput, forge: boolean): CoachReply {
     resetOffer?.kind === "reset_plan"
   ) {
     if (resetOffer.available) {
-      proposal = { kind: "reset_plan" };
+      // The first listed day is the soonest one the app allows, so a plan
+      // reset after training today still carries a day it can start on.
+      const startsOn = resetOffer.startDates?.[0];
+      proposal =
+        startsOn === undefined
+          ? { kind: "reset_plan" }
+          : { kind: "reset_plan", startsOn };
       proposalReason = "A reset keeps your history and plans a fresh fortnight.";
     } else {
       unsupportedRequest = resetOffer.reason ?? "This plan cannot be reset.";

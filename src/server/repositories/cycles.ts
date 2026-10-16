@@ -1,6 +1,6 @@
 import "server-only";
 import type { PlannedSets } from "@/domain/workouts/planned-set-prescription";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 
 import { db, type TransactionRunner } from "@/server/db/client";
 import {
@@ -94,6 +94,27 @@ export async function findActiveCycle(
     .limit(1);
 
   return row;
+}
+
+/** Whether the user has a plan behind this one: one that was ended, reset away or finished. */
+export async function hasEarlierCycle(
+  userId: string,
+  cycleId: string,
+  tx: TransactionRunner = db,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: trainingCycles.id })
+    .from(trainingCycles)
+    .where(
+      and(
+        eq(trainingCycles.userId, userId),
+        ne(trainingCycles.id, cycleId),
+        inArray(trainingCycles.status, ["archived", "completed"]),
+      ),
+    )
+    .limit(1);
+
+  return row !== undefined;
 }
 
 export async function findWorkoutDay(
