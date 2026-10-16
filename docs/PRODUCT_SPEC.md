@@ -297,7 +297,15 @@ start runs 17 days), and a day that has passed by the time the user approves
 refuses as stale. Kai can propose a reset, with the user's schedule wish and,
 when the user names a day ("from tomorrow"), one of the offered start days; an
 app version that cannot show the start day is not offered a reset of a trained
-plan and is never given a day. Endpoint contract: docs/DATA_MODEL.md.
+plan and is never given a day. When the user also names the session to open with
+("Legs first"), Kai picks one of the current plan's training-day names and the
+review card reads "Starts Fri, Oct 16 with Legs". The new plan's first training
+day on or after the start day then has that name, whether the AI planner or the
+standard template wrote it: the week's sessions rotate around the training days,
+rest days stay where they were and the split keeps its order. If no session
+carries the name, or the reordered plan fails a first-cycle check, the plan keeps
+its own order and the review says "Couldn't start with Legs; this plan starts with
+Push." Endpoint contract: docs/DATA_MODEL.md.
 
 **End and delete**: an active cycle can be ended at any time except while a
 workout on it is in progress. Ending archives it: its logged workouts stay in the

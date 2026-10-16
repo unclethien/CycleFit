@@ -102,6 +102,8 @@ export const resetPreviewSchema = z.object({
   currentStartsOn: localDate,
   currentEndsOn: localDate,
   startsOn: localDate,
+  /** The training day the replacement should open on, when one was asked for. */
+  startWith: z.string().optional(),
   loggedWorkouts: z.int().min(0),
   keepsCurrentPlan: z.literal(true),
   requiresReplacementApproval: z.literal(true),
@@ -323,6 +325,10 @@ const replacementResponseSchema = z.object({
     source: z.enum(["deterministic", "ai"]).optional(),
     summary: z.string().optional(),
     warnings: z.array(z.string()).optional(),
+    /** Set when the plan was asked to open on a named session and does not. */
+    startWithUnmet: z
+      .object({ requested: z.string(), actual: z.string().nullable() })
+      .optional(),
   }),
 });
 export type ReplacementDraft = z.infer<typeof replacementResponseSchema>["replacement"];

@@ -510,4 +510,14 @@ export type PlanDraftPayload = {
    * gates; the model-output schema refuses the field.
    */
   startingLoads?: StartingLoadRecord[] | undefined;
+  /**
+   * Set when a reset asked the plan to open on a named session and the plan
+   * could not: no day carried the name, or reordering the days broke a gate.
+   * The plan keeps its own order, and the review says so. Written by the app
+   * alone, with the name asked for and the day the plan does open on; the
+   * model-output schema refuses all three.
+   */
+  startWithUnmet?: true | undefined;
+  startWithRequested?: string | undefined;
+  startWithActual?: string | undefined;
 };

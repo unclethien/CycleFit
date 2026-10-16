@@ -173,6 +173,7 @@ export function ResetPreviewDetails({
       </p>
       <p className="nx-moves-note" data-testid="reset-starts">
         Starts {dayDate(preview.startsOn, 0) || preview.startsOn}
+        {preview.startWith ? ` with ${preview.startWith}` : ""}
       </p>
       {loggedWorkouts > 0 ? (
         <p className="nx-moves-note" data-testid="reset-consequence">
@@ -185,6 +186,27 @@ export function ResetPreviewDetails({
         </p>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The line a draft carries when it was asked to open on a named session and
+ * could not: the plan kept its own order. Fixed words around two day names, so
+ * nothing the model wrote reaches it.
+ */
+export function StartWithUnmetNote({
+  unmet,
+  className = "nx-moves-note",
+}: {
+  unmet: { requested: string; actual: string | null };
+  className?: string;
+}) {
+  return (
+    <p className={className} data-testid="start-with-unmet">
+      {unmet.actual === null
+        ? `Couldn't start with ${unmet.requested}.`
+        : `Couldn't start with ${unmet.requested}; this plan starts with ${unmet.actual}.`}
+    </p>
   );
 }
 

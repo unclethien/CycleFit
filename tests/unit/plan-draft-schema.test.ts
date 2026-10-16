@@ -208,6 +208,32 @@ describe("storedPlanDraftSchema", () => {
     expect(planDraftSchema.safeParse(priced).success).toBe(false);
   });
 
+  it("keeps the miss of a reset's opening session optional, and the model's schema refuses it", () => {
+    const missed = {
+      ...draft(),
+      startWithUnmet: true,
+      startWithRequested: "Legs",
+      startWithActual: "Push",
+    };
+
+    expect(storedPlanDraftSchema.safeParse(missed).success).toBe(true);
+    // Only the app writes it: a model cannot claim a plan it wrote missed a wish.
+    expect(planDraftSchema.safeParse(missed).success).toBe(false);
+    // A draft that never asked for a session carries none of the three.
+    expect(storedPlanDraftSchema.safeParse(draft()).data).not.toHaveProperty(
+      "startWithUnmet",
+    );
+    for (const bad of [
+      { startWithUnmet: false },
+      { startWithRequested: "" },
+      { startWithActual: "x".repeat(81) },
+    ])
+      expect(
+        storedPlanDraftSchema.safeParse({ ...draft(), ...bad }).success,
+        JSON.stringify(bad),
+      ).toBe(false);
+  });
+
   it("reads a draft stored before loads existed", () => {
     const parsed = storedPlanDraftSchema.safeParse(draft());
     expect(parsed.success).toBe(true);

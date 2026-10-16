@@ -5,7 +5,7 @@ import {
   SCHEDULE_WISH_MAX_LENGTH,
   scheduleWishSchema,
 } from "@/lib/cycles/plan-controls";
-import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
+import { MAX_DAY_NAME_LENGTH, STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 import { strictJsonSchemaOf, type JsonSchemaNode } from "./strict-json-schema";
 
@@ -79,6 +79,23 @@ function fitModelWish(value: unknown): unknown {
   return cut.replace(/[\uD800-\uDBFF]$/, "").trimEnd();
 }
 
+/**
+ * A training-day name as the model writes it: trimmed, and a blank one or one
+ * longer than any day's name becomes null. Unlike the wish it is never cut to
+ * fit, because half a name can never match one of the plan's days; a sentence
+ * where a name belongs is the same as no name. Whether it is one of the plan's
+ * names is the server's question; the offer lists them.
+ */
+function fitModelStartWith(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  return trimmed === "" || trimmed.length > MAX_DAY_NAME_LENGTH ? null : trimmed;
+}
+
+const modelStartWithSchema = z
+  .preprocess(fitModelStartWith, z.string().max(MAX_DAY_NAME_LENGTH).nullable())
+  .optional();
+
 const modelWishSchema = z
   .preprocess(fitModelWish, scheduleWishSchema.nullable())
   .optional();
@@ -104,6 +121,14 @@ export const coachProposalSchema = z.discriminatedUnion("kind", [
      * without it still parses.
      */
     startsOn: planDate.nullable().optional(),
+    /**
+     * The training day the fresh plan opens with ("Legs first"), one of the
+     * names the reset offer lists, or null to keep the plan's own order.
+     * Checked against that list by the server; a name it never listed is a
+     * forgery. Strict structured output has no optional field, so the model
+     * always writes it, and an older stored proposal without it still parses.
+     */
+    startWith: modelStartWithSchema,
   }),
   z.strictObject({ kind: z.literal("end_plan") }),
   z.strictObject({

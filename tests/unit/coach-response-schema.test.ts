@@ -43,6 +43,8 @@ describe("coachResponseSchema", () => {
       { kind: "reset_plan" },
       { kind: "reset_plan", wish: null, startsOn: "2026-09-09" },
       { kind: "reset_plan", wish: "start with Legs", startsOn: null },
+      { kind: "reset_plan", wish: null, startsOn: null, startWith: "Legs" },
+      { kind: "reset_plan", wish: null, startsOn: null, startWith: null },
       { kind: "end_plan" },
       { kind: "rewrite_days", wish: "more legs" },
       { kind: "rewrite_days", wish: null },
@@ -104,6 +106,79 @@ describe("coachResponseSchema", () => {
       expect(variants).toHaveLength(1);
       expect(variants[0]!.required).toContain("startsOn");
       expect(JSON.stringify(variants[0]!.properties["startsOn"])).toContain('"null"');
+    });
+  });
+
+  describe("a reset proposal's opening day", () => {
+    const reset = (startWith?: unknown) =>
+      coachResponseSchema.safeParse(
+        response({
+          proposal: {
+            kind: "reset_plan",
+            wish: null,
+            ...(startWith === undefined ? {} : { startWith }),
+          },
+          proposalReason: "You asked for a fresh plan.",
+        }),
+      );
+    const startWithOf = (parsed: ReturnType<typeof reset>) => {
+      if (!parsed.success) throw new Error("expected a parse");
+      const proposal = parsed.data.proposal;
+      if (proposal?.kind !== "reset_plan") throw new Error("expected a reset");
+      return proposal.startWith;
+    };
+
+    it("is a day name, or null to keep the plan's own order", () => {
+      expect(startWithOf(reset("Legs"))).toBe("Legs");
+      expect(startWithOf(reset(null))).toBeNull();
+    });
+
+    it("is absent on a proposal stored before the field existed", () => {
+      expect(startWithOf(reset())).toBeUndefined();
+    });
+
+    it("turns a blank name into none rather than failing the turn", () => {
+      expect(startWithOf(reset("   "))).toBeNull();
+      expect(startWithOf(reset(""))).toBeNull();
+    });
+
+    it("refuses what is not a string", () => {
+      for (const startWith of [5, true, ["Legs"]])
+        expect(reset(startWith).success, String(startWith)).toBe(false);
+    });
+
+    it("trims a name, and turns one longer than any day's into none rather than cutting it", () => {
+      expect(startWithOf(reset("  Legs "))).toBe("Legs");
+      expect(startWithOf(reset("x".repeat(80)))).toBe("x".repeat(80));
+      expect(startWithOf(reset("x".repeat(81)))).toBeNull();
+      expect(
+        startWithOf(
+          reset(
+            "Start the new plan with the leg day, please and thank you, ".repeat(3),
+          ),
+        ),
+      ).toBeNull();
+      // Padding does not count against the limit.
+      expect(startWithOf(reset(`  ${"x".repeat(80)}  `))).toBe("x".repeat(80));
+    });
+
+    it("is a required string-or-null in the schema the provider is sent", () => {
+      const proposal = (
+        coachResponseJsonSchema["properties"] as Record<string, { anyOf: unknown[] }>
+      )["proposal"]!;
+      const variants = proposal.anyOf.filter(
+        (
+          variant,
+        ): variant is { properties: Record<string, unknown>; required: string[] } =>
+          typeof variant === "object" &&
+          variant !== null &&
+          "properties" in variant &&
+          "startWith" in (variant as { properties: object }).properties,
+      );
+
+      expect(variants).toHaveLength(1);
+      expect(variants[0]!.required).toContain("startWith");
+      expect(JSON.stringify(variants[0]!.properties["startWith"])).toContain('"null"');
     });
   });
 

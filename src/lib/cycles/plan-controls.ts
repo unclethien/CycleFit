@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
+import { MAX_DAY_NAME_LENGTH, STORED_CYCLE_MAX_DAYS } from "@/lib/cycles/plan-input";
 
 /**
  * The two exact dates a swap exchanges.
@@ -38,6 +38,14 @@ export const scheduleWishSchema = z
   .min(1)
   .max(SCHEDULE_WISH_MAX_LENGTH);
 
+/**
+ * The name of the training day a fresh plan should open on, as one of the
+ * plan's own day names. Matched without regard to case once the server has it;
+ * the name itself is structured data chosen from a list the server offered,
+ * never a free-text instruction.
+ */
+export const startWithSchema = z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH);
+
 /*
  * Which optional field belongs to which kind. A field on any other kind is
  * refused, so a request never carries something its approval would ignore.
@@ -49,6 +57,7 @@ export const scheduleWishSchema = z
  * | `assignments`    | reschedule                         |
  * | `wish`           | reset, rewrite (requests only)     |
  * | `startsOn`       | reset                              |
+ * | `startWith`      | reset                              |
  *
  * `end` carries no field at all: what it does is the whole plan, and the
  * revision and context fingerprint pin which plan that is.
@@ -64,8 +73,16 @@ export const planControlPreviewSchema = z
     assignments: rescheduleAssignments.optional(),
     /** The day a reset's replacement opens on; today when absent. */
     startsOn: z.iso.date().optional(),
+    /** The training day a reset's replacement opens on; the plan's own order when absent. */
+    startWith: startWithSchema.optional(),
   })
   .superRefine((input, ctx) => {
+    if (input.kind !== "reset" && input.startWith !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reset accepts a starting day.",
+      });
+    }
     if (input.kind === "reset" && input.requestedDate !== undefined) {
       ctx.addIssue({ code: "custom", message: "Reset does not accept a target date." });
     }
@@ -166,8 +183,20 @@ export const planChangeRequestSchema = z
      * check it against today each time. Absent means the day it is drafted.
      */
     startsOn: z.iso.date().optional(),
+    /**
+     * The training day a reset's replacement should open on, recorded with the
+     * intent so drafting, and drafting again, plans the order the user
+     * reviewed. Absent means the plan keeps its own order.
+     */
+    startWith: startWithSchema.optional(),
   })
   .superRefine((request, ctx) => {
+    if (request.kind !== "reset" && request.startWith !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Only a reset accepts a starting day.",
+      });
+    }
     if (request.kind !== "reset" && request.startsOn !== undefined) {
       ctx.addIssue({
         code: "custom",

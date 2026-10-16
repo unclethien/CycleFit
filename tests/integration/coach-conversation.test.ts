@@ -2001,6 +2001,217 @@ describe("a reset on a chosen day", () => {
   });
 });
 
+describe("a reset that opens with a named day", () => {
+  const WITH_NAME = [...CURRENT_BUILD, "reset_starts_on", "reset_start_with"];
+  // The fixture plan trains offsets 0, 1, 3, 7, 8 and 10, one name each.
+  const NAMES = ["Day 0", "Day 1", "Day 3", "Day 7", "Day 8", "Day 10"];
+
+  async function requests() {
+    return db
+      .select()
+      .from(planChangeRequests)
+      .where(eq(planChangeRequests.userId, ownerId));
+  }
+  function resetOfferOf(capture: { seen: () => CoachReplyInput }) {
+    const offer = capture.seen().offers.find((entry) => entry.kind === "reset_plan");
+    if (offer?.kind !== "reset_plan") throw new Error("no reset offer");
+    return offer;
+  }
+  async function renameDay(dayOffset: number, name: string) {
+    await db
+      .update(workoutDays)
+      .set({ name })
+      .where(
+        and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.dayOffset, dayOffset)),
+      );
+  }
+
+  it("lists the plan's training days to a client that claims the capability", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+
+    expect(resetOfferOf(capture).startWithDays).toEqual(NAMES);
+  });
+
+  it("lists each distinct name once, trimmed, in order of first appearance, and no rest day", async () => {
+    await renameDay(0, "  Legs ");
+    await renameDay(3, "legs");
+    await renameDay(7, "Pull");
+    // A rest day's name is no day to open with.
+    await renameDay(2, "Mobility");
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+
+    expect(resetOfferOf(capture).startWithDays).toEqual([
+      "Legs",
+      "Day 1",
+      "Pull",
+      "Day 8",
+      "Day 10",
+    ]);
+  });
+
+  it("names no days to a client that did not claim the capability", async () => {
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), [
+      ...CURRENT_BUILD,
+      "reset_starts_on",
+    ]);
+
+    expect(resetOfferOf(capture)).not.toHaveProperty("startWithDays");
+  });
+
+  it("records the name with the intent and echoes it on the preview", async () => {
+    answerWithProposal(
+      {
+        kind: "reset_plan",
+        wish: "start with Day 3",
+        startsOn: null,
+        startWith: "Day 3",
+      },
+      "A fresh plan that opens with Day 3.",
+    );
+    const threadId = await openThread();
+    const { response, json } = await send(
+      threadId,
+      "A fresh plan, Day 3 first",
+      uuidv7(),
+      WITH_NAME,
+    );
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toMatchObject({
+      kind: "reset",
+      cycleId,
+      preview: { kind: "reset", startsOn: TODAY, startWith: "Day 3" },
+    });
+    const [recorded] = await requests();
+    expect(recorded!.payload).toMatchObject({ kind: "reset", startWith: "Day 3" });
+  });
+
+  it("takes a name matched without regard to case, recorded as the plan spells it", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: " day 3 " });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Day 3 first", uuidv7(), WITH_NAME);
+
+    expect(response.status).toBe(200);
+    const [recorded] = await requests();
+    expect(recorded!.payload).toMatchObject({ startWith: "Day 3" });
+  });
+
+  it("previews and records the plan's own spelling of a name the coach wrote in another case", async () => {
+    await renameDay(0, "Legs");
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "legs" });
+    const threadId = await openThread();
+    const { response, json } = await send(threadId, "Legs first", uuidv7(), WITH_NAME);
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toMatchObject({
+      kind: "reset",
+      preview: { kind: "reset", startWith: "Legs" },
+    });
+    const [recorded] = await requests();
+    expect(recorded!.payload).toMatchObject({ kind: "reset", startWith: "Legs" });
+  });
+
+  it("records no name when the coach named none", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: null });
+    const threadId = await openThread();
+    const { json } = await send(threadId, "Reset my plan", uuidv7(), WITH_NAME);
+
+    expect(json["proposal"]).toMatchObject({ kind: "reset" });
+    const [recorded] = await requests();
+    expect(recorded!.payload).not.toHaveProperty("startWith");
+  });
+
+  it("fails the turn for a name the offer never listed", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "Legs" });
+    const threadId = await openThread();
+    const { response, json } = await send(threadId, "Legs first", uuidv7(), WITH_NAME);
+
+    expect(response.status).toBe(503);
+    expect(json).toMatchObject({ error: { details: { reason: "failed" } } });
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("fails the turn when a client shown no names is given one", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "Day 3" });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Day 3 first", uuidv7(), [
+      ...CURRENT_BUILD,
+      "reset_starts_on",
+    ]);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("fails the turn for a name that is only a rest day's", async () => {
+    await renameDay(2, "Mobility");
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "Mobility" });
+    const threadId = await openThread();
+    const { response } = await send(threadId, "Mobility first", uuidv7(), WITH_NAME);
+
+    expect(response.status).toBe(503);
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("keeps the reply but drops a proposal when the reset cannot be offered right now", async () => {
+    const [day] = await db
+      .select({ id: workoutDays.id })
+      .from(workoutDays)
+      .where(and(eq(workoutDays.cycleId, cycleId), eq(workoutDays.dayOffset, 1)));
+    await seedSessionWithSets({
+      userId: ownerId,
+      cycleId,
+      workoutDayId: day!.id,
+      exerciseId,
+      status: "active",
+      completedSets: 1,
+    });
+    const capture = captureInput();
+    const threadId = await openThread();
+    await send(threadId, "What is my plan?", uuidv7(), WITH_NAME);
+    // The closed offer still lists the names, so the listed one is not forged.
+    expect(resetOfferOf(capture)).toMatchObject({
+      available: false,
+      startWithDays: NAMES,
+    });
+
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "Day 3" });
+    const { response, json } = await send(threadId, "Day 3 first", uuidv7(), WITH_NAME);
+
+    expect(response.status).toBe(200);
+    expect(json["proposal"]).toBeNull();
+    expect(await requests()).toHaveLength(0);
+  });
+
+  it("withholds a recorded name from a client that cannot show it, without withdrawing it", async () => {
+    answerWithProposal({ kind: "reset_plan", wish: null, startWith: "Day 3" });
+    const threadId = await openThread();
+    const original = await send(threadId, "Day 3 first", uuidv7(), WITH_NAME);
+    const proposalId = (original.json["proposal"] as { proposalId: string }).proposalId;
+
+    for (const claimed of [
+      null,
+      [],
+      CURRENT_BUILD,
+      [...CURRENT_BUILD, "reset_starts_on"],
+    ]) {
+      const replay = await send(threadId, "Day 3 first", original.requestId, claimed);
+      expect(replay.json["replayed"]).toBe(true);
+      expect(replay.json["proposal"], JSON.stringify(claimed)).toBeNull();
+    }
+    const shown = await send(threadId, "Day 3 first", original.requestId, WITH_NAME);
+    expect(shown.json["proposal"]).toMatchObject({ proposalId, kind: "reset" });
+    const [recorded] = await requests();
+    expect(recorded).toMatchObject({ id: proposalId, status: "pending" });
+  });
+});
+
 describe("ending and rewriting the plan", () => {
   const ALL_CONTROLS = ["end_plan", "rewrite_days"];
 

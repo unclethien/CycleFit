@@ -3,6 +3,7 @@
 import { Icon } from "@/components/icon";
 import { Button, FieldError } from "@/components/nx";
 import { TRAINING_CYCLE_SOURCE_LABELS } from "@/lib/cycles/labels";
+import { StartWithUnmetNote } from "@/features/cycles/plan-change-preview";
 import type { PlanDraftDigest } from "@/server/repositories/plan-drafts";
 
 /**
@@ -67,6 +68,13 @@ export function GeneratedDraftBanner({
         {draft === null ? null : (
           <>
             <p data-testid="draft-summary">{draft.summary}</p>
+
+            {draft.startWithUnmet ? (
+              <StartWithUnmetNote
+                unmet={draft.startWithUnmet}
+                className="nx-draft-note"
+              />
+            ) : null}
 
             {draft.warnings.length === 0 || !showWarnings ? null : (
               <ul className="nx-draft-warnings" data-testid="draft-warnings">

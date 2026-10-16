@@ -271,6 +271,13 @@ export type CoachActionOffer =
        * always starts today and never follows training.
        */
       startDates?: string[];
+      /**
+       * The names of the plan's training days, in order of first appearance,
+       * when the client can show the day a plan opens with. A reset may name
+       * one as the day its fresh plan opens with. Absent for a client that
+       * cannot, which never names one; present, and possibly empty, otherwise.
+       */
+      startWithDays?: string[];
     }
   | { kind: "end_plan"; available: boolean; reason: string | null }
   | { kind: "rewrite_days"; available: boolean; reason: string | null }

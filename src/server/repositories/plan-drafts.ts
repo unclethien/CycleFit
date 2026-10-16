@@ -181,13 +181,33 @@ export type PlanDraftDigest = {
   warnings: string[];
   /** Set when the engine's plan stands in for a model's; see the payload type. */
   fallbackReason?: string | null | undefined;
+  /**
+   * Set when the plan was asked to open on a named session and does not: the
+   * name asked for, and the one it opens on when it opens on any.
+   */
+  startWithUnmet?: { requested: string; actual: string | null } | undefined;
 };
 
-const digestSchema = z.object({
-  summary: z.string(),
-  warnings: z.array(z.string()),
-  fallbackReason: z.string().nullish(),
-});
+const digestSchema = z
+  .object({
+    summary: z.string(),
+    warnings: z.array(z.string()),
+    fallbackReason: z.string().nullish(),
+    startWithUnmet: z.literal(true).optional().catch(undefined),
+    startWithRequested: z.string().optional().catch(undefined),
+    startWithActual: z.string().optional().catch(undefined),
+  })
+  .transform(({ startWithUnmet, startWithRequested, startWithActual, ...digest }) => ({
+    ...digest,
+    ...(startWithUnmet && startWithRequested
+      ? {
+          startWithUnmet: {
+            requested: startWithRequested,
+            actual: startWithActual ?? null,
+          },
+        }
+      : {}),
+  }));
 
 /**
  * The weights the app seeded into a draft, for the review to say where they came

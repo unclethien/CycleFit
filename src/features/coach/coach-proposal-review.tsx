@@ -14,6 +14,7 @@ import {
   ResetPreviewDetails,
   RewritePreviewDetails,
   SkipPreviewDetails,
+  StartWithUnmetNote,
   SwapPreviewDetails,
 } from "@/features/cycles/plan-change-preview";
 import { useSyncEngine } from "@/features/offline/sync-engine-provider";
@@ -481,6 +482,9 @@ function KnownProposalReview({
               data-testid="coach-proposal-replacement"
             >
               {replacement.summary ? <p>{replacement.summary}</p> : null}
+              {replacement.startWithUnmet ? (
+                <StartWithUnmetNote unmet={replacement.startWithUnmet} />
+              ) : null}
               {replacement.warnings && replacement.warnings.length > 0 ? (
                 <ul className="nx-draft-warnings">
                   {replacement.warnings.map((warning) => (

@@ -5,6 +5,7 @@ import { uuidv7 } from "uuidv7";
 import type { PlanDraftPayload, PlannerProfile } from "@/domain/planning/contract";
 import { liftingCandidates } from "@/domain/planning/cardio-block";
 import { finishDraft } from "@/domain/planning/finish-draft";
+import { startWithDay, firstTrainingDayName } from "@/domain/planning/start-with-day";
 import { templateFirstCycle } from "@/domain/planning/template-first-cycle";
 import { UnsupportedScheduleError } from "@/domain/planning/workout-schedule";
 import {
@@ -66,6 +67,8 @@ export type FirstCycleGeneration =
       source: GeneratedSource;
       summary: string;
       warnings: string[];
+      /** Set when the plan was asked to open on a named session and does not. */
+      startWithUnmet?: { requested: string; actual: string | null };
     }
   | { ok: false; reason: "not_onboarded" | "already_active" }
   | { ok: false; reason: "unsupported_schedule"; message: string }
@@ -123,6 +126,13 @@ export async function generateFirstCycle(
      * template fallback ignores it, and no gate reads it.
      */
     wish?: string;
+    /**
+     * The training day the plan should open on, from Kai's reset: the first
+     * training day on or after `startsOn` takes this name when a day carries
+     * it and the reordered plan still passes the gates, whichever planner wrote
+     * the plan. Otherwise the plan keeps its own order and its draft says so.
+     */
+    startWith?: string;
     /**
      * Hand back the waiting draft only when it is this one; `null` means none
      * is, so a waiting draft is replaced. For a caller whose draft is bound to
@@ -182,6 +192,7 @@ export async function generateFirstCycle(
       dayCount,
       planning,
       ...(options.wish === undefined ? {} : { scheduleWish: options.wish }),
+      ...(options.startWith === undefined ? {} : { startWith: options.startWith }),
       ...(options.now === undefined ? {} : { now: options.now }),
     });
   } catch (error) {
@@ -228,6 +239,15 @@ export async function generateFirstCycle(
     source: chosen.source,
     summary: chosen.payload.summary,
     warnings: chosen.warnings,
+    ...(chosen.payload.startWithUnmet === true &&
+    chosen.payload.startWithRequested !== undefined
+      ? {
+          startWithUnmet: {
+            requested: chosen.payload.startWithRequested,
+            actual: chosen.payload.startWithActual ?? null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -239,6 +259,8 @@ type CycleRequest = {
   planning: PlanningContext;
   /** A wish for the model; the template fallback never sees it. */
   scheduleWish?: string;
+  /** The training day the plan should open on; see `generateFirstCycle`. */
+  startWith?: string;
   /**
    * The instant the seeded weights are read as of; their history window ends
    * here. The current time when absent.
@@ -302,7 +324,56 @@ export async function planCycleDraft(request: CycleRequest): Promise<Accepted> {
         request.dayCount,
         cycleContextOf(request, profile),
       );
-  return withStartingLoads(accepted, request, profile);
+  const ordered =
+    request.startWith === undefined
+      ? accepted
+      : withStartingDay(accepted, request.startWith, request, profile);
+  return withStartingLoads(ordered, request, profile);
+}
+
+/**
+ * The accepted draft reordered so its first training day is `startWith`, on
+ * either path.
+ *
+ * Done on the finished plan rather than asked of the planner: the model only
+ * ever sees the request as a wish and the template never read it, so neither
+ * can be trusted to open on the named day. The gates then judge the reordered
+ * plan, and a plan they refuse, or one with no day of that name, stays as it
+ * was with the miss recorded in its draft for the review to say. This runs
+ * before the starting weights are seeded, so seeding sees the final day names.
+ */
+function withStartingDay(
+  accepted: Accepted,
+  startWith: string,
+  request: CycleRequest,
+  profile: PlannerProfile,
+): Accepted {
+  const ordered = startWithDay(accepted.payload.days, startWith);
+  if (ordered.ok) {
+    if (ordered.days === accepted.payload.days) return accepted;
+
+    const payload: PlanDraftPayload = { ...accepted.payload, days: ordered.days };
+    const gated = validateFirstCycle(payload, cycleContextOf(request, profile));
+    if (gated.ok)
+      return { ...accepted, payload, plan: gated.plan, warnings: gated.warnings };
+    console.warn(
+      "reordered plan refused by the planning gates; keeping the original order",
+      gated.errors.map((error) => `${error.path}: ${error.message}`),
+    );
+  }
+
+  const actual = ordered.ok
+    ? firstTrainingDayName(accepted.payload.days)
+    : ordered.firstDayName;
+  return {
+    ...accepted,
+    payload: {
+      ...accepted.payload,
+      startWithUnmet: true,
+      startWithRequested: startWith.trim(),
+      ...(actual === null ? {} : { startWithActual: actual }),
+    },
+  };
 }
 
 /**

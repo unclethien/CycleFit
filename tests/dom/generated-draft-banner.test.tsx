@@ -55,6 +55,22 @@ describe("GeneratedDraftBanner", () => {
     expect(warnings).toContain("Second gap");
   });
 
+  it("says plainly when the plan could not open with the session that was asked for", () => {
+    renderBanner({
+      draft: { ...DRAFT, startWithUnmet: { requested: "Legs", actual: "Push" } },
+    });
+
+    expect(screen.getByTestId("start-with-unmet").textContent).toBe(
+      "Couldn't start with Legs; this plan starts with Push.",
+    );
+  });
+
+  it("has no such line for a draft that opened as asked", () => {
+    renderBanner();
+
+    expect(screen.queryByTestId("start-with-unmet")).toBeNull();
+  });
+
   it("says nothing at all about a cycle the user wrote", () => {
     renderBanner({ source: "manual" });
 

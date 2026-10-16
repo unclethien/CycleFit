@@ -289,6 +289,14 @@ export const storedPlanDraftSchema = draftSchemaOf(
       .array(startingLoadRecordSchema)
       .max(STORED_CYCLE_MAX_DAYS * MAX_EXERCISES_PER_DAY)
       .optional(),
+    /**
+     * A reset's request to open on a named session that the plan could not
+     * honour: the name asked for and the day the plan does open on. Absent on
+     * every other draft, so a reader that predates it sees no change.
+     */
+    startWithUnmet: z.literal(true).optional(),
+    startWithRequested: z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH).optional(),
+    startWithActual: z.string().trim().min(1).max(MAX_DAY_NAME_LENGTH).optional(),
   })
   .refine(
     (draft) =>
