@@ -401,7 +401,7 @@ test.describe("plan controls in a browser", () => {
       await openPlanChange(page, "plan-change-reset");
       await page.getByTestId("reset-plan-begin").click();
       await expect(page.getByTestId("reset-plan-error")).toContainText(
-        "A workout has already started.",
+        "Finish or abandon the workout in progress",
       );
       await expect(page.getByTestId("reset-plan-confirm")).toHaveCount(0);
 
