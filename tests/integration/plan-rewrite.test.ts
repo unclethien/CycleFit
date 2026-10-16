@@ -7,6 +7,7 @@ import { estimateDayMinutes } from "@/domain/planning/estimate-duration";
 import { bucketForSlug } from "@/domain/planning/pattern-slugs";
 import { weekdayForOffset } from "@/domain/planning/validate-first-cycle";
 import { rewriteProposalSchema } from "@/lib/cycles/rewrite-proposal";
+import { renderWhy } from "@/lib/progression/why-copy";
 import { workoutOperationSchema } from "@/lib/workouts/operations";
 import { FakeGateway, type FakeGatewayFault } from "@/server/ai/gateway/fake-gateway";
 import { resetAiGateway, setAiGatewayForTests } from "@/server/ai/gateway";
@@ -32,6 +33,7 @@ import {
 import { resetRateLimits } from "@/server/http/rate-limit";
 import { aiRunWriter } from "@/server/repositories/ai-runs";
 import { recordPlanChangeRequest } from "@/server/repositories/coach";
+import { findPlannedExercises } from "@/server/repositories/cycles";
 import type { RecordedPlanChange } from "@/server/services/plan-change-approval";
 import {
   applyPlanChange,
@@ -41,6 +43,7 @@ import {
 import { cancelPlanChange } from "@/server/services/plan-replacement";
 import { generateRewrite } from "@/server/services/plan-rewrite";
 import { applyWorkoutOperation } from "@/server/services/workout-ops";
+import { getPrescriptions } from "@/server/services/workout-prescriptions";
 import {
   previewWorkoutRecovery,
   recoverWorkout,
@@ -865,6 +868,61 @@ describe("generating with the planner", () => {
     seeding.fail = false;
   });
 
+  /**
+   * One finished session of `exerciseId` under the day name `dayName`, `age` days
+   * before the pinned clock. It belongs to no plan, so it changes nothing a
+   * rewrite reads about the plan itself.
+   */
+  async function logTrainedDay(input: {
+    exerciseId: string;
+    dayName: string;
+    age: number;
+    loadKg: number;
+    reps: number;
+    sets: number;
+  }): Promise<void> {
+    const startedAt = new Date(NOW.getTime() - input.age * 86_400_000);
+    const [session] = await db
+      .insert(workoutSessions)
+      .values({
+        userId,
+        status: "completed",
+        startedAt,
+        completedAt: startedAt,
+        timezone: TIMEZONE,
+      })
+      .returning({ id: workoutSessions.id });
+    // The insert trigger captures the name of the joined day, of which there is
+    // none, so the name the session ran under is written after it.
+    await db
+      .update(workoutSessions)
+      .set({ dayNameSnapshot: input.dayName, dayNameSnapshotCaptured: true })
+      .where(eq(workoutSessions.id, session!.id));
+    const exerciseLogId = uuidv7();
+    await db.insert(exerciseLogs).values({
+      id: exerciseLogId,
+      sessionId: session!.id,
+      exerciseId: input.exerciseId,
+      position: 0,
+      exerciseNameSnapshot: "History fixture lift",
+      exerciseSlugSnapshot: "history-fixture-lift",
+      exerciseModalitySnapshot: "strength",
+      exerciseLateralitySnapshot: "bilateral",
+    });
+    await db.insert(setLogs).values(
+      Array.from({ length: input.sets }, (_unused, index) => ({
+        id: uuidv7(),
+        exerciseLogId,
+        setNumber: index + 1,
+        completed: true,
+        isWarmup: false,
+        loadKg: String(input.loadKg),
+        reps: input.reps,
+        completedAt: startedAt,
+      })),
+    );
+  }
+
   it("still rewrites when seeding the new rows fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await trainOnTheFixtureDays(90);
@@ -878,6 +936,98 @@ describe("generating with the planner", () => {
     expect(outcome.fallbackReason).toBeNull();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("seeds a redrawn row from the same-named days the user trained, and Today prescribes that weight", async () => {
+    await trainOnTheFixtureDays(90);
+    await db
+      .update(userProfiles)
+      .set({ unitSystem: "metric" })
+      .where(eq(userProfiles.userId, userId));
+    bindPlanner();
+    const { requestId, approval } = await recordRewrite();
+
+    // The planner is deterministic, so a first pass with no history to read says
+    // which workout it draws and which lift on it a seed can reach.
+    const probe = await draftEnvelope((await generated(requestId)).draftId);
+    const strength = new Set(
+      catalog.idByIndex.filter(
+        (_id, index) => catalog.specByIndex[index]!.modality === "strength",
+      ),
+    );
+    const found = probe.days
+      .filter((day) => !day.isRest && day.name !== null)
+      .flatMap((day) =>
+        day.exercises
+          .filter(
+            (exercise) =>
+              exercise.progressionStrategy === "double_progression" &&
+              exercise.targetLoadKg == null &&
+              strength.has(exercise.exerciseId) &&
+              day.exercises.filter((other) => other.exerciseId === exercise.exerciseId)
+                .length === 1,
+          )
+          .map((exercise) => ({ day, exercise })),
+      )[0];
+    if (!found?.day.name) throw new Error("the planner drew no plain strength row");
+    const { day: drawn, exercise: lift } = found;
+
+    for (const [age, loadKg] of [
+      [17, 60],
+      [10, 62.5],
+      [3, 65],
+    ] as const) {
+      await logTrainedDay({
+        exerciseId: lift.exerciseId,
+        dayName: drawn.name!,
+        age,
+        loadKg,
+        // Every set at the top of the range, as a lifter who progressed.
+        reps: lift.repMax ?? 12,
+        sets: lift.sets ?? 3,
+      });
+    }
+
+    await generated(requestId, true);
+    expect(await approve(approval)).toMatchObject({
+      ok: true,
+      result: { kind: "rewrite", source: "model" },
+    });
+
+    const dayId = plan.dayIdByOffset[drawn.dayOffset]!;
+    const [stored] = await db
+      .select({ name: workoutDays.name })
+      .from(workoutDays)
+      .where(eq(workoutDays.id, dayId));
+    const [row, ...rest] = await db
+      .select()
+      .from(plannedExercises)
+      .where(
+        and(
+          eq(plannedExercises.workoutDayId, dayId),
+          eq(plannedExercises.exerciseId, lift.exerciseId),
+        ),
+      );
+    expect(rest).toEqual([]);
+    expect(stored!.name).toBe(drawn.name);
+    expect(row!.targetLoadSource).toBe("seeded_same_day");
+    expect(row!.targetLoadKg).not.toBeNull();
+    expect(Number(row!.targetLoadKg)).toBeGreaterThan(65);
+
+    // Today reads the same history through the same function, so it agrees.
+    const prescription = (
+      await getPrescriptions(
+        userId,
+        await findPlannedExercises(dayId),
+        "metric",
+        { dayName: stored!.name, now: NOW },
+        db,
+      )
+    ).get(row!.id);
+    expect(prescription?.weight).toBeCloseTo(Number(row!.targetLoadKg), 2);
+    expect(renderWhy(prescription?.why)).toContain(
+      `From your last 3 ${drawn.name} days`,
+    );
   });
 
   it("asks for the live plan's dates and length, and takes only the days it may replace", async () => {
